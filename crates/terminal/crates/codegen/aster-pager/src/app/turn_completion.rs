@@ -665,6 +665,7 @@ fn driver_mid_active_work(agent: &AgentView) -> bool {
             TurnActivity::ToolRunning { .. }
             | TurnActivity::Thinking
             | TurnActivity::AutoCompacting
+            | TurnActivity::GoalSetup(_)
             | TurnActivity::Retrying { .. }
             | TurnActivity::WritingToolCall(_),
         ) => true,

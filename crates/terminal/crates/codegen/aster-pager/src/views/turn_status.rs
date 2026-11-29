@@ -628,6 +628,17 @@ fn compute_activity(
             "Compacting…".to_string(),
             false,
         ),
+        (AgentState::TurnRunning, Some(TurnActivity::GoalSetup(stage))) => (
+            Style::default().fg(theme.text_secondary),
+            match stage {
+                crate::acp::tracker::GoalSetupStage::Compacting => {
+                    "Summarizing conversation context…"
+                }
+                crate::acp::tracker::GoalSetupStage::Planning => "Preparing the goal plan…",
+            }
+            .to_string(),
+            false,
+        ),
         (
             AgentState::TurnRunning,
             Some(TurnActivity::Retrying {
@@ -807,6 +818,33 @@ mod tests {
         );
         assert!(!is_sendable_wait(&Some(TurnActivity::Thinking)));
         assert!(!is_sendable_wait(&None));
+    }
+
+    #[test]
+    fn goal_setup_uses_the_animated_status_row() {
+        use crate::acp::tracker::GoalSetupStage;
+        for (stage, label) in [
+            (
+                GoalSetupStage::Compacting,
+                "Summarizing conversation context…",
+            ),
+            (GoalSetupStage::Planning, "Preparing the goal plan…"),
+        ] {
+            let activity = Some(TurnActivity::GoalSetup(stage));
+            let mut args = idle_args(Watchers::default());
+            args.state = &AgentState::TurnRunning;
+            args.activity = &activity;
+            args.tick = 0;
+            let first = render_row_text(args, 100);
+            assert!(first.contains(label), "{first}");
+
+            let mut args = idle_args(Watchers::default());
+            args.state = &AgentState::TurnRunning;
+            args.activity = &activity;
+            args.tick = SPINNER_DIVISOR;
+            let second = render_row_text(args, 100);
+            assert_ne!(first, second, "spinner must advance while setup is active");
+        }
     }
 
     #[test]

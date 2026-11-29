@@ -29,6 +29,45 @@
     }
 
     #[test]
+    fn goal_setup_activity_is_transient_and_clears() {
+        use crate::acp::tracker::{GoalSetupStage, TurnActivity};
+        let mut app = make_app_with_agent("sess-A");
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.session.state = AgentState::TurnRunning;
+        for (wire, stage) in [
+            ("compacting", GoalSetupStage::Compacting),
+            ("planning", GoalSetupStage::Planning),
+        ] {
+            for value in [serde_json::json!(wire), serde_json::Value::Null] {
+                let expected = (!value.is_null()).then_some(TurnActivity::GoalSetup(stage));
+                let params = serde_json::value::to_raw_value(&serde_json::json!({
+                    "sessionId": "sess-A",
+                    "stage": value,
+                }))
+                .unwrap();
+                assert!(handle_ext_notification(
+                    &acp::ExtNotification::new("aster/goal/setup_activity", params.into()),
+                    &mut app,
+                ));
+                let agent = app.agents.get(&AgentId(0)).unwrap();
+                assert_eq!(
+                    agent.session.tracker.activity(),
+                    expected
+                );
+                assert!(agent.scrollback.is_empty());
+            }
+        }
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent
+            .session
+            .tracker
+            .set_goal_setup_activity(Some(GoalSetupStage::Planning));
+        agent.session.finish_turn(&mut ScrollbackState::new());
+        assert!(agent.session.state.is_idle());
+        assert_eq!(agent.session.tracker.activity(), None);
+    }
+
+    #[test]
     fn acp_chunk_for_active_agent_returns_affected_true() {
         // Baseline: chunk for the visible agent triggers a redraw.
         let mut app = make_app_with_agent("sess-A");

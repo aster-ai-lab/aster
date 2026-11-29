@@ -697,6 +697,7 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
         "aster/leader/version_mismatch" => handle_version_mismatch(notif, app),
         "aster/mcp/init_progress" => handle_mcp_init_progress(notif, app),
         "aster/session/setup" => handle_session_setup_phase(notif, app),
+        "aster/goal/setup_activity" => handle_goal_setup_activity(notif, app),
         "aster/mcp/tools_changed" | "aster/mcp_initialized" => handle_mcp_tools_changed(notif, app),
         "aster/mcp/server_status" if push_server_status_enabled() => {
             handle_mcp_server_status(notif, app)
@@ -706,6 +707,27 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
         _ => false,
     }
 }
+fn handle_goal_setup_activity(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload {
+        session_id: String,
+        stage: Option<crate::acp::tracker::GoalSetupStage>,
+    }
+    let Ok(payload) = serde_json::from_str::<Payload>(notif.params.get()) else {
+        return false;
+    };
+    let session_id = acp::SessionId::new(payload.session_id);
+    let Some((matched, is_active, agent)) = resolve_notif_agent(app, &session_id) else {
+        return false;
+    };
+    let Some((session, _)) = resolve_target_view(agent, matched, session_id.0.as_ref()) else {
+        return false;
+    };
+    session.tracker.set_goal_setup_activity(payload.stage);
+    is_active
+}
+
 /// Record the shell's latest `session/new` setup step so a create timeout can name where it stalled.
 fn handle_session_setup_phase(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
     #[derive(serde::Deserialize)]

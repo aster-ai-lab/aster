@@ -1034,6 +1034,11 @@ pub(crate) fn format_activity_label(activity: &crate::acp::tracker::TurnActivity
             }
         }
         TurnActivity::AutoCompacting => "Compacting".to_string(),
+        TurnActivity::GoalSetup(stage) => match stage {
+            crate::acp::tracker::GoalSetupStage::Compacting => "Compacting",
+            crate::acp::tracker::GoalSetupStage::Planning => "Planning",
+        }
+        .to_string(),
         TurnActivity::Retrying {
             attempt,
             max_retries,

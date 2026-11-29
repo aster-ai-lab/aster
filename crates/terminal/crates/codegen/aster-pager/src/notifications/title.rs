@@ -221,6 +221,10 @@ fn write_activity(buf: &mut String, activity: &TurnActivity) {
             }
         }
         TurnActivity::AutoCompacting => buf.push_str("Compacting"),
+        TurnActivity::GoalSetup(stage) => match stage {
+            crate::acp::tracker::GoalSetupStage::Compacting => buf.push_str("Compacting"),
+            crate::acp::tracker::GoalSetupStage::Planning => buf.push_str("Planning"),
+        },
         TurnActivity::Retrying {
             attempt,
             max_retries,

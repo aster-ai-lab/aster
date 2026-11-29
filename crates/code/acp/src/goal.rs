@@ -12,7 +12,8 @@ use aster_core::goal_control::{
 };
 use aster_core::PlanningMode;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum GoalSetupPhase {
     Compacting,
     Planning,

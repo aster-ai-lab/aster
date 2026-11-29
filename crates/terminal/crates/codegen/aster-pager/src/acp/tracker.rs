@@ -220,6 +220,13 @@ impl WritingToolCall {
         }
     }
 }
+/// A transient goal setup phase carried by `aster/goal/setup_activity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalSetupStage {
+    Compacting,
+    Planning,
+}
 /// Cap on remembered per-index tool names per sample (model-driven input).
 const MAX_WRITING_TOOL_NAMES: usize = 64;
 /// `strings`-greppable marker proving a binary carries the mid-turn wait-status handling (kept by `#[used]`).
@@ -241,6 +248,8 @@ pub enum TurnActivity {
     },
     /// Auto-compaction in progress (mid-turn, agent-initiated).
     AutoCompacting,
+    /// Goal setup in progress. This is transient UI activity, not model output.
+    GoalSetup(GoalSetupStage),
     /// A retry is in progress (transient error, empty response, etc.).
     Retrying {
         /// Current retry attempt number (1-indexed).
@@ -268,6 +277,7 @@ enum PhaseKey<'a> {
     /// A different tool call is a new phase; description churn is not.
     ToolRunning(&'a str),
     AutoCompacting,
+    GoalSetup(GoalSetupStage),
     /// Each retry attempt (or new cause) restarts the phase timer.
     Retrying {
         attempt: u32,
@@ -282,6 +292,7 @@ fn phase_key(activity: &TurnActivity) -> PhaseKey<'_> {
         TurnActivity::Responding => PhaseKey::Responding,
         TurnActivity::ToolRunning { title, .. } => PhaseKey::ToolRunning(title),
         TurnActivity::AutoCompacting => PhaseKey::AutoCompacting,
+        TurnActivity::GoalSetup(stage) => PhaseKey::GoalSetup(*stage),
         TurnActivity::Retrying {
             attempt, reason, ..
         } => PhaseKey::Retrying {
@@ -318,6 +329,8 @@ impl TurnActivity {
             Self::Responding => "responding",
             Self::ToolRunning { .. } => "tool_running",
             Self::AutoCompacting => "compacting",
+            Self::GoalSetup(GoalSetupStage::Compacting) => "goal_compacting",
+            Self::GoalSetup(GoalSetupStage::Planning) => "goal_planning",
             Self::Retrying { .. } => "retrying",
             Self::WritingToolCall(_) => "writing_tool_call",
             Self::Waiting(reason) => reason.as_telemetry_label(),
@@ -406,6 +419,8 @@ pub struct AcpUpdateTracker {
     /// Compaction-related activity override.
     /// Set by `set_compaction_activity()` from ExtNotification events, cleared by `finish_turn()`.
     compaction_activity: Option<TurnActivity>,
+    /// Goal setup activity, cleared on its terminal notification or turn finish.
+    goal_setup_activity: Option<TurnActivity>,
     pending_compaction: Option<PendingCompaction>,
     /// Retry-related activity override.
     /// Set by `set_retry_activity()` from ExtNotification `RetryState::Retrying`.
@@ -523,6 +538,9 @@ impl AcpUpdateTracker {
         if self.compaction_activity.is_some() {
             return self.compaction_activity.clone();
         }
+        if self.goal_setup_activity.is_some() {
+            return self.goal_setup_activity.clone();
+        }
         if let Some(hooks) = self.revealed_hooks_running() {
             return Some(hooks);
         }
@@ -618,6 +636,9 @@ impl AcpUpdateTracker {
     /// Cleared automatically by `finish_turn()`.
     pub fn set_compaction_activity(&mut self, activity: Option<TurnActivity>) {
         self.compaction_activity = activity;
+    }
+    pub fn set_goal_setup_activity(&mut self, stage: Option<GoalSetupStage>) {
+        self.goal_setup_activity = stage.map(TurnActivity::GoalSetup);
     }
     pub fn defer_compaction(
         &mut self,
@@ -1081,6 +1102,7 @@ impl AcpUpdateTracker {
         self.last_thinking_elapsed_ms = None;
         self.last_stream_start_ms = None;
         self.compaction_activity = None;
+        self.goal_setup_activity = None;
         self.retry_activity = None;
         self.hooks_running = None;
         self.writing_tool_call = None;

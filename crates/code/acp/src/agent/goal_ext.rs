@@ -366,6 +366,31 @@ impl AsterCodeAgent {
         let _ = session.set_planning_mode(mode);
     }
 
+    async fn emit_goal_setup_activity(
+        &self,
+        session_id: &acp::SessionId,
+        stage: Option<GoalSetupPhase>,
+    ) {
+        let Some(client) = self.client.borrow().clone() else {
+            return;
+        };
+        let Ok(params) = serde_json::value::to_raw_value(&serde_json::json!({
+            "sessionId": session_id.0.as_ref(),
+            "stage": stage,
+        })) else {
+            return;
+        };
+        if let Err(error) = client
+            .ext_notification(acp::ExtNotification::new(
+                "aster/goal/setup_activity",
+                params.into(),
+            ))
+            .await
+        {
+            tracing::warn!(%error, "Goal setup activity notification failed");
+        }
+    }
+
     pub(super) async fn handle_goal(
         &self,
         session_id: &acp::SessionId,
@@ -400,19 +425,7 @@ impl AsterCodeAgent {
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stage);
                 activity_cb.notify_one();
                 tracing::info!(session_id = %phase_key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup phase started");
-                let message = match (language, stage) {
-                    (GoalLanguage::English, GoalSetupPhase::Compacting) => {
-                        "Summarizing conversation context…\n\n"
-                    }
-                    (GoalLanguage::English, GoalSetupPhase::Planning) => {
-                        "Preparing the goal plan…\n\n"
-                    }
-                    (GoalLanguage::Chinese, GoalSetupPhase::Compacting) => {
-                        "正在整理对话上下文…\n\n"
-                    }
-                    (GoalLanguage::Chinese, GoalSetupPhase::Planning) => "正在生成目标计划…\n\n",
-                };
-                self.emit_text(session_id, message, false).await;
+                self.emit_goal_setup_activity(session_id, Some(stage)).await;
             },
             move || {
                 activity_stream.notify_one();
@@ -442,6 +455,7 @@ impl AsterCodeAgent {
             stage = timeout_watch => SetupRace::TimedOut(stage),
             result = setup => SetupRace::Finished(result),
         };
+        self.emit_goal_setup_activity(session_id, None).await;
         let bound = match outcome {
             SetupRace::Cancelled => {
                 return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))
