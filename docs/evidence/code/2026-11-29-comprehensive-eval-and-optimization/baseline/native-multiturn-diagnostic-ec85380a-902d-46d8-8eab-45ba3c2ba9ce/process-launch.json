@@ -1,0 +1,7 @@
+{
+  "pid": 55232,
+  "parent_pid": 47455,
+  "workspace": "/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/.tmpNvnDeB/workspace",
+  "binary": "/Volumes/GXF-Q-8T/aster/target/qualification/native-multiturn-diagnostic-ec85380a-902d-46d8-8eab-45ba3c2ba9ce/aster-acp",
+  "scope": "actual Driver child; excludes build-id probes"
+}

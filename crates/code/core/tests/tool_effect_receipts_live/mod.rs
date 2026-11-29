@@ -9,8 +9,8 @@ mod decorators;
 
 use super::{
     append_json, execution_count, options, preparations, real_config, receipts,
-    retain_fact_snapshot, retain_usage, retained_attempt, sync_write, CHILD_ROOT_ENV, FILE_BYTES,
-    FILE_NAME, RESUME_TIMEOUT, SCENARIO_TIMEOUT,
+    retain_fact_snapshot, retain_usage, retained_attempt, sha256_hex, sync_write, CHILD_ROOT_ENV,
+    FILE_BYTES, FILE_NAME, RESUME_TIMEOUT, SCENARIO_TIMEOUT,
 };
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -568,7 +568,7 @@ fn assert_known_terminal(
         ToolObservationCompleteness::Complete
     );
     assert!(receipt.effects.unresolved_external_operations.is_empty());
-    let expected_digest = format!("sha256:{}", sha256::digest(FILE_BYTES));
+    let expected_digest = format!("sha256:{}", sha256_hex(FILE_BYTES));
     assert!(
         receipt.effects.changes.iter().any(|change| {
             change.path == FILE_NAME
@@ -602,7 +602,7 @@ fn assert_checkpoint(checkpoint: &LoopCheckpoint, prepared: &ToolPreparedV1, win
         .mutations
         .paths()
         .any(|path| path == FILE_NAME));
-    let expected_digest = sha256::digest(FILE_BYTES);
+    let expected_digest = sha256_hex(FILE_BYTES);
     assert_eq!(
         checkpoint
             .convergence

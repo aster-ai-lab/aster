@@ -43,25 +43,26 @@ impl crate::agent::TurnEngine {
         render_env_block(&self.tool_context)
     }
 
-    /// System prompt and hook-adjusted prompt for one fact-log model call.
-    ///
-    /// PrePrompt and context providers run here. They do not choose whether
-    /// another model call happens.
-    /// Assemble the model context for the fact actor's turn.
-    ///
-    /// The actor must never send into the host event channel from inside the
-    /// state machine (a full or closing channel would stall the turn or race
-    /// the teardown). Instead the recall telemetry is returned to the caller,
-    /// and the stream worker emits it before `End`.
-    pub(crate) async fn fact_model_context(
+    /// System prompt, recalled memory metadata, and hook-adjusted prompt for one
+    /// fact-log model call, omitting already-active memory IDs from the current
+    /// uncompacted window.
+    pub(crate) async fn fact_model_context_with_excluded_memories(
         &self,
         prompt: &str,
         session_id: &str,
         message_count: usize,
+        excluded_memory_ids: &std::collections::HashSet<String>,
     ) -> anyhow::Result<FactModelContext> {
         let system = self.system_prompt();
         let turn = self
-            .prepare_turn_context(&system, prompt, message_count, Some(session_id), &None)
+            .prepare_turn_context_with_excluded(
+                &system,
+                prompt,
+                message_count,
+                Some(session_id),
+                &None,
+                excluded_memory_ids,
+            )
             .await?;
         Ok(FactModelContext {
             effective_prompt: turn.effective_prompt,
@@ -78,6 +79,27 @@ impl crate::agent::TurnEngine {
         message_count: usize,
         session_id: Option<&str>,
         event_tx: &Option<mpsc::Sender<AgentEvent>>,
+    ) -> anyhow::Result<TurnContext> {
+        let empty = std::collections::HashSet::new();
+        self.prepare_turn_context_with_excluded(
+            effective_system_prompt,
+            effective_prompt,
+            message_count,
+            session_id,
+            event_tx,
+            &empty,
+        )
+        .await
+    }
+
+    async fn prepare_turn_context_with_excluded(
+        &self,
+        effective_system_prompt: &str,
+        effective_prompt: &str,
+        message_count: usize,
+        session_id: Option<&str>,
+        event_tx: &Option<mpsc::Sender<AgentEvent>>,
+        excluded_memory_ids: &std::collections::HashSet<String>,
     ) -> anyhow::Result<TurnContext> {
         let built_system_prompt = Some(effective_system_prompt.to_string());
         let effective_prompt = match self
@@ -116,15 +138,23 @@ impl crate::agent::TurnEngine {
             }
         }
 
-        let mut context_results = self
-            .resolve_prompt_context(&effective_prompt, session_id, event_tx)
-            .await?;
-        let (durable_recall, recalled_memories) = if self.package_binding().is_none() {
-            self.recall_memory_context(&effective_prompt, &mut context_results, event_tx)
-                .await
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let (context_results, durable_recall, recalled_memories) =
+            if self.package_binding().is_none() {
+                let (provider_res, recalled) = tokio::join!(
+                    self.resolve_prompt_context(&effective_prompt, session_id, event_tx),
+                    self.recall_memory_context_excluding(&effective_prompt, excluded_memory_ids),
+                );
+                let mut results = provider_res?;
+                self.emit_recalled(event_tx, &recalled.emitted, &effective_prompt)
+                    .await;
+                results.extend(recalled.context_results);
+                (results, recalled.durable_identities, recalled.returned)
+            } else {
+                let results = self
+                    .resolve_prompt_context(&effective_prompt, session_id, event_tx)
+                    .await?;
+                (results, Vec::new(), Vec::new())
+            };
 
         let mut context_assembly = self.assemble_context_results(&context_results);
         if !durable_recall.is_empty() {

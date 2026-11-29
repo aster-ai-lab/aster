@@ -38,50 +38,55 @@ async fn times_a_plain_text_turn_end_to_end() {
     }
     init_logging();
     let agent = AsterCodeAgent::new(launch);
-    let created = acp::Agent::new_session(&agent, acp::NewSessionRequest::new(workspace.clone()))
-        .await
-        .expect("ACP session");
-    let session_id = created.session_id.clone();
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let created =
+                acp::Agent::new_session(&agent, acp::NewSessionRequest::new(workspace.clone()))
+                    .await
+                    .expect("ACP session");
+            let session_id = created.session_id.clone();
 
-    let started = Instant::now();
-    let result = tokio::time::timeout(
-        Duration::from_secs(120),
-        acp::Agent::prompt(
-            &agent,
-            acp::PromptRequest::new(
-                session_id.clone(),
-                vec![acp::ContentBlock::Text(acp::TextContent::new(
-                    "Reply with exactly: ok".to_string(),
-                ))],
-            ),
-        ),
-    )
-    .await
-    .expect("prompt timed out");
-    let total = started.elapsed();
-    println!("PROBE total prompt() latency: {total:?}");
-    println!("PROBE result stop reason ok: {:?}", result.is_ok());
+            let started = Instant::now();
+            let result = tokio::time::timeout(
+                Duration::from_secs(120),
+                acp::Agent::prompt(
+                    &agent,
+                    acp::PromptRequest::new(
+                        session_id.clone(),
+                        vec![acp::ContentBlock::Text(acp::TextContent::new(
+                            "Reply with exactly: ok".to_string(),
+                        ))],
+                    ),
+                ),
+            )
+            .await
+            .expect("prompt timed out");
+            let total = started.elapsed();
+            println!("PROBE total prompt() latency: {total:?}");
+            println!("PROBE result stop reason ok: {:?}", result.is_ok());
 
-    // Second turn on the SAME session: measures steady-state TTFT without
-    // first-turn session construction.
-    let started = Instant::now();
-    let result = tokio::time::timeout(
-        Duration::from_secs(120),
-        acp::Agent::prompt(
-            &agent,
-            acp::PromptRequest::new(
-                session_id.clone(),
-                vec![acp::ContentBlock::Text(acp::TextContent::new(
-                    "Reply with exactly: done".to_string(),
-                ))],
-            ),
-        ),
-    )
-    .await
-    .expect("second prompt timed out");
-    println!(
-        "PROBE second turn prompt() latency: {:?}",
-        started.elapsed()
-    );
-    let _ = result;
+            // Second turn on the SAME session: measures steady-state TTFT without
+            // first-turn session construction.
+            let started = Instant::now();
+            let result = tokio::time::timeout(
+                Duration::from_secs(120),
+                acp::Agent::prompt(
+                    &agent,
+                    acp::PromptRequest::new(
+                        session_id.clone(),
+                        vec![acp::ContentBlock::Text(acp::TextContent::new(
+                            "Reply with exactly: done".to_string(),
+                        ))],
+                    ),
+                ),
+            )
+            .await
+            .expect("second prompt timed out");
+            println!(
+                "PROBE second turn prompt() latency: {:?}",
+                started.elapsed()
+            );
+            let _ = result;
+        })
+        .await;
 }

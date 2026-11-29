@@ -249,10 +249,7 @@ pub(crate) async fn compact_messages(
 
     // Call LLM to generate summary
     let summary_message = Message::user(&summarization_prompt);
-    let response = llm_client
-        .complete(&[summary_message], Some(compaction_system_prompt()), &[])
-        .await
-        .context("Failed to generate conversation summary")?;
+    let response = complete_compaction_summary(llm_client.as_ref(), summary_message).await?;
 
     let summary_text = validated_summary_text(&response)?;
     let summary_text = crate::compaction_carry::strip_model_sections(&summary_text);
@@ -811,14 +808,7 @@ pub(crate) async fn summarize_folded_prefix(
     prompt.push_str(&format!(
         "\n\nHost summary budget: at most {summary_token_limit} estimated tokens. Keep established results concise and exact."
     ));
-    let response = client
-        .complete(
-            &[Message::user(&prompt)],
-            Some(compaction_system_prompt()),
-            &[],
-        )
-        .await
-        .context("Failed to generate conversation summary")?;
+    let response = complete_compaction_summary(client, Message::user(&prompt)).await?;
     let summary_text = validated_summary_text(&response)?;
     let summary_text = crate::compaction_carry::strip_model_sections(&summary_text);
     let summary_text = truncate_summary_to_token_limit(summary_text.trim(), summary_token_limit);
@@ -826,6 +816,38 @@ pub(crate) async fn summarize_folded_prefix(
         &summary_text,
         &carried,
     ))
+}
+
+async fn complete_compaction_summary(
+    client: &dyn LlmClient,
+    summary_message: Message,
+) -> Result<crate::llm::LlmResponse> {
+    let minimal = client.with_minimal_reasoning();
+    let active = minimal.as_deref().unwrap_or(client);
+    let response = active
+        .complete(
+            std::slice::from_ref(&summary_message),
+            Some(compaction_system_prompt()),
+            &[],
+        )
+        .await
+        .context("Failed to generate conversation summary")?;
+    if response.output_truncated() && response.text().trim().is_empty() {
+        return active
+            .complete(
+                &[
+                    summary_message,
+                    Message::user(
+                        "[host] The previous compaction summary exhausted the output token limit during reasoning before emitting a summary. Keep reasoning brief and immediately emit the concise summary.",
+                    ),
+                ],
+                Some(compaction_system_prompt()),
+                &[],
+            )
+            .await
+            .context("Failed to generate conversation summary");
+    }
+    Ok(response)
 }
 
 pub(crate) fn public_compaction_transcript(messages: &[Message]) -> String {

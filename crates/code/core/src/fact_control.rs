@@ -77,7 +77,7 @@ use history_seed::{recorded_tool_calls, PlannedUserImages};
 pub(crate) use model_call::model_error;
 #[cfg(test)]
 use model_call::project_model_frame;
-use model_call::{interrupted_response, model_context, model_response, record_run_event};
+use model_call::{interrupted_response, model_context_excluding, model_response, record_run_event};
 use model_wait::{
     await_model_task_with_idle, execution_time_left, execution_timeout, llm_idle_timeout_error,
     model_idle_sleep, AbortOnDrop,
@@ -298,11 +298,92 @@ pub(crate) struct SessionSurface {
     /// from these — the fact-path twin of the legacy loop's
     /// `inject_turn_scoped_evidence`.
     pub(crate) targeted_paths: Arc<Mutex<Vec<String>>>,
+    pub(crate) prompt_prefix_cache: PromptPrefixCache,
     pub(crate) harness: Option<crate::meta_harness::HarnessComposeOptions>,
     pub(crate) host_harness_registry:
         Option<std::sync::Arc<dyn crate::meta_harness::HostHarnessRegistry>>,
     pub(crate) host_harness_assembler:
         Option<std::sync::Arc<dyn crate::meta_harness::HostHarnessAssembler>>,
+}
+
+/// Session-retained prepared user-turn prompts keyed by `(summary, prefix)` so
+/// earlier turns keep byte-identical `<memory>` prefixes across later turns and
+/// already-active memory IDs are not redundantly re-injected before compaction.
+#[derive(Clone, Debug)]
+pub(crate) struct CachedTurnPrompt {
+    pub(crate) summary: String,
+    pub(crate) prefix: Vec<String>,
+    pub(crate) effective_text: String,
+    pub(crate) recalled_memory_ids: Vec<String>,
+}
+
+pub(crate) type PromptPrefixCache = Arc<Mutex<Vec<CachedTurnPrompt>>>;
+
+const MAX_PROMPT_PREFIX_CACHE_ENTRIES: usize = 64;
+
+fn cached_prompt_overrides_and_active_memories(
+    cache: &PromptPrefixCache,
+    request: &CompletionRequest,
+    summary_offset: usize,
+) -> (
+    std::collections::HashMap<usize, String>,
+    std::collections::HashSet<String>,
+) {
+    let entries = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut overrides = std::collections::HashMap::new();
+    let mut active_memories = std::collections::HashSet::new();
+    for entry in entries.iter() {
+        if entry.summary == request.summary && request.messages.starts_with(&entry.prefix) {
+            if let Some(last) = entry.prefix.len().checked_sub(1) {
+                overrides.insert(last + summary_offset, entry.effective_text.clone());
+            }
+            for id in &entry.recalled_memory_ids {
+                active_memories.insert(id.clone());
+            }
+        }
+    }
+    (overrides, active_memories)
+}
+
+async fn assemble_turn_prompt_context(
+    surface: &SessionSurface,
+    request: &CompletionRequest,
+    raw_prompt: &str,
+) -> Result<(Option<Arc<PreparedPrompt>>, Option<String>), ActorError> {
+    let (_, active_memory_ids) =
+        cached_prompt_overrides_and_active_memories(&surface.prompt_prefix_cache, request, 0);
+    let (effective, augmented, recalled_memory_ids) = model_context_excluding(
+        surface,
+        raw_prompt,
+        request.messages.len(),
+        &active_memory_ids,
+    )
+    .await?;
+    let prepared = PreparedPrompt::capture(request, effective.clone());
+    if let Some(ref entry) = prepared {
+        if entry.text != raw_prompt || !recalled_memory_ids.is_empty() {
+            let mut entries = surface
+                .prompt_prefix_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            entries.retain(|existing| {
+                existing.summary == entry.summary && existing.prefix != entry.prefix
+            });
+            if entries.len() >= MAX_PROMPT_PREFIX_CACHE_ENTRIES {
+                let overflow = entries.len() + 1 - MAX_PROMPT_PREFIX_CACHE_ENTRIES;
+                entries.drain(..overflow);
+            }
+            entries.push(CachedTurnPrompt {
+                summary: entry.summary.clone(),
+                prefix: entry.prefix.clone(),
+                effective_text: entry.text.clone(),
+                recalled_memory_ids,
+            });
+        }
+    }
+    Ok((prepared.map(Arc::new), augmented))
 }
 
 /// Exports one portable checkpoint after a tool result lands on the log.
@@ -615,10 +696,9 @@ impl Completion for LiveCompletion {
                         .is_ok()
                     {
                         let prompt = latest_user_text(&request.messages);
-                        let (effective, augmented) =
-                            model_context(surface, &prompt, request.messages.len()).await?;
-                        prompt_override =
-                            PreparedPrompt::capture(&request, effective).map(Arc::new);
+                        let (prepared, augmented) =
+                            assemble_turn_prompt_context(surface, &request, &prompt).await?;
+                        prompt_override = prepared;
                         if let Some(augmented) = augmented.filter(|text| !text.is_empty()) {
                             let base = surface.agent.admitted_system_prompt();
                             let extras = augmented
@@ -661,9 +741,9 @@ impl Completion for LiveCompletion {
                     .is_ok()
                 {
                     let prompt = latest_user_text(&request.messages);
-                    let (effective, augmented) =
-                        model_context(surface, &prompt, request.messages.len()).await?;
-                    prompt_override = PreparedPrompt::capture(&request, effective).map(Arc::new);
+                    let (prepared, augmented) =
+                        assemble_turn_prompt_context(surface, &request, &prompt).await?;
+                    prompt_override = prepared;
                     if let Some(augmented) = augmented.filter(|text| !text.is_empty()) {
                         system = Some(match system {
                             Some(base) => format!("{base}\n{augmented}"),
@@ -755,11 +835,26 @@ impl Completion for LiveCompletion {
             }
             folded.extend(request.messages.iter().cloned());
             let summary_offset = usize::from(!request.summary.is_empty());
-            // Cached context belongs to its original user-line prefix, not a later answer or steer.
-            let prompt_index = prompt_override
+            // Cached context belongs to each original user-line prefix in the current
+            // uncompacted window so earlier `<memory>` prefixes stay KV-cache identical.
+            let mut prompt_overrides = surface
                 .as_ref()
-                .and_then(|prepared| prepared.source_index(&request))
-                .map(|index| index + summary_offset);
+                .map(|surface| {
+                    cached_prompt_overrides_and_active_memories(
+                        &surface.prompt_prefix_cache,
+                        &request,
+                        summary_offset,
+                    )
+                    .0
+                })
+                .unwrap_or_default();
+            if let Some((index, prepared)) = prompt_override.as_ref().and_then(|prepared| {
+                prepared
+                    .source_index(&request)
+                    .map(|i| (i + summary_offset, prepared))
+            }) {
+                prompt_overrides.insert(index, prepared.text.clone());
+            }
             let thread_facts = surface.as_ref().map(surface_thread_facts);
             let execution_control = match (&surface, &thread_facts) {
                 (Some(surface), Some(Ok(facts)))
@@ -804,14 +899,7 @@ impl Completion for LiveCompletion {
                     continue;
                 }
                 let (role, body) = split_folded_message(text);
-                let body = if Some(index) == prompt_index {
-                    prompt_override
-                        .as_ref()
-                        .map(|prepared| prepared.text.clone())
-                        .unwrap_or(body)
-                } else {
-                    body
-                };
+                let body = prompt_overrides.get(&index).cloned().unwrap_or(body);
                 if role == "tool" || role == "tool-error" {
                     if let Some((index, layout)) = recorded_tool_messages(
                         &mut recorded,
@@ -961,6 +1049,8 @@ impl Completion for LiveCompletion {
             let mut remaining_lookups = if deferred { 2 } else { 0 };
             let mut expanded = std::collections::BTreeSet::new();
             let mut repaired = false;
+            let mut active_client = Arc::clone(&client);
+            let mut reasoning_truncation_recovered = false;
             let (response, text_only) = loop {
                 use crate::harness_evidence::ModelPresentationApplicationV1;
                 use crate::tools::deferred_catalog;
@@ -1022,7 +1112,7 @@ impl Completion for LiveCompletion {
                         Ordering::SeqCst,
                     );
                     model_response(
-                        Arc::clone(&client),
+                        Arc::clone(&active_client),
                         messages.clone(),
                         system,
                         model_call::PresentedTools {
@@ -1119,6 +1209,30 @@ impl Completion for LiveCompletion {
                         messages.push(Message::user_wire("[host] Full tool definitions are available in this request. Use them to continue the original task."));
                         continue;
                     }
+                }
+                if !reasoning_truncation_recovered
+                    && !cancel.is_cancelled()
+                    && !surface
+                        .as_ref()
+                        .is_some_and(|surface| surface.cancel.is_cancelled())
+                    && response.output_truncated()
+                    && response.tool_calls().is_empty()
+                    && response.text().trim().is_empty()
+                {
+                    reasoning_truncation_recovered = true;
+                    active_client = active_client
+                        .with_minimal_reasoning()
+                        .unwrap_or_else(|| Arc::clone(&active_client));
+                    if let Some(surface) = &surface {
+                        apply_run_controls(surface, &mut messages).await?;
+                        if surface.cancel.is_cancelled() {
+                            break (response, text_only);
+                        }
+                    }
+                    messages.push(Message::user_wire(
+                        "[host] The previous response exhausted the output token limit during reasoning before emitting a tool call or answer. Keep reasoning brief and immediately emit the required tool call or concise answer.",
+                    ));
+                    continue;
                 }
                 if !text_only
                     || cancel.is_cancelled()

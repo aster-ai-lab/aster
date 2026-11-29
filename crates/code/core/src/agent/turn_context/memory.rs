@@ -1,27 +1,56 @@
 use super::*;
 
+pub(super) struct RecalledMemoryContext {
+    pub(super) context_results: Vec<ContextResult>,
+    pub(super) durable_identities: Vec<crate::durable_memory::DurableMemoryRecallIdentity>,
+    pub(super) emitted: Vec<(String, String, f32)>,
+    pub(super) returned: Vec<(String, String, f32)>,
+}
+
 impl crate::agent::TurnEngine {
-    pub(super) async fn recall_memory_context(
+    pub(super) async fn recall_memory_context_excluding(
         &self,
         effective_prompt: &str,
-        context_results: &mut Vec<ContextResult>,
-        event_tx: &Option<mpsc::Sender<AgentEvent>>,
-    ) -> (
-        Vec<crate::durable_memory::DurableMemoryRecallIdentity>,
-        Vec<(String, String, f32)>,
-    ) {
+        excluded_ids: &std::collections::HashSet<String>,
+    ) -> RecalledMemoryContext {
         let mut recalled = Vec::new();
         for record in self.config.outcome_ledger.active_recall() {
+            if excluded_ids.contains(&record.change_digest) {
+                continue;
+            }
             recalled.push((record.change_digest.clone(), record.constraint.clone(), 1.0));
         }
         let Some(ref memory) = self.config.memory else {
-            self.emit_recalled(event_tx, &recalled, effective_prompt)
-                .await;
-            return (Vec::new(), Vec::new());
+            return RecalledMemoryContext {
+                context_results: Vec::new(),
+                durable_identities: Vec::new(),
+                emitted: recalled,
+                returned: Vec::new(),
+            };
         };
 
-        let mut v1_items = match memory.recall_similar(effective_prompt, 5).await {
-            Ok(items) => items,
+        let (v1_outcome, durable_outcome) = if let Some(binding) = memory.durable_memory() {
+            let cancellation = self
+                .bound_invocation
+                .as_ref()
+                .map(|invocation| invocation.cancellation().clone())
+                .unwrap_or_default();
+            let (v1_res, durable_res) = tokio::join!(
+                memory.recall_similar(effective_prompt, 5),
+                binding.query_active_context_with_cancellation(effective_prompt, cancellation),
+            );
+            (v1_res, Some(durable_res))
+        } else {
+            (memory.recall_similar(effective_prompt, 5).await, None)
+        };
+
+        let mut v1_items = match v1_outcome {
+            Ok(mut items) => {
+                if !excluded_ids.is_empty() {
+                    items.retain(|item| !excluded_ids.contains(&item.id));
+                }
+                items
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to recall memory context");
                 Vec::new()
@@ -30,27 +59,36 @@ impl crate::agent::TurnEngine {
 
         let mut durable_batch = None;
         let mut durable_identities = Vec::new();
-        if let Some(binding) = memory.durable_memory() {
-            let cancellation = self
-                .bound_invocation
-                .as_ref()
-                .map(|invocation| invocation.cancellation().clone())
-                .unwrap_or_default();
-            match binding
-                .query_active_context_with_cancellation(effective_prompt, cancellation)
-                .await
-            {
-                Ok(batch) if !batch.result.is_empty() => {
-                    let active_content = batch
-                        .result
-                        .items
-                        .iter()
-                        .map(|item| normalized_memory_context(&item.content))
-                        .collect::<std::collections::HashSet<_>>();
-                    v1_items.retain(|item| {
-                        !active_content.contains(&normalized_memory_context(&item.content))
-                    });
-                    durable_batch = Some(batch);
+        if let Some(durable_res) = durable_outcome {
+            match durable_res {
+                Ok(mut batch) if !batch.result.is_empty() => {
+                    if !excluded_ids.is_empty() {
+                        let mut kept_items = Vec::with_capacity(batch.result.items.len());
+                        let mut kept_identities = Vec::with_capacity(batch.identities.len());
+                        for (identity, item) in batch.identities.into_iter().zip(batch.result.items)
+                        {
+                            if !excluded_ids.contains(&identity.node_id)
+                                && !excluded_ids.contains(&identity.item_id)
+                            {
+                                kept_identities.push(identity);
+                                kept_items.push(item);
+                            }
+                        }
+                        batch.identities = kept_identities;
+                        batch.result.items = kept_items;
+                    }
+                    if !batch.result.is_empty() {
+                        let active_content = batch
+                            .result
+                            .items
+                            .iter()
+                            .map(|item| normalized_memory_context(&item.content))
+                            .collect::<std::collections::HashSet<_>>();
+                        v1_items.retain(|item| {
+                            !active_content.contains(&normalized_memory_context(&item.content))
+                        });
+                        durable_batch = Some(batch);
+                    }
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -59,6 +97,7 @@ impl crate::agent::TurnEngine {
             }
         }
 
+        let mut context_results = Vec::new();
         if !v1_items.is_empty() {
             recalled.extend(v1_items.iter().map(|item| {
                 (
@@ -83,9 +122,12 @@ impl crate::agent::TurnEngine {
             context_results.push(batch.result);
         }
 
-        self.emit_recalled(event_tx, &recalled, effective_prompt)
-            .await;
-        (durable_identities, recalled)
+        RecalledMemoryContext {
+            context_results,
+            durable_identities,
+            emitted: recalled.clone(),
+            returned: recalled,
+        }
     }
 
     /// Record lexical usage telemetry for one turn's recalled memories.
@@ -109,7 +151,7 @@ impl crate::agent::TurnEngine {
         .await;
     }
 
-    async fn emit_recalled(
+    pub(super) async fn emit_recalled(
         &self,
         event_tx: &Option<mpsc::Sender<AgentEvent>>,
         recalled: &[(String, String, f32)],

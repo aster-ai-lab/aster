@@ -1,0 +1,7 @@
+{
+  "pid": 67314,
+  "parent_pid": 65268,
+  "workspace": "/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/.tmpLLJhfc/workspace 观察",
+  "binary": "/Volumes/GXF-Q-8T/aster/target/qualification/deloop-changing-feed-556c1268-4eb3-4856-8d6e-ffc2bcc9328f/aster-acp",
+  "scope": "actual Driver child; excludes build-id probes"
+}

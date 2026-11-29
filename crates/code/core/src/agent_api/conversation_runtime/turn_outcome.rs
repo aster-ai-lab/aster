@@ -446,6 +446,7 @@ pub(super) async fn prepare_pinned(
             reports: Arc::new(std::sync::Mutex::new(recorded_reports)),
             run_control,
             targeted_paths: Arc::new(std::sync::Mutex::new(Vec::new())),
+            prompt_prefix_cache: Arc::clone(&session.prompt_prefix_cache),
             harness: session.config.harness.clone(),
             host_harness_registry: session.config.host_harness_registry.clone(),
             host_harness_assembler: session.config.host_harness_assembler.clone(),

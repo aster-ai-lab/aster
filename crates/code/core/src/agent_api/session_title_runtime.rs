@@ -4,17 +4,52 @@ use crate::llm::structured::StructuredDirective;
 impl AgentSession {
     /// Generate the first session title without adding a user turn or executing tools.
     pub async fn generate_session_title(&self, prompt: &str) -> Option<String> {
-        if self.closed.load(std::sync::atomic::Ordering::Relaxed)
-            || self
-                .history()
-                .iter()
-                .filter(|message| message.role == "user")
-                .count()
-                != 1
-        {
+        let cancel = self.session_cancel.child_token();
+        self.generate_session_title_inner(prompt, false, true, cancel)
+            .await
+    }
+
+    /// Generate the first session title concurrently with Turn 1 execution,
+    /// before Turn 1 appends its user message to `session.history()`.
+    pub async fn generate_first_turn_title(
+        &self,
+        prompt: &str,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Option<String> {
+        let linked = self.session_cancel.child_token();
+        let combined = cancel.child_token();
+        let linked_for_cancel = linked.clone();
+        let combined_for_session = combined.clone();
+        let _link_drop = tokio::spawn(async move {
+            tokio::select! {
+                _ = linked_for_cancel.cancelled() => combined_for_session.cancel(),
+                _ = combined_for_session.cancelled() => {}
+            }
+        });
+        self.generate_session_title_inner(prompt, true, false, combined)
+            .await
+    }
+
+    async fn generate_session_title_inner(
+        &self,
+        prompt: &str,
+        allow_empty_history: bool,
+        save_after: bool,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> Option<String> {
+        let user_count = self
+            .history()
+            .iter()
+            .filter(|message| message.role == "user")
+            .count();
+        let eligible = if allow_empty_history {
+            user_count <= 1
+        } else {
+            user_count == 1
+        };
+        if self.closed.load(std::sync::atomic::Ordering::Relaxed) || !eligible {
             return None;
         }
-        let cancellation = self.session_cancel.child_token();
         let _cancel_on_drop = cancellation.clone().drop_guard();
         let agent_loop = super::agent_loop_runtime::build_agent_loop(self);
         let governed =
@@ -52,9 +87,11 @@ impl AgentSession {
                 client.complete_structured(&messages, Some(system), &tools, &directive),
             ) => result.ok()?.ok()?,
         };
-        super::session_persistence::SessionPersistenceContext::from_session(self)
-            .auto_save_if_enabled()
-            .await;
+        if save_after {
+            super::session_persistence::SessionPersistenceContext::from_session(self)
+                .auto_save_if_enabled()
+                .await;
+        }
         let mut calls = response
             .message
             .content

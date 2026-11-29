@@ -415,12 +415,19 @@ impl SessionActor {
             extra.insert("cancellationContext".to_string(), ctx);
         }
         let extra_meta = (!extra.is_empty()).then_some(extra);
+        let wire_kind = error_kind.map(|k| k.as_ref().to_string()).or_else(|| {
+            mapped
+                .as_ref()
+                .err()
+                .and_then(crate::sampling::error::error_kind_wire_str_from_error)
+                .map(str::to_owned)
+        });
         self.send_aster_notification_with_extra_meta(
-            crate::session::turn_completion::build_turn_completed(
+            crate::session::turn_completion::build_turn_completed_with_wire_kind(
                 prompt_id.clone(),
                 stop_reason,
                 agent_result,
-                error_kind,
+                wire_kind,
                 usage,
                 elapsed_ms,
             ),
@@ -515,8 +522,12 @@ impl SessionActor {
     }
 
     /// Whether a turn error is transient infra worth a goal retry.
-    /// Keys on the JSON-RPC code only (unlike `stop_failure_error_type`), so `-32603` counts as infra.
+    /// Keys on the JSON-RPC code only (unlike `stop_failure_error_type`), so `-32603` counts as infra,
+    /// unless `data.retryable == false` explicitly marks a deterministic refusal.
     pub(super) fn is_infra_turn_error(err: &acp::Error) -> bool {
+        if crate::sampling::error::error_is_explicitly_non_retryable(err) {
+            return false;
+        }
         matches!(
             i32::from(err.code),
             crate::sampling::error::RATE_LIMITED_ERROR_CODE | -32000 | -32603

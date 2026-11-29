@@ -449,59 +449,76 @@ impl AnthropicClient {
 
             let parsed: AnthropicResponse =
                 serde_json::from_str(&response).context("Failed to parse Anthropic response")?;
-
-            tracing::debug!(
-                stop_reason = ?parsed.stop_reason,
-                content_blocks = parsed.content.len(),
-                input_tokens = parsed.usage.input_tokens,
-                output_tokens = parsed.usage.output_tokens,
-                "Anthropic response received"
-            );
-
-            let content: Vec<ContentBlock> = parsed
-                .content
-                .into_iter()
-                .filter_map(|block| match block {
-                    AnthropicContentBlock::Text { text } => Some(ContentBlock::Text { text }),
-                    AnthropicContentBlock::ToolUse { id, name, input } => {
-                        Some(ContentBlock::ToolUse { id, name, input })
-                    }
-                    AnthropicContentBlock::Thinking { .. } => None,
-                })
-                .collect();
-
-            let llm_response = LlmResponse {
-                message: Message {
-                    role: "assistant".to_string(),
-                    content,
-                    reasoning_content: None,
-                    transcript_text: None,
-                    transcript_visibility: Default::default(),
-                },
-                usage: parsed.usage.token_usage(),
-                stop_reason: Some(parsed.stop_reason),
-                token_logprobs: Vec::new(),
-                meta: Some(LlmResponseMeta {
-                    provider: Some(self.provider_name.clone()),
-                    request_model: Some(self.model.clone()),
-                    request_url: Some(url.clone()),
-                    response_id: parsed.id,
-                    response_model: parsed.model,
-                    response_object: parsed.response_type,
-                    first_token_ms: None,
-                    duration_ms: Some(request_started_at.elapsed().as_millis() as u64),
-                }),
-            };
-
-            crate::telemetry::record_llm_usage(
-                llm_response.usage.prompt_tokens,
-                llm_response.usage.completion_tokens,
-                llm_response.usage.total_tokens,
-                llm_response.stop_reason.as_deref(),
-            );
-
-            Ok(llm_response)
+            Ok(Self::response_to_llm(
+                parsed,
+                &self.provider_name,
+                &self.model,
+                &url,
+                None,
+                request_started_at.elapsed().as_millis() as u64,
+            ))
         }
+    }
+
+    fn response_to_llm(
+        parsed: AnthropicResponse,
+        provider_name: &str,
+        request_model: &str,
+        request_url: &str,
+        first_token_ms: Option<u64>,
+        duration_ms: u64,
+    ) -> LlmResponse {
+        tracing::debug!(
+            stop_reason = ?parsed.stop_reason,
+            content_blocks = parsed.content.len(),
+            input_tokens = parsed.usage.input_tokens,
+            output_tokens = parsed.usage.output_tokens,
+            "Anthropic response received"
+        );
+
+        let content: Vec<ContentBlock> = parsed
+            .content
+            .into_iter()
+            .filter_map(|block| match block {
+                AnthropicContentBlock::Text { text } => Some(ContentBlock::Text { text }),
+                AnthropicContentBlock::ToolUse { id, name, input } => {
+                    Some(ContentBlock::ToolUse { id, name, input })
+                }
+                AnthropicContentBlock::Thinking { .. } => None,
+            })
+            .collect();
+
+        let llm_response = LlmResponse {
+            message: Message {
+                role: "assistant".to_string(),
+                content,
+                reasoning_content: None,
+                transcript_text: None,
+                transcript_visibility: Default::default(),
+            },
+            usage: parsed.usage.token_usage(),
+            stop_reason: Some(parsed.stop_reason),
+            token_logprobs: Vec::new(),
+            meta: Some(LlmResponseMeta {
+                provider: Some(provider_name.to_owned()),
+                request_model: Some(request_model.to_owned()),
+                request_url: Some(request_url.to_owned()),
+                response_id: parsed.id,
+                response_model: parsed.model,
+                response_object: parsed.response_type,
+                first_token_ms,
+                duration_ms: Some(duration_ms),
+            }),
+        };
+
+        crate::telemetry::record_llm_usage(
+            llm_response.usage.prompt_tokens,
+            llm_response.usage.completion_tokens,
+            llm_response.usage.total_tokens,
+            llm_response.stop_reason.as_deref(),
+        );
+
+        llm_response
     }
 }
 
@@ -542,6 +559,10 @@ impl LlmClient for AnthropicClient {
             return Some(std::sync::Arc::new(client));
         }
         None
+    }
+
+    fn model_generation_concurrency(&self) -> super::ModelGenerationConcurrency {
+        super::STATELESS_HTTP_GENERATION_CONCURRENCY
     }
 
     fn model_generation_pool(&self) -> Option<ModelGenerationPool> {
@@ -723,6 +744,8 @@ impl AnthropicClient {
                 let mut response_model = None;
                 let mut response_object = Some("message".to_string());
                 let mut first_token_ms = None;
+                let mut emitted_done = false;
+                let mut stream_failed = false;
 
                 loop {
                     let chunk_result = tokio::select! {
@@ -738,12 +761,14 @@ impl AnthropicClient {
                         Ok(c) => c,
                         Err(e) => {
                             tracing::error!("Stream error: {}", e);
+                            stream_failed = true;
                             break;
                         }
                     };
 
                     if let Err(error) = utf8_decoder.push_to(&chunk, &mut buffer) {
                         tracing::error!(%error, "Anthropic stream returned invalid UTF-8");
+                        stream_failed = true;
                         break;
                     }
 
@@ -934,6 +959,7 @@ impl AnthropicClient {
                                                     ),
                                                 }),
                                             };
+                                            emitted_done = true;
                                             let _ = tx.send(StreamEvent::Done(response)).await;
                                         }
                                         _ => {}
@@ -945,6 +971,27 @@ impl AnthropicClient {
                 }
                 if let Err(error) = utf8_decoder.finish() {
                     tracing::error!(%error, "Anthropic stream ended inside a UTF-8 code point");
+                } else if !emitted_done
+                    && !stream_failed
+                    && !stream_cancellation.is_cancelled()
+                    && !tx.is_closed()
+                {
+                    // Some Anthropic-compatible proxies (and test servers) ignore
+                    // `"stream": true` and return one complete JSON response body.
+                    let trimmed = buffer.trim();
+                    if trimmed.starts_with('{') {
+                        if let Ok(parsed) = serde_json::from_str::<AnthropicResponse>(trimmed) {
+                            let response = Self::response_to_llm(
+                                parsed,
+                                &provider_name,
+                                &request_model,
+                                &request_url,
+                                first_token_ms,
+                                request_started_at.elapsed().as_millis() as u64,
+                            );
+                            let _ = tx.send(StreamEvent::Done(response)).await;
+                        }
+                    }
                 }
             });
 

@@ -109,6 +109,7 @@ async fn surface() -> (
         reports: Default::default(),
         run_control: None,
         targeted_paths: Default::default(),
+        prompt_prefix_cache: Default::default(),
         harness: None,
         host_harness_registry: None,
         host_harness_assembler: None,

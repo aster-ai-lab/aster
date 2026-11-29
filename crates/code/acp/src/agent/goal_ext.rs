@@ -2,10 +2,311 @@
 
 use super::*;
 use crate::goal::{GoalLanguage, GoalSetupPhase};
-use std::cell::Cell;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-const GOAL_SETUP_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_GOAL_COMPACT_TIMEOUT_MS: u64 = 180_000;
+const DEFAULT_GOAL_PLANNING_IDLE_TIMEOUT_MS: u64 = 300_000;
+const DEFAULT_GOAL_PLANNING_HARD_CEILING_MS: u64 = 600_000;
+
+fn env_timeout_ms(var: &str) -> Option<u64> {
+    std::env::var(var)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+}
+
+fn bounded_timeout_duration(ms: u64) -> Duration {
+    const MAX_BOUNDED_MS: u64 = 365 * 24 * 3600 * 1_000;
+    if ms == 0 || ms > MAX_BOUNDED_MS {
+        Duration::from_millis(MAX_BOUNDED_MS)
+    } else {
+        Duration::from_millis(ms)
+    }
+}
+
+fn goal_compact_timeout() -> Duration {
+    bounded_timeout_duration(
+        env_timeout_ms("ASTER_GOAL_COMPACT_TIMEOUT_MS").unwrap_or(DEFAULT_GOAL_COMPACT_TIMEOUT_MS),
+    )
+}
+
+fn goal_planning_idle_timeout() -> Duration {
+    let ms = env_timeout_ms("ASTER_GOAL_PLANNING_IDLE_TIMEOUT_MS")
+        .or_else(|| env_timeout_ms("ASTER_LLM_STREAM_IDLE_TIMEOUT_MS"))
+        .unwrap_or(DEFAULT_GOAL_PLANNING_IDLE_TIMEOUT_MS);
+    bounded_timeout_duration(ms)
+}
+
+fn goal_planning_hard_ceiling() -> Duration {
+    bounded_timeout_duration(
+        env_timeout_ms("ASTER_GOAL_PLANNING_MAX_TIMEOUT_MS")
+            .unwrap_or(DEFAULT_GOAL_PLANNING_HARD_CEILING_MS),
+    )
+}
+
+async fn wait_for_goal_setup_timeout(
+    phase: Arc<StdMutex<Option<GoalSetupPhase>>>,
+    activity: Arc<tokio::sync::Notify>,
+    compact_timeout: Duration,
+    idle_timeout: Duration,
+    hard_ceiling: Duration,
+) -> Option<GoalSetupPhase> {
+    let compact_deadline = tokio::time::Instant::now() + compact_timeout;
+    loop {
+        let current_phase = *phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(current_phase, Some(GoalSetupPhase::Planning)) {
+            break;
+        }
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(compact_deadline) => {
+                return *phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            _ = activity.notified() => {}
+        }
+    }
+    let hard_deadline = tokio::time::Instant::now() + hard_ceiling;
+    let mut idle_deadline = (tokio::time::Instant::now() + idle_timeout).min(hard_deadline);
+    loop {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(idle_deadline) => return Some(GoalSetupPhase::Planning),
+            _ = activity.notified() => {
+                idle_deadline = (tokio::time::Instant::now() + idle_timeout).min(hard_deadline);
+            }
+        }
+    }
+}
+
+pub(super) fn goal_plan_required_error(language: GoalLanguage) -> acp::Error {
+    let message = match language {
+        GoalLanguage::Chinese => {
+            "当前会话有未确认计划的目标，无法直接执行普通对话。发送 /goal resume 生成并确认计划，或发送 /goal clear 取消目标。"
+        }
+        GoalLanguage::English => {
+            "This session has a bound goal without an accepted plan. Run /goal resume to generate and accept a plan, or /goal clear to cancel it."
+        }
+    };
+    acp::Error::invalid_params().data(serde_json::json!({
+        "error_kind": "goal_plan_required",
+        "kind": "goal_plan_required",
+        "code": aster_core::goal_control::GoalRefusal::HostDriverConflict.as_str(),
+        "message": message,
+        "retryable": false,
+        "recovery": {
+            "actions": ["/goal resume", "/goal clear"],
+        },
+    }))
+}
+
+pub(super) fn goal_paused_error(language: GoalLanguage) -> acp::Error {
+    let message = match language {
+        GoalLanguage::Chinese => {
+            "当前目标已暂停。发送 /goal resume 继续执行目标，或发送 /goal clear 取消目标。"
+        }
+        GoalLanguage::English => {
+            "The bound goal is paused. Run /goal resume to continue, or /goal clear to cancel it."
+        }
+    };
+    acp::Error::invalid_params().data(serde_json::json!({
+        "error_kind": "goal_paused",
+        "kind": "goal_paused",
+        "code": aster_core::goal_control::GoalRefusal::Paused.as_str(),
+        "message": message,
+        "retryable": false,
+        "recovery": {
+            "actions": ["/goal resume", "/goal clear"],
+        },
+    }))
+}
+
+pub(super) fn goal_refusal_acp_error(
+    refusal: aster_core::goal_control::GoalRefusal,
+    reason: &str,
+    language: GoalLanguage,
+) -> acp::Error {
+    use aster_core::goal_control::GoalRefusal as R;
+    match refusal {
+        R::HostDriverConflict => goal_plan_required_error(language),
+        R::Paused => goal_paused_error(language),
+        other => {
+            let error_kind = match other {
+                R::Waiting => "goal_waiting",
+                _ => "goal_refused",
+            };
+            let recovery = match other {
+                R::BudgetExhausted | R::DeadlineExpired => {
+                    Some(vec!["/goal status", "/goal clear"])
+                }
+                R::Waiting => Some(vec!["/goal status"]),
+                R::ConditionUnsupported => Some(vec!["/goal status", "/goal clear"]),
+                _ => None,
+            };
+            let mut payload = serde_json::Map::new();
+            payload.insert("error_kind".into(), serde_json::json!(error_kind));
+            payload.insert("kind".into(), serde_json::json!(error_kind));
+            payload.insert("code".into(), serde_json::json!(other.as_str()));
+            payload.insert(
+                "message".into(),
+                serde_json::json!(format!("{}: {reason}", other.as_str())),
+            );
+            payload.insert("retryable".into(), serde_json::json!(false));
+            if let Some(actions) = recovery {
+                payload.insert("recovery".into(), serde_json::json!({ "actions": actions }));
+            }
+            acp::Error::invalid_params().data(serde_json::Value::Object(payload))
+        }
+    }
+}
+
+fn goal_control_error_to_acp(
+    error: &aster_core::goal_control::GoalControlError,
+    language: GoalLanguage,
+) -> acp::Error {
+    match error {
+        aster_core::goal_control::GoalControlError::Refused { refusal, reason } => {
+            goal_refusal_acp_error(*refusal, reason, language)
+        }
+        other => acp::Error::invalid_params().data(serde_json::json!({
+            "error_kind": "goal_refused",
+            "kind": "goal_refused",
+            "code": "goal.refused",
+            "message": other.to_string(),
+            "retryable": false,
+        })),
+    }
+}
+
+fn planning_timeout_acp_error(
+    language: GoalLanguage,
+    stage: Option<GoalSetupPhase>,
+    goal_saved: bool,
+) -> acp::Error {
+    let message = match (language, stage, goal_saved) {
+        (GoalLanguage::English, Some(GoalSetupPhase::Planning), true) => {
+            "Goal planning timed out. The goal is saved. Run /goal resume to retry."
+        }
+        (GoalLanguage::English, Some(GoalSetupPhase::Planning), false) => {
+            "Goal planning timed out before saving the goal. Retry your /goal command."
+        }
+        (GoalLanguage::English, _, _) => "Goal setup timed out. Retry the goal command.",
+        (GoalLanguage::Chinese, Some(GoalSetupPhase::Planning), true) => {
+            "目标计划生成超时。目标已保存，发送 /goal resume 可重试。"
+        }
+        (GoalLanguage::Chinese, Some(GoalSetupPhase::Planning), false) => {
+            "目标计划生成超时，未保存目标，请重试 /goal 命令。"
+        }
+        (GoalLanguage::Chinese, _, _) => "目标初始化超时，请重试目标命令。",
+    };
+    let action = if goal_saved { "/goal resume" } else { "/goal" };
+    acp::Error::internal_error().data(serde_json::json!({
+        "error_kind": "goal_planning_timeout",
+        "kind": "goal_planning_timeout",
+        "code": "goal.planning_timeout",
+        "message": message,
+        "retryable": true,
+        "recovery": {
+            "actions": [action],
+            "goalSaved": goal_saved,
+        },
+    }))
+}
+
+pub(super) fn goal_anyhow_to_acp(error: &anyhow::Error, language: GoalLanguage) -> acp::Error {
+    if let Some(goal_error) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<aster_core::goal_control::GoalControlError>())
+    {
+        return goal_control_error_to_acp(goal_error, language);
+    }
+    let detail = format!("{error:#}");
+    if let Some((prefix, reason)) = detail.split_once(':') {
+        let trimmed = prefix.trim();
+        // Strip leading "Session error: " if wrapped by CodeError::Session.
+        let code = trimmed.strip_prefix("Session error: ").unwrap_or(trimmed);
+        if let Ok(refusal) = aster_core::goal_control::GoalRefusal::parse(code) {
+            return goal_refusal_acp_error(refusal, reason.trim(), language);
+        }
+    }
+    if detail.contains("goal.scope_too_large:") {
+        let message = match language {
+            GoalLanguage::Chinese => {
+                "当前对话历史过长，超出目标规划范围。请先执行 /compact 整理上下文，或发送 /new 新建会话后再试。"
+            }
+            GoalLanguage::English => {
+                "Conversation scope is too large for goal planning. Run /compact or start a /new session and retry."
+            }
+        };
+        return acp::Error::invalid_params().data(serde_json::json!({
+            "error_kind": "goal_refused",
+            "kind": "goal_refused",
+            "code": "goal.scope_too_large",
+            "message": message,
+            "retryable": false,
+            "recovery": { "actions": ["/compact", "/new"] },
+        }));
+    }
+    acp::Error::internal_error().data(detail)
+}
+
+pub(super) fn turn_failure_to_acp(message: &str, language: GoalLanguage) -> acp::Error {
+    let trimmed = message.trim();
+    if let Some((kind, code)) = if trimmed.starts_with("tool_effect_unresolved:") {
+        Some(("tool_effect_unresolved", "tool_effect_unresolved"))
+    } else if trimmed.starts_with("completion gate:") {
+        Some(("completion_gate", "completion_gate"))
+    } else {
+        None
+    } {
+        return acp::Error::internal_error().data(serde_json::json!({
+            "error_kind": kind,
+            "kind": kind,
+            "code": code,
+            "message": trimmed,
+            "retryable": false,
+        }));
+    }
+    if let Some((prefix, reason)) = trimmed.split_once(':') {
+        let code = prefix
+            .trim()
+            .strip_prefix("Session error: ")
+            .unwrap_or(prefix.trim());
+        if let Ok(refusal) = aster_core::goal_control::GoalRefusal::parse(code) {
+            return goal_refusal_acp_error(refusal, reason.trim(), language);
+        }
+        if code.starts_with("work_policy.") {
+            return acp::Error::invalid_params().data(serde_json::json!({
+                "error_kind": "work_policy_invalid",
+                "kind": "work_policy_invalid",
+                "code": code,
+                "message": trimmed,
+                "retryable": false,
+            }));
+        }
+    }
+    acp::Error::internal_error().data(trimmed.to_string())
+}
+
+pub(super) fn core_error_to_acp(
+    error: &aster_core::CodeError,
+    language: GoalLanguage,
+) -> acp::Error {
+    use std::error::Error as _;
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(goal_error) = cause.downcast_ref::<aster_core::goal_control::GoalControlError>()
+        {
+            return goal_control_error_to_acp(goal_error, language);
+        }
+        if cause.is::<aster_core::llm::structured::StructuredStreamIdleTimeout>() {
+            return planning_timeout_acp_error(language, Some(GoalSetupPhase::Planning), false);
+        }
+        source = cause.source();
+    }
+    turn_failure_to_acp(&error.to_string(), language)
+}
 
 impl AsterCodeAgent {
     pub(super) async fn goal_language(
@@ -81,55 +382,88 @@ impl AsterCodeAgent {
             }
             _ => self.goal_language(session_id).await,
         };
-        let goal_error = |error: anyhow::Error| {
-            let response = if error
-                .chain()
-                .any(|cause| cause.is::<aster_core::goal_control::GoalControlError>())
-            {
-                acp::Error::invalid_params()
-            } else {
-                acp::Error::internal_error()
-            };
-            response.data(format!("{error:#}"))
-        };
-        let phase = Cell::new(None);
+        let goal_error = |error: anyhow::Error| goal_anyhow_to_acp(&error, language);
+        let phase = Arc::new(StdMutex::new(None));
+        let activity = Arc::new(tokio::sync::Notify::new());
+        let phase_cb = Arc::clone(&phase);
+        let activity_cb = Arc::clone(&activity);
+        let activity_stream = Arc::clone(&activity);
+        let phase_key = key.clone();
         let started = Instant::now();
-        let setup = crate::goal::apply_bound_goal(session, &op, language, async |stage| {
-            phase.set(Some(stage));
-            tracing::info!(session_id = %key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup phase started");
-            let message = match (language, stage) {
-                (GoalLanguage::English, GoalSetupPhase::Compacting) => {
-                    "Summarizing conversation context…\n\n"
-                }
-                (GoalLanguage::English, GoalSetupPhase::Planning) => "Preparing the goal plan…\n\n",
-                (GoalLanguage::Chinese, GoalSetupPhase::Compacting) => "正在整理对话上下文…\n\n",
-                (GoalLanguage::Chinese, GoalSetupPhase::Planning) => "正在生成目标计划…\n\n",
-            };
-            self.emit_text(session_id, message, false).await;
-        });
-        let result = tokio::select! {
-            biased;
-            _ = self.wait_for_turn_cancel(&key, generation) => None,
-            result = tokio::time::timeout(GOAL_SETUP_TIMEOUT, setup) => Some(result),
-        };
-        let bound = match result {
-            Some(Ok(result)) => result.map_err(goal_error)?,
-            None => return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)),
-            Some(Err(_)) => {
-                let stage = phase.get();
-                tracing::warn!(session_id = %key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup timed out");
+        let setup = crate::goal::apply_bound_goal_with_activity(
+            session,
+            &op,
+            language,
+            async move |stage| {
+                *phase_cb
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stage);
+                activity_cb.notify_one();
+                tracing::info!(session_id = %phase_key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup phase started");
                 let message = match (language, stage) {
-                    (GoalLanguage::English, Some(GoalSetupPhase::Planning)) => {
-                        "Goal planning timed out. The goal is saved. Run /goal resume to retry."
+                    (GoalLanguage::English, GoalSetupPhase::Compacting) => {
+                        "Summarizing conversation context…\n\n"
                     }
-                    (GoalLanguage::English, _) => "Goal setup timed out. Retry the goal command.",
-                    (GoalLanguage::Chinese, Some(GoalSetupPhase::Planning)) => {
-                        "目标计划生成超时。目标已保存，发送 /goal resume 可重试。"
+                    (GoalLanguage::English, GoalSetupPhase::Planning) => {
+                        "Preparing the goal plan…\n\n"
                     }
-                    (GoalLanguage::Chinese, _) => "目标初始化超时，请重试目标命令。",
+                    (GoalLanguage::Chinese, GoalSetupPhase::Compacting) => {
+                        "正在整理对话上下文…\n\n"
+                    }
+                    (GoalLanguage::Chinese, GoalSetupPhase::Planning) => "正在生成目标计划…\n\n",
                 };
-                return Err(acp::Error::internal_error().data(message));
+                self.emit_text(session_id, message, false).await;
+            },
+            move || {
+                activity_stream.notify_one();
+            },
+        );
+        #[cfg(test)]
+        let planning_idle_timeout = self
+            .goal_planning_idle_timeout_override
+            .unwrap_or_else(goal_planning_idle_timeout);
+        #[cfg(not(test))]
+        let planning_idle_timeout = goal_planning_idle_timeout();
+        let timeout_watch = wait_for_goal_setup_timeout(
+            Arc::clone(&phase),
+            Arc::clone(&activity),
+            goal_compact_timeout(),
+            planning_idle_timeout,
+            goal_planning_hard_ceiling(),
+        );
+        enum SetupRace {
+            Cancelled,
+            Finished(anyhow::Result<Option<crate::goal::BoundGoalReply>>),
+            TimedOut(Option<GoalSetupPhase>),
+        }
+        let outcome = tokio::select! {
+            biased;
+            _ = self.wait_for_turn_cancel(&key, generation) => SetupRace::Cancelled,
+            stage = timeout_watch => SetupRace::TimedOut(stage),
+            result = setup => SetupRace::Finished(result),
+        };
+        let bound = match outcome {
+            SetupRace::Cancelled => {
+                return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))
             }
+            SetupRace::TimedOut(stage) => {
+                tracing::warn!(session_id = %key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup timed out");
+                let goal_saved = session.goal_definition().ok().flatten().is_some();
+                return Err(planning_timeout_acp_error(language, stage, goal_saved));
+            }
+            SetupRace::Finished(Err(error))
+                if error.chain().any(|cause| {
+                    cause.is::<aster_core::llm::structured::StructuredStreamIdleTimeout>()
+                }) =>
+            {
+                let stage = *phase
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                tracing::warn!(session_id = %key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup stream idle timed out");
+                let goal_saved = session.goal_definition().ok().flatten().is_some();
+                return Err(planning_timeout_acp_error(language, stage, goal_saved));
+            }
+            SetupRace::Finished(result) => result.map_err(goal_error)?,
         };
         if let Some(bound) = bound {
             self.goals.lock().await.remove(&key);
@@ -169,7 +503,7 @@ impl AsterCodeAgent {
                 let (run_id, response) = match session
                     .stream_goal_tick(&command)
                     .await
-                    .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?
+                    .map_err(|error| core_error_to_acp(&error, language))?
                 {
                     aster_core::GoalTickStream::Decided(decision) => {
                         drop(permit);
@@ -342,8 +676,7 @@ impl AsterCodeAgent {
         fn reply<T: serde::Serialize>(
             result: aster_core::error::Result<T>,
         ) -> acp::Result<Box<serde_json::value::RawValue>> {
-            let value =
-                result.map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
+            let value = result.map_err(|error| core_error_to_acp(&error, GoalLanguage::English))?;
             serde_json::value::to_raw_value(&value)
                 .map_err(|error| acp::Error::internal_error().data(error.to_string()))
         }

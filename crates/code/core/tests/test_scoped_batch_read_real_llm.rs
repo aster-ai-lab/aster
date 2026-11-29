@@ -27,6 +27,11 @@ use std::time::{Duration, Instant};
 
 use aster_core::verification::{VerificationCheck, VerificationReport, VerificationStatus};
 
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::Digest;
+    format!("{:x}", sha2::Sha256::digest(bytes.as_ref()))
+}
+
 const TIMEOUT: Duration = Duration::from_secs(240);
 const MAX_CALLS: usize = 8;
 const MAX_ESTIMATED_INPUT: usize = 24_000;
@@ -130,7 +135,7 @@ impl CompletionAttestor for ByteOracle {
                 return None;
             }
             let record = paths.iter().find(|p| p.path == path)?;
-            if record.content_digest != sha256::digest(&bytes) {
+            if record.content_digest != sha256_hex(&bytes) {
                 return None;
             }
         }
@@ -164,13 +169,13 @@ fn source_byte_oracle_refuses_partial_stale_or_incorrect_effects() {
             std::fs::write(workspace.path().join(path), after).unwrap();
             MutatedPathRecord {
                 path: path.to_string(),
-                content_digest: sha256::digest(after.as_bytes()),
+                content_digest: sha256_hex(after.as_bytes()),
             }
         })
         .collect();
     assert!(oracle.attest("effect-a", &paths[..1]).is_none());
     let mut stale = paths.clone();
-    stale[0].content_digest = sha256::digest("stale");
+    stale[0].content_digest = sha256_hex("stale");
     assert!(oracle.attest("effect-a", &stale).is_none());
     std::fs::write(workspace.path().join(SOURCE[0].0), SOURCE[0].1).unwrap();
     assert!(oracle.attest("effect-a", &paths).is_none());
@@ -468,19 +473,16 @@ async fn scenario(deny_mixed_batch: bool) {
                 assert_eq!(entries.len(), 1);
                 assert_eq!(entries[0]["present"], true);
                 assert_eq!(entries[0]["kind"], 0);
-                assert_eq!(
-                    entries[0]["content_digest"],
-                    sha256::digest(before.as_bytes())
-                );
+                assert_eq!(entries[0]["content_digest"], sha256_hex(before.as_bytes()));
                 if let Some(identity) = &change.before {
                     assert_eq!(
                         identity.content_digest.as_deref(),
-                        Some(format!("sha256:{}", sha256::digest(before.as_bytes())).as_str())
+                        Some(format!("sha256:{}", sha256_hex(before.as_bytes())).as_str())
                     );
                 }
                 assert_eq!(
                     change.after.content_digest.as_deref(),
-                    Some(format!("sha256:{}", sha256::digest(after.as_bytes())).as_str())
+                    Some(format!("sha256:{}", sha256_hex(after.as_bytes())).as_str())
                 );
                 changed.insert(change.path.clone());
             }

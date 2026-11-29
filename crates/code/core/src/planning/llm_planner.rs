@@ -4,12 +4,15 @@
 //! evaluation by sending structured prompts to an LLM and parsing JSON responses.
 //! Falls back to heuristic logic when no LLM client is available.
 
-use crate::llm::structured::{generate_blocking, StructuredMode, StructuredRequest};
+use crate::llm::structured::{
+    generate_blocking, generate_streaming_with_liveness, StructuredMode, StructuredRequest,
+};
 use crate::llm::{LlmClient, Message};
 use crate::planning::{AgentGoal, Complexity, ExecutionPlan, Task};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 /// Result of evaluating goal achievement
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -334,12 +337,24 @@ impl LlmPlanner {
         )
     }
 
-    pub(crate) async fn pre_analyze_goal(
+    pub(crate) async fn pre_analyze_goal_streaming(
         llm: &Arc<dyn LlmClient>,
         request: &StructuredRequest,
         prompt: &str,
+        cancellation: CancellationToken,
+        idle_timeout: Option<std::time::Duration>,
+        on_activity: &mut (dyn FnMut() + Send),
     ) -> Result<PreAnalysis> {
-        Self::run_pre_analysis(llm, request, prompt, true).await
+        Self::run_pre_analysis_streaming(
+            llm,
+            request,
+            prompt,
+            true,
+            cancellation,
+            idle_timeout,
+            on_activity,
+        )
+        .await
     }
 
     async fn pre_analyze_with_step_limit(
@@ -412,13 +427,41 @@ impl LlmPlanner {
         prompt: &str,
         goal_stages: bool,
     ) -> Result<PreAnalysis> {
-        let mut result = generate_blocking(&**llm, request)
+        let result = generate_blocking(&**llm, request)
             .await
             .context("LLM pre-analysis structured generation failed")?;
+        Self::finish_pre_analysis(result.object, prompt, goal_stages)
+    }
 
+    async fn run_pre_analysis_streaming(
+        llm: &Arc<dyn LlmClient>,
+        request: &StructuredRequest,
+        prompt: &str,
+        goal_stages: bool,
+        cancellation: CancellationToken,
+        idle_timeout: Option<std::time::Duration>,
+        on_activity: &mut (dyn FnMut() + Send),
+    ) -> Result<PreAnalysis> {
+        let result = generate_streaming_with_liveness(
+            &**llm,
+            request,
+            Box::new(|_| {}),
+            on_activity,
+            idle_timeout,
+            cancellation,
+        )
+        .await
+        .context("LLM pre-analysis structured generation failed")?;
+        Self::finish_pre_analysis(result.object, prompt, goal_stages)
+    }
+
+    fn finish_pre_analysis(
+        mut object: serde_json::Value,
+        prompt: &str,
+        goal_stages: bool,
+    ) -> Result<PreAnalysis> {
         if goal_stages {
-            let plan = result
-                .object
+            let plan = object
                 .get_mut("execution_plan")
                 .and_then(serde_json::Value::as_object_mut)
                 .context("Goal planning response has no plan object")?;
@@ -428,7 +471,7 @@ impl LlmPlanner {
             plan.insert("steps".into(), stages);
         }
 
-        Self::pre_analysis_from_value(result.object, prompt)
+        Self::pre_analysis_from_value(object, prompt)
             .context("Failed to parse pre-analysis JSON from LLM response")
     }
 

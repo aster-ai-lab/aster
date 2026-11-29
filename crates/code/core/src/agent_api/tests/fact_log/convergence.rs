@@ -1653,3 +1653,292 @@ async fn interrupted_read_only_tool_replays_safely_on_resume_without_duplicating
     session.close().await;
     agent.close().await;
 }
+
+struct ReasoningTruncationClient {
+    minimal_mode: bool,
+    minimal_creations: Arc<AtomicUsize>,
+    seen_minimal_flags: Arc<std::sync::Mutex<Vec<bool>>>,
+    seen_messages: Arc<std::sync::Mutex<Vec<Vec<Message>>>>,
+    responses: Arc<std::sync::Mutex<Vec<LlmResponse>>>,
+}
+
+#[async_trait]
+impl crate::llm::LlmClient for ReasoningTruncationClient {
+    async fn complete(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        _tools: &[ToolDefinition],
+    ) -> anyhow::Result<LlmResponse> {
+        let is_auxiliary = system.is_some_and(|s| {
+            s.contains("You suggest optional next questions")
+                || s.contains("You extract durable, reusable memory")
+        }) || messages
+            .first()
+            .is_some_and(|m| m.text().starts_with("At most 5 items."));
+        if is_auxiliary {
+            return Ok(text_response("{}"));
+        }
+        self.seen_minimal_flags
+            .lock()
+            .unwrap()
+            .push(self.minimal_mode);
+        self.seen_messages.lock().unwrap().push(messages.to_vec());
+        let mut responses = self.responses.lock().unwrap();
+        if responses.is_empty() {
+            Ok(text_response("unexpected fallback"))
+        } else {
+            Ok(responses.remove(0))
+        }
+    }
+
+    async fn complete_streaming(
+        &self,
+        _messages: &[Message],
+        _system: Option<&str>,
+        _tools: &[ToolDefinition],
+        _cancel_token: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<tokio::sync::mpsc::Receiver<crate::llm::StreamEvent>> {
+        anyhow::bail!("unused")
+    }
+
+    fn with_minimal_reasoning(&self) -> Option<Arc<dyn crate::llm::LlmClient>> {
+        self.minimal_creations.fetch_add(1, Ordering::SeqCst);
+        Some(Arc::new(Self {
+            minimal_mode: true,
+            minimal_creations: self.minimal_creations.clone(),
+            seen_minimal_flags: self.seen_minimal_flags.clone(),
+            seen_messages: self.seen_messages.clone(),
+            responses: self.responses.clone(),
+        }))
+    }
+}
+
+fn empty_truncated_response(reason: &str) -> LlmResponse {
+    LlmResponse {
+        message: Message::assistant(""),
+        usage: TokenUsage {
+            prompt_tokens: 10,
+            completion_tokens: 4096,
+            total_tokens: 4106,
+            ..TokenUsage::default()
+        },
+        stop_reason: Some(reason.to_string()),
+        token_logprobs: Vec::new(),
+        meta: None,
+    }
+}
+
+#[tokio::test]
+async fn reasoning_only_truncation_recovers_once_with_minimal_reasoning_and_fails_closed_twice() {
+    // (a) Single reasoning-only truncation triggers one minimal-reasoning retry with [host] hint.
+    let root_ok = tempfile::tempdir().unwrap();
+    let agent_ok = crate::Agent::from_config(test_config()).await.unwrap();
+    let minimal_creations_ok = Arc::new(AtomicUsize::new(0));
+    let seen_minimal_ok = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_msgs_ok = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client_ok = Arc::new(ReasoningTruncationClient {
+        minimal_mode: false,
+        minimal_creations: minimal_creations_ok.clone(),
+        seen_minimal_flags: seen_minimal_ok.clone(),
+        seen_messages: seen_msgs_ok.clone(),
+        responses: Arc::new(std::sync::Mutex::new(vec![
+            empty_truncated_response("length"),
+            text_response("Recovered cleanly."),
+        ])),
+    });
+    let session_ok = agent_ok
+        .build_session(
+            root_ok.path().to_str().unwrap().to_string(),
+            client_ok,
+            &crate::SessionOptions::new()
+                .with_session_id("reasoning-truncation-ok")
+                .with_planning(false)
+                .with_auto_compact(false)
+                .with_auto_delegation_enabled(false)
+                .with_continuation(false),
+        )
+        .unwrap();
+    let outcome = session_ok.send("answer briefly", None).await.unwrap();
+    session_ok.close().await;
+    agent_ok.close().await;
+    assert_eq!(outcome.text, "Recovered cleanly.");
+    assert!(minimal_creations_ok.load(Ordering::SeqCst) >= 1);
+    assert_eq!(*seen_minimal_ok.lock().unwrap(), vec![false, true]);
+    let second_msgs = seen_msgs_ok.lock().unwrap()[1].clone();
+    let recovery_prompt = second_msgs.last().unwrap().text();
+    assert!(
+        recovery_prompt.contains("[host]") && recovery_prompt.contains("reasoning"),
+        "expected [host] brief-reasoning prompt, got {recovery_prompt:?}"
+    );
+
+    // (b) Two consecutive empty truncated responses fail closed without looping.
+    let root_fail = tempfile::tempdir().unwrap();
+    let agent_fail = crate::Agent::from_config(test_config()).await.unwrap();
+    let minimal_creations_fail = Arc::new(AtomicUsize::new(0));
+    let seen_minimal_fail = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_msgs_fail = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client_fail = Arc::new(ReasoningTruncationClient {
+        minimal_mode: false,
+        minimal_creations: minimal_creations_fail.clone(),
+        seen_minimal_flags: seen_minimal_fail.clone(),
+        seen_messages: seen_msgs_fail.clone(),
+        responses: Arc::new(std::sync::Mutex::new(vec![
+            empty_truncated_response("max_tokens"),
+            empty_truncated_response("max_tokens"),
+            text_response("must not be reached"),
+        ])),
+    });
+    let session_fail = agent_fail
+        .build_session(
+            root_fail.path().to_str().unwrap().to_string(),
+            client_fail,
+            &crate::SessionOptions::new()
+                .with_session_id("reasoning-truncation-fail")
+                .with_planning(false)
+                .with_auto_compact(false)
+                .with_auto_delegation_enabled(false)
+                .with_continuation(false),
+        )
+        .unwrap();
+    let outcome_fail = session_fail.send("answer briefly", None).await.unwrap();
+    session_fail.close().await;
+    agent_fail.close().await;
+    assert_eq!(
+        outcome_fail.forced_stop,
+        Some(crate::harness_loop::ForcedStop::ResponseTruncated),
+        "expected fail-closed ResponseTruncated forced_stop"
+    );
+    assert_eq!(outcome_fail.usage.completion_tokens, 8192);
+    assert!(minimal_creations_fail.load(Ordering::SeqCst) >= 1);
+    assert_eq!(*seen_minimal_fail.lock().unwrap(), vec![false, true]);
+}
+
+#[tokio::test]
+async fn cross_turn_memory_prefix_stays_byte_identical_and_dedups_until_compaction() {
+    use aster_durable_memory::{InMemoryStore, MemoryItem, MemoryStore};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(InMemoryStore::new());
+    store
+        .store(MemoryItem::new("alpha project rule one"))
+        .await
+        .unwrap();
+
+    struct MemoryPrefixClient {
+        seen: Arc<std::sync::Mutex<Vec<super::RecordedRequest>>>,
+        responses: std::sync::Mutex<Vec<LlmResponse>>,
+    }
+
+    #[async_trait]
+    impl crate::llm::LlmClient for MemoryPrefixClient {
+        async fn complete(
+            &self,
+            messages: &[Message],
+            system: Option<&str>,
+            tools: &[ToolDefinition],
+        ) -> anyhow::Result<LlmResponse> {
+            if system == Some(crate::compaction::compaction_system_prompt()) {
+                return Ok(text_response("Compacted summary."));
+            }
+            let is_auxiliary = system.is_some_and(|s| {
+                s.contains("You suggest optional next questions")
+                    || s.contains("You extract durable, reusable memory")
+            }) || messages
+                .first()
+                .is_some_and(|m| m.text().starts_with("At most 5 items."));
+            if is_auxiliary {
+                return Ok(text_response("{\"items\":[]}"));
+            }
+            self.seen.lock().unwrap().push(super::RecordedRequest {
+                tools: tools.iter().map(|tool| tool.name.clone()).collect(),
+                messages: messages.to_vec(),
+                system: system.map(str::to_owned),
+            });
+            let mut responses = self.responses.lock().unwrap();
+            if responses.is_empty() {
+                Ok(text_response("done"))
+            } else {
+                Ok(responses.remove(0))
+            }
+        }
+
+        async fn complete_streaming(
+            &self,
+            _messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<tokio::sync::mpsc::Receiver<crate::llm::StreamEvent>> {
+            anyhow::bail!("unused")
+        }
+    }
+
+    let agent = crate::Agent::from_config(test_config()).await.unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client = Arc::new(MemoryPrefixClient {
+        seen: seen.clone(),
+        responses: std::sync::Mutex::new(vec![
+            text_response("Turn 1 acknowledged."),
+            text_response("Turn 2 acknowledged."),
+            text_response("Turn 3 acknowledged."),
+        ]),
+    });
+    let session = agent
+        .build_session(
+            root.path().to_string_lossy().to_string(),
+            client,
+            &crate::SessionOptions::new()
+                .with_session_id("prompt-prefix-memory-stability")
+                .with_memory(store.clone())
+                .with_planning(false)
+                .with_auto_compact(false)
+                .with_auto_delegation_enabled(false)
+                .with_continuation(false),
+        )
+        .unwrap();
+
+    session.send("check alpha one", None).await.unwrap();
+
+    // Seed a second memory before Turn 2; Turn 1's rendered prefix must stay byte-identical
+    // while Turn 2 recalls only the new memory (deduping the already-active Turn 1 memory).
+    store
+        .store(MemoryItem::new("alpha project rule two"))
+        .await
+        .unwrap();
+    session.send("check alpha two", None).await.unwrap();
+
+    // Compact resets the active window so a post-compaction turn can recall active memories again.
+    session.compact_conversation(None).await.unwrap();
+    session.send("check alpha again", None).await.unwrap();
+
+    session.close().await;
+    agent.close().await;
+
+    let recorded = seen.lock().unwrap();
+    assert_eq!(recorded.len(), 3, "expected 3 primary turn LLM calls");
+    let turn1_user = recorded[0].messages[0].text();
+    assert!(
+        turn1_user.contains("alpha project rule one") && turn1_user.contains("type=\"Memory\""),
+        "Turn 1 prompt should contain recalled memory one: {turn1_user:?}"
+    );
+    let turn2_prefix_user = recorded[1].messages[0].text();
+    assert_eq!(
+        turn2_prefix_user, turn1_user,
+        "Turn 2 must preserve Turn 1's <memory>-augmented user prompt byte-for-byte"
+    );
+    let turn2_current_user = recorded[1].messages[2].text();
+    assert!(
+        turn2_current_user.contains("alpha project rule two"),
+        "Turn 2 should recall the newly added memory: {turn2_current_user:?}"
+    );
+    assert!(
+        !turn2_current_user.contains("alpha project rule one"),
+        "Turn 2 must deduplicate memory already rendered in Turn 1: {turn2_current_user:?}"
+    );
+    let turn3_current_user = recorded[2].messages.last().unwrap().text();
+    assert!(
+        turn3_current_user.contains("alpha project rule one"),
+        "Post-compaction turn should recall memory one after window reset: {turn3_current_user:?}"
+    );
+}

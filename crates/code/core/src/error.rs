@@ -465,4 +465,21 @@ mod tests {
         *guard = 100;
         assert_eq!(*guard, 100);
     }
+
+    #[test]
+    fn internal_error_preserves_source_chain_for_downcasting() {
+        let inner = anyhow::anyhow!(crate::goal_control::GoalControlError::Refused {
+            refusal: crate::goal_control::GoalRefusal::HostDriverConflict,
+            reason: "goal execution requires an admitted plan",
+        });
+        let code_err: CodeError = inner.into();
+        let outer = anyhow::Error::from(code_err);
+        assert!(outer.chain().any(|cause| matches!(
+            cause.downcast_ref::<crate::goal_control::GoalControlError>(),
+            Some(crate::goal_control::GoalControlError::Refused {
+                refusal: crate::goal_control::GoalRefusal::HostDriverConflict,
+                ..
+            })
+        )));
+    }
 }

@@ -244,6 +244,21 @@ pub fn error_kind_str_from_error(err: &acp::Error) -> Option<&str> {
     err.data.as_ref()?.get(ERROR_KIND_DATA_KEY)?.as_str()
 }
 
+/// Raw `error_kind` (or fallback `kind`) tag carried on `acp::Error.data`,
+/// preserving non-`SamplingErrorKind` tags such as `goal_plan_required` across the wire.
+pub fn error_kind_wire_str_from_error(err: &acp::Error) -> Option<&str> {
+    error_kind_str_from_error(err).or_else(|| err.data.as_ref()?.get("kind")?.as_str())
+}
+
+/// True when `acp::Error.data` explicitly declares `"retryable": false`.
+pub fn error_is_explicitly_non_retryable(err: &acp::Error) -> bool {
+    err.data
+        .as_ref()
+        .and_then(|data| data.get("retryable"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+}
+
 pub fn error_code_from_data(err: &acp::Error) -> Option<&str> {
     err.data.as_ref()?.get(ERROR_CODE_DATA_KEY)?.as_str()
 }
@@ -974,5 +989,26 @@ mod tests {
             serde_json::Value::String("model not found".into())
         );
         assert_eq!(error_kind, None);
+    }
+
+    #[test]
+    fn explicit_non_retryable_flag_and_wire_kind_are_extracted() {
+        let err = acp::Error::internal_error().data(serde_json::json!({
+            "error_kind": "goal_plan_required",
+            "code": "goal.host_driver_conflict",
+            "message": "Run /goal resume or /goal clear.",
+            "retryable": false
+        }));
+        assert_eq!(
+            error_kind_wire_str_from_error(&err),
+            Some("goal_plan_required")
+        );
+        assert!(error_is_explicitly_non_retryable(&err));
+
+        let retryable_err = acp::Error::internal_error().data(serde_json::json!({
+            "error_kind": "goal_planning_timeout",
+            "retryable": true
+        }));
+        assert!(!error_is_explicitly_non_retryable(&retryable_err));
     }
 }

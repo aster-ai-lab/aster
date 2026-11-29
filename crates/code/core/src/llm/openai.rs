@@ -765,6 +765,10 @@ impl LlmClient for OpenAiClient {
         })
     }
 
+    fn model_generation_concurrency(&self) -> super::ModelGenerationConcurrency {
+        super::STATELESS_HTTP_GENERATION_CONCURRENCY
+    }
+
     fn model_generation_pool(&self) -> Option<ModelGenerationPool> {
         ModelGenerationPool::for_endpoint(
             &self.provider_name,

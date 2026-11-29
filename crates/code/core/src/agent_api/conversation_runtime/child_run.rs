@@ -62,6 +62,7 @@ impl ChildRun {
             reports: Arc::new(std::sync::Mutex::new(Vec::new())),
             run_control: None,
             targeted_paths: Arc::new(std::sync::Mutex::new(Vec::new())),
+            prompt_prefix_cache: Default::default(),
             harness: None,
             host_harness_registry: None,
             host_harness_assembler: None,

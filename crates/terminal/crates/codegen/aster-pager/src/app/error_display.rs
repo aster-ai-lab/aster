@@ -23,6 +23,12 @@ pub(crate) enum WireErrorType {
     ToolEffectUnresolved,
     ToolProgressBlocked,
     PriorVerificationPending,
+    GoalPlanRequired,
+    GoalPaused,
+    GoalRefused,
+    GoalPlanningTimeout,
+    WorkPolicyInvalid,
+    CompletionGate,
     Other,
 }
 
@@ -37,6 +43,12 @@ impl WireErrorType {
             "tool_effect_unresolved" => Self::ToolEffectUnresolved,
             "run.tool_refusal_cycle" | "run.tool_state_cycle" => Self::ToolProgressBlocked,
             "prior_verification_pending" => Self::PriorVerificationPending,
+            "goal_plan_required" => Self::GoalPlanRequired,
+            "goal_paused" => Self::GoalPaused,
+            "goal_refused" | "goal_waiting" => Self::GoalRefused,
+            "goal_planning_timeout" => Self::GoalPlanningTimeout,
+            "work_policy_invalid" => Self::WorkPolicyInvalid,
+            "completion_gate" => Self::CompletionGate,
             "auth_transient" => Self::AuthTransient,
             "legacy_auth" => Self::LegacyAuth,
             s if s == aster_shell::extensions::notification::CONTEXT_LENGTH_ERROR_TYPE => {
@@ -175,9 +187,51 @@ pub(crate) fn format_request_failure(
             detail: String::new(),
             wire: if raw.contains("tool_effect_unresolved:") {
                 WireErrorType::ToolEffectUnresolved
+            } else if raw.contains("completion gate:") {
+                error_type.unwrap_or(WireErrorType::CompletionGate)
             } else {
                 error_type.unwrap_or(WireErrorType::Other)
             },
+        };
+    }
+    if error_type == Some(WireErrorType::CompletionGate) {
+        return FormattedRequestFailure {
+            status: None,
+            headline: clean_detail(raw)
+                .unwrap_or_else(|| "Completion gate blocked the turn".to_string()),
+            detail: String::new(),
+            wire: WireErrorType::CompletionGate,
+        };
+    }
+    if matches!(
+        error_type,
+        Some(
+            WireErrorType::GoalPlanRequired
+                | WireErrorType::GoalPaused
+                | WireErrorType::GoalRefused
+                | WireErrorType::WorkPolicyInvalid
+                | WireErrorType::GoalPlanningTimeout
+        )
+    ) {
+        let wire = error_type.unwrap_or(WireErrorType::Other);
+        let text = raw.trim();
+        let fallback = match wire {
+            WireErrorType::GoalPlanRequired => "Goal execution requires an accepted plan.",
+            WireErrorType::GoalPaused => "Goal is paused. Run /goal resume or /goal clear.",
+            WireErrorType::GoalRefused => "Goal command refused.",
+            WireErrorType::WorkPolicyInvalid => "Work policy validation failed.",
+            WireErrorType::GoalPlanningTimeout => "Goal planning timed out.",
+            _ => "Request failed.",
+        };
+        return FormattedRequestFailure {
+            status: None,
+            headline: if text.is_empty() {
+                fallback.to_string()
+            } else {
+                crate::app::effects::sanitize_user_error(text)
+            },
+            detail: String::new(),
+            wire,
         };
     }
     if error_type == Some(WireErrorType::ToolEffectUnresolved) {
@@ -408,7 +462,14 @@ fn compose_detail(why: Option<&str>, action: Option<&str>) -> String {
 /// mid-word cut (`does not co. Try sending again.`).
 fn join_sentence(why: &str) -> String {
     let why = why.trim_end();
-    if why.ends_with('…') || why.ends_with("...") {
+    if why.ends_with('…')
+        || why.ends_with("...")
+        || why.ends_with('。')
+        || why.ends_with('！')
+        || why.ends_with('？')
+        || why.ends_with('!')
+        || why.ends_with('?')
+    {
         why.to_string()
     } else {
         format!("{}.", why.strip_suffix('.').unwrap_or(why))
@@ -1193,5 +1254,52 @@ mod tests {
             .headline,
             "Request failed"
         );
+    }
+
+    #[test]
+    fn goal_and_gate_wire_types_never_suggest_resend_and_cjk_punctuation_stays_clean() {
+        for (raw_kind, expected_wire, msg) in [
+            (
+                "goal_plan_required",
+                WireErrorType::GoalPlanRequired,
+                "当前会话有未确认计划的目标，发送 /goal resume 或 /goal clear。",
+            ),
+            (
+                "goal_paused",
+                WireErrorType::GoalPaused,
+                "目标已暂停，发送 /goal resume 继续。",
+            ),
+            (
+                "goal_refused",
+                WireErrorType::GoalRefused,
+                "goal.budget_exhausted: execution limit reached",
+            ),
+            (
+                "work_policy_invalid",
+                WireErrorType::WorkPolicyInvalid,
+                "work_policy.invalid: policy mismatch",
+            ),
+            (
+                "goal_planning_timeout",
+                WireErrorType::GoalPlanningTimeout,
+                "目标计划生成超时，未保存目标，请重试 /goal 命令。",
+            ),
+            (
+                "completion_gate",
+                WireErrorType::CompletionGate,
+                "completion gate: verification missing",
+            ),
+        ] {
+            let wire = wire_error_kind(Some(raw_kind));
+            assert_eq!(wire, Some(expected_wire));
+            let formatted = format_request_failure(None, wire, msg);
+            assert_eq!(formatted.wire, expected_wire);
+            assert!(!formatted.message().contains("Try sending again"));
+            assert!(!formatted.message().contains("。."));
+            assert!(!formatted.message().contains("Request failed:"));
+        }
+        assert_eq!(join_sentence("目标已完成。"), "目标已完成。");
+        assert_eq!(join_sentence("继续？"), "继续？");
+        assert_eq!(join_sentence("注意！"), "注意！");
     }
 }

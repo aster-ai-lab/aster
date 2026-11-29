@@ -18,6 +18,24 @@ pub(crate) fn build_turn_completed(
     usage: Option<crate::extensions::notification::PromptUsage>,
     elapsed_ms: Option<u64>,
 ) -> SessionUpdate {
+    build_turn_completed_with_wire_kind(
+        prompt_id,
+        stop_reason,
+        agent_result,
+        error_kind.map(|k| k.as_ref().to_string()),
+        usage,
+        elapsed_ms,
+    )
+}
+
+pub(crate) fn build_turn_completed_with_wire_kind(
+    prompt_id: String,
+    stop_reason: serde_json::Value,
+    agent_result: serde_json::Value,
+    error_kind: Option<String>,
+    usage: Option<crate::extensions::notification::PromptUsage>,
+    elapsed_ms: Option<u64>,
+) -> SessionUpdate {
     SessionUpdate::TurnCompleted {
         prompt_id,
         stop_reason: json_to_string(stop_reason),
@@ -25,7 +43,7 @@ pub(crate) fn build_turn_completed(
             serde_json::Value::Null => None,
             other => Some(json_to_string(other)),
         },
-        error_kind: error_kind.map(|k| k.as_ref().to_string()),
+        error_kind,
         usage,
         elapsed_ms,
     }
@@ -47,12 +65,18 @@ pub fn prompt_complete_payload(
         "stopReason": stop_reason,
         "agentResult": agent_result,
     });
-    if let Some(kind) = error_kind
+    let wire_kind = error_kind.as_ref().map(|kind| kind.as_ref()).or_else(|| {
+        result
+            .as_ref()
+            .err()
+            .and_then(crate::sampling::error::error_kind_wire_str_from_error)
+    });
+    if let Some(kind) = wire_kind
         && let Some(obj) = payload.as_object_mut()
     {
         obj.insert(
             crate::extensions::notification::PROMPT_COMPLETE_ERROR_KIND_KEY.to_string(),
-            serde_json::json!(kind.as_ref()),
+            serde_json::json!(kind),
         );
     }
     payload

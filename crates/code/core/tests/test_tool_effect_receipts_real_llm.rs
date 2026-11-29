@@ -62,6 +62,11 @@ struct ReceiptWriteTool {
     mode: ToolMode,
 }
 
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::Digest;
+    format!("{:x}", sha2::Sha256::digest(bytes.as_ref()))
+}
+
 fn sync_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
@@ -79,7 +84,7 @@ fn retain_fact_snapshot(root: &Path, phase: &str, session: &str, facts: &[aster_
         .map(|value| value.lines().count());
     let file_digest = std::fs::read(root.join("workspace").join(FILE_NAME))
         .ok()
-        .map(|bytes| format!("sha256:{}", sha256::digest(bytes)));
+        .map(|bytes| format!("sha256:{}", sha256_hex(bytes)));
     let prepared_status = preparations(facts)
         .into_iter()
         .map(|prepared| {
@@ -502,7 +507,7 @@ async fn real_llm_write_before_result_crash_recovers_unknown_without_reexecution
         FILE_BYTES
     );
     sync_write(&root.join("oracle-crash.json"), &serde_json::to_vec_pretty(&json!({
-        "model":model, "executions":1, "file_digest":sha256::digest(FILE_BYTES),
+        "model":model, "executions":1, "file_digest":sha256_hex(FILE_BYTES),
         "original_preparation":prepared[0], "terminal":original[0], "successful_settlement_markers":0,
         "usage_scope":"observed child and recovery usage events retained separately; unobserved usage/cost unknown",
     })).unwrap()).unwrap();
@@ -569,7 +574,7 @@ async fn real_llm_failed_write_retains_complete_byte_receipt_and_refuses_narrati
     assert!(known.effects.unresolved_external_operations.is_empty());
     let actual_bytes = std::fs::read(workspace.join(FILE_NAME)).unwrap();
     assert_eq!(actual_bytes, FILE_BYTES);
-    let expected_digest = format!("sha256:{}", sha256::digest(&actual_bytes));
+    let expected_digest = format!("sha256:{}", sha256_hex(&actual_bytes));
     sync_write(
         &root.join("oracle-failed-write-observation.json"),
         &serde_json::to_vec_pretty(&json!({
@@ -599,7 +604,7 @@ async fn real_llm_failed_write_retains_complete_byte_receipt_and_refuses_narrati
     sync_write(
         &root.join("oracle-failed-write.json"),
         &serde_json::to_vec_pretty(&json!({
-            "model":model, "executions":1, "file_digest":sha256::digest(FILE_BYTES),
+            "model":model, "executions":1, "file_digest":sha256_hex(FILE_BYTES),
             "known_failed_terminal":known, "successful_settlement_markers":0,
         }))
         .unwrap(),

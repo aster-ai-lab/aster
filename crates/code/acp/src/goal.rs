@@ -335,11 +335,22 @@ fn control_command(
 /// Bound sessions use the original Core facts, never the legacy workspace file.
 /// A first `set` binds the exact explicit task; `set` and `resume` wake the
 /// original bounded driver. Core gates each slice on the trusted host policy.
+#[cfg(test)]
 pub(crate) async fn apply_bound_goal(
     session: &aster_core::AgentSession,
     op: &GoalOp,
     language: GoalLanguage,
+    report_progress: impl AsyncFnMut(GoalSetupPhase),
+) -> anyhow::Result<Option<BoundGoalReply>> {
+    apply_bound_goal_with_activity(session, op, language, report_progress, || {}).await
+}
+
+pub(crate) async fn apply_bound_goal_with_activity(
+    session: &aster_core::AgentSession,
+    op: &GoalOp,
+    language: GoalLanguage,
     mut report_progress: impl AsyncFnMut(GoalSetupPhase),
+    mut on_activity: impl FnMut() + Send,
 ) -> anyhow::Result<Option<BoundGoalReply>> {
     let created = if let GoalOp::Set(task) = op {
         if session.goal_definition()?.is_none()
@@ -347,7 +358,8 @@ pub(crate) async fn apply_bound_goal(
                 .await?
                 .is_none()
         {
-            bind_task_goal(session, task, &mut report_progress).await?;
+            bind_task_goal_with_activity(session, task, &mut report_progress, &mut on_activity)
+                .await?;
             true
         } else {
             false
@@ -375,7 +387,13 @@ pub(crate) async fn apply_bound_goal(
             }
             tick = !matches!(current.state, GoalState::Completed | GoalState::Cancelled);
             if tick && current.import_source.is_none() && current.plan.is_none() {
-                bind_task_goal(session, &current.goal.description, &mut report_progress).await?;
+                bind_task_goal_with_activity(
+                    session,
+                    &current.goal.description,
+                    &mut report_progress,
+                    &mut on_activity,
+                )
+                .await?;
                 current = session
                     .goal_definition()?
                     .ok_or_else(|| anyhow::anyhow!("goal.not_found"))?;
@@ -570,12 +588,24 @@ pub(crate) async fn bound_goal_step(
 pub(crate) async fn bind_task_goal(
     session: &aster_core::AgentSession,
     task: &str,
+    report_progress: impl AsyncFnMut(GoalSetupPhase),
+) -> anyhow::Result<GoalControlCommandV1> {
+    bind_task_goal_with_activity(session, task, report_progress, || {}).await
+}
+
+/// Bind the explicit objective and exact context facts after computing the
+/// proposal in memory so failed/timed-out/cancelled planning leaves zero
+/// half-baked Goal facts in the session log.
+pub(crate) async fn bind_task_goal_with_activity(
+    session: &aster_core::AgentSession,
+    task: &str,
     mut report_progress: impl AsyncFnMut(GoalSetupPhase),
+    mut on_activity: impl FnMut() + Send,
 ) -> anyhow::Result<GoalControlCommandV1> {
     use aster_core::goal_control::{GoalDefinitionCommandV1, GoalPlanCommandV1};
     use aster_core::planning::AgentGoal;
     let criterion = "Every requirement of the task holds in the workspace.";
-    let definition = if let Some(current) = session.goal_definition()? {
+    let (definition, precomputed_plan) = if let Some(current) = session.goal_definition()? {
         anyhow::ensure!(
             current.goal.description == task,
             "goal.conflict: the bound objective differs"
@@ -583,7 +613,7 @@ pub(crate) async fn bind_task_goal(
         if current.plan_accepted {
             return bound_tick_command(session)?.ok_or_else(|| anyhow::anyhow!("goal.not_found"));
         }
-        current
+        (current, None)
     } else {
         let thread = aster_core::fact_control::thread_for_session(session.session_id());
         let source_sequences = || {
@@ -603,7 +633,7 @@ pub(crate) async fn bind_task_goal(
             scope_fact_sequences.len() <= 32,
             "goal.scope_too_large: compact the conversation before binding its plan"
         );
-        session.apply_goal_definition_for_planning(GoalDefinitionCommandV1 {
+        let draft = GoalDefinitionCommandV1 {
             kind: GoalCommandKindV1::Create,
             import_source: None,
             operation_id: "unattended-create".into(),
@@ -619,7 +649,13 @@ pub(crate) async fn bind_task_goal(
             expected_goal_revision: None,
             expected_plan_revision: None,
             expected_goal_sequence: None,
-        })?
+        };
+        report_progress(GoalSetupPhase::Planning).await;
+        let plan = session
+            .preview_goal_plan_with_activity(&draft, &mut on_activity)
+            .await?;
+        let created = session.apply_goal_definition_for_planning(draft)?;
+        (created, Some(plan))
     };
     let mut proposal = GoalPlanCommandV1 {
         kind: GoalCommandKindV1::ProposePlan,
@@ -637,8 +673,15 @@ pub(crate) async fn bind_task_goal(
     let proposed = if definition.plan.is_some() {
         definition
     } else {
-        report_progress(GoalSetupPhase::Planning).await;
-        proposal.plan = Some(session.generate_goal_plan().await?);
+        proposal.plan = Some(match precomputed_plan {
+            Some(plan) => plan,
+            None => {
+                report_progress(GoalSetupPhase::Planning).await;
+                session
+                    .generate_goal_plan_with_activity(&mut on_activity)
+                    .await?
+            }
+        });
         session.apply_goal_plan(proposal.clone())?
     };
     proposal.kind = GoalCommandKindV1::AcceptPlan;

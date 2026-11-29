@@ -563,6 +563,7 @@ fn finish_agent_session(
         runtime_output_language: std::sync::Mutex::new(None),
         session_review,
         review_scenarios,
+        prompt_prefix_cache: Arc::new(std::sync::Mutex::new(Vec::new())),
     };
     session.refresh_task_delegation_tools();
     Ok(session)

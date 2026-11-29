@@ -389,3 +389,138 @@ async fn prepare_turn_context_keeps_recalled_memories_out_of_system_for_kv_cache
         .contains("Remembered fact for: second question"));
     assert!(t2.effective_prompt.contains("second question"));
 }
+
+#[tokio::test]
+async fn prepare_turn_context_runs_providers_and_memory_recall_concurrently() {
+    use aster_durable_memory::{InMemoryStore, MemoryItem, MemoryStore, PrunePolicy};
+
+    struct SlowProvider;
+    #[async_trait::async_trait]
+    impl crate::context::ContextProvider for SlowProvider {
+        fn name(&self) -> &str {
+            "slow-provider"
+        }
+        async fn query(
+            &self,
+            _query: &crate::context::ContextQuery,
+        ) -> anyhow::Result<crate::context::ContextResult> {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let mut res = crate::context::ContextResult::new("slow-provider");
+            res.add_item(crate::context::ContextItem::new(
+                "doc-1",
+                crate::context::ContextType::Resource,
+                "Slow provider doc",
+            ));
+            Ok(res)
+        }
+    }
+
+    struct SlowMemoryStore(InMemoryStore);
+    #[async_trait::async_trait]
+    impl MemoryStore for SlowMemoryStore {
+        async fn store(&self, item: MemoryItem) -> anyhow::Result<()> {
+            self.0.store(item).await
+        }
+        async fn retrieve(&self, id: &str) -> anyhow::Result<Option<MemoryItem>> {
+            self.0.retrieve(id).await
+        }
+        async fn search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<MemoryItem>> {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            self.0.search(query, limit).await
+        }
+        async fn search_by_tags(
+            &self,
+            tags: &[String],
+            limit: usize,
+        ) -> anyhow::Result<Vec<MemoryItem>> {
+            self.0.search_by_tags(tags, limit).await
+        }
+        async fn get_recent(&self, limit: usize) -> anyhow::Result<Vec<MemoryItem>> {
+            self.0.get_recent(limit).await
+        }
+        async fn get_important(
+            &self,
+            threshold: f32,
+            limit: usize,
+        ) -> anyhow::Result<Vec<MemoryItem>> {
+            self.0.get_important(threshold, limit).await
+        }
+        async fn delete(&self, id: &str) -> anyhow::Result<()> {
+            self.0.delete(id).await
+        }
+        async fn clear(&self) -> anyhow::Result<()> {
+            self.0.clear().await
+        }
+        async fn count(&self) -> anyhow::Result<usize> {
+            self.0.count().await
+        }
+        async fn prune(&self, policy: &PrunePolicy) -> anyhow::Result<usize> {
+            self.0.prune(policy).await
+        }
+    }
+
+    struct DummyClient;
+    #[async_trait::async_trait]
+    impl crate::llm::LlmClient for DummyClient {
+        async fn complete(
+            &self,
+            _messages: &[crate::llm::Message],
+            _system: Option<&str>,
+            _tools: &[crate::llm::ToolDefinition],
+        ) -> anyhow::Result<crate::llm::LlmResponse> {
+            anyhow::bail!("unused")
+        }
+        async fn complete_streaming(
+            &self,
+            _messages: &[crate::llm::Message],
+            _system: Option<&str>,
+            _tools: &[crate::llm::ToolDefinition],
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<tokio::sync::mpsc::Receiver<crate::llm::StreamEvent>> {
+            anyhow::bail!("unused")
+        }
+    }
+
+    let store = std::sync::Arc::new(SlowMemoryStore(InMemoryStore::new()));
+    store
+        .store(MemoryItem::new("concurrent memory rule"))
+        .await
+        .unwrap();
+
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = crate::agent::AgentLoop::new(
+        std::sync::Arc::new(DummyClient),
+        std::sync::Arc::new(crate::tools::ToolExecutor::new(
+            tmp.path().display().to_string(),
+        )),
+        crate::tools::ToolContext::new(tmp.path().to_path_buf()),
+        crate::agent::AgentConfig {
+            context_providers: vec![std::sync::Arc::new(SlowProvider)],
+            memory: Some(std::sync::Arc::new(crate::memory::AgentMemory::new(store))),
+            ..Default::default()
+        },
+    );
+
+    let start = std::time::Instant::now();
+    let turn = engine
+        .prepare_turn_context(
+            "base system",
+            "concurrent memory rule",
+            1,
+            Some("s-concurrent"),
+            &None,
+        )
+        .await
+        .unwrap();
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < std::time::Duration::from_millis(350),
+        "expected context provider + memory recall to overlap (< 350ms), took {elapsed:?}"
+    );
+    assert!(turn
+        .augmented_system
+        .as_deref()
+        .is_some_and(|s| s.contains("Slow provider doc")));
+    assert!(turn.effective_prompt.contains("concurrent memory rule"));
+}

@@ -42,6 +42,10 @@ impl LlmClient for GeminiClient {
         Some(std::sync::Arc::new(client))
     }
 
+    fn model_generation_concurrency(&self) -> crate::llm::ModelGenerationConcurrency {
+        crate::llm::STATELESS_HTTP_GENERATION_CONCURRENCY
+    }
+
     fn model_generation_pool(&self) -> Option<ModelGenerationPool> {
         ModelGenerationPool::for_endpoint(
             &self.config.provider,

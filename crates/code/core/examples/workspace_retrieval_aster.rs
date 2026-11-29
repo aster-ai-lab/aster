@@ -135,7 +135,10 @@ async fn main() -> Result<()> {
         "{}",
         serde_json::to_string_pretty(&json!({
             "schemaVersion": 1, "profile": "aster-retrieval-v1",
-            "fixtureSha256": sha256::digest(CORPUS),
+            "fixtureSha256": format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(CORPUS.as_bytes())
+            ),
             "build": if cfg!(debug_assertions) { "debug" } else { "release" },
             "machine": {"os": std::env::consts::OS, "arch": std::env::consts::ARCH},
             "provider": "orthogonal document/query lexical/ranking control; not real semantic quality",

@@ -621,6 +621,7 @@ pub(crate) struct FactSession {
     surface: Option<crate::fact_control::SessionSurface>,
     original_model: Option<super::OriginalModelCallPort>,
     fact_log: Arc<std::sync::Mutex<Option<Arc<aster_effect::FileLog>>>>,
+    prompt_prefix_cache: crate::fact_control::PromptPrefixCache,
 }
 
 impl FactSession {
@@ -652,6 +653,7 @@ impl FactSession {
             surface: None,
             original_model: None,
             fact_log: session.run_admission.fact_log_slot(),
+            prompt_prefix_cache: Arc::clone(&session.prompt_prefix_cache),
         }
     }
 

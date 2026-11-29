@@ -103,6 +103,10 @@ impl LlmClient for ZhipuClient {
         self.0.gateway_decision_auth()
     }
 
+    fn model_generation_concurrency(&self) -> crate::llm::ModelGenerationConcurrency {
+        self.0.model_generation_concurrency()
+    }
+
     fn model_generation_pool(&self) -> Option<ModelGenerationPool> {
         self.0.model_generation_pool()
     }

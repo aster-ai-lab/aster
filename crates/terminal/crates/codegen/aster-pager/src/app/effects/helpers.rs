@@ -276,8 +276,17 @@ pub(super) fn format_acp_error(err: &acp::Error, is_api_key_auth: bool) -> Strin
             &format_rate_limited_user_message(detail.as_deref(), is_api_key_auth),
         );
     }
-    if err.code == acp::ErrorCode::InvalidParams && let Some(data) = &err.data
-        && let Some(msg) = error_detail_from_data(data) && !msg.is_empty()
+    let typed_wire = crate::app::error_display::wire_error_kind(
+        error_kind_str_from_error(err).or_else(|| err.data.as_ref()?.get("kind")?.as_str()),
+    );
+    if err.code == acp::ErrorCode::InvalidParams
+        && matches!(
+            typed_wire,
+            None | Some(crate::app::error_display::WireErrorType::Other)
+        )
+        && let Some(data) = &err.data
+        && let Some(msg) = error_detail_from_data(data)
+        && !msg.is_empty()
     {
         return sanitize_user_error(&msg);
     }
@@ -285,12 +294,11 @@ pub(super) fn format_acp_error(err: &acp::Error, is_api_key_auth: bool) -> Strin
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| err.to_string());
     crate::app::error_display::format_request_failure(
-            http_status_from_error(err),
-            crate::app::error_display::wire_error_kind(error_kind_str_from_error(err)
-                .or_else(|| err.data.as_ref()?.get("kind")?.as_str())),
-            &raw,
-        )
-        .message()
+        http_status_from_error(err),
+        typed_wire,
+        &raw,
+    )
+    .message()
 }
 
 pub(super) fn prompt_response_result(

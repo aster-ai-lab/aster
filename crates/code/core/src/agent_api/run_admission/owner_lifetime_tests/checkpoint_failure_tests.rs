@@ -245,7 +245,12 @@ async fn scenario(file: bool, streaming: bool, returned: ExportReturn, io_fault:
                 &SessionOptions::new()
                     .with_session_id(SESSION)
                     .with_sandbox_handle(commands.clone())
-                    .with_permission_policy(crate::permissions::PermissionPolicy::new().deny("*"))
+                    .with_permission_policy(
+                        crate::permissions::PermissionPolicy::new()
+                            .allow("glob(*)")
+                            .deny("read(*)")
+                            .deny("bash(*)"),
+                    )
                     .with_planning_mode(crate::PlanningMode::Disabled)
                     .with_auto_delegation_enabled(false)
                     .with_manual_delegation_enabled(false)

@@ -332,7 +332,7 @@ async fn a_planning_provider_rejection_retains_its_cause_as_an_internal_failure(
     assert!(error.data.unwrap().to_string().contains("401"));
     assert_eq!(provider.await.unwrap().len(), 1);
     let session = host.sessions.lock().await[id.0.as_ref()].session.clone();
-    assert!(session.goal_definition().unwrap().unwrap().plan.is_none());
+    assert!(session.goal_definition().unwrap().is_none());
     session.close().await;
 }
 
@@ -364,7 +364,7 @@ async fn cancelling_goal_planning_does_not_accept_a_late_plan() {
     .await
     .unwrap();
     assert_eq!(response.unwrap().stop_reason, acp::StopReason::Cancelled);
-    assert!(session.goal_definition().unwrap().unwrap().plan.is_none());
+    assert!(session.goal_definition().unwrap().is_none());
     session.close().await;
 }
 
@@ -411,6 +411,6 @@ async fn the_unattended_deadline_also_bounds_plan_generation() {
     assert_eq!(result["reason"], "deadline_exceeded");
     assert_eq!(result["outcome"], "timed_out");
     assert_eq!(result["toolCalls"], 0);
-    assert!(session.goal_definition().unwrap().unwrap().plan.is_none());
+    assert!(session.goal_definition().unwrap().is_none());
     session.close().await;
 }

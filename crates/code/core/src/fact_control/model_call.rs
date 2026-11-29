@@ -621,14 +621,18 @@ pub(super) fn record_usage(surface: &SessionSurface, response: &crate::llm::LlmR
 /// Bound context setup so a stalled provider cannot consume the whole turn
 /// before the model is asked for a tool call. A timeout keeps the original
 /// prompt and continues. A real context error still fails the attempt.
-pub(super) async fn model_context(
+pub(super) async fn model_context_excluding(
     surface: &SessionSurface,
     prompt: &str,
     message_count: usize,
-) -> Result<(String, Option<String>), ActorError> {
-    let work = surface
-        .agent
-        .fact_model_context(prompt, &surface.session_id, message_count);
+    excluded_memory_ids: &std::collections::HashSet<String>,
+) -> Result<(String, Option<String>, Vec<String>), ActorError> {
+    let work = surface.agent.fact_model_context_with_excluded_memories(
+        prompt,
+        &surface.session_id,
+        message_count,
+        excluded_memory_ids,
+    );
     let assembled = match surface.agent.llm_api_timeout() {
         None => work
             .await
@@ -642,11 +646,17 @@ pub(super) async fn model_context(
                     return Ok((
                         prompt.to_string(),
                         Some(surface.agent.required_environment_context()),
+                        Vec::new(),
                     ));
                 }
             }
         }
     };
+    let recalled_ids: Vec<String> = assembled
+        .recalled_memories
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .collect();
     // Park the recall telemetry where the stream worker can emit it before
     // End — the actor itself never sends into the host channel.
     if !assembled.recalled_memories.is_empty() {
@@ -660,5 +670,9 @@ pub(super) async fn model_context(
             });
     }
     append_context_sections_fact(surface, &assembled.section_digests);
-    Ok((assembled.effective_prompt, assembled.augmented_system))
+    Ok((
+        assembled.effective_prompt,
+        assembled.augmented_system,
+        recalled_ids,
+    ))
 }

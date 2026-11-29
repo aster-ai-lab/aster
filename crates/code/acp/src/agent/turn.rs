@@ -563,8 +563,9 @@ impl AsterCodeAgent {
         let stream = match admitted {
             Ok(parts) => parts,
             Err(error) => {
+                let language = self.goal_language(session_id).await;
                 return (
-                    Err(acp::Error::internal_error().data(error.to_string())),
+                    Err(super::goal_ext::core_error_to_acp(&error, language)),
                     Some(turn_permit),
                 );
             }
@@ -703,7 +704,8 @@ impl AsterCodeAgent {
                     }),
                 )
             } else {
-                agent_failure_error(&message)
+                let language = self.goal_language(session_id).await;
+                super::goal_ext::turn_failure_to_acp(&message, language)
             };
             return (Err(error), Some(turn_permit));
         }

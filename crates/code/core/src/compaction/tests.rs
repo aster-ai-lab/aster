@@ -1498,3 +1498,113 @@ async fn truncated_compaction_is_rejected_by_both_summary_paths() {
         );
     }
 }
+
+#[tokio::test]
+async fn compaction_uses_minimal_reasoning_and_recovers_once_from_reasoning_only_truncation() {
+    #[derive(Clone)]
+    struct CompactionMinimalClient {
+        minimal_mode: bool,
+        seen_minimal: Arc<Mutex<Vec<bool>>>,
+        seen_prompts: Arc<Mutex<Vec<String>>>,
+        responses: Arc<Mutex<Vec<LlmResponse>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmClient for CompactionMinimalClient {
+        async fn complete(
+            &self,
+            messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+        ) -> anyhow::Result<LlmResponse> {
+            self.seen_minimal.lock().unwrap().push(self.minimal_mode);
+            self.seen_prompts
+                .lock()
+                .unwrap()
+                .push(messages.last().unwrap().text());
+            let mut responses = self.responses.lock().unwrap();
+            Ok(responses.remove(0))
+        }
+
+        async fn complete_streaming(
+            &self,
+            _messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<mpsc::Receiver<StreamEvent>> {
+            anyhow::bail!("unused")
+        }
+
+        fn with_minimal_reasoning(&self) -> Option<Arc<dyn LlmClient>> {
+            Some(Arc::new(Self {
+                minimal_mode: true,
+                seen_minimal: Arc::clone(&self.seen_minimal),
+                seen_prompts: Arc::clone(&self.seen_prompts),
+                responses: Arc::clone(&self.responses),
+            }))
+        }
+    }
+
+    let empty_truncated = |reason: &'static str| LlmResponse {
+        message: Message::assistant(""),
+        usage: TokenUsage::default(),
+        stop_reason: Some(reason.to_string()),
+        token_logprobs: Vec::new(),
+        meta: None,
+    };
+
+    // (a) compact_messages invokes with_minimal_reasoning() and recovers from 1 empty truncation.
+    let seen_minimal = Arc::new(Mutex::new(Vec::new()));
+    let seen_prompts = Arc::new(Mutex::new(Vec::new()));
+    let client_a: Arc<dyn LlmClient> = Arc::new(CompactionMinimalClient {
+        minimal_mode: false,
+        seen_minimal: Arc::clone(&seen_minimal),
+        seen_prompts: Arc::clone(&seen_prompts),
+        responses: Arc::new(Mutex::new(vec![
+            empty_truncated("length"),
+            crate::agent::tests::MockLlmClient::text_response("Concise compacted state."),
+        ])),
+    });
+    let compacted = compact_messages(
+        "compact-min-ok",
+        &[Message::user("Goal"), Message::assistant("Work done.")],
+        &client_a,
+        CompactionBudget::for_auto_compaction(16_384, 0.8, 1_000),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(compacted.summary.contains("Concise compacted state."));
+    assert_eq!(*seen_minimal.lock().unwrap(), vec![true, true]);
+    assert!(seen_prompts.lock().unwrap()[1].contains("[host]"));
+
+    // (b) Two consecutive empty truncated responses on summarize_folded_prefix fail closed.
+    let seen_minimal_fail = Arc::new(Mutex::new(Vec::new()));
+    let client_b = CompactionMinimalClient {
+        minimal_mode: false,
+        seen_minimal: Arc::clone(&seen_minimal_fail),
+        seen_prompts: Arc::new(Mutex::new(Vec::new())),
+        responses: Arc::new(Mutex::new(vec![
+            empty_truncated("max_tokens"),
+            empty_truncated("max_tokens"),
+            crate::agent::tests::MockLlmClient::text_response("should not reach"),
+        ])),
+    };
+    let err = summarize_folded_prefix(
+        &client_b,
+        &["user\nLong task history".to_string()],
+        CompactionBudget::for_auto_compaction(16_384, 0.8, 0),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<crate::harness_loop::ForcedStop>(),
+        Some(&crate::harness_loop::ForcedStop::ResponseTruncated)
+    );
+    assert_eq!(*seen_minimal_fail.lock().unwrap(), vec![true, true]);
+}

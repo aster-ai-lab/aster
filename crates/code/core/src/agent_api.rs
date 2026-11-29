@@ -785,6 +785,8 @@ pub struct AgentSession {
     pub(crate) session_review: Arc<RwLock<crate::session_review::SessionReviewStoreV1>>,
     /// Process-local review scenario registry (hosts may register more).
     pub(crate) review_scenarios: Arc<crate::session_review::ReviewScenarioRegistry>,
+    /// Session-scoped cache of rendered user-turn `<memory>` prefixes for KV cache stability.
+    pub(crate) prompt_prefix_cache: crate::fact_control::PromptPrefixCache,
 }
 
 // ============================================================================

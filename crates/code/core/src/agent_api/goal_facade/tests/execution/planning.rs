@@ -463,3 +463,259 @@ fn queued_fact_reads_respect_the_deadline_and_release_original_admission() {
             agent.close().await;
         });
 }
+
+#[tokio::test]
+async fn preview_goal_plan_writes_zero_facts_on_success_failure_and_cancellation() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = Agent::from_config(fixture_config(None)).await.unwrap();
+    let client = Arc::new(GoalClient::default());
+    let session = agent
+        .build_session(
+            root.path().display().to_string(),
+            client.clone(),
+            &options("preview-plan")
+                .with_planning_mode(crate::PlanningMode::Enabled)
+                .with_goal_tracking(true),
+        )
+        .unwrap();
+    let draft = command(&session, None);
+    let thread = crate::fact_control::thread_for_session(session.session_id());
+
+    // 1. Failure leaves zero Goal facts.
+    client.scripted.lock().unwrap().push_back(LlmResponse {
+        message: Message::assistant(INVALID_COMPLEXITY),
+        usage: TokenUsage::default(),
+        stop_reason: None,
+        token_logprobs: vec![],
+        meta: None,
+    });
+    assert!(session.preview_goal_plan(&draft).await.is_err());
+    assert!(session.goal_definition().unwrap().is_none());
+    assert!(
+        crate::fact_control::read_workspace_facts(root.path(), &thread)
+            .unwrap()
+            .is_empty()
+    );
+
+    // 2. Success also leaves zero Goal facts until explicitly committed.
+    let valid = serde_json::json!({
+        "intent": "plan",
+        "requires_planning": true,
+        "goal": {"description": "Repair existing callers", "success_criteria": ["All original checks pass"]},
+        "execution_plan": {
+            "complexity": "Simple",
+            "stages": [{"id": "repair", "description": "Repair and verify", "success_criteria": "Checks pass"}]
+        },
+        "optimized_input": "Repair existing callers"
+    });
+    client.scripted.lock().unwrap().push_back(LlmResponse {
+        message: Message::assistant(&valid.to_string()),
+        usage: TokenUsage::default(),
+        stop_reason: None,
+        token_logprobs: vec![],
+        meta: None,
+    });
+    let plan = session.preview_goal_plan(&draft).await.unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert!(session.goal_definition().unwrap().is_none());
+    assert!(
+        crate::fact_control::read_workspace_facts(root.path(), &thread)
+            .unwrap()
+            .is_empty()
+    );
+
+    // 3. Cancellation leaves zero Goal facts and releases admission.
+    client
+        .stall_at
+        .store(client.calls.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let notify = entered.clone();
+    *client.before_response.lock().unwrap() = Some(Box::new(move |_| notify.notify_one()));
+    let mut pending = Box::pin(session.preview_goal_plan(&draft));
+    tokio::select! {
+        res = &mut pending => panic!("expected pending preview: {res:?}"),
+        _ = entered.notified() => {}
+    }
+    drop(pending);
+    assert!(session.goal_definition().unwrap().is_none());
+    assert!(session
+        .run_admission
+        .try_acquire(session.session_id())
+        .is_ok());
+
+    session.close().await;
+    agent.close().await;
+}
+
+#[test]
+fn workspace_planning_snapshot_skips_ignored_dirs_extracts_manifests_and_caps_at_8kib() {
+    let empty_root = tempfile::tempdir().unwrap();
+    assert!(
+        crate::agent_api::goal_facade::collect_workspace_planning_snapshot(empty_root.path())
+            .is_none(),
+        "empty workspace must return None"
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    for ignored in [".git", "target", "node_modules", ".venv", "dist", "build"] {
+        std::fs::create_dir_all(root.path().join(ignored)).unwrap();
+        std::fs::write(root.path().join(ignored).join("noise.txt"), "skip").unwrap();
+    }
+    std::fs::create_dir_all(root.path().join("crates/core")).unwrap();
+    std::fs::write(root.path().join("README.md"), "# repo").unwrap();
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\nmembers = [\"crates/core\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("package.json"),
+        r#"{"name":"web","version":"1.0.0","scripts":{"build":"rsbuild build","test":"vitest"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("justfile"),
+        "# comment\ntest:\n\tcargo test\nbuild-studio:\n\tcargo build\n",
+    )
+    .unwrap();
+
+    let snap = crate::agent_api::goal_facade::collect_workspace_planning_snapshot(root.path())
+        .expect("snapshot");
+    let entries = snap["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|v| v == "crates/"));
+    assert!(entries.iter().any(|v| v == "Cargo.toml"));
+    for ignored in [
+        ".git/",
+        "target/",
+        "node_modules/",
+        ".venv/",
+        "dist/",
+        "build/",
+    ] {
+        assert!(!entries.iter().any(|v| v == ignored), "must skip {ignored}");
+    }
+    assert_eq!(snap["manifests"]["Cargo.toml"]["package_name"], "demo");
+    assert_eq!(
+        snap["manifests"]["package.json"]["scripts"],
+        serde_json::json!(["build", "test"])
+    );
+    assert_eq!(
+        snap["manifests"]["justfile"]["recipes"],
+        serde_json::json!(["build-studio", "test"])
+    );
+    assert!(serde_json::to_vec(&snap).unwrap().len() <= 8 * 1024);
+
+    // Oversized directory listing still stays bounded at <= 8 KiB.
+    for i in 0..120 {
+        std::fs::write(
+            root.path()
+                .join(format!("long_file_entry_{i:03}_{}.txt", "x".repeat(80))),
+            "",
+        )
+        .unwrap();
+    }
+    let big = crate::agent_api::goal_facade::collect_workspace_planning_snapshot(root.path())
+        .expect("bounded snapshot");
+    assert!(serde_json::to_vec(&big).unwrap().len() <= 8 * 1024);
+    assert_eq!(big["entries_truncated"], serde_json::json!(true));
+
+    #[cfg(unix)]
+    {
+        let link_root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret_cargo = outside.path().join("Cargo.toml");
+        std::fs::write(&secret_cargo, "[package]\nname = \"secret\"\n").unwrap();
+        std::os::unix::fs::symlink(&secret_cargo, link_root.path().join("Cargo.toml")).unwrap();
+        let link_snap =
+            crate::agent_api::goal_facade::collect_workspace_planning_snapshot(link_root.path())
+                .expect("symlink entry should list name");
+        assert!(link_snap["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "Cargo.toml@"));
+        assert!(
+            link_snap.get("manifests").is_none(),
+            "symlinked manifest must never be read: {link_snap}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn goal_planning_context_drops_workspace_snapshot_when_budget_is_tight() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname = \"tight-fit\"\nversion = \"0.1.0\"\n[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n",
+    )
+    .unwrap();
+    for i in 0..40 {
+        std::fs::write(
+            root.path()
+                .join(format!("module_{i:02}_{}.rs", "y".repeat(30))),
+            "",
+        )
+        .unwrap();
+    }
+    let agent = Agent::from_config(fixture_config(None)).await.unwrap();
+    let client = Arc::new(GoalClient::default());
+    let session = agent
+        .build_session(
+            root.path().display().to_string(),
+            client,
+            &options("tight-ctx")
+                .with_planning_mode(crate::PlanningMode::Enabled)
+                .with_goal_tracking(true),
+        )
+        .unwrap();
+    let draft = command(&session, None);
+    let thread = crate::fact_control::thread_for_session(session.session_id());
+    let (_, prepared) = session
+        .prepare_goal_definition(&[], &thread, &draft)
+        .unwrap();
+    let goal = prepared.definition;
+
+    let mut ctx = crate::agent_api::goal_facade::GoalPlanningContext::from_session(&session);
+    ctx.context_window = 64_000;
+    let (with_snap_prompt, with_snap_req) = ctx.build_request(&goal, &[], false).unwrap();
+    let with_snap_val: serde_json::Value = serde_json::from_str(&with_snap_prompt).unwrap();
+    assert!(with_snap_val.get("workspace_snapshot").is_some());
+
+    let mut val_without = with_snap_val.clone();
+    val_without
+        .as_object_mut()
+        .unwrap()
+        .remove("workspace_snapshot");
+    let without_prompt =
+        serde_json::Value::Object(val_without.as_object().unwrap().clone()).to_string();
+    let language = ctx.reply_language.clone().or_else(|| {
+        crate::prompts::resolve_product_output_language(
+            ctx.default_language.as_deref(),
+            &goal.goal.description,
+        )
+    });
+    let req_without = crate::planning::LlmPlanner::goal_pre_analysis_request(
+        &without_prompt,
+        language.as_deref(),
+    );
+    let tokens_without =
+        crate::llm::structured::estimate_initial_prompt_tokens(&req_without, ctx.support);
+    let tokens_with =
+        crate::llm::structured::estimate_initial_prompt_tokens(&with_snap_req, ctx.support);
+    assert!(
+        tokens_with > tokens_without + 10,
+        "snapshot should cost tokens: {tokens_with} vs {tokens_without}"
+    );
+
+    // Set window strictly between tokens_without + output_reserve and tokens_with + output_reserve.
+    ctx.context_window = tokens_without + ctx.output_reserve + 5;
+    let (fallback_prompt, _) = ctx.build_request(&goal, &[], false).unwrap();
+    let fallback_val: serde_json::Value = serde_json::from_str(&fallback_prompt).unwrap();
+    assert!(
+        fallback_val.get("workspace_snapshot").is_none(),
+        "tight budget must drop workspace_snapshot rather than failing"
+    );
+
+    session.close().await;
+    agent.close().await;
+}

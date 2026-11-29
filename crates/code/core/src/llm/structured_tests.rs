@@ -2682,3 +2682,144 @@ async fn test_generate_streaming_accepts_complete_object_when_stream_ends() {
     assert_eq!(result.object["color"], "blue");
     assert_eq!(result.object["count"], 3);
 }
+
+struct ReasoningLivenessClient {
+    chunks: usize,
+    interval: std::time::Duration,
+    stall: bool,
+}
+
+#[async_trait]
+impl LlmClient for ReasoningLivenessClient {
+    async fn complete(
+        &self,
+        _messages: &[Message],
+        _system: Option<&str>,
+        _tools: &[ToolDefinition],
+    ) -> anyhow::Result<LlmResponse> {
+        anyhow::bail!("blocking generation not used")
+    }
+
+    async fn complete_streaming(
+        &self,
+        _messages: &[Message],
+        _system: Option<&str>,
+        _tools: &[ToolDefinition],
+        _cancel_token: CancellationToken,
+    ) -> anyhow::Result<mpsc::Receiver<StreamEvent>> {
+        let (tx, rx) = mpsc::channel(8);
+        let chunks = self.chunks;
+        let interval = self.interval;
+        let stall = self.stall;
+        tokio::spawn(async move {
+            for idx in 0..chunks {
+                tokio::time::sleep(interval).await;
+                if tx
+                    .send(StreamEvent::ReasoningDelta(format!("step {idx} ")))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            if stall {
+                std::future::pending::<()>().await;
+            }
+            let _ = tx
+                .send(StreamEvent::Done(LlmResponse {
+                    message: Message::assistant(r#"{"color":"green","count":7}"#),
+                    usage: TokenUsage::default(),
+                    stop_reason: Some("end_turn".into()),
+                    token_logprobs: vec![],
+                    meta: None,
+                }))
+                .await;
+        });
+        Ok(rx)
+    }
+}
+
+#[tokio::test]
+async fn test_generate_streaming_with_liveness_resets_idle_on_reasoning_delta() {
+    let req = StructuredRequest {
+        prompt: "test".to_string(),
+        system: None,
+        schema: serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["color", "count"],
+            "properties": {
+                "color": {"type": "string"},
+                "count": {"type": "integer"}
+            }
+        }),
+        schema_name: "result".to_string(),
+        schema_description: None,
+        mode: StructuredMode::Prompt,
+        max_repair_attempts: 0,
+    };
+    let client = ReasoningLivenessClient {
+        chunks: 5,
+        interval: std::time::Duration::from_millis(30),
+        stall: false,
+    };
+    let activity_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let activity_counter = activity_count.clone();
+    let result = generate_streaming_with_liveness(
+        &client,
+        &req,
+        Box::new(|_| {}),
+        &mut move || {
+            activity_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        },
+        Some(std::time::Duration::from_millis(80)),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("continuous ReasoningDelta chunks beyond single idle window must succeed");
+
+    assert_eq!(result.object["color"], "green");
+    assert_eq!(result.object["count"], 7);
+    assert!(activity_count.load(std::sync::atomic::Ordering::SeqCst) >= 5);
+}
+
+#[tokio::test]
+async fn test_generate_streaming_with_liveness_times_out_on_stall() {
+    let req = StructuredRequest {
+        prompt: "test".to_string(),
+        system: None,
+        schema: serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["color", "count"],
+            "properties": {
+                "color": {"type": "string"},
+                "count": {"type": "integer"}
+            }
+        }),
+        schema_name: "result".to_string(),
+        schema_description: None,
+        mode: StructuredMode::Prompt,
+        max_repair_attempts: 0,
+    };
+    let client = ReasoningLivenessClient {
+        chunks: 1,
+        interval: std::time::Duration::from_millis(10),
+        stall: true,
+    };
+    let err = generate_streaming_with_liveness(
+        &client,
+        &req,
+        Box::new(|_| {}),
+        &mut || {},
+        Some(std::time::Duration::from_millis(60)),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.chain()
+            .any(|cause| cause.is::<StructuredStreamIdleTimeout>()),
+        "expected StructuredStreamIdleTimeout, got: {err:#}"
+    );
+}

@@ -3286,3 +3286,18 @@ fn reconciliation_wire_kind_keeps_the_kernel_sentence() {
     assert_eq!(message, raw);
     assert!(!message.contains("Try sending again"));
 }
+
+#[test]
+fn format_acp_error_renders_typed_goal_refusals_without_resend() {
+    let err = acp::Error::invalid_params().data(serde_json::json!({
+        "error_kind": "goal_plan_required",
+        "code": "goal.host_driver_conflict",
+        "message": "This session has a bound goal without an accepted plan. Run /goal resume to generate and accept a plan, or /goal clear to cancel it.",
+        "retryable": false
+    }));
+    let rendered = format_acp_error(&err, false);
+    assert!(rendered.contains("/goal resume"), "{rendered}");
+    assert!(rendered.contains("/goal clear"), "{rendered}");
+    assert!(!rendered.contains("Try sending again"), "{rendered}");
+    assert!(!rendered.contains("Request failed"), "{rendered}");
+}

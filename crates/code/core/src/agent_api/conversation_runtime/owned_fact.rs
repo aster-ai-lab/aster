@@ -220,6 +220,7 @@ pub(super) async fn prepare_owned_fact(
         reports: Arc::new(std::sync::Mutex::new(recorded_reports)),
         run_control: Some(prepared.run_control()),
         targeted_paths: Arc::new(std::sync::Mutex::new(Vec::new())),
+        prompt_prefix_cache: Arc::clone(&parts.prompt_prefix_cache),
         harness: config.harness,
         host_harness_registry: config.host_harness_registry,
         host_harness_assembler: config.host_harness_assembler,

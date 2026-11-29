@@ -798,6 +798,9 @@ impl acp::Agent for AsterCodeAgent {
         }
         let turn = crate::host_context::turn_context_from_meta(args.meta.as_ref());
         let observation = crate::run_observation::Binding::from_meta(args.meta.as_ref());
+        let title_cancel = tokio_util::sync::CancellationToken::new();
+        let _cancel_title_on_drop = title_cancel.clone().drop_guard();
+        let mut inflight_title: Option<tokio::task::JoinHandle<Option<String>>> = None;
         let (mut response, held_permit) = if resume_interrupted {
             if output_schema.is_some() {
                 drop(turn_permit);
@@ -849,80 +852,108 @@ impl acp::Agent for AsterCodeAgent {
             };
             (response, Some(turn_permit))
         } else {
-            let prepared: acp::Result<(String, Option<ResearchGate>)> = async {
-                let goal = if session
-                    .goal_definition()
-                    .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?
-                    .is_some()
-                {
-                    None
-                } else {
-                    crate::goal::apply_session_goal(&session, crate::goal::GoalOp::Status)
-                        .await
-                        .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?
-                        .next
-                };
-                {
-                    let mut goals = self.goals.lock().await;
-                    if let Some(goal) = &goal {
-                        goals.insert(session_key.clone(), goal.clone());
+            let bound_goal = session
+                .goal_definition()
+                .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
+            let guard_err = if let Some(bound) = bound_goal.as_ref() {
+                self.bound_goal_prompt_guard(&args.session_id, &prompt, bound)
+                    .await
+            } else {
+                None
+            };
+            if let Some(err) = guard_err {
+                (Err(err), Some(turn_permit))
+            } else {
+                let prepared: acp::Result<(String, Option<ResearchGate>)> = async {
+                    let goal = if bound_goal.is_some() {
+                        None
                     } else {
-                        goals.remove(&session_key);
+                        crate::goal::apply_session_goal(&session, crate::goal::GoalOp::Status)
+                            .await
+                            .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?
+                            .next
+                    };
+                    {
+                        let mut goals = self.goals.lock().await;
+                        if let Some(goal) = &goal {
+                            goals.insert(session_key.clone(), goal.clone());
+                        } else {
+                            goals.remove(&session_key);
+                        }
                     }
+                    let prompt = crate::goal::standing_goal_prompt(goal.as_ref(), &prompt);
+                    let prompt = crate::host_context::apply_turn_directives(&prompt, &turn);
+                    let gate = if turn.research || turn.plan_first {
+                        let sessions = self.sessions.lock().await;
+                        let live = sessions.get(&session_key).ok_or_else(|| {
+                            acp::Error::invalid_params().data("unknown session id")
+                        })?;
+                        Some(ResearchGate::enter(live)?)
+                    } else {
+                        None
+                    };
+                    Ok((prompt, gate))
                 }
-                let prompt = crate::goal::standing_goal_prompt(goal.as_ref(), &prompt);
-                let prompt = crate::host_context::apply_turn_directives(&prompt, &turn);
-                let gate = if turn.research || turn.plan_first {
-                    let sessions = self.sessions.lock().await;
-                    let live = sessions
-                        .get(&session_key)
-                        .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
-                    Some(ResearchGate::enter(live)?)
-                } else {
-                    None
-                };
-                Ok((prompt, gate))
-            }
-            .await;
-            match prepared {
-                Ok((prompt, gate)) => {
-                    let (retry_observer, retry_forwarder) =
-                        self.provider_retry_forwarder(&args.session_id);
-                    let (response, returned_permit) = aster_core::llm::with_retry_observer(
-                        retry_observer,
-                        self.stream_turn(
-                            &args.session_id,
-                            &session,
-                            &prompt,
-                            &attachments,
-                            generation,
-                            turn_permit,
-                            observation.as_ref(),
-                            gate,
-                            requested_posture,
-                            output_schema.as_ref(),
-                            false,
-                        ),
-                    )
-                    .await;
-                    let _ = retry_forwarder.await;
-                    (response, returned_permit)
+                .await;
+                match prepared {
+                    Ok((prepared_prompt, gate)) => {
+                        if generate_title && output_schema.is_none() && session.history().is_empty()
+                        {
+                            let title_session = Arc::clone(&session);
+                            let title_prompt = prompt.clone();
+                            let cancel = title_cancel.clone();
+                            inflight_title = Some(tokio::spawn(async move {
+                                title_session
+                                    .generate_first_turn_title(&title_prompt, cancel)
+                                    .await
+                            }));
+                        }
+                        let (retry_observer, retry_forwarder) =
+                            self.provider_retry_forwarder(&args.session_id);
+                        let (response, returned_permit) = aster_core::llm::with_retry_observer(
+                            retry_observer,
+                            self.stream_turn(
+                                &args.session_id,
+                                &session,
+                                &prepared_prompt,
+                                &attachments,
+                                generation,
+                                turn_permit,
+                                observation.as_ref(),
+                                gate,
+                                requested_posture,
+                                output_schema.as_ref(),
+                                false,
+                            ),
+                        )
+                        .await;
+                        let _ = retry_forwarder.await;
+                        (response, returned_permit)
+                    }
+                    Err(error) => (Err(error), Some(turn_permit)),
                 }
-                Err(error) => (Err(error), Some(turn_permit)),
             }
         };
         if generate_title && output_schema.is_none() {
             match &mut response {
                 Ok(result) if result.stop_reason == acp::StopReason::EndTurn => {
-                    if let Some(title) = session.generate_session_title(&prompt).await {
+                    let title = match inflight_title.take() {
+                        Some(handle) => handle.await.ok().flatten(),
+                        None => session.generate_session_title(&prompt).await,
+                    };
+                    if let Some(title) = title {
                         result
                             .meta
                             .get_or_insert_with(acp::Meta::new)
                             .insert("sessionTitle".into(), title.into());
                     }
                 }
-                _ => {}
+                _ => {
+                    title_cancel.cancel();
+                }
             }
+        } else {
+            title_cancel.cancel();
         }
         self.emit_xai_session_update(
             &args.session_id,
@@ -1017,6 +1048,34 @@ impl acp::Agent for AsterCodeAgent {
             }
         }
         Ok(())
+    }
+}
+
+impl AsterCodeAgent {
+    /// Rejects ordinary prompts when a bound Goal cannot run directly so the
+    /// user receives immediate `/goal resume` / `/goal clear` recovery guidance.
+    async fn bound_goal_prompt_guard(
+        &self,
+        session_id: &acp::SessionId,
+        prompt: &str,
+        bound: &aster_core::goal_control::DurableGoalDefinitionV1,
+    ) -> Option<acp::Error> {
+        let needs_plan = !bound.plan_accepted
+            && !matches!(
+                bound.state,
+                aster_core::goal_control::GoalState::Completed
+                    | aster_core::goal_control::GoalState::Cancelled
+            );
+        let is_paused = bound.state == aster_core::goal_control::GoalState::Paused;
+        if !needs_plan && !is_paused {
+            return None;
+        }
+        let language = self.goal_language(session_id).await.for_user_text(prompt);
+        if needs_plan {
+            Some(super::goal_ext::goal_plan_required_error(language))
+        } else {
+            Some(super::goal_ext::goal_paused_error(language))
+        }
     }
 }
 

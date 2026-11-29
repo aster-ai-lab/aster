@@ -661,6 +661,8 @@ pub struct AsterCodeAgent {
     client_permissions: RefCell<ClientPermissionRules>,
     /// This process created `~/.aster/config.acl`. The pager opens `/config`.
     first_run_config: bool,
+    #[cfg(test)]
+    goal_planning_idle_timeout_override: Option<std::time::Duration>,
 }
 
 fn model_picker_label(provider_name: &str, display_name: &str) -> String {
@@ -732,7 +734,15 @@ impl AsterCodeAgent {
             client_rules: RefCell::new(None),
             client_permissions: RefCell::new(ClientPermissionRules::default()),
             first_run_config: false,
+            #[cfg(test)]
+            goal_planning_idle_timeout_override: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_goal_planning_idle_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.goal_planning_idle_timeout_override = Some(timeout);
+        self
     }
 
     /// Use the explicitly requested launch model when reopening a stored session.

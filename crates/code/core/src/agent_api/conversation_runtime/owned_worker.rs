@@ -507,7 +507,10 @@ pub(super) async fn settle_owned_fact(
     let mut mapped = settled
         .as_ref()
         .map(|settled| agent_result(settled, messages, usage))
-        .map_err(|error| anyhow::anyhow!("{error:#}"));
+        .map_err(|error| match error.downcast_ref::<CodeError>() {
+            Some(CodeError::Internal(inner)) => anyhow::anyhow!("{inner:#}"),
+            _ => anyhow::anyhow!("{error:#}"),
+        });
     if ordinary {
         if let (Ok(result), Some(checkpoint)) = (&mut mapped, checkpoint.take()) {
             result.tool_calls_count = result

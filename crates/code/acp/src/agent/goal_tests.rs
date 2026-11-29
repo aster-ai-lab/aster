@@ -1071,3 +1071,500 @@ async fn session_scoped_legacy_goal_reaches_real_model_after_new_host_reopen() {
     );
     next.close().await;
 }
+
+#[tokio::test]
+async fn fresh_goal_planning_timeout_leaves_no_bound_goal_and_next_prompt_succeeds() {
+    let root = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut launch = test_launch(Some(root.path().join("store")));
+    launch.workspace = root.path().into();
+    launch.config.providers[0].base_url =
+        Some(format!("http://{}/v1", listener.local_addr().unwrap()));
+
+    let server = tokio::spawn(async move {
+        // Request 1: `/goal ...` planning hangs past idle timeout.
+        let (stalled_socket, _) = listener.accept().await.unwrap();
+        // Request 2: ordinary prompt `"继续"` succeeds with a normal Anthropic response.
+        let (mut ok_socket, _) = listener.accept().await.unwrap();
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let mut reader = BufReader::new(&mut ok_socket);
+        let mut line = String::new();
+        let mut content_length = 0usize;
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                break;
+            }
+            if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                content_length = val.trim().parse().unwrap();
+            }
+        }
+        let mut body_buf = vec![0u8; content_length];
+        reader.read_exact(&mut body_buf).await.unwrap();
+        let reply_body = serde_json::json!({
+            "content": [{"type": "text", "text": "继续处理普通对话成功。"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 5, "output_tokens": 4}
+        })
+        .to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            reply_body.len(),
+            reply_body
+        );
+        ok_socket.write_all(response.as_bytes()).await.unwrap();
+        ok_socket.shutdown().await.unwrap();
+        drop(stalled_socket);
+    });
+
+    let host = AsterCodeAgent::new(launch)
+        .with_goal_planning_idle_timeout(std::time::Duration::from_millis(80));
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let id = host
+                .new_session(acp::NewSessionRequest::new(root.path()))
+                .await
+                .unwrap()
+                .session_id;
+
+            let error = prompt(&host, &id, "/goal 集成最新版本aster到towork")
+                .await
+                .unwrap_err();
+            let data = error
+                .data
+                .expect("timeout error must carry structured data");
+            assert_eq!(data["error_kind"], "goal_planning_timeout");
+            assert_eq!(data["code"], "goal.planning_timeout");
+            assert_eq!(data["retryable"], true);
+            assert_eq!(data["recovery"]["goalSaved"], false);
+            assert!(
+                data["message"].as_str().unwrap().contains("未保存目标"),
+                "must not falsely claim goal is saved: {data}"
+            );
+
+            let session = host.sessions.lock().await[id.0.as_ref()].session.clone();
+            assert!(
+                session.goal_definition().unwrap().is_none(),
+                "timed-out fresh /goal must not leave a half-baked Goal in the log"
+            );
+
+            let ok = prompt(&host, &id, "继续").await.unwrap();
+            assert_eq!(ok.stop_reason, acp::StopReason::EndTurn);
+            server.await.unwrap();
+            session.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preexisting_unplanned_bound_goal_refuses_ordinary_prompt_with_structured_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = test_launch(Some(root.path().join("sessions")));
+    launch.workspace = root.path().to_owned();
+    let host = AsterCodeAgent::new(launch);
+    let id = host
+        .new_session(acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap()
+        .session_id;
+    let session = host.sessions.lock().await[id.0.as_ref()].session.clone();
+    let workspace = WorkspaceServices::local(session.workspace())
+        .workspace_ref()
+        .clone();
+    let create = serde_json::json!({
+        "kind": "create", "operation_id": "acp-create", "goal_id": "acp-goal",
+        "session_id": id.0, "workspace": workspace,
+        "goal": {
+            "description": "Legacy unplanned goal", "success_criteria": ["Done"],
+            "progress": 0.0, "achieved": false, "created_at": 1, "achieved_at": null,
+        },
+        "non_goals": [], "scope_fact_sequences": [],
+        "work_policy_digest": session.work_policy_digest().unwrap(),
+        "expected_goal_revision": null, "expected_plan_revision": null,
+        "expected_goal_sequence": null,
+    });
+    ext(&host, "aster/goal/definition", create).await.unwrap();
+
+    let error = prompt(&host, &id, "继续").await.unwrap_err();
+    assert_eq!(error.code, acp::ErrorCode::InvalidParams);
+    let data = error.data.expect("structured error payload");
+    assert_eq!(data["error_kind"], "goal_plan_required");
+    assert_eq!(data["code"], "goal.host_driver_conflict");
+    assert_eq!(data["retryable"], false);
+    assert!(data["message"].as_str().unwrap().contains("/goal resume"));
+    assert!(data["message"].as_str().unwrap().contains("/goal clear"));
+    assert_eq!(session.recorded_usage_tokens(), (0, 0, 0));
+    session.close().await;
+}
+
+#[test]
+fn core_error_to_acp_maps_all_goal_refusals_without_duplication() {
+    use aster_core::goal_control::{GoalControlError, GoalRefusal};
+    let cases = [
+        (GoalRefusal::HostDriverConflict, "goal_plan_required"),
+        (GoalRefusal::Paused, "goal_paused"),
+        (GoalRefusal::Waiting, "goal_waiting"),
+        (GoalRefusal::BudgetExhausted, "goal_refused"),
+        (GoalRefusal::DeadlineExpired, "goal_refused"),
+        (GoalRefusal::Conflict, "goal_refused"),
+        (GoalRefusal::ReceiptUnsettled, "goal_refused"),
+        (GoalRefusal::EvidenceStale, "goal_refused"),
+        (GoalRefusal::ConditionUnsupported, "goal_refused"),
+        (GoalRefusal::LegacyAmbiguous, "goal_refused"),
+        (GoalRefusal::NotFound, "goal_refused"),
+        (GoalRefusal::WriterUnavailable, "goal_refused"),
+    ];
+    for (refusal, expected_kind) in cases {
+        let core_err: aster_core::error::CodeError =
+            anyhow::Error::new(GoalControlError::Refused {
+                refusal,
+                reason: "exact refusal reason",
+            })
+            .into();
+        let acp_err =
+            super::goal_ext::core_error_to_acp(&core_err, crate::goal::GoalLanguage::English);
+        let data = acp_err.data.expect("structured error data");
+        assert_eq!(data["error_kind"], expected_kind);
+        assert_eq!(data["code"], refusal.as_str());
+        assert_eq!(data["retryable"], false);
+        let msg = data["message"].as_str().unwrap();
+        assert!(
+            msg.matches(refusal.as_str()).count() <= 1,
+            "must not duplicate refusal code: {msg}"
+        );
+        if matches!(
+            refusal,
+            GoalRefusal::Conflict
+                | GoalRefusal::ReceiptUnsettled
+                | GoalRefusal::EvidenceStale
+                | GoalRefusal::LegacyAmbiguous
+                | GoalRefusal::NotFound
+                | GoalRefusal::WriterUnavailable
+        ) {
+            assert!(
+                data.get("recovery").is_none(),
+                "refusal without recovery actions should omit recovery key: {data}"
+            );
+        }
+    }
+}
+
+#[test]
+fn turn_failure_to_acp_maps_completion_gate_and_tool_effect_unresolved_non_retryable() {
+    for (msg, expected_kind, expected_code) in [
+        (
+            "completion gate: workspace mutation abc123 has no bound Passed verification",
+            "completion_gate",
+            "completion_gate",
+        ),
+        (
+            "tool_effect_unresolved: 1 invocation obligation(s) require identity-bound reconciliation",
+            "tool_effect_unresolved",
+            "tool_effect_unresolved",
+        ),
+    ] {
+        let err = super::goal_ext::turn_failure_to_acp(msg, crate::goal::GoalLanguage::English);
+        let data = err.data.expect("structured error payload");
+        assert_eq!(data["error_kind"], expected_kind);
+        assert_eq!(data["code"], expected_code);
+        assert_eq!(data["retryable"], false);
+        assert_eq!(data["message"], msg);
+    }
+}
+
+#[tokio::test]
+async fn fresh_goal_shrink_only_ratchet_skips_legacy_files_and_refuses_legacy_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut launch = test_launch(Some(root.path().join("store")));
+    launch.workspace = root.path().into();
+    launch.config.providers[0].base_url =
+        Some(format!("http://{}/v1", listener.local_addr().unwrap()));
+
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let plan_json = serde_json::json!({
+            "intent": "plan",
+            "requires_planning": true,
+            "goal": {"description": "Ratchet check", "success_criteria": ["Done"]},
+            "execution_plan": {
+                "complexity": "Simple",
+                "stages": [{"id": "s1", "description": "Do task", "success_criteria": "Passed"}]
+            },
+            "optimized_input": "Ratchet check"
+        })
+        .to_string();
+        let achievement_json = serde_json::json!({
+            "achieved": true,
+            "progress": 1.0,
+            "summary": "Done"
+        })
+        .to_string();
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => res,
+            };
+            let Ok((mut socket, _)) = accepted else {
+                break;
+            };
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            let mut content_length = 0usize;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = val.trim().parse().unwrap();
+                }
+            }
+            let mut body_buf = vec![0u8; content_length];
+            reader.read_exact(&mut body_buf).await.unwrap();
+            let req_text = String::from_utf8_lossy(&body_buf);
+            let body_text = if req_text.contains("pre_analysis")
+                || req_text.contains("Analyze this user request")
+            {
+                plan_json.as_str()
+            } else if req_text.contains("achieved") || req_text.contains("goal_achievement") {
+                achievement_json.as_str()
+            } else {
+                "已完成"
+            };
+            let reply_body = serde_json::json!({
+                "content": [{"type": "text", "text": body_text}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 5, "output_tokens": 5}
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply_body.len(),
+                reply_body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+
+    let host = AsterCodeAgent::new(launch);
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let id = host
+                .new_session(acp::NewSessionRequest::new(root.path()))
+                .await
+                .unwrap()
+                .session_id;
+            let outcome = prompt(&host, &id, "/goal verify ratchet").await.unwrap();
+            assert_eq!(outcome.stop_reason, acp::StopReason::EndTurn);
+
+            let session = host.sessions.lock().await[id.0.as_ref()].session.clone();
+            assert!(session.goal_definition().unwrap().is_some());
+            assert!(
+                crate::goal::load_goal(session.workspace(), session.session_id())
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "fresh Core-bound /goal must not write legacy durable-goal.json"
+            );
+
+            let thread = aster_core::fact_control::thread_for_session(session.session_id());
+            let legacy_log_file =
+                aster_core::session_folder::legacy_effect_log_dir(session.workspace())
+                    .join(format!("{thread}.durable-goal.json"));
+            assert!(!legacy_log_file.exists());
+            if let Some(session_dir) = aster_core::session_folder::find_session_dir(
+                session.workspace(),
+                session.session_id(),
+            )
+            .unwrap()
+            {
+                assert!(!session_dir.join("durable-goal.json").exists());
+            }
+
+            let legacy_err = crate::goal::apply_session_goal(&session, crate::goal::GoalOp::Pause)
+                .await
+                .unwrap_err();
+            assert!(!legacy_err.to_string().is_empty());
+            assert!(
+                crate::goal::load_goal(session.workspace(), session.session_id())
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "legacy writer refusal must leave disk free of legacy goal files"
+            );
+
+            let _ = stop_tx.send(());
+            server.await.unwrap();
+            session.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let root = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut launch = test_launch(Some(root.path().join("store")));
+    launch.workspace = root.path().into();
+    launch.config.providers[0].base_url =
+        Some(format!("http://{}/v1", listener.local_addr().unwrap()));
+
+    let fail_turn = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_turn_srv = fail_turn.clone();
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => res,
+            };
+            let Ok((mut socket, _)) = accepted else {
+                break;
+            };
+            let fail_turn_req = fail_turn_srv.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                let mut content_length = 0usize;
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = val.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body_buf = vec![0u8; content_length];
+                if reader.read_exact(&mut body_buf).await.is_err() {
+                    return;
+                }
+                let req_text = String::from_utf8_lossy(&body_buf);
+                let is_title = req_text.contains("session_title");
+                let failing = fail_turn_req.load(std::sync::atomic::Ordering::SeqCst);
+
+                if is_title {
+                    if failing {
+                        tokio::time::sleep(std::time::Duration::from_millis(5_000)).await;
+                    } else {
+                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    }
+                    let reply_body = serde_json::json!({
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "tool_title_1",
+                            "name": "session_title",
+                            "input": {"session_title": "Concurrent Fast Title"}
+                        }],
+                        "stop_reason": "tool_use",
+                        "usage": {"input_tokens": 5, "output_tokens": 5}
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        reply_body.len(),
+                        reply_body
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                } else if failing {
+                    let err_body = serde_json::json!({
+                        "type": "error",
+                        "error": {"type": "invalid_request_error", "message": "bad request"}
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        err_body.len(),
+                        err_body
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    let reply_body = serde_json::json!({
+                        "content": [{"type": "text", "text": "Turn 1 completed"}],
+                        "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 5, "output_tokens": 5}
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        reply_body.len(),
+                        reply_body
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                }
+            });
+        }
+    });
+
+    let host = AsterCodeAgent::new(launch);
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let meta = serde_json::json!({ "generateTitle": true })
+                .as_object()
+                .unwrap()
+                .clone();
+
+            // (a) Title request (350ms) and Turn 1 (350ms) overlap -> total < 650ms.
+            let id_ok = host
+                .new_session(acp::NewSessionRequest::new(root.path()))
+                .await
+                .unwrap()
+                .session_id;
+            let start = std::time::Instant::now();
+            let outcome = acp::Agent::prompt(
+                &host,
+                acp::PromptRequest::new(id_ok.clone(), vec!["summarize repository".into()])
+                    .meta(meta.clone()),
+            )
+            .await
+            .unwrap();
+            let ok_elapsed = start.elapsed();
+            assert_eq!(outcome.stop_reason, acp::StopReason::EndTurn);
+            assert_eq!(
+                outcome
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.get("sessionTitle"))
+                    .and_then(|v| v.as_str()),
+                Some("Concurrent Fast Title")
+            );
+            assert!(
+                ok_elapsed < std::time::Duration::from_millis(650),
+                "expected concurrent title + Turn 1 to overlap (< 650ms), took {ok_elapsed:?}"
+            );
+
+            // (b) Turn 1 HTTP 400 failure cancels the 5s in-flight title request immediately.
+            fail_turn.store(true, std::sync::atomic::Ordering::SeqCst);
+            let id_fail = host
+                .new_session(acp::NewSessionRequest::new(root.path()))
+                .await
+                .unwrap()
+                .session_id;
+            let fail_start = std::time::Instant::now();
+            let err = acp::Agent::prompt(
+                &host,
+                acp::PromptRequest::new(id_fail, vec!["fail turn 1".into()]).meta(meta),
+            )
+            .await
+            .unwrap_err();
+            let fail_elapsed = fail_start.elapsed();
+            assert!(!err.to_string().is_empty());
+            assert!(
+                fail_elapsed < std::time::Duration::from_millis(1_500),
+                "Turn 1 failure must cancel slow title task without waiting 5s, took {fail_elapsed:?}"
+            );
+
+            let _ = stop_tx.send(());
+            server.await.unwrap();
+        })
+        .await;
+}

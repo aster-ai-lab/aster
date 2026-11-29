@@ -767,6 +767,7 @@ pub(super) fn surface_with_config(
         ledger: Arc::new(Mutex::new(crate::harness_loop::MutationLedger::default())),
         reports: Arc::new(Mutex::new(Vec::new())),
         run_control: None,
+        prompt_prefix_cache: Default::default(),
         harness: None,
         host_harness_registry: None,
         host_harness_assembler: None,

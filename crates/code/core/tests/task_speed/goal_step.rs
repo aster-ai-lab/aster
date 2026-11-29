@@ -15,6 +15,11 @@ use std::sync::{
     Arc,
 };
 
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::Digest;
+    format!("{:x}", sha2::Sha256::digest(bytes.as_ref()))
+}
+
 struct ByteAttestor {
     root: std::path::PathBuf,
     expected: String,
@@ -74,7 +79,7 @@ impl aster_core::CompletionAttestor for ByteAttestor {
             .take(4097)
             .read_to_end(&mut bytes)
             .ok()?;
-        if bytes != self.expected.as_bytes() || paths[0].content_digest != sha256::digest(&bytes) {
+        if bytes != self.expected.as_bytes() || paths[0].content_digest != sha256_hex(&bytes) {
             return None;
         }
         Some(
@@ -684,7 +689,7 @@ async fn prove_current_step(modify: bool) {
             assert_eq!(change.path, "source.txt");
             assert_eq!(
                 change.after.content_digest,
-                Some(format!("sha256:{}", sha256::digest(value.as_bytes())))
+                Some(format!("sha256:{}", sha256_hex(value.as_bytes())))
             );
             changes += 1;
         }

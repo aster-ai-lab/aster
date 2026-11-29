@@ -117,6 +117,13 @@ pub struct StructuredDirective {
 /// Callback for streaming partial object snapshots.
 pub type PartialObjectCallback = Box<dyn Fn(&Value) + Send>;
 
+/// Typed idle-timeout error for liveness-bounded structured streaming.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Structured stream idle timeout: no data received for {idle_ms}ms")]
+pub struct StructuredStreamIdleTimeout {
+    pub idle_ms: u128,
+}
+
 /// Provider-facing schema envelope.
 ///
 /// Function/tool parameters are most reliable when the top-level schema is an
@@ -449,9 +456,24 @@ pub async fn generate_streaming_with_cancellation(
     on_partial: PartialObjectCallback,
     cancellation: CancellationToken,
 ) -> Result<StructuredResult> {
+    generate_streaming_with_liveness(client, req, on_partial, &mut || {}, None, cancellation).await
+}
+
+/// Generate a structured object with streaming updates, an optional per-chunk
+/// idle timeout, and an activity callback fired on reasoning/text/tool deltas.
+pub(crate) async fn generate_streaming_with_liveness(
+    client: &dyn LlmClient,
+    req: &StructuredRequest,
+    on_partial: PartialObjectCallback,
+    on_activity: &mut (dyn FnMut() + Send),
+    idle_timeout: Option<std::time::Duration>,
+    cancellation: CancellationToken,
+) -> Result<StructuredResult> {
     if let Some(error) = refuse_oversized_structured_schema(&req.schema) {
         bail!("{error}");
     }
+    let bounded_idle =
+        idle_timeout.filter(|duration| *duration < std::time::Duration::from_secs(365 * 24 * 3600));
     let mode = resolve_mode(req.mode, client.native_structured_support());
     let envelope = SchemaEnvelope::for_schema(&req.schema);
     let mut messages = build_initial_messages(req, mode);
@@ -460,16 +482,35 @@ pub async fn generate_streaming_with_cancellation(
     let directive = build_directive(req, mode);
 
     let provider_cancellation = cancellation.child_token();
-    let mut rx = tokio::select! {
-        biased;
-        _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-        response = client.complete_streaming_structured(
-            &messages,
-            Some(&system),
-            &tools,
-            &directive,
-            provider_cancellation.clone(),
-        ) => response,
+    let _cancel_provider_on_drop = provider_cancellation.clone().drop_guard();
+    let connect = client.complete_streaming_structured(
+        &messages,
+        Some(&system),
+        &tools,
+        &directive,
+        provider_cancellation.clone(),
+    );
+    let mut rx = match bounded_idle {
+        Some(limit) => {
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                _ = tokio::time::sleep(limit) => {
+                    provider_cancellation.cancel();
+                    return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
+                        idle_ms: limit.as_millis(),
+                    }));
+                }
+                response = connect => response,
+            }
+        }
+        None => {
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                response = connect => response,
+            }
+        }
     }
     .context("LLM streaming call failed during structured generation")?;
 
@@ -507,6 +548,18 @@ pub async fn generate_streaming_with_cancellation(
                     });
                 }
             }
+        } else if let Some(limit) = bounded_idle {
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                _ = tokio::time::sleep(limit) => {
+                    provider_cancellation.cancel();
+                    return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
+                        idle_ms: limit.as_millis(),
+                    }));
+                }
+                event = rx.recv() => event,
+            }
         } else {
             tokio::select! {
                 biased;
@@ -529,8 +582,12 @@ pub async fn generate_streaming_with_cancellation(
             break;
         };
         match event {
-            StreamEvent::ToolUseInputDelta { delta, .. } if mode == StructuredMode::Tool => {
-                if final_response.is_some() {
+            StreamEvent::ReasoningDelta(_) | StreamEvent::ToolUseStart { .. } => {
+                on_activity();
+            }
+            StreamEvent::ToolUseInputDelta { delta, .. } => {
+                on_activity();
+                if mode != StructuredMode::Tool || final_response.is_some() {
                     continue;
                 }
                 json_buffer.push_str(&delta);
@@ -559,8 +616,9 @@ pub async fn generate_streaming_with_cancellation(
                     });
                 }
             }
-            StreamEvent::TextDelta(delta) if mode != StructuredMode::Tool => {
-                if final_response.is_some() {
+            StreamEvent::TextDelta(delta) => {
+                on_activity();
+                if mode == StructuredMode::Tool || final_response.is_some() {
                     continue;
                 }
                 json_buffer.push_str(&delta);
@@ -593,10 +651,10 @@ pub async fn generate_streaming_with_cancellation(
                 }
             }
             StreamEvent::Done(resp) => {
+                on_activity();
                 final_response = Some(resp);
                 break;
             }
-            _ => {}
         }
     }
 
@@ -646,12 +704,30 @@ pub async fn generate_streaming_with_cancellation(
             mode,
             &raw_for_context,
         );
-        resp = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-            response = client.complete_structured(&messages, Some(&system), &tools, &directive) => response,
+        let repair_call = client.complete_structured(&messages, Some(&system), &tools, &directive);
+        resp = match bounded_idle {
+            Some(limit) => {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                    _ = tokio::time::sleep(limit) => {
+                        return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
+                            idle_ms: limit.as_millis(),
+                        }));
+                    }
+                    response = repair_call => response,
+                }
+            }
+            None => {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                    response = repair_call => response,
+                }
+            }
         }
         .context("LLM call failed while repairing streamed structured output")?;
+        on_activity();
         accumulate_usage(&mut total_usage, &resp.usage);
         resolution = resolve_structured(
             &extract_raw_candidates(&resp.message, mode),

@@ -39,6 +39,17 @@ pub use admission::{
     ModelGenerationPermit, ModelGenerationPool, ModelGenerationPoolError,
     ModelGenerationPoolHealthSnapshot,
 };
+
+/// Bounded active-generation concurrency advertised by stateless HTTP API
+/// provider clients (`OpenAIClient`, `AnthropicClient`, `GeminiClient`).
+/// Account-bound OAuth transports (`CodexLoginClient`) and unknown custom
+/// clients retain the conservative `ModelGenerationConcurrency::single_flight()`
+/// trait default.
+pub(crate) const STATELESS_HTTP_GENERATION_CONCURRENCY: ModelGenerationConcurrency =
+    ModelGenerationConcurrency::bounded(match std::num::NonZeroUsize::new(4) {
+        Some(n) => n,
+        None => unreachable!(),
+    });
 pub use anthropic::AnthropicClient;
 pub use codex_login::CodexLoginClient;
 pub(crate) use error::{context_overflow_llm_error_message, non_retryable_llm_error_message};

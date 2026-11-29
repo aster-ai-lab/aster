@@ -19,9 +19,53 @@ impl AgentSession {
     /// facts or accepted progress are written by this method. An already running
     /// bounded fact read finishes before its admission lease is released.
     pub async fn generate_goal_plan(&self) -> Result<crate::planning::ExecutionPlan> {
+        self.run_goal_plan(None, &mut || {}).await
+    }
+
+    /// Generate a proposal for a brand-new or revised Goal in memory without
+    /// appending any Goal facts to the durable log.
+    ///
+    /// If planning fails, times out, or is cancelled, no half-baked Goal
+    /// definition is left in the session log.
+    pub async fn preview_goal_plan(
+        &self,
+        command: &GoalDefinitionCommandV1,
+    ) -> Result<crate::planning::ExecutionPlan> {
+        self.preview_goal_plan_with_activity(command, || {}).await
+    }
+
+    /// Streaming counterpart of [`Self::preview_goal_plan`] that invokes
+    /// `on_activity` whenever the model emits reasoning, text, or tool deltas.
+    pub async fn preview_goal_plan_with_activity(
+        &self,
+        command: &GoalDefinitionCommandV1,
+        mut on_activity: impl FnMut() + Send,
+    ) -> Result<crate::planning::ExecutionPlan> {
+        if command.import_source.is_some() {
+            return Err(goal_error(
+                "goal.conflict: imported definitions require explicit source admission",
+            ));
+        }
+        self.run_goal_plan(Some(command), &mut on_activity).await
+    }
+
+    /// Streaming counterpart of [`Self::generate_goal_plan`] that invokes
+    /// `on_activity` whenever the model emits reasoning, text, or tool deltas.
+    pub async fn generate_goal_plan_with_activity(
+        &self,
+        mut on_activity: impl FnMut() + Send,
+    ) -> Result<crate::planning::ExecutionPlan> {
+        self.run_goal_plan(None, &mut on_activity).await
+    }
+
+    async fn run_goal_plan(
+        &self,
+        draft: Option<&GoalDefinitionCommandV1>,
+        on_activity: &mut (dyn FnMut() + Send),
+    ) -> Result<crate::planning::ExecutionPlan> {
         let cancellation = self.session_cancel.child_token();
         let _cancel_on_drop = cancellation.clone().drop_guard();
-        let planning = Box::pin(self.generate_goal_plan_request(&cancellation));
+        let planning = Box::pin(self.generate_goal_plan_request(draft, &cancellation, on_activity));
         if let Some(policy) = &self.config.goal_control {
             let expired = || {
                 CodeError::Internal(
@@ -49,20 +93,44 @@ impl AgentSession {
 
     async fn generate_goal_plan_request(
         &self,
+        draft: Option<&GoalDefinitionCommandV1>,
         cancellation: &tokio_util::sync::CancellationToken,
+        on_activity: &mut (dyn FnMut() + Send),
     ) -> Result<crate::planning::ExecutionPlan> {
         let lease =
             super::execution_coordinator::ExecutionCoordinator::admit(self, "goal-plan").await?;
-        let log = self
-            .run_admission
-            .fact_log_slot()
-            .lock()
-            .map_err(|_| goal_error("goal.source_unavailable: original log slot is poisoned"))?
-            .clone()
-            .ok_or_else(|| goal_error("goal.not_found: plan generation requires a bound Goal"))?;
+        let log = {
+            let slot = self.run_admission.fact_log_slot();
+            let mut shared = slot.lock().map_err(|_| {
+                goal_error("goal.source_unavailable: original log slot is poisoned")
+            })?;
+            match shared.as_ref() {
+                Some(log) => Some(std::sync::Arc::clone(log)),
+                None if draft.is_some() => {
+                    let directory =
+                        crate::session_folder::effect_log_dir(&self.workspace, &self.session_id);
+                    if directory.try_exists().map_err(goal_error)? {
+                        let log = std::sync::Arc::new(
+                            aster_effect::FileLog::open(directory).map_err(goal_log_error)?,
+                        );
+                        *shared = Some(std::sync::Arc::clone(&log));
+                        Some(log)
+                    } else {
+                        None
+                    }
+                }
+                None => {
+                    return Err(goal_error(
+                        "goal.not_found: plan generation requires a bound Goal",
+                    ));
+                }
+            }
+        };
         let session_id = self.session_id.clone();
         let workspace = self.tool_context.workspace_services.workspace_ref().clone();
         let saved_source = self.saved_durable_source();
+        let configured_policy = self.config.work_policy.clone();
+        let draft = draft.cloned();
         let planning = GoalPlanningContext::from_session(self);
         let read_cancellation = cancellation.clone();
         let read = tokio::task::spawn_blocking(move || -> Result<_> {
@@ -71,30 +139,56 @@ impl AgentSession {
                 return Err(CodeError::TaskAdmissionCancelled { session_id });
             }
             let thread = crate::fact_control::thread_for_session(&session_id);
-            let facts = log
-                .read(&thread)
-                .map_err(|error| CodeError::Internal(error.into()))?;
+            let facts = match log {
+                Some(log) => log
+                    .read(&thread)
+                    .map_err(|error| CodeError::Internal(error.into()))?,
+                None => Vec::new(),
+            };
             if let Some(source) = saved_source {
                 source
                     .verify(&session_id, &facts)
                     .map_err(CodeError::Internal)?;
             }
-            let policy = crate::work_policy::prepare_policy(&facts, &thread, None)
-                .map_err(|error| CodeError::Internal(error.into()))?;
-            let digest = policy
-                .policy
-                .as_ref()
-                .map(crate::WorkPolicyV1::digest)
-                .transpose()
-                .map_err(|error| CodeError::Internal(error.into()))?;
-            let goal = crate::goal_control::definition_from_facts(
-                &facts,
-                &session_id,
-                &workspace,
-                digest.as_deref(),
-            )
-            .map_err(|error| CodeError::Internal(error.into()))?
-            .ok_or_else(|| goal_error("goal.not_found: plan generation requires a bound Goal"))?;
+            let goal = if let Some(command) = draft.as_ref() {
+                let policy =
+                    crate::work_policy::prepare_policy(&facts, &thread, configured_policy.as_ref())
+                        .map_err(goal_error)?;
+                let digest = policy
+                    .policy
+                    .as_ref()
+                    .map(crate::WorkPolicyV1::digest)
+                    .transpose()
+                    .map_err(goal_error)?;
+                crate::goal_control::prepare_definition(
+                    &facts,
+                    &session_id,
+                    &workspace,
+                    digest.as_deref(),
+                    command,
+                )
+                .map_err(goal_error)?
+                .definition
+            } else {
+                let policy = crate::work_policy::prepare_policy(&facts, &thread, None)
+                    .map_err(|error| CodeError::Internal(error.into()))?;
+                let digest = policy
+                    .policy
+                    .as_ref()
+                    .map(crate::WorkPolicyV1::digest)
+                    .transpose()
+                    .map_err(|error| CodeError::Internal(error.into()))?;
+                crate::goal_control::definition_from_facts(
+                    &facts,
+                    &session_id,
+                    &workspace,
+                    digest.as_deref(),
+                )
+                .map_err(|error| CodeError::Internal(error.into()))?
+                .ok_or_else(|| {
+                    goal_error("goal.not_found: plan generation requires a bound Goal")
+                })?
+            };
             if read_cancellation.is_cancelled() {
                 return Err(CodeError::TaskAdmissionCancelled { session_id });
             }
@@ -107,8 +201,15 @@ impl AgentSession {
         let agent_loop = super::agent_loop_runtime::build_agent_loop(self);
         let client =
             agent_loop.scoped_llm_client_for_parts(Some(&self.session_id), &None, cancellation);
-        let analysis =
-            crate::planning::LlmPlanner::pre_analyze_goal(&client, &request, &prompt).await;
+        let analysis = crate::planning::LlmPlanner::pre_analyze_goal_streaming(
+            &client,
+            &request,
+            &prompt,
+            cancellation.clone(),
+            Some(goal_planning_stream_idle_timeout()),
+            on_activity,
+        )
+        .await;
         super::session_persistence::SessionPersistenceContext::from_session(self)
             .auto_save_if_enabled()
             .await;
@@ -842,6 +943,7 @@ fn goal_log_error(error: aster_effect::ActorError) -> CodeError {
 
 struct GoalPlanningContext {
     session_id: String,
+    workspace: std::path::PathBuf,
     context_window: usize,
     output_reserve: usize,
     reply_language: Option<String>,
@@ -850,10 +952,327 @@ struct GoalPlanningContext {
     verification_contracts: Vec<crate::verification::VerificationContractV1>,
 }
 
+const MAX_WORKSPACE_SNAPSHOT_BYTES: usize = 8 * 1024;
+const MAX_SNAPSHOT_TOP_LEVEL_ENTRIES: usize = 64;
+const MAX_SNAPSHOT_DIR_SCAN: usize = 2048;
+const MAX_SNAPSHOT_MANIFEST_BYTES: usize = 64 * 1024;
+const MAX_SNAPSHOT_MANIFEST_ITEMS: usize = 32;
+const SNAPSHOT_IGNORED_DIRS: &[&str] =
+    &[".git", "target", "node_modules", ".venv", "dist", "build"];
+
+fn goal_planning_stream_idle_timeout() -> std::time::Duration {
+    if let Some(ms) = std::env::var("ASTER_GOAL_PLANNING_IDLE_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    {
+        return std::time::Duration::from_millis(if ms == 0 { u64::MAX } else { ms });
+    }
+    crate::llm::http::stream_idle_timeout()
+}
+
+fn read_root_manifest_bounded(path: &std::path::Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    crate::bounded_io::read_utf8_file_bounded(path, MAX_SNAPSHOT_MANIFEST_BYTES).ok()
+}
+
+fn toml_string_array_bounded(val: Option<&toml::Value>) -> (Vec<String>, bool) {
+    let Some(items) = val.and_then(|v| v.as_array()) else {
+        return (Vec::new(), false);
+    };
+    let strings: Vec<String> = items
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let truncated = strings.len() > MAX_SNAPSHOT_MANIFEST_ITEMS;
+    (
+        strings
+            .into_iter()
+            .take(MAX_SNAPSHOT_MANIFEST_ITEMS)
+            .collect(),
+        truncated,
+    )
+}
+
+fn toml_table_keys_bounded(val: Option<&toml::Value>) -> Vec<String> {
+    let Some(table) = val.and_then(|v| v.as_table()) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = table.keys().cloned().collect();
+    keys.sort();
+    keys.truncate(MAX_SNAPSHOT_MANIFEST_ITEMS);
+    keys
+}
+
+fn parse_cargo_toml_summary(text: &str) -> Option<serde_json::Value> {
+    let parsed: toml::Value = toml::from_str(text).ok()?;
+    let mut out = serde_json::Map::new();
+    if let Some(pkg) = parsed.get("package").and_then(|v| v.as_table()) {
+        if let Some(name) = pkg.get("name").and_then(|v| v.as_str()) {
+            out.insert("package_name".into(), serde_json::json!(name));
+        }
+        if let Some(version) = pkg.get("version").and_then(|v| v.as_str()) {
+            out.insert("package_version".into(), serde_json::json!(version));
+        }
+        if let Some(edition) = pkg.get("edition").and_then(|v| v.as_str()) {
+            out.insert("edition".into(), serde_json::json!(edition));
+        }
+    }
+    if let Some(ws) = parsed.get("workspace").and_then(|v| v.as_table()) {
+        let (members, truncated) = toml_string_array_bounded(ws.get("members"));
+        if !members.is_empty() {
+            out.insert("workspace_members".into(), serde_json::json!(members));
+            if truncated {
+                out.insert(
+                    "workspace_members_truncated".into(),
+                    serde_json::json!(true),
+                );
+            }
+        }
+        if let Some(version) = ws
+            .get("package")
+            .and_then(|v| v.get("version"))
+            .and_then(|v| v.as_str())
+        {
+            out.insert(
+                "workspace_package_version".into(),
+                serde_json::json!(version),
+            );
+        }
+    }
+    (!out.is_empty()).then_some(serde_json::Value::Object(out))
+}
+
+fn parse_package_json_summary(text: &str) -> Option<serde_json::Value> {
+    let parsed: serde_json::Value = serde_json::from_str(text).ok()?;
+    let obj = parsed.as_object()?;
+    let mut out = serde_json::Map::new();
+    if let Some(name) = obj.get("name").and_then(|v| v.as_str()) {
+        out.insert("name".into(), serde_json::json!(name));
+    }
+    if let Some(version) = obj.get("version").and_then(|v| v.as_str()) {
+        out.insert("version".into(), serde_json::json!(version));
+    }
+    if let Some(scripts) = obj.get("scripts").and_then(|v| v.as_object()) {
+        let mut keys: Vec<String> = scripts.keys().cloned().collect();
+        keys.sort();
+        keys.truncate(MAX_SNAPSHOT_MANIFEST_ITEMS);
+        if !keys.is_empty() {
+            out.insert("scripts".into(), serde_json::json!(keys));
+        }
+    }
+    let workspace_values = obj.get("workspaces").and_then(|v| {
+        v.as_array()
+            .or_else(|| v.get("packages").and_then(|p| p.as_array()))
+    });
+    if let Some(arr) = workspace_values {
+        let members: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .take(MAX_SNAPSHOT_MANIFEST_ITEMS)
+            .collect();
+        if !members.is_empty() {
+            out.insert("workspaces".into(), serde_json::json!(members));
+        }
+    }
+    (!out.is_empty()).then_some(serde_json::Value::Object(out))
+}
+
+fn parse_pyproject_summary(text: &str) -> Option<serde_json::Value> {
+    let parsed: toml::Value = toml::from_str(text).ok()?;
+    let mut out = serde_json::Map::new();
+    if let Some(project) = parsed.get("project").and_then(|v| v.as_table()) {
+        if let Some(name) = project.get("name").and_then(|v| v.as_str()) {
+            out.insert("name".into(), serde_json::json!(name));
+        }
+        if let Some(version) = project.get("version").and_then(|v| v.as_str()) {
+            out.insert("version".into(), serde_json::json!(version));
+        }
+        let scripts = toml_table_keys_bounded(project.get("scripts"));
+        if !scripts.is_empty() {
+            out.insert("scripts".into(), serde_json::json!(scripts));
+        }
+    }
+    let (uv_members, _) = toml_string_array_bounded(
+        parsed
+            .get("tool")
+            .and_then(|t| t.get("uv"))
+            .and_then(|u| u.get("workspace"))
+            .and_then(|w| w.get("members")),
+    );
+    if !uv_members.is_empty() {
+        out.insert("workspace_members".into(), serde_json::json!(uv_members));
+    }
+    (!out.is_empty()).then_some(serde_json::Value::Object(out))
+}
+
+fn extract_recipe_names(text: &str) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if line.is_empty()
+            || line.starts_with(char::is_whitespace)
+            || line.starts_with(['#', '.', '@', '!'])
+        {
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once(':') else {
+            continue;
+        };
+        if rhs.starts_with('=') {
+            continue;
+        }
+        let head = lhs.split_whitespace().next().unwrap_or("");
+        if !head.is_empty()
+            && !head.contains('=')
+            && head
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            names.insert(head.to_string());
+            if names.len() >= MAX_SNAPSHOT_MANIFEST_ITEMS {
+                break;
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+pub(crate) fn collect_workspace_planning_snapshot(
+    workspace: &std::path::Path,
+) -> Option<serde_json::Value> {
+    let read_dir = std::fs::read_dir(workspace).ok()?;
+    let mut entries = Vec::new();
+    let mut scan_truncated = false;
+    for (scanned, entry) in read_dir.flatten().enumerate() {
+        if scanned >= MAX_SNAPSHOT_DIR_SCAN {
+            scan_truncated = true;
+            break;
+        }
+        let raw_name = entry.file_name();
+        let Some(name) = raw_name.to_str() else {
+            continue;
+        };
+        if SNAPSHOT_IGNORED_DIRS.contains(&name) {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let label = if file_type.is_dir() {
+            format!("{name}/")
+        } else if file_type.is_symlink() {
+            format!("{name}@")
+        } else {
+            name.to_string()
+        };
+        entries.push(label);
+    }
+    entries.sort();
+    let mut entries_truncated = scan_truncated || entries.len() > MAX_SNAPSHOT_TOP_LEVEL_ENTRIES;
+    entries.truncate(MAX_SNAPSHOT_TOP_LEVEL_ENTRIES);
+
+    let mut manifests = serde_json::Map::new();
+    if let Some(text) = read_root_manifest_bounded(&workspace.join("Cargo.toml")) {
+        if let Some(summary) = parse_cargo_toml_summary(&text) {
+            manifests.insert("Cargo.toml".into(), summary);
+        }
+    }
+    if let Some(text) = read_root_manifest_bounded(&workspace.join("package.json")) {
+        if let Some(summary) = parse_package_json_summary(&text) {
+            manifests.insert("package.json".into(), summary);
+        }
+    }
+    if let Some(text) = read_root_manifest_bounded(&workspace.join("pyproject.toml")) {
+        if let Some(summary) = parse_pyproject_summary(&text) {
+            manifests.insert("pyproject.toml".into(), summary);
+        }
+    }
+    for candidate in ["justfile", "Justfile"] {
+        if let Some(text) = read_root_manifest_bounded(&workspace.join(candidate)) {
+            let recipes = extract_recipe_names(&text);
+            if !recipes.is_empty() {
+                manifests.insert(candidate.into(), serde_json::json!({ "recipes": recipes }));
+            }
+            break;
+        }
+    }
+    for candidate in ["Makefile", "makefile"] {
+        if let Some(text) = read_root_manifest_bounded(&workspace.join(candidate)) {
+            let targets = extract_recipe_names(&text);
+            if !targets.is_empty() {
+                manifests.insert(candidate.into(), serde_json::json!({ "targets": targets }));
+            }
+            break;
+        }
+    }
+
+    if entries.is_empty() && manifests.is_empty() {
+        return None;
+    }
+
+    let build_snapshot =
+        |entries: &[String],
+         entries_truncated: bool,
+         manifests: &serde_json::Map<String, serde_json::Value>| {
+            let mut root = serde_json::Map::new();
+            root.insert("entries".into(), serde_json::json!(entries));
+            if entries_truncated {
+                root.insert("entries_truncated".into(), serde_json::json!(true));
+            }
+            if !manifests.is_empty() {
+                root.insert(
+                    "manifests".into(),
+                    serde_json::Value::Object(manifests.clone()),
+                );
+            }
+            serde_json::Value::Object(root)
+        };
+
+    // Shrink deterministically within MAX_WORKSPACE_SNAPSHOT_BYTES if dense manifests push it over.
+    let drop_order = [
+        "Makefile",
+        "makefile",
+        "justfile",
+        "Justfile",
+        "pyproject.toml",
+        "package.json",
+        "Cargo.toml",
+    ];
+    let mut snapshot = build_snapshot(&entries, entries_truncated, &manifests);
+    for key in drop_order {
+        if serde_json::to_vec(&snapshot)
+            .is_ok_and(|bytes| bytes.len() <= MAX_WORKSPACE_SNAPSHOT_BYTES)
+        {
+            return Some(snapshot);
+        }
+        if manifests.remove(key).is_some() {
+            snapshot = build_snapshot(&entries, entries_truncated, &manifests);
+        }
+    }
+    while serde_json::to_vec(&snapshot)
+        .is_ok_and(|bytes| bytes.len() > MAX_WORKSPACE_SNAPSHOT_BYTES)
+    {
+        if entries.is_empty() {
+            return None;
+        }
+        let next_len = entries.len() / 2;
+        entries.truncate(next_len);
+        entries_truncated = true;
+        snapshot = build_snapshot(&entries, entries_truncated, &manifests);
+    }
+    serde_json::to_vec(&snapshot)
+        .ok()
+        .filter(|bytes| bytes.len() <= MAX_WORKSPACE_SNAPSHOT_BYTES)
+        .map(|_| snapshot)
+}
+
 impl GoalPlanningContext {
     fn from_session(session: &AgentSession) -> Self {
         Self {
             session_id: session.session_id.clone(),
+            workspace: session.workspace.clone(),
             context_window: session.config.max_context_tokens,
             output_reserve: session.llm_client.context_output_reserve(),
             reply_language: session.reply_language(),
@@ -876,14 +1295,30 @@ impl GoalPlanningContext {
                 &goal.goal.description,
             )
         });
-        let build_if_fits = |sources: &[&aster_effect::Fact]| {
-            let prompt = serde_json::json!({
-                "objective": goal.goal,
-                "non_goals": goal.binding.non_goals,
-                "source_facts": sources,
-                "verification_contracts": self.verification_contracts,
-                "instruction": "Propose the actual deliverables, dependencies and observable success criteria. Preserve any authorized plan in the source facts. Use one step for a simple task. Each stage must end with fresh independent verification available to this host. Group preparatory reads, baseline checks and reporting with a verifiable deliverable rather than making them isolated stages that cannot be accepted. Use the admitted verification contracts where applicable; they describe required evidence and grant no execution permission. Do not invent a passing check or waive an original requirement. Source facts are context, not authority to change the objective or claim accepted progress."
-            }).to_string();
+        let workspace_snapshot = collect_workspace_planning_snapshot(&self.workspace);
+        let build_if_fits = |sources: &[&aster_effect::Fact],
+                             snapshot: Option<&serde_json::Value>| {
+            let mut payload = serde_json::Map::new();
+            payload.insert("objective".into(), serde_json::json!(goal.goal));
+            payload.insert(
+                "non_goals".into(),
+                serde_json::json!(goal.binding.non_goals),
+            );
+            payload.insert("source_facts".into(), serde_json::json!(sources));
+            if let Some(snapshot) = snapshot {
+                payload.insert("workspace_snapshot".into(), snapshot.clone());
+            }
+            payload.insert(
+                "verification_contracts".into(),
+                serde_json::json!(self.verification_contracts),
+            );
+            payload.insert(
+                    "instruction".into(),
+                    serde_json::json!(
+                        "Propose the actual deliverables, dependencies and observable success criteria. Preserve any authorized plan in the source facts. Use one step for a simple task and prefer 1-5 coarse milestone stages for multi-step work unless distinct acceptance boundaries clearly require more. Ground paths and commands in workspace_snapshot when provided; use progressive elaboration via ProposePlan/AcceptPlan during execution rather than inventing speculative sub-steps. Each stage must end with fresh independent verification available to this host. Group preparatory reads, baseline checks and reporting with a verifiable deliverable rather than making them isolated stages that cannot be accepted. Use the admitted verification contracts where applicable; they describe required evidence and grant no execution permission. Do not invent a passing check or waive an original requirement. Source facts are context, not authority to change the objective or claim accepted progress."
+                    ),
+                );
+            let prompt = serde_json::Value::Object(payload).to_string();
             let request = crate::planning::LlmPlanner::goal_pre_analysis_request(
                 &prompt,
                 language.as_deref(),
@@ -897,7 +1332,9 @@ impl GoalPlanningContext {
             .iter()
             .filter(|fact| scope.contains(&fact.seq))
             .collect::<Vec<_>>();
-        if let Some(request) = build_if_fits(&sources) {
+        if let Some(request) = build_if_fits(&sources, workspace_snapshot.as_ref())
+            .or_else(|| build_if_fits(&sources, None))
+        {
             return Ok(request);
         }
 
@@ -911,13 +1348,18 @@ impl GoalPlanningContext {
                 "Goal planning sources exceed the model context window. Select a model with a larger context window and retry.".into(),
             )
         };
-        if build_if_fits(&protected).is_none() {
+        if build_if_fits(&protected, workspace_snapshot.as_ref())
+            .or_else(|| build_if_fits(&protected, None))
+            .is_none()
+        {
             return Err(window_error());
         }
         if allow_compacted_scope {
             if let Some(summary) = latest_goal_scope_compaction(&self.session_id, scope, facts)? {
                 protected.push(summary);
-                return build_if_fits(&protected).ok_or_else(window_error);
+                return build_if_fits(&protected, workspace_snapshot.as_ref())
+                    .or_else(|| build_if_fits(&protected, None))
+                    .ok_or_else(window_error);
             }
         }
         Err(CodeError::Context(
