@@ -3,11 +3,12 @@ use super::chunk::digest_content;
 use super::eligibility::WorkspaceEligibilityPolicy;
 use super::types::{WorkspaceIndexError, WorkspaceIndexResult};
 use crate::workspace::{
-    LocalWorkspaceManifestSnapshot, WorkspaceFileChange, WorkspaceFileSystem, WorkspacePath,
+    LocalWorkspaceFile, LocalWorkspaceManifestSnapshot, WorkspaceFileChange, WorkspaceFileSystem,
+    WorkspacePath,
 };
 use futures::stream::{self, StreamExt};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const DEFAULT_READ_CONCURRENCY: usize = 8;
 
@@ -57,17 +58,60 @@ pub(crate) struct CatalogReconcileReport {
     pub full_rebuild: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RejectedManifestEntry {
+    size: u64,
+    modified_ms: Option<u64>,
+    language: Option<String>,
+    binary: bool,
+    generated: bool,
+    kind: CatalogReconcileFailureKind,
+}
+
+impl RejectedManifestEntry {
+    fn from_file(file: &LocalWorkspaceFile, kind: CatalogReconcileFailureKind) -> Self {
+        Self {
+            size: file.size,
+            modified_ms: file.modified_ms,
+            language: file.language.clone(),
+            binary: file.binary,
+            generated: file.generated,
+            kind,
+        }
+    }
+
+    fn matches_manifest(&self, candidate: &LocalWorkspaceFile) -> bool {
+        self.size == candidate.size
+            && self.modified_ms == candidate.modified_ms
+            && self.language == candidate.language
+            && self.binary == candidate.binary
+            && self.generated == candidate.generated
+    }
+
+    fn is_deterministic(kind: &CatalogReconcileFailureKind) -> bool {
+        matches!(
+            kind,
+            CatalogReconcileFailureKind::TooManyChunks
+                | CatalogReconcileFailureKind::BudgetExceeded(_)
+        )
+    }
+}
+
 /// Reconciles immutable manifest snapshots into one bounded chunk catalog.
 ///
 /// Normal snapshots reuse files whose manifest identity has not changed.
 /// Explicit change paths are always reread, covering timestamp-resolution
 /// collisions. Lag recovery uses [`Self::reconcile_after_lag`] and rereads the
 /// full admitted corpus because missing events cannot otherwise be proven safe.
+/// Deterministic per-file limit rejections (`TooManyChunks`, `BudgetExceeded`)
+/// are negative-cached by manifest identity until the file changes, catalog
+/// capacity frees up (for budget rejections), or a full rebuild runs.
 pub(crate) struct WorkspaceCatalogReconciler {
     catalog: Arc<WorkspaceChunkCatalog>,
     policy: WorkspaceEligibilityPolicy,
     file_system: Arc<dyn WorkspaceFileSystem>,
     read_concurrency: usize,
+    rejected: Mutex<BTreeMap<String, RejectedManifestEntry>>,
 }
 
 impl WorkspaceCatalogReconciler {
@@ -81,6 +125,7 @@ impl WorkspaceCatalogReconciler {
             policy,
             file_system,
             read_concurrency: DEFAULT_READ_CONCURRENCY,
+            rejected: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -148,17 +193,47 @@ impl WorkspaceCatalogReconciler {
 
         let mut next_files = BTreeMap::new();
         let mut reads = Vec::new();
-        for (path, file) in eligible {
-            let existing = previous.state.files.get(&path);
-            if !full_rebuild && !invalidated.contains(&path) {
-                if let Some(existing) = existing.filter(|existing| existing.matches_manifest(&file))
-                {
-                    next_files.insert(path, Arc::clone(existing));
-                    continue;
-                }
+        let cached_rejected_count = {
+            let mut rejected = self
+                .rejected
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if full_rebuild {
+                rejected.clear();
+            } else {
+                rejected.retain(|path, entry| {
+                    eligible_paths.contains(path)
+                        && !invalidated.contains(path)
+                        && (removed_paths.is_empty()
+                            || !matches!(
+                                entry.kind,
+                                CatalogReconcileFailureKind::BudgetExceeded(_)
+                            ))
+                });
             }
-            reads.push((file, existing.cloned()));
-        }
+            let mut skipped_rejected = 0usize;
+            for (path, file) in eligible {
+                let existing = previous.state.files.get(&path);
+                if !full_rebuild && !invalidated.contains(&path) {
+                    if let Some(existing) =
+                        existing.filter(|existing| existing.matches_manifest(&file))
+                    {
+                        next_files.insert(path, Arc::clone(existing));
+                        continue;
+                    }
+                    if rejected
+                        .get(&path)
+                        .is_some_and(|entry| entry.matches_manifest(&file))
+                    {
+                        skipped_rejected += 1;
+                        continue;
+                    }
+                    rejected.remove(&path);
+                }
+                reads.push((file, existing.cloned()));
+            }
+            skipped_rejected
+        };
 
         let catalog_changed = !reads.is_empty() || !removed_paths.is_empty();
         if !catalog_changed && snapshot.version == previous.source_revision() {
@@ -181,7 +256,7 @@ impl WorkspaceCatalogReconciler {
                 snapshot.version,
                 next_files,
                 eligible_paths.len(),
-                0,
+                cached_rejected_count,
             )?;
             return Ok(CatalogReconcileReport {
                 source_revision: snapshot.version,
@@ -310,20 +385,49 @@ impl WorkspaceCatalogReconciler {
         let mut failures = Vec::new();
         let limits = self.catalog.limits();
         let mut usage = CatalogUsage::from_files(next_files.values(), limits)?;
+        let mut new_rejections = Vec::new();
+        let mut admitted_paths = Vec::new();
         while let Some((manifest, outcome)) = outcomes.next().await {
             read_paths.push(manifest.path.clone());
             match outcome {
                 Ok(built) => {
                     if let Err(error) = usage.try_add(&built, limits) {
-                        failures.push(CatalogReconcileFailure::new(
-                            built.manifest.path.clone(),
-                            error,
-                        ));
+                        let failure =
+                            CatalogReconcileFailure::new(built.manifest.path.clone(), error);
+                        if RejectedManifestEntry::is_deterministic(&failure.kind) {
+                            new_rejections.push((
+                                manifest.path.clone(),
+                                RejectedManifestEntry::from_file(&manifest, failure.kind.clone()),
+                            ));
+                        }
+                        failures.push(failure);
                     } else {
+                        admitted_paths.push(built.manifest.path.clone());
                         next_files.insert(built.manifest.path.clone(), built);
                     }
                 }
-                Err(error) => failures.push(CatalogReconcileFailure::new(manifest.path, error)),
+                Err(error) => {
+                    let failure = CatalogReconcileFailure::new(manifest.path.clone(), error);
+                    if RejectedManifestEntry::is_deterministic(&failure.kind) {
+                        new_rejections.push((
+                            manifest.path.clone(),
+                            RejectedManifestEntry::from_file(&manifest, failure.kind.clone()),
+                        ));
+                    }
+                    failures.push(failure);
+                }
+            }
+        }
+        {
+            let mut rejected = self
+                .rejected
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for path in admitted_paths {
+                rejected.remove(&path);
+            }
+            for (path, entry) in new_rejections {
+                rejected.insert(path, entry);
             }
         }
         read_paths.sort();
@@ -334,7 +438,7 @@ impl WorkspaceCatalogReconciler {
             snapshot.version,
             next_files,
             eligible_paths.len(),
-            failures.len(),
+            failures.len() + cached_rejected_count,
         )?;
         Ok(CatalogReconcileReport {
             source_revision: snapshot.version,

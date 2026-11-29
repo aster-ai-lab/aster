@@ -51,7 +51,9 @@ pub(crate) use settle::{prepare_settlement, reconcile_slices, tick_feedback};
 mod complete;
 pub(crate) use complete::{completion_ready, prepare_completion};
 mod step;
-pub(crate) use step::{check_step_run, closes_goal, prepare_step, validate_step_append};
+pub(crate) use step::{
+    check_step_run, closes_goal, prepare_step, validate_step_append, GoalStepPreparation,
+};
 
 mod plan;
 pub(crate) use plan::prepare_plan;

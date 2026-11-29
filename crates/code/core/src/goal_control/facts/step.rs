@@ -88,6 +88,12 @@ pub(crate) fn check_step_run(
     Ok(())
 }
 
+pub(crate) enum GoalStepPreparation {
+    Ready(Box<PreparedDefinition>, Vec<VerificationReport>, String),
+    NotAdmissible(crate::fact_control::GoalEvidenceRejection),
+    NoActiveGoal,
+}
+
 pub(crate) fn prepare_step(
     facts: &[Fact],
     session_id: &str,
@@ -95,20 +101,21 @@ pub(crate) fn prepare_step(
     policy_digest: Option<&str>,
     run_id: &str,
     attestation: Option<&VerificationReport>,
-) -> Result<Option<(PreparedDefinition, Vec<VerificationReport>, String)>, GoalControlError> {
+) -> Result<GoalStepPreparation, GoalControlError> {
     let Some(view) = definition_from_facts(facts, session_id, workspace, policy_digest)? else {
-        return Ok(None);
+        return Ok(GoalStepPreparation::NoActiveGoal);
     };
     let (run, source) = bound_run(facts, &view, run_id)?;
-    let Some((reports, evidence, _)) = crate::fact_control::evidence_for_goal_step(
+    let (reports, evidence, _) = match crate::fact_control::evaluate_goal_step_evidence(
         facts,
         run.seq,
         session_id,
         run_id,
         attestation,
         source.body.continuation.as_ref(),
-    ) else {
-        return Ok(None);
+    ) {
+        Ok(ready) => ready,
+        Err(rejection) => return Ok(GoalStepPreparation::NotAdmissible(rejection)),
     };
     let step = run::current_step(&view)?;
     let cut = aster_effect::cut_log(facts);
@@ -138,8 +145,8 @@ pub(crate) fn prepare_step(
         work_policy_digest: view.binding.work_policy_digest.clone(),
         body,
     };
-    Ok(Some((
-        PreparedDefinition {
+    Ok(GoalStepPreparation::Ready(
+        Box::new(PreparedDefinition {
             pending: Some(NewFact {
                 kind: GoalFactKindV1::StepAccepted.as_str().into(),
                 key: goal_fact_key(
@@ -150,10 +157,10 @@ pub(crate) fn prepare_step(
                 payload: serde_json::to_value(stored)?,
             }),
             definition: view,
-        },
+        }),
         reports,
         evidence,
-    )))
+    ))
 }
 
 pub(super) fn fold_step(

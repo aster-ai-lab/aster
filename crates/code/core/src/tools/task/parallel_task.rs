@@ -209,6 +209,7 @@ impl ParallelTaskTool {
             "duration_ms": started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
             "results": metadata_results,
         }));
+        executor.attach_verifier_report_if_read_only(&results, &changed, &mut metadata);
         crate::porcelain::attach(&mut metadata, &changed);
         Ok(output.with_metadata(metadata.unwrap_or_else(|| serde_json::json!({}))))
     }

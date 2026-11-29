@@ -61,8 +61,8 @@ pub use fact_reads::{
 #[cfg(test)]
 pub(crate) use goal_evidence::goal_slice_made_progress;
 pub(crate) use goal_evidence::{
-    assess_goal_step, commit_goal_step, evidence_for_goal_step, goal_slice_workspace_evidence,
-    settle_goal_slice,
+    assess_goal_step, commit_goal_step, evaluate_goal_step_evidence, evidence_for_goal_step,
+    goal_slice_workspace_evidence, settle_goal_slice, GoalEvidenceRejection,
 };
 pub(crate) use history_seed::seed_history;
 use history_seed::{

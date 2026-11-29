@@ -37,6 +37,7 @@
         for (wire, stage) in [
             ("compacting", GoalSetupStage::Compacting),
             ("planning", GoalSetupStage::Planning),
+            ("verifying", GoalSetupStage::Verifying),
         ] {
             for value in [serde_json::json!(wire), serde_json::Value::Null] {
                 let expected = (!value.is_null()).then_some(TurnActivity::GoalSetup(stage));

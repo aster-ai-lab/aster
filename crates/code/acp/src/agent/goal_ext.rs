@@ -366,7 +366,7 @@ impl AsterCodeAgent {
         let _ = session.set_planning_mode(mode);
     }
 
-    async fn emit_goal_setup_activity(
+    pub(super) async fn emit_goal_setup_activity(
         &self,
         session_id: &acp::SessionId,
         stage: Option<GoalSetupPhase>,

@@ -497,6 +497,23 @@ impl AsterCodeAgent {
             } => {
                 state.achieved_goal = Some((goal, total_steps, duration_ms));
             }
+            AgentEvent::StepStart { step_id, .. }
+                if step_id.starts_with(aster_core::goal_control::GOAL_VERIFY_STEP_ID_PREFIX) =>
+            {
+                state.verifying_active = true;
+                self.emit_goal_setup_activity(
+                    session_id,
+                    Some(crate::goal::GoalSetupPhase::Verifying),
+                )
+                .await;
+            }
+            AgentEvent::StepEnd { step_id, .. }
+                if step_id.starts_with(aster_core::goal_control::GOAL_VERIFY_STEP_ID_PREFIX)
+                    && state.verifying_active =>
+            {
+                state.verifying_active = false;
+                self.emit_goal_setup_activity(session_id, None).await;
+            }
             _ => {}
         }
     }
@@ -682,6 +699,10 @@ impl AsterCodeAgent {
                 }
             }
         }
+        if state.verifying_active {
+            state.verifying_active = false;
+            self.emit_goal_setup_activity(session_id, None).await;
+        }
         // Emit the outcome BEFORE the response resolves: the client reads
         // the same FIFO wire, so the terminal marker it builds on the
         // response can carry this outcome.
@@ -840,6 +861,10 @@ impl AsterCodeAgent {
             return Err(agent_failure_error(
                 "cancelled run cleanup or foreground tool results are still pending",
             ));
+        }
+        if state.verifying_active {
+            state.verifying_active = false;
+            self.emit_goal_setup_activity(session_id, None).await;
         }
         self.settle_public_join(join, turn_permit).await;
         self.close_run_observation(state).await;

@@ -299,6 +299,29 @@ impl crate::agent::TurnEngine {
         let mut state = ExecutionLoopState::new_seeded(&[], None);
         state.mutations = ledger.clone();
         Self::collect_verification_report(&mut state.verification_reports, &normalized.metadata);
+        if tool_call.name.eq_ignore_ascii_case("task")
+            && normalized.exit_code == 0
+            && !state.mutations.is_empty()
+            && state.verification_reports.len() == 1
+            && state.verification_reports[0].effect_digest.is_none()
+            && normalized.metadata.as_ref().is_some_and(|metadata| {
+                metadata
+                    .get("verification_author")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("verifier")
+                    && metadata
+                        .get("changed_paths")
+                        .and_then(serde_json::Value::as_array)
+                        .is_none_or(Vec::is_empty)
+                    && metadata
+                        .get("observation_incomplete")
+                        .and_then(serde_json::Value::as_bool)
+                        != Some(true)
+            })
+        {
+            state.verification_reports[0].effect_digest =
+                Some(state.mutations.digest().to_string());
+        }
         self.bind_or_synthesize_mutation_path_verification(
             &mut state, tool_call, normalized, !occupied,
         );

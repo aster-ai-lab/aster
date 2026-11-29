@@ -630,7 +630,11 @@ async fn a_core_failure_after_visible_text_preserves_its_original_reason() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.data.unwrap(), reason);
+    let data = error.data.expect("structured goal refusal payload");
+    assert_eq!(data["error_kind"], "goal_refused");
+    assert_eq!(data["code"], "goal.evidence_stale");
+    assert_eq!(data["message"], reason);
+    assert_eq!(data["retryable"], false);
 }
 
 #[tokio::test]

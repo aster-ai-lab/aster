@@ -429,6 +429,7 @@ async fn run_catalog_updates(
     // Poll live manifest state until the first non-empty revision so Windows
     // serial CI does not sit idle waiting only on a missed channel message.
     let mut seeded = false;
+    let mut last_published_catalog_revision = None;
     while !seeded {
         let initial = manifest.snapshot();
         if initial.version > 0 {
@@ -436,6 +437,7 @@ async fn run_catalog_updates(
                 reconciler.reconcile_snapshot(&initial).await,
                 &reconciler,
                 persistent.get(),
+                &mut last_published_catalog_revision,
             )
             .await;
             seeded = true;
@@ -450,6 +452,7 @@ async fn run_catalog_updates(
                             reconciler.reconcile_snapshot(&snapshot).await,
                             &reconciler,
                             persistent.get(),
+                            &mut last_published_catalog_revision,
                         )
                         .await;
                         seeded = true;
@@ -462,6 +465,7 @@ async fn run_catalog_updates(
                             reconciler.reconcile_after_lag(&snapshot).await,
                             &reconciler,
                             persistent.get(),
+                            &mut last_published_catalog_revision,
                         )
                         .await;
                         seeded = true;
@@ -482,16 +486,16 @@ async fn run_catalog_updates(
                     tokio::time::sleep(SNAPSHOT_SETTLE_DELAY).await;
                     let batch = drain_changes(&mut changes);
                     if batch.lagged {
-                        report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get()).await;
+                        report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get(), &mut last_published_catalog_revision).await;
                     } else if batch.changes.is_empty() {
-                        report_reconciliation(reconciler.reconcile_snapshot(&snapshot).await, &reconciler, persistent.get()).await;
+                        report_reconciliation(reconciler.reconcile_snapshot(&snapshot).await, &reconciler, persistent.get(), &mut last_published_catalog_revision).await;
                     } else {
-                        report_reconciliation(reconciler.reconcile_changes(&snapshot, &batch.changes).await, &reconciler, persistent.get()).await;
+                        report_reconciliation(reconciler.reconcile_changes(&snapshot, &batch.changes).await, &reconciler, persistent.get(), &mut last_published_catalog_revision).await;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                     tracing::warn!(skipped, "workspace retrieval snapshot stream lagged; rebuilding admitted files");
-                    report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get()).await;
+                    report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get(), &mut last_published_catalog_revision).await;
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
@@ -500,7 +504,7 @@ async fn run_catalog_updates(
                     let mut batch = drain_changes(&mut changes);
                     batch.changes.insert(0, change);
                     if batch.lagged {
-                        report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get()).await;
+                        report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get(), &mut last_published_catalog_revision).await;
                     } else {
                         report_reconciliation(
                             reconciler
@@ -508,12 +512,13 @@ async fn run_catalog_updates(
                                 .await,
                             &reconciler,
                             persistent.get(),
+                            &mut last_published_catalog_revision,
                         ).await;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                     tracing::warn!(skipped, "workspace retrieval change stream lagged; rebuilding admitted files");
-                    report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get()).await;
+                    report_reconciliation(reconciler.reconcile_after_lag(&manifest.snapshot()).await, &reconciler, persistent.get(), &mut last_published_catalog_revision).await;
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
@@ -555,16 +560,20 @@ async fn report_reconciliation(
     result: Result<CatalogReconcileReport, super::types::WorkspaceIndexError>,
     reconciler: &WorkspaceCatalogReconciler,
     persistent: Option<&Arc<PersistentIndexCoordinator>>,
+    last_published_catalog_revision: &mut Option<u64>,
 ) {
     match result {
         Ok(report) => {
             if let Some(persistent) = persistent {
-                match reconciler.catalog_snapshot() {
-                    Ok(snapshot) => {
-                        persistent.publish(snapshot).await;
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "workspace persistent index snapshot failed")
+                if *last_published_catalog_revision != Some(report.catalog_revision) {
+                    match reconciler.catalog_snapshot() {
+                        Ok(snapshot) => {
+                            persistent.publish(snapshot).await;
+                            *last_published_catalog_revision = Some(report.catalog_revision);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "workspace persistent index snapshot failed")
+                        }
                     }
                 }
             }

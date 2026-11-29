@@ -1568,3 +1568,316 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn goal_resume_reconciles_clean_orphan_slice_and_fails_closed_on_unsettled_tool() {
+    use aster_core::goal_control::GoalTickDecisionV1;
+    use aster_effect::{
+        LogStore as _, ToolInvocationIdentityV1, ToolPreparedV1, ToolRecoveryPolicy,
+        TOOL_PREPARED_SCHEMA,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let (mut launch, provider) = planning::launch_replies(
+        root.path().join("sessions"),
+        vec![
+            planning::analysis(planning::SIMPLE_PLAN),
+            "Inspected workspace".into(),
+        ],
+        "200 OK",
+    )
+    .await;
+    launch.workspace = root.path().into();
+    let host = AsterCodeAgent::new(launch);
+    let id = host
+        .new_session(acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap()
+        .session_id;
+    let session = host
+        .sessions
+        .lock()
+        .await
+        .get(id.0.as_ref())
+        .unwrap()
+        .session
+        .clone();
+    crate::goal::bind_task_goal(&session, "Recover interrupted goal slices.", async |_| {})
+        .await
+        .unwrap();
+
+    // Run one real goal slice so the fact log contains an authentic `aster.goal.slice.admitted`
+    // fact, then truncate the trailing `aster.goal.slice.settled` line to simulate an abrupt exit
+    // before settlement (zero unsettled external tool calls).
+    let def = session.goal_definition().unwrap().unwrap();
+    let tick_cmd = aster_core::goal_control::GoalControlCommandV1 {
+        kind: GoalCommandKindV1::Tick,
+        operation_id: "real-slice-1".into(),
+        goal_id: def.binding.goal_id.clone(),
+        session_id: def.binding.session_id.clone(),
+        workspace: def.binding.workspace.clone(),
+        work_policy_digest: def.binding.work_policy_digest.clone(),
+        expected_goal_revision: def.binding.goal_revision,
+        expected_plan_revision: def.plan_revision,
+        expected_goal_sequence: def.goal_sequence,
+    };
+    let aster_core::GoalTickStream::Started(mut stream) =
+        session.stream_goal_tick(&tick_cmd).await.unwrap()
+    else {
+        panic!("ready goal must admit a real slice");
+    };
+    while stream.events.recv().await.is_some() {}
+    stream.worker.await.unwrap();
+    provider.await.unwrap();
+
+    let thread = aster_core::fact_control::thread_for_session(session.session_id());
+    let log_dir = aster_core::session_folder::effect_log_dir(root.path(), session.session_id());
+    let log = aster_effect::FileLog::open(&log_dir).unwrap();
+    let full_facts = log.read(&thread).unwrap();
+    assert_eq!(full_facts.last().unwrap().kind, "aster.goal.slice.settled");
+
+    let log_file = log_dir.join(format!("{thread}.jsonl"));
+    let truncate_last_fact = || {
+        let content = std::fs::read_to_string(&log_file).unwrap();
+        let mut lines: Vec<&str> = content.lines().collect();
+        lines.pop().unwrap();
+        let mut updated = lines.join("\n");
+        updated.push('\n');
+        std::fs::write(&log_file, updated).unwrap();
+    };
+    truncate_last_fact();
+
+    let def_orphan = session.goal_definition().unwrap().unwrap();
+    let preview_cmd = aster_core::goal_control::GoalControlCommandV1 {
+        kind: GoalCommandKindV1::Tick,
+        operation_id: "check-before-resume".into(),
+        goal_id: def_orphan.binding.goal_id.clone(),
+        session_id: def_orphan.binding.session_id.clone(),
+        workspace: def_orphan.binding.workspace.clone(),
+        work_policy_digest: def_orphan.binding.work_policy_digest.clone(),
+        expected_goal_revision: def_orphan.binding.goal_revision,
+        expected_plan_revision: def_orphan.plan_revision,
+        expected_goal_sequence: def_orphan.goal_sequence,
+    };
+    assert_eq!(
+        session.preview_goal_tick(&preview_cmd).await.unwrap(),
+        GoalTickDecisionV1::Reconcile,
+        "clean orphan slice starts in Reconcile before /goal resume"
+    );
+
+    // Case A: `/goal resume` safely reconciles the clean orphan slice and enables ticking.
+    let reply = crate::goal::apply_bound_goal(
+        &session,
+        &crate::goal::GoalOp::Resume,
+        crate::goal::GoalLanguage::English,
+        async |_| {},
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        reply.tick,
+        "clean orphan slice must reconcile and allow resume ticking; reply={}",
+        reply.reply
+    );
+    let after_clean = log.read(&thread).unwrap();
+    assert_eq!(after_clean.last().unwrap().kind, "aster.goal.slice.settled");
+    assert_eq!(
+        after_clean.last().unwrap().payload["body"]["outcome"],
+        "interrupted"
+    );
+
+    // Case B: truncate that settlement fact again and append an unsettled NeverReplay tool.prepared
+    // inside the open slice; `/goal resume` must fail closed without settling or ticking.
+    truncate_last_fact();
+    let args_digest =
+        aster_effect::tool_args_digest(&serde_json::json!({"command": "rm"})).unwrap();
+    let prepared = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: "unsettled-bash-1".into(),
+            batch_index: 0,
+            admission: None,
+        },
+        tool_name: "bash".into(),
+        original_args_digest: args_digest.clone(),
+        effective_args_digest: args_digest,
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    log.append(
+        &thread,
+        &[aster_effect::NewFact {
+            kind: "tool.prepared".into(),
+            key: "prepared:real-slice-1:unsettled".into(),
+            payload: serde_json::json!({ "prepared": prepared }),
+        }],
+        None,
+    )
+    .unwrap();
+    let before_unsettled_resume = log.read(&thread).unwrap();
+
+    let refused = crate::goal::apply_bound_goal(
+        &session,
+        &crate::goal::GoalOp::Resume,
+        crate::goal::GoalLanguage::English,
+        async |_| {},
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        !refused.tick,
+        "unsettled NeverReplay tool.prepared must fail closed and refuse resume ticking"
+    );
+    assert_eq!(
+        log.read(&thread).unwrap().len(),
+        before_unsettled_resume.len(),
+        "fail-closed refusal must append zero settlement facts"
+    );
+    assert!(
+        refused.reply.contains("Execution records need review"),
+        "reply must surface Reconcile guidance: {}",
+        refused.reply
+    );
+
+    session.close().await;
+}
+
+#[tokio::test]
+async fn goal_verify_step_events_emit_verifying_setup_activity_without_affecting_plan_steps() {
+    use std::rc::Rc;
+    use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
+
+    struct CaptureExtClient(tokio::sync::mpsc::UnboundedSender<(String, serde_json::Value)>);
+
+    #[async_trait::async_trait(?Send)]
+    impl acp::Client for CaptureExtClient {
+        async fn request_permission(
+            &self,
+            _args: acp::RequestPermissionRequest,
+        ) -> acp::Result<acp::RequestPermissionResponse> {
+            Err(acp::Error::method_not_found())
+        }
+        async fn session_notification(&self, _args: acp::SessionNotification) -> acp::Result<()> {
+            Ok(())
+        }
+        async fn ext_notification(&self, args: acp::ExtNotification) -> acp::Result<()> {
+            let value = serde_json::from_str(args.params.get()).unwrap_or(serde_json::Value::Null);
+            let _ = self.0.send((args.method.to_string(), value));
+            Ok(())
+        }
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut launch = test_launch(Some(root.path().join("sessions")));
+            launch.workspace = root.path().into();
+            let host = Rc::new(AsterCodeAgent::new(launch));
+            let (agent_duplex, client_duplex) = tokio::io::duplex(64 * 1024);
+            let (agent_read, agent_write) = tokio::io::split(agent_duplex);
+            let (client_read, client_write) = tokio::io::split(client_duplex);
+            let (agent_conn, agent_io) = acp::AgentSideConnection::new(
+                Rc::clone(&host),
+                agent_write.compat_write(),
+                agent_read.compat(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+            );
+            host.set_client(Rc::new(agent_conn));
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let (_client_conn, client_io) = acp::ClientSideConnection::new(
+                CaptureExtClient(tx),
+                client_write.compat_write(),
+                client_read.compat(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+            );
+            let agent_task = tokio::task::spawn_local(async move {
+                let _ = agent_io.await;
+            });
+            let client_task = tokio::task::spawn_local(async move {
+                let _ = client_io.await;
+            });
+
+            let id = host
+                .new_session(acp::NewSessionRequest::new(root.path()))
+                .await
+                .unwrap()
+                .session_id;
+            let session = host
+                .sessions
+                .lock()
+                .await
+                .get(id.0.as_ref())
+                .unwrap()
+                .session
+                .clone();
+            let mut state = super::TurnState::default();
+
+            // Ordinary plan step events must NOT emit goal setup activity.
+            host.handle_event(
+                &id,
+                &session,
+                &mut state,
+                aster_core::AgentEvent::StepStart {
+                    step_id: "s1".into(),
+                    description: "ordinary step".into(),
+                    step_number: 1,
+                    total_steps: 2,
+                },
+            )
+            .await;
+
+            // Goal-step verification StepStart/StepEnd must emit "verifying" then null.
+            let verify_id = format!("{}s1", aster_core::goal_control::GOAL_VERIFY_STEP_ID_PREFIX);
+            host.handle_event(
+                &id,
+                &session,
+                &mut state,
+                aster_core::AgentEvent::StepStart {
+                    step_id: verify_id.clone(),
+                    description: "Verifying goal step…".into(),
+                    step_number: 1,
+                    total_steps: 2,
+                },
+            )
+            .await;
+            host.handle_event(
+                &id,
+                &session,
+                &mut state,
+                aster_core::AgentEvent::StepEnd {
+                    step_id: verify_id,
+                    status: aster_core::planning::TaskStatus::Completed,
+                    step_number: 1,
+                    total_steps: 2,
+                },
+            )
+            .await;
+
+            let first = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let second = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(first.0, "aster/goal/setup_activity");
+            assert_eq!(first.1["stage"], "verifying");
+            assert_eq!(second.0, "aster/goal/setup_activity");
+            assert!(second.1["stage"].is_null());
+            assert!(rx.try_recv().is_err());
+
+            session.close().await;
+            agent_task.abort();
+            client_task.abort();
+        })
+        .await;
+}

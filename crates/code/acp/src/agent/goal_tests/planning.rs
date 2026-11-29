@@ -14,7 +14,7 @@ pub(super) async fn launch(
     launch_replies(store, vec![analysis(plan)], "200 OK").await
 }
 
-fn analysis(plan: &str) -> String {
+pub(super) fn analysis(plan: &str) -> String {
     let mut plan: serde_json::Value = serde_json::from_str(plan).unwrap();
     let description = plan.as_object_mut().unwrap().remove("goal").unwrap();
     let stages = plan.as_object_mut().unwrap().remove("steps").unwrap();
@@ -27,7 +27,7 @@ fn analysis(plan: &str) -> String {
     .to_string()
 }
 
-async fn launch_replies(
+pub(super) async fn launch_replies(
     store: std::path::PathBuf,
     replies: Vec<String>,
     status: &'static str,

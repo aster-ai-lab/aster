@@ -224,6 +224,7 @@ fn write_activity(buf: &mut String, activity: &TurnActivity) {
         TurnActivity::GoalSetup(stage) => match stage {
             crate::acp::tracker::GoalSetupStage::Compacting => buf.push_str("Compacting"),
             crate::acp::tracker::GoalSetupStage::Planning => buf.push_str("Planning"),
+            crate::acp::tracker::GoalSetupStage::Verifying => buf.push_str("Verifying"),
         },
         TurnActivity::Retrying {
             attempt,

@@ -634,6 +634,33 @@ fn shell_verification_report_attaches_for_workspace_preset_commands() {
 }
 
 #[test]
+fn shell_verification_report_attaches_for_cmake_ctest_preset() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("CMakeLists.txt"), "project(demo)\n").unwrap();
+    let report = shell_verification_report_for_command(
+        root.path(),
+        "ctest --test-dir build --output-on-failure",
+        0,
+        Some(&serde_json::json!({"exit_code": 0})),
+        None,
+    )
+    .expect("cmake preset should match ctest");
+    assert_eq!(report.subject, "shell:cmake:test");
+    assert_eq!(report.status, VerificationStatus::Passed);
+    assert!(report.checks.iter().any(|check| check.required));
+
+    let failed = shell_verification_report_for_command(
+        root.path(),
+        "ctest --test-dir build --output-on-failure",
+        8,
+        Some(&serde_json::json!({"exit_code": 8})),
+        None,
+    )
+    .expect("failed ctest should still attach failed report");
+    assert_eq!(failed.status, VerificationStatus::Failed);
+}
+
+#[test]
 fn shell_verification_report_attaches_for_goal_acceptance_commands() {
     let root = tempfile::tempdir().unwrap();
     let loop_dir = root

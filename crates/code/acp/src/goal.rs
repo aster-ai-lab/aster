@@ -17,6 +17,7 @@ use aster_core::PlanningMode;
 pub(crate) enum GoalSetupPhase {
     Compacting,
     Planning,
+    Verifying,
 }
 
 /// One user-set objective for an ACP session.
@@ -387,6 +388,37 @@ pub(crate) async fn apply_bound_goal_with_activity(
                 current = control(&current, GoalCommandKindV1::Resume)?;
             }
             tick = !matches!(current.state, GoalState::Completed | GoalState::Cancelled);
+            if tick {
+                let preview = control_command(
+                    &current,
+                    GoalCommandKindV1::Tick,
+                    "acp-resume-preview".into(),
+                );
+                if session.preview_goal_tick(&preview).await? == GoalTickDecisionV1::Reconcile {
+                    match session.reconcile_goal_slices() {
+                        Ok(reconciled) if reconciled > 0 => {
+                            current = session
+                                .goal_definition()?
+                                .ok_or_else(|| anyhow::anyhow!("goal.not_found"))?;
+                            tick = !matches!(
+                                current.state,
+                                GoalState::Completed | GoalState::Cancelled
+                            );
+                        }
+                        Ok(_) => {
+                            tick = false;
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                session_id = %session.session_id(),
+                                error = %error,
+                                "goal resume could not safely reconcile open slice; failing closed"
+                            );
+                            tick = false;
+                        }
+                    }
+                }
+            }
             if tick && current.import_source.is_none() && current.plan.is_none() {
                 bind_task_goal_with_activity(
                     session,

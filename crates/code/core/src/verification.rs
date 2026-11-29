@@ -329,6 +329,20 @@ pub fn verification_presets_for_workspace(workspace: impl AsRef<Path>) -> Vec<Ve
         ));
     }
 
+    if workspace.join("CMakeLists.txt").is_file() {
+        presets.push(VerificationPreset::new(
+            "cmake-default",
+            "cmake",
+            "CMake CTest verification",
+            vec![VerificationCommand::required(
+                "cmake:test",
+                "test",
+                "Run CTest tests",
+                "ctest",
+            )],
+        ));
+    }
+
     presets
 }
 

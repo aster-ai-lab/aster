@@ -159,3 +159,81 @@ fn slice_uncertainty_is_net_reduction_since_the_slice_started() {
     assert_eq!(ledger.take_slice_delta().uncertainty_delta, 1);
     assert_eq!(ledger.take_slice_delta(), Default::default());
 }
+
+fn file_identity(bytes: &[u8]) -> aster_effect::ToolFileIdentityV1 {
+    aster_effect::ToolFileIdentityV1 {
+        kind: aster_effect::ToolFileKind::File,
+        content_digest: Some(format!(
+            "sha256:{}",
+            crate::content_digest::sha256_hex(bytes)
+        )),
+        mode: Some(0o644),
+    }
+}
+
+fn tool_receipt(
+    id: &str,
+    changes: Vec<aster_effect::ToolPathChangeV1>,
+) -> aster_effect::ToolExecutionResultV1 {
+    aster_effect::ToolExecutionResultV1 {
+        schema: aster_effect::TOOL_RESULT_SCHEMA.into(),
+        identity: aster_effect::ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: id.into(),
+            batch_index: 0,
+            admission: None,
+        },
+        prepared_digest: format!("sha256:{}", "a".repeat(64)),
+        outcome: aster_effect::ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: json!("ok"),
+        effects: aster_effect::ToolEffectObservationV1::complete(changes),
+    }
+}
+
+#[test]
+fn mutation_delta_counts_real_file_changes_and_skips_unchanged_or_replayed_receipts() {
+    let before = file_identity(b"before");
+    let after = file_identity(b"after");
+    let mut ledger = MutationLedger::default();
+
+    // Unchanged receipt contributes information_delta (receipt) but zero mutation_delta.
+    let unchanged = tool_receipt(
+        "read-only",
+        vec![aster_effect::ToolPathChangeV1 {
+            path: "src/lib.rs".into(),
+            before: Some(before.clone()),
+            after: before.clone(),
+        }],
+    );
+    ledger.observe_tool_receipt("bash", &unchanged);
+    let turn1 = ledger.advance_tool_turn(1).unwrap();
+    assert_eq!(turn1.information_delta, 1);
+    assert_eq!(turn1.mutation_delta, 0);
+
+    // Real mutation receipt increments both information_delta and mutation_delta.
+    let mutated = tool_receipt(
+        "write-change",
+        vec![aster_effect::ToolPathChangeV1 {
+            path: "src/lib.rs".into(),
+            before: Some(before),
+            after,
+        }],
+    );
+    ledger.observe_tool_receipt("write", &mutated);
+    let turn2 = ledger.advance_tool_turn(2).unwrap();
+    assert_eq!(turn2.information_delta, 1);
+    assert_eq!(turn2.mutation_delta, 1);
+
+    let slice = ledger.take_slice_delta();
+    assert_eq!(slice.information_delta, 2);
+    assert_eq!(slice.mutation_delta, 1);
+
+    // Replaying the same receipt after begin_receipt_replay must not manufacture new progress.
+    ledger.begin_receipt_replay();
+    ledger.observe_tool_receipt("write", &mutated);
+    let turn3 = ledger.advance_tool_turn(3).unwrap();
+    assert_eq!(turn3.information_delta, 0);
+    assert_eq!(turn3.mutation_delta, 0);
+}

@@ -19,12 +19,22 @@ pub(super) async fn extract_admitted_memory(
     parts: &FactSession,
     prompt: &str,
     mapped: &std::result::Result<AgentResult, anyhow::Error>,
-    mut ticket: crate::memory::MemoryExtractionTicket,
+    ticket: crate::memory::MemoryExtractionTicket,
     save_usage: bool,
 ) {
     let Ok(result) = mapped else {
         return;
     };
+    extract_admitted_memory_text(parts, prompt, &result.text, ticket, save_usage).await;
+}
+
+pub(super) async fn extract_admitted_memory_text(
+    parts: &FactSession,
+    prompt: &str,
+    response_text: &str,
+    mut ticket: crate::memory::MemoryExtractionTicket,
+    save_usage: bool,
+) {
     let Some(surface) = parts.surface.as_ref() else {
         return;
     };
@@ -40,7 +50,7 @@ pub(super) async fn extract_admitted_memory(
         .agent
         .finish_admitted_fact_extraction(
             prompt,
-            &result.text,
+            response_text,
             &surface.session_id,
             &surface.cancel,
             &mut ticket,

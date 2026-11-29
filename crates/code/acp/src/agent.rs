@@ -1110,6 +1110,7 @@ struct TurnState {
     last_turn_usage: Option<aster_core::llm::TokenUsage>,
     end_usage: Option<aster_core::llm::TokenUsage>,
     model_calls: u64,
+    verifying_active: bool,
 }
 
 #[derive(Clone, Default)]

@@ -635,6 +635,7 @@ fn compute_activity(
                     "Summarizing conversation context…"
                 }
                 crate::acp::tracker::GoalSetupStage::Planning => "Preparing the goal plan…",
+                crate::acp::tracker::GoalSetupStage::Verifying => "Verifying goal step…",
             }
             .to_string(),
             false,
@@ -829,6 +830,7 @@ mod tests {
                 "Summarizing conversation context…",
             ),
             (GoalSetupStage::Planning, "Preparing the goal plan…"),
+            (GoalSetupStage::Verifying, "Verifying goal step…"),
         ] {
             let activity = Some(TurnActivity::GoalSetup(stage));
             let mut args = idle_args(Watchers::default());

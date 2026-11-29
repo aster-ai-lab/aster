@@ -1914,7 +1914,7 @@ pub(crate) async fn run(
     let mut stall_rollup =
         super::event_loop_stall::StallRollup::new(super::event_loop_stall::STALL_REPORT_WINDOW);
     let loop_entry = std::time::Instant::now();
-    loop {
+    'event_loop: loop {
         let mut restored = false;
         for agent in app.agents.values_mut() {
             restored |= agent.restore_saved_draft();
@@ -2281,7 +2281,7 @@ pub(crate) async fn run(
                     if !app.pending_effects.is_empty() {
                         let effs = std::mem::take(&mut app.pending_effects);
                         if process_effects(effs, &mut tasks, &mut app, &progress_tx) {
-                            return Ok(finish_run_with_stall_flush(&mut app, &mut stall_rollup));
+                            break 'event_loop;
                         }
                     }
                 }
@@ -3065,7 +3065,7 @@ pub(crate) async fn run(
                 if !auto_resume_effects.is_empty()
                     && process_effects(auto_resume_effects, &mut tasks, &mut app, &progress_tx)
                 {
-                    return Ok(finish_run_with_stall_flush(&mut app, &mut stall_rollup));
+                    break 'event_loop;
                 }
 
                 // Re-trigger the queue drain suppressed during the outage
@@ -3074,7 +3074,7 @@ pub(crate) async fn run(
                 if active_restored && !active_auto_resumed {
                     let drain_effects = dispatch::dispatch(Action::DrainQueue, &mut app);
                     if process_effects(drain_effects, &mut tasks, &mut app, &progress_tx) {
-                        return Ok(finish_run_with_stall_flush(&mut app, &mut stall_rollup));
+                        break 'event_loop;
                     }
                 }
 
@@ -3134,6 +3134,14 @@ pub(crate) async fn run(
         presenter.present_if_dirty(&mut app, terminal);
         schedule_tick(&mut animation_tick_at, &app, tick_interval);
     }
+    settle_running_turns_before_quit(
+        &app,
+        &mut tasks,
+        &mut acp_rx,
+        connection_cancel.is_cancelled(),
+        QUIT_TURN_SETTLE_TIMEOUT,
+    )
+    .await;
     flush_pending_stall(&mut stall_rollup);
     app.notification_service.shutdown();
     Ok(finish_run(&mut app))
@@ -3285,6 +3293,85 @@ fn emit_event_loop_stall(window: super::event_loop_stall::StallWindow) {
         window,
     ));
 }
+const QUIT_TURN_SETTLE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Best-effort graceful turn settlement before tearing down the ACP connection.
+///
+/// When the user quits (`/quit`, Ctrl+C, or SIGTERM) while one or more agents
+/// have an in-flight turn (`TurnRunning` or `TurnCancelling`), send
+/// `session/cancel` for each running turn and wait briefly for their
+/// `PromptResponse` tasks to finish while draining ACP messages so `aster-acp`
+/// can persist slice settlement cleanly before exit. Returns immediately when
+/// all agents are idle or the ACP connection is already closed.
+async fn settle_running_turns_before_quit(
+    app: &AppView,
+    tasks: &mut JoinSet<TaskResult>,
+    acp_rx: &mut aster_acp_lib::AcpClientRx,
+    connection_closed: bool,
+    timeout: Duration,
+) {
+    if connection_closed {
+        return;
+    }
+    let mut pending_agents: std::collections::HashSet<crate::app::agent::AgentId> =
+        std::collections::HashSet::new();
+    let mut cancel_targets: Vec<(acp::SessionId, Option<String>)> = Vec::new();
+    for (agent_id, agent) in &app.agents {
+        let Some(session_id) = agent.session.session_id.clone() else {
+            continue;
+        };
+        match agent.session.state {
+            crate::app::agent::AgentState::TurnRunning => {
+                pending_agents.insert(*agent_id);
+                cancel_targets.push((session_id, agent.session.current_prompt_id.clone()));
+            }
+            crate::app::agent::AgentState::TurnCancelling => {
+                pending_agents.insert(*agent_id);
+            }
+            _ => {}
+        }
+    }
+    if pending_agents.is_empty() {
+        return;
+    }
+    let deadline = Instant::now() + timeout;
+    for (session_id, prompt_id) in cancel_targets {
+        let req = acp::CancelNotification::new(session_id).meta(Some(
+            effects::cancel_notification_meta(true, Some("quit"), prompt_id.as_deref(), None),
+        ));
+        let _ = tokio::time::timeout_at(deadline, acp_send(req, &app.acp_tx)).await;
+    }
+    while !pending_agents.is_empty() {
+        tokio::select! {
+            biased;
+            _ = sleep_until(deadline) => {
+                tracing::debug!(
+                    remaining = pending_agents.len(),
+                    "quit turn settlement timed out; proceeding with shutdown"
+                );
+                break;
+            }
+            joined = tasks.join_next() => {
+                match joined {
+                    Some(Ok(
+                        TaskResult::PromptResponse { agent_id, .. }
+                        | TaskResult::PromptVerificationPending { agent_id, .. }
+                    )) => {
+                        pending_agents.remove(&agent_id);
+                    }
+                    Some(Ok(_)) | Some(Err(_)) => {}
+                    None => break,
+                }
+            }
+            msg = acp_rx.recv() => {
+                if msg.is_none() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn flush_pending_stall(stall_rollup: &mut super::event_loop_stall::StallRollup) {
     if let Some(window) = stall_rollup.take() {
         emit_event_loop_stall(window);
@@ -6481,6 +6568,79 @@ mod tests {
         assert_eq!(
             plugin_cta_marketplace_from(&blank.effective_config_base()),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn settle_running_turns_before_quit_cancels_active_turns_and_skips_idle() {
+        let mut app = crate::app::app_view::tests::test_app_with_agent();
+        let (acp_tx, mut agent_rx) = tokio::sync::mpsc::unbounded_channel();
+        app.acp_tx = acp_tx;
+        let (_client_tx, mut acp_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut tasks = JoinSet::new();
+
+        // Idle fast path: returns immediately without sending Cancel.
+        settle_running_turns_before_quit(
+            &app,
+            &mut tasks,
+            &mut acp_rx,
+            false,
+            Duration::from_secs(2),
+        )
+        .await;
+        assert!(agent_rx.try_recv().is_err());
+
+        // Active turn path: sends Cancel(trigger="quit", cancelSubagents=true) and awaits PromptResponse.
+        let ActiveView::Agent(agent_id) = app.active_view else {
+            panic!("test app must start on an agent");
+        };
+        let agent = app.agents.get_mut(&agent_id).unwrap();
+        agent.session.state = crate::app::agent::AgentState::TurnRunning;
+        agent.session.current_prompt_id = Some("prompt-42".into());
+
+        let (prompt_done_tx, prompt_done_rx) = tokio::sync::oneshot::channel();
+        tasks.spawn(async move {
+            let _ = prompt_done_rx.await;
+            TaskResult::PromptResponse {
+                agent_id,
+                result: Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)),
+                http_status: None,
+                prompt_id: Some("prompt-42".into()),
+            }
+        });
+
+        let responder = tokio::spawn(async move {
+            let msg = agent_rx.recv().await.expect("expected Cancel notification");
+            match msg {
+                aster_acp_lib::AcpAgentMessage::Cancel(args) => {
+                    assert_eq!(args.request.session_id.0.as_ref(), "test-session");
+                    let meta = args.request.meta.expect("cancel metadata");
+                    assert_eq!(
+                        meta.get(crate::app::turn_completion::CANCEL_TRIGGER_KEY),
+                        Some(&serde_json::json!("quit"))
+                    );
+                    assert_eq!(meta.get("cancelSubagents"), Some(&serde_json::json!(true)));
+                    assert_eq!(meta.get("promptId"), Some(&serde_json::json!("prompt-42")));
+                    let _ = args.response_tx.send(Ok(()));
+                }
+                other => panic!("expected Cancel, got {other:?}"),
+            }
+            let _ = prompt_done_tx.send(());
+        });
+
+        let started = std::time::Instant::now();
+        settle_running_turns_before_quit(
+            &app,
+            &mut tasks,
+            &mut acp_rx,
+            false,
+            Duration::from_secs(2),
+        )
+        .await;
+        responder.await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "should finish immediately after PromptResponse rather than waiting for full timeout"
         );
     }
 }

@@ -1,10 +1,10 @@
 [package]
 name = "aster-acp"
-version = "9.3.3"
+version = "9.3.4"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"
-description = "ACP stdio agent over aster-core 9.3.3 for Aster desktop hosts"
+description = "ACP stdio agent over aster-core 9.3.4 for Aster desktop hosts"
 publish = false
 
 [[bin]]

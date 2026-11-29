@@ -40,6 +40,11 @@ macro_rules! closed_set {
     };
 }
 
+/// Prefix used on `AgentEvent::StepStart` / `StepEnd` emitted during goal-step
+/// achievement verification so hosts can surface a dedicated verifying indicator
+/// without conflating ordinary plan steps.
+pub const GOAL_VERIFY_STEP_ID_PREFIX: &str = "goal-verify:";
+
 #[cfg(test)]
 mod dimension_registry_tests;
 
@@ -87,7 +92,8 @@ pub(crate) use facts::{
     check_step_run, closes_goal, definition_from_facts, prepare_completion, prepare_control,
     prepare_definition, prepare_plan, prepare_run, prepare_settlement, prepare_step, prepare_wait,
     reconcile_slices, refuse_unbound_goal_execution, render_run_context, tick_feedback,
-    validate_step_append, ContinuationSource, MutationProgress, PreparedDefinition,
+    validate_step_append, ContinuationSource, GoalStepPreparation, MutationProgress,
+    PreparedDefinition,
 };
 pub use facts::{goal_fact_key, GoalFactKindV1, GoalStepFeedback, GOAL_FACT_SCHEMA_V1};
 

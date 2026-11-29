@@ -1037,6 +1037,7 @@ pub(crate) fn format_activity_label(activity: &crate::acp::tracker::TurnActivity
         TurnActivity::GoalSetup(stage) => match stage {
             crate::acp::tracker::GoalSetupStage::Compacting => "Compacting",
             crate::acp::tracker::GoalSetupStage::Planning => "Planning",
+            crate::acp::tracker::GoalSetupStage::Verifying => "Verifying",
         }
         .to_string(),
         TurnActivity::Retrying {

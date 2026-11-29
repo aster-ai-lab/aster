@@ -771,10 +771,12 @@ async fn report_reconciliation_warns_on_catalog_error() {
             temp.path().to_path_buf(),
         )),
     );
+    let mut last_published_revision = None;
     super::report_reconciliation(
         Err(WorkspaceIndexError::InvalidQuery("forced".into())),
         &reconciler,
         None,
+        &mut last_published_revision,
     )
     .await;
 }
@@ -812,7 +814,8 @@ async fn report_reconciliation_warns_on_partial_failures() {
             message: "forced partial failure".to_string(),
         }],
     };
-    super::report_reconciliation(Ok(report), &reconciler, None).await;
+    let mut last_published_revision = None;
+    super::report_reconciliation(Ok(report), &reconciler, None, &mut last_published_revision).await;
 }
 
 #[test]

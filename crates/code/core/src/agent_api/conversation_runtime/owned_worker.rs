@@ -696,9 +696,25 @@ pub(super) async fn settle_owned_fact(
             surface.events.take();
         }
         if let Some(ticket) = admitted {
-            extract_admitted_memory(&pinned.parts, &prompt, &mapped, ticket, true).await;
+            if current_goal.is_some() {
+                // Goal slices execute back-to-back in a multi-slice loop. The ticket is
+                // already registered on `AgentMemory` so `session.close()` drains it
+                // cleanly, keeping slow LLM memory extraction off the inter-slice path.
+                let response_text = mapped.as_ref().ok().map(|result| result.text.clone());
+                let parts = pinned.parts;
+                tokio::spawn(async move {
+                    if let Some(response_text) = response_text {
+                        extract_admitted_memory_text(&parts, &prompt, &response_text, ticket, true)
+                            .await;
+                    }
+                });
+            } else {
+                extract_admitted_memory(&pinned.parts, &prompt, &mapped, ticket, true).await;
+                drop(pinned.parts);
+            }
+        } else {
+            drop(pinned.parts);
         }
-        drop(pinned.parts);
         publication
     };
     if let Err(cleanup) = pinned.cleanup.finish_owned(&original).await {

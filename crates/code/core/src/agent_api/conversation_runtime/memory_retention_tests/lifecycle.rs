@@ -700,3 +700,123 @@ async fn usage_subscription_observes_late_memory_after_stream_end_without_retain
         fixture.session.close().await;
     }
 }
+
+#[tokio::test]
+async fn goal_slice_finishes_without_blocking_on_slow_memory_extraction_and_drains_on_close() {
+    use crate::goal_control::{
+        GoalCommandKindV1, GoalContinuationPolicyV1, GoalControlCommandV1, GoalDefinitionCommandV1,
+        GoalPlanCommandV1,
+    };
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let policy = GoalContinuationPolicyV1 {
+        automatic_enabled: true,
+        max_slices: std::num::NonZeroU64::new(4).unwrap(),
+        max_no_progress_slices: std::num::NonZeroU64::new(2).unwrap(),
+        deadline_unix_ms: std::num::NonZeroU64::new(now_ms + 600_000).unwrap(),
+    };
+    let fixture = Fixture::with_goal_control(
+        StoreKind::File,
+        MainReply::Success,
+        true, // gate extraction so we prove the goal slice never stalls waiting on it
+        false,
+        false,
+        StoreOutcome::Ack,
+        FixturePolicy {
+            disabled: false,
+            deny: false,
+        },
+        Some(policy),
+    )
+    .await;
+
+    let created = fixture
+        .session
+        .apply_goal_definition(GoalDefinitionCommandV1 {
+            kind: GoalCommandKindV1::Create,
+            import_source: None,
+            operation_id: "goal-create".into(),
+            goal_id: "bg-memory-goal".into(),
+            session_id: SESSION_ID.into(),
+            workspace: fixture
+                .session
+                .tool_context
+                .workspace_services
+                .workspace_ref()
+                .clone(),
+            goal: crate::planning::AgentGoal::new("Keep memory extraction off the slice path")
+                .with_criteria(vec!["Verify async retention".into()]),
+            non_goals: vec![],
+            scope_fact_sequences: vec![],
+            work_policy_digest: None,
+            expected_goal_revision: None,
+            expected_plan_revision: None,
+            expected_goal_sequence: None,
+        })
+        .unwrap();
+    let mut plan =
+        crate::planning::ExecutionPlan::new("Single step", crate::planning::Complexity::Simple);
+    plan.upsert_step(
+        crate::planning::Task::new("step-1", "Run slice")
+            .with_success_criteria("Slice completes promptly"),
+    );
+    let mut plan_cmd = GoalPlanCommandV1 {
+        kind: GoalCommandKindV1::ProposePlan,
+        operation_id: "goal-plan".into(),
+        goal_id: created.binding.goal_id.clone(),
+        session_id: created.binding.session_id.clone(),
+        workspace: created.binding.workspace.clone(),
+        work_policy_digest: created.binding.work_policy_digest.clone(),
+        expected_goal_revision: created.binding.goal_revision,
+        expected_plan_revision: created.plan_revision,
+        expected_goal_sequence: created.goal_sequence,
+        plan: Some(plan),
+        proposal_sequence: None,
+    };
+    let proposed = fixture.session.apply_goal_plan(plan_cmd.clone()).unwrap();
+    plan_cmd.kind = GoalCommandKindV1::AcceptPlan;
+    plan_cmd.operation_id = "goal-accept".into();
+    plan_cmd.expected_plan_revision = proposed.plan_revision;
+    plan_cmd.expected_goal_sequence = proposed.goal_sequence;
+    plan_cmd.plan = None;
+    plan_cmd.proposal_sequence = proposed.plan_fact_sequence;
+    let accepted = fixture.session.apply_goal_plan(plan_cmd).unwrap();
+
+    let tick = GoalControlCommandV1 {
+        kind: GoalCommandKindV1::Tick,
+        operation_id: "slice-1".into(),
+        goal_id: accepted.binding.goal_id,
+        session_id: accepted.binding.session_id,
+        workspace: accepted.binding.workspace,
+        work_policy_digest: accepted.binding.work_policy_digest,
+        expected_goal_revision: accepted.binding.goal_revision,
+        expected_plan_revision: accepted.plan_revision,
+        expected_goal_sequence: accepted.goal_sequence,
+    };
+    let crate::agent_api::GoalTickStream::Started(mut stream) =
+        fixture.session.stream_goal_tick(&tick).await.unwrap()
+    else {
+        panic!("ready goal must admit a streamed slice");
+    };
+
+    // The slice stream and worker must finish promptly while memory extraction is still gated.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while stream.events.recv().await.is_some() {}
+        stream.worker.await.unwrap();
+    })
+    .await
+    .expect("goal slice must not block on background memory_retention extraction");
+
+    // Memory extraction IS running in the background and its ticket is tracked on AgentMemory.
+    fixture.client.extraction.wait().await;
+    assert_pending_ticket(&fixture.session).await;
+
+    // Release the extractor and prove zero memory loss on drain/close.
+    fixture.client.extraction.release.add_permits(1);
+    fixture.drain().await;
+    assert_eq!(fixture.canonical().await.len(), 1);
+    fixture.session.close().await;
+}

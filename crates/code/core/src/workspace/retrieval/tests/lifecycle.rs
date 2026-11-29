@@ -342,6 +342,78 @@ async fn generated_evidence_neither_reads_nor_consumes_the_source_budget() {
     assert_eq!(file_system.take_reads(), ["src/lib.rs"]);
 }
 
+#[tokio::test]
+async fn deterministic_too_many_chunks_rejection_is_negative_cached_until_file_changes() {
+    let mut documents = vec![
+        FixtureDocument {
+            path: "src/ok.rs".to_owned(),
+            content: "pub fn ok() {}\n".to_owned(),
+        },
+        FixtureDocument {
+            path: "third_party/huge.h".to_owned(),
+            content: "a\nb\nc\nd\ne\nf\n".to_owned(),
+        },
+    ];
+    let file_system = Arc::new(CountingFileSystem::default());
+    file_system.replace_all(&documents);
+    let catalog = WorkspaceChunkCatalog::new(
+        ChunkingConfig {
+            max_lines: 1,
+            max_bytes: 8,
+            max_chunks_per_file: 2,
+        },
+        ChunkCatalogLimits::default(),
+    )
+    .unwrap();
+    let reconciler = WorkspaceCatalogReconciler::new(
+        Arc::clone(&catalog),
+        WorkspaceEligibilityPolicy::default(),
+        file_system.clone(),
+    );
+
+    // Initial scan reads both files and rejects `third_party/huge.h` with TooManyChunks.
+    let first = reconciler
+        .reconcile_snapshot(&snapshot(1, &documents))
+        .await
+        .unwrap();
+    assert_eq!(first.failures.len(), 1);
+    assert_eq!(first.failures[0].path, "third_party/huge.h");
+    assert_eq!(
+        file_system.take_reads(),
+        ["src/ok.rs", "third_party/huge.h"]
+    );
+
+    // Unrelated change event at the same snapshot version must NOT re-read `third_party/huge.h`
+    // and must NOT advance catalog_revision or spam failures.
+    let unrelated = vec![WorkspaceFileChange {
+        path: WorkspacePath::from_normalized("build/temp.o"),
+        kind: WorkspaceFileChangeKind::Changed,
+    }];
+    let second = reconciler
+        .reconcile_changes(&snapshot(1, &documents), &unrelated)
+        .await
+        .unwrap();
+    assert!(second.failures.is_empty());
+    assert!(second.read_paths.is_empty());
+    assert_eq!(second.catalog_revision, first.catalog_revision);
+    assert!(file_system.take_reads().is_empty());
+
+    // Once `third_party/huge.h` itself shrinks to fit within max_chunks_per_file, it is reread
+    // and admitted cleanly.
+    documents[1].content = "short\n".to_owned();
+    file_system.replace_all(&documents);
+    let third = reconciler
+        .reconcile_snapshot(&snapshot(2, &documents))
+        .await
+        .unwrap();
+    assert!(third.failures.is_empty());
+    assert_eq!(file_system.take_reads(), ["third_party/huge.h"]);
+    assert_eq!(
+        catalog.snapshot().unwrap().paths(),
+        ["src/ok.rs", "third_party/huge.h"]
+    );
+}
+
 fn snapshot(version: u64, documents: &[FixtureDocument]) -> LocalWorkspaceManifestSnapshot {
     LocalWorkspaceManifestSnapshot {
         version,

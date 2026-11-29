@@ -370,6 +370,9 @@ pub struct TaskExecutor {
     /// Background children reserve this dimension per generation; scheduled
     /// host foreground steps retain it on their outer scheduler lease.
     provider_admission: Option<crate::llm::ModelGenerationAdmission>,
+    /// Host-verified reports produced by synchronous native `verification`
+    /// subagents, keyed by `task_id` and drained by `TaskTool`/`ParallelTaskTool`.
+    verifier_reports: Arc<Mutex<HashMap<String, crate::verification::VerificationReport>>>,
 }
 
 impl TaskExecutor {
@@ -408,6 +411,7 @@ impl TaskExecutor {
             admission_scope: None,
             provider_quota,
             provider_admission: None,
+            verifier_reports: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -457,6 +461,7 @@ impl TaskExecutor {
             admission_scope: None,
             provider_quota,
             provider_admission: None,
+            verifier_reports: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -611,6 +616,60 @@ impl TaskExecutor {
                 "Duplicate in-flight task content matches running task {existing}; wait for it to finish or change agent/description/prompt"
             )
         })
+    }
+
+    fn record_verifier_report(
+        &self,
+        task_id: &str,
+        report: crate::verification::VerificationReport,
+    ) {
+        let mut reports = self
+            .verifier_reports
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if reports.len() >= 64 {
+            reports.clear();
+        }
+        reports.insert(task_id.to_string(), report);
+    }
+
+    pub(super) fn attach_verifier_report_if_read_only(
+        &self,
+        results: &[TaskResult],
+        changed: &[String],
+        metadata: &mut Option<serde_json::Value>,
+    ) {
+        let mut drained = Vec::with_capacity(results.len());
+        {
+            let mut reports = self
+                .verifier_reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for result in results {
+                if let Some(report) = reports.remove(&result.task_id) {
+                    drained.push(report);
+                }
+            }
+        }
+        if results.is_empty() || !changed.is_empty() || drained.len() != results.len() {
+            return;
+        }
+        let report = if drained.len() == 1 {
+            drained.pop().expect("single verifier report")
+        } else {
+            let checks = drained
+                .into_iter()
+                .flat_map(|report| report.checks)
+                .collect();
+            crate::verification::VerificationReport::new("verifier:batch", checks)
+        };
+        if let Some(object) = metadata.as_mut().and_then(serde_json::Value::as_object_mut) {
+            object.insert("verification_report".to_string(), report.to_value());
+            object.insert(
+                "verification_author".to_string(),
+                serde_json::Value::String("verifier".to_string()),
+            );
+        }
     }
 
     /// Admit independent delegated work through the owning agent's scheduler.
@@ -1279,6 +1338,10 @@ impl TaskExecutor {
 
         let mut structured = None;
         let mut child_completion = crate::harness_loop::CompletionTerminal::Narrative;
+        let mut child_tool_calls: usize = 0;
+        let mut child_forced_stop: Option<crate::harness_loop::ForcedStop> = None;
+        let mut child_verification_reports: Vec<crate::verification::VerificationReport> =
+            Vec::new();
         let (mut output, mut success, raw_output) = if tool_free && output_schema.is_some() {
             let operation = agent_loop.begin_capability_operation(
                 0,
@@ -1374,6 +1437,9 @@ impl TaskExecutor {
                 }
                 Ok(result) => {
                     child_completion = result.completion.clone();
+                    child_tool_calls = result.tool_calls_count;
+                    child_forced_stop = result.forced_stop;
+                    child_verification_reports = result.verification_reports;
                     let raw_output = result
                         .messages
                         .last()
@@ -1439,6 +1505,23 @@ impl TaskExecutor {
                     Ok(sanitized) => structured = Some(sanitized),
                     Err(()) => success = false,
                 }
+            }
+        }
+
+        if agent.native
+            && agent.name == crate::prompts::AgentStyle::Verification.builtin_agent_name()
+            && !params.background
+            && !cancel_token.is_cancelled()
+            && child_tool_calls > 0
+            && child_forced_stop.is_none()
+        {
+            if let Some(report) = build_native_verifier_report(
+                &task_id,
+                success,
+                structured.as_ref(),
+                &child_verification_reports,
+            ) {
+                self.record_verifier_report(&task_id, report);
             }
         }
 
@@ -1873,6 +1956,83 @@ fn structured_task_prompt(prompt: &str, schema: &serde_json::Value) -> String {
     )
 }
 
+fn parse_verifier_status(value: &str) -> Option<crate::verification::VerificationStatus> {
+    match value.trim() {
+        "Passed" | "passed" | "PASS" | "pass" => {
+            Some(crate::verification::VerificationStatus::Passed)
+        }
+        "Failed" | "failed" | "FAIL" | "fail" => {
+            Some(crate::verification::VerificationStatus::Failed)
+        }
+        "Blocked" | "blocked" | "NeedsReview" | "needs_review" | "Partial" | "partial"
+        | "PARTIAL" => Some(crate::verification::VerificationStatus::NeedsReview),
+        _ => None,
+    }
+}
+
+fn structured_verifier_verdict(
+    structured: &serde_json::Value,
+) -> Option<(&str, crate::verification::VerificationStatus)> {
+    let parsed_status = structured
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| parse_verifier_status(raw).map(|status| (raw, status)));
+    let parsed_verdict = structured
+        .get("verdict")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| parse_verifier_status(raw).map(|status| (raw, status)));
+    match (parsed_status, parsed_verdict) {
+        (Some((raw_s, s)), Some((_, v))) => (s == v).then_some((raw_s, s)),
+        (Some(hit), None) | (None, Some(hit)) => Some(hit),
+        (None, None) => None,
+    }
+}
+
+fn build_native_verifier_report(
+    task_id: &str,
+    success: bool,
+    structured: Option<&serde_json::Value>,
+    child_reports: &[crate::verification::VerificationReport],
+) -> Option<crate::verification::VerificationReport> {
+    use crate::verification::{VerificationCheck, VerificationReport, VerificationStatus};
+    let subject = format!("verifier:{task_id}");
+    if !success {
+        return Some(VerificationReport::new(
+            subject,
+            vec![VerificationCheck::required(
+                format!("verifier:{task_id}"),
+                "verifier",
+                "Independent verification subagent failed",
+            )
+            .with_status(VerificationStatus::Failed)],
+        ));
+    }
+    if let Some(value) = structured {
+        if value.get("status").is_some() || value.get("verdict").is_some() {
+            let (raw_status, status) = structured_verifier_verdict(value)?;
+            return Some(VerificationReport::new(
+                subject,
+                vec![VerificationCheck::required(
+                    format!("verifier:{task_id}"),
+                    "verifier",
+                    format!("Independent verification subagent reported {raw_status}"),
+                )
+                .with_status(status)],
+            ));
+        }
+    }
+    if !child_reports.is_empty() {
+        let checks: Vec<VerificationCheck> = child_reports
+            .iter()
+            .flat_map(|report| report.checks.iter().cloned())
+            .collect();
+        if !checks.is_empty() {
+            return Some(VerificationReport::new(subject, checks));
+        }
+    }
+    None
+}
+
 fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
     serde_json::to_string(value)
         .ok()
@@ -2144,6 +2304,11 @@ impl TaskTool {
                     serde_json::to_value(&result.completion).unwrap_or(serde_json::Value::Null);
             }
         }
+        executor.attach_verifier_report_if_read_only(
+            std::slice::from_ref(&result),
+            &changed,
+            &mut metadata,
+        );
         crate::porcelain::attach(&mut metadata, &changed);
         let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
 

@@ -785,14 +785,17 @@ impl MutationLedger {
         if !self.applied_tool_receipts.insert(key.clone()) {
             return;
         }
-        if self.progress_tool_receipts.insert(key.clone()) {
+        let new_progress = self.progress_tool_receipts.insert(key.clone());
+        if new_progress {
             self.turn_progress.receipts_applied += 1;
         }
         // Obligations are NOT discharged by an observed receipt: the pinned
         // invariants (future terminal never erases prepared debt; child debt
         // needs its exact committed terminal) own every discharge path.
         let mut failed_changed = false;
+        let mut recorded_effects = 0u64;
         for change in &result.effects.changes {
+            let mut change_recorded = false;
             if !crate::porcelain::is_harness_path(&change.path)
                 && result.effects.completeness
                     == aster_effect::ToolObservationCompleteness::Complete
@@ -801,11 +804,13 @@ impl MutationLedger {
                     aster_effect::ToolExecutionOutcome::Failed
                         if !unchanged_file_identity(change.before.as_ref(), &change.after) =>
                     {
-                        failed_changed |= self
+                        let inserted = self
                             .failed_effect_paths
                             .insert(change.path.clone(), change.after.clone())
                             .as_ref()
                             != Some(&change.after);
+                        failed_changed |= inserted;
+                        change_recorded |= inserted;
                     }
                     aster_effect::ToolExecutionOutcome::Succeeded
                         if self
@@ -815,11 +820,23 @@ impl MutationLedger {
                     {
                         self.failed_effect_paths.remove(&change.path);
                         failed_changed = true;
+                        change_recorded = true;
                     }
                     _ => {}
                 }
             }
-            self.observe_receipt_path(tool, &change.path, change.before.as_ref(), &change.after);
+            change_recorded |= self.observe_receipt_path(
+                tool,
+                &change.path,
+                change.before.as_ref(),
+                &change.after,
+            );
+            if change_recorded {
+                recorded_effects += 1;
+            }
+        }
+        if new_progress && recorded_effects > 0 {
+            self.turn_progress.effects_recorded += recorded_effects;
         }
         if failed_changed {
             self.rehash();
@@ -861,7 +878,7 @@ impl MutationLedger {
             return;
         }
         for change in &effects.changes {
-            self.observe_receipt_path(
+            let _ = self.observe_receipt_path(
                 "background",
                 &change.path,
                 change.before.as_ref(),
@@ -880,9 +897,9 @@ impl MutationLedger {
         path: &str,
         before: Option<&aster_effect::ToolFileIdentityV1>,
         after: &aster_effect::ToolFileIdentityV1,
-    ) {
+    ) -> bool {
         if path.is_empty() || crate::porcelain::is_harness_path(path) {
-            return;
+            return false;
         }
         // A stat delta may only be timestamp or sandbox ACL bookkeeping.
         // Identical typed states cannot introduce a new mutation, but must
@@ -891,7 +908,7 @@ impl MutationLedger {
             && unchanged_file_identity(before, after)
             && !self.records.iter().any(|record| record.path == path)
         {
-            return;
+            return false;
         }
         // A typed before of absence is the run's start for this path, unless
         // an earlier receipt already showed the path present.
@@ -920,7 +937,7 @@ impl MutationLedger {
             if had {
                 self.rehash();
             }
-            return;
+            return false;
         }
         if self
             .native_artifact_verifications
@@ -936,7 +953,7 @@ impl MutationLedger {
             .iter()
             .any(|record| record.path == path && record.after_identity.as_ref() == Some(after))
         {
-            return;
+            return false;
         }
         // An authoritative after-state supersedes older byte-only observations
         // for this exact path, including a stale content digest after deletion.
@@ -953,6 +970,7 @@ impl MutationLedger {
             after_identity: Some(after.clone()),
         });
         self.rehash();
+        true
     }
 
     /// Record a workspace delta the tools did not publish. Paths already on

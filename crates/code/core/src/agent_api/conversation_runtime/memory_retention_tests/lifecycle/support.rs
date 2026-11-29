@@ -352,6 +352,30 @@ impl Fixture {
         outcome: StoreOutcome,
         policy: FixturePolicy,
     ) -> Self {
+        Self::with_goal_control(
+            kind,
+            main,
+            block_extraction,
+            block_pre_store,
+            block_entered_store,
+            outcome,
+            policy,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn with_goal_control(
+        kind: StoreKind,
+        main: MainReply,
+        block_extraction: bool,
+        block_pre_store: bool,
+        block_entered_store: bool,
+        outcome: StoreOutcome,
+        policy: FixturePolicy,
+        goal_control: Option<crate::goal_control::GoalContinuationPolicyV1>,
+    ) -> Self {
         let FixturePolicy { disabled, deny } = policy;
         let store = StoreFixture::new(kind).await;
         let arm = Arc::new(AtomicBool::new(false));
@@ -372,6 +396,7 @@ impl Fixture {
         let base = std::env::temp_dir().canonicalize().unwrap();
         let workspace = tempfile::tempdir_in(base).unwrap();
         let mut config = crate::agent_api::tests::test_config();
+        config.goal_control = goal_control;
         config.memory = Some(crate::memory::MemoryConfig {
             llm_extraction: !disabled,
             prune_policy: None,

@@ -226,6 +226,7 @@ impl WritingToolCall {
 pub enum GoalSetupStage {
     Compacting,
     Planning,
+    Verifying,
 }
 /// Cap on remembered per-index tool names per sample (model-driven input).
 const MAX_WRITING_TOOL_NAMES: usize = 64;
@@ -331,6 +332,7 @@ impl TurnActivity {
             Self::AutoCompacting => "compacting",
             Self::GoalSetup(GoalSetupStage::Compacting) => "goal_compacting",
             Self::GoalSetup(GoalSetupStage::Planning) => "goal_planning",
+            Self::GoalSetup(GoalSetupStage::Verifying) => "goal_verifying",
             Self::Retrying { .. } => "retrying",
             Self::WritingToolCall(_) => "writing_tool_call",
             Self::Waiting(reason) => reason.as_telemetry_label(),
