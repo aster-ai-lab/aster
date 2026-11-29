@@ -11,6 +11,32 @@ fn goal_setup_deadline_returns_control_and_preserves_the_goal() {
     interrupt_planning(false);
 }
 
+fn wait_session_id(pty: &mut PtySession, workspace: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        pty.pump(Duration::from_millis(100));
+        let Ok(dates) = std::fs::read_dir(workspace.join(".aster").join("sessions")) else {
+            continue;
+        };
+        for date in dates.flatten() {
+            let Ok(homes) = std::fs::read_dir(date.path()) else {
+                continue;
+            };
+            for home in homes.flatten() {
+                if home.path().is_dir() {
+                    if let Some(name) = home.file_name().to_str() {
+                        return name.to_string();
+                    }
+                }
+            }
+        }
+    }
+    panic!(
+        "missing session directory under workspace\n{}",
+        pty.screen()
+    );
+}
+
 fn interrupt_planning(cancel: bool) {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
@@ -44,8 +70,10 @@ fn interrupt_planning(cancel: bool) {
     let mut pending = requests
         .recv_timeout(Duration::from_secs(8))
         .expect("model request entered");
-    let goal = wait_goal_fact(&mut pty, &workspace, "aster.goal.created");
-    let session_id = goal["payload"]["session_id"].as_str().unwrap();
+    let session_id = wait_session_id(&mut pty, &workspace);
+    // Atomic fresh-goal planning computes the proposal in memory before writing
+    // any Goal facts so cancellation or timeout leaves the session clean.
+    assert!(!log_text(&workspace).contains("aster.goal.created"));
     if cancel {
         pty.write_bytes(b"\x03");
     } else {
@@ -56,6 +84,7 @@ fn interrupt_planning(cancel: bool) {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     assert_eq!(pending.read(&mut [0]).expect("planner disconnected"), 0);
+    assert!(!log_text(&workspace).contains("aster.goal.created"));
     assert!(!log_text(&workspace).contains("aster.goal.plan.proposed"));
     eprintln!(
         "Goal setup returned in {:.2}s (cancel={cancel})",
@@ -70,12 +99,12 @@ fn interrupt_planning(cancel: bool) {
 
     let mut resumed = open_pty_cleared(
         &binary,
-        &["--cwd", cwd, "--fullscreen", "--resume", session_id],
+        &["--cwd", cwd, "--fullscreen", "--resume", &session_id],
         &env,
         &workspace,
     );
     resumed.wait_for_frame(Duration::from_secs(45));
-    resumed.type_text("/goal resume");
+    resumed.type_text("/goal Verify the workspace remains ready");
     resumed.enter();
     let accepted = wait_goal_fact(&mut resumed, &workspace, "aster.goal.plan.accepted");
     assert_eq!(accepted["payload"]["session_id"], session_id);

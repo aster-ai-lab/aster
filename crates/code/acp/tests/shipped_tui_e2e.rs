@@ -1597,17 +1597,34 @@ async fn shipped_agent_session_wire() {
             let wrote = writing.await.expect("join");
             // The file is the side effect. An unverified mutation must not
             // EndTurn; the pager shows this completion gate as TurnFailed.
-            let detail = match &wrote {
+            let (error_kind, retryable, detail) = match &wrote {
                 Ok(response) => panic!(
                     "unverified write must stay behind the completion gate, got {response:?}"
                 ),
-                Err(error) => error
-                    .data
-                    .as_ref()
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("")
-                    .to_string(),
+                Err(error) => {
+                    let data = error.data.as_ref();
+                    let error_kind = data
+                        .and_then(|value| value.get("error_kind"))
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let retryable = data
+                        .and_then(|value| value.get("retryable"))
+                        .and_then(|value| value.as_bool());
+                    let detail = data
+                        .and_then(|value| {
+                            value
+                                .get("message")
+                                .and_then(|msg| msg.as_str())
+                                .or_else(|| value.as_str())
+                        })
+                        .unwrap_or("")
+                        .to_string();
+                    (error_kind, retryable, detail)
+                }
             };
+            assert_eq!(error_kind, "completion_gate");
+            assert_eq!(retryable, Some(false));
             assert!(
                 detail.contains("completion gate:")
                     && detail.contains("no bound Passed verification"),
