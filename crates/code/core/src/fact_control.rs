@@ -94,6 +94,8 @@ use tool_results::{
 };
 #[cfg(test)]
 use turn_facts::append_steer_input;
+#[cfg(test)]
+pub(crate) use turn_facts::unresolved_obligations;
 pub use turn_facts::TURN_COMPLETE_FACT_KIND;
 use turn_facts::{
     append_context_sections_fact, apply_run_controls, replay_unsettled_mutations_from_facts,

@@ -198,6 +198,14 @@ pub(crate) fn has_unsettled_effects(facts: &[aster_effect::Fact]) -> bool {
     !debt.paths.is_empty() || !debt.unresolved.is_empty()
 }
 
+/// The exact obligation keys the fold still cannot discharge.
+#[cfg(test)]
+pub(crate) fn unresolved_obligations(
+    facts: &[aster_effect::Fact],
+) -> std::collections::BTreeSet<String> {
+    receipts::fold_debt(facts).unresolved
+}
+
 /// A portable checkpoint only contributes conservative state unless its
 /// positive evidence is covered by one coherent, validated original prefix.
 /// Coverage and recovery use this one read; this does not append facts or

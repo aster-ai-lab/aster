@@ -123,10 +123,23 @@ async fn background_child_failure_settles_only_proven_effect_free_calls() {
     use crate::subagent_task_tracker::SubagentStatus;
     use aster_effect::LogStore;
 
-    for child_outcome in [
-        ChildOutcome::ReadThenError,
-        ChildOutcome::InitialError,
-        ChildOutcome::WriteThenError,
+    for (child_outcome, policy) in [
+        (
+            ChildOutcome::ReadThenError,
+            crate::harness_loop::CompletionPolicy::ContractEnforced,
+        ),
+        (
+            ChildOutcome::InitialError,
+            crate::harness_loop::CompletionPolicy::ContractEnforced,
+        ),
+        (
+            ChildOutcome::WriteThenError,
+            crate::harness_loop::CompletionPolicy::ContractEnforced,
+        ),
+        (
+            ChildOutcome::WriteThenError,
+            crate::harness_loop::CompletionPolicy::Advisory,
+        ),
     ] {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path();
@@ -147,6 +160,7 @@ async fn background_child_failure_settles_only_proven_effect_free_calls() {
                         .with_planning_mode(crate::prompts::PlanningMode::Disabled)
                         .with_auto_delegation_enabled(false)
                         .with_manual_delegation_enabled(true)
+                        .with_completion_policy(policy)
                         .with_permission_policy(
                             crate::permissions::PermissionPolicy::new().allow("*"),
                         )
@@ -223,37 +237,67 @@ async fn background_child_failure_settles_only_proven_effect_free_calls() {
         let settlement = parent_facts
             .iter()
             .find(|fact| fact.kind == "subagent.settled");
-        if child_outcome == ChildOutcome::WriteThenError {
+        let obligation = format!("workspace-child:{}", child.task_id);
+        let child_wrote = child_outcome == ChildOutcome::WriteThenError;
+        let terminal = if child_wrote {
+            "interrupted"
+        } else {
+            "complete"
+        };
+        if child_wrote {
             assert_eq!(std::fs::read(root.join("child.txt")).unwrap(), b"CHILD");
             assert!(!child_facts.iter().any(|fact| fact.kind == "turn.complete"));
-            assert!(settlement.is_none());
-            assert!(parent.is_err());
-            assert!(crate::fact_control::has_unsettled_effects(&parent_facts));
-        } else {
+        }
+        let settlement = settlement
+            .expect("the parent must retain the stopped child's observed workspace delta");
+        assert_eq!(settlement.payload["task_id"], child.task_id);
+        assert_eq!(settlement.payload["child_terminal"], terminal);
+        let cut = aster_effect::cut_log(&child_facts);
+        assert_eq!(
+            settlement.payload["child_log_cut"],
+            serde_json::json!({"seq":cut.seq,"digest":cut.digest})
+        );
+        assert_eq!(
+            settlement.payload["effects"]["changes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            usize::from(child_wrote)
+        );
+        let unresolved = crate::fact_control::unresolved_obligations(&parent_facts);
+        assert!(
+            !unresolved.contains(&obligation),
+            "a stopped child's obligation must not outlive its settlement: {unresolved:?}"
+        );
+        if !child_wrote || policy == crate::harness_loop::CompletionPolicy::Advisory {
             assert_eq!(
                 parent
-                    .expect(
-                        "a failed continuation cannot leave proven effect-free reads unresolved"
-                    )
+                    .expect("a stopped child must not fail the parent turn")
                     .text,
                 "BETA"
             );
-            let settlement =
-                settlement.expect("the parent must retain the original child's effect closure");
-            assert_eq!(settlement.payload["task_id"], child.task_id);
-            let closure = child_facts.last().unwrap();
-            assert_eq!(closure.kind, "turn.complete");
-            assert_eq!(closure.payload["child_execution_failed"], true);
-            let cut = aster_effect::cut_log(&child_facts);
-            assert_eq!(
-                settlement.payload["child_log_cut"],
-                serde_json::json!({"seq":cut.seq,"digest":cut.digest})
-            );
-            assert_eq!(
-                settlement.payload["effects"]["changes"],
-                serde_json::json!([])
-            );
+            if child_wrote {
+                assert_eq!(
+                    parent_facts
+                        .iter()
+                        .rfind(|fact| fact.kind == "turn.complete")
+                        .map(|fact| fact.payload["terminal"].as_str().unwrap()),
+                    Some("unverified")
+                );
+            } else {
+                let closure = child_facts.last().unwrap();
+                assert_eq!(closure.kind, "turn.complete");
+                assert_eq!(closure.payload["child_execution_failed"], true);
+            }
             assert!(!crate::fact_control::has_unsettled_effects(&parent_facts));
+        } else {
+            // ContractEnforced still refuses the parent's own turn: the child's
+            // write is now an ordinary unverified mutation in the parent ledger,
+            // not a permanently undischargeable child obligation.
+            assert!(parent.is_err());
+            assert!(crate::fact_control::unsettled_mutation_paths(&parent_facts)
+                .contains(&"child.txt".to_owned()));
+            assert!(crate::fact_control::has_unsettled_effects(&parent_facts));
         }
         session.close().await;
         agent.close().await;

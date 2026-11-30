@@ -43,7 +43,17 @@ pub(super) async fn retain(
         let child_log = aster_effect::FileLog::open(crate::session_folder::child_effect_log_dir(&context.workspace, &binding.child_session_id)?)?;
         let child_thread = crate::fact_control::thread_for_session(&binding.child_session_id);
         let (facts, freeze) = child_log.read_freeze(&child_thread)?;
-        anyhow::ensure!(facts.last().is_some_and(|fact| fact.kind == crate::fact_control::TURN_COMPLETE_FACT_KIND), "background child has no original completion fact");
+        // Every caller has already watched the child's own future return, so a
+        // log without `turn.complete` is a failed or cancelled child that cannot
+        // write again. Its externally observed workspace delta is what the parent
+        // must settle; requiring the child's own ledger closure here left the
+        // `workspace-child` obligation permanently undischargeable in the parent.
+        anyhow::ensure!(!facts.is_empty(), "background child has no original facts");
+        let child_terminal = if facts.last().is_some_and(|fact| fact.kind == crate::fact_control::TURN_COMPLETE_FACT_KIND) {
+            "complete"
+        } else {
+            "interrupted"
+        };
         let log = context.fact_log.as_ref().ok_or_else(|| anyhow::anyhow!("background parent fact log missing"))?;
         let session = context.session_id.as_deref().ok_or_else(|| anyhow::anyhow!("background parent session missing"))?;
         log.append(&crate::fact_control::thread_for_session(session), &[aster_effect::NewFact {
@@ -51,6 +61,7 @@ pub(super) async fn retain(
             payload: serde_json::json!({
                 "workspace_child":binding.task_id, "task_id":binding.task_id,
                 "background_subagent":binding,
+                "child_terminal": child_terminal,
                 "child_log_cut":{ "seq": freeze.cut.seq, "digest": freeze.cut.digest },
                 "child_log_byte_len": freeze.byte_len,
                 "changed_paths":effects.changes.iter().map(|change| &change.path).collect::<Vec<_>>(),
@@ -176,7 +187,8 @@ pub(super) async fn start(
             }
         }
         .await;
-        if let Err(error) = &execution {
+        let execution_error = execution.err();
+        if let Some(error) = &execution_error {
             let end = AgentEvent::SubagentEnd {
                 task_id: id.clone(),
                 session_id: child.clone(),
@@ -198,28 +210,45 @@ pub(super) async fn start(
                 let _ = tx.send(end);
             }
         }
-        execution.map_err(|error| {
-            crate::capability::CapabilityEffectError::new(format!(
-                "background execution failed: {error:#}"
-            ))
-        })?;
-        if let Some(binding) = binding {
+        // A failed or cancelled child has still stopped writing. Retain its
+        // observed workspace delta so the parent's `workspace-child` obligation
+        // can settle; otherwise the same obligation fails every later turn.
+        let retention_error = if let Some(binding) = binding {
             let effects =
                 crate::porcelain::observe_workspace_child_settlement(&id, &context.workspace).await;
-            retain(context.clone(), binding, effects.clone()).await?;
-            workspace_child.settle_paths(
-                effects
-                    .changes
-                    .iter()
-                    .map(|change| change.path.clone())
-                    .collect(),
-            );
+            match retain(context.clone(), binding, effects.clone()).await {
+                Ok(()) => {
+                    workspace_child.settle_paths(
+                        effects
+                            .changes
+                            .iter()
+                            .map(|change| change.path.clone())
+                            .collect(),
+                    );
+                    None
+                }
+                Err(error) => Some(error),
+            }
         } else {
             crate::porcelain::settle_workspace_child_guard(
                 &mut workspace_child,
                 &context.workspace,
             )
             .await;
+            None
+        };
+        if let Some(error) = execution_error {
+            return Err(match retention_error {
+                None => crate::capability::CapabilityEffectError::new(format!(
+                    "background execution failed: {error:#}"
+                )),
+                Some(retention) => crate::capability::CapabilityEffectError::new(format!(
+                    "background execution failed: {error:#}; background settlement retention failed: {retention:#}"
+                )),
+            });
+        }
+        if let Some(error) = retention_error {
+            return Err(error);
         }
         let paths = crate::porcelain::peek_settled_workspace_child(&id).unwrap_or_default();
         adopt_dirtied_paths(Some(&parent), &child, &context.workspace, &paths);
