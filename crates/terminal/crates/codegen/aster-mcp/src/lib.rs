@@ -47,6 +47,7 @@ mod call_result;
 pub mod credentials;
 pub mod elicitation;
 mod generation;
+mod legacy_sse;
 pub mod liveness;
 pub mod mcp_http_client;
 pub mod oauth;

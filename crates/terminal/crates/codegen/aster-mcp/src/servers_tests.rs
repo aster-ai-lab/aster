@@ -35,10 +35,10 @@ async fn resilient_transport_skips_undecodable_line_and_keeps_stream_alive() {
 }
 
 #[tokio::test]
-async fn legacy_sse_is_refused_before_streamable_http_transport() {
+async fn legacy_sse_constructs_the_legacy_transport_without_a_network_probe() {
     let events = aster_session_events::EventWriter::noop();
     let ctx = McpSpawnCtx::standalone(&events);
-    let result = start_mcp_server(
+    let client = start_mcp_server(
         acp::McpServer::Sse(acp::McpServerSse::new(
             "legacy",
             "http://127.0.0.1:9/events?exact=1",
@@ -48,12 +48,9 @@ async fn legacy_sse_is_refused_before_streamable_http_transport() {
         None,
         &ctx,
     )
-    .await;
-    let Err(McpError::ClientError(message)) = result else {
-        panic!("legacy SSE must be refused explicitly");
-    };
-    assert!(message.contains("legacy HTTP+SSE"), "{message}");
-    assert!(message.contains("Streamable HTTP"), "{message}");
+    .await
+    .expect("legacy SSE client");
+    assert!(matches!(client.reconnect, Some(PendingTransport::Sse(_))));
 }
 
 fn make_stdio_server(name: &str, command: &str) -> acp::McpServer {

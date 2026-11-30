@@ -2857,6 +2857,7 @@ enum ProbeVerdict {
 enum PendingTransport {
     Stdio(Box<SafeTokioChildProcess>),
     Http(HttpConfig),
+    Sse(HttpConfig),
     HttpAuth {
         config: HttpConfig,
         auth_manager: Arc<tokio::sync::Mutex<rmcp::transport::auth::AuthorizationManager>>,
@@ -3042,6 +3043,7 @@ impl Drop for InitGuard<'_> {
 fn restorable_transport(pending: &PendingTransport) -> Option<PendingTransport> {
     match pending {
         PendingTransport::Http(cfg) => Some(PendingTransport::Http(cfg.clone())),
+        PendingTransport::Sse(cfg) => Some(PendingTransport::Sse(cfg.clone())),
         PendingTransport::HttpAuth {
             config,
             auth_manager,
@@ -3531,6 +3533,24 @@ impl McpClient {
         )
     }
 
+    fn new_sse(
+        server_name: String,
+        config: HttpConfig,
+        overrides: Option<&McpClientTimeoutOverrides>,
+        meta_config: Option<&McpServerMetaConfig>,
+    ) -> Self {
+        Self::new_with_transport(
+            server_name,
+            PendingTransport::Sse(config.clone()),
+            overrides,
+            meta_config,
+            None,
+            None,
+            Some(config),
+            None,
+        )
+    }
+
     pub fn server_name(&self) -> &str {
         &self.server_name
     }
@@ -3647,6 +3667,7 @@ impl McpClient {
         let transport_type = match &pending {
             PendingTransport::Stdio(_) => "stdio",
             PendingTransport::Http(_) => "http",
+            PendingTransport::Sse(_) => "sse",
             PendingTransport::HttpAuth { .. } => "http_auth",
             PendingTransport::Acp { .. } => "acp",
         };
@@ -3779,6 +3800,19 @@ impl McpClient {
                     )
                 })
                 .await
+            }
+            PendingTransport::Sse(config) => {
+                let http_client = Self::build_raw_http_client(&config, &self.server_name)?;
+                let request_timeout = std::time::Duration::from_secs(
+                    self.startup_timeout_sec.max(self.tool_timeout_sec),
+                );
+                let transport = crate::legacy_sse::LegacySseTransport::new(
+                    http_client,
+                    &config.url,
+                    request_timeout,
+                )
+                .map_err(|error| McpError::ClientError(error.to_string()))?;
+                self.serve_legacy(transport).await
             }
             PendingTransport::HttpAuth {
                 config,
@@ -4143,11 +4177,10 @@ impl McpClient {
     }
 
     /// One shared, cloneable HTTP client for a server's handshake: the probe and the legacy transports are separate rmcp sessions built from clones of this client, so they share its connection pool instead of paying a second TCP+TLS setup.
-    fn build_http_client(
+    fn build_raw_http_client(
         config: &HttpConfig,
         server_name: &str,
-        warn_budget: crate::mcp_http_client::WarnBudget,
-    ) -> Result<crate::mcp_http_client::McpHttpClient<reqwest::Client>, McpError> {
+    ) -> Result<reqwest::Client, McpError> {
         let mut headers = parse_config_headers(
             server_name,
             "transport",
@@ -4173,9 +4206,17 @@ impl McpClient {
         }
         // rmcp requires reqwest 0.13; the approved aster helper is typed for 0.12.
         #[allow(clippy::disallowed_methods)]
-        let client = builder
+        builder
             .build()
-            .map_err(|e| McpError::ClientError(format!("Failed to build HTTP client: {e}")))?;
+            .map_err(|e| McpError::ClientError(format!("Failed to build HTTP client: {e}")))
+    }
+
+    fn build_http_client(
+        config: &HttpConfig,
+        server_name: &str,
+        warn_budget: crate::mcp_http_client::WarnBudget,
+    ) -> Result<crate::mcp_http_client::McpHttpClient<reqwest::Client>, McpError> {
+        let client = Self::build_raw_http_client(config, server_name)?;
         Ok(crate::mcp_http_client::McpHttpClient::new(
             client,
             server_name,
@@ -4752,6 +4793,7 @@ pub async fn start_mcp_server(
     ctx: &McpSpawnCtx<'_>,
 ) -> Result<McpClient, McpError> {
     // No whole-start timer here: `InstrumentationTimer` holds a Chrome-mode span guard that must not cross an await (it is `!Send` and tracing's span stack is per-thread), and this fn awaits on every transport. Durations are carried by the per-transport telemetry events instead.
+    let legacy_sse = matches!(&mcp_server, acp::McpServer::Sse(_));
     match mcp_server {
         acp::McpServer::Stdio(acp::McpServerStdio {
             name,
@@ -4839,6 +4881,9 @@ pub async fn start_mcp_server(
         }
         acp::McpServer::Http(acp::McpServerHttp {
             name, url, headers, ..
+        })
+        | acp::McpServer::Sse(acp::McpServerSse {
+            name, url, headers, ..
         }) => {
             if let Some(mc) = meta_config {
                 tracing::info!(server = %name, %url, ?mc, "MCP http: meta config override");
@@ -4861,7 +4906,12 @@ pub async fn start_mcp_server(
                 local_agent_endpoint,
             };
 
-            let auth_decision = if http_config.has_authorization_header() {
+            let auth_decision = if legacy_sse {
+                // Legacy SSE carries configured headers on both the event GET
+                // and message POST. Streamable HTTP's OAuth challenge flow is
+                // not part of this older transport.
+                HttpAuthDecision::NoOauthSupport
+            } else if http_config.has_authorization_header() {
                 tracing::debug!(
                     server = %name,
                     "Skipping OAuth discovery: server already has Authorization header"
@@ -4899,6 +4949,12 @@ pub async fn start_mcp_server(
                         meta_config,
                     ))
                 }
+                HttpAuthDecision::NoOauthSupport if legacy_sse => Ok(McpClient::new_sse(
+                    name.clone(),
+                    http_config,
+                    overrides,
+                    meta_config,
+                )),
                 HttpAuthDecision::NoOauthSupport => Ok(McpClient::new_http(
                     name.clone(),
                     http_config,
@@ -4914,9 +4970,6 @@ pub async fn start_mcp_server(
                 }),
             }
         }
-        acp::McpServer::Sse(acp::McpServerSse { name, .. }) => Err(McpError::ClientError(format!(
-            "MCP server '{name}' uses legacy HTTP+SSE, which this transport does not support; configure Streamable HTTP instead"
-        ))),
         // TODO(acp-0.10): `McpServer` is #[non_exhaustive]; reject unknown transports.
         other => Err(McpError::ClientError(format!(
             "unsupported MCP server transport: {other:?}"
