@@ -776,6 +776,10 @@ fn path_from_existence_check_command_parses_common_forms() {
         Some("./docs/a.md")
     );
     assert_eq!(
+        path_from_existence_check_command("test -d temporary-aster-worktree").as_deref(),
+        Some("temporary-aster-worktree")
+    );
+    assert_eq!(
         path_from_existence_check_command("[ -f 'my file.txt' ]").as_deref(),
         Some("my file.txt")
     );
@@ -922,6 +926,54 @@ fn host_report_for_verified_mutation_path_binds_digest_for_completion_gate() {
         .is_some(),
         "workspace-relative suffix with a path boundary may bind"
     );
+}
+
+#[test]
+fn directory_existence_binds_a_typed_worktree_path_with_a_trailing_separator() {
+    use crate::harness_loop::{
+        decide_completion, CompletionGate, CompletionTerminal, MutationLedger,
+    };
+    use aster_effect::{ToolExecutionOutcome, ToolExecutionResultV1, ToolInvocationIdentityV1};
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("temporary-aster-worktree")).unwrap();
+    let result = ToolExecutionResultV1 {
+        schema: aster_effect::TOOL_RESULT_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: "create-worktree".into(),
+            batch_index: 0,
+            admission: None,
+        },
+        prepared_digest: format!("sha256:{}", "a".repeat(64)),
+        outcome: ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: serde_json::json!(null),
+        effects: crate::porcelain::observe_path_effects(
+            root.path(),
+            crate::porcelain::PathDelta {
+                paths: vec!["temporary-aster-worktree/".into()],
+                incomplete: false,
+                budget_exceeded: false,
+                status_budget: false,
+            },
+        ),
+    };
+    result.validate().unwrap();
+    let mut ledger = MutationLedger::default();
+    ledger.observe_tool_receipt("git", &result);
+    let report = host_report_for_verified_mutation_path(
+        "test -d temporary-aster-worktree",
+        0,
+        &ledger.paths().map(str::to_string).collect::<Vec<_>>(),
+        ledger.digest(),
+    )
+    .expect("directory check binds the typed directory mutation");
+    assert!(matches!(
+        decide_completion(&ledger, &[report], &[], false),
+        CompletionGate::Allow(CompletionTerminal::Verified { .. })
+    ));
 }
 
 #[test]

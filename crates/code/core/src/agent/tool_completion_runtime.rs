@@ -641,6 +641,14 @@ impl crate::agent::TurnEngine {
         &self,
         path: &str,
     ) -> crate::harness_loop::MutationObservationV1 {
+        use crate::harness_loop::MutationObservationV1;
+        let observed = self.tool_context.workspace.join(path);
+        match std::fs::metadata(&observed) {
+            Ok(metadata) if metadata.is_dir() => {
+                return MutationObservationV1::persisted(path);
+            }
+            _ => {}
+        }
         let Some(provider) = self.tool_context.workspace_services.code_intelligence() else {
             return self.persisted_mutation_observation(
                 path,
@@ -709,14 +717,19 @@ impl crate::agent::TurnEngine {
         use crate::harness_loop::MutationObservationV1;
         let observed = self.tool_context.workspace.join(path);
         match std::fs::metadata(&observed) {
-            Ok(metadata) if metadata.is_file() => MutationObservationV1::persisted(path),
+            Ok(metadata) if metadata.is_file() || metadata.is_dir() => {
+                MutationObservationV1::persisted(path)
+            }
             Ok(_) => MutationObservationV1::unavailable_with_reason(
                 path,
                 format!(
-                    "observed path {} is not a regular file; {diagnostic_reason}",
+                    "observed path {} is not a regular file or directory; {diagnostic_reason}",
                     observed.display()
                 ),
             ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                MutationObservationV1::absent(path)
+            }
             Err(error) => MutationObservationV1::unavailable_with_reason(
                 path,
                 format!(
@@ -1021,17 +1034,16 @@ mod tests {
             .and_then(|observation| observation.get("schema"))
             .and_then(|schema| schema.as_str());
         assert!(schema.is_some(), "metadata missing mutation observation");
+        std::fs::create_dir(workspace.path().join("worktree")).unwrap();
+        let directory = agent.mutation_observation_for("worktree/").await;
+        assert_eq!(directory.status, "persisted");
+        assert!(!directory.render().contains("not a regular file"));
+
         let missing = agent.mutation_observation_for("missing.txt").await;
-        assert_eq!(missing.status, "unavailable");
+        assert_eq!(missing.status, "absent");
         let rendered = missing.render();
-        assert!(
-            rendered.contains("failed to observe persisted file"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("provider is not configured"),
-            "{rendered}"
-        );
+        assert!(!rendered.contains("status=unavailable"), "{rendered}");
+        assert!(!rendered.contains("diagnostics query failed"), "{rendered}");
 
         let mut bash_output = String::new();
         let mut bash_metadata = Some(serde_json::json!({ "command": "test -f hello.txt" }));

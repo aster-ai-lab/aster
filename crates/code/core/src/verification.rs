@@ -971,8 +971,8 @@ pub(crate) struct ExistenceCheck {
 
 /// Existence checks inside a command.
 ///
-/// A segment must itself be `test -f`, `test -e`, `[ -f ]`, `[ -e ]`, or
-/// `[[ -f ]]` / `[[ -e ]]`. `&&`, `||`, `;`, and newlines separate segments, so
+/// A segment must itself be `test -f`, `test -e`, `test -d`, their `[ ... ]`
+/// forms, or `[[ -f ]]` / `[[ -e ]]` / `[[ -d ]]`. `&&`, `||`, `;`, and newlines separate segments, so
 /// a `cd` prefix or a trailing `echo` still counts. A command that merely
 /// mentions those words (`cargo test`, `echo test -f file`, `true`) does not.
 pub(crate) fn existence_checks(command: &str) -> Vec<ExistenceCheck> {
@@ -990,8 +990,8 @@ pub(crate) fn existence_checks(command: &str) -> Vec<ExistenceCheck> {
 
 /// Extract the path from the first existence-check segment.
 ///
-/// Accepts `test -f PATH`, `test -e PATH`, `[ -f PATH ]`, `[ -e PATH ]`, and
-/// the same checks inside a compound command.
+/// Accepts `test -f PATH`, `test -e PATH`, `test -d PATH`, their `[ ... ]`
+/// forms, and the same checks inside a compound command.
 pub fn path_from_existence_check_command(command: &str) -> Option<String> {
     existence_checks(command)
         .into_iter()
@@ -1036,7 +1036,8 @@ fn path_from_single_existence_check(command: &str) -> Option<String> {
         let rest = rest.trim_start();
         let rest = rest
             .strip_prefix("-f")
-            .or_else(|| rest.strip_prefix("-e"))?
+            .or_else(|| rest.strip_prefix("-e"))
+            .or_else(|| rest.strip_prefix("-d"))?
             .trim_start();
         let rest = rest.trim_end().strip_suffix("]]")?.trim();
         return unquote_shell_token(rest);
@@ -1045,7 +1046,8 @@ fn path_from_single_existence_check(command: &str) -> Option<String> {
         let rest = rest.trim_start();
         let rest = rest
             .strip_prefix("-f")
-            .or_else(|| rest.strip_prefix("-e"))?
+            .or_else(|| rest.strip_prefix("-e"))
+            .or_else(|| rest.strip_prefix("-d"))?
             .trim_start();
         rest
     } else {
@@ -1053,7 +1055,8 @@ fn path_from_single_existence_check(command: &str) -> Option<String> {
         let rest = rest.trim_start();
         let rest = rest
             .strip_prefix("-f")
-            .or_else(|| rest.strip_prefix("-e"))?
+            .or_else(|| rest.strip_prefix("-e"))
+            .or_else(|| rest.strip_prefix("-d"))?
             .trim_start();
         rest.trim_end()
             .trim_end_matches(']')
@@ -1127,8 +1130,8 @@ fn unquote_shell_token(token: &str) -> Option<String> {
 
 /// Path-boundary match for mutation verification (not basename-only).
 pub(crate) fn mutation_path_matches(mutated: &str, verified: &str) -> bool {
-    let mutated = mutated.trim_start_matches("./");
-    let verified = verified.trim_start_matches("./");
+    let mutated = mutated.trim_start_matches("./").trim_end_matches('/');
+    let verified = verified.trim_start_matches("./").trim_end_matches('/');
     if mutated.is_empty() || verified.is_empty() {
         return false;
     }

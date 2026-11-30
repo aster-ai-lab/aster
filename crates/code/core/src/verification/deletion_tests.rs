@@ -120,6 +120,52 @@ async fn deletion_check_binds_host_report_and_completes() {
 }
 
 #[tokio::test]
+async fn worktree_removal_binds_a_directory_path_with_a_trailing_separator() {
+    let root = tempfile::tempdir().unwrap();
+    let path = "temporary-aster-worktree/";
+    std::fs::create_dir(root.path().join("temporary-aster-worktree")).unwrap();
+    std::fs::remove_dir(root.path().join("temporary-aster-worktree")).unwrap();
+    let result = ToolExecutionResultV1 {
+        schema: aster_effect::TOOL_RESULT_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: "remove-worktree".into(),
+            batch_index: 0,
+            admission: None,
+        },
+        prepared_digest: format!("sha256:{}", "a".repeat(64)),
+        outcome: ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: json!(null),
+        effects: crate::porcelain::observe_path_effects(
+            root.path(),
+            crate::porcelain::PathDelta {
+                paths: vec![path.into()],
+                incomplete: false,
+                budget_exceeded: false,
+                status_budget: false,
+            },
+        ),
+    };
+    result.validate().unwrap();
+    let mut ledger = MutationLedger::default();
+    ledger.observe_tool_receipt("git", &result);
+    let reports = check(
+        root.path(),
+        &mut ledger,
+        "test ! -e temporary-aster-worktree",
+        false,
+        Vec::new(),
+    )
+    .await;
+    assert!(matches!(
+        crate::harness_loop::decide_completion(&ledger, &reports, &[], false),
+        CompletionGate::Allow(CompletionTerminal::Verified { .. })
+    ));
+}
+
+#[tokio::test]
 async fn deletion_check_refuses_partial_stale_mixed_and_declared_suite_cases() {
     for mode in ["partial", "stale", "mixed", "contract"] {
         let root = tempfile::tempdir().unwrap();

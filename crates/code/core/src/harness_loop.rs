@@ -2063,6 +2063,16 @@ impl MutationObservationV1 {
         }
     }
 
+    pub fn absent(path: impl Into<String>) -> Self {
+        Self {
+            schema: MUTATION_OBSERVATION_SCHEMA.to_string(),
+            path: path.into(),
+            status: "absent".to_string(),
+            workspace_revision: None,
+            items: Vec::new(),
+        }
+    }
+
     pub fn stale(path: impl Into<String>, workspace_revision: Option<u64>) -> Self {
         Self {
             schema: MUTATION_OBSERVATION_SCHEMA.to_string(),
