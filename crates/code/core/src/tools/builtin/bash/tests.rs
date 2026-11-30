@@ -2927,21 +2927,22 @@ fn prefix_session_cwd_quotes_shell_metacharacters_in_the_cwd() {
 #[tokio::test]
 async fn process_error_text_does_not_propose_escalation() {
     let tool = BashTool;
-    let stderr = "main.py: error: unrecognized arguments: bug\nxcrun_db: Operation not permitted\n";
+    let stdout = "main.py: error: unrecognized arguments: bug\n";
+    let stderr = "xcrun_db: error: ... Operation not permitted\n";
     let sandbox = Arc::new(RecordingExtendedSandbox {
         timeout_limit_ms: None,
         deadline_owned: false,
         called: Arc::new(AtomicBool::new(false)),
         request: Arc::new(std::sync::Mutex::new(None)),
         output: SandboxExecutionOutput {
-            stdout: String::new(),
+            stdout: stdout.to_string(),
             stderr: stderr.to_string(),
             exit_code: 2,
             timed_out: false,
         },
         summary: CommandOutputSummary {
-            total_bytes: stderr.len(),
-            captured_bytes: stderr.len(),
+            total_bytes: stdout.len() + stderr.len(),
+            captured_bytes: stdout.len() + stderr.len(),
             truncated: false,
             timed_out: false,
         },
