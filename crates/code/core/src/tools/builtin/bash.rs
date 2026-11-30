@@ -971,6 +971,7 @@ impl Tool for BashTool {
             denied.metadata = Some(serde_json::json!({
                 "sandboxed": false,
                 "sandbox_available": false,
+                "command_started": false,
             }));
             denied.error_kind = Some(ToolErrorKind::Unsupported {
                 message: message.to_string(),
@@ -987,7 +988,14 @@ impl Tool for BashTool {
                 let grant_metadata = if request_network_grant {
                     match resolve_network_grant(args, Some(sandbox.as_ref())) {
                         Ok(value) => Some(value),
-                        Err(output) => return Ok(output),
+                        Err(mut output) => {
+                            output.metadata = Some(serde_json::json!({
+                                "sandboxed": isolated,
+                                "sandbox_available": true,
+                                "command_started": false,
+                            }));
+                            return Ok(output);
+                        }
                     }
                 } else {
                     None
@@ -1216,7 +1224,11 @@ impl Tool for BashTool {
         let Some(runner) = ctx.workspace_services.command_runner() else {
             return Ok(ToolOutput::error(
                 "Workspace backend does not provide a command runner for bash execution",
-            ));
+            )
+            .with_metadata(serde_json::json!({
+                "sandboxed": false,
+                "command_started": false,
+            })));
         };
         let span = CommandSpan::begin(ctx.workspace.as_path()).await;
         let command_env = span.env(ctx.command_env.clone());

@@ -1063,6 +1063,7 @@ impl Completion for LiveCompletion {
             let mut repaired = false;
             let mut active_client = Arc::clone(&client);
             let mut reasoning_truncation_recovered = false;
+            let mut tokenization_sanitized = false;
             let (response, text_only) = loop {
                 use crate::harness_evidence::ModelPresentationApplicationV1;
                 use crate::tools::deferred_catalog;
@@ -1159,6 +1160,35 @@ impl Completion for LiveCompletion {
                             .await;
                         }
                         response
+                    }
+                    Err(ActorError::TokenizationFailure(message)) => {
+                        if !tokenization_sanitized {
+                            tokenization_sanitized = true;
+                            let mut sanitized =
+                                crate::llm::sanitize_messages_for_tokenization(&mut messages);
+                            if let Some(sys) = system.as_mut() {
+                                if let std::borrow::Cow::Owned(cleaned) =
+                                    crate::llm::sanitize_wire_text(sys)
+                                {
+                                    *sys = cleaned;
+                                    sanitized = true;
+                                }
+                            }
+                            tracing::warn!(
+                                turn,
+                                sanitized,
+                                "Provider rejected prompt tokenization; retrying once with sanitized wire history"
+                            );
+                            continue;
+                        }
+                        // Stage 2: sanitized retry still failed tokenization;
+                        // escalate to bounded emergency compaction so older
+                        // toxic or oversized history can be summarized away.
+                        tracing::warn!(
+                            turn,
+                            "Sanitized retry still failed tokenization; escalating to bounded emergency compaction"
+                        );
+                        return Err(ActorError::ContextOverflow(message));
                     }
                     Err(error) => {
                         // Leave `model_turns` unchanged and omit `TurnEnd` on retryable

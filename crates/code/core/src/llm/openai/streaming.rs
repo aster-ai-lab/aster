@@ -212,8 +212,13 @@ impl OpenAiClient {
                                 }
 
                                 if let Ok(event) = serde_json::from_str::<OpenAiStreamChunk>(data) {
-                                    if event.error.is_some() {
+                                    if let Some(error) = event.error.as_ref() {
+                                        let encoded = error.to_string();
+                                        let detail = crate::text::truncate_utf8(&encoded, 256);
                                         tracing::warn!(
+                                            provider = %provider_name,
+                                            model = %request_model,
+                                            error = %detail,
                                             "OpenAI-compatible stream reported a provider error"
                                         );
                                         return;

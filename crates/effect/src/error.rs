@@ -27,6 +27,10 @@ pub enum ActorError {
     /// The provider rejected the prompt for exceeding its context window.
     #[error("{0}")]
     ContextOverflow(String),
+    /// The provider rejected request tokenization (e.g. control bytes,
+    /// special-token delimiters, or oversized prompt).
+    #[error("{0}")]
+    TokenizationFailure(String),
     #[error("transition {key} failed: {message}")]
     Handler { key: String, message: String },
 }

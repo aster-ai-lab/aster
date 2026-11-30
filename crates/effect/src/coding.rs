@@ -576,8 +576,9 @@ struct SchedulerState {
     prompt_tokens: Option<u64>,
     /// Estimated tokens appended after the last `model.turn` usage report.
     tokens_since_model: u64,
-    /// True after an emergency overflow compaction landed in this step.
-    overflow_recovered: bool,
+    /// Bounded emergency overflow compaction stage landed in this step
+    /// (`0` = none, `1` = trimmed tail, `2` = full history folded).
+    overflow_recovery_stage: u8,
     /// Background-arrival lines folded while the protocol was mid-step.
     /// Flush points move them into `messages` (see [`flush_background`]).
     background_pending: Vec<String>,
@@ -602,6 +603,11 @@ const BACKGROUND_TRUNCATION_LINE: &str =
 /// the next flush point.
 const BACKGROUND_PENDING_CAP: usize = 64;
 
+/// Maximum emergency overflow compaction stages before failing closed:
+/// stage 1 trims history keeping the recent tail; stage 2 folds all remaining
+/// messages into the summary (`kept = []`).
+const MAX_OVERFLOW_RECOVERY_STAGE: u8 = 2;
+
 impl SchedulerState {
     fn new() -> Self {
         Self {
@@ -623,7 +629,7 @@ impl SchedulerState {
             schema_error: None,
             prompt_tokens: None,
             tokens_since_model: 0,
-            overflow_recovered: false,
+            overflow_recovery_stage: 0,
             background_pending: Vec::new(),
             background_truncated: false,
             preparations: Vec::new(),
@@ -803,7 +809,7 @@ fn on_model(mut state: SchedulerState, config: &HarnessConfig, payload: &Value) 
     state.prompt_tokens = prompt_tokens_of(payload);
     state.tokens_since_model = 0;
     state.compacted_awaiting_model = false;
-    state.overflow_recovered = false;
+    state.overflow_recovery_stage = 0;
     let decided = match serde_json::from_value::<ModelDecision>(payload.clone()) {
         Ok(decided) => decided,
         Err(error) => {
@@ -931,6 +937,8 @@ struct SummaryPayload {
     carry: Option<CompactionCarry>,
     #[serde(default)]
     overflow_recovery: bool,
+    #[serde(default)]
+    overflow_recovery_stage: Option<u8>,
 }
 
 /// Fold state that outlives a compaction but is not derivable from its summary.
@@ -978,7 +986,13 @@ impl CompactionCarry {
 }
 
 fn estimate_tokens(text: &str) -> usize {
-    text.len().div_ceil(4).max(1)
+    // Pure ASCII stays exact at 4 bytes/token; non-ASCII UTF-8 bytes (CJK
+    // scripts average ~1.5 tokens per 3-byte char) count double so proactive
+    // compaction triggers before non-English prompts overflow the window.
+    let weighted = text.bytes().fold(0usize, |total, byte| {
+        total.saturating_add(if byte.is_ascii() { 1 } else { 2 })
+    });
+    weighted.div_ceil(4).max(1)
 }
 
 fn is_tool_result_line(message: &str) -> bool {
@@ -1201,7 +1215,7 @@ fn step(mut state: SchedulerState, fact: &Fact, config: &HarnessConfig) -> Sched
                         cycle: 0,
                         messages,
                         tokens_since_model: state.tokens_since_model.saturating_add(added_tokens),
-                        overflow_recovered: false,
+                        overflow_recovery_stage: 0,
                         tool_runs: 0,
                         duplicate_calls: BTreeMap::new(),
                         seen_information: BTreeSet::new(),
@@ -1220,10 +1234,13 @@ fn step(mut state: SchedulerState, fact: &Fact, config: &HarnessConfig) -> Sched
         "compaction.done" => match serde_json::from_value::<SummaryPayload>(fact.payload.clone()) {
             Ok(payload) => {
                 let opaque = state.in_pruned_span;
+                let overflow_recovery_stage = payload
+                    .overflow_recovery_stage
+                    .unwrap_or_else(|| u8::from(payload.overflow_recovery));
                 let mut next = SchedulerState {
                     summary: payload.summary,
                     compacted_awaiting_model: true,
-                    overflow_recovered: payload.overflow_recovery,
+                    overflow_recovery_stage,
                     prunable_fact_bytes: 0,
                     // The count before compaction no longer describes the prompt.
                     prompt_tokens: None,
@@ -1448,7 +1465,7 @@ fn step(mut state: SchedulerState, fact: &Fact, config: &HarnessConfig) -> Sched
                         messages
                     },
                     tokens_since_model: state.tokens_since_model.saturating_add(added_tokens),
-                    overflow_recovered: false,
+                    overflow_recovery_stage: 0,
                     ..state
                 };
                 let folded = promote_queued(folded);
@@ -1482,7 +1499,7 @@ fn step(mut state: SchedulerState, fact: &Fact, config: &HarnessConfig) -> Sched
                             messages
                         },
                         tokens_since_model: state.tokens_since_model.saturating_add(added_tokens),
-                        overflow_recovered: false,
+                        overflow_recovery_stage: 0,
                         pending_question: None,
                         duplicate_calls: BTreeMap::new(),
                         ..state
@@ -1585,15 +1602,16 @@ fn transitions_of(
             let cycle = state.cycle;
             let attempts = config.model_attempts;
             let retry_delay = config.model_retry_delay;
-            let already_compacted = state.compacted_awaiting_model || state.overflow_recovered;
+            let compacted_awaiting_model = state.compacted_awaiting_model;
+            let overflow_recovery_stage = state.overflow_recovery_stage;
             let compact_keep_tokens = config.compact_keep_tokens;
             let carry = CompactionCarry::of(state);
             let prior_summary = state.summary.clone();
             let raw_messages = state.messages.clone();
-            let infer_key = if state.overflow_recovered {
-                format!("infer-overflow:{turn}:{cycle}")
-            } else {
-                format!("infer:{turn}:{cycle}")
+            let infer_key = match overflow_recovery_stage {
+                0 => format!("infer:{turn}:{cycle}"),
+                1 => format!("infer-overflow:{turn}:{cycle}"),
+                stage => format!("infer-overflow:{turn}:{cycle}:{stage}"),
             };
             vec![Transition {
                 key: infer_key,
@@ -1617,27 +1635,54 @@ fn transitions_of(
                             Err(ActorError::Defect(message)) => {
                                 return Err(Exit::Die(message));
                             }
-                            Err(ActorError::ContextOverflow(message)) => {
-                                if already_compacted
-                                    || (raw_messages.is_empty() && prior_summary.is_empty())
+                            Err(
+                                ActorError::ContextOverflow(message)
+                                | ActorError::TokenizationFailure(message),
+                            ) => {
+                                // Bounded 2-stage overflow recovery:
+                                // - Stage 1 trims older messages while keeping the recent tail.
+                                // - Stage 2 (or overflow immediately after proactive compaction
+                                //   that still kept verbatim messages) folds every remaining
+                                //   message (`kept = []`) into the summary.
+                                // Exhausting Stage 2, or having nothing left to fold, fails closed.
+                                let nothing_to_fold = raw_messages.is_empty()
+                                    && (prior_summary.is_empty()
+                                        || compacted_awaiting_model
+                                        || overflow_recovery_stage > 0);
+                                if overflow_recovery_stage >= MAX_OVERFLOW_RECOVERY_STAGE
+                                    || nothing_to_fold
                                 {
                                     return Err(Exit::Die(message));
                                 }
-                                let (mut to_summarize, kept) =
-                                    split_compact_tail(&raw_messages, compact_keep_tokens);
-                                let mut kept = kept;
+                                let aggressive_fold =
+                                    overflow_recovery_stage >= 1 || compacted_awaiting_model;
+                                let (mut to_summarize, mut kept) = if aggressive_fold {
+                                    (raw_messages, Vec::new())
+                                } else {
+                                    let (prefix, tail) =
+                                        split_compact_tail(&raw_messages, compact_keep_tokens);
+                                    if !prefix.is_empty() {
+                                        (prefix, tail)
+                                    } else {
+                                        let (prefix, tail) = split_compact_tail(&raw_messages, 0);
+                                        if !prefix.is_empty() {
+                                            (prefix, tail)
+                                        } else {
+                                            (raw_messages, Vec::new())
+                                        }
+                                    }
+                                };
                                 if to_summarize.is_empty() {
-                                    let (prefix, tail) = split_compact_tail(&raw_messages, 0);
-                                    to_summarize = prefix;
-                                    kept = tail;
-                                }
-                                if to_summarize.is_empty() {
-                                    to_summarize = raw_messages;
-                                    kept = Vec::new();
+                                    to_summarize = std::mem::take(&mut kept);
                                 }
                                 if !prior_summary.is_empty() {
                                     to_summarize.insert(0, prior_summary);
                                 }
+                                let next_stage = if aggressive_fold || kept.is_empty() {
+                                    MAX_OVERFLOW_RECOVERY_STAGE
+                                } else {
+                                    1
+                                };
                                 let compacted = tokio::select! {
                                     biased;
                                     _ = cancel.cancelled() => return Err(Exit::Interrupt),
@@ -1650,10 +1695,14 @@ fn transitions_of(
                                 };
                                 let carry = serde_json::to_value(&carry)
                                     .map_err(|error| Exit::Die(error.to_string()))?;
-                                let overflow_key = format!(
-                                    "compaction-overflow:{turn}:{cycle}:{}",
-                                    kept.len()
-                                );
+                                let overflow_key = if next_stage <= 1 {
+                                    format!("compaction-overflow:{turn}:{cycle}:{}", kept.len())
+                                } else {
+                                    format!(
+                                        "compaction-overflow:{turn}:{cycle}:s{next_stage}:{}",
+                                        kept.len()
+                                    )
+                                };
                                 return Ok(vec![NewFact {
                                     kind: "compaction.done".into(),
                                     key: overflow_key,
@@ -1662,6 +1711,7 @@ fn transitions_of(
                                         "kept": kept,
                                         "carry": carry,
                                         "overflow_recovery": true,
+                                        "overflow_recovery_stage": next_stage,
                                     }),
                                 }]);
                             }

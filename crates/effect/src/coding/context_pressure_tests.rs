@@ -570,3 +570,157 @@ async fn replay_safe_preparation_replays_cleanly_on_resume_without_unresolved_de
         json!("REPLAYED-OUTPUT")
     );
 }
+
+#[tokio::test]
+async fn context_overflow_escalates_from_tail_trim_to_full_fold_and_recovers_after_proactive_compact(
+) {
+    struct TwoStageOverflow {
+        calls: AtomicUsize,
+        fail_until: usize,
+        use_tokenization_error: bool,
+    }
+
+    impl Completion for TwoStageOverflow {
+        fn complete(
+            &self,
+            request: CompletionRequest,
+            _: CancellationToken,
+        ) -> BoxFuture<Result<ModelDecision, ActorError>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            let fail_until = self.fail_until;
+            let use_tokenization_error = self.use_tokenization_error;
+            Box::pin(async move {
+                if n < fail_until {
+                    let message = "HTTP 400: maximum context length exceeded".to_string();
+                    if use_tokenization_error {
+                        Err(ActorError::TokenizationFailure(
+                            "HTTP 400: Invalid request: tokenization failed".into(),
+                        ))
+                    } else {
+                        Err(ActorError::ContextOverflow(message))
+                    }
+                } else {
+                    Ok(ModelDecision::Text {
+                        text: format!("recovered:messages={}", request.messages.len()),
+                    })
+                }
+            })
+        }
+    }
+
+    let seeded = vec![
+        NewFact {
+            kind: "user.message".into(),
+            key: "s-u1".into(),
+            payload: json!({ "text": "first task" }),
+        },
+        NewFact {
+            kind: "model.turn".into(),
+            key: "s-a1".into(),
+            payload: json!({ "kind": "text", "text": "a".repeat(2048) }),
+        },
+        NewFact {
+            kind: "user.message".into(),
+            key: "s-u2".into(),
+            payload: json!({ "text": "second task with large body ".to_string() + &"b".repeat(1024) }),
+        },
+    ];
+
+    // Stage 1 keeps a non-empty tail (`compact_keep_tokens = 200`); when that
+    // still overflows, Stage 2 folds all remaining messages (`kept = []`).
+    let compactions = Arc::new(AtomicUsize::new(0));
+    let services = Arc::new(CodingServices {
+        completion: Arc::new(TwoStageOverflow {
+            calls: AtomicUsize::new(0),
+            fail_until: 2,
+            use_tokenization_error: false,
+        }),
+        tools: Arc::new(LargeObservation),
+        compactor: Arc::new(Summarizer(Arc::clone(&compactions))),
+    });
+    let config = HarnessConfig::new(8, usize::MAX, 64, 1, vec![], vec![])
+        .unwrap()
+        .with_token_compact(u64::MAX, 200);
+    let log = MemoryLog::new();
+    log.append("two-stage", &seeded, None).unwrap();
+    let result = ingest_coding(
+        &coding_actor(config.clone()),
+        &log,
+        services,
+        "two-stage",
+        message_fact("s-u3", "finish"),
+        64,
+    )
+    .await
+    .expect("two-stage overflow recovery should succeed after folding tail");
+    assert_eq!(
+        result.view.assistant.as_deref(),
+        Some("recovered:messages=0")
+    );
+    assert_eq!(compactions.load(Ordering::SeqCst), 2);
+    let stage2_fact = result
+        .log
+        .iter()
+        .find(|f| f.kind == "compaction.done" && f.payload["overflow_recovery_stage"] == json!(2))
+        .expect("stage 2 full-fold compaction fact");
+    assert_eq!(stage2_fact.payload["kept"], json!([]));
+
+    // Overflow immediately after a proactive compaction that still kept verbatim
+    // messages must fold the remaining tail instead of dying immediately.
+    let proactive_compactions = Arc::new(AtomicUsize::new(0));
+    let proactive_services = Arc::new(CodingServices {
+        completion: Arc::new(TwoStageOverflow {
+            calls: AtomicUsize::new(0),
+            fail_until: 1,
+            use_tokenization_error: true,
+        }),
+        tools: Arc::new(LargeObservation),
+        compactor: Arc::new(Summarizer(Arc::clone(&proactive_compactions))),
+    });
+    let proactive_log = MemoryLog::new();
+    proactive_log
+        .append(
+            "after-proactive",
+            &[
+                NewFact {
+                    kind: "user.message".into(),
+                    key: "p-u1".into(),
+                    payload: json!({ "text": "initial request" }),
+                },
+                NewFact {
+                    kind: "compaction.done".into(),
+                    key: "p-compact".into(),
+                    payload: json!({
+                        "summary": "prior summary",
+                        "kept": ["user\nstill too large after proactive compact"],
+                    }),
+                },
+            ],
+            None,
+        )
+        .unwrap();
+    let proactive_result = resume_coding_with_cancel(
+        &coding_actor(config),
+        &proactive_log,
+        proactive_services,
+        "after-proactive",
+        64,
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("overflow after proactive compaction with kept tail should recover");
+    assert_eq!(
+        proactive_result.view.assistant.as_deref(),
+        Some("recovered:messages=0")
+    );
+    assert_eq!(proactive_compactions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn estimate_tokens_preserves_ascii_and_weights_cjk_honestly() {
+    assert_eq!(estimate_tokens("abcd"), 1);
+    assert_eq!(estimate_tokens("abcdefgh"), 2);
+    // 4 Chinese characters = 12 UTF-8 bytes → weighted 24 → 6 tokens (1.5/char),
+    // avoiding the 2x underestimation of raw bytes/4 (= 3 tokens).
+    assert_eq!(estimate_tokens("代码落盘"), 6);
+}

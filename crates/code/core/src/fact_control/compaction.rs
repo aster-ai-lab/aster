@@ -110,7 +110,7 @@ impl Compactor for SessionCompact {
                             true,
                         )])
                     }
-                    _ => line.len().div_ceil(4),
+                    _ => crate::llm::estimate_text_tokens(line),
                 })
                 .sum::<usize>()
                 .saturating_add(continuation_tokens);

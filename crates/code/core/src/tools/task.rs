@@ -1905,20 +1905,49 @@ fn reject_unclean_capability_subtask_close(
     Ok(())
 }
 
+/// Typed marker preserving the exact display message when capability subtask
+/// cleanup failed, so `TaskTool` stays fail-closed on unclean close while
+/// converting cleanly-closed or pre-start rejections into normal tool errors.
+#[derive(Debug)]
+struct TaskCapabilityCloseIncomplete {
+    source: anyhow::Error,
+}
+
+impl std::fmt::Display for TaskCapabilityCloseIncomplete {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.source)
+    }
+}
+
+impl std::error::Error for TaskCapabilityCloseIncomplete {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+fn is_task_capability_close_incomplete(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<TaskCapabilityCloseIncomplete>())
+}
+
 fn settle_delegated_execution(
     execution: Result<TaskResult>,
     close: Result<()>,
 ) -> Result<TaskResult> {
     match (execution, close) {
         (Ok(result), Ok(())) => Ok(result),
-        (Ok(_), Err(close_error)) => Err(close_error),
+        (Ok(_), Err(close_error)) => Err(TaskCapabilityCloseIncomplete {
+            source: close_error,
+        }
+        .into()),
         (Err(error), Ok(())) => Err(error),
         (Err(error), Err(close_error)) => {
             tracing::warn!(
                 error = %close_error,
                 "Capability Subtask close also failed after delegated execution failure"
             );
-            Err(error)
+            Err(TaskCapabilityCloseIncomplete { source: error }.into())
         }
     }
 }
@@ -2196,6 +2225,12 @@ impl TaskTool {
         if let Some(message) = refuse_blank_task_prompt(&params) {
             return Ok(invalid_delegation_argument(message));
         }
+        if !params.background && self.executor.registry.get_arc(&params.agent).is_none() {
+            return Ok(invalid_delegation_argument(format!(
+                "Unknown agent type: '{}'",
+                params.agent
+            )));
+        }
         let parent_cancellation = ctx.cancellation_token();
         let executor = self.executor.scoped_for_invocation(ctx);
         if let Some(message) = executor.duplicate_in_flight_task_message(&params) {
@@ -2268,13 +2303,36 @@ impl TaskTool {
         {
             Ok(result) => result,
             Err(error) => {
+                // Only genuine capability close failures or unresolved child
+                // effect debt stay `Err` (which books `Unknown` on the parent).
+                // Pre-start rejections and cleanly-closed child failures finish
+                // workspace observation and return a normal `ToolOutput::error`
+                // so they never brick subsequent writes in the parent session.
                 let message = format!("{error:#}");
+                if is_task_capability_close_incomplete(&error)
+                    || message.contains("tool_effect_unresolved")
+                {
+                    return Err(error);
+                }
                 if message.contains("Duplicate in-flight task content")
                     || message.contains("task prompt must not be empty")
+                    || message.contains("output_schema exceeds")
+                    || message.contains("Unknown agent type:")
                 {
                     return Ok(invalid_delegation_argument(message));
                 }
-                return Err(error);
+                let never_started = message.contains("Operation cancelled by parent session")
+                    || message.contains("Operation cancelled before child execution");
+                let changed = watch.finish(&ctx.workspace).await;
+                let mut metadata = Some(serde_json::json!({
+                    "success": false,
+                    "command_started": !never_started,
+                }));
+                if !never_started {
+                    crate::porcelain::attach(&mut metadata, &changed);
+                }
+                return Ok(ToolOutput::error(format!("Task failed: {message}"))
+                    .with_metadata(metadata.unwrap_or_else(|| serde_json::json!({}))));
             }
         };
         let changed = watch.finish(&ctx.workspace).await;
@@ -2423,6 +2481,7 @@ fn adopt_dirtied_paths(
 
 fn invalid_delegation_argument(message: String) -> ToolOutput {
     ToolOutput::error(&message)
+        .with_metadata(serde_json::json!({ "command_started": false }))
         .with_error_kind(crate::tools::ToolErrorKind::InvalidArgument { message })
 }
 

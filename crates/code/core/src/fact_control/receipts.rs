@@ -11,7 +11,7 @@ mod refusal;
 use refusal::RefusalKind;
 pub(super) use refusal::{child_execution_control, execution_control, ExecutionControl};
 
-const UNRESOLVED_MUTATION: &str = "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations";
+const UNRESOLVED_MUTATION: &str = "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations; all non-read-only tools are locked for this session. Do not retry writes or workarounds; report the current workspace status and instruct the user to review changes and start a fresh session with /new.";
 
 use aster_effect::{
     Effect, PreparedToolExecution, ToolAdmissionIdentityV1, ToolEffectObservationV1,
@@ -471,9 +471,20 @@ pub(super) async fn prepare_tools_with_refusal(
             .await;
         Some((ToolExecutionOutcome::Denied, output))
     } else if let Some(message) = argument_error {
+        let parse_hint = request
+            .call
+            .args
+            .get("__parse_error")
+            .and_then(|value| value.as_str())
+            .map(|detail| {
+                format!(
+                    " ({detail}; emit valid JSON and split large payloads into smaller `edit` or chunked `write(mode='append')` calls)"
+                )
+            })
+            .unwrap_or_default();
         let output = format!(
-            "Invalid arguments for tool '{}': {} [permanent - change the arguments before retrying]",
-            request.call.name, message
+            "Invalid arguments for tool '{}': {}{} [permanent - change the arguments before retrying]",
+            request.call.name, message, parse_hint
         );
         // This path never enters the executor, which normally settles the
         // announced tool row. Report the rejection without claiming execution.

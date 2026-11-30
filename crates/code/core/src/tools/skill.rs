@@ -360,21 +360,32 @@ impl Tool for SkillTool {
         let result = match (execution, close) {
             (Ok(result), Ok(())) => result,
             (Ok(_), Err(close_error)) => {
-                return skill_effect_or_error(&skill.name, 0, &close_error.to_string(), &changed);
+                // Incomplete capability subtask close means child side effects
+                // may still be running; fail closed regardless of `changed`.
+                return Err(close_error);
             }
             (Err(error), Ok(())) => {
-                return skill_effect_or_error(&skill.name, 0, &error.to_string(), &changed);
+                if cancelled {
+                    return skill_cancelled_or_effect(&skill.name, 0, &error.to_string(), &changed);
+                }
+                let message = error.to_string();
+                if message.contains("tool_effect_unresolved")
+                    || message.contains("observation_incomplete")
+                {
+                    return Err(error);
+                }
+                return Ok(skill_error_output(&skill.name, 0, message, &changed));
             }
             (Err(error), Err(close_error)) => {
                 tracing::warn!(
                     error = %close_error,
                     "Capability Skill Subtask close also failed after execution failure"
                 );
-                return skill_effect_or_error(&skill.name, 0, &error.to_string(), &changed);
+                return Err(error);
             }
         };
         if cancelled {
-            return skill_effect_or_error(
+            return skill_cancelled_or_effect(
                 &skill.name,
                 result.tool_calls_count,
                 &format!("Skill '{}' cancelled by caller", skill.name),
@@ -448,7 +459,28 @@ fn skill_output(
     }
 }
 
-fn skill_effect_or_error(
+fn skill_error_output(
+    skill_name: &str,
+    tool_calls: usize,
+    content: String,
+    changed: &[String],
+) -> ToolOutput {
+    let mut metadata = Some(serde_json::json!({
+        "skill_name": skill_name,
+        "tool_calls": tool_calls,
+    }));
+    crate::porcelain::attach(&mut metadata, changed);
+    ToolOutput {
+        content,
+        success: false,
+        metadata,
+        images: Vec::new(),
+        trust: crate::tools::ToolResultTrustV1::WorkspaceData,
+        error_kind: None,
+    }
+}
+
+fn skill_cancelled_or_effect(
     skill_name: &str,
     tool_calls: usize,
     error: &str,
@@ -457,11 +489,10 @@ fn skill_effect_or_error(
     if changed.is_empty() {
         anyhow::bail!("{error}");
     }
-    Ok(skill_output(
+    Ok(skill_error_output(
         skill_name,
         tool_calls,
         error.to_string(),
-        None,
         changed,
     ))
 }

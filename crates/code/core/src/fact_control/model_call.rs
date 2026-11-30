@@ -93,7 +93,9 @@ pub(super) async fn complete_detached(
             let failure = model_error(error);
             if matches!(
                 failure,
-                ActorError::Defect(_) | ActorError::ContextOverflow(_)
+                ActorError::Defect(_)
+                    | ActorError::ContextOverflow(_)
+                    | ActorError::TokenizationFailure(_)
             ) {
                 return Err(failure);
             }
@@ -123,6 +125,9 @@ pub(crate) fn model_error(error: anyhow::Error) -> ActorError {
     }
     if let Some(message) = crate::llm::context_overflow_llm_error_message(&error) {
         return ActorError::ContextOverflow(message.to_string());
+    }
+    if let Some(message) = crate::llm::tokenization_failure_llm_error_message(&error) {
+        return ActorError::TokenizationFailure(message.to_string());
     }
     if let Some(message) = crate::llm::non_retryable_llm_error_message(&error) {
         return ActorError::Defect(message.to_string());
@@ -559,7 +564,9 @@ pub(super) async fn read_model_response(
             let failure = model_error(error);
             if matches!(
                 failure,
-                ActorError::Defect(_) | ActorError::ContextOverflow(_)
+                ActorError::Defect(_)
+                    | ActorError::ContextOverflow(_)
+                    | ActorError::TokenizationFailure(_)
             ) {
                 return Err(failure);
             }

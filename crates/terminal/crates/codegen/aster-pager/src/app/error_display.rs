@@ -529,19 +529,22 @@ fn normalize_phrase(s: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Pull an HTTP error status out of a raw dump: `API error (status 500): …`, `Unauthorized (401)`, or our own formatted `Server error (500): …`.
+/// Pull an HTTP error status out of a raw dump: `API error (status 500): …`, `API returned HTTP 400: …`, `Unauthorized (401)`, or our own formatted `Server error (500): …`.
 /// 4xx/5xx only: prose like "status 200" or a year must never classify a failure.
 pub(crate) fn parse_http_status(raw: &str) -> Option<u16> {
-    // Every "status " occurrence, so "status unknown; … status 503" still finds the code
-    let mut from = 0;
-    while let Some(tail) = raw.get(from..)
-        && let Some(i) = find_ignore_ascii_case(tail, "status ")
-    {
-        let after = from + i + "status ".len();
-        if let Some(code) = raw.get(after..).and_then(|s| parse_status_digits(s, false)) {
-            return Some(code);
+    // Scan every "status " and "http " occurrence so "status unknown; … status 503"
+    // and "{provider} API returned HTTP 400: …" both extract their exact status code.
+    for prefix in ["status ", "http "] {
+        let mut from = 0;
+        while let Some(tail) = raw.get(from..)
+            && let Some(i) = find_ignore_ascii_case(tail, prefix)
+        {
+            let after = from + i + prefix.len();
+            if let Some(code) = raw.get(after..).and_then(|s| parse_status_digits(s, false)) {
+                return Some(code);
+            }
+            from = after;
         }
-        from = after;
     }
     const MARKERS: &[&str] = &[
         "Unauthorized (",
@@ -1301,5 +1304,31 @@ mod tests {
         assert_eq!(join_sentence("目标已完成。"), "目标已完成。");
         assert_eq!(join_sentence("继续？"), "继续？");
         assert_eq!(join_sentence("注意！"), "注意！");
+    }
+
+    #[test]
+    fn parses_returned_http_status_from_provider_error_messages() {
+        assert_eq!(
+            parse_http_status(
+                "kimi-01 API returned HTTP 400: Invalid request: tokenization failed"
+            ),
+            Some(400)
+        );
+        assert_eq!(
+            parse_http_status("anthropic API returned HTTP 529: overloaded"),
+            Some(529)
+        );
+        assert_eq!(
+            parse_http_status("provider returned HTTP 200 OK"),
+            None,
+            "2xx status must never classify as a failure"
+        );
+        let formatted = format_request_failure(
+            None,
+            None,
+            "kimi-01 API returned HTTP 400: Invalid request: tokenization failed",
+        );
+        assert_eq!(formatted.headline, "Bad request (400)");
+        assert!(formatted.detail.contains("tokenization failed"));
     }
 }

@@ -836,6 +836,9 @@ async fn live_background_does_not_forgive_another_prepared_invocation() {
     let mut pending: aster_effect::ToolPreparedV1 =
         serde_json::from_value(original.payload["prepared"].clone()).unwrap();
     pending.identity.tool_call_id = "separate-unobserved-call".into();
+    // `read` is ReplaySafe and self-heals on replay; model a mutating
+    // NeverReplay invocation so this test exercises real unresolved debt.
+    pending.recovery = aster_effect::ToolRecoveryPolicy::NeverReplay;
     pending.validate().unwrap();
     let key = pending.identity.key().unwrap();
     log.append(

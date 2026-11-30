@@ -32,6 +32,38 @@ struct StopRequest {
     task_id: String,
 }
 
+impl TaskControlTool {
+    fn parse_request<'a>(
+        &self,
+        args: &Value,
+        context: &'a ToolContext,
+    ) -> Result<(&'a str, &Arc<InMemorySubagentTaskTracker>, String, u64)> {
+        let parent = context
+            .session_id
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("task control requires a session"))?;
+        let (tracker, id, timeout_ms) = match self {
+            Self::Output(tracker) => {
+                let request: OutputRequest = OutputRequest::deserialize(args)?;
+                anyhow::ensure!(
+                    request.timeout_ms <= MAX_WAIT_MS,
+                    "timeout_ms exceeds 300000"
+                );
+                (tracker, request.task_id, request.timeout_ms)
+            }
+            Self::Stop(tracker) => {
+                let request: StopRequest = StopRequest::deserialize(args)?;
+                (tracker, request.task_id, 0)
+            }
+        };
+        anyhow::ensure!(
+            !id.is_empty() && id.len() <= 128,
+            "task_id must contain 1 to 128 bytes"
+        );
+        Ok((parent, tracker, id, timeout_ms))
+    }
+}
+
 #[async_trait]
 impl Tool for TaskControlTool {
     fn name(&self) -> &str {
@@ -68,29 +100,15 @@ impl Tool for TaskControlTool {
         }
     }
 
+    // Reject missing session or out-of-contract arguments before preparation
+    // runs so `kill_task` (which is non-read-only) refuses cleanly as a denial
+    // instead of returning `Err` and booking `Unknown` debt.
+    fn validate_execution_available(&self, args: &Value, context: &ToolContext) -> Result<()> {
+        self.parse_request(args, context).map(|_| ())
+    }
+
     async fn execute(&self, args: &Value, context: &ToolContext) -> Result<ToolOutput> {
-        let parent = context
-            .session_id
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("task control requires a session"))?;
-        let (tracker, id, timeout_ms) = match self {
-            Self::Output(tracker) => {
-                let request: OutputRequest = OutputRequest::deserialize(args)?;
-                anyhow::ensure!(
-                    request.timeout_ms <= MAX_WAIT_MS,
-                    "timeout_ms exceeds 300000"
-                );
-                (tracker, request.task_id, request.timeout_ms)
-            }
-            Self::Stop(tracker) => {
-                let request: StopRequest = StopRequest::deserialize(args)?;
-                (tracker, request.task_id, 0)
-            }
-        };
-        anyhow::ensure!(
-            !id.is_empty() && id.len() <= 128,
-            "task_id must contain 1 to 128 bytes"
-        );
+        let (parent, tracker, id, timeout_ms) = self.parse_request(args, context)?;
         let task = tracker
             .get(&id)
             .await

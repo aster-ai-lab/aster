@@ -53,10 +53,11 @@ impl OpenAiClient {
                 tool_name,
                 e
             );
+            let preview = super::bound_malformed_tool_args_preview(arguments);
             serde_json::json!({
                 "__parse_error": format!(
                     "Malformed tool arguments: {}. Raw input: {}",
-                    e, arguments
+                    e, preview
                 )
             })
         })
@@ -262,6 +263,49 @@ impl OpenAiClient {
         super::http::invocation_headers(headers)
     }
 
+    fn tool_result_wire_message(
+        &self,
+        tool_use_id: &str,
+        content: &ToolResultContentField,
+    ) -> serde_json::Value {
+        let content_value = match content {
+            ToolResultContentField::Text(s) => serde_json::json!(super::strip_nul(s)),
+            ToolResultContentField::Blocks(blocks) => {
+                let mut parts = Vec::new();
+                let mut has_image = false;
+                for block in blocks {
+                    match block {
+                        ToolResultContent::Text { text } => {
+                            parts.push(serde_json::json!({
+                                "type": "text",
+                                "text": super::strip_nul(text),
+                            }));
+                        }
+                        ToolResultContent::Image { source } => {
+                            has_image |= !self.text_only_input;
+                            parts.push(self.image_part(source));
+                        }
+                    }
+                }
+                if has_image {
+                    serde_json::json!(parts)
+                } else {
+                    let text = parts
+                        .iter()
+                        .filter_map(|part| part.get("text")?.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    serde_json::json!(text)
+                }
+            }
+        };
+        serde_json::json!({
+            "role": "tool",
+            "tool_call_id": super::strip_nul(tool_use_id),
+            "content": content_value,
+        })
+    }
+
     pub(crate) fn convert_messages(&self, messages: &[Message]) -> Vec<serde_json::Value> {
         let last_user_turn_idx = messages.iter().rposition(|m| {
             m.role == "user"
@@ -271,129 +315,125 @@ impl OpenAiClient {
                     .iter()
                     .all(|b| matches!(b, ContentBlock::ToolResult { .. }))
         });
-        messages
-            .iter()
-            .enumerate()
-            .map(|(idx, msg)| {
-                let content: serde_json::Value = if msg.content.len() == 1 {
-                    match &msg.content[0] {
-                        ContentBlock::Text { text } => serde_json::json!(text),
-                        ContentBlock::Image { source } => {
-                            serde_json::json!([self.image_part(source)])
-                        }
+        let mut wire = Vec::with_capacity(messages.len());
+        for (idx, msg) in messages.iter().enumerate() {
+            // Handle assistant messages — kimi-k2.5 requires the
+            // `reasoning_content` field on assistant messages in thinking
+            // mode, but completed prior user turns only need `""` rather
+            // than replaying full historical CoT traces.
+            if msg.role == "assistant" {
+                let keep_reasoning = last_user_turn_idx.is_none_or(|boundary| idx > boundary);
+                let rc = if keep_reasoning {
+                    super::strip_nul(msg.reasoning_content.as_deref().unwrap_or(""))
+                } else {
+                    std::borrow::Cow::Borrowed("")
+                };
+                let tool_calls: Vec<_> = msg.tool_calls();
+                if !tool_calls.is_empty() {
+                    let text = msg.text();
+                    wire.push(serde_json::json!({
+                        "role": "assistant",
+                        "content": super::strip_nul(&text),
+                        "reasoning_content": rc,
+                        "tool_calls": tool_calls.iter().map(|tc| {
+                            let args = tc.args.to_string();
+                            serde_json::json!({
+                                "id": super::strip_nul(&tc.id),
+                                "type": "function",
+                                "function": {
+                                    "name": super::strip_nul(&tc.name),
+                                    "arguments": super::strip_nul(&args),
+                                }
+                            })
+                        }).collect::<Vec<_>>(),
+                    }));
+                    continue;
+                }
+                let content = self.convert_non_tool_result_content(&msg.content);
+                wire.push(serde_json::json!({
+                    "role": "assistant",
+                    "content": content,
+                    "reasoning_content": rc,
+                }));
+                continue;
+            }
+
+            // Split any ToolResult blocks into standalone `role: "tool"` wire
+            // messages so OpenAI-compatible Jinja chat templates never see
+            // invalid `{}` objects inside `content: [...]`.
+            let has_tool_result = msg
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult { .. }));
+            if has_tool_result {
+                let mut other_blocks = Vec::new();
+                for block in &msg.content {
+                    match block {
                         ContentBlock::ToolResult {
                             tool_use_id,
                             content,
                             ..
                         } => {
-                            let content_value = match content {
-                                ToolResultContentField::Text(s) => serde_json::json!(s),
-                                ToolResultContentField::Blocks(blocks) => {
-                                    let mut parts = Vec::new();
-                                    let mut has_image = false;
-                                    for block in blocks {
-                                        match block {
-                                            ToolResultContent::Text { text } => {
-                                                parts.push(serde_json::json!({
-                                                    "type": "text",
-                                                    "text": text,
-                                                }));
-                                            }
-                                            ToolResultContent::Image { source } => {
-                                                has_image |= !self.text_only_input;
-                                                parts.push(self.image_part(source));
-                                            }
-                                        }
-                                    }
-                                    if has_image {
-                                        serde_json::json!(parts)
-                                    } else {
-                                        let text = parts
-                                            .iter()
-                                            .filter_map(|part| part.get("text")?.as_str())
-                                            .collect::<Vec<_>>()
-                                            .join("\n");
-                                        serde_json::json!(text)
-                                    }
-                                }
-                            };
-                            return serde_json::json!({
-                                "role": "tool",
-                                "tool_call_id": tool_use_id,
-                                "content": content_value,
-                            });
+                            wire.push(self.tool_result_wire_message(tool_use_id, content));
                         }
-                        _ => serde_json::json!(""),
+                        other => other_blocks.push(other.clone()),
                     }
-                } else {
-                    serde_json::json!(msg
-                        .content
-                        .iter()
-                        .map(|block| {
-                            match block {
-                                ContentBlock::Text { text } => serde_json::json!({
-                                    "type": "text",
-                                    "text": text,
-                                }),
-                                ContentBlock::Image { source } => self.image_part(source),
-                                ContentBlock::ToolUse { id, name, input } => {
-                                    serde_json::json!({
-                                        "type": "function",
-                                        "id": id,
-                                        "function": {
-                                            "name": name,
-                                            "arguments": input.to_string(),
-                                        }
-                                    })
-                                }
-                                _ => serde_json::json!({}),
-                            }
-                        })
-                        .collect::<Vec<_>>())
-                };
-
-                // Handle assistant messages — kimi-k2.5 requires the
-                // `reasoning_content` field on assistant messages in thinking
-                // mode, but completed prior user turns only need `""` rather
-                // than replaying full historical CoT traces.
-                if msg.role == "assistant" {
-                    let keep_reasoning = last_user_turn_idx.is_none_or(|boundary| idx > boundary);
-                    let rc = if keep_reasoning {
-                        msg.reasoning_content.as_deref().unwrap_or("")
-                    } else {
-                        ""
-                    };
-                    let tool_calls: Vec<_> = msg.tool_calls();
-                    if !tool_calls.is_empty() {
-                        return serde_json::json!({
-                            "role": "assistant",
-                            "content": msg.text(),
-                            "reasoning_content": rc,
-                            "tool_calls": tool_calls.iter().map(|tc| {
-                                serde_json::json!({
-                                    "id": tc.id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc.name,
-                                        "arguments": tc.args.to_string(),
-                                    }
-                                })
-                            }).collect::<Vec<_>>(),
-                        });
-                    }
-                    return serde_json::json!({
-                        "role": "assistant",
-                        "content": content,
-                        "reasoning_content": rc,
-                    });
                 }
+                if !other_blocks.is_empty() {
+                    wire.push(serde_json::json!({
+                        "role": msg.role,
+                        "content": self.convert_non_tool_result_content(&other_blocks),
+                    }));
+                }
+                continue;
+            }
 
-                serde_json::json!({
-                    "role": msg.role,
-                    "content": content,
-                })
-            })
-            .collect()
+            wire.push(serde_json::json!({
+                "role": msg.role,
+                "content": self.convert_non_tool_result_content(&msg.content),
+            }));
+        }
+        wire
+    }
+
+    fn convert_non_tool_result_content(&self, blocks: &[ContentBlock]) -> serde_json::Value {
+        match blocks {
+            [] => serde_json::json!(""),
+            [single] => match single {
+                ContentBlock::Text { text } => serde_json::json!(super::strip_nul(text)),
+                ContentBlock::Image { source } => serde_json::json!([self.image_part(source)]),
+                _ => serde_json::json!(""),
+            },
+            many => {
+                let parts: Vec<serde_json::Value> = many
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(serde_json::json!({
+                            "type": "text",
+                            "text": super::strip_nul(text),
+                        })),
+                        ContentBlock::Image { source } => Some(self.image_part(source)),
+                        ContentBlock::ToolUse { id, name, input } => {
+                            let args = input.to_string();
+                            Some(serde_json::json!({
+                                "type": "function",
+                                "id": super::strip_nul(id),
+                                "function": {
+                                    "name": super::strip_nul(name),
+                                    "arguments": super::strip_nul(&args),
+                                }
+                            }))
+                        }
+                        ContentBlock::ToolResult { .. } | ContentBlock::GeminiState { .. } => None,
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    serde_json::json!("")
+                } else {
+                    serde_json::json!(parts)
+                }
+            }
+        }
     }
 
     pub(crate) fn convert_tools(&self, tools: &[ToolDefinition]) -> Vec<serde_json::Value> {
@@ -948,7 +988,7 @@ pub(crate) struct OpenAiStreamChunk {
     pub(crate) model: Option<String>,
     #[serde(default)]
     pub(crate) choices: Vec<OpenAiStreamChoice>,
-    pub(crate) error: Option<serde::de::IgnoredAny>,
+    pub(crate) error: Option<serde_json::Value>,
     pub(crate) usage: Option<OpenAiUsage>,
 }
 

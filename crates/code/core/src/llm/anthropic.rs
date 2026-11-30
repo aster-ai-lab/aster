@@ -881,10 +881,14 @@ impl AnthropicClient {
                                                             "Failed to parse tool input JSON for tool '{}': {}",
                                                             current_tool_name, e
                                                         );
+                                                        let preview =
+                                                            super::bound_malformed_tool_args_preview(
+                                                                &current_tool_input,
+                                                            );
                                                         serde_json::json!({
                                                             "__parse_error": format!(
                                                                 "Malformed tool arguments: {}. Raw input: {}",
-                                                                e, &current_tool_input
+                                                                e, preview
                                                             )
                                                         })
                                                     })

@@ -20,6 +20,7 @@ mod pre_spawn;
 mod progress;
 mod readonly_effect;
 mod refusal_cycle;
+mod resilience;
 mod tool_budget;
 mod tool_budget_cancel;
 mod workspace_boundary;

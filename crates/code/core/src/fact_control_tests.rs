@@ -3560,3 +3560,179 @@ async fn premature_stream_eof_retry_reemits_same_turn_start_without_intermediate
         ]
     );
 }
+
+#[tokio::test]
+async fn tokenization_failure_recovers_via_sanitized_retry_and_compaction_and_fails_closed() {
+    struct TokenizationMock {
+        mode: &'static str,
+        calls: AtomicUsize,
+        seen_texts: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmClient for TokenizationMock {
+        async fn complete(
+            &self,
+            messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+        ) -> anyhow::Result<LlmResponse> {
+            let call_idx = self.calls.fetch_add(1, Ordering::SeqCst);
+            let combined = messages
+                .iter()
+                .map(Message::text)
+                .collect::<Vec<_>>()
+                .join("\n---\n");
+            self.seen_texts.lock().unwrap().push(combined.clone());
+            match self.mode {
+                "sanitize_fixes" => {
+                    if combined.contains("<|im_end|>") {
+                        return Err(anyhow::Error::new(
+                            crate::llm::NonRetryableLlmError::from_status(
+                                "kimi-01",
+                                400,
+                                "Invalid request: tokenization failed",
+                            ),
+                        ));
+                    }
+                    Ok(LlmResponse {
+                        message: Message::assistant("sanitized-ok"),
+                        usage: crate::llm::TokenUsage::default(),
+                        stop_reason: Some("stop".into()),
+                        token_logprobs: Vec::new(),
+                        meta: None,
+                    })
+                }
+                "compact_fixes" => {
+                    // Fail both unsanitized (call 0) and sanitized (call 1),
+                    // then succeed once emergency compaction folds history.
+                    if call_idx < 2 {
+                        return Err(anyhow::Error::new(
+                            crate::llm::NonRetryableLlmError::from_status(
+                                "kimi-01",
+                                400,
+                                "Invalid request: tokenization failed",
+                            ),
+                        ));
+                    }
+                    Ok(LlmResponse {
+                        message: Message::assistant("compacted-ok"),
+                        usage: crate::llm::TokenUsage::default(),
+                        stop_reason: Some("stop".into()),
+                        token_logprobs: Vec::new(),
+                        meta: None,
+                    })
+                }
+                _ => Err(anyhow::Error::new(
+                    crate::llm::NonRetryableLlmError::from_status(
+                        "kimi-01",
+                        400,
+                        "Invalid request: tokenization failed",
+                    ),
+                )),
+            }
+        }
+
+        async fn complete_streaming(
+            &self,
+            messages: &[Message],
+            system: Option<&str>,
+            tools: &[ToolDefinition],
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<tokio::sync::mpsc::Receiver<crate::llm::StreamEvent>> {
+            let response = self.complete(messages, system, tools).await?;
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            tokio::spawn(async move {
+                let _ = tx.send(crate::llm::StreamEvent::Done(response)).await;
+            });
+            Ok(rx)
+        }
+    }
+
+    // 1. Stage 1: wire sanitization fixes special-token delimiter in place.
+    let dir = tempfile::tempdir().unwrap();
+    let mock = Arc::new(TokenizationMock {
+        mode: "sanitize_fixes",
+        calls: AtomicUsize::new(0),
+        seen_texts: Mutex::new(Vec::new()),
+    });
+    let config = session_harness_config_with(2, 1_000_000, Vec::new(), None, Some(1)).unwrap();
+    let (model, _) = LiveCompletion::new(mock.clone(), PermissionPolicy::default(), Vec::new());
+    let fact = FactRun::open(
+        dir.path(),
+        Arc::new(model),
+        Arc::new(ScriptTools {
+            calls: Arc::new(AtomicUsize::new(0)),
+            fail_first: AtomicUsize::new(0),
+        }),
+        config.clone(),
+        "tok-sanitize",
+    )
+    .unwrap();
+    let settled = fact
+        .user_text("edit file containing <|im_end|> marker")
+        .await
+        .expect("stage-1 sanitization should recover from tokenization failure");
+    assert_eq!(settled.view.assistant.as_deref(), Some("sanitized-ok"));
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+    {
+        let seen = mock.seen_texts.lock().unwrap();
+        assert!(seen[0].contains("<|im_end|>"));
+        assert!(seen[1].contains("< |im_end| >"));
+    }
+
+    // 2. Stage 2: when sanitized retry still fails, escalate to emergency compaction.
+    let dir2 = tempfile::tempdir().unwrap();
+    let mock2 = Arc::new(TokenizationMock {
+        mode: "compact_fixes",
+        calls: AtomicUsize::new(0),
+        seen_texts: Mutex::new(Vec::new()),
+    });
+    let (model2, _) = LiveCompletion::new(mock2.clone(), PermissionPolicy::default(), Vec::new());
+    let fact2 = FactRun::open(
+        dir2.path(),
+        Arc::new(model2),
+        Arc::new(ScriptTools {
+            calls: Arc::new(AtomicUsize::new(0)),
+            fail_first: AtomicUsize::new(0),
+        }),
+        config.clone(),
+        "tok-compact",
+    )
+    .unwrap();
+    let settled2 = fact2
+        .user_text("long history causing server tokenization error")
+        .await
+        .expect("stage-2 compaction escalation should recover");
+    assert_eq!(settled2.view.assistant.as_deref(), Some("compacted-ok"));
+    assert!(settled2.log.iter().any(|f| f.kind == "compaction.done"));
+
+    // 3. Stage 3: persistent tokenization failure fails closed cleanly.
+    let dir3 = tempfile::tempdir().unwrap();
+    let mock3 = Arc::new(TokenizationMock {
+        mode: "always_fail",
+        calls: AtomicUsize::new(0),
+        seen_texts: Mutex::new(Vec::new()),
+    });
+    let (model3, _) = LiveCompletion::new(mock3.clone(), PermissionPolicy::default(), Vec::new());
+    let fact3 = FactRun::open(
+        dir3.path(),
+        Arc::new(model3),
+        Arc::new(ScriptTools {
+            calls: Arc::new(AtomicUsize::new(0)),
+            fail_first: AtomicUsize::new(0),
+        }),
+        config,
+        "tok-fail-closed",
+    )
+    .unwrap();
+    let Err(err) = fact3.user_text("still fails").await else {
+        panic!("persistent tokenization failure must fail closed");
+    };
+    assert!(err.to_string().contains("tokenization failed"), "{err}");
+    assert!(
+        mock3.calls.load(Ordering::SeqCst) <= 4,
+        "must remain bounded, got {} calls",
+        mock3.calls.load(Ordering::SeqCst)
+    );
+}

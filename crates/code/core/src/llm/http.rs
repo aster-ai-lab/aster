@@ -885,8 +885,13 @@ fn reqwest_client_builder(
 
     // TCP+TLS connect only — no generation is involved, so a host (or proxy)
     // that never completes the handshake must fail instead of hanging the
-    // request phase, which otherwise has no deadline.
-    builder = builder.connect_timeout(Duration::from_secs(30));
+    // request phase, which otherwise has no deadline. Keep idle pool sockets
+    // shorter than common 60s NAT/LB idle cutoffs so long tool runs (e.g.
+    // `cargo test`) do not pick up half-closed keepalive sockets.
+    builder = builder
+        .connect_timeout(Duration::from_secs(30))
+        .tcp_keepalive(Some(Duration::from_secs(30)))
+        .pool_idle_timeout(Some(Duration::from_secs(30)));
 
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);

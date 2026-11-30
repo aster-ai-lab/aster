@@ -11,7 +11,23 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-const TOOL_CANCELLATION_SETTLE_GRACE: Duration = Duration::from_millis(500);
+// Exceeds `porcelain::GIT_QUERY_TIMEOUT` (5s) plus process-group reap slack so
+// cancelling a running `bash` command on a real git repository completes
+// `span.finish(ctx)` and records `ctx.record_cancelled_command(exit_code)`
+// instead of being dropped mid-settle and booking permanent `Unknown` debt.
+const TOOL_CANCELLATION_SETTLE_GRACE: Duration = Duration::from_secs(6);
+
+fn cancelled_before_start(name: &str, message: String) -> ToolResult {
+    let mut result = ToolResult::error_with_kind(
+        name,
+        message,
+        ToolErrorKind::Cancelled {
+            op: name.to_string(),
+        },
+    );
+    result.metadata = Some(serde_json::json!({ "command_started": false }));
+    result
+}
 
 pub(crate) async fn execute_tool_with_deadline(
     tool_executor: &ToolExecutor,
@@ -22,12 +38,9 @@ pub(crate) async fn execute_tool_with_deadline(
 ) -> anyhow::Result<ToolResult> {
     let parent_cancellation = ctx.cancellation_token();
     if parent_cancellation.is_cancelled() {
-        return Ok(ToolResult::error_with_kind(
+        return Ok(cancelled_before_start(
             name,
             format!("Tool '{}' cancelled by caller", name),
-            ToolErrorKind::Cancelled {
-                op: name.to_string(),
-            },
         ));
     }
 
@@ -65,9 +78,35 @@ pub(crate) async fn execute_tool_with_deadline(
 
     invocation_cancellation.cancel();
     let settled = tokio::time::timeout(TOOL_CANCELLATION_SETTLE_GRACE, &mut execution).await;
-    if let (Stop::Cancelled, Ok(result)) = (&stop, settled) {
-        // The original invocation returned its own terminal evidence.
-        return result;
+    match (&stop, settled) {
+        (Stop::Cancelled, Ok(result)) => {
+            // The original invocation returned its own terminal evidence.
+            return result;
+        }
+        (Stop::TimedOut(timeout_ms), Ok(Ok(mut result))) => {
+            // The invocation settled cleanly after cancellation; preserve its
+            // observed metadata (such as `changed_paths`) while reporting the
+            // timeout error kind.
+            result.error_kind = Some(ToolErrorKind::Timeout {
+                op: name.to_string(),
+                duration_ms: *timeout_ms,
+            });
+            if result.exit_code == 0 {
+                result.exit_code = 1;
+            }
+            if !result.output.contains("timed out") {
+                result.output = if result.output.is_empty() {
+                    format!("Tool '{}' timed out after {}ms", name, timeout_ms)
+                } else {
+                    format!(
+                        "{}\n\nTool '{}' timed out after {}ms",
+                        result.output, name, timeout_ms
+                    )
+                };
+            }
+            return Ok(result);
+        }
+        _ => {}
     }
 
     match stop {
@@ -237,7 +276,10 @@ impl crate::agent::TurnEngine {
         ctx: &ToolContext,
     ) -> anyhow::Result<crate::tools::ToolResult> {
         if ctx.is_cancelled() {
-            anyhow::bail!("Tool '{}' cancelled by caller", name);
+            return Ok(cancelled_before_start(
+                name,
+                format!("Tool '{}' cancelled by caller", name),
+            ));
         }
 
         // A queue worker already owns the scheduling slot for this invocation
@@ -258,19 +300,37 @@ impl crate::agent::TurnEngine {
                 self.config.tool_timeout_ms,
             );
             let cancellation = ctx.cancellation_token();
-            let rx = tokio::select! {
+            let mut rx = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => {
-                    anyhow::bail!("Tool '{}' cancelled while waiting for queue submission", name);
+                    return Ok(cancelled_before_start(
+                        name,
+                        format!("Tool '{}' cancelled while waiting for queue submission", name),
+                    ));
                 }
                 rx = queue.submit_by_tool(name, Box::new(command)) => rx,
             };
             let queued = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => {
-                    anyhow::bail!("Tool '{}' cancelled while waiting in the queue", name);
+                    // The queued `ToolCommand` shares `ctx`'s cancellation
+                    // token; allow bounded settle grace so a cancelled bash
+                    // command can reap its process group and return settled
+                    // terminal evidence instead of booking `Unknown`.
+                    match tokio::time::timeout(TOOL_CANCELLATION_SETTLE_GRACE, &mut rx).await {
+                        Ok(result) => result,
+                        Err(_) => {
+                            return Ok(ToolResult::error_with_kind(
+                                name,
+                                format!("Tool '{}' cancelled while waiting in the queue", name),
+                                ToolErrorKind::Cancelled {
+                                    op: name.to_string(),
+                                },
+                            ));
+                        }
+                    }
                 }
-                result = rx => result,
+                result = &mut rx => result,
             };
             match queued {
                 Ok(Ok(value)) => {

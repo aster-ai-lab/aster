@@ -24,6 +24,7 @@ pub mod model_discovery;
 pub mod openai;
 #[cfg(feature = "quark-account")]
 pub mod quark_account;
+mod sanitize;
 pub mod structured;
 #[cfg(test)]
 mod structured_repair_soak;
@@ -52,8 +53,11 @@ pub(crate) const STATELESS_HTTP_GENERATION_CONCURRENCY: ModelGenerationConcurren
     });
 pub use anthropic::AnthropicClient;
 pub use codex_login::CodexLoginClient;
-pub(crate) use error::{context_overflow_llm_error_message, non_retryable_llm_error_message};
-pub use error::{NonRetryableLlmError, RetryableProviderFailure};
+pub(crate) use error::{
+    context_overflow_llm_error_message, non_retryable_llm_error_message,
+    tokenization_failure_llm_error_message,
+};
+pub use error::{LlmErrorRecoveryKind, NonRetryableLlmError, RetryableProviderFailure};
 pub use factory::{create_client_with_config, LlmConfig};
 pub use gemini::{GeminiError, GeminiState};
 pub use http::{
@@ -63,10 +67,15 @@ pub use http::{
 pub use openai::OpenAiClient;
 #[cfg(feature = "quark-account")]
 pub use quark_account::QuarkAccountClient;
+pub(crate) use sanitize::{
+    bound_malformed_tool_args_preview, sanitize_messages_for_tokenization, sanitize_wire_text,
+    strip_nul,
+};
 pub(crate) use text_tool_calls::{has_unquoted_tool_call, recover_text_tool_calls};
 pub use text_tool_calls::{recover_leaked_tool_calls, strip_leaked_tool_protocol};
 pub(crate) use token_estimation::{
-    estimate_message_tokens, estimate_prompt_tokens, estimate_tool_result_contents_tokens,
+    estimate_message_tokens, estimate_prompt_tokens, estimate_text_tokens,
+    estimate_tool_result_contents_tokens,
 };
 pub use types::*;
 pub use zhipu::ZhipuClient;

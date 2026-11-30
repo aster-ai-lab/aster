@@ -569,9 +569,20 @@ impl ToolRunner for ExecutorTools {
                     event = next_host_event(&mut bridged) => tools.emit(event).await,
                 }
             };
-            if executed.as_ref().is_ok_and(|result| matches!(result.error_kind, Some(crate::tools::ToolErrorKind::Cancelled { .. }))
-                && !(result.metadata.as_ref().is_some_and(|metadata| metadata["command_cancelled"] == true)
-                    && tools.context.cancellation_settled(Some(result.exit_code)))) {
+            if executed.as_ref().is_ok_and(|result| {
+                matches!(
+                    result.error_kind,
+                    Some(crate::tools::ToolErrorKind::Cancelled { .. })
+                ) && !(result
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata["command_started"] == false))
+                    && !(result
+                        .metadata
+                        .as_ref()
+                        .is_some_and(|metadata| metadata["command_cancelled"] == true)
+                        && tools.context.cancellation_settled(Some(result.exit_code)))
+            }) {
                 let message = "cancelled".to_string();
                 tools.emit(crate::agent::AgentEvent::ToolEnd {
                     id: call.id.clone(), name: call.name.clone(), args: Some(args.clone()),

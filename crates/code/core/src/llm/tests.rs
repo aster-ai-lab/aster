@@ -3268,11 +3268,11 @@ mod extra_llm_tests3 {
             role: "user".to_string(),
             content: vec![
                 ContentBlock::Text {
-                    text: "Text".to_string(),
+                    text: "Text\0clean".to_string(),
                 },
                 ContentBlock::ToolResult {
                     tool_use_id: "t1".to_string(),
-                    content: "result".into(),
+                    content: "result\0ok".into(),
                     is_error: Some(false),
                     trust: crate::llm::ToolResultTrustV1::WorkspaceData,
                     redaction_reviewed: false,
@@ -3283,13 +3283,40 @@ mod extra_llm_tests3 {
             transcript_visibility: Default::default(),
         }];
         let converted = client.convert_messages(&msgs);
-        assert_eq!(converted.len(), 1);
-        // Multi-block with ToolResult should be array with empty object for ToolResult
-        assert!(converted[0]["content"].is_array());
-        let content_arr = converted[0]["content"].as_array().unwrap();
-        assert_eq!(content_arr.len(), 2);
-        assert_eq!(content_arr[0]["type"], "text");
-        assert_eq!(content_arr[1], serde_json::json!({}));
+        // ToolResult blocks must be emitted as valid `role: "tool"` wire
+        // messages rather than empty `{}` objects inside `content: [...]`,
+        // and embedded NUL bytes must be stripped on the wire.
+        assert_eq!(converted.len(), 2);
+        assert_eq!(converted[0]["role"], "tool");
+        assert_eq!(converted[0]["tool_call_id"], "t1");
+        assert_eq!(converted[0]["content"], "resultok");
+        assert_eq!(converted[1]["role"], "user");
+        assert_eq!(converted[1]["content"], "Textclean");
+    }
+
+    #[test]
+    fn test_openai_convert_messages_empty_content_becomes_empty_string() {
+        let client = OpenAiClient::new("key".to_string(), "model".to_string());
+        let msgs = vec![
+            Message {
+                role: "user".to_string(),
+                content: Vec::new(),
+                reasoning_content: None,
+                transcript_text: None,
+                transcript_visibility: Default::default(),
+            },
+            Message {
+                role: "assistant".to_string(),
+                content: Vec::new(),
+                reasoning_content: None,
+                transcript_text: None,
+                transcript_visibility: Default::default(),
+            },
+        ];
+        let converted = client.convert_messages(&msgs);
+        assert_eq!(converted.len(), 2);
+        assert_eq!(converted[0]["content"], "");
+        assert_eq!(converted[1]["content"], "");
     }
 
     #[test]

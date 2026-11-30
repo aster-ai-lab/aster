@@ -42,13 +42,47 @@ impl RetryableProviderFailure {
 #[path = "provider_failure_tests.rs"]
 mod provider_failure_tests;
 
+/// Closed set describing how the turn runtime may recover from a
+/// non-retryable provider status without blind retries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LlmErrorRecoveryKind {
+    /// Permanent provider rejection (auth, billing, invalid schema, etc.).
+    Terminal,
+    /// Prompt exceeded the provider context window; compact history and retry.
+    ContextOverflow,
+    /// Provider failed to tokenize the request; sanitize wire payload first,
+    /// then fall back to bounded compaction before failing closed.
+    TokenizationFailure,
+}
+
+impl LlmErrorRecoveryKind {
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "terminal" => Ok(Self::Terminal),
+            "context_overflow" => Ok(Self::ContextOverflow),
+            "tokenization_failure" => Ok(Self::TokenizationFailure),
+            other => anyhow::bail!(
+                "unknown llm error recovery kind {other:?}: expected one of terminal, context_overflow, tokenization_failure"
+            ),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::ContextOverflow => "context_overflow",
+            Self::TokenizationFailure => "tokenization_failure",
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 #[error("{message}")]
 pub struct NonRetryableLlmError {
     message: String,
     provider: Option<String>,
     status: Option<u16>,
-    context_overflow: bool,
+    recovery: LlmErrorRecoveryKind,
 }
 
 impl NonRetryableLlmError {
@@ -57,7 +91,7 @@ impl NonRetryableLlmError {
             message: bound_message(message.into()),
             provider: None,
             status: None,
-            context_overflow: false,
+            recovery: LlmErrorRecoveryKind::Terminal,
         }
     }
 
@@ -67,7 +101,13 @@ impl NonRetryableLlmError {
     pub fn from_status(provider: impl Into<String>, status: u16, body: impl Into<String>) -> Self {
         let provider = provider.into();
         let body = body.into();
-        let context_overflow = is_context_length_exceeded(status, &body);
+        let recovery = if is_context_length_exceeded(status, &body) {
+            LlmErrorRecoveryKind::ContextOverflow
+        } else if is_tokenization_failure(status, &body) {
+            LlmErrorRecoveryKind::TokenizationFailure
+        } else {
+            LlmErrorRecoveryKind::Terminal
+        };
         // Boyue reports an empty account as HTTP 401 "Invalid token". That is
         // no balance, not a missing child credential.
         let message = if boyue_account_has_no_balance(&provider, status, &body) {
@@ -78,7 +118,7 @@ impl NonRetryableLlmError {
         let mut error = Self::new(message);
         error.provider = Some(provider);
         error.status = Some(status);
-        error.context_overflow = context_overflow;
+        error.recovery = recovery;
         error
     }
 
@@ -92,10 +132,32 @@ impl NonRetryableLlmError {
         self.status
     }
 
+    /// Typed recovery lane for this non-retryable provider status.
+    pub fn recovery_kind(&self) -> LlmErrorRecoveryKind {
+        self.recovery
+    }
+
     /// True when the provider rejected the prompt for exceeding its context window.
     pub fn is_context_overflow(&self) -> bool {
-        self.context_overflow
+        self.recovery == LlmErrorRecoveryKind::ContextOverflow
     }
+
+    /// True when the provider rejected request tokenization.
+    pub fn is_tokenization_failure(&self) -> bool {
+        self.recovery == LlmErrorRecoveryKind::TokenizationFailure
+    }
+}
+
+fn is_tokenization_failure(status: u16, body: &str) -> bool {
+    if !matches!(status, 400 | 422 | 500) {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    lower.contains("tokenization failed")
+        || lower.contains("failed to tokenize")
+        || lower.contains("unable to tokenize")
+        || lower.contains("tokenizer error")
+        || lower.contains("disallowed special token")
 }
 
 fn is_context_length_exceeded(status: u16, body: &str) -> bool {
@@ -158,6 +220,13 @@ pub(crate) fn context_overflow_llm_error_message(error: &anyhow::Error) -> Optio
     error
         .downcast_ref::<NonRetryableLlmError>()
         .filter(|err| err.is_context_overflow())
+        .map(|err| err.message.as_str())
+}
+
+pub(crate) fn tokenization_failure_llm_error_message(error: &anyhow::Error) -> Option<&str> {
+    error
+        .downcast_ref::<NonRetryableLlmError>()
+        .filter(|err| err.is_tokenization_failure())
         .map(|err| err.message.as_str())
 }
 
@@ -247,6 +316,47 @@ mod tests {
 
         let ordinary = NonRetryableLlmError::from_status("openai", 400, "invalid tool schema");
         assert!(!ordinary.is_context_overflow());
+        assert!(!ordinary.is_tokenization_failure());
         assert!(context_overflow_llm_error_message(&anyhow::Error::new(ordinary)).is_none());
+    }
+
+    #[test]
+    fn tokenization_failure_status_is_typed_and_roundtrips_closed_set() {
+        for value in ["terminal", "context_overflow", "tokenization_failure"] {
+            assert_eq!(LlmErrorRecoveryKind::parse(value).unwrap().as_str(), value);
+        }
+        assert!(LlmErrorRecoveryKind::parse("unknown").is_err());
+
+        for (provider, status, body) in [
+            (
+                "kimi-01",
+                400,
+                r#"{"error":{"message":"Invalid request: tokenization failed","type":"invalid_request_error"}}"#,
+            ),
+            ("vllm", 422, "Failed to tokenize chat prompt"),
+            (
+                "openai",
+                400,
+                "Encountered disallowed special token in input",
+            ),
+        ] {
+            let err = NonRetryableLlmError::from_status(provider, status, body);
+            assert!(
+                err.is_tokenization_failure(),
+                "{provider} ({status}) must be classified as tokenization failure"
+            );
+            assert_eq!(
+                err.recovery_kind(),
+                LlmErrorRecoveryKind::TokenizationFailure
+            );
+            assert!(!err.is_context_overflow());
+            let boxed = anyhow::Error::new(err);
+            assert!(tokenization_failure_llm_error_message(&boxed).is_some());
+            assert!(non_retryable_llm_error_message(&boxed).is_some());
+        }
+
+        // Auth/401 with arbitrary text must not misclassify as tokenization failure.
+        let auth = NonRetryableLlmError::from_status("kimi-01", 401, "tokenization failed");
+        assert!(!auth.is_tokenization_failure());
     }
 }
