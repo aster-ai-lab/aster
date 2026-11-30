@@ -1351,11 +1351,21 @@ async fn an_interactive_launch_never_binds_the_gate_and_keeps_state_in_the_works
             .await
             .expect("set mode");
 
-            let detail = match say(&agent, &session, "UNATTENDED-TASK write answer.txt").await {
-                Ok(response) => panic!("an unverified write completed: {response:?}"),
-                Err(error) => error.data.map(|data| data.to_string()).unwrap_or_default(),
-            };
-            assert!(detail.contains("completion gate:"), "{detail}");
+            // Under the default interactive Advisory policy (no declared
+            // verification contract), an unverified write completes cleanly as
+            // EndTurn without receiving unattended host admission text.
+            let response = say(&agent, &session, "UNATTENDED-TASK write answer.txt")
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "interactive unverified write must settle under Advisory policy: {error:?}"
+                    )
+                });
+            assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+            assert_eq!(
+                std::fs::read_to_string(workspace.join("answer.txt")).expect("answer.txt"),
+                "42\n"
+            );
             let bodies = script.lock().expect("mock").bodies.clone();
             assert!(
                 !bodies
