@@ -74,6 +74,7 @@ pub(crate) enum TurnTerminal {
     Narrative,
     Verified,
     Waived,
+    Unverified,
     Distinct,
 }
 
@@ -83,9 +84,10 @@ impl TurnTerminal {
             "narrative" => Ok(Self::Narrative),
             "verified" => Ok(Self::Verified),
             "waived" => Ok(Self::Waived),
+            "unverified" => Ok(Self::Unverified),
             "distinct" => Ok(Self::Distinct),
             other => Err(format!(
-                "unknown turn terminal {other:?}: expected one of narrative, verified, waived, distinct"
+                "unknown turn terminal {other:?}: expected one of narrative, verified, waived, unverified, distinct"
             )),
         }
     }
@@ -223,6 +225,7 @@ pub(crate) fn turn_outcome_event(info: &TurnOutcomeInfo) -> Option<SessionEvent>
             n => format!("verified \u{2713} ({n} checks)"),
         },
         TurnTerminal::Waived => "waived".to_string(),
+        TurnTerminal::Unverified => "unverified".to_string(),
         // Step closures did not share one digest; the split is the message.
         TurnTerminal::Distinct => "closed on split digests".to_string(),
         TurnTerminal::Narrative => return None,
@@ -998,8 +1001,20 @@ mod turn_outcome_tests {
         assert!(
             TurnTerminal::parse("zombie")
                 .unwrap_err()
-                .contains("narrative, verified, waived, distinct")
+                .contains("narrative, verified, waived, unverified, distinct")
         );
+        assert_eq!(
+            TurnTerminal::parse("unverified").unwrap(),
+            TurnTerminal::Unverified
+        );
+        assert!(matches!(
+            turn_outcome_event(&info(
+                TurnTerminal::Unverified,
+                TurnVerification::Skipped,
+                0,
+            )),
+            Some(SessionEvent::TurnOutcome { line }) if line == "unverified"
+        ));
         assert!(
             TurnVerification::parse("zombie")
                 .unwrap_err()

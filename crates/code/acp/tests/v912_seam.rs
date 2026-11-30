@@ -251,6 +251,14 @@ fn decide(raw: &str, state: &mut MockState) -> String {
         return reply_text("{\"items\":[]}", false);
     }
     let tools = has_tools(&parsed);
+    if raw.contains("READ-AUDIT") && tools {
+        if state.reads >= 1 {
+            return reply_text("readonly audit complete: no files modified", streaming);
+        }
+        state.reads += 1;
+        let args = serde_json::json!({ "file_path": "note.txt" }).to_string();
+        return reply_tool("read", &args, state.reads, streaming);
+    }
     if raw.contains("WRITE-GATE") && tools {
         if state.writes >= 1 {
             return reply_text("ok", streaming);
@@ -1077,12 +1085,31 @@ fn v912_cursor_replays_before_new_chain_digest() {
     );
 }
 
+fn error_detail(error: &acp::Error) -> &str {
+    error
+        .data
+        .as_ref()
+        .and_then(|value| {
+            value
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| value.as_str())
+        })
+        .unwrap_or("")
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn v912_completion_gate_keeps_path() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let workspace = isolate("gate");
-            let (agent, session, _state) = open_session(&workspace, "true").await;
+            let strict_meta =
+                serde_json::json!({"asterHost":{"completionPolicy":"contract_enforced"}})
+                    .as_object()
+                    .unwrap()
+                    .clone();
+            let (agent, session, _state) =
+                open_session_with_meta(&workspace, "true", Some(strict_meta)).await;
             set_mode(&agent, &session, "yolo").await;
             let info = ext(
                 &agent,
@@ -1098,12 +1125,7 @@ async fn v912_completion_gate_keeps_path() {
             let wrote = say(&agent, &session, "WRITE-GATE gate-target.ts").await;
             let detail = match wrote {
                 Ok(response) => panic!("unverified write completed: {response:?}"),
-                Err(error) => error
-                    .data
-                    .as_ref()
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("")
-                    .to_string(),
+                Err(error) => error_detail(&error).to_string(),
             };
             assert!(
                 detail.contains("completion gate:"),
@@ -1268,7 +1290,13 @@ async fn v912_readonly_git_parallel_commit_opens_the_gate() {
         .run_until(async {
             let workspace = isolate("readonly-git");
             git_init(&workspace);
-            let (agent, session, state) = open_session(&workspace, "true").await;
+            let strict_meta =
+                serde_json::json!({"asterHost":{"completionPolicy":"contract_enforced"}})
+                    .as_object()
+                    .unwrap()
+                    .clone();
+            let (agent, session, state) =
+                open_session_with_meta(&workspace, "true", Some(strict_meta)).await;
             // A normal workspace file is writable under both the native and
             // process-host Bash sandboxes; `.aster` metadata paths may be refused.
             let marker = workspace.join("readonly-ready");
@@ -1328,6 +1356,162 @@ async fn v912_readonly_git_parallel_commit_opens_the_gate() {
             git_at(&workspace, &["commit", "-m", "foreign"]);
             git_at(&workspace, &["cat-file", "-e", "HEAD:guest.txt"]);
             eprintln!("ORACLE readonly-git gate=open foreign-paths={paths:?} seen=READONLY-SEEN");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn v912_interactive_yolo_write_closes_honestly_as_unverified() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = isolate("interactive-yolo-unverified");
+            std::fs::write(workspace.join("note.txt"), "readonly source\n").expect("note");
+            let (agent, session, state) = open_session(&workspace, "true").await;
+            set_mode(&agent, &session, "yolo").await;
+
+            let response = say(&agent, &session, "WRITE-GATE gate-target.ts")
+                .await
+                .expect("ordinary interactive yolo write must close without completion gate error");
+            assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+            assert_eq!(
+                std::fs::read_to_string(workspace.join("gate-target.ts")).expect("written"),
+                "hello"
+            );
+
+            let bodies = state.lock().expect("mock").bodies.clone();
+            assert!(
+                bodies
+                    .iter()
+                    .all(|body| !body.contains("Next step: run one `bash` command")),
+                "interactive advisory session must not spam test -f instructions"
+            );
+            let outcomes: Vec<_> = agent
+                .capture
+                .lock()
+                .expect("capture")
+                .events
+                .iter()
+                .filter(|event| event["method"] == "aster/turn/outcome")
+                .map(|event| event["params"]["outcome"].clone())
+                .collect();
+            assert_eq!(outcomes.len(), 1, "missing turn outcome: {outcomes:?}");
+            assert_eq!(outcomes[0]["terminal"], "unverified");
+            assert_eq!(outcomes[0]["status"], "skipped");
+
+            // A follow-up read-only audit turn starts clean and settles as narrative.
+            let audit = say(&agent, &session, "READ-AUDIT inspect note.txt")
+                .await
+                .expect("follow-up readonly audit must succeed");
+            assert_eq!(audit.stop_reason, acp::StopReason::EndTurn);
+            let outcomes: Vec<_> = agent
+                .capture
+                .lock()
+                .expect("capture")
+                .events
+                .iter()
+                .filter(|event| event["method"] == "aster/turn/outcome")
+                .map(|event| event["params"]["outcome"].clone())
+                .collect();
+            assert_eq!(outcomes.len(), 2, "missing audit outcome: {outcomes:?}");
+            assert_eq!(outcomes[1]["terminal"], "narrative");
+            eprintln!("ORACLE interactive-yolo write=unverified audit=narrative");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn v912_interactive_readonly_inspection_survives_concurrent_foreign_write() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = isolate("interactive-readonly-foreign");
+            git_init(&workspace);
+            let (agent, session, state) = open_session(&workspace, "true").await;
+            set_mode(&agent, &session, "yolo").await;
+
+            let marker = workspace.join("readonly-ready");
+            state.lock().expect("mock state").marker_path = Some("readonly-ready".to_string());
+            let commit_root = workspace.clone();
+            let committer = tokio::task::spawn_blocking(move || {
+                for _ in 0..1000 {
+                    if marker.is_file() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if marker.is_file() {
+                    let tests_dir = commit_root.join("kcontrol/tests");
+                    std::fs::create_dir_all(&tests_dir).expect("kcontrol/tests");
+                    std::fs::write(tests_dir.join("maas_releases.rs"), "// foreign\n")
+                        .expect("maas_releases.rs");
+                    std::fs::write(commit_root.join("guest.txt"), "foreign\n").expect("guest");
+                }
+            });
+
+            let response = say(&agent, &session, "READONLY-GIT inspect the tree")
+                .await
+                .expect(
+                    "interactive readonly inspection must not fail on concurrent foreign write",
+                );
+            committer.await.expect("parallel writer");
+            assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+
+            let outcomes: Vec<_> = agent
+                .capture
+                .lock()
+                .expect("capture")
+                .events
+                .iter()
+                .filter(|event| event["method"] == "aster/turn/outcome")
+                .map(|event| event["params"]["outcome"].clone())
+                .collect();
+            assert_eq!(outcomes.len(), 1, "missing outcome: {outcomes:?}");
+            assert_eq!(outcomes[0]["terminal"], "unverified");
+            eprintln!("ORACLE interactive-readonly-foreign terminal=unverified no-turn-failed");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn v912_strict_prior_debt_allows_readonly_tool_inspection() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = isolate("strict-prior-readonly-tools");
+            std::fs::write(workspace.join("note.txt"), "inspect me\n").expect("note");
+            let strict_meta =
+                serde_json::json!({"asterHost":{"completionPolicy":"contract_enforced"}})
+                    .as_object()
+                    .unwrap()
+                    .clone();
+            let (agent, session, _state) =
+                open_session_with_meta(&workspace, "true", Some(strict_meta)).await;
+            set_mode(&agent, &session, "yolo").await;
+
+            let initial = say(&agent, &session, "WRITE-GATE gate-target.ts")
+                .await
+                .expect_err("strict unverified write must open the completion gate");
+            let initial_text = error_detail(&initial);
+            let digest = aster_core::harness_loop::unbound_mutation_digest(initial_text)
+                .expect("initial gate must carry effect digest")
+                .to_owned();
+
+            // Next turn runs a real read-only tool (`read`, tool_calls_count > 0)
+            // without introducing any new mutation. Even under contract_enforced,
+            // it must surface prior_verification_pending instead of TurnFailed.
+            let audit = say(&agent, &session, "READ-AUDIT inspect note.txt")
+                .await
+                .expect_err("strict session keeps prior verification pending status");
+            let data = audit
+                .data
+                .expect("structured prior_verification_pending data");
+            assert_eq!(data["error_kind"], "prior_verification_pending", "{data}");
+            assert_eq!(
+                data["message"]
+                    .as_str()
+                    .and_then(aster_core::harness_loop::unbound_mutation_digest),
+                Some(digest.as_str()),
+                "{data}"
+            );
+            eprintln!("ORACLE strict-prior-readonly-tools error_kind=prior_verification_pending");
         })
         .await;
 }

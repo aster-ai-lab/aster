@@ -1876,6 +1876,7 @@ fn child_context_with_budget(
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     }
 }
 
@@ -2985,6 +2986,7 @@ fn redacting_parent_context() -> crate::child_run::ChildRunContext {
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     }
 }
 
@@ -3724,6 +3726,7 @@ async fn background_task_keeps_the_admitted_run_permission_snapshot_across_turn_
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     };
     let executor = Arc::new(
         TaskExecutor::new(
@@ -4108,6 +4111,7 @@ async fn deep_research_child_agent_inherits_parent_permissions_for_bash() {
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     };
 
     let executor = TaskExecutor::new(
@@ -4233,6 +4237,7 @@ async fn delegated_child_retains_large_tool_original_through_parent_content_adap
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     };
     let executor = TaskExecutor::new(
         Arc::new(AgentRegistry::new()),
@@ -6012,6 +6017,7 @@ async fn child_source_anchor_is_sanitized_before_task_metadata_persistence() {
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     };
     let executor = TaskExecutor::new(
         test_registry_with_writer(),

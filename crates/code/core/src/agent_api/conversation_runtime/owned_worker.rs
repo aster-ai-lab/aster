@@ -569,13 +569,15 @@ pub(super) async fn settle_owned_fact(
     }
     original.seal_original_controls().await?;
     mapped = mapped.and_then(|result| {
-        let status_reply = current_goal.is_none()
-            && result.tool_calls_count == 0
+        // Any non-goal turn that produced a reply without changing the mutation
+        // ledger digest (whether 0 tools or read-only inspection tools ran)
+        // must not fail as a fresh workspace mutation gate error.
+        let no_new_mutation_reply = current_goal.is_none()
             && result.forced_stop.is_none()
             && !result.text.trim().is_empty();
         let outcome = gate_result(&pinned.parts, result, goal_attestation.as_deref());
         match (outcome, prior_mutation_digest.as_deref()) {
-            (Err(error), Some(digest)) if status_reply => {
+            (Err(error), Some(digest)) if no_new_mutation_reply => {
                 match error.downcast::<crate::harness_loop::UnverifiedMutation>() {
                     Ok(unverified) if unverified.digest == digest => {
                         Err(crate::harness_loop::PriorVerificationPending(unverified).into())

@@ -391,6 +391,8 @@ pub(crate) struct AgentConfig {
     /// Host-only completion attestor. Invoked with the live mutation digest
     /// before the gate decides. Not a tool and not model-grantable (#160).
     pub completion_attestor: Option<Arc<dyn crate::completion_attestor::CompletionAttestor>>,
+    /// Closed-set completion policy for unverified settled mutations.
+    pub completion_policy: crate::harness_loop::CompletionPolicy,
     /// Optional Meta Harness compose recipe for fact-log control.
     pub harness: Option<crate::meta_harness::HarnessComposeOptions>,
     /// Host Moore component registry for `host:<id>` mounts in compose.
@@ -452,6 +454,7 @@ impl std::fmt::Debug for AgentConfig {
             .field("continuation_enabled", &self.continuation_enabled)
             .field("max_continuation_turns", &self.max_continuation_turns)
             .field("memory", &self.memory.is_some())
+            .field("completion_policy", &self.completion_policy)
             .finish()
     }
 }
@@ -507,6 +510,7 @@ impl Default for AgentConfig {
             path_injection_budget: None,
             verifier_enabled: false,
             completion_attestor: None,
+            completion_policy: crate::harness_loop::CompletionPolicy::default(),
             harness: None,
             host_harness_registry: None,
             host_harness_assembler: None,

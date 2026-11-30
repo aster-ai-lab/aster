@@ -961,6 +961,14 @@ impl AsterCodeAgent {
         let contracts = config
             .verification_contracts_for_workspace(&setup.workspace)
             .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
+        let completion_policy = if !contracts.is_empty() {
+            aster_core::harness_loop::CompletionPolicy::ContractEnforced
+        } else {
+            setup
+                .host
+                .completion_policy
+                .unwrap_or(aster_core::harness_loop::CompletionPolicy::Advisory)
+        };
         let guardrail = aster_core::permissions::InteractiveToolGuardrail::default()
             .with_workspace(&setup.workspace);
         let mut options = options
@@ -968,6 +976,7 @@ impl AsterCodeAgent {
             .with_read_only_synthesis_rounds(2)
             .with_prompt_slots(slots.clone())
             .with_verification_contracts(contracts)
+            .with_completion_policy(completion_policy)
             .with_permission_checker(Arc::new(guardrail))
             .with_confirmation_policy(
                 aster_core::hitl::ConfirmationPolicy::enabled().with_timeout(

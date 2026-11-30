@@ -114,6 +114,9 @@ fn retain_turn_completion(
         crate::harness_loop::CompletionTerminal::Verified { effect_digest } => {
             ("verified", Some(effect_digest.clone()))
         }
+        crate::harness_loop::CompletionTerminal::Unverified { effect_digest } => {
+            ("unverified", Some(effect_digest.clone()))
+        }
         // Step closures did not share one effect digest; the run still
         // closed with every step bound, so the bookkeeping is settled.
         crate::harness_loop::CompletionTerminal::Distinct => ("distinct", None),

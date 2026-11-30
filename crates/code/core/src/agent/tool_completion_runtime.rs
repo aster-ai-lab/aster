@@ -190,13 +190,14 @@ impl crate::agent::TurnEngine {
             }
         }
 
-        let gate = crate::harness_loop::decide_with_contracts(
+        let gate = crate::harness_loop::decide_with_policy(
             &state.mutations,
             &state.verification_reports,
             &self.config.completion_waivers,
             false,
             &state.open_observations,
             &self.config.verification_contracts,
+            self.config.completion_policy,
         );
         if let Some(context) = crate::harness_loop::model_verification_context(gate) {
             model_output.push_str("\n\n");

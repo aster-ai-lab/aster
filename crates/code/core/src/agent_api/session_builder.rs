@@ -373,6 +373,11 @@ fn finish_agent_session(
     if opts.completion_attestor.is_some() {
         config.completion_attestor = opts.completion_attestor.clone();
     }
+    config.completion_policy = if !config.verification_contracts.is_empty() {
+        crate::harness_loop::CompletionPolicy::ContractEnforced
+    } else {
+        opts.completion_policy
+    };
     config.harness = opts.harness.clone();
     if opts.host_harness_registry.is_some() {
         config.host_harness_registry = opts.host_harness_registry.clone();

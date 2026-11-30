@@ -1595,41 +1595,13 @@ async fn shipped_agent_session_wire() {
             );
             gate.reply.send("allow-once".to_string()).expect("allow");
             let wrote = writing.await.expect("join");
-            // The file is the side effect. An unverified mutation must not
-            // EndTurn; the pager shows this completion gate as TurnFailed.
-            let (error_kind, retryable, detail) = match &wrote {
-                Ok(response) => panic!(
-                    "unverified write must stay behind the completion gate, got {response:?}"
-                ),
-                Err(error) => {
-                    let data = error.data.as_ref();
-                    let error_kind = data
-                        .and_then(|value| value.get("error_kind"))
-                        .and_then(|value| value.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let retryable = data
-                        .and_then(|value| value.get("retryable"))
-                        .and_then(|value| value.as_bool());
-                    let detail = data
-                        .and_then(|value| {
-                            value
-                                .get("message")
-                                .and_then(|msg| msg.as_str())
-                                .or_else(|| value.as_str())
-                        })
-                        .unwrap_or("")
-                        .to_string();
-                    (error_kind, retryable, detail)
-                }
-            };
-            assert_eq!(error_kind, "completion_gate");
-            assert_eq!(retryable, Some(false));
-            assert!(
-                detail.contains("completion gate:")
-                    && detail.contains("no bound Passed verification"),
-                "write turn ended without the completion gate: {detail}"
-            );
+            // Under the default interactive Advisory policy, an approved edit
+            // without a verification contract closes cleanly as EndTurn with an
+            // honest `unverified` terminal rather than failing the turn.
+            let response = wrote.unwrap_or_else(|error| {
+                panic!("interactive approved write must not fail the completion gate: {error:?}")
+            });
+            assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
             let written = std::fs::read_to_string(&write_path).expect("side effect file");
             assert_eq!(written, "wrote-marker");
             assert!(
@@ -1644,7 +1616,7 @@ async fn shipped_agent_session_wire() {
             oracle(
                 WIRE_TEST,
                 "permission-blocks-until-allow-once",
-                "completion-gate file=wrote-marker",
+                "end-turn unverified file=wrote-marker",
             );
 
             // Question stays parked until question.answered for the selected option.
@@ -4214,14 +4186,14 @@ fn shipped_tui_launch_resume_and_visible_commands() {
         "write ran before Allow once\n{ask_prompt}"
     );
     pty.write_bytes(b"1");
-    let ask_gate = pty.wait_for("completion gate:", Duration::from_secs(20));
+    let ask_done = pty.wait_for("unverified", Duration::from_secs(20));
     let asked = std::fs::read_to_string(&write_path).unwrap_or_default();
     assert_eq!(asked, "wrote-marker", "Allow once did not write the marker");
     assert!(
-        ask_gate.contains("Assistant text does not count") && ask_gate.contains("side-effect.txt"),
-        "Ask turn hid the completion gate\n{ask_gate}"
+        !ask_done.contains("completion gate:") && !ask_done.contains("Turn failed"),
+        "interactive Ask turn must close cleanly as unverified\n{ask_done}"
     );
-    oracle(PTY_TEST, "ask-allow-once-gate", "side-effect.txt");
+    oracle(PTY_TEST, "ask-allow-once-unverified", "side-effect.txt");
 
     // yolo lets a write through without a permission key.
     pty.write_bytes(b"\x15");

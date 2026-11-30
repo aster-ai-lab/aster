@@ -464,8 +464,11 @@ fn shipped_tui_questions_before_approving_a_batched_write() {
         pty.pump(Duration::from_millis(25));
     }
     assert_eq!(std::fs::read(&output).unwrap(), WRITE_MARKER.as_bytes());
-    let stop = pty.wait_for("completion gate:", Duration::from_secs(30));
-    assert!(stop.contains("no bound Passed verification"));
+    let stop = pty.wait_for("unverified", Duration::from_secs(30));
+    assert!(
+        !stop.contains("completion gate:") && !stop.contains("Turn failed"),
+        "approved interactive write must not fail the completion gate:\n{stop}"
+    );
     let log = log_text(&workspace);
     assert_eq!(log.matches("\"type\":\"question.answered\"").count(), 1);
     let mutating_results: Vec<_> = log

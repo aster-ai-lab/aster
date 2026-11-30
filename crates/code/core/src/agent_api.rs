@@ -601,6 +601,8 @@ pub struct SessionOptions {
     /// Host-only completion attestor (#160). Trait hook; omitted from serializable SDKs.
     pub completion_attestor:
         Option<std::sync::Arc<dyn crate::completion_attestor::CompletionAttestor>>,
+    /// Closed-set completion policy for unverified settled mutations.
+    pub completion_policy: crate::harness_loop::CompletionPolicy,
     /// Optional Meta Harness compose recipe (`components: [...]` style).
     ///
     /// When unset, the stock `coding_actor` tree is admitted. Kernel policy

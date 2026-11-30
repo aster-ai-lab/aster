@@ -30,6 +30,9 @@ pub struct StudioHost {
     pub work_policy: Option<aster_core::WorkPolicyV1>,
     /// Explicit desktop opt-in; the model cannot install an attestor.
     pub completion_attestation: Option<CompletionAttestation>,
+    /// Explicit host completion policy (`advisory` or `contract_enforced`).
+    /// Models cannot set or relax this.
+    pub completion_policy: Option<aster_core::harness_loop::CompletionPolicy>,
     /// Replaces the default "You are Aster Code" line when non-empty.
     pub role: String,
     pub guidelines: String,
@@ -100,6 +103,15 @@ pub fn studio_host_from_meta(
                 .and_then(CompletionAttestation::parse)
         })
         .transpose()?;
+    let completion_policy = host
+        .get("completionPolicy")
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| "asterHost.completionPolicy must name a CompletionPolicy".to_owned())
+                .and_then(aster_core::harness_loop::CompletionPolicy::parse)
+        })
+        .transpose()?;
     let role = host
         .get("role")
         .and_then(|value| value.as_str())
@@ -133,6 +145,7 @@ pub fn studio_host_from_meta(
     Ok(StudioHost {
         work_policy,
         completion_attestation,
+        completion_policy,
         role,
         guidelines,
         review_subagent,
@@ -368,6 +381,40 @@ mod tests {
             serde_json::Value::Null,
         ] {
             let parsed = meta(serde_json::json!({"asterHost":{"completionAttestation":invalid}}));
+            assert!(studio_host_from_meta(Some(&parsed)).is_err());
+        }
+    }
+
+    #[test]
+    fn completion_policy_requires_a_known_closed_set_value() {
+        assert!(studio_host_from_meta(None)
+            .unwrap()
+            .completion_policy
+            .is_none());
+        for (wire, expected) in [
+            (
+                "advisory",
+                aster_core::harness_loop::CompletionPolicy::Advisory,
+            ),
+            (
+                "contract_enforced",
+                aster_core::harness_loop::CompletionPolicy::ContractEnforced,
+            ),
+        ] {
+            let parsed = meta(serde_json::json!({"asterHost":{"completionPolicy":wire}}));
+            assert_eq!(
+                studio_host_from_meta(Some(&parsed))
+                    .unwrap()
+                    .completion_policy,
+                Some(expected)
+            );
+        }
+        for invalid in [
+            serde_json::json!("bypass"),
+            serde_json::json!(true),
+            serde_json::Value::Null,
+        ] {
+            let parsed = meta(serde_json::json!({"asterHost":{"completionPolicy":invalid}}));
             assert!(studio_host_from_meta(Some(&parsed)).is_err());
         }
     }

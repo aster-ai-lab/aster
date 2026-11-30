@@ -246,3 +246,77 @@ async fn a_stopped_owner_after_the_last_acceptance_completes_on_reconcile() {
         agent.close().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn advisory_session_upgrades_to_contract_enforced_when_goal_is_active() {
+    let root = tempfile::tempdir().unwrap();
+    complete_slice(root.path()).await;
+    let agent = Agent::from_config(fixture_config(None)).await.unwrap();
+    let client = Arc::new(GoalClient::default());
+    let session = agent
+        .build_session(
+            root.path().display().to_string(),
+            client.clone(),
+            &opts()
+                .with_completion_policy(crate::harness_loop::CompletionPolicy::Advisory)
+                .with_planning_mode(crate::PlanningMode::Enabled)
+                .with_goal_tracking(true)
+                .with_permission_policy(crate::permissions::PermissionPolicy::new().allow("*")),
+        )
+        .unwrap();
+    {
+        let mut responses = client.scripted.lock().unwrap();
+        for message in [
+            Message {
+                role: "assistant".into(),
+                content: vec![crate::llm::ContentBlock::ToolUse {
+                    id: "write-unverified".into(),
+                    name: "write".into(),
+                    input: serde_json::json!({
+                        "file_path": "goal-output.txt",
+                        "content": "unverified"
+                    }),
+                }],
+                reasoning_content: None,
+                transcript_text: None,
+                transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+            },
+            Message::assistant("Wrote goal-output.txt without verification."),
+            Message::assistant(ACHIEVED),
+        ] {
+            responses.push_back(LlmResponse {
+                message,
+                usage: TokenUsage {
+                    prompt_tokens: 5,
+                    completion_tokens: 2,
+                    total_tokens: 7,
+                    ..Default::default()
+                },
+                stop_reason: None,
+                token_logprobs: vec![],
+                meta: None,
+            });
+        }
+    }
+
+    let error = session
+        .send("Execute the active goal step.", None)
+        .await
+        .expect_err(
+            "active goal must upgrade Advisory to ContractEnforced and reject unverified mutation",
+        );
+    assert!(
+        error.to_string().contains("no bound Passed verification"),
+        "{error}"
+    );
+    let after = facts(root.path());
+    assert!(
+        !after
+            .iter()
+            .any(|fact| fact.kind == "turn.complete" && fact.payload["terminal"] == "unverified"),
+        "goal run must never settle as Unverified"
+    );
+
+    session.close().await;
+    agent.close().await;
+}

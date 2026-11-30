@@ -100,7 +100,8 @@ impl AcceptanceRequestV1 {
             .validate()
             .map_err(|error| report_error(error.to_string()))?;
         if let CompletionTerminal::Verified { effect_digest }
-        | CompletionTerminal::Waived { effect_digest } = &self.maker_completion
+        | CompletionTerminal::Waived { effect_digest }
+        | CompletionTerminal::Unverified { effect_digest } = &self.maker_completion
         {
             if effect_digest != self.effect_digest.as_str() {
                 return Err(report_error(
@@ -264,7 +265,9 @@ impl AcceptancePayloadV1 {
                 || self.waiver_present
                 || matches!(
                     self.maker_completion,
-                    CompletionTerminal::Waived { .. } | CompletionTerminal::Distinct
+                    CompletionTerminal::Waived { .. }
+                        | CompletionTerminal::Unverified { .. }
+                        | CompletionTerminal::Distinct
                 ))
         {
             return Err(report_error(

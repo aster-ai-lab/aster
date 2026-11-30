@@ -86,6 +86,7 @@ pub struct ChildRunContext {
     pub auto_compact: Option<bool>,
     pub auto_compact_threshold: Option<f32>,
     pub max_context_tokens: Option<usize>,
+    pub completion_policy: crate::harness_loop::CompletionPolicy,
 }
 
 struct DelegatedPermissionChecker {
@@ -634,6 +635,7 @@ impl ChildRunContext {
     /// fill remaining gaps without overriding agent-specific settings.
     pub(crate) fn apply_to(&self, config: &mut AgentConfig) {
         config.work_policy = self.work_policy.clone();
+        config.completion_policy = self.completion_policy;
         if config.security_provider.is_none() {
             config.security_provider = self.security_provider.clone();
         }

@@ -48,6 +48,48 @@ impl std::fmt::Display for ForcedStop {
     }
 }
 
+/// How the completion gate settles workspace mutations that lack a bound Passed
+/// verification report or host waiver.
+///
+/// Closed-set host/session policy: models cannot select or relax this policy.
+/// Runtime safety hazards (`ToolEffectUnresolved`, `observation_incomplete`,
+/// open background children, open external observations) always fail closed
+/// regardless of policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionPolicy {
+    /// Fail closed unless every mutated ledger digest has a bound Passed
+    /// verification report or host waiver. Used by library defaults, Goal runs,
+    /// unattended runs, and sessions with declared verification contracts.
+    #[default]
+    ContractEnforced,
+    /// Interactive human-in-the-loop mode: verified mutations close as
+    /// [`CompletionTerminal::Verified`], waived mutations close as
+    /// [`CompletionTerminal::Waived`], and settled unverified mutations close
+    /// honestly as [`CompletionTerminal::Unverified`] rather than failing the
+    /// turn. Never applies when host `verification_contracts` are declared.
+    Advisory,
+}
+
+impl CompletionPolicy {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "contract_enforced" => Ok(Self::ContractEnforced),
+            "advisory" => Ok(Self::Advisory),
+            other => Err(format!(
+                "invalid CompletionPolicy {other:?}: expected contract_enforced or advisory"
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ContractEnforced => "contract_enforced",
+            Self::Advisory => "advisory",
+        }
+    }
+}
+
 /// How a successful run closed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -59,6 +101,9 @@ pub enum CompletionTerminal {
     Verified { effect_digest: String },
     /// A host-confirmed waiver bound to the mutation digest. Not a verification pass.
     Waived { effect_digest: String },
+    /// Settled workspace mutations closed under [`CompletionPolicy::Advisory`]
+    /// without a bound verification check. Honest: never claims `Verified`.
+    Unverified { effect_digest: String },
     /// Step closures did not share one effect digest. Not a narrative success
     /// and not a combined digest. Each digest stays on the step that closed it.
     Distinct,
@@ -97,6 +142,14 @@ pub fn fold_step_completions(terminals: &[CompletionTerminal]) -> CompletionTerm
                             effect_digest: digest.to_string(),
                         };
                     }
+                    if many
+                        .iter()
+                        .any(|terminal| matches!(terminal, CompletionTerminal::Waived { .. }))
+                    {
+                        return CompletionTerminal::Waived {
+                            effect_digest: digest.to_string(),
+                        };
+                    }
                     return many[0].clone();
                 }
             }
@@ -109,7 +162,8 @@ fn completion_digest(terminal: &CompletionTerminal) -> Option<&str> {
     match terminal {
         CompletionTerminal::Narrative | CompletionTerminal::Distinct => None,
         CompletionTerminal::Verified { effect_digest }
-        | CompletionTerminal::Waived { effect_digest } => Some(effect_digest.as_str()),
+        | CompletionTerminal::Waived { effect_digest }
+        | CompletionTerminal::Unverified { effect_digest } => Some(effect_digest.as_str()),
     }
 }
 
@@ -1719,6 +1773,7 @@ pub fn decide_with_observations(
     )
 }
 
+#[allow(dead_code)] // used by strict contract paths and tests
 pub(crate) fn decide_with_contracts(
     ledger: &MutationLedger,
     reports: &[VerificationReport],
@@ -1727,19 +1782,41 @@ pub(crate) fn decide_with_contracts(
     observations: &[crate::external_observation::ExternalObservationV1],
     contracts: &[crate::verification::VerificationContractV1],
 ) -> CompletionGate {
-    evaluate_with_contracts(
+    decide_with_policy(
         ledger,
         reports,
         waivers,
         allow_continuation,
         observations,
         contracts,
+        CompletionPolicy::ContractEnforced,
+    )
+}
+
+pub(crate) fn decide_with_policy(
+    ledger: &MutationLedger,
+    reports: &[VerificationReport],
+    waivers: &[CompletionWaiverV1],
+    allow_continuation: bool,
+    observations: &[crate::external_observation::ExternalObservationV1],
+    contracts: &[crate::verification::VerificationContractV1],
+    policy: CompletionPolicy,
+) -> CompletionGate {
+    evaluate_with_policy(
+        ledger,
+        reports,
+        waivers,
+        allow_continuation,
+        observations,
+        contracts,
+        policy,
     )
     .unwrap_or_else(|error| CompletionGate::Incomplete {
         message: error.message,
     })
 }
 
+#[allow(dead_code)] // used by strict contract paths and tests
 pub(crate) fn evaluate_with_contracts(
     ledger: &MutationLedger,
     reports: &[VerificationReport],
@@ -1747,6 +1824,26 @@ pub(crate) fn evaluate_with_contracts(
     allow_continuation: bool,
     observations: &[crate::external_observation::ExternalObservationV1],
     contracts: &[crate::verification::VerificationContractV1],
+) -> Result<CompletionGate, UnverifiedMutation> {
+    evaluate_with_policy(
+        ledger,
+        reports,
+        waivers,
+        allow_continuation,
+        observations,
+        contracts,
+        CompletionPolicy::ContractEnforced,
+    )
+}
+
+pub(crate) fn evaluate_with_policy(
+    ledger: &MutationLedger,
+    reports: &[VerificationReport],
+    waivers: &[CompletionWaiverV1],
+    allow_continuation: bool,
+    observations: &[crate::external_observation::ExternalObservationV1],
+    contracts: &[crate::verification::VerificationContractV1],
+    policy: CompletionPolicy,
 ) -> Result<CompletionGate, UnverifiedMutation> {
     if let Some(error) = ToolEffectUnresolved::from_ledger(ledger) {
         return Ok(CompletionGate::Incomplete {
@@ -1800,6 +1897,11 @@ pub(crate) fn evaluate_with_contracts(
         .any(|report| report_binds_pass(report, &digest))
     {
         return Ok(CompletionGate::Allow(CompletionTerminal::Verified {
+            effect_digest: digest,
+        }));
+    }
+    if policy == CompletionPolicy::Advisory && contracts.is_empty() {
+        return Ok(CompletionGate::Allow(CompletionTerminal::Unverified {
             effect_digest: digest,
         }));
     }

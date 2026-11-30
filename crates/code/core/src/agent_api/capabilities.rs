@@ -553,6 +553,11 @@ fn register_task_capability(
                 .unwrap_or(crate::store::DEFAULT_AUTO_COMPACT_THRESHOLD),
         ),
         max_context_tokens: Some(input.limits.max_context_tokens),
+        completion_policy: if !input.opts.verification_contracts.is_empty() {
+            crate::harness_loop::CompletionPolicy::ContractEnforced
+        } else {
+            input.opts.completion_policy
+        },
     };
 
     let registry = Arc::new(registry);

@@ -41,6 +41,11 @@ impl crate::agent::TurnEngine {
     pub(crate) fn requires_assistant_final_response(&self) -> bool {
         self.config.require_assistant_final_response
     }
+
+    pub(crate) fn completion_policy(&self) -> crate::harness_loop::CompletionPolicy {
+        self.config.completion_policy
+    }
+
     pub(crate) fn fact_completion_gate(
         &self,
         ledger: &crate::harness_loop::MutationLedger,
@@ -51,10 +56,11 @@ impl crate::agent::TurnEngine {
         self.decide_fact_completion_gate(ledger, &reports)
     }
 
-    pub(crate) fn fact_model_verification_preview(
+    pub(crate) fn fact_model_verification_preview_with_policy(
         &self,
         ledger: &crate::harness_loop::MutationLedger,
         reports: &[crate::verification::VerificationReport],
+        policy: crate::harness_loop::CompletionPolicy,
     ) -> Option<ModelVerificationPreview> {
         let mut reports = reports.to_vec();
         let disk_content_verified = crate::completion_attestor::merge_preview_report(
@@ -62,7 +68,7 @@ impl crate::agent::TurnEngine {
             ledger,
             &mut reports,
         );
-        match self.evaluate_fact_completion_gate(ledger, &reports) {
+        match self.evaluate_fact_completion_gate_with_policy(ledger, &reports, policy) {
             Ok(CompletionGate::Allow(CompletionTerminal::Verified { .. })) => {
                 Some(if disk_content_verified {
                     ModelVerificationPreview::DiskContentVerified
@@ -95,13 +101,30 @@ impl crate::agent::TurnEngine {
         crate::harness_loop::CompletionGate,
         crate::harness_loop::UnverifiedMutation,
     > {
-        crate::harness_loop::evaluate_with_contracts(
+        self.evaluate_fact_completion_gate_with_policy(
+            ledger,
+            reports,
+            self.config.completion_policy,
+        )
+    }
+
+    pub(crate) fn evaluate_fact_completion_gate_with_policy(
+        &self,
+        ledger: &crate::harness_loop::MutationLedger,
+        reports: &[crate::verification::VerificationReport],
+        policy: crate::harness_loop::CompletionPolicy,
+    ) -> std::result::Result<
+        crate::harness_loop::CompletionGate,
+        crate::harness_loop::UnverifiedMutation,
+    > {
+        crate::harness_loop::evaluate_with_policy(
             ledger,
             reports,
             &self.config.completion_waivers,
             false,
             &self.config.external_observations,
             &self.config.verification_contracts,
+            policy,
         )
     }
 
@@ -213,7 +236,7 @@ impl crate::agent::TurnEngine {
         }
         self.merge_completion_attestor(&state.mutations, &mut state.verification_reports);
         let completion_projection = state.mutations.without_background_children(&deferred);
-        let gate = crate::harness_loop::decide_with_contracts(
+        let gate = crate::harness_loop::decide_with_policy(
             &completion_projection,
             &state.verification_reports,
             &self.config.completion_waivers,
@@ -222,6 +245,7 @@ impl crate::agent::TurnEngine {
                 && state.gate_continuation_count == 0,
             &state.open_observations,
             &self.config.verification_contracts,
+            self.config.completion_policy,
         );
         let completion = match gate {
             crate::harness_loop::CompletionGate::Continue { message } => {

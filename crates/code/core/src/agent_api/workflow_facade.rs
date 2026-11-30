@@ -198,6 +198,7 @@ impl AgentSession {
             auto_compact: Some(self.config.auto_compact),
             auto_compact_threshold: Some(self.config.auto_compact_threshold),
             max_context_tokens: Some(self.config.max_context_tokens),
+            completion_policy: self.config.completion_policy,
         }
     }
 }

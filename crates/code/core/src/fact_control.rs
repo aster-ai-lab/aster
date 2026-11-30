@@ -771,6 +771,7 @@ impl Completion for LiveCompletion {
                     }
                 }
             }
+            let goal_active = goal_context.is_some();
             if let Some(goal) = goal_context {
                 system = Some(match system {
                     Some(base) if !base.is_empty() => format!("{base}\n\n{goal}"),
@@ -796,9 +797,18 @@ impl Completion for LiveCompletion {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
                 let agent = surface.agent.clone();
+                let preview_policy = if goal_active || surface.goal_tick.is_some() {
+                    crate::harness_loop::CompletionPolicy::ContractEnforced
+                } else {
+                    surface.agent.completion_policy()
+                };
                 // A host attestor may read disk; its callback can outlive caller cancellation.
                 tokio::task::spawn_blocking(move || {
-                    agent.fact_model_verification_preview(&ledger, &reports)
+                    agent.fact_model_verification_preview_with_policy(
+                        &ledger,
+                        &reports,
+                        preview_policy,
+                    )
                 })
                 .await
                 .map_err(|error| ActorError::Handler {

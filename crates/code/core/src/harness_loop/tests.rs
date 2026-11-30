@@ -852,3 +852,149 @@ fn skipped_report_is_not_a_pass() {
         CompletionGate::Incomplete { .. }
     ));
 }
+
+#[test]
+fn completion_policy_closed_set_round_trips_and_rejects_unknown() {
+    assert_eq!(
+        CompletionPolicy::parse("contract_enforced").unwrap(),
+        CompletionPolicy::ContractEnforced
+    );
+    assert_eq!(
+        CompletionPolicy::parse("advisory").unwrap(),
+        CompletionPolicy::Advisory
+    );
+    assert_eq!(
+        CompletionPolicy::ContractEnforced.as_str(),
+        "contract_enforced"
+    );
+    assert_eq!(CompletionPolicy::Advisory.as_str(), "advisory");
+    let err = CompletionPolicy::parse("bypass").unwrap_err();
+    assert!(
+        err.contains("contract_enforced") && err.contains("advisory"),
+        "{err}"
+    );
+}
+
+#[test]
+fn advisory_policy_closes_settled_unverified_mutations_honestly_without_weakening_hazards() {
+    let ledger = ledger_with_write();
+    let digest = ledger.digest().to_string();
+
+    // Unverified settled mutation closes as Unverified (never Verified).
+    assert_eq!(
+        decide_with_policy(
+            &ledger,
+            &[],
+            &[],
+            false,
+            &[],
+            &[],
+            CompletionPolicy::Advisory,
+        ),
+        CompletionGate::Allow(CompletionTerminal::Unverified {
+            effect_digest: digest.clone(),
+        })
+    );
+
+    // A passing report still produces Verified under Advisory.
+    let report = VerificationReport::new(
+        "host",
+        vec![VerificationCheck::required("test", "command", "passes")
+            .with_status(VerificationStatus::Passed)],
+    )
+    .with_effect_digest(digest.clone());
+    assert_eq!(
+        decide_with_policy(
+            &ledger,
+            &[report],
+            &[],
+            false,
+            &[],
+            &[],
+            CompletionPolicy::Advisory,
+        ),
+        CompletionGate::Allow(CompletionTerminal::Verified {
+            effect_digest: digest.clone(),
+        })
+    );
+
+    // Declared verification contracts always enforce even if Advisory was passed.
+    let contract =
+        crate::verification::VerificationContractV1::new("suite", "cargo test", ["src/**"])
+            .unwrap();
+    assert!(matches!(
+        decide_with_policy(
+            &ledger,
+            &[],
+            &[],
+            false,
+            &[],
+            &[contract],
+            CompletionPolicy::Advisory,
+        ),
+        CompletionGate::Incomplete { .. }
+    ));
+
+    // Unresolved tool effects still fail closed under Advisory.
+    let mut unresolved = ledger.clone();
+    unresolved.set_unresolved_tool_effects(std::collections::BTreeSet::from(["call-1".into()]));
+    assert!(matches!(
+        decide_with_policy(
+            &unresolved,
+            &[],
+            &[],
+            false,
+            &[],
+            &[],
+            CompletionPolicy::Advisory,
+        ),
+        CompletionGate::Incomplete { message } if message.contains("tool_effect_unresolved")
+    ));
+
+    // Incomplete workspace observations still fail closed under Advisory.
+    let mut incomplete = ledger.clone();
+    incomplete.set_observation_incomplete(true);
+    assert!(matches!(
+        decide_with_policy(
+            &incomplete,
+            &[],
+            &[],
+            false,
+            &[],
+            &[],
+            CompletionPolicy::Advisory,
+        ),
+        CompletionGate::Incomplete { message } if message.contains("observation is incomplete")
+    ));
+}
+
+#[test]
+fn fold_step_completions_preserves_unverified_without_promoting_to_verified() {
+    let unverified = CompletionTerminal::Unverified {
+        effect_digest: "d1".into(),
+    };
+    assert_eq!(
+        fold_step_completions(&[CompletionTerminal::Narrative, unverified.clone()]),
+        unverified
+    );
+    assert_eq!(
+        fold_step_completions(&[
+            unverified.clone(),
+            CompletionTerminal::Verified {
+                effect_digest: "d1".into(),
+            }
+        ]),
+        CompletionTerminal::Verified {
+            effect_digest: "d1".into(),
+        }
+    );
+    assert_eq!(
+        fold_step_completions(&[
+            unverified,
+            CompletionTerminal::Unverified {
+                effect_digest: "d2".into(),
+            }
+        ]),
+        CompletionTerminal::Distinct
+    );
+}

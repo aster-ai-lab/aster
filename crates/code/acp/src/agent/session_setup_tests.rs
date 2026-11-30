@@ -691,14 +691,31 @@ fn host_contract_setup_is_scoped_and_refuses_invalid_roots_before_activation() {
     let options = AsterCodeAgent::host_session_options("session", &setup, &config, &store).unwrap();
     assert_eq!(options.verification_contracts.len(), 1);
     assert_eq!(options.verification_contracts[0].command, "python3 gate.py");
+    assert_eq!(
+        options.completion_policy,
+        aster_core::harness_loop::CompletionPolicy::ContractEnforced
+    );
     assert!(options.permission_checker.is_some());
     setup.workspace = other.path().to_owned();
-    assert!(
-        AsterCodeAgent::host_session_options("session", &setup, &config, &store)
-            .unwrap()
-            .verification_contracts
-            .is_empty()
+    setup.host.work_policy = Some(
+        crate::engineering::named_policy(crate::engineering::DEFAULT_INTERACTIVE_POLICY).unwrap(),
     );
+    let other_options =
+        AsterCodeAgent::host_session_options("session", &setup, &config, &store).unwrap();
+    assert!(other_options.verification_contracts.is_empty());
+    assert_eq!(
+        other_options.completion_policy,
+        aster_core::harness_loop::CompletionPolicy::Advisory
+    );
+    setup.host.completion_policy =
+        Some(aster_core::harness_loop::CompletionPolicy::ContractEnforced);
+    let strict_options =
+        AsterCodeAgent::host_session_options("session", &setup, &config, &store).unwrap();
+    assert_eq!(
+        strict_options.completion_policy,
+        aster_core::harness_loop::CompletionPolicy::ContractEnforced
+    );
+    setup.host.completion_policy = None;
     config.verification_contracts[0].workspace = root.path().join("missing");
     assert!(AsterCodeAgent::host_session_options("session", &setup, &config, &store).is_err());
     assert!(!store.exists());

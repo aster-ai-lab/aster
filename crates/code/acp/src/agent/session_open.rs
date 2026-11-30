@@ -333,6 +333,9 @@ impl AsterCodeAgent {
                 .map_err(|error| acp::Error::invalid_params().data(error))?;
             Ok(options
                 .with_isolated_context()
+                .with_completion_policy(
+                    aster_core::harness_loop::CompletionPolicy::ContractEnforced,
+                )
                 .with_completion_attestor(Arc::new(
                     aster_core::completion_attestor::DiskContentAttestor::new(&setup.workspace),
                 ))

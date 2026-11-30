@@ -107,6 +107,7 @@ impl std::fmt::Debug for SessionOptions {
             .field("auto_parallel_delegation", &self.auto_parallel_delegation)
             .field("prompt_slots", &self.prompt_slots.is_some())
             .field("work_policy", &self.work_policy)
+            .field("completion_policy", &self.completion_policy)
             .finish()
     }
 }
@@ -1016,6 +1017,18 @@ impl SessionOptions {
         attestor: std::sync::Arc<dyn crate::completion_attestor::CompletionAttestor>,
     ) -> Self {
         self.completion_attestor = Some(attestor);
+        self
+    }
+
+    /// Select how the completion gate settles unverified workspace mutations.
+    ///
+    /// Defaults to [`CompletionPolicy::ContractEnforced`](crate::harness_loop::CompletionPolicy::ContractEnforced).
+    /// Interactive human-in-the-loop hosts may opt into
+    /// [`CompletionPolicy::Advisory`](crate::harness_loop::CompletionPolicy::Advisory);
+    /// declared `verification_contracts`, Goal runs, and runtime safety hazards
+    /// (`ToolEffectUnresolved`, `observation_incomplete`, open children) still fail closed.
+    pub fn with_completion_policy(mut self, policy: crate::harness_loop::CompletionPolicy) -> Self {
+        self.completion_policy = policy;
         self
     }
 

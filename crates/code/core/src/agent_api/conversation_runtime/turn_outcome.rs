@@ -257,6 +257,12 @@ fn checked_surface_result(
         *lock = reports.clone();
     }
     result.verification_reports = reports.clone();
+    let strict_goal = goal_attestation.is_some() || surface.goal_tick.is_some();
+    let policy = if strict_goal {
+        crate::harness_loop::CompletionPolicy::ContractEnforced
+    } else {
+        surface.agent.completion_policy()
+    };
     let forced_stop = result.forced_stop;
     if forced_stop.is_none() && goal_attestation.is_none() && surface.goal_tick.is_none() {
         let live = surface
@@ -269,11 +275,12 @@ fn checked_surface_result(
         let deferred = ledger.deferred_background_children(&live);
         if !deferred.is_empty()
             && matches!(
-                surface.agent.decide_fact_completion_gate(
+                surface.agent.evaluate_fact_completion_gate_with_policy(
                     &ledger.without_background_children(&deferred),
-                    &reports
+                    &reports,
+                    policy,
                 ),
-                crate::harness_loop::CompletionGate::Allow(_)
+                Ok(crate::harness_loop::CompletionGate::Allow(_))
             )
         {
             crate::fact_control::append_turn_yielded_fact(surface, &deferred)?;
@@ -283,7 +290,7 @@ fn checked_surface_result(
     }
     match surface
         .agent
-        .evaluate_fact_completion_gate(&ledger, &reports)
+        .evaluate_fact_completion_gate_with_policy(&ledger, &reports, policy)
     {
         Ok(crate::harness_loop::CompletionGate::Allow(terminal)) => {
             // The run closed accountable: mark the log position so the next

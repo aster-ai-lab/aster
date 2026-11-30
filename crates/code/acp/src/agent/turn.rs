@@ -1057,6 +1057,7 @@ pub(super) fn terminal_kind(
         aster_core::harness_loop::CompletionTerminal::Narrative => "narrative",
         aster_core::harness_loop::CompletionTerminal::Verified { .. } => "verified",
         aster_core::harness_loop::CompletionTerminal::Waived { .. } => "waived",
+        aster_core::harness_loop::CompletionTerminal::Unverified { .. } => "unverified",
         aster_core::harness_loop::CompletionTerminal::Distinct => "distinct",
     }
 }

@@ -212,3 +212,133 @@ async fn assistant_delivery_cannot_replace_missing_verification() {
         .iter()
         .any(|fact| fact.kind == "turn.complete" && fact.payload["terminal"] == "verified"));
 }
+
+#[tokio::test]
+async fn advisory_delivery_closes_unverified_honestly_and_clears_next_turn_debt() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join("note.txt"), "readonly\n").unwrap();
+    let agent = crate::Agent::from_config(test_config()).await.unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let session = session_for(
+        &agent,
+        workspace.path(),
+        "advisory-unverified-delivery",
+        Arc::new(ScriptedClient {
+            seen: Arc::clone(&seen),
+            responses: std::sync::Mutex::new(vec![
+                tool_response(
+                    "write-1",
+                    "write",
+                    serde_json::json!({"file_path": "hello.txt", "content": "hello"}),
+                ),
+                text_response("Wrote hello.txt without running tests."),
+                tool_response(
+                    "read-2",
+                    "read",
+                    serde_json::json!({"file_path": "note.txt"}),
+                ),
+                text_response("Read-only audit finished."),
+            ]),
+        }),
+        &crate::SessionOptions::new()
+            .with_assistant_final_response(true)
+            .with_completion_policy(crate::harness_loop::CompletionPolicy::Advisory)
+            .with_max_tool_rounds(4)
+            .with_auto_delegation_enabled(false)
+            .with_auto_compact(false)
+            .with_continuation(false)
+            .with_permission_policy(crate::permissions::PermissionPolicy::new().allow("*")),
+    );
+
+    let first = session.send("write hello.txt", None).await.unwrap();
+    assert_eq!(first.text, "Wrote hello.txt without running tests.");
+    let effect_digest = match &first.completion {
+        crate::harness_loop::CompletionTerminal::Unverified { effect_digest } => {
+            assert!(!effect_digest.is_empty());
+            effect_digest.clone()
+        }
+        other => panic!("expected honest Unverified terminal, got {other:?}"),
+    };
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|req| !request_text(&req.messages).contains("Next step: run one `bash`")),
+        "advisory turn must not inject test -f instructions into model input"
+    );
+
+    let second = session.send("inspect note.txt", None).await.unwrap();
+    assert_eq!(second.text, "Read-only audit finished.");
+    assert_eq!(
+        second.completion,
+        crate::harness_loop::CompletionTerminal::Narrative
+    );
+
+    let facts = read_workspace_facts(workspace.path(), "advisory-unverified-delivery").unwrap();
+    let completes: Vec<_> = facts
+        .iter()
+        .filter(|fact| fact.kind == "turn.complete")
+        .collect();
+    assert_eq!(
+        completes.len(),
+        2,
+        "both turns settle cleanly: {completes:?}"
+    );
+    assert_eq!(completes[0].payload["terminal"], "unverified");
+    assert_eq!(completes[0].payload["effect_digest"], effect_digest);
+    assert_eq!(completes[1].payload["terminal"], "narrative");
+
+    session.close().await;
+    agent.close().await;
+}
+
+#[tokio::test]
+async fn advisory_policy_upgrades_to_contract_enforced_when_verification_contract_declared() {
+    let workspace = tempfile::tempdir().unwrap();
+    let agent = crate::Agent::from_config(test_config()).await.unwrap();
+    let contract =
+        crate::verification::VerificationContractV1::new("unit-check", "true", ["hello.txt"])
+            .unwrap();
+    let session = session_for(
+        &agent,
+        workspace.path(),
+        "advisory-with-contract",
+        Arc::new(ScriptedClient {
+            seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+            responses: std::sync::Mutex::new(vec![
+                tool_response(
+                    "write-1",
+                    "write",
+                    serde_json::json!({"file_path": "hello.txt", "content": "hello"}),
+                ),
+                text_response("done"),
+            ]),
+        }),
+        &crate::SessionOptions::new()
+            .with_assistant_final_response(true)
+            .with_completion_policy(crate::harness_loop::CompletionPolicy::Advisory)
+            .with_verification_contracts(vec![contract])
+            .with_max_tool_rounds(3)
+            .with_auto_delegation_enabled(false)
+            .with_auto_compact(false)
+            .with_continuation(false)
+            .with_permission_policy(crate::permissions::PermissionPolicy::new().allow("*")),
+    );
+
+    let error = session
+        .send("write hello.txt", None)
+        .await
+        .expect_err("declared verification contract must upgrade Advisory to ContractEnforced");
+    assert!(
+        error.to_string().contains("no bound Passed verification"),
+        "{error}"
+    );
+    let facts = read_workspace_facts(workspace.path(), "advisory-with-contract").unwrap();
+    assert!(
+        !facts.iter().any(|fact| fact.kind == "turn.complete"),
+        "unverified contract turn must not append turn.complete"
+    );
+
+    session.close().await;
+    agent.close().await;
+}

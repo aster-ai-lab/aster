@@ -644,6 +644,10 @@ async fn spawn_agent(workspace: &Path, config: &Path, home: &Path) -> AgentProc 
 }
 
 async fn open_case(workspace: &Path, arm: Arm) -> Case {
+    open_case_with_policy(workspace, arm, false).await
+}
+
+async fn open_case_with_policy(workspace: &Path, arm: Arm, strict_completion: bool) -> Case {
     std::fs::create_dir_all(workspace).expect("workspace");
     let home = isolate("home");
     let (addr, state) = spawn_mock(arm);
@@ -655,10 +659,14 @@ async fn open_case(workspace: &Path, arm: Arm) -> Case {
     )
     .await
     .expect("initialize");
+    let mut host = serde_json::json!({"officeTools": true});
+    if strict_completion {
+        host["completionPolicy"] = serde_json::json!("contract_enforced");
+    }
     let session = acp::Agent::new_session(
         agent.conn.as_ref(),
         acp::NewSessionRequest::new(workspace.to_path_buf()).meta(
-            serde_json::json!({"asterHost": {"officeTools": true}})
+            serde_json::json!({"asterHost": host})
                 .as_object()
                 .unwrap()
                 .clone(),
@@ -822,13 +830,14 @@ async fn e_edit() {
             std::fs::create_dir_all(&workspace).expect("workspace");
             std::fs::write(workspace.join("note.txt"), b"alpha beta").expect("note");
             std::fs::write(&outside, b"keep-outside").expect("outside");
-            let case = open_case(
+            let case = open_case_with_policy(
                 &workspace,
                 Arm::Edit {
                     sent_outside: false,
                     sent_inside: false,
                     sent_verification: false,
                 },
+                true,
             )
             .await;
             let gate = finish_prompt(&case, "E-EDIT-MARKER", true).await;
@@ -1307,6 +1316,19 @@ fn t_prior_verification_pending() {
         sent_verification: false,
     });
     let config = write_acl(&workspace, &format!("http://{addr}/v1"));
+    let canonical_workspace = workspace.canonicalize().expect("canonical workspace");
+    let mut acl_body = std::fs::read_to_string(&config).expect("read acl");
+    acl_body.push_str(&format!(
+        r#"
+verification_contract "note-suite" {{
+  workspace = "{}"
+  command = "python3 verify_note.py"
+  covers = ["note.txt"]
+}}
+"#,
+        canonical_workspace.display()
+    ));
+    std::fs::write(&config, acl_body).expect("write contract acl");
     let mut pty = open_tui_case(
         &workspace,
         &home,
@@ -1392,5 +1414,72 @@ fn t_prior_verification_pending() {
     oracle(
         "T-PRIOR-VERIFICATION",
         "initial gate, one reply and pending status before and after restart",
+    );
+}
+
+#[test]
+fn t_interactive_write_completes_without_completion_gate_error() {
+    let root = isolate("interactive-write");
+    let workspace = root.join("workspace");
+    let home = isolate("interactive-write-home");
+    std::fs::create_dir(&workspace).expect("workspace");
+    std::fs::write(workspace.join("note.txt"), b"alpha beta").expect("note");
+    std::fs::write(root.join("outside.txt"), b"keep-outside").expect("outside note");
+    let (addr, _state) = spawn_mock(Arm::Edit {
+        sent_outside: false,
+        sent_inside: false,
+        sent_verification: false,
+    });
+    let config = write_acl(&workspace, &format!("http://{addr}/v1"));
+    let mut pty = open_tui_case(
+        &workspace,
+        &home,
+        &config,
+        &["--permission-mode", "default"],
+    );
+
+    pty.write_bytes(b"E-EDIT-MARKER\r");
+    let read_until = |pty: &mut PtySession, contains: &str| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let screen = pty.pump(Duration::from_millis(80));
+            if screen.contains(contains) {
+                break screen;
+            }
+            assert!(Instant::now() < deadline, "missing {contains:?}\n{screen}");
+        }
+    };
+    read_until(&mut pty, "Yes, proceed");
+    pty.write_bytes(b"1");
+    let completed = read_until(&mut pty, "unverified");
+    assert!(
+        !completed.contains("completion gate:") && !completed.contains("Turn failed"),
+        "ordinary interactive write must not fail the completion gate:\n{completed}"
+    );
+    assert_eq!(
+        std::fs::read(workspace.join("note.txt")).unwrap(),
+        b"ALPHA beta"
+    );
+    assert_eq!(
+        std::fs::read(root.join("outside.txt")).unwrap(),
+        b"keep-outside"
+    );
+
+    pty.write_bytes(b"E-STATUS-MARKER\r");
+    let follow_up = read_until(&mut pty, EDIT_STATUS_REPLY);
+    let (_, follow_up_turn) = follow_up
+        .rsplit_once("E-STATUS-MARKER")
+        .expect("follow-up prompt");
+    assert!(
+        !follow_up_turn.contains("Turn failed")
+            && !follow_up_turn.contains("completion gate:")
+            && !follow_up_turn.contains("Previous workspace changes still await verification"),
+        "follow-up turn inherited stale verification debt:\n{follow_up}"
+    );
+    drop(pty);
+    assert_no_leak(&[home, root]);
+    oracle(
+        "T-INTERACTIVE-UNVERIFIED",
+        "ordinary tui edit closes honestly as unverified with clean follow-up",
     );
 }

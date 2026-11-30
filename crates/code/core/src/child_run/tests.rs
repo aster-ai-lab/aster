@@ -177,6 +177,7 @@ fn parent_context(
         auto_compact: None,
         auto_compact_threshold: None,
         max_context_tokens: None,
+        completion_policy: crate::harness_loop::CompletionPolicy::default(),
     }
 }
 
@@ -230,6 +231,24 @@ fn delegated_child_inherits_the_parent_presentation_ceiling_exactly() {
     assert!(crate::tools::ToolPresentationProfileV1::direct()
         .ensure_within(&child_config.tool_presentation_profile)
         .is_err());
+}
+
+#[test]
+fn delegated_child_inherits_parent_completion_policy() {
+    let mut context = parent_context(PermissionDecision::Allow, None);
+    context.completion_policy = crate::harness_loop::CompletionPolicy::Advisory;
+    let mut child_config = AgentConfig::default();
+    assert_eq!(
+        child_config.completion_policy,
+        crate::harness_loop::CompletionPolicy::ContractEnforced
+    );
+
+    context.apply_to(&mut child_config);
+
+    assert_eq!(
+        child_config.completion_policy,
+        crate::harness_loop::CompletionPolicy::Advisory
+    );
 }
 
 fn confirmation(config: &AgentConfig) -> Arc<dyn ConfirmationProvider> {

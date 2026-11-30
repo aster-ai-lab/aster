@@ -247,6 +247,7 @@ fn studio_host_keeps_the_budget_line_in_the_session_options() {
     let high = effort_limits("high").expect("high");
     let host = crate::host_context::StudioHost {
         completion_attestation: None,
+        completion_policy: None,
         work_policy: None,
         role: String::new(),
         guidelines: "每次都带上".to_string(),
@@ -764,6 +765,14 @@ fn turn_outcome_payload_names_the_wire_shape() {
         None,
     );
     assert_eq!(verified["terminal"], "verified");
+    let unverified = turn_outcome_payload(
+        &aster_core::harness_loop::CompletionTerminal::Unverified {
+            effect_digest: "d".into(),
+        },
+        &summary,
+        None,
+    );
+    assert_eq!(unverified["terminal"], "unverified");
 }
 
 /// A raw client that reads the ask off the wire and then never answers —
