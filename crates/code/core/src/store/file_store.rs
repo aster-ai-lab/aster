@@ -187,7 +187,7 @@ impl FileSessionStore {
     /// Seal open WAL intents whose durable snapshot already matches, then
     /// return the next one-based WAL sequence.
     async fn recover_wal(&self) -> Result<u64> {
-        let (entries, mut next_sequence) = self.wal.load_entries().await?;
+        let (entries, mut next_sequence) = self.wal.load_entries_repairing_torn_tail().await?;
         let mut open_intents = std::collections::BTreeMap::new();
         for entry in entries {
             match entry.phase {
@@ -339,9 +339,51 @@ impl FileSessionStore {
             return Ok(());
         }
         let sealed = cipher.seal(&plain)?;
-        fs::write(&path, sealed)
-            .await
-            .with_context(|| format!("Failed to seal artifact manifest {}", path.display()))?;
+        let temp_path = path.with_extension(format!("json.seal.{}.tmp", uuid::Uuid::new_v4()));
+        let write_result = async {
+            let mut file = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temp_path)
+                .await
+                .with_context(|| {
+                    format!(
+                        "Failed to create temp sealed artifact manifest {}",
+                        temp_path.display()
+                    )
+                })?;
+            file.write_all(&sealed).await.with_context(|| {
+                format!(
+                    "Failed to write temp sealed artifact manifest {}",
+                    temp_path.display()
+                )
+            })?;
+            file.sync_all().await.with_context(|| {
+                format!(
+                    "Failed to sync temp sealed artifact manifest {}",
+                    temp_path.display()
+                )
+            })?;
+            drop(file);
+            crate::secure_state::restrict_state_file(&temp_path).with_context(|| {
+                format!(
+                    "Failed to restrict temp sealed artifact manifest {}",
+                    temp_path.display()
+                )
+            })?;
+            fs::rename(&temp_path, &path).await.with_context(|| {
+                format!(
+                    "Failed to replace sealed artifact manifest {}",
+                    path.display()
+                )
+            })?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        if write_result.is_err() {
+            let _ = fs::remove_file(&temp_path).await;
+        }
+        write_result?;
         Ok(())
     }
 
@@ -1090,12 +1132,17 @@ impl SessionStore for FileSessionStore {
     }
 
     async fn save_artifacts(&self, id: &str, artifacts: &ArtifactStore) -> Result<()> {
-        if let Some(StoredSessionFile::Snapshot(mut snapshot)) = self.read_session_file(id).await? {
-            let mut retained: Vec<String> = artifacts.retained_uris().into_iter().collect();
-            retained.sort();
-            snapshot.artifacts = artifacts.artifacts();
-            snapshot.retained_artifact_uris = retained;
-            return self.save_snapshot(&snapshot).await;
+        {
+            let _guard = self.write_lock.lock().await;
+            if let Some(StoredSessionFile::Snapshot(mut snapshot)) =
+                self.read_session_file(id).await?
+            {
+                let mut retained: Vec<String> = artifacts.retained_uris().into_iter().collect();
+                retained.sort();
+                snapshot.artifacts = artifacts.artifacts();
+                snapshot.retained_artifact_uris = retained;
+                return self.commit_snapshot_under_lock(&snapshot).await;
+            }
         }
 
         let artifact_dir = self.artifact_dir(id);
@@ -1140,9 +1187,14 @@ impl SessionStore for FileSessionStore {
     }
 
     async fn save_trace_events(&self, id: &str, events: &[TraceEvent]) -> Result<()> {
-        if let Some(StoredSessionFile::Snapshot(mut snapshot)) = self.read_session_file(id).await? {
-            snapshot.trace_events = events.to_vec();
-            return self.save_snapshot(&snapshot).await;
+        {
+            let _guard = self.write_lock.lock().await;
+            if let Some(StoredSessionFile::Snapshot(mut snapshot)) =
+                self.read_session_file(id).await?
+            {
+                snapshot.trace_events = events.to_vec();
+                return self.commit_snapshot_under_lock(&snapshot).await;
+            }
         }
 
         let path = self.trace_path(id);
@@ -1169,9 +1221,14 @@ impl SessionStore for FileSessionStore {
     }
 
     async fn save_run_records(&self, id: &str, records: &[RunRecord]) -> Result<()> {
-        if let Some(StoredSessionFile::Snapshot(mut snapshot)) = self.read_session_file(id).await? {
-            snapshot.run_records = records.to_vec();
-            return self.save_snapshot(&snapshot).await;
+        {
+            let _guard = self.write_lock.lock().await;
+            if let Some(StoredSessionFile::Snapshot(mut snapshot)) =
+                self.read_session_file(id).await?
+            {
+                snapshot.run_records = records.to_vec();
+                return self.commit_snapshot_under_lock(&snapshot).await;
+            }
         }
 
         let path = self.runs_path(id);
@@ -1202,9 +1259,14 @@ impl SessionStore for FileSessionStore {
         id: &str,
         reports: &[VerificationReport],
     ) -> Result<()> {
-        if let Some(StoredSessionFile::Snapshot(mut snapshot)) = self.read_session_file(id).await? {
-            snapshot.verification_reports = reports.to_vec();
-            return self.save_snapshot(&snapshot).await;
+        {
+            let _guard = self.write_lock.lock().await;
+            if let Some(StoredSessionFile::Snapshot(mut snapshot)) =
+                self.read_session_file(id).await?
+            {
+                snapshot.verification_reports = reports.to_vec();
+                return self.commit_snapshot_under_lock(&snapshot).await;
+            }
         }
 
         let path = self.verification_path(id);
@@ -1244,9 +1306,14 @@ impl SessionStore for FileSessionStore {
     }
 
     async fn save_subagent_tasks(&self, id: &str, tasks: &[SubagentTaskSnapshot]) -> Result<()> {
-        if let Some(StoredSessionFile::Snapshot(mut snapshot)) = self.read_session_file(id).await? {
-            snapshot.subagent_tasks = tasks.to_vec();
-            return self.save_snapshot(&snapshot).await;
+        {
+            let _guard = self.write_lock.lock().await;
+            if let Some(StoredSessionFile::Snapshot(mut snapshot)) =
+                self.read_session_file(id).await?
+            {
+                snapshot.subagent_tasks = tasks.to_vec();
+                return self.commit_snapshot_under_lock(&snapshot).await;
+            }
         }
 
         let path = self.subagent_tasks_path(id);

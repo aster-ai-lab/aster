@@ -570,6 +570,7 @@ impl AsterCodeAgent {
         if let Some(live) = live {
             live.session.close().await;
         }
+        aster_core::external_observation::release_session(session_id);
         // A deleted session's servers leave the global union: resync so the
         // remaining sessions' sets are exactly served (no stale superset).
         if workspace.is_some() {
@@ -602,7 +603,7 @@ impl AsterCodeAgent {
             .try_exists()
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
         {
-            match FileSessionStore::new(directory).await {
+            match FileSessionStore::new_recovering_corrupt_wal(directory).await {
                 Ok(store) => {
                     if let Err(error) = store.delete(session_id).await {
                         failures.push(format!("delete session snapshot: {error}"));

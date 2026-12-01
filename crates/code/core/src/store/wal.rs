@@ -198,6 +198,23 @@ impl FileSessionStoreWal {
 
     /// Load every validated entry and return the next one-based sequence.
     pub async fn load_entries(&self) -> Result<(Vec<SessionStoreWalEntryV1>, u64)> {
+        self.load_entries_inner(false).await
+    }
+
+    /// Load validated entries, truncating a torn trailing line at EOF (from a
+    /// crash mid-append) before returning the next one-based sequence. Mid-file
+    /// corruption and sequence conflicts remain strictly fail-closed.
+    /// Callers must hold the cross-process WAL file lock.
+    pub async fn load_entries_repairing_torn_tail(
+        &self,
+    ) -> Result<(Vec<SessionStoreWalEntryV1>, u64)> {
+        self.load_entries_inner(true).await
+    }
+
+    async fn load_entries_inner(
+        &self,
+        repair_torn_tail: bool,
+    ) -> Result<(Vec<SessionStoreWalEntryV1>, u64)> {
         self.refuse_leave()?;
         if !self.path.exists() {
             return Ok((Vec::new(), 1));
@@ -205,21 +222,94 @@ impl FileSessionStoreWal {
         let file = File::open(&self.path).await.with_context(|| {
             format!("Failed to open session store WAL: {}", self.path.display())
         })?;
-        let mut lines = BufReader::new(file).lines();
+        let file_len = file
+            .metadata()
+            .await
+            .with_context(|| {
+                format!(
+                    "Failed to inspect session store WAL metadata: {}",
+                    self.path.display()
+                )
+            })?
+            .len();
+        let mut reader = BufReader::new(file);
         let mut entries = Vec::new();
         // Sequence may appear twice only as Intent → Committed for the *same*
         // session. Cross-session reuse (concurrent writers) fails closed.
         let mut seen_sequences: BTreeMap<u64, (SessionStoreWalPhaseV1, String)> = BTreeMap::new();
-        while let Some(line) = lines.next_line().await? {
+        let mut valid_bytes: u64 = 0;
+        let mut offset: u64 = 0;
+        let mut raw = Vec::new();
+        let mut truncate_to: Option<u64> = None;
+
+        loop {
+            raw.clear();
+            let bytes_read = reader.read_until(b'\n', &mut raw).await?;
+            if bytes_read == 0 {
+                break;
+            }
+            let line_start = offset;
+            offset += bytes_read as u64;
+            let at_eof = offset >= file_len;
+            let has_newline = raw.last() == Some(&b'\n');
+
+            if !has_newline && repair_torn_tail {
+                tracing::warn!(
+                    wal = %self.path.display(),
+                    valid_bytes = line_start,
+                    dropped_bytes = file_len.saturating_sub(line_start),
+                    "truncating torn trailing line without newline in session store WAL"
+                );
+                truncate_to = Some(line_start);
+                break;
+            }
+
+            let line = match std::str::from_utf8(&raw) {
+                Ok(text) => text,
+                Err(error) if repair_torn_tail && at_eof => {
+                    tracing::warn!(
+                        wal = %self.path.display(),
+                        valid_bytes = line_start,
+                        %error,
+                        "truncating torn non-UTF-8 trailing line in session store WAL"
+                    );
+                    truncate_to = Some(line_start);
+                    break;
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Failed to decode UTF-8 session store WAL line in {}",
+                            self.path.display()
+                        )
+                    });
+                }
+            };
             if line.trim().is_empty() {
+                valid_bytes = offset;
                 continue;
             }
-            let entry: SessionStoreWalEntryV1 = serde_json::from_str(&line).with_context(|| {
-                format!(
-                    "Failed to decode session store WAL line in {}",
-                    self.path.display()
-                )
-            })?;
+            let entry: SessionStoreWalEntryV1 = match serde_json::from_str(line) {
+                Ok(entry) => entry,
+                Err(error) if repair_torn_tail && at_eof => {
+                    tracing::warn!(
+                        wal = %self.path.display(),
+                        valid_bytes = line_start,
+                        %error,
+                        "truncating torn trailing JSON line in session store WAL"
+                    );
+                    truncate_to = Some(line_start);
+                    break;
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Failed to decode session store WAL line in {}",
+                            self.path.display()
+                        )
+                    });
+                }
+            };
             entry.validate()?;
             if let Some((previous_phase, previous_session)) =
                 seen_sequences.insert(entry.sequence, (entry.phase, entry.session_id.clone()))
@@ -235,7 +325,34 @@ impl FileSessionStoreWal {
                 }
             }
             entries.push(entry);
+            valid_bytes = offset;
         }
+        drop(reader);
+        if let Some(target_len) = truncate_to {
+            let file = OpenOptions::new()
+                .write(true)
+                .open(&self.path)
+                .await
+                .with_context(|| {
+                    format!(
+                        "Failed to open session store WAL for torn-tail repair: {}",
+                        self.path.display()
+                    )
+                })?;
+            file.set_len(target_len).await.with_context(|| {
+                format!(
+                    "Failed to truncate torn tail in session store WAL: {}",
+                    self.path.display()
+                )
+            })?;
+            file.sync_data().await.with_context(|| {
+                format!(
+                    "Failed to sync repaired session store WAL: {}",
+                    self.path.display()
+                )
+            })?;
+        }
+        let _ = valid_bytes;
         let next = entries
             .iter()
             .map(|entry| entry.sequence)
@@ -416,5 +533,58 @@ mod tests {
         assert!(snapshot_content_digest_matches(&snap, &current).unwrap());
         assert!(snapshot_content_digest_matches(&snap, &legacy).unwrap());
         assert!(!snapshot_content_digest_matches(&snap, &digest('z')).unwrap());
+    }
+
+    #[tokio::test]
+    async fn wal_repairs_torn_trailing_line_while_failing_closed_on_midfile_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let wal = FileSessionStoreWal::new(dir.path());
+        let intent = SessionStoreWalEntryV1::new(
+            1,
+            "session-1",
+            digest('a'),
+            SessionStoreWalPhaseV1::Intent,
+            10,
+        )
+        .unwrap();
+        wal.append(&intent).await.unwrap();
+        // Append a torn final line without trailing newline.
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(wal.path())
+            .await
+            .unwrap();
+        file.write_all(br#"{"schema":"aster.code.session-store-wal-entry.v1","seq"#)
+            .await
+            .unwrap();
+        file.sync_all().await.unwrap();
+        drop(file);
+
+        let (entries, next) = wal.load_entries_repairing_torn_tail().await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(next, 2);
+        // After truncation, strict load_entries succeeds cleanly.
+        let (strict_entries, strict_next) = wal.load_entries().await.unwrap();
+        assert_eq!(strict_entries.len(), 1);
+        assert_eq!(strict_next, 2);
+
+        // Mid-file corruption must still fail closed even when repairing torn tails.
+        let committed = SessionStoreWalEntryV1::new(
+            1,
+            "session-1",
+            digest('a'),
+            SessionStoreWalPhaseV1::Committed,
+            11,
+        )
+        .unwrap();
+        let mut corrupt_mid = OpenOptions::new()
+            .append(true)
+            .open(wal.path())
+            .await
+            .unwrap();
+        corrupt_mid.write_all(b"{corrupt-mid-line\n").await.unwrap();
+        drop(corrupt_mid);
+        wal.append(&committed).await.unwrap();
+        assert!(wal.load_entries_repairing_torn_tail().await.is_err());
     }
 }

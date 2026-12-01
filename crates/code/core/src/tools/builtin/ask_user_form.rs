@@ -86,14 +86,11 @@ impl Tool for AskUserFormTool {
         if let Err(message) = check_form_shape(form) {
             return Ok(ToolOutput::error(message));
         }
-        let question_id = format!(
-            "ask-form-{}-{}",
-            ctx.session_id.as_deref().unwrap_or("run"),
-            ctx.run_id().unwrap_or("0")
-        );
-        let run_id = ctx.session_id.as_deref().unwrap_or("run");
+        let session_id = ctx.session_id.as_deref().unwrap_or("run");
+        let budget_run_id = ctx.run_id().unwrap_or(session_id);
+        let question_id = format!("ask-form-{}-{}", session_id, ctx.run_id().unwrap_or("0"));
         let event = match ask_user::begin_on_channel(
-            run_id,
+            budget_run_id,
             &question_id,
             prompt,
             &[],

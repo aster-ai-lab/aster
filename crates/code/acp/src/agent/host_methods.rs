@@ -727,7 +727,9 @@ impl AsterCodeAgent {
                 workspace,
                 model_id,
                 effort,
-                permissions: Arc::new(std::sync::Mutex::new(SessionPermissions::default())),
+                permissions: Arc::new(std::sync::Mutex::new(
+                    SessionPermissions::with_client_rules(self.client_permissions.borrow().clone()),
+                )),
                 asset_denies,
                 host,
                 plugin_tools: Vec::new(),

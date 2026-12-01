@@ -695,6 +695,10 @@ impl IndexManager {
                 if needs_background_validation {
                     let bg_handle = bg_handle_weak;
                     let root_path = config.root_path.clone();
+                    let cache_path = config
+                        .cache_path
+                        .clone()
+                        .unwrap_or_else(|| crate::manager::get_cache_path(&config.root_path));
                     // Collect file paths and metadata for background validation
                     let cached_data: Vec<(String, FileMeta)> = manager
                         .index
@@ -709,7 +713,7 @@ impl IndexManager {
                         .name("index-bg-refresh".to_string())
                         .spawn(move || {
                             let _guard = tracing::dispatcher::set_default(&bg_dispatcher);
-                            background_index_refresh(root_path, cached_data, bg_handle);
+                            background_index_refresh(root_path, cache_path, cached_data, bg_handle);
                         })
                         .expect("Failed to spawn background refresh thread");
                 }
@@ -1242,10 +1246,11 @@ impl IndexManager {
 /// Acquires an exclusive lock first; if another process is already refreshing this workspace, returns early.
 fn background_index_refresh(
     root_path: PathBuf,
+    cache_path: PathBuf,
     cached_data: Vec<(String, FileMeta)>,
     handle: Weak<IndexManagerHandle>,
 ) {
-    use crate::manager::lock::{IndexOperation, LockResult, try_lock};
+    use crate::manager::lock::{IndexOperation, LockResult, try_lock_for_cache};
     use rayon::prelude::*;
     use std::collections::HashSet;
 
@@ -1258,22 +1263,23 @@ fn background_index_refresh(
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 
-    // Try to acquire exclusive lock for background refresh
-    let _lock_guard = match try_lock(&root_path, IndexOperation::BackgroundRefresh) {
-        LockResult::Acquired(guard) => guard,
-        LockResult::Busy {
-            operation,
-            holder_pid,
-        } => {
-            tracing::info!(
-                root = %root_path.display(),
-                blocking_operation = %operation,
-                blocking_pid = ?holder_pid,
-                "Skipping background refresh - another operation in progress"
-            );
-            return;
-        }
-    };
+    // Try to acquire exclusive lock adjacent to `cache_path` (never dirtying the workspace root).
+    let _lock_guard =
+        match try_lock_for_cache(&root_path, &cache_path, IndexOperation::BackgroundRefresh) {
+            LockResult::Acquired(guard) => guard,
+            LockResult::Busy {
+                operation,
+                holder_pid,
+            } => {
+                tracing::info!(
+                    root = %root_path.display(),
+                    blocking_operation = %operation,
+                    blocking_pid = ?holder_pid,
+                    "Skipping background refresh - another operation in progress"
+                );
+                return;
+            }
+        };
 
     let start = Instant::now();
     tracing::info!(
@@ -1281,17 +1287,22 @@ fn background_index_refresh(
         "Starting background index validation"
     );
 
-    // Phase 1: Parallel stat check on cached files to find stale/deleted
+    // Phase 1: Parallel stat check on cached files to find stale/deleted.
+    // Index stores relative paths, so resolve against `root_path` before statting.
     let (stale_from_cache, deleted): (Vec<_>, Vec<_>) = cached_data
         .par_iter()
         .filter_map(|(path, cached_meta)| {
             let path_ref = Path::new(path);
-            if cached_meta.is_stale(path_ref) {
-                // Check if file exists or is deleted
-                if path_ref.exists() {
-                    Some((Some(path.clone()), None)) // Stale
+            let full_path = if path_ref.is_absolute() {
+                path_ref.to_path_buf()
+            } else {
+                root_path.join(path_ref)
+            };
+            if cached_meta.is_stale(&full_path) {
+                if full_path.exists() {
+                    Some((Some(full_path.to_string_lossy().into_owned()), None)) // Stale
                 } else {
-                    Some((None, Some(path.clone()))) // Deleted
+                    Some((None, Some(path.clone()))) // Deleted (relative key for remove_file)
                 }
             } else {
                 None // Up to date
@@ -1326,12 +1337,14 @@ fn background_index_refresh(
         "Stat check complete"
     );
 
-    // Phase 2: Walk filesystem to find new files (not in cache)
+    // Phase 2: Walk filesystem to find new files (not in cache).
+    // Compare normalized relative paths against `cached_set` (which holds relative keys).
     let cached_set: HashSet<&str> = cached_data.iter().map(|(p, _)| p.as_str()).collect();
     let registry = crate::languages::LanguageRegistry::new();
 
     let new_files: Vec<String> = ignore::WalkBuilder::new(&root_path)
         .hidden(true) // Skip hidden files/dirs
+        .require_git(false)
         .git_ignore(true) // Respect .gitignore
         .git_global(true)
         .git_exclude(true)
@@ -1339,7 +1352,12 @@ fn background_index_refresh(
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|ft| ft.is_file()).unwrap_or(false))
         .filter(|e| registry.is_supported(e.path()))
-        .filter(|e| !cached_set.contains(e.path().to_string_lossy().as_ref()))
+        .filter(|e| {
+            let rel = to_relative_path(&root_path, e.path());
+            let rel_str = rel.to_string_lossy();
+            !cached_set.contains(rel_str.as_ref())
+                && !cached_set.contains(e.path().to_string_lossy().as_ref())
+        })
         .map(|e| e.path().to_string_lossy().into_owned())
         .collect();
 

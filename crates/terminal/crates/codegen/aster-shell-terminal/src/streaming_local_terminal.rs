@@ -287,32 +287,26 @@ pub async fn get_terminal_output(session_id: &str, terminal_id: &str) -> Option<
 pub async fn wait_for_terminal_exit(session_id: &str, terminal_id: &str) -> Option<ExitStatus> {
     let entry = get_entry(session_id, terminal_id).await?;
 
-    // Notify::notified() captures notifications that occur either before or after the call
-    // Checking exit_status first, then awaiting, is safe: we won't miss the notification
-    {
-        let state = entry.output_state.lock().await;
-        if let Some(status) = &state.exit_status {
-            return Some(status.clone());
-        }
-        // If backgrounded, return None so the agent can continue without waiting
-        if state.backgrounded {
-            return None;
-        }
-    }
+    loop {
+        // Register the `Notify` waiter BEFORE taking `output_state` so a concurrent
+        // `notify_waiters()` occurring between releasing the lock and awaiting cannot be lost.
+        let notified = entry.exit_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
 
-    entry.exit_notify.notified().await;
+        {
+            let state = entry.output_state.lock().await;
+            if let Some(status) = &state.exit_status {
+                return Some(status.clone());
+            }
+            // If backgrounded, return None so the agent can continue without waiting
+            if state.backgrounded {
+                return None;
+            }
+        }
 
-    let state = entry.output_state.lock().await;
-    // If backgrounded, return None even though the process is still running
-    if state.backgrounded {
-        return None;
+        notified.await;
     }
-    Some(
-        state
-            .exit_status
-            .clone()
-            .expect("exit_status must be set after exit notification"),
-    )
 }
 
 pub async fn kill_terminal(
@@ -1423,6 +1417,29 @@ mod tests {
                 );
 
                 release_terminal(&session_b, &id_b).await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn test_wait_for_terminal_exit_no_lost_wakeup_on_fast_exit() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let session = format!("fast-exit-{}", std::process::id());
+                for i in 0..16 {
+                    let id = create_terminal(&session, "true", &[], HashMap::new(), None, None)
+                        .await
+                        .unwrap();
+                    let status = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        wait_for_terminal_exit(&session, &id),
+                    )
+                    .await
+                    .unwrap_or_else(|_| panic!("lost exit wakeup on iteration {i}"))
+                    .expect("expected ExitStatus for fast process");
+                    assert_eq!(status.exit_code, Some(0));
+                    release_terminal(&session, &id).await;
+                }
             })
             .await;
     }

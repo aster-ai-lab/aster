@@ -58,10 +58,16 @@ pub(super) fn resolve_consent_session(
         })
         .map(|(key, _)| acp::SessionId::new(key.clone()))
         .or_else(|| {
-            sessions
-                .keys()
-                .next()
-                .map(|key| acp::SessionId::new(key.clone()))
+            // Only route an undeclared baseline server when a single session
+            // is unambiguously live; multiple sessions fail closed.
+            if sessions.len() == 1 {
+                sessions
+                    .keys()
+                    .next()
+                    .map(|key| acp::SessionId::new(key.clone()))
+            } else {
+                None
+            }
         })
 }
 
@@ -100,7 +106,7 @@ pub(super) async fn serve_sampling_consent(
     sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
 ) {
     const OPTIONS: [&str; 2] = ["Allow once", "Deny"];
-    while let Some(ask) = asks.recv().await {
+    while let Some(mut ask) = asks.recv().await {
         let allowed = async {
             let owning = {
                 let sessions = sessions.lock().await;
@@ -120,7 +126,12 @@ pub(super) async fn serve_sampling_consent(
                 &options,
                 /*allow_free_text=*/ false,
             )?;
-            let response = conn.request_permission(request).await.ok()?;
+            let response = tokio::select! {
+                biased;
+                _ = ask.reply.closed() => return None,
+                _ = tokio::time::sleep(crate::sampling_consent::CONSENT_TIMEOUT) => return None,
+                response = conn.request_permission(request) => response.ok()?,
+            };
             let answer = if followup_message(&response).is_some() {
                 // Typed text means the user answered in prose; the picked row
                 // then names nothing trustworthy, and "Allow once" on it must

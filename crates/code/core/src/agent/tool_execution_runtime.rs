@@ -313,11 +313,11 @@ impl crate::agent::TurnEngine {
             let queued = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => {
-                    // The queued `ToolCommand` shares `ctx`'s cancellation
-                    // token; allow bounded settle grace so a cancelled bash
-                    // command can reap its process group and return settled
-                    // terminal evidence instead of booking `Unknown`.
-                    match tokio::time::timeout(TOOL_CANCELLATION_SETTLE_GRACE, &mut rx).await {
+                    // Give the queued `ToolCommand` slightly more than its own
+                    // inner settle grace so scheduling jitter never causes the
+                    // outer waiter to drop settled cancellation evidence.
+                    let outer_grace = TOOL_CANCELLATION_SETTLE_GRACE + Duration::from_secs(1);
+                    match tokio::time::timeout(outer_grace, &mut rx).await {
                         Ok(result) => result,
                         Err(_) => {
                             return Ok(ToolResult::error_with_kind(

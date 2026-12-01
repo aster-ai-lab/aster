@@ -46,8 +46,9 @@ impl WriteClaimLoan {
 
 impl Drop for WriteClaimLoan {
     fn drop(&mut self) {
-        // Claim transitions run no callbacks; poisoning breaks the ownership invariant.
-        let mut claims = dirty().lock().expect("dirty paths");
+        let mut claims = dirty()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for path in &self.paths {
             if claims.get(path) == Some(&self.child) {
                 claims.insert(path.clone(), self.parent.clone());

@@ -50,7 +50,7 @@ impl MemoryFileWatcher {
                         new.insert(path.clone());
                         new
                     });
-                    d.store(true, Ordering::Relaxed);
+                    d.store(true, Ordering::Release);
                 }
             }
         })
@@ -84,13 +84,17 @@ impl MemoryFileWatcher {
 
     /// True if any files have changed since the last `take_dirty`.
     pub fn is_dirty(&self) -> bool {
-        self.dirty.load(Ordering::Relaxed)
+        self.dirty.load(Ordering::Acquire) || !self.dirty_files.load().is_empty()
     }
 
-    /// Takes all accumulated dirty paths and resets the dirty state.
+    /// Takes all accumulated dirty paths and resets the dirty state without losing
+    /// notifications inserted concurrently by the watcher thread.
     pub fn take_dirty(&self) -> Vec<PathBuf> {
+        self.dirty.store(false, Ordering::Release);
         let old = self.dirty_files.swap(Arc::new(HashSet::new()));
-        self.dirty.store(false, Ordering::Relaxed);
+        if !self.dirty_files.load().is_empty() {
+            self.dirty.store(true, Ordering::Release);
+        }
         old.iter().cloned().collect()
     }
 }

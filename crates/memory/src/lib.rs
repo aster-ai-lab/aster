@@ -1205,6 +1205,10 @@ impl MemoryStore for FileMemoryStore {
         index.retain(|e| e.id != id);
         self.write_index_entries(&index).await?;
         *self.index.write().await = index;
+        self.access_counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         Ok(())
     }
 
@@ -1218,6 +1222,10 @@ impl MemoryStore for FileMemoryStore {
             }
         }
         self.index.write().await.clear();
+        self.access_counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         self.save_index().await
     }
 

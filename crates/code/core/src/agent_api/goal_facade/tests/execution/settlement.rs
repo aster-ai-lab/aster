@@ -277,3 +277,459 @@ async fn a_stopped_owner_at_each_barrier_reconciles_without_replay_or_new_usage(
     assert_eq!(closed.last().unwrap(), "aster.goal.step.accepted");
     eprintln!("BARRIERS closed={closed:?} unknown={unknown:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mutating_slice_gate_failure_settles_interrupted_and_recovery_slice_verifies_inherited_and_drifted_edits(
+) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("source.txt"), "initial\n").unwrap();
+    let contract = crate::verification::VerificationContractV1::new(
+        "workspace-suite",
+        "echo verified",
+        ["source.txt", "extra.txt"],
+    )
+    .unwrap();
+    let mut permission = crate::permissions::PermissionPolicy::new()
+        .allow("write(*)")
+        .allow("bash(*)");
+    permission.default_decision = crate::permissions::PermissionDecision::Deny;
+    let limits = super::automatic::policy(true, 8, 4, super::automatic::now_ms() + 600_000);
+    let opts = options("goal-run")
+        .with_assistant_final_response(true)
+        .with_permission_policy(permission)
+        .with_verification_contract(contract);
+    let (agent, session, client) = fixture_with(root.path(), true, opts, Some(limits)).await;
+
+    let response = |message: Message| LlmResponse {
+        message,
+        usage: TokenUsage {
+            prompt_tokens: 5,
+            completion_tokens: 2,
+            total_tokens: 7,
+            ..Default::default()
+        },
+        stop_reason: None,
+        token_logprobs: vec![],
+        meta: None,
+    };
+
+    // Slice 1: mutates `source.txt` then finishes without running verification.
+    // Must fail with the real completion gate error (NOT spurious `goal.evidence_stale`)
+    // AND settle as `Interrupted` so the goal is NOT deadlocked in `Reconcile`.
+    {
+        let mut queue = client.scripted.lock().unwrap();
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "write-1".into(),
+                name: "write".into(),
+                input: serde_json::json!({
+                    "file_path": "source.txt",
+                    "content": "slice-1 edit\n"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message::assistant(
+            "Edited source.txt without verifying.",
+        )));
+    }
+    let slice1_err = session
+        .send("Attempt step 1 without verification.", None)
+        .await
+        .unwrap_err();
+    let slice1_msg = format!("{slice1_err:#}");
+    assert!(
+        !slice1_msg.contains("goal.evidence_stale"),
+        "unjudged slice must not fail with spurious goal.evidence_stale: {slice1_msg}"
+    );
+    assert!(
+        slice1_msg.contains("completion gate"),
+        "expected completion gate refusal: {slice1_msg}"
+    );
+
+    let after_slice1 = facts(root.path());
+    assert!(
+        crate::fact_control::has_unsettled_effects(&after_slice1),
+        "unverified mutation debt must remain unsettled"
+    );
+    assert!(
+        !crate::fact_control::has_unknown_tool_outcomes(&after_slice1),
+        "settled write receipt has a known execution outcome"
+    );
+    let settled = after_slice1
+        .iter()
+        .rfind(|fact| fact.kind == "aster.goal.slice.settled")
+        .expect("mutating slice with known tool outcomes must settle as Interrupted");
+    assert_eq!(settled.payload["body"]["outcome"], "interrupted");
+    assert_eq!(
+        session
+            .preview_goal_tick(&super::automatic::request(&session, "preview-after-fail"))
+            .await
+            .unwrap(),
+        GoalTickDecisionV1::Advance,
+        "goal must advance on recovery instead of deadlocking in Reconcile"
+    );
+
+    // Simulate an external edit to the previously unsettled file before Slice 2 starts.
+    std::fs::write(root.path().join("source.txt"), "external-edit-v2\n").unwrap();
+
+    // Slice 2: writes `extra.txt`, runs the host verification contract `echo verified`,
+    // and receives step-judge ACHIEVED. Both inherited drifted `source.txt` and new
+    // `extra.txt` must reconcile and verify cleanly without split-brain or stale lock.
+    {
+        let mut queue = client.scripted.lock().unwrap();
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "write-2".into(),
+                name: "write".into(),
+                input: serde_json::json!({
+                    "file_path": "extra.txt",
+                    "content": "slice-2 edit\n"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "verify-2".into(),
+                name: "bash".into(),
+                input: serde_json::json!({
+                    "command": "echo verified"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message::assistant(
+            "Verified both source.txt and extra.txt.",
+        )));
+        queue.push_back(response(Message::assistant(ACHIEVED)));
+    }
+    let slice2 = session
+        .send("Recover, write extra.txt, and verify.", None)
+        .await
+        .expect("recovery slice must reconcile drifted unsettled debt and pass");
+    assert!(
+        slice2.text.contains("Verified"),
+        "unexpected slice2.text: {:?}",
+        slice2.text
+    );
+
+    let after_slice2 = facts(root.path());
+    assert!(
+        !crate::fact_control::has_unsettled_effects(&after_slice2),
+        "turn.complete must settle inherited and current mutations"
+    );
+    assert!(
+        after_slice2
+            .iter()
+            .any(|fact| fact.kind == "aster.goal.step.accepted"),
+        "recovery slice must accept the current goal step"
+    );
+    let goal = session.goal_definition().unwrap().unwrap();
+    assert_eq!(
+        goal.ready_steps().first().unwrap().id,
+        "verify",
+        "step 1 must be marked completed and step 2 ready"
+    );
+
+    session.close().await;
+    agent.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_verification_drift_still_fails_closed_after_pre_start_drift_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("source.txt"), "initial\n").unwrap();
+    let contract = crate::verification::VerificationContractV1::new(
+        "workspace-suite",
+        "echo verified",
+        ["source.txt"],
+    )
+    .unwrap();
+    let mut permission = crate::permissions::PermissionPolicy::new()
+        .allow("write(*)")
+        .allow("bash(*)");
+    permission.default_decision = crate::permissions::PermissionDecision::Deny;
+    let opts = options("goal-run")
+        .with_assistant_final_response(true)
+        .with_permission_policy(permission)
+        .with_verification_contract(contract);
+    let limits = super::automatic::policy(true, 8, 4, super::automatic::now_ms() + 600_000);
+    let (agent, session, client) = fixture_with(root.path(), true, opts, Some(limits)).await;
+    let response = |message: Message| LlmResponse {
+        message,
+        usage: TokenUsage {
+            prompt_tokens: 5,
+            completion_tokens: 2,
+            total_tokens: 7,
+            ..Default::default()
+        },
+        stop_reason: None,
+        token_logprobs: vec![],
+        meta: None,
+    };
+    {
+        let mut queue = client.scripted.lock().unwrap();
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "write-late".into(),
+                name: "write".into(),
+                input: serde_json::json!({
+                    "file_path": "source.txt",
+                    "content": "verified-v1\n"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "verify-late".into(),
+                name: "bash".into(),
+                input: serde_json::json!({
+                    "command": "echo verified"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message::assistant("Verified source.txt.")));
+        queue.push_back(response(Message::assistant(ACHIEVED)));
+    }
+    let file = root.path().join("source.txt");
+    *client.before_response.lock().unwrap() = Some(Box::new(move |call| {
+        if call == 4 {
+            // Mutate source.txt AFTER verification finished, during judgment.
+            std::fs::write(&file, "tampered-during-judgment\n").unwrap();
+        }
+    }));
+    let err = session
+        .send("Write and verify, then tamper during judgment.", None)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("goal.evidence_stale"),
+        "post-verification drift during judgment must still fail closed: {err:#}"
+    );
+    let after_drift = facts(root.path());
+    assert!(
+        !after_drift
+            .iter()
+            .any(|fact| fact.kind == "aster.goal.step.accepted" || fact.kind == "turn.complete"),
+        "post-judgment drift must not accept the step or record turn.complete"
+    );
+    let settled = after_drift
+        .iter()
+        .rfind(|fact| fact.kind == "aster.goal.slice.settled")
+        .expect("judged drift with known tool outcomes must settle the slice");
+    assert_eq!(settled.payload["body"]["outcome"], "interrupted");
+    assert!(
+        crate::fact_control::has_unsettled_effects(&after_drift),
+        "drifted edits stay unsettled mutation debt"
+    );
+    assert!(
+        !crate::fact_control::has_unknown_tool_outcomes(&after_drift),
+        "known tool receipts must not block slice closeout"
+    );
+    assert_eq!(
+        session
+            .preview_goal_tick(&super::automatic::request(&session, "preview-after-drift"))
+            .await
+            .unwrap(),
+        GoalTickDecisionV1::Advance,
+        "judged drift must not leave the goal in Reconcile"
+    );
+
+    *client.before_response.lock().unwrap() = None;
+    {
+        let mut queue = client.scripted.lock().unwrap();
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "write-recover".into(),
+                name: "write".into(),
+                input: serde_json::json!({
+                    "file_path": "source.txt",
+                    "content": "recovered-after-drift\n"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "verify-recover".into(),
+                name: "bash".into(),
+                input: serde_json::json!({
+                    "command": "echo verified"
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        queue.push_back(response(Message::assistant(
+            "Verified source.txt after the drift.",
+        )));
+        queue.push_back(response(Message::assistant(ACHIEVED)));
+    }
+    let recovered = session
+        .send("Rewrite source.txt and verify the drifted edit.", None)
+        .await
+        .expect("follow-up slice must be admitted after interrupted settlement");
+    assert!(
+        recovered.text.contains("Verified"),
+        "unexpected recovered.text: {:?}",
+        recovered.text
+    );
+    let after_recovery = facts(root.path());
+    assert!(
+        after_recovery
+            .iter()
+            .any(|fact| fact.kind == "aster.goal.step.accepted"),
+        "follow-up slice must accept the current goal step"
+    );
+    assert!(
+        !crate::fact_control::has_unsettled_effects(&after_recovery),
+        "turn.complete must settle the drifted edit"
+    );
+    session.close().await;
+    agent.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn goal_step_verification_subagent_accepts_despite_concurrent_external_edit() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("source.txt"), "verified target\n").unwrap();
+    let external = root.path().join("unrelated.rs");
+    std::fs::write(&external, "fn before() {}\n").unwrap();
+
+    let mut permission = crate::permissions::PermissionPolicy::new()
+        .allow("task(*)")
+        .allow("read(*)");
+    permission.default_decision = crate::permissions::PermissionDecision::Deny;
+    let opts = options("goal-run")
+        .with_manual_delegation_enabled(true)
+        .with_permission_policy(permission);
+    let (agent, session, client) = fixture(root.path(), true, opts).await;
+    let response = |message: Message| LlmResponse {
+        message,
+        usage: TokenUsage {
+            prompt_tokens: 5,
+            completion_tokens: 2,
+            total_tokens: 7,
+            ..Default::default()
+        },
+        stop_reason: None,
+        token_logprobs: vec![],
+        meta: None,
+    };
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "status": { "type": "string", "enum": ["Passed", "Failed", "Blocked"] }
+        },
+        "required": ["status"],
+        "additionalProperties": false
+    });
+    {
+        let mut queue = client.scripted.lock().unwrap();
+        // Call 1 (parent): delegate read-only verification subagent.
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "verify-task-1".into(),
+                name: "task".into(),
+                input: serde_json::json!({
+                    "agent": "verification",
+                    "description": "Verify source.txt",
+                    "prompt": "Read source.txt and return structured status.",
+                    "output_schema": schema,
+                }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        // Call 2 (child verification subagent): call read("source.txt").
+        queue.push_back(response(Message {
+            role: "assistant".into(),
+            content: vec![crate::llm::ContentBlock::ToolUse {
+                id: "child-read-1".into(),
+                name: "read".into(),
+                input: serde_json::json!({ "file_path": "source.txt" }),
+            }],
+            reasoning_content: None,
+            transcript_text: None,
+            transcript_visibility: crate::llm::TranscriptVisibility::Wire,
+        }));
+        // Call 3 (child verification subagent): return structured Passed while an
+        // external edit mutates `unrelated.rs` concurrently during this LLM call.
+        queue.push_back(response(Message::assistant(r#"{"status":"Passed"}"#)));
+        // Call 4 (parent): summarize verification.
+        queue.push_back(response(Message::assistant(
+            "Verification subagent confirmed source.txt.",
+        )));
+        // Call 5 (step judge): accept step.
+        queue.push_back(response(Message::assistant(ACHIEVED)));
+    }
+    *client.before_response.lock().unwrap() = Some(Box::new(move |call| {
+        if call == 3 {
+            std::fs::write(
+                &external,
+                "fn modified_concurrently_outside_verifier() {}\n",
+            )
+            .unwrap();
+        }
+    }));
+
+    let result = session
+        .send("Verify source.txt with the verification subagent.", None)
+        .await
+        .expect("read-only verification subagent must not be broken by concurrent external edit");
+    assert!(result.text.contains("Verification subagent"));
+
+    let all_facts = facts(root.path());
+    assert!(
+        all_facts
+            .iter()
+            .any(|fact| fact.kind == "aster.goal.step.accepted"),
+        "goal step must be accepted with verifier report intact"
+    );
+    let task_receipt = all_facts
+        .iter()
+        .find_map(|fact| {
+            if fact.kind != "tool.result" {
+                return None;
+            }
+            let receipt: aster_effect::ToolExecutionResultV1 =
+                serde_json::from_value(fact.payload.get("receipt")?.clone()).ok()?;
+            (receipt.identity.tool_call_id == "verify-task-1").then_some(receipt)
+        })
+        .expect("parent task receipt must be logged");
+    assert!(
+        task_receipt.effects.changes.is_empty(),
+        "concurrent external edit must not leak into parent task receipt effects: {:?}",
+        task_receipt.effects.changes
+    );
+    let goal = session.goal_definition().unwrap().unwrap();
+    assert_eq!(goal.ready_steps().first().unwrap().id, "verify");
+
+    session.close().await;
+    agent.close().await;
+}

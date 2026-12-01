@@ -11,6 +11,8 @@ use tracing::warn;
 use crate::{BrowserPool, RenderRequest, RenderedPage, WaitCondition};
 
 const STDERR_DIAGNOSTIC_LIMIT: usize = 4 * 1024;
+const MAX_LIGHTPANDA_STDOUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_LIGHTPANDA_STDERR_BYTES: usize = 256 * 1024;
 
 impl BrowserPool {
     pub(crate) async fn render_with_lightpanda(
@@ -104,8 +106,8 @@ async fn run_fetch_command(
     })?;
     let mut process = FetchProcess::new(
         child,
-        tokio::spawn(read_all(stdout)),
-        tokio::spawn(read_all(stderr)),
+        tokio::spawn(read_bounded(stdout, MAX_LIGHTPANDA_STDOUT_BYTES, false)),
+        tokio::spawn(read_bounded(stderr, MAX_LIGHTPANDA_STDERR_BYTES, true)),
     );
 
     let status = match tokio::time::timeout_at(deadline, process.child_mut()?.wait()).await {
@@ -207,9 +209,45 @@ impl Drop for FetchProcess {
     }
 }
 
-async fn read_all(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
+async fn read_bounded(
+    mut pipe: impl AsyncRead + Unpin,
+    max_bytes: usize,
+    keep_tail_on_overflow: bool,
+) -> std::io::Result<Vec<u8>> {
     let mut output = Vec::new();
-    pipe.read_to_end(&mut output).await?;
+    let mut chunk = [0_u8; 8192];
+    let mut overflowed = false;
+    loop {
+        let count = pipe.read(&mut chunk).await?;
+        if count == 0 {
+            break;
+        }
+        let bytes = &chunk[..count];
+        if keep_tail_on_overflow {
+            output.extend_from_slice(bytes);
+            if output.len() > max_bytes {
+                let excess = output.len() - max_bytes;
+                output.drain(..excess);
+            }
+        } else if output.len() < max_bytes {
+            let remaining = max_bytes - output.len();
+            let take = remaining.min(bytes.len());
+            output.extend_from_slice(&bytes[..take]);
+            if take < bytes.len() {
+                overflowed = true;
+            }
+        } else {
+            // Drain remaining pipe bytes so the child never stalls on a full pipe
+            // while keeping memory strictly bounded.
+            overflowed = true;
+        }
+    }
+    if overflowed {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Lightpanda output exceeded {max_bytes} bytes"),
+        ));
+    }
     Ok(output)
 }
 

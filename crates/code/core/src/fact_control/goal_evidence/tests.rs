@@ -633,3 +633,273 @@ fn evaluate_goal_step_evidence_returns_typed_rejection_reasons() {
     assert_eq!(oversized_err.code(), "evidence_oversized");
     assert!(!oversized_err.feedback_criterion().is_empty());
 }
+
+#[test]
+fn evaluate_goal_step_evidence_aligns_ledger_with_prior_unsettled_mutations() {
+    let args = aster_effect::tool_args_digest(&json!({"command":"fixture"})).unwrap();
+    let make_change = |path: &str, content: &str| ToolPathChangeV1 {
+        path: path.into(),
+        before: Some(ToolFileIdentityV1 {
+            kind: ToolFileKind::Missing,
+            content_digest: None,
+            mode: None,
+        }),
+        after: ToolFileIdentityV1 {
+            kind: ToolFileKind::File,
+            content_digest: Some(format!(
+                "sha256:{}",
+                crate::content_digest::sha256_hex(content)
+            )),
+            mode: Some(0o644),
+        },
+    };
+    let prior_prepared = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: "prior-write".into(),
+            batch_index: 0,
+            admission: Some(ToolAdmissionIdentityV1 {
+                run_id: "prior-run".into(),
+                thread_id: "current-session".into(),
+                capability_binding_digest: args.clone(),
+            }),
+        },
+        tool_name: "write".into(),
+        original_args_digest: args.clone(),
+        effective_args_digest: args.clone(),
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    let prior_result = ToolExecutionResultV1 {
+        schema: TOOL_RESULT_SCHEMA.into(),
+        identity: prior_prepared.identity.clone(),
+        prepared_digest: prior_prepared.digest().unwrap(),
+        outcome: ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: json!({
+            "kind": FACT_TOOL_RESULT_KIND,
+            "text": "wrote prior.txt",
+            "is_error": false,
+            "exit_code": 0,
+            "metadata": {
+                "verification_report": crate::verification::VerificationReport::new(
+                    "prior-run",
+                    vec![crate::verification::VerificationCheck::required(
+                        "prior-check",
+                        "prior.txt",
+                        "Passed in prior run",
+                    )
+                    .with_status(crate::verification::VerificationStatus::Passed)],
+                ),
+                "verification_author": "host"
+            }
+        })
+        .to_string()
+        .into(),
+        effects: ToolEffectObservationV1::complete(vec![make_change("prior.txt", "prior bytes")]),
+    };
+
+    let current_prepared = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 2,
+            cycle: 0,
+            tool_call_id: "current-write".into(),
+            batch_index: 0,
+            admission: Some(ToolAdmissionIdentityV1 {
+                run_id: "current-run".into(),
+                thread_id: "current-session".into(),
+                capability_binding_digest: args.clone(),
+            }),
+        },
+        tool_name: "write".into(),
+        original_args_digest: args.clone(),
+        effective_args_digest: args.clone(),
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    let current_effects =
+        ToolEffectObservationV1::complete(vec![make_change("source.txt", "current bytes")]);
+    let mut combined_ledger = crate::harness_loop::MutationLedger::default();
+    combined_ledger.observe_tool_receipt("write", &prior_result);
+
+    let mut current_result_stub = ToolExecutionResultV1 {
+        schema: TOOL_RESULT_SCHEMA.into(),
+        identity: current_prepared.identity.clone(),
+        prepared_digest: current_prepared.digest().unwrap(),
+        outcome: ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: json!({
+            "kind": FACT_TOOL_RESULT_KIND,
+            "text": "wrote source.txt",
+            "is_error": false,
+            "exit_code": 0,
+            "metadata": {}
+        })
+        .to_string()
+        .into(),
+        effects: current_effects.clone(),
+    };
+    combined_ledger.observe_tool_receipt("write", &current_result_stub);
+    let mut slice_only_ledger = crate::harness_loop::MutationLedger::default();
+    slice_only_ledger.observe_tool_receipt("write", &current_result_stub);
+    assert_ne!(combined_ledger.digest(), slice_only_ledger.digest());
+
+    // 1. Report stamped with the full unsettled surface.ledger digest (prior + current) passes.
+    let combined_report = crate::verification::VerificationReport::new(
+        "current-run",
+        vec![crate::verification::VerificationCheck::required(
+            "suite",
+            "workspace",
+            "Verified combined unsettled workspace state",
+        )
+        .with_status(crate::verification::VerificationStatus::Passed)],
+    )
+    .with_effect_digest(combined_ledger.digest());
+    let mut combined_result = current_result_stub.clone();
+    combined_result.output = json!({
+        "kind": FACT_TOOL_RESULT_KIND,
+        "text": "verified",
+        "is_error": false,
+        "exit_code": 0,
+        "metadata": {
+            "verification_report": combined_report,
+            "verification_author": "host"
+        }
+    })
+    .to_string()
+    .into();
+    let facts_combined = vec![
+        fact(1, "aster.goal.slice.admitted", "slice-prior", json!({})),
+        fact(
+            2,
+            "tool.prepared",
+            "prior-prep",
+            json!({"prepared": prior_prepared}),
+        ),
+        fact(
+            3,
+            "tool.result",
+            "prior-res",
+            json!({"receipt": prior_result}),
+        ),
+        fact(4, "aster.goal.slice.admitted", "slice-current", json!({})),
+        fact(
+            5,
+            "tool.prepared",
+            "cur-prep",
+            json!({"prepared": current_prepared}),
+        ),
+        fact(
+            6,
+            "tool.result",
+            "cur-res",
+            json!({"receipt": combined_result}),
+        ),
+    ];
+    let (reports, evidence, mutated) = evaluate_goal_step_evidence(
+        &facts_combined,
+        4,
+        "current-session",
+        "current-run",
+        None,
+        None,
+    )
+    .expect("combined surface ledger digest must be accepted");
+    assert_eq!(reports.len(), 1);
+    assert!(mutated);
+    assert!(evidence.contains("current-write"));
+    assert!(!evidence.contains("prior-write"));
+
+    // 2. Report stamped only with slice-local digest (missing prior unsettled file) fails closed.
+    let partial_report = crate::verification::VerificationReport::new(
+        "current-run",
+        vec![crate::verification::VerificationCheck::required(
+            "suite",
+            "source.txt",
+            "Verified only current file",
+        )
+        .with_status(crate::verification::VerificationStatus::Passed)],
+    )
+    .with_effect_digest(slice_only_ledger.digest());
+    let mut partial_result = current_result_stub.clone();
+    partial_result.output = json!({
+        "kind": FACT_TOOL_RESULT_KIND,
+        "text": "partial",
+        "is_error": false,
+        "exit_code": 0,
+        "metadata": {
+            "verification_report": partial_report,
+            "verification_author": "host"
+        }
+    })
+    .to_string()
+    .into();
+    let mut facts_partial = facts_combined.clone();
+    facts_partial[5] = fact(
+        6,
+        "tool.result",
+        "cur-res",
+        json!({"receipt": partial_result}),
+    );
+    assert_eq!(
+        evaluate_goal_step_evidence(
+            &facts_partial,
+            4,
+            "current-session",
+            "current-run",
+            None,
+            None,
+        )
+        .unwrap_err(),
+        GoalEvidenceRejection::UnboundMutations
+    );
+
+    // 3. Prior run's passing report is never inherited when current run emits no report.
+    current_result_stub.output = json!({
+        "kind": FACT_TOOL_RESULT_KIND,
+        "text": "no report in current run",
+        "is_error": false,
+        "exit_code": 0,
+        "metadata": {}
+    })
+    .to_string()
+    .into();
+    let mut facts_no_current_report = facts_combined.clone();
+    facts_no_current_report[5] = fact(
+        6,
+        "tool.result",
+        "cur-res",
+        json!({"receipt": current_result_stub}),
+    );
+    assert_eq!(
+        evaluate_goal_step_evidence(
+            &facts_no_current_report,
+            4,
+            "current-session",
+            "current-run",
+            None,
+            None,
+        )
+        .unwrap_err(),
+        GoalEvidenceRejection::MissingVerificationReport
+    );
+
+    // 4. Prior unresolved tool.prepared without terminal receipt still fails closed.
+    let mut facts_prior_unresolved = facts_combined;
+    facts_prior_unresolved.remove(2); // drop prior tool.result
+    assert_eq!(
+        evaluate_goal_step_evidence(
+            &facts_prior_unresolved,
+            4,
+            "current-session",
+            "current-run",
+            None,
+            None,
+        )
+        .unwrap_err(),
+        GoalEvidenceRejection::UnsettledEffects
+    );
+}

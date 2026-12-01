@@ -145,6 +145,102 @@ fn persistent_generation_survives_reopen_and_replaces_removed_content() {
     );
 }
 
+#[test]
+fn reopened_generation_reloads_the_admission_ledger() {
+    let directory = tempfile::tempdir().expect("temporary index directory");
+    let catalog = WorkspaceChunkCatalog::new_with_engine(
+        ChunkingConfig::default(),
+        ChunkCatalogLimits::default(),
+        WorkspaceLexicalEngine::AsterVec,
+    )
+    .expect("catalog");
+    catalog
+        .replace_file(
+            &WorkspacePath::from_normalized("src/lib.rs"),
+            Some("rust"),
+            1,
+            "persistent admission sentinel\n",
+        )
+        .expect("catalog replacement");
+    let snapshot = catalog.snapshot().expect("snapshot");
+    let expected = snapshot
+        .admission_ledger()
+        .expect("catalog exports an admission ledger");
+    assert_eq!(expected.schema_version, 1);
+    assert_eq!(expected.files.len(), 1);
+    assert_eq!(expected.files[0].path, "src/lib.rs");
+    assert!(expected.files[0].estimated_index_bytes > 0);
+
+    let index = WorkspacePersistentIndex::open(directory.path(), WorkspaceLexicalEngine::AsterVec)
+        .expect("persistent index");
+    index.sync_snapshot(&snapshot).expect("generation write");
+    let admission_path = admission_file(&index);
+    assert!(admission_path.is_file(), "{}", admission_path.display());
+    assert!(admission_path
+        .parent()
+        .unwrap()
+        .join(MANIFEST_FILE)
+        .is_file());
+    drop(index);
+
+    let reopened =
+        WorkspacePersistentIndex::open(directory.path(), WorkspaceLexicalEngine::AsterVec)
+            .expect("reopen");
+    let loaded = reopened
+        .loaded_admission()
+        .expect("admission reloaded from the generation");
+    assert_eq!(loaded.ledger.files, expected.files);
+    assert_eq!(loaded.ledger.build_engine, expected.build_engine);
+    assert_eq!(loaded.ledger.lexical_engine, expected.lexical_engine);
+    assert_eq!(loaded.ledger.rejections, expected.rejections);
+    let request = LexicalSearchRequest::new("admission sentinel");
+    assert_eq!(reopened.search(&request).expect("query").hits.len(), 1);
+    drop(reopened);
+
+    std::fs::remove_file(&admission_path).expect("remove ledger");
+    let missing =
+        WorkspacePersistentIndex::open(directory.path(), WorkspaceLexicalEngine::AsterVec)
+            .expect("reopen without ledger");
+    assert!(missing.loaded_admission().is_none());
+    assert_eq!(missing.search(&request).expect("query").hits.len(), 1);
+    missing
+        .sync_snapshot(&snapshot)
+        .expect("reuse writes the missing ledger");
+    assert!(admission_path.is_file(), "{}", admission_path.display());
+    drop(missing);
+
+    let rewritten =
+        WorkspacePersistentIndex::open(directory.path(), WorkspaceLexicalEngine::AsterVec)
+            .expect("reopen rewritten ledger");
+    let rewritten_ledger = rewritten
+        .loaded_admission()
+        .expect("missing ledger was rewritten beside the same generation");
+    assert_eq!(rewritten_ledger.ledger.files, expected.files);
+    std::fs::write(&admission_path, b"not-json").expect("corrupt ledger");
+    drop(rewritten);
+
+    let corrupt =
+        WorkspacePersistentIndex::open(directory.path(), WorkspaceLexicalEngine::AsterVec)
+            .expect("reopen corrupt ledger");
+    assert!(corrupt.loaded_admission().is_none());
+    assert_eq!(
+        corrupt
+            .search(&request)
+            .expect("query still works")
+            .hits
+            .len(),
+        1
+    );
+}
+
+fn admission_file(index: &WorkspacePersistentIndex) -> PathBuf {
+    let generation = index.status().generation.expect("generation");
+    index
+        .root()
+        .join(generation)
+        .join(super::super::admission::ADMISSION_FILE)
+}
+
 #[cfg(feature = "aster-vec-fts")]
 #[test]
 fn cross_epoch_reopen_accepts_fresher_content_below_the_persisted_counters() {

@@ -1295,3 +1295,85 @@ fn a_large_status_list_is_a_digest_in_the_prepared_baseline() {
     assert_eq!(missed["git"]["stamp_read_failed"], true);
     assert_eq!(missed["git"]["status_budget"], false);
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn nongit_watch_skips_cargo_target_and_cache_dirs_while_tracking_plain_target_and_source() {
+    use aster_effect::ToolObservationCompleteness;
+
+    let root = tempfile::tempdir().unwrap();
+    // Nested Cargo workspace inside a non-git parent directory (multi-repo layout).
+    fs::create_dir_all(root.path().join("kde/src")).unwrap();
+    fs::write(
+        root.path().join("kde/Cargo.toml"),
+        "[package]\nname = \"kde\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("kde/src/lib.rs"), "pub fn v1() {}\n").unwrap();
+
+    // Cargo target identified solely by `.rustc_info.json` without a sibling Cargo.toml.
+    fs::create_dir_all(root.path().join("marker-only/target/deps")).unwrap();
+    fs::write(
+        root.path().join("marker-only/target/.rustc_info.json"),
+        "{}\n",
+    )
+    .unwrap();
+
+    // Generic Cache Directory Tagging Standard directory.
+    fs::create_dir_all(root.path().join("custom-cache")).unwrap();
+    fs::write(
+        root.path().join("custom-cache/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+
+    // Ordinary `target/` directory WITHOUT Cargo/cache markers must stay tracked.
+    fs::create_dir_all(root.path().join("plain/target")).unwrap();
+
+    let watch = Watch::start(root.path()).await;
+
+    // Mutate build/cache artifacts (must be ignored) AND real sources (must be caught).
+    fs::create_dir_all(root.path().join("kde/target/debug/.fingerprint")).unwrap();
+    fs::write(
+        root.path().join("kde/target/debug/.fingerprint/dep.o"),
+        b"obj",
+    )
+    .unwrap();
+    fs::write(root.path().join("marker-only/target/deps/a.rlib"), b"rlib").unwrap();
+    fs::write(root.path().join("custom-cache/blob.bin"), b"cached").unwrap();
+    fs::create_dir_all(root.path().join("scripts/__pycache__")).unwrap();
+    fs::write(
+        root.path().join("scripts/__pycache__/mod.cpython-312.pyc"),
+        b"pyc",
+    )
+    .unwrap();
+    fs::write(root.path().join("kde/src/lib.rs"), "pub fn v2() {}\n").unwrap();
+    fs::write(root.path().join("plain/target/report.txt"), "real output\n").unwrap();
+
+    let effects = watch.finish_effects_with_revision(root.path(), false).await;
+    assert_eq!(effects.completeness, ToolObservationCompleteness::Complete);
+    let paths: Vec<&str> = effects.changes.iter().map(|c| c.path.as_str()).collect();
+    assert!(
+        paths.contains(&"kde/src/lib.rs"),
+        "real Rust source edit must be captured: {paths:?}"
+    );
+    assert!(
+        paths.contains(&"plain/target/report.txt"),
+        "ordinary target/ without Cargo/cache markers must fail closed and stay tracked: {paths:?}"
+    );
+    for ignored in [
+        "kde/target",
+        "kde/target/debug/.fingerprint/dep.o",
+        "marker-only/target",
+        "marker-only/target/deps/a.rlib",
+        "custom-cache",
+        "custom-cache/blob.bin",
+        "scripts/__pycache__",
+        "scripts/__pycache__/mod.cpython-312.pyc",
+    ] {
+        assert!(
+            !paths.contains(&ignored),
+            "build/cache artifact `{ignored}` must not pollute non-git effects: {paths:?}"
+        );
+    }
+}

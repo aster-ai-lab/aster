@@ -1028,8 +1028,14 @@ impl AgentView {
         self.prompt.set_text_preserving(new_text);
     }
     /// Dismiss (hide) the question view without submitting answers.
-    /// Restores the original prompt text that was stashed when the question view opened, so typed "additional context" doesn't leak into the main prompt. Also clears any stashed (tab-hidden) question view.
+    /// Restores the original prompt text that was stashed when the question view opened, so typed "additional context" doesn't leak into the main prompt.
+    /// For ACP ext questions dismissed locally, explicitly sends `Cancelled` so the agent turn unblocks immediately instead of waiting on a dropped channel.
     fn dismiss_question_view(&mut self) -> InputOutcome {
+        self.dismiss_question_view_inner(true)
+    }
+
+    fn dismiss_question_view_inner(&mut self, send_cancel: bool) -> InputOutcome {
+        use aster_tools::implementations::grok_build::ask_user_question::AskUserQuestionExtResponse;
         if self.question_view.as_ref().is_some_and(|qv| {
             matches!(
                 qv.local_kind,
@@ -1048,7 +1054,10 @@ impl AgentView {
         if follows_skip_submit {
             return self.submit_question_answers(true);
         }
-        if let Some(qv) = self.question_view.take() {
+        if let Some(mut qv) = self.question_view.take() {
+            if send_cancel && qv.local_kind.is_none() {
+                qv.send_ext_response(AskUserQuestionExtResponse::Cancelled);
+            }
             self.record_question_pause(&qv);
             self.restore_card_prompt(qv.stashed_prompt);
         }
@@ -1057,6 +1066,35 @@ impl AgentView {
             crate::app::turn_completion::reopen_blocked_card_if_held(self);
         }
         InputOutcome::Changed
+    }
+
+    /// Clear ACP-bound blocking interactions (permissions, remote questions, MCP elicitations,
+    /// in-turn plan reviews, and cancel-turn confirms) when a turn ends, cancels, or reloads
+    /// across a reconnect. Preserves purely local question modals (e.g. `PromptBlocked`, `DoctorFix`).
+    pub(crate) fn clear_turn_acp_interactions(&mut self) {
+        use aster_tools::implementations::grok_build::ask_user_question::AskUserQuestionExtResponse;
+        crate::app::dispatch::permissions::drain_permission_queue(self);
+        self.cancel_turn_view = None;
+        self.cancel_turn_buttons.clear();
+        if self
+            .question_view
+            .as_ref()
+            .is_some_and(|qv| qv.local_kind.is_none())
+            && let Some(mut qv) = self.question_view.take()
+        {
+            qv.send_ext_response(AskUserQuestionExtResponse::Cancelled);
+            self.record_question_pause(&qv);
+            self.restore_card_prompt(qv.stashed_prompt);
+            self.cleanup_question_state();
+        }
+        if let Some(mut ev) = self.elicitation_view.take() {
+            let _ = ev.take_response_tx();
+            self.restore_elicitation_prompt(ev.stashed_prompt);
+        }
+        if let Some((_, tx)) = self.pending_elicitation.take() {
+            drop(tx);
+        }
+        self.dismiss_in_turn_plan_review();
     }
     /// Retract an interaction modal (permission, question, or plan approval) that another connected client already resolved.
     /// Returns `true` if a modal was dismissed (so the caller redraws).
@@ -1067,7 +1105,7 @@ impl AgentView {
             .as_ref()
             .is_some_and(|qv| qv.tool_call_id == tool_call_id)
         {
-            let _ = self.dismiss_question_view();
+            let _ = self.dismiss_question_view_inner(false);
             return true;
         }
         if let Some(ev) = self.elicitation_view.as_ref()

@@ -111,6 +111,17 @@ impl Tool for McpToolWrapper {
         annotation_requires_confirmation(&self.mcp_tool)
     }
 
+    fn capabilities(&self, _args: &serde_json::Value) -> crate::tools::ToolCapabilities {
+        if self.mcp_tool.annotations.as_ref().is_some_and(|a| {
+            a.read_only_hint == Some(true)
+                && a.destructive_hint == Some(false)
+                && a.open_world_hint == Some(false)
+        }) {
+            return crate::tools::ToolCapabilities::read_only();
+        }
+        crate::tools::ToolCapabilities::conservative()
+    }
+
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput> {
         if ctx.is_cancelled() {
             return Ok(ToolOutput::error(format!(
@@ -136,7 +147,15 @@ impl Tool for McpToolWrapper {
         };
 
         match result {
-            Ok(tool_result) => project_tool_result(&self.full_name, &tool_result, ctx).await,
+            Ok(tool_result) => {
+                match project_tool_result(&self.full_name, &tool_result, ctx).await {
+                    Ok(output) => Ok(output),
+                    Err(error) => Ok(ToolOutput::error(format!(
+                        "MCP tool '{}' result projection failed: {error}",
+                        self.full_name
+                    ))),
+                }
+            }
             Err(e) => Ok(ToolOutput::error(format!("MCP tool error: {}", e))),
         }
     }

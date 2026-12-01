@@ -99,21 +99,32 @@ impl NonRetryableLlmError {
     /// error text for retry decisions. The response body is bounded because
     /// provider gateways may return arbitrarily large diagnostic payloads.
     pub fn from_status(provider: impl Into<String>, status: u16, body: impl Into<String>) -> Self {
-        let provider = provider.into();
         let body = body.into();
-        let recovery = if is_context_length_exceeded(status, &body) {
+        Self::from_status_with_display(provider, status, &body, &body)
+    }
+
+    /// Construct a terminal provider response that classifies recovery lanes
+    /// from `raw_body` while exposing only `display_body` in rendered errors.
+    pub fn from_status_with_display(
+        provider: impl Into<String>,
+        status: u16,
+        raw_body: &str,
+        display_body: &str,
+    ) -> Self {
+        let provider = provider.into();
+        let recovery = if is_context_length_exceeded(status, raw_body) {
             LlmErrorRecoveryKind::ContextOverflow
-        } else if is_tokenization_failure(status, &body) {
+        } else if is_tokenization_failure(status, raw_body) {
             LlmErrorRecoveryKind::TokenizationFailure
         } else {
             LlmErrorRecoveryKind::Terminal
         };
         // Boyue reports an empty account as HTTP 401 "Invalid token". That is
         // no balance, not a missing child credential.
-        let message = if boyue_account_has_no_balance(&provider, status, &body) {
+        let message = if boyue_account_has_no_balance(&provider, status, raw_body) {
             format!("{provider} API account has no balance (HTTP {status})")
         } else {
-            format!("{provider} API returned HTTP {status}: {body}")
+            format!("{provider} API returned HTTP {status}: {display_body}")
         };
         let mut error = Self::new(message);
         error.provider = Some(provider);
@@ -145,6 +156,13 @@ impl NonRetryableLlmError {
     /// True when the provider rejected request tokenization.
     pub fn is_tokenization_failure(&self) -> bool {
         self.recovery == LlmErrorRecoveryKind::TokenizationFailure
+    }
+
+    /// True when the error body matches a known deterministic prompt defect
+    /// (tokenization failure or context overflow) that must bypass HTTP
+    /// status retries (such as HTTP 500) and enter structured recovery.
+    pub fn is_non_retryable_body(status: u16, body: &str) -> bool {
+        is_tokenization_failure(status, body) || is_context_length_exceeded(status, body)
     }
 }
 

@@ -356,6 +356,41 @@ fn now_ts() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// Redact secrets and host user paths from a log message before persisting or exporting.
+fn scrub_msg(msg: &str) -> String {
+    aster_secrets::redact_user_paths(&aster_secrets::redact_secrets(msg)).into_owned()
+}
+
+/// Redact secrets and host user paths from structured JSON context values.
+fn scrub_ctx(ctx: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    ctx.map(|mut value| {
+        aster_secrets::redact_json_string_values(&mut value);
+        value
+    })
+}
+
+/// Scrub a serialized JSONL byte buffer as defense-in-depth before returning a diagnostic snapshot.
+fn scrub_snapshot_bytes(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for line in data.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(line) {
+            aster_secrets::redact_json_string_values(&mut value);
+            if let Ok(mut serialized) = serde_json::to_vec(&value) {
+                serialized.push(b'\n');
+                out.extend_from_slice(&serialized);
+                continue;
+            }
+        }
+        let redacted = scrub_msg(&String::from_utf8_lossy(line));
+        out.extend_from_slice(redacted.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
 /// Emit a log entry from shell itself.
 pub fn emit(lvl: LogLevel, msg: &str, sid: Option<&str>, ctx: Option<serde_json::Value>) {
     let entry = LogEntry {
@@ -365,8 +400,8 @@ pub fn emit(lvl: LogLevel, msg: &str, sid: Option<&str>, ctx: Option<serde_json:
         ver: VERSION.get().cloned(),
         lvl,
         sid: sid.map(Into::into),
-        msg: msg.into(),
-        ctx,
+        msg: scrub_msg(msg),
+        ctx: scrub_ctx(ctx),
     };
     write_entry(&entry);
 }
@@ -387,8 +422,8 @@ pub fn ingest_client_entries(src: LogSource, entries: &[ClientLogEntry]) {
             ver: client_entry.ver.clone(),
             lvl: client_entry.lvl,
             sid: client_entry.sid.clone(),
-            msg: client_entry.msg.clone(),
-            ctx: client_entry.ctx.clone(),
+            msg: scrub_msg(&client_entry.msg),
+            ctx: scrub_ctx(client_entry.ctx.clone()),
         };
         if let Ok(mut line) = serde_json::to_vec(&entry) {
             line.push(b'\n');
@@ -433,7 +468,14 @@ pub fn snapshot_log() -> Option<Vec<u8>> {
     }
     // Lock released intentionally; snapshot is approximate
     match fs::read(&path) {
-        Ok(data) if !data.is_empty() => Some(data),
+        Ok(data) if !data.is_empty() => {
+            let scrubbed = scrub_snapshot_bytes(&data);
+            if scrubbed.is_empty() {
+                None
+            } else {
+                Some(scrubbed)
+            }
+        }
         _ => None,
     }
 }
@@ -457,11 +499,14 @@ pub fn snapshot_session_log(session_id: &str) -> Option<Vec<u8>> {
         if line.is_empty() {
             continue;
         }
-        if let Ok(entry) = serde_json::from_slice::<serde_json::Value>(line)
+        if let Ok(mut entry) = serde_json::from_slice::<serde_json::Value>(line)
             && entry.get("sid").and_then(|v| v.as_str()) == Some(session_id)
         {
-            out.extend_from_slice(line);
-            out.push(b'\n');
+            aster_secrets::redact_json_string_values(&mut entry);
+            if let Ok(mut serialized) = serde_json::to_vec(&entry) {
+                serialized.push(b'\n');
+                out.extend_from_slice(&serialized);
+            }
         }
     }
     if out.is_empty() { None } else { Some(out) }
@@ -898,5 +943,40 @@ mod tests {
         };
         assert_eq!(first.msg, "first");
         assert_eq!(second.msg, "second");
+    }
+
+    #[test]
+    fn unified_log_redacts_secrets_on_emit_ingest_and_snapshot() {
+        let synthetic_key = "sk-ant-api03-SYNTHETICSECRETVALUE1234567890abcdef";
+        let sid = "redact-probe-sid-01";
+        info(
+            &format!("auth failed using token {synthetic_key}"),
+            Some(sid),
+            Some(serde_json::json!({ "header": format!("Bearer {synthetic_key}") })),
+        );
+        ingest_client_entries(
+            LogSource::GrokPager,
+            &[ClientLogEntry {
+                ts: "2026-12-01T00:00:00.000Z".into(),
+                pid: Some(42),
+                ver: None,
+                lvl: LogLevel::Warn,
+                sid: Some(sid.into()),
+                msg: format!("client saw {synthetic_key}"),
+                ctx: Some(serde_json::json!({ "raw": synthetic_key })),
+            }],
+        );
+        let session_snap = snapshot_session_log(sid).expect("session snapshot present");
+        let text = String::from_utf8_lossy(&session_snap);
+        assert!(
+            !text.contains(synthetic_key),
+            "unified_log leaked secret into snapshot: {text}"
+        );
+        let full_snap = snapshot_log().expect("full snapshot present");
+        let full_text = String::from_utf8_lossy(&full_snap);
+        assert!(
+            !full_text.contains(synthetic_key),
+            "unified_log leaked secret into full snapshot"
+        );
     }
 }

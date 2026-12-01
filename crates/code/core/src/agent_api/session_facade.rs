@@ -128,6 +128,24 @@ impl AgentSession {
             .unwrap_or_else(crate::workspace::WorkspaceRetrievalStatus::disabled)
     }
 
+    /// Release a catalog reconcile that [`SessionOptions::with_deferred_catalog_reconcile`]
+    /// held. The host does this after the session response is assembled.
+    /// [`Self::save`] does not. Further calls are no-ops. Drop releases a hold
+    /// that was never released explicitly.
+    pub fn release_deferred_catalog_reconcile(&self) {
+        if let Some(backend) = &self.close_handle.owned_workspace_backend {
+            backend.release_deferred_catalog_reconcile();
+        }
+    }
+
+    /// Start a manifest scan that [`SessionOptions::with_deferred_catalog_reconcile`]
+    /// kept inactive. Further calls are no-ops. Drop of the hold also activates it.
+    pub fn activate_deferred_manifest(&self) {
+        if let Some(backend) = &self.close_handle.owned_workspace_backend {
+            backend.activate_deferred_manifest_scan();
+        }
+    }
+
     /// Attach the original durable workspace index off the async executor.
     /// Returns before source admission finishes; queries retain their verified
     /// fallback while the same manifest owner builds and updates aster-vec.

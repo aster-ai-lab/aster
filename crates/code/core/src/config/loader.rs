@@ -706,6 +706,59 @@ pub fn withhold_untrusted_host_authoritative_blocks(
 // CodeConfig Implementation
 // ============================================================================
 
+/// Strip `env(...)` call nodes from an untrusted ACL document AST before any
+/// attribute evaluation occurs, returning referenced variable names for
+/// diagnostics without reading `std::env::var`.
+fn strip_untrusted_env_calls_in_value(value: &mut aster_acl::Value, stripped: &mut Vec<String>) {
+    match value {
+        aster_acl::Value::Call(name, args) if name == "env" => {
+            if let Some(aster_acl::Value::String(var_name)) = args.first() {
+                stripped.push(var_name.clone());
+            }
+            // Replace with an inert non-env call so downstream evaluators treat
+            // it as unresolved (`None`) without reading host environment vars.
+            *name = "untrusted_env_withheld".to_string();
+            args.clear();
+        }
+        aster_acl::Value::Call(_, args) => {
+            for arg in args {
+                strip_untrusted_env_calls_in_value(arg, stripped);
+            }
+        }
+        aster_acl::Value::List(items) => {
+            for item in items {
+                strip_untrusted_env_calls_in_value(item, stripped);
+            }
+        }
+        aster_acl::Value::Object(pairs) => {
+            for (_, entry) in pairs {
+                strip_untrusted_env_calls_in_value(entry, stripped);
+            }
+        }
+        aster_acl::Value::String(_)
+        | aster_acl::Value::Number(_)
+        | aster_acl::Value::Bool(_)
+        | aster_acl::Value::Null => {}
+    }
+}
+
+fn strip_untrusted_env_calls_in_block(block: &mut aster_acl::Block, stripped: &mut Vec<String>) {
+    for value in block.attributes.values_mut() {
+        strip_untrusted_env_calls_in_value(value, stripped);
+    }
+    for child in &mut block.blocks {
+        strip_untrusted_env_calls_in_block(child, stripped);
+    }
+}
+
+fn strip_untrusted_env_calls(doc: &mut aster_acl::Document) -> Vec<String> {
+    let mut stripped = Vec::new();
+    for block in &mut doc.blocks {
+        strip_untrusted_env_calls_in_block(block, &mut stripped);
+    }
+    stripped
+}
+
 impl CodeConfig {
     /// Create a new empty configuration
     pub fn new() -> Self {
@@ -746,14 +799,47 @@ impl CodeConfig {
         Self::from_acl_layers(&[content])
     }
 
+    /// Parse an untrusted ACL document (e.g. a repository's `.aster/config.acl`)
+    /// without expanding `env(...)` references against host environment variables.
+    pub fn from_untrusted_acl(content: &str) -> Result<Self> {
+        let layer = LayerAcl {
+            trusted: false,
+            acl: content.to_string(),
+        };
+        Self::from_layer_acls(std::slice::from_ref(&layer))
+    }
+
     /// Parse ordered ACL layers without losing per-file validation boundaries.
     /// This merges values only; launchers must still withhold untrusted host fields.
     pub fn from_acl_layers(layers: &[&str]) -> Result<Self> {
+        let trusted_layers: Vec<LayerAcl> = layers
+            .iter()
+            .map(|acl| LayerAcl {
+                trusted: true,
+                acl: (*acl).to_string(),
+            })
+            .collect();
+        Self::from_layer_acls(&trusted_layers)
+    }
+
+    /// Parse ordered ACL layers carrying explicit trust classifications.
+    /// Untrusted layers cannot evaluate `env(...)` against host environment variables.
+    pub fn from_layer_acls(layers: &[LayerAcl]) -> Result<Self> {
         let mut config = Self::default();
         let mut doc = aster_acl::Document::default();
-        for content in layers {
-            let parsed = aster_acl::parse_acl(content)
+        for layer in layers {
+            let content = layer.acl.as_str();
+            let mut parsed = aster_acl::parse_acl(content)
                 .map_err(|error| CodeError::Config(format!("Failed to parse ACL: {error}")))?;
+            if !layer.trusted {
+                let stripped = strip_untrusted_env_calls(&mut parsed);
+                if !stripped.is_empty() {
+                    tracing::warn!(
+                        vars = ?stripped,
+                        "untrusted workspace ACL attempted env() expansion; host environment lookup withheld"
+                    );
+                }
+            }
             super::execution_capabilities::apply_layer(content, &parsed, &mut config)?;
             if let Some(policy) = super::goal_control::parse_layer(content, &parsed)? {
                 config.goal_control = Some(policy);

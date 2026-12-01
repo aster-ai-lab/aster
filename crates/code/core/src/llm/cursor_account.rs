@@ -506,7 +506,9 @@ async fn read_run_response(
 ) -> Result<RunOutput> {
     if !(200..300).contains(&response.status) {
         let message = redact(&response.error_body, secret);
-        if matches!(response.status, 400..=404) {
+        if matches!(response.status, 400..=404 | 413 | 422)
+            || super::NonRetryableLlmError::is_non_retryable_body(response.status, &message)
+        {
             return Err(anyhow!(super::NonRetryableLlmError::from_status(
                 "cursor",
                 response.status,

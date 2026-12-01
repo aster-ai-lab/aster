@@ -198,6 +198,180 @@ pub(crate) fn has_unsettled_effects(facts: &[aster_effect::Fact]) -> bool {
     !debt.paths.is_empty() || !debt.unresolved.is_empty()
 }
 
+/// True when the fact log still has unknown or unsettled tool execution
+/// outcomes (missing terminal receipts, `Unknown` outcomes, open workspace
+/// children, unproved recovery provenance, or receipt integrity violations).
+///
+/// Known settled workspace mutations whose turn has not yet reached
+/// `turn.complete` remain unsettled mutation debt (`has_unsettled_effects`),
+/// but do not make a slice's execution outcome unknown.
+pub(crate) fn has_unknown_tool_outcomes(facts: &[aster_effect::Fact]) -> bool {
+    let debt = receipts::fold_debt(facts);
+    debt.integrity_invalid || !debt.unresolved.is_empty()
+}
+
+/// Aggregate causal workspace effects directly from a delegated child run's
+/// durable fact log so external edits during child LLM waits are never
+/// misattributed to a read-only specialty subagent.
+pub(crate) fn collect_child_effects_from_log(
+    workspace: &Path,
+    child_session_id: &str,
+) -> aster_effect::ToolEffectObservationV1 {
+    let effect_dir = match crate::session_folder::child_effect_log_dir(workspace, child_session_id)
+    {
+        Ok(dir) => dir,
+        Err(_) => {
+            return aster_effect::ToolEffectObservationV1::incomplete(
+                "tool_effect_observation_incomplete: invalid child effect log directory",
+            );
+        }
+    };
+    let log = match aster_effect::FileLog::open(&effect_dir) {
+        Ok(log) => log,
+        Err(_) => {
+            return aster_effect::ToolEffectObservationV1::incomplete(
+                "tool_effect_observation_incomplete: unable to open child effect log",
+            );
+        }
+    };
+    let thread = thread_for_session(child_session_id);
+    let facts = match log.read(&thread) {
+        Ok(facts) => facts,
+        Err(_) => {
+            return aster_effect::ToolEffectObservationV1::incomplete(
+                "tool_effect_observation_incomplete: unable to read child effect log",
+            );
+        }
+    };
+    let debt = receipts::fold_cache_evidence(&facts);
+    let mut per_path = std::collections::BTreeMap::<String, aster_effect::ToolPathChangeV1>::new();
+    let mut incomplete = debt.integrity_invalid;
+    let mut budget_exceeded = false;
+    let mut unresolved: Vec<String> = debt.unresolved.into_iter().collect();
+
+    let mut absorb = |effects: &aster_effect::ToolEffectObservationV1| {
+        if effects.completeness != aster_effect::ToolObservationCompleteness::Complete {
+            if effects.budget_exceeded {
+                budget_exceeded = true;
+            } else {
+                incomplete = true;
+            }
+        }
+        for op in &effects.unresolved_external_operations {
+            if !unresolved.contains(op) {
+                unresolved.push(op.clone());
+            }
+        }
+        for change in &effects.changes {
+            if crate::porcelain::is_harness_path(&change.path) {
+                continue;
+            }
+            per_path
+                .entry(change.path.clone())
+                .and_modify(|existing| {
+                    existing.after = change.after.clone();
+                })
+                .or_insert_with(|| change.clone());
+        }
+    };
+
+    for projection in &debt.projection_order {
+        match *projection {
+            receipts::ReceiptProjection::Tool(index) => {
+                if let Some((_, result)) = debt.results.get(index) {
+                    absorb(&result.effects);
+                }
+            }
+            receipts::ReceiptProjection::Background(index) => {
+                if let Some((_, effects)) = debt.background_results.get(index) {
+                    absorb(effects);
+                }
+            }
+        }
+    }
+
+    finalize_child_effect_observation(per_path, incomplete, budget_exceeded, unresolved)
+}
+
+/// Merge causal effect observations across branches of a parallel fan-out.
+pub(crate) fn merge_child_effect_observations(
+    observations: Vec<aster_effect::ToolEffectObservationV1>,
+) -> aster_effect::ToolEffectObservationV1 {
+    let mut per_path = std::collections::BTreeMap::<String, aster_effect::ToolPathChangeV1>::new();
+    let mut incomplete = false;
+    let mut budget_exceeded = false;
+    let mut unresolved = Vec::new();
+    for effects in observations {
+        if effects.completeness != aster_effect::ToolObservationCompleteness::Complete {
+            if effects.budget_exceeded {
+                budget_exceeded = true;
+            } else {
+                incomplete = true;
+            }
+        }
+        for op in effects.unresolved_external_operations {
+            if !unresolved.contains(&op) {
+                unresolved.push(op);
+            }
+        }
+        for change in effects.changes {
+            if crate::porcelain::is_harness_path(&change.path) {
+                continue;
+            }
+            per_path
+                .entry(change.path.clone())
+                .and_modify(|existing| {
+                    existing.after = change.after.clone();
+                })
+                .or_insert(change);
+        }
+    }
+    finalize_child_effect_observation(per_path, incomplete, budget_exceeded, unresolved)
+}
+
+fn finalize_child_effect_observation(
+    per_path: std::collections::BTreeMap<String, aster_effect::ToolPathChangeV1>,
+    incomplete: bool,
+    budget_exceeded: bool,
+    unresolved: Vec<String>,
+) -> aster_effect::ToolEffectObservationV1 {
+    let changes: Vec<aster_effect::ToolPathChangeV1> = per_path.into_values().collect();
+    if incomplete || !unresolved.is_empty() {
+        let mut effects = aster_effect::ToolEffectObservationV1::incomplete(
+            "tool_effect_observation_incomplete: delegated child had incomplete or unresolved effects",
+        );
+        effects.changes = changes;
+        effects.unresolved_external_operations = unresolved;
+        if effects.exceeds_canonical_bound() || effects.validate().is_err() {
+            let mut fallback = aster_effect::ToolEffectObservationV1::incomplete(
+                "tool_effect_observation_incomplete: delegated child effect bound exceeded",
+            );
+            fallback.unresolved_external_operations = effects.unresolved_external_operations;
+            return if fallback.validate().is_ok() {
+                fallback
+            } else {
+                aster_effect::ToolEffectObservationV1::incomplete(
+                    "tool_effect_observation_incomplete: delegated child effect bound exceeded",
+                )
+            };
+        }
+        return effects;
+    }
+    if budget_exceeded {
+        return aster_effect::ToolEffectObservationV1::budget_exceeded();
+    }
+    let effects = aster_effect::ToolEffectObservationV1::complete(changes);
+    if effects.exceeds_canonical_bound() {
+        return aster_effect::ToolEffectObservationV1::budget_exceeded();
+    }
+    if effects.validate().is_err() {
+        return aster_effect::ToolEffectObservationV1::incomplete(
+            "tool_effect_observation_incomplete: delegated child effect observation invalid",
+        );
+    }
+    effects
+}
+
 /// The exact obligation keys the fold still cannot discharge.
 #[cfg(test)]
 pub(crate) fn unresolved_obligations(

@@ -125,11 +125,21 @@ impl std::fmt::Debug for GrokAuth {
 /// Identifies one issuance of a credential.
 /// The bearer alone is not enough: an authority may re-issue the same opaque token with a later `expires_at`, and every mint stamps a fresh `create_time`.
 /// Two credentials with equal generations are the same issuance; anything else counts as progress (proactive loop) or a new scope for failure budgets (refreshers).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct CredentialGeneration {
     key: String,
     create_time: DateTime<Utc>,
     expires_at: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for CredentialGeneration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialGeneration")
+            .field("key", &bearer_suffix(&self.key))
+            .field("create_time", &self.create_time)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl GrokAuth {
@@ -531,5 +541,21 @@ mod tests {
         );
         assert!(default_coding_data_retention_opt_out());
         assert!(GrokAuth::default().coding_data_retention_opt_out);
+    }
+
+    #[test]
+    fn credential_generation_debug_redacts_key() {
+        let secret = "xai-synthetic-full-secret-token-abcdef1234";
+        let auth = GrokAuth {
+            key: secret.to_string(),
+            ..Default::default()
+        };
+        let generation = auth.generation();
+        let rendered = format!("{generation:?}");
+        assert!(!rendered.contains(secret), "leaked key: {rendered}");
+        assert!(
+            !rendered.contains("synthetic-full-secret"),
+            "leaked secret prefix: {rendered}"
+        );
     }
 }

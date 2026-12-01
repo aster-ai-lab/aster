@@ -100,6 +100,13 @@ impl ToolCapabilities {
         }
     }
 
+    pub const fn read_only() -> Self {
+        Self {
+            read_only: true,
+            ..Self::conservative()
+        }
+    }
+
     pub const fn read_only_paginated(max_parallelism: usize) -> Self {
         Self {
             read_only: true,
@@ -262,6 +269,11 @@ pub struct ToolContext {
     /// Private evidence owned by one prepared invocation, never tool metadata.
     pub(crate) native_artifact_verifications:
         Option<Arc<Mutex<crate::harness_loop::MutationLedger>>>,
+    /// Causal workspace effects reported directly by synchronous delegated
+    /// child fact runs (`ChildRun`) for native read-only specialty subagents.
+    /// Private to one prepared invocation, never model-writable.
+    pub(crate) delegated_child_effects:
+        Option<Arc<Mutex<Option<aster_effect::ToolEffectObservationV1>>>>,
     /// Fresh for one prepared invocation; only native command cleanup writes it.
     settled_cancellation: Option<Arc<OnceLock<(aster_effect::ToolInvocationIdentityV1, i32)>>>,
     /// Permission boundary frozen by the agent run that owns this invocation.
@@ -434,6 +446,7 @@ impl ToolContext {
             fact_invocation: None,
             background_admission: None,
             native_artifact_verifications: None,
+            delegated_child_effects: None,
             settled_cancellation: None,
             run_permission_checker: None,
             run_confirmation_manager: None,
@@ -797,6 +810,32 @@ impl ToolContext {
         self
     }
 
+    pub(crate) fn with_delegated_child_effects(mut self) -> Self {
+        self.delegated_child_effects = Some(Arc::new(Mutex::new(None)));
+        self
+    }
+
+    pub(crate) fn record_delegated_child_effects(
+        &self,
+        effects: aster_effect::ToolEffectObservationV1,
+    ) {
+        if let Some(slot) = &self.delegated_child_effects {
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(effects);
+        }
+    }
+
+    pub(crate) fn take_delegated_child_effects(
+        &self,
+    ) -> Option<aster_effect::ToolEffectObservationV1> {
+        self.delegated_child_effects.as_ref().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        })
+    }
+
     /// The authoritative tool call identity when executing inside a Run.
     pub fn tool_call_id(&self) -> Option<&str> {
         self.fact_invocation
@@ -804,7 +843,7 @@ impl ToolContext {
             .map(|identity| identity.tool_call_id.as_str())
     }
 
-    pub(crate) fn record_cancelled_command(&self, exit_code: i32) {
+    pub fn record_cancelled_command(&self, exit_code: i32) {
         if let (Some(proof), Some(identity)) = (&self.settled_cancellation, &self.fact_invocation) {
             let _ = proof.set((identity.clone(), exit_code));
         }
@@ -1253,6 +1292,13 @@ pub trait Tool: Send + Sync {
         _output: &ToolOutput,
     ) -> Option<ToolArtifactVerification> {
         None
+    }
+
+    /// True when this tool executes synchronous delegated child runs whose own
+    /// per-tool fact receipts provide the causal workspace effect observation
+    /// for `args` (native read-only specialty subagents).
+    fn delegates_causal_child_effects(&self, _args: &serde_json::Value) -> bool {
+        false
     }
 
     /// Whether tool-owned metadata requires this invocation to pass through

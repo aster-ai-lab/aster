@@ -102,7 +102,8 @@ use turn_facts::{
     surface_fact_log, surface_thread_facts,
 };
 pub(crate) use turn_facts::{
-    append_turn_complete_fact, append_turn_yielded_fact, has_unsettled_effects,
+    append_turn_complete_fact, append_turn_yielded_fact, collect_child_effects_from_log,
+    has_unknown_tool_outcomes, has_unsettled_effects, merge_child_effect_observations,
     replay_unsettled_mutations, restore_checkpoint_mutation_cache,
     retain_failed_child_effect_closure, settle_terminal_run_controls, unsettled_mutation_paths,
     CheckpointMutationCacheCoverage,
@@ -232,14 +233,11 @@ impl Completion for CappedCompletion {
         Box::pin(async move {
             let decision = inner.complete(request, cancel).await?;
             if let ModelDecision::Question { .. } = &decision {
-                // Elicitation IDs are global; another Run's pending cap-check
-                // must not roll back this Run's question budget.
-                let question_id = format!("{run_id}:cap-check");
-                if let Err(error) = ask_user::begin(&run_id, &question_id, "cap-check", &[], false)
-                {
-                    if matches!(error, AskUserError::CapExceeded) {
-                        return Err(ActorError::Defect("ask_user question cap exceeded".into()));
-                    }
+                if matches!(
+                    ask_user::consume_budget_slot(&run_id),
+                    Err(AskUserError::CapExceeded)
+                ) {
+                    return Err(ActorError::Defect("ask_user question cap exceeded".into()));
                 }
             }
             Ok(decision)
@@ -1771,7 +1769,7 @@ impl FactRun {
             .try_writer_fence()
             .map_err(|error| anyhow::anyhow!(error))?;
         let thread = thread_for_session(session_id);
-        let facts = shared_log
+        let mut facts = shared_log
             .read(&thread)
             .map_err(|error| anyhow::anyhow!(error))?;
         surface.agent.validate_durable_source(session_id, &facts)?;
@@ -1808,6 +1806,28 @@ impl FactRun {
             }
             None => None,
         };
+        // Preview stays a point-in-time view. Admission closes slices whose
+        // owner stopped with a known tool outcome before another slice starts.
+        // An unknown tool outcome refuses this slice instead of stacking on it.
+        let reconciled = crate::goal_control::reconcile_slices(
+            &facts,
+            session_id,
+            workspace_ref,
+            policy_digest.as_deref(),
+        )?;
+        if !reconciled.is_empty() {
+            shared_log.append(&thread, &reconciled, None)?;
+            facts = shared_log.read(&thread)?;
+            if let Some(completed) = crate::goal_control::prepare_completion(
+                &facts,
+                session_id,
+                workspace_ref,
+                policy_digest.as_deref(),
+            )? {
+                shared_log.append(&thread, &[completed], None)?;
+                facts = shared_log.read(&thread)?;
+            }
+        }
         let mut goal = crate::goal_control::prepare_run(
             &facts,
             session_id,
@@ -1857,11 +1877,16 @@ impl FactRun {
         // Every call this run executes is model-requested. A host-direct
         // policy on the borrowed context belongs to the caller that started
         // the child, not to the tools its model asks for.
-        let context = surface
+        let mut context = surface
             .agent
             .tool_context_handle()
             .without_host_direct_policy()
             .with_cancellation(surface.cancel.clone());
+        if let Some(ref run_id) = run_id {
+            if context.run_id().is_none() {
+                context = context.with_run_id(run_id.clone());
+            }
+        }
         let completion = completion
             .with_surface(surface.clone())
             .with_original_model(original_model);
@@ -1969,6 +1994,9 @@ impl FactRun {
             fixed_prompt_tokens,
             prompt_tokens,
         });
+        let ask_user_run_id = run_id
+            .clone()
+            .unwrap_or_else(|| format!("{session_id}:{}", uuid::Uuid::new_v4()));
         let tools = Arc::new(ExecutorTools {
             capability_operation: None,
             executor,
@@ -1993,7 +2021,7 @@ impl FactRun {
             completion,
             tools,
             step_limit,
-            session_id,
+            ask_user_run_id,
             graph,
             Some(compactor),
         )?;

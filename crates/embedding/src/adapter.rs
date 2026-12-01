@@ -79,16 +79,20 @@ impl EmbeddingProvider for LightTierProvider {
             .iter()
             .map(|input| (input.id().into(), input.text()))
             .collect();
-        let sentences: Vec<&str> = inputs.iter().map(|(_, text)| *text).collect();
-        let vectors = self.inner.encode_batch(&sentences);
-        let mapped: Vec<EmbeddingVector> = inputs
-            .iter()
-            .zip(vectors)
-            .map(|((id, _), values)| EmbeddingVector {
-                id: Arc::clone(id),
-                values,
-            })
-            .collect();
+        let mut mapped = Vec::with_capacity(inputs.len());
+        for chunk in inputs.chunks(64) {
+            if cancellation.is_cancelled() {
+                return Err(EmbeddingProviderError::Cancelled);
+            }
+            let sentences: Vec<&str> = chunk.iter().map(|(_, text)| *text).collect();
+            let vectors = self.inner.encode_batch(&sentences);
+            for ((id, _), values) in chunk.iter().zip(vectors) {
+                mapped.push(EmbeddingVector {
+                    id: Arc::clone(id),
+                    values,
+                });
+            }
+        }
         let descriptor = self.descriptor();
         Ok(EmbeddingBatchResponse::new(descriptor, mapped))
     }

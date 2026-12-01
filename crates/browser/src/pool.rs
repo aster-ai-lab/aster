@@ -431,6 +431,37 @@ impl BrowserPool {
     }
 }
 
+impl Drop for BrowserPool {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Release);
+        self.tab_semaphore.close();
+        let runtime = std::mem::take(self.runtime.get_mut());
+        if self.config.provider.is_attached()
+            || (runtime.browser.is_none() && runtime.child.is_none())
+        {
+            return;
+        }
+        let profile_dir = self.chrome_profile_dir.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    let browser_reaped =
+                        crate::cleanup::close_and_reap_browser(runtime.browser).await;
+                    let _ = crate::cleanup::kill_and_reap_child(runtime.child).await;
+                    if browser_reaped {
+                        let _ = tokio::fs::remove_dir_all(&profile_dir).await;
+                    }
+                });
+            }
+            Err(_) => {
+                if let Some(mut child) = runtime.child {
+                    let _ = child.start_kill();
+                }
+            }
+        }
+    }
+}
+
 #[allow(dead_code)]
 fn find_free_port() -> UseResult<u16> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")

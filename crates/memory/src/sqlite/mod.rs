@@ -227,12 +227,9 @@ impl MemoryStore for SqliteMemoryStore {
             .await?;
 
         if append_markdown {
-            if let Err(e) = markdown::append(&self.base_dir, &stored).await {
-                eprintln!(
-                    "[aster-memory] markdown write failed for {}: {e}",
-                    stored.id
-                );
-            }
+            // Markdown export is best-effort; never write directly to stderr/stdout
+            // so stdio protocol streams stay uncorrupted.
+            let _ = markdown::append(&self.base_dir, &stored).await;
         }
 
         Ok(stored)

@@ -162,6 +162,14 @@ pub(super) fn drain_pending_events(
         keep(&event).then(|| TimedInputEvent::now(event))
     })
 }
+pub(super) fn drain_pending_events_bounded(
+    max_duration: Duration,
+    keep: impl Fn(&Event) -> bool,
+) -> Vec<TimedInputEvent> {
+    drain_pending_events_with(max_duration, true, |event| {
+        keep(&event).then(|| TimedInputEvent::now(event))
+    })
+}
 /// Capture keyboard type-ahead pending in the terminal input queue.
 /// A prompt typed while the app was still loading is therefore not lost.
 /// If a login/trust/paywall screen is still up, [`run`] drops the events rather than let that screen swallow (or be answered by) the keys.
@@ -2690,6 +2698,10 @@ pub(crate) async fn run(
                 let status = rx.borrow_and_update().clone();
                 match status {
                     ConnectionStatus::Reconnecting { attempt } => {
+                        // Mark reconnect pending immediately while disconnected so queued
+                        // prompts/interjects wait for re-initialization instead of writing
+                        // into the dead leader bridge.
+                        app.reconnect_pending = true;
                         // Unified-log marker: an IPC reconnect mints a new leader-side ClientId
                         // Without this marker the reconnect is invisible in the unified log
                         // It only surfaced as ghost `session loaded` replays with no matching `session.load.start`
@@ -2919,6 +2931,7 @@ pub(crate) async fn run(
                         presenter.request(false);
                     }
                     ConnectionStatus::Failed { ref error } => {
+                        app.reconnect_pending = false;
                         app.show_toast(&format!("Connection failed: {error}"));
                         presenter.request(false);
                     }
@@ -3264,21 +3277,49 @@ fn after_task_complete_dispatch(
     }
     presenter.request(false);
 }
+/// Live elapsed on a visible tasks dock must move at least once a second,
+/// even when the caller interval (or a parked `TickDemand::None`) is slower.
+const LIVE_TASK_TICK: Duration = Duration::from_millis(1000);
+
+/// Active agent's tasks dock is open and a background task is still `Running`.
+fn live_running_task_dock(app: &AppView) -> bool {
+    let ActiveView::Agent(id) = app.active_view else {
+        return false;
+    };
+    app.agents.get(&id).is_some_and(|agent| {
+        agent.tasks.is_visible()
+            && agent
+                .session
+                .bg_tasks
+                .values()
+                .any(|task| task.status == crate::app::agent::BgTaskStatus::Running)
+    })
+}
+
 /// Schedule the next animation tick when demanded and none is pending.
+/// A visible tasks dock with a running background task caps that delay at [`LIVE_TASK_TICK`].
 pub(crate) fn schedule_tick(tick_at: &mut Option<Instant>, app: &AppView, interval: Duration) {
-    if tick_at.is_none() {
-        let interval = match app.tick_demand() {
-            crate::app::app_view::TickDemand::None => return,
-            crate::app::app_view::TickDemand::Fast => match app.tick_interval_ceiling() {
-                Some(ceiling) => interval.min(ceiling),
-                None => interval,
-            },
-            crate::app::app_view::TickDemand::Slow => {
-                interval.max(crate::app::app_view::SLOW_TICK_INTERVAL)
-            }
-        };
-        *tick_at = Some(Instant::now() + interval);
+    if tick_at.is_some() {
+        return;
     }
+    let demanded = match app.tick_demand() {
+        crate::app::app_view::TickDemand::None => None,
+        crate::app::app_view::TickDemand::Fast => Some(match app.tick_interval_ceiling() {
+            Some(ceiling) => interval.min(ceiling),
+            None => interval,
+        }),
+        crate::app::app_view::TickDemand::Slow => {
+            Some(interval.max(crate::app::app_view::SLOW_TICK_INTERVAL))
+        }
+    };
+    let Some(interval) = (if live_running_task_dock(app) {
+        Some(demanded.unwrap_or(LIVE_TASK_TICK).min(LIVE_TASK_TICK))
+    } else {
+        demanded
+    }) else {
+        return;
+    };
+    *tick_at = Some(Instant::now() + interval);
 }
 /// Sync `appearance_watcher` with the current `AUTO_MODE` flag.
 /// Starts or stops the watcher as needed; no-op when consistent.

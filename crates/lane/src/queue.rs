@@ -698,6 +698,31 @@ impl CommandQueue {
                 ));
 
                 tokio::spawn(async move {
+                    // RAII guard ensures `active` is released even if `execute()`
+                    // panics, preventing permanent single-concurrency lane wedging.
+                    struct ActiveGuard {
+                        lane: Option<Arc<Lane>>,
+                    }
+                    impl ActiveGuard {
+                        fn disarm(&mut self) {
+                            self.lane = None;
+                        }
+                    }
+                    impl Drop for ActiveGuard {
+                        fn drop(&mut self) {
+                            if let Some(lane) = self.lane.take() {
+                                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                                    handle.spawn(async move {
+                                        lane.mark_completed().await;
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    let mut active_guard = ActiveGuard {
+                        lane: Some(Arc::clone(&lane_clone)),
+                    };
+
                     #[cfg(feature = "telemetry")]
                     let exec_start = Instant::now();
 
@@ -734,6 +759,7 @@ impl CommandQueue {
                             if let Some(tx) = wrapper.result_tx.take() {
                                 let _ = tx.send(Ok(value));
                             }
+                            active_guard.disarm();
                             lane_clone.mark_completed().await;
                         }
                         Err(err) => {
@@ -756,6 +782,7 @@ impl CommandQueue {
                                         ("attempt".to_string(), serde_json::json!(attempt + 1)),
                                     ]),
                                 ));
+                                active_guard.disarm();
                                 lane_clone.mark_completed().await;
                             } else {
                                 #[cfg(feature = "telemetry")]
@@ -811,6 +838,7 @@ impl CommandQueue {
                                 if let Some(tx) = wrapper.result_tx.take() {
                                     let _ = tx.send(Err(err));
                                 }
+                                active_guard.disarm();
                                 lane_clone.mark_completed().await;
                             }
                         }
@@ -2128,6 +2156,56 @@ mod tests {
             serde_json::to_vec(&payload).expect("original payload serializes"),
             "persisted payload must carry the command bytes for replay, not an empty object"
         );
+
+        drop(scheduler);
+        queue.shutdown().await;
+    }
+
+    struct PanicOnceCommand;
+
+    #[async_trait]
+    impl Command for PanicOnceCommand {
+        async fn execute(&self) -> Result<serde_json::Value> {
+            panic!("synthetic panic inside lane command");
+        }
+
+        fn command_type(&self) -> &str {
+            "panic_once"
+        }
+    }
+
+    #[tokio::test]
+    async fn panicking_command_releases_active_slot_on_single_concurrency_lane() {
+        let emitter = EventEmitter::new(100);
+        let queue = Arc::new(CommandQueue::new(emitter));
+        let lane = Arc::new(Lane::new("serial-lane", LaneConfig::new(1, 1), 0));
+        queue.register_lane(lane).await;
+        let scheduler = Arc::clone(&queue).spawn_scheduler();
+
+        let rx1 = queue
+            .submit("serial-lane", Box::new(PanicOnceCommand))
+            .await
+            .expect("submit panicking command");
+        // Task panics and drops the oneshot sender.
+        assert!(rx1.await.is_err());
+
+        // Subsequent command on the same max_concurrency=1 lane must still run (slot not leaked).
+        let rx2 = queue
+            .submit(
+                "serial-lane",
+                Box::new(JsonCommand::new(
+                    "after_panic",
+                    serde_json::json!({"ok": true}),
+                )),
+            )
+            .await
+            .expect("submit follow-up command");
+        let res = tokio::time::timeout(std::time::Duration::from_secs(3), rx2)
+            .await
+            .expect("serial lane wedged after panic!")
+            .expect("result channel open")
+            .expect("follow-up command succeeds");
+        assert_eq!(res, serde_json::json!({"ok": true}));
 
         drop(scheduler);
         queue.shutdown().await;

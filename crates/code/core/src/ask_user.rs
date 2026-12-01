@@ -61,6 +61,37 @@ pub fn begin(
     )
 }
 
+fn lock_counts() -> std::sync::MutexGuard<'static, HashMap<String, u32>> {
+    counts()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Reserve one question slot for `run_id` without registering a pending
+/// elicitation entry. Used by `CappedCompletion` to enforce the per-run cap on
+/// model-emitted `Question` decisions without leaking `Pending` table rows.
+pub fn consume_budget_slot(run_id: &str) -> Result<u32, AskUserError> {
+    let mut slots = lock_counts();
+    let count = slots.entry(run_id.to_string()).or_insert(0);
+    if *count >= MAX_QUESTIONS_PER_RUN {
+        return Err(AskUserError::CapExceeded);
+    }
+    *count += 1;
+    Ok(*count)
+}
+
+/// Return one previously reserved question slot if question setup fails before
+/// parking on the host surface.
+pub(crate) fn rollback_budget_slot(run_id: &str) {
+    let mut slots = lock_counts();
+    if let Some(count) = slots.get_mut(run_id) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            slots.remove(run_id);
+        }
+    }
+}
+
 /// Same as [`begin`], tagging the elicitation ledger with an explicit channel
 /// (AskUser vs Form) so concurrent host surfaces do not cross-label.
 pub fn begin_on_channel(
@@ -77,14 +108,7 @@ pub fn begin_on_channel(
     if options.len() > MAX_OPTIONS {
         return Err(AskUserError::Invalid("too many options"));
     }
-    let mut slots = counts().lock().expect("ask-user counts");
-    let count = slots.entry(run_id.to_string()).or_insert(0);
-    if *count >= MAX_QUESTIONS_PER_RUN {
-        return Err(AskUserError::CapExceeded);
-    }
-    *count += 1;
-    let sequence = *count;
-    drop(slots);
+    let sequence = consume_budget_slot(run_id)?;
     let question = UserQuestionV1 {
         schema: USER_QUESTION_SCHEMA.to_string(),
         question_id: format!("{question_id}-{sequence}"),
@@ -93,14 +117,7 @@ pub fn begin_on_channel(
         allow_free_text,
     };
     if let Err(error) = crate::elicitation::begin(&question.question_id, channel) {
-        let mut slots = counts().lock().expect("ask-user counts");
-        if let Some(count) = slots.get_mut(run_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                slots.remove(run_id);
-            }
-        }
-        drop(slots);
+        rollback_budget_slot(run_id);
         match error {
             crate::elicitation::ElicitationError::DuplicateId => {
                 return Err(AskUserError::ElicitationBusy);
@@ -112,6 +129,12 @@ pub fn begin_on_channel(
         }
     }
     Ok(question)
+}
+
+/// Release the per-run question budget entry once a run terminates so
+/// completed runs do not accumulate in process memory.
+pub fn release_run(run_id: &str) {
+    lock_counts().remove(run_id);
 }
 
 fn pending_answers() -> &'static Mutex<HashMap<String, String>> {
@@ -131,11 +154,18 @@ pub fn answer(question_id: &str, text: &str) -> bool {
     if question_id.trim().is_empty() || text.trim().is_empty() {
         return false;
     }
+    // Reject late answers for already-cancelled or already-resolved questions
+    // so they cannot sit in `ANSWERS` and poison a future run reusing an id.
+    if matches!(
+        crate::elicitation::resolve(question_id, text),
+        Err(crate::elicitation::ElicitationError::AlreadyTerminal)
+    ) {
+        return false;
+    }
     pending_answers()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(question_id.to_string(), text.to_string());
-    let _ = crate::elicitation::resolve(question_id, text);
     answer_notify().notify_waiters();
     false
 }

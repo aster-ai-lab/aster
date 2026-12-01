@@ -372,6 +372,12 @@ impl SessionCloseHandle {
             );
         }
 
+        // Release process-global session write claims and shell jobs once the
+        // session's execution has torn down so subsequent sessions in the same
+        // host are never permanently blocked by a closed session.
+        crate::external_observation::release_session(&self.session_id);
+        crate::shell_session::drop_session(&self.session_id);
+
         if let Some(hook) = &self.hook_executor {
             let duration_ms = self.started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
             let event = HookEvent::SessionEnd(SessionEndEvent {

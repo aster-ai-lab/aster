@@ -1743,6 +1743,105 @@ async fn goal_resume_reconciles_clean_orphan_slice_and_fails_closed_on_unsettled
         refused.reply
     );
 
+    // Case C: once that NeverReplay tool has a known settled `tool.result` (even with
+    // unverified workspace mutations and no `turn.complete`), the slice's execution outcome
+    // is known; `/goal resume` reconciles it as Interrupted and re-enables ticking while
+    // preserving the unsettled mutation debt for the recovery slice.
+    let result = aster_effect::ToolExecutionResultV1 {
+        schema: aster_effect::TOOL_RESULT_SCHEMA.into(),
+        identity: prepared.identity.clone(),
+        prepared_digest: prepared.digest().unwrap(),
+        outcome: aster_effect::ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: serde_json::json!({
+            "kind": "aster.fact.tool_result.v1",
+            "text": "wrote changed.rs",
+            "is_error": false,
+            "exit_code": 0,
+            "metadata": {}
+        })
+        .to_string()
+        .into(),
+        effects: aster_effect::ToolEffectObservationV1::complete(vec![
+            aster_effect::ToolPathChangeV1 {
+                path: "changed.rs".into(),
+                before: Some(aster_effect::ToolFileIdentityV1 {
+                    kind: aster_effect::ToolFileKind::Missing,
+                    content_digest: None,
+                    mode: None,
+                }),
+                after: aster_effect::ToolFileIdentityV1 {
+                    kind: aster_effect::ToolFileKind::File,
+                    content_digest: Some(format!(
+                        "sha256:{}",
+                        aster_core::content_digest::sha256_hex("fn changed() {}\n")
+                    )),
+                    mode: Some(0o644),
+                },
+            },
+        ]),
+    };
+    log.append(
+        &thread,
+        &[aster_effect::NewFact {
+            kind: "tool.result".into(),
+            key: "result:real-slice-1:settled".into(),
+            payload: serde_json::json!({ "receipt": result }),
+        }],
+        None,
+    )
+    .unwrap();
+
+    let recovered = crate::goal::apply_bound_goal(
+        &session,
+        &crate::goal::GoalOp::Resume,
+        crate::goal::GoalLanguage::English,
+        async |_| {},
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        recovered.tick,
+        "mutating slice with known settled tool receipts must reconcile and resume; reply={}",
+        recovered.reply
+    );
+    let after_mutating_resume = log.read(&thread).unwrap();
+    assert_eq!(
+        after_mutating_resume.last().unwrap().kind,
+        "aster.goal.slice.settled"
+    );
+    assert_eq!(
+        after_mutating_resume.last().unwrap().payload["body"]["outcome"],
+        "interrupted"
+    );
+    assert!(
+        !after_mutating_resume[before_unsettled_resume.len()..]
+            .iter()
+            .any(|fact| fact.kind == "turn.complete"),
+        "reconciling a mutating slice must not fabricate turn.complete for unverified mutations"
+    );
+    let def_after_resume = session.goal_definition().unwrap().unwrap();
+    let preview_after_resume = aster_core::goal_control::GoalControlCommandV1 {
+        kind: GoalCommandKindV1::Tick,
+        operation_id: "check-after-mutating-resume".into(),
+        goal_id: def_after_resume.binding.goal_id.clone(),
+        session_id: def_after_resume.binding.session_id.clone(),
+        workspace: def_after_resume.binding.workspace.clone(),
+        work_policy_digest: def_after_resume.binding.work_policy_digest.clone(),
+        expected_goal_revision: def_after_resume.binding.goal_revision,
+        expected_plan_revision: def_after_resume.plan_revision,
+        expected_goal_sequence: def_after_resume.goal_sequence,
+    };
+    assert_eq!(
+        session
+            .preview_goal_tick(&preview_after_resume)
+            .await
+            .unwrap(),
+        GoalTickDecisionV1::Advance,
+        "after reconciling a settled mutating slice, preview_goal_tick must Advance (not deadlock in Reconcile)"
+    );
+
     session.close().await;
 }
 

@@ -294,14 +294,32 @@ pub fn process_cmdline_args(pid: u32) -> Option<Vec<String>> {
         None
     }
 }
-/// True if `pid` is a aster process; pairs with [`kill_process_by_pid`] to avoid killing a recycled PID.
+fn matches_aster_process_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    stem == "aster"
+        || stem.starts_with("aster-")
+        || stem.starts_with("aster_")
+        || stem == "grok"
+        || stem.starts_with("grok-")
+        || stem.starts_with("grok_")
+}
+
+/// True if `pid` is an aster process; pairs with [`kill_process_by_pid`] to avoid killing a recycled PID.
 /// Best-effort on macOS/BSD (liveness-only via `kill -0`), exact on Linux (/proc cmdline) and Windows (image path).
 pub fn is_grok_process(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
         let cmdline_path = format!("/proc/{pid}/cmdline");
         match std::fs::read(&cmdline_path) {
-            Ok(data) => String::from_utf8_lossy(&data).contains("grok"),
+            Ok(data) => {
+                let first_arg = data.split(|&b| b == 0).next().unwrap_or(&[]);
+                let arg0 = String::from_utf8_lossy(first_arg);
+                std::path::Path::new(arg0.as_ref())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(matches_aster_process_name)
+            }
             Err(_) => false,
         }
     }
@@ -334,9 +352,11 @@ pub fn is_grok_process(pid: u32) -> bool {
         let Some(name) = buf.get(..size as usize) else {
             return false;
         };
-        String::from_utf16_lossy(name)
-            .to_ascii_lowercase()
-            .contains("grok")
+        let image_path = String::from_utf16_lossy(name);
+        std::path::Path::new(&image_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(matches_aster_process_name)
     }
     #[cfg(all(not(target_os = "linux"), not(windows)))]
     {
@@ -368,7 +388,7 @@ pub fn is_grok_process_strict(pid: u32) -> bool {
                     .filter(|line| !line.is_empty())
                     .and_then(|line| std::path::Path::new(line).file_name())
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.to_ascii_lowercase().contains("grok"))
+                    .is_some_and(matches_aster_process_name)
             }
             _ => false,
         }

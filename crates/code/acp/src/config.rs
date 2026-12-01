@@ -92,9 +92,12 @@ pub fn load_launch_config_with_overlays(
         Ok(layers) => {
             let layer_acls = layers
                 .iter()
-                .map(|layer| layer.acl.as_str())
+                .map(|layer| aster_core::config::LayerAcl {
+                    trusted: layer.kind.is_trusted(),
+                    acl: layer.acl.clone(),
+                })
                 .collect::<Vec<_>>();
-            let mut config = CodeConfig::from_acl_layers(&layer_acls).map_err(|error| {
+            let mut config = CodeConfig::from_layer_acls(&layer_acls).map_err(|error| {
                 let sources = layers
                     .iter()
                     .map(|layer| layer.path.display().to_string())
@@ -208,8 +211,14 @@ pub fn workspace_mcp_declarations(
     explicit_config: Option<&Path>,
 ) -> Result<Vec<WorkspaceMcpDeclaration>> {
     let layers = layer_sources(workspace, explicit_config)?;
-    let acls: Vec<&str> = layers.iter().map(|layer| layer.acl.as_str()).collect();
-    let mut config = CodeConfig::from_acl_layers(&acls)
+    let layer_acls: Vec<aster_core::config::LayerAcl> = layers
+        .iter()
+        .map(|layer| aster_core::config::LayerAcl {
+            trusted: layer.kind.is_trusted(),
+            acl: layer.acl.clone(),
+        })
+        .collect();
+    let mut config = CodeConfig::from_layer_acls(&layer_acls)
         .map_err(|error| anyhow!("failed to parse merged Aster ACL: {error}"))?;
     Ok(admit_workspace_layer(&mut config, &layers, workspace)?.workspace_mcp)
 }
@@ -742,9 +751,12 @@ fn trusted_default_model(layers: &[LayerSource]) -> Option<String> {
 fn withheld_workspace_orphaned_default(layers: &[LayerSource], model_id: &str) -> bool {
     let layer_acls = layers
         .iter()
-        .map(|layer| layer.acl.as_str())
+        .map(|layer| aster_core::config::LayerAcl {
+            trusted: layer.kind.is_trusted(),
+            acl: layer.acl.clone(),
+        })
         .collect::<Vec<_>>();
-    let Ok(mut full) = CodeConfig::from_acl_layers(&layer_acls) else {
+    let Ok(mut full) = CodeConfig::from_layer_acls(&layer_acls) else {
         return false;
     };
     full.overlay_duplicate_providers();

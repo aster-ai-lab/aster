@@ -338,6 +338,17 @@ impl WorkspaceServices {
         Arc::clone(&self.file_system)
     }
 
+    /// Count this task as a workspace-byte reader so catalog admission can wait.
+    ///
+    /// An idle guard is returned when this bundle has no manifest backend.
+    /// Catalog reads use a separate local backend and must not call this.
+    pub(crate) fn enter_tool_io(&self) -> super::retrieval::tool_io::ToolIoGuard {
+        self.lazy_lexical_backend
+            .as_ref()
+            .map(|backend| backend.enter_tool_io())
+            .unwrap_or_else(super::retrieval::tool_io::ToolIoGate::idle_guard)
+    }
+
     /// Optional compare-and-swap file system extensions.
     ///
     /// Returns `Some` when the backend supports version-aware writes (e.g.

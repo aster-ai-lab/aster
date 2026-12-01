@@ -50,6 +50,16 @@ pub fn render_blocks_to_markdown<'a>(blocks: impl IntoIterator<Item = &'a Render
                 out.push('\n');
                 last_was_agent = false;
             }
+            RenderBlock::GoalStatus(goal) => {
+                if in_tools_section {
+                    out.push('\n');
+                    in_tools_section = false;
+                }
+                out.push_str("## Goal\n\n");
+                out.push_str(goal.text());
+                out.push_str("\n\n");
+                last_was_agent = false;
+            }
             // Skip all non-conversation chrome: Thinking, System, SessionEvent, BgTask, Subagent, Btw, Stub, etc
             // A skipped Thinking block leaves `last_was_agent` set, so agent messages around it share one header
             _ => {}

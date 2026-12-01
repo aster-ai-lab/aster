@@ -1,6 +1,9 @@
+use super::admission::LoadedAdmission;
 use super::catalog::WorkspaceChunkCatalog;
+use super::catalog_gate::CatalogReconcileGate;
 use super::eligibility::WorkspaceEligibilityPolicy;
 use super::reconcile::{CatalogReconcileReport, WorkspaceCatalogReconciler};
+use super::tool_io::ToolIoGate;
 use super::types::WorkspaceIndexError;
 use crate::workspace::{LocalWorkspaceManifest, WorkspaceFileChange, WorkspaceFileSystem};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,6 +96,10 @@ impl PersistentIndexCoordinator {
             updates,
             task: Mutex::new(Some(task)),
         })
+    }
+
+    fn loaded_admission(&self) -> Option<LoadedAdmission> {
+        self.index.loaded_admission()
     }
 
     fn submit(&self, snapshot: super::catalog::ChunkCatalogSnapshot) {
@@ -330,6 +337,8 @@ impl LocalWorkspaceCatalogRuntime {
         file_system: Arc<dyn WorkspaceFileSystem>,
         catalog: Arc<WorkspaceChunkCatalog>,
         persistent: Option<Arc<super::persistent::WorkspacePersistentIndex>>,
+        reconcile_gate: CatalogReconcileGate,
+        tool_io: ToolIoGate,
     ) -> Arc<Self> {
         let snapshots = manifest.subscribe();
         let changes = manifest.subscribe_changes();
@@ -354,11 +363,13 @@ impl LocalWorkspaceCatalogRuntime {
                     catalog,
                     WorkspaceEligibilityPolicy::default(),
                     file_system,
-                ),
+                )
+                .with_tool_io(tool_io),
                 snapshots,
                 changes,
                 lifetime,
                 persistent_coordinator,
+                reconcile_gate,
             )
             .in_current_span(),
         );
@@ -423,7 +434,20 @@ async fn run_catalog_updates(
     mut changes: broadcast::Receiver<WorkspaceFileChange>,
     lifetime: CancellationToken,
     persistent: Arc<OnceLock<Arc<PersistentIndexCoordinator>>>,
+    reconcile_gate: CatalogReconcileGate,
 ) {
+    // Session startup can hold the first reconcile until the session snapshot
+    // is durable. A released gate returns immediately. Cancellation must leave
+    // the loop so a closed session does not index after shutdown.
+    reconcile_gate.wait(&lifetime).await;
+    if lifetime.is_cancelled() {
+        return;
+    }
+    if let Some(coordinator) = persistent.get() {
+        if let Some(admission) = coordinator.loaded_admission() {
+            reconciler.offer_admission(admission);
+        }
+    }
     // Catalog runtime can start while the first scan is still in flight, or
     // after it already published (broadcast fans out only to live subscribers).
     // Poll live manifest state until the first non-empty revision so Windows

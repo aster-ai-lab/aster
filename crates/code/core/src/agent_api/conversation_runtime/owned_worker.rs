@@ -417,6 +417,13 @@ pub(super) async fn settle_owned_fact(
     execution: OwnedFactExecution,
     events: mpsc::Sender<AgentEvent>,
 ) -> Result<Option<AgentResult>> {
+    struct AskUserRunGuard(String);
+    impl Drop for AskUserRunGuard {
+        fn drop(&mut self) {
+            crate::ask_user::release_run(&self.0);
+        }
+    }
+    let _ask_user_run_guard = AskUserRunGuard(pinned.run.id().to_owned());
     let original = Arc::clone(&pinned.original);
     let host_cancellation = pinned
         .parts
@@ -523,7 +530,7 @@ pub(super) async fn settle_owned_fact(
         result.forced_stop = captured_forced_stop(&pinned.parts);
     }
     let mut accepted_step = None;
-    let mut goal_attestation = None;
+    let mut goal_attestation: Option<(Vec<crate::verification::VerificationReport>, bool)> = None;
     let mut goal_feedback = None;
     if let (Some(surface), Some(goal), Ok(result)) =
         (&pinned.parts.surface, &current_goal, &mut mapped)
@@ -535,15 +542,17 @@ pub(super) async fn settle_owned_fact(
             .clone();
         let mut fresh = Vec::new();
         surface.agent.merge_completion_attestor(&ledger, &mut fresh);
+        let mut judged = false;
         match crate::fact_control::assess_goal_step(surface, goal, result, fresh.first()).await {
-            Ok((prepared, usage, feedback)) => {
+            Ok((prepared, usage, feedback, step_judged)) => {
                 accepted_step = prepared;
                 goal_feedback = feedback;
+                judged = step_judged;
                 result.usage.accumulate(&usage);
             }
             Err(error) => mapped = Err(error),
         }
-        goal_attestation = Some(fresh);
+        goal_attestation = Some((fresh, judged));
     }
     mapped = settle_owned_capability_run(&pinned, mapped).await;
     pinned.parts.retire_fact_host_events();
@@ -575,7 +584,14 @@ pub(super) async fn settle_owned_fact(
         let no_new_mutation_reply = current_goal.is_none()
             && result.forced_stop.is_none()
             && !result.text.trim().is_empty();
-        let outcome = gate_result(&pinned.parts, result, goal_attestation.as_deref());
+        let goal_gate =
+            goal_attestation
+                .as_ref()
+                .map(|(reports, judged)| turn_outcome::GoalGateContext {
+                    attestation: reports.as_slice(),
+                    judged: *judged,
+                });
+        let outcome = gate_result(&pinned.parts, result, goal_gate);
         match (outcome, prior_mutation_digest.as_deref()) {
             (Err(error), Some(digest)) if no_new_mutation_reply => {
                 match error.downcast::<crate::harness_loop::UnverifiedMutation>() {

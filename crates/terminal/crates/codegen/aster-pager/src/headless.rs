@@ -685,6 +685,11 @@ async fn open_session_with_id(
         "session/new",
     )
     .await?;
+    anyhow::ensure!(
+        new_resp.session_id.0.as_ref() == session_id,
+        "agent ignored requested --session-id '{session_id}' and returned '{}'",
+        new_resp.session_id.0
+    );
     Ok(OpenedSession {
         session_id: new_resp.session_id,
         models: ModelState::from(new_resp.models),

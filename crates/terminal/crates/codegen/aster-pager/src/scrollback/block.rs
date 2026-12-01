@@ -11,10 +11,10 @@ use aster_pager_diff::DiffHunk;
 use super::blocks::mermaid_content::DiagramAffordance;
 use super::blocks::{
     AgentMessageBlock, BgTaskBlock, BtwBlock, ContextInfoBlock, EditToolCallBlock,
-    ExecuteToolCallBlock, LineRange, ListDirToolCallBlock, MemoryCaptureBlock, OtherToolCallBlock,
-    ReadToolCallBlock, SearchFileMatch, SearchToolCallBlock, SessionEvent, SessionEventBlock,
-    SubagentBlock, SubagentBlockKind, SystemMessageBlock, ThinkingBlock, ToolCallBlock,
-    UserPromptBlock, WorkflowBlock,
+    ExecuteToolCallBlock, GoalStatusBlock, LineRange, ListDirToolCallBlock, MemoryCaptureBlock,
+    OtherToolCallBlock, ReadToolCallBlock, SearchFileMatch, SearchToolCallBlock, SessionEvent,
+    SessionEventBlock, SubagentBlock, SubagentBlockKind, SystemMessageBlock, ThinkingBlock,
+    ToolCallBlock, UserPromptBlock, WorkflowBlock,
 };
 use super::types::{
     AccentStyle, BlockBackground, BlockContext, BlockOutput, DisplayMode, RenderedBlockOutput,
@@ -321,6 +321,8 @@ pub enum RenderBlock {
     ContextInfo(ContextInfoBlock),
     /// Debug-only generated memory details.
     MemoryCapture(MemoryCaptureBlock),
+    /// `/goal` status card. The source text stays intact; the layout is not markdown.
+    GoalStatus(GoalStatusBlock),
 }
 
 /// Delegate a method call to the inner block variant.
@@ -340,6 +342,7 @@ macro_rules! delegate_block {
             RenderBlock::Btw(b) => b.$method($($arg),*),
             RenderBlock::ContextInfo(b) => b.$method($($arg),*),
             RenderBlock::MemoryCapture(b) => b.$method($($arg),*),
+            RenderBlock::GoalStatus(b) => b.$method($($arg),*),
         }
     };
 }
@@ -544,6 +547,10 @@ impl RenderBlock {
 
     pub fn agent_message(text: impl Into<String>) -> Self {
         RenderBlock::AgentMessage(AgentMessageBlock::new(text))
+    }
+
+    pub fn goal_status(text: impl Into<String>) -> Self {
+        RenderBlock::GoalStatus(GoalStatusBlock::new(text))
     }
 
     pub fn memory_capture(
@@ -895,6 +902,7 @@ impl RenderBlock {
             | RenderBlock::ContextInfo(_)
             | RenderBlock::MemoryCapture(_) => None,
             RenderBlock::Btw(_) => Some(theme.accent_plan),
+            RenderBlock::GoalStatus(_) => Some(theme.accent_plan),
             RenderBlock::Stub(block) => Some(block.accent_color),
         }
     }
@@ -948,6 +956,7 @@ impl RenderBlock {
                 | RenderBlock::ToolCall(ToolCallBlock::Edit(_))
                 | RenderBlock::ToolCall(ToolCallBlock::WebFetch(_))
                 | RenderBlock::ToolCall(ToolCallBlock::WebSearch(_))
+                | RenderBlock::GoalStatus(_)
         )
     }
 
@@ -974,6 +983,7 @@ impl RenderBlock {
             RenderBlock::ToolCall(ToolCallBlock::WebSearch(b)) => Some(b.copy_text()),
             RenderBlock::ToolCall(ToolCallBlock::IntegrationSearch(b)) => Some(b.copy_text()),
             RenderBlock::ToolCall(ToolCallBlock::UseTool(b)) => Some(b.copy_text()),
+            RenderBlock::GoalStatus(b) => Some(b.text().to_string()),
             _ => None,
         }
     }
@@ -1081,6 +1091,7 @@ impl RenderBlock {
             RenderBlock::Subagent(b) => line_widths_from_text(&b.description),
             RenderBlock::Btw(b) => line_widths_from_text(&b.question),
             RenderBlock::MemoryCapture(b) => line_widths_from_text(b.estimate_text()),
+            RenderBlock::GoalStatus(b) => line_widths_from_text(b.text()),
             // Prefer borrowed / static message over searchable join of a fresh String.
             RenderBlock::SessionEvent(b) => match &b.event {
                 SessionEvent::TurnOutcome { line } => line_widths_from_text(line),
@@ -1188,6 +1199,7 @@ impl RenderBlock {
             ]),
             RenderBlock::ContextInfo(b) => join_searchable([Some(b.model.clone())]),
             RenderBlock::MemoryCapture(b) => join_searchable([Some(b.searchable_text())]),
+            RenderBlock::GoalStatus(b) => join_searchable([Some(b.text().to_string())]),
             RenderBlock::ToolCall(tc) => tc.searchable_text(),
         }
     }

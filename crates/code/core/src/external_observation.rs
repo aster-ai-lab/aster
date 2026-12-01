@@ -221,12 +221,18 @@ pub fn is_interpreter_build_artifact(relative: &str) -> bool {
             .any(|component| component.as_os_str() == "__pycache__")
 }
 
+fn lock_dirty() -> std::sync::MutexGuard<'static, HashMap<PathBuf, String>> {
+    dirty()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub fn claim_write(session_id: &str, workspace: &Path, relative: &str) -> Result<(), String> {
     if is_interpreter_build_artifact(relative) {
         return Ok(());
     }
     let path = claim_identity(workspace, relative)?;
-    let mut guard = dirty().lock().expect("dirty paths");
+    let mut guard = lock_dirty();
     if let Some(owner) = guard.get(&path) {
         if owner != session_id {
             return Err(format!(
@@ -260,7 +266,7 @@ pub fn refuse_foreign_workspace_owner(
 ) -> Result<(), String> {
     let session_id = session_id.unwrap_or("").trim();
     let workspace = canonical_root(workspace);
-    let mut guard = dirty().lock().expect("dirty paths");
+    let mut guard = lock_dirty();
     let gone: Vec<PathBuf> = guard
         .iter()
         .filter(|(path, owner)| {
@@ -289,9 +295,7 @@ pub fn session_owns_write(session_id: &str, workspace: &Path, relative: &str) ->
     let Ok(path) = claim_identity(workspace, relative) else {
         return false;
     };
-    dirty()
-        .lock()
-        .expect("dirty paths")
+    lock_dirty()
         .get(&path)
         .is_some_and(|owner| owner == session_id)
 }
@@ -311,7 +315,7 @@ pub fn adopt_write_claim(
         return Err("write requires a session id".to_string());
     }
     let path = claim_identity(workspace, relative)?;
-    let mut guard = dirty().lock().expect("dirty paths");
+    let mut guard = lock_dirty();
     match guard.get(&path).map(String::as_str) {
         Some(owner) if owner == to_session || owner == from_session => {
             guard.insert(path, to_session.to_string());
@@ -332,7 +336,7 @@ pub fn release_write_claim(session_id: &str, workspace: &Path, relative: &str) {
     let Ok(path) = claim_identity(workspace, relative) else {
         return;
     };
-    let mut guard = dirty().lock().expect("dirty paths");
+    let mut guard = lock_dirty();
     if guard.get(&path).is_some_and(|owner| owner == session_id) {
         guard.remove(&path);
     }
@@ -361,10 +365,7 @@ pub fn settle_child_write_claims(
 }
 
 pub fn release_session(session_id: &str) {
-    dirty()
-        .lock()
-        .expect("dirty paths")
-        .retain(|_, owner| owner != session_id);
+    lock_dirty().retain(|_, owner| owner != session_id);
 }
 
 /// Releases every write claim for `session_id` when the child future ends,

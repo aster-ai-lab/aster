@@ -135,7 +135,7 @@ pub(super) fn emit_terminal_teardown_sequences(mode: ScreenMode, inline_cursor_r
 
 /// Bound on teardown writes when the stderr lock may be wedged: the panic hook, and a restore
 /// whose writer thread is still parked in its tty write after a timed-out join.
-const TEARDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const TEARDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Teardown still runs if draining fails, so terminal state is restored before returning that error.
 /// Draining first prevents a late frame after `LeaveAlternateScreen`; `fence` runs after teardown, still in raw mode, and
@@ -214,7 +214,7 @@ pub(super) fn restore_terminal(
 
 /// Run a best-effort teardown `f` on a helper thread, waiting at most `grace` for it.
 /// For paths where the stderr lock may be wedged (the panic hook; a restore whose writer thread is still parked in its tty write): an unbounded teardown would hang forever, never restoring raw mode. On timeout the helper is detached; the process is exiting anyway. Runs `f` inline if no thread can spawn.
-fn run_bounded_teardown(f: impl FnOnce() + Send + 'static, grace: std::time::Duration) {
+pub(super) fn run_bounded_teardown(f: impl FnOnce() + Send + 'static, grace: std::time::Duration) {
     // Shared slot so the closure survives a failed spawn for the inline fallback.
     let slot = std::sync::Arc::new(parking_lot::Mutex::new(Some(f)));
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();

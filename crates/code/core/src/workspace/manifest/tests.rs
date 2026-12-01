@@ -595,6 +595,105 @@ async fn deferred_manifest_keeps_fallback_search_ready_until_one_way_activation(
     assert!(ready.files.iter().any(|file| file.path == "src/main.rs"));
 }
 
+#[tokio::test]
+async fn deferred_scan_falls_back_then_matches_an_eager_scan() {
+    let _permit = crate::test_support::resource_intensive_test_permit().await;
+    let temp = tempfile::tempdir().unwrap();
+    write(&temp.path().join("visible.rs"), b"fn visible_marker() {}\n");
+    if git_available() {
+        run_git(temp.path(), &["init"]);
+        run_git(temp.path(), &["config", "core.autocrlf", "false"]);
+        write(&temp.path().join(".gitignore"), b"hidden.rs\n");
+        write(&temp.path().join("hidden.rs"), b"fn hidden_marker() {}\n");
+        run_git(temp.path(), &["add", "-f", "hidden.rs", ".gitignore"]);
+        run_git(
+            temp.path(),
+            &[
+                "-c",
+                "user.email=aster@example.com",
+                "-c",
+                "user.name=aster",
+                "commit",
+                "-m",
+                "track a gitignored file",
+            ],
+        );
+    }
+
+    let deferred = ManifestWorkspaceBackend::new_deferred(temp.path());
+    deferred.defer_initial_manifest_scan();
+    assert!(!deferred.manifest().is_active());
+    assert_eq!(deferred.manifest().snapshot().version, 0);
+    let started = std::time::Instant::now();
+    let glob = deferred
+        .glob(WorkspaceGlobRequest {
+            base: WorkspacePath::root(),
+            pattern: "**/*.rs".to_string(),
+        })
+        .await
+        .unwrap();
+    let grep = deferred
+        .grep(WorkspaceGrepRequest {
+            base: WorkspacePath::root(),
+            pattern: "visible_marker".to_string(),
+            glob: Some("**/*.rs".to_string()),
+            context_lines: 0,
+            case_insensitive: false,
+            max_output_size: 1024,
+        })
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "inactive manifest search waited on the git timeout"
+    );
+    assert!(glob
+        .matches
+        .iter()
+        .any(|path| path.as_str() == "visible.rs"));
+    assert_eq!(grep.match_count, 1);
+    assert_eq!(deferred.manifest().snapshot().version, 0);
+
+    deferred.activate_deferred_manifest_scan();
+    let eager = ManifestWorkspaceBackend::new(temp.path());
+    let deferred_paths = published_paths(&deferred).await;
+    let eager_paths = published_paths(&eager).await;
+    assert_eq!(deferred_paths, eager_paths);
+    assert!(deferred_paths.contains("visible.rs"));
+    if git_available() {
+        assert!(
+            deferred_paths.contains("hidden.rs"),
+            "git-added path missing from deferred scan: {deferred_paths:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dropping_the_manifest_hold_activates_the_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    write(&temp.path().join("src/main.rs"), b"fn main() {}\n");
+    let backend = ManifestWorkspaceBackend::new_deferred(temp.path());
+    backend.defer_initial_manifest_scan();
+    let manifest = backend.manifest();
+    assert!(!manifest.is_active());
+    drop(backend);
+    assert!(manifest.is_active());
+}
+
+async fn published_paths(backend: &ManifestWorkspaceBackend) -> HashSet<String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let snapshot = backend.manifest().snapshot();
+        if snapshot.version > 0 {
+            return snapshot.files.into_iter().map(|file| file.path).collect();
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("manifest scan did not publish");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[cfg(feature = "aster-vec-fts")]
 #[tokio::test]
 async fn automatic_persistent_retrieval_uses_portable_cold_admission() {

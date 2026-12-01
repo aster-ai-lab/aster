@@ -347,7 +347,12 @@ impl LlmClient for CodexLoginClient {
             // failures cannot be repaired by replaying the same Responses
             // request. Preserve the status as a typed terminal error so the
             // outer Agent loop does not turn a 402/401 into repeated calls.
-            if matches!(response.status, 400..=404) {
+            if matches!(response.status, 400..=404 | 413 | 422)
+                || crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                    response.status,
+                    &response.error_body,
+                )
+            {
                 return Err(anyhow::Error::new(
                     crate::llm::NonRetryableLlmError::from_status(
                         provider,
@@ -383,6 +388,7 @@ impl LlmClient for CodexLoginClient {
             while let Some(chunk) = tokio::select! {
                 biased;
                 _ = cancel_token.cancelled() => None,
+                _ = tx.closed() => None,
                 chunk = stream.next() => chunk,
             } {
                 let chunk = match chunk {
@@ -558,7 +564,13 @@ impl LlmClient for CodexLoginClient {
                                 let _ = tx.send(StreamEvent::Done(response)).await;
                                 return;
                             }
-                            "response.failed" | "error" => return,
+                            "response.failed" | "error" => {
+                                tracing::warn!(
+                                    event_type,
+                                    "Codex SSE stream reported terminal failure"
+                                );
+                                return;
+                            }
                             _ => {}
                         }
                     }
@@ -637,7 +649,13 @@ fn parse_tool_arguments(arguments: &str) -> Value {
     if arguments.trim().is_empty() {
         return json!({});
     }
-    serde_json::from_str(arguments).unwrap_or_else(|_| json!({}))
+    serde_json::from_str(arguments).unwrap_or_else(|error| {
+        let preview = super::sanitize::bound_malformed_tool_args_preview(arguments);
+        json!({
+            "__parse_error": error.to_string(),
+            "__raw_arguments": preview,
+        })
+    })
 }
 
 fn read_auth_file(path: &Path) -> Result<Value> {

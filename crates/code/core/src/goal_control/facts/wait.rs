@@ -29,7 +29,7 @@ type WaitFact = GoalFact<WaitBody>;
 /// A recorded slice has no original closeout, or an effect is unsettled.
 pub(crate) fn slice_unsettled(facts: &[Fact]) -> bool {
     !super::settle::unsettled_slices(facts).is_empty()
-        || crate::fact_control::has_unsettled_effects(facts)
+        || crate::fact_control::has_unknown_tool_outcomes(facts)
 }
 
 fn validate_request(command: &GoalWaitCommandV1) -> Result<(), GoalControlError> {

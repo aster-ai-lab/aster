@@ -23,7 +23,7 @@ mod jump;
 mod model_config;
 mod modes;
 pub(crate) mod notes;
-mod permissions;
+pub(crate) mod permissions;
 mod prompt;
 mod prompt_ack;
 mod queue;

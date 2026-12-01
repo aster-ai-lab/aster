@@ -359,3 +359,18 @@ fn unpacking_unknown_members_ask_for_a_reinstall_instead_of_a_half_pair() {
     assert!(error.contains("newer layout"), "{error}");
     assert!(error.contains("install.sh"), "{error}");
 }
+
+#[test]
+fn member_path_name_normalizes_relative_members_and_rejects_escapes() {
+    use std::path::Path;
+    assert_eq!(
+        super::member_path_name(Path::new("./embedding/potion-code-16M-v2.safetensors")).as_deref(),
+        Some("embedding/potion-code-16M-v2.safetensors")
+    );
+    assert_eq!(
+        super::member_path_name(Path::new("aster")).as_deref(),
+        Some("aster")
+    );
+    assert_eq!(super::member_path_name(Path::new("../escape")), None);
+    assert_eq!(super::member_path_name(Path::new("/abs/aster")), None);
+}

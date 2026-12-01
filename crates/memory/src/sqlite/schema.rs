@@ -14,8 +14,9 @@ pub fn apply(conn: &rusqlite::Connection) -> anyhow::Result<()> {
 }
 
 const DDL: &str = r#"
--- Enable WAL for better concurrent read/write performance.
+-- Enable WAL and busy timeout for concurrent readers/writers.
 PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 
 -- ── memories ────────────────────────────────────────────────────────────────

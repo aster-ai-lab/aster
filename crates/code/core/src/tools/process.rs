@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 const READ_CHUNK_BYTES: usize = 8 * 1024;
 const OUTPUT_HEAD_BYTES: usize = 64 * 1024;
-const PROCESS_SETTLEMENT_MS: u64 = 500;
+const PROCESS_SETTLEMENT_MS: u64 = 3_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OutputStream {
@@ -556,6 +556,7 @@ pub(crate) async fn read_process_output_cancellable(
             #[cfg(windows)]
             let owned = process_group.job.is_some();
             if !owned {
+                let _ = child.start_kill();
                 return Err(io::Error::other(
                     "command cancellation has no process-group owner",
                 ));

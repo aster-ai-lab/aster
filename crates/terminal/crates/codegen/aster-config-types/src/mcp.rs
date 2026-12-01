@@ -28,7 +28,7 @@ fn resolve_oauth_client_secret(env_var: Option<&String>) -> Option<String> {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum McpServerTransportConfig {
     Stdio {
@@ -62,6 +62,65 @@ pub enum McpServerTransportConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         oauth_scopes: Option<Vec<String>>,
     },
+}
+
+fn redacted_map_keys(map: &Option<HashMap<String, String>>) -> Option<Vec<&str>> {
+    map.as_ref().map(|entries| {
+        let mut keys: Vec<&str> = entries.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        keys
+    })
+}
+
+fn redact_url_for_debug(raw: &str) -> String {
+    let without_query = raw.split_once('?').map_or(raw, |(base, _)| base);
+    if let Some((scheme, rest)) = without_query.split_once("://")
+        && let Some((_, host_and_path)) = rest.split_once('@')
+    {
+        return format!("{scheme}://[REDACTED]@{host_and_path}");
+    }
+    if raw.contains('?') {
+        format!("{without_query}?[REDACTED]")
+    } else {
+        raw.to_string()
+    }
+}
+
+impl std::fmt::Debug for McpServerTransportConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => f
+                .debug_struct("Stdio")
+                .field("command", command)
+                .field("args", args)
+                .field("env_keys", &redacted_map_keys(env))
+                .field("cwd", cwd)
+                .finish(),
+            Self::StreamableHttp {
+                url,
+                transport_type,
+                bearer_token_env_var,
+                headers,
+                oauth_client_id,
+                oauth_client_secret_env_var,
+                oauth_scopes,
+            } => f
+                .debug_struct("StreamableHttp")
+                .field("url", &redact_url_for_debug(url))
+                .field("transport_type", transport_type)
+                .field("bearer_token_env_var", bearer_token_env_var)
+                .field("header_keys", &redacted_map_keys(headers))
+                .field("oauth_client_id", oauth_client_id)
+                .field("oauth_client_secret_env_var", oauth_client_secret_env_var)
+                .field("oauth_scopes", oauth_scopes)
+                .finish(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -815,5 +874,61 @@ mod tests {
             McpSetupResolution::Invalid(_)
         ));
         assert!(config.to_acp_mcp_server("x").is_none());
+    }
+
+    #[test]
+    fn mcp_server_config_debug_redacts_env_headers_and_url_credentials() {
+        let env_secret = "synthetic-mcp-env-secret-111";
+        let hdr_secret = "Bearer synthetic-mcp-header-222";
+        let url_secret = "synthetic-url-pass-333";
+        let query_secret = "synthetic-query-token-444";
+
+        let stdio = McpServerConfig {
+            transport: McpServerTransportConfig::Stdio {
+                command: "node".into(),
+                args: vec!["server.js".into()],
+                env: Some(HashMap::from([("API_KEY".into(), env_secret.into())])),
+                cwd: None,
+            },
+            enabled: true,
+            oauth: None,
+            setup: None,
+            startup_timeout_sec: None,
+            tool_timeout_sec: None,
+            tool_timeouts: None,
+            expose_image_base64: None,
+        };
+        let stdio_dbg = format!("{stdio:?}");
+        assert!(!stdio_dbg.contains(env_secret), "leaked env: {stdio_dbg}");
+        assert!(stdio_dbg.contains("API_KEY"), "{stdio_dbg}");
+
+        let http = McpServerConfig {
+            transport: McpServerTransportConfig::StreamableHttp {
+                url: format!(
+                    "https://user:{url_secret}@mcp.example.test/v1?api_key={query_secret}"
+                ),
+                transport_type: None,
+                bearer_token_env_var: None,
+                headers: Some(HashMap::from([("Authorization".into(), hdr_secret.into())])),
+                oauth_client_id: None,
+                oauth_client_secret_env_var: None,
+                oauth_scopes: None,
+            },
+            enabled: true,
+            oauth: None,
+            setup: None,
+            startup_timeout_sec: None,
+            tool_timeout_sec: None,
+            tool_timeouts: None,
+            expose_image_base64: None,
+        };
+        let http_dbg = format!("{http:?}");
+        assert!(!http_dbg.contains(hdr_secret), "leaked header: {http_dbg}");
+        assert!(
+            !http_dbg.contains(url_secret),
+            "leaked url cred: {http_dbg}"
+        );
+        assert!(!http_dbg.contains(query_secret), "leaked query: {http_dbg}");
+        assert!(http_dbg.contains("Authorization"), "{http_dbg}");
     }
 }

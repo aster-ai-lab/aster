@@ -355,6 +355,7 @@ pub fn render(
 pub enum Modal {
     Permission,
     Question,
+    Elicitation,
     Rewind,
     /// The "Subagents are still running. Stop them?" confirm shown when cancelling a turn with running subagents (`AgentView::cancel_turn_view`).
     Cancel,
@@ -362,22 +363,24 @@ pub enum Modal {
     Plan,
 }
 
-/// The active prompt-replacing modal, in the full-TUI render precedence (cancel-confirm > plan > permission > question > rewind), or `None`.
+/// The active prompt-replacing modal, matching `AgentView::key_owner` precedence
+/// (`Permission > Plan > Cancel > Question > Elicitation > Rewind`), or `None`.
 pub fn active_modal(agent: &AgentView) -> Option<Modal> {
-    // The cancel-turn confirm is checked first to match the input router
-    // The router intercepts keys for `cancel_turn_view` ahead of the question view (`AgentView::handle_input`)
-    if minimal_api::cancel_turn_view(agent).is_some() {
-        return Some(Modal::Cancel);
-    }
-    // Plan approval routes through the line viewer (kept open in minimal) and is mutually exclusive with permission/question in practice
-    if minimal_api::plan_approval_view(agent).is_some() {
-        return Some(Modal::Plan);
-    }
+    // Permission interrupts everything else (matches `AgentView::key_owner`).
     if !agent.permission_queue.is_empty() {
         return Some(Modal::Permission);
     }
+    if minimal_api::plan_approval_view(agent).is_some() {
+        return Some(Modal::Plan);
+    }
+    if minimal_api::cancel_turn_view(agent).is_some() {
+        return Some(Modal::Cancel);
+    }
     if minimal_api::question_view(agent).is_some() {
         return Some(Modal::Question);
+    }
+    if minimal_api::elicitation_view(agent).is_some() {
+        return Some(Modal::Elicitation);
     }
     if minimal_api::rewind_state(agent).is_some() {
         return Some(Modal::Rewind);
@@ -418,6 +421,13 @@ pub fn modal_height(modal: Modal, agent: &mut AgentView, screen_h: u16, content_
                 })
                 .unwrap_or(0)
         }
+        Modal::Elicitation => minimal_api::elicitation_view(agent)
+            .map(|ev| {
+                aster_pager::views::elicitation_view::elicitation_view_height(
+                    ev, screen_h, content_w,
+                )
+            })
+            .unwrap_or(0),
         Modal::Rewind => minimal_api::rewind_state(agent)
             .map(|rw| aster_pager::views::rewind::rewind_overlay_height(&rw.phase, screen_h))
             .unwrap_or(0),
@@ -446,6 +456,10 @@ pub fn render_modal(
     match modal {
         Modal::Permission => render_permission(buf, area, agent, theme),
         Modal::Question => render_question(buf, area, agent, theme, screen_h),
+        Modal::Elicitation => {
+            minimal_api::render_elicitation_modal(agent, buf, area, theme);
+            None
+        }
         Modal::Rewind => {
             if let Some(rw) = minimal_api::rewind_state(agent) {
                 aster_pager::views::rewind::render_rewind_overlay(buf, area, &rw.phase, true);
@@ -1053,5 +1067,28 @@ mod tests {
         assert_eq!(visible(3, 80, 3), 3);
         assert_eq!(content_target(0, 0, visible(3, 11, 40), 1, 1, 0, 40), 3);
         assert_eq!(content_target(0, 0, visible(3, 80, 2), 1, 1, 0, 5), 3);
+    }
+
+    #[test]
+    fn active_modal_surfaces_elicitation_and_matches_key_owner_precedence() {
+        use aster_pager::views::modal::CancelTurnViewState;
+
+        let mut agent = minimal_api::test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        assert_eq!(active_modal(&agent), None);
+
+        // Elicitation alone is surfaced as Modal::Elicitation.
+        minimal_api::open_test_elicitation_view(&mut agent, "Enter token");
+        assert_eq!(active_modal(&agent), Some(Modal::Elicitation));
+        assert!(modal_height(Modal::Elicitation, &mut agent, 30, 60) > 0);
+
+        // Cancel outranks Elicitation (matches AgentView::key_owner).
+        minimal_api::set_cancel_turn_view(
+            &mut agent,
+            Some(CancelTurnViewState {
+                active_idx: 0,
+                running_count: 1,
+            }),
+        );
+        assert_eq!(active_modal(&agent), Some(Modal::Cancel));
     }
 }

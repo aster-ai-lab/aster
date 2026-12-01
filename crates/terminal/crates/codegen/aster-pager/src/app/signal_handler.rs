@@ -191,8 +191,9 @@ pub(crate) fn force_exit(exit_code: i32) -> ! {
 /// Otherwise the user stares at a raw-mode, alt-screen, mouse-SGR terminal for that whole window.
 /// The writer thread is not reachable from here without a deadlock risk.
 fn shutdown_with_terminal_restore(exit_code: i32) -> ! {
-    // The graceful quit (or a prior teardown) already restored the terminal; skip teardown and just flush telemetry before exiting
-    if !TERMINAL_OWNED.load(Ordering::Acquire) {
+    // Atomically claim terminal teardown ownership so concurrent signal / panic / exit paths
+    // cannot both emit teardown escape sequences or race `disable_raw_mode`.
+    if !TERMINAL_OWNED.swap(false, Ordering::AcqRel) {
         flush_telemetry_and_exit(exit_code);
     }
     let mode = if SCREEN_MODE_FULLSCREEN.load(Ordering::Acquire) {
@@ -200,11 +201,13 @@ fn shutdown_with_terminal_restore(exit_code: i32) -> ! {
     } else {
         ScreenMode::Inline
     };
-    // Signal-path shutdown has no terminal handle, so fall back to the screen bottom for the final cursor position
-    crate::app::terminal_restore::emit_terminal_teardown_sequences(mode, None);
+    // Signal-path shutdown has no terminal handle and the writer thread may hold the stderr lock
+    // inside a blocked tty write, so bound the teardown write before restoring raw mode.
+    crate::app::terminal_restore::run_bounded_teardown(
+        move || crate::app::terminal_restore::emit_terminal_teardown_sequences(mode, None),
+        crate::app::terminal_restore::TEARDOWN_GRACE,
+    );
     let _ = crossterm::terminal::disable_raw_mode();
-    // Mark after teardown so concurrent paths see TERMINAL_OWNED == true until all escape sequences and tcsetattr have been written
-    TERMINAL_OWNED.store(false, Ordering::Release);
     // Best-effort unregister (non-blocking flock to avoid hanging).
     if let Some(ref sid) = *CURRENT_SESSION_ID.lock() {
         let _ = aster_active_sessions::try_unregister(sid);

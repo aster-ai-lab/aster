@@ -113,7 +113,11 @@ pub(crate) fn passes_custom_globs(
 /// instead, and checkouts owned by another workspace. Never asked about the
 /// workspace root, which holds the `.git` that would make it a checkout.
 pub(crate) fn skip_selection(dir: &Path) -> bool {
-    dir_named(dir, ".git") || dir_named(dir, ".sl") || is_another_workspace(dir)
+    dir_named(dir, ".git")
+        || dir_named(dir, ".sl")
+        || dir_named(dir, ".aster")
+        || dir_named(dir, ".aster-agent-retrievals")
+        || is_another_workspace(dir)
 }
 
 /// [`skip_selection`] applied to `dir` and to every directory between it and
@@ -137,6 +141,7 @@ fn configured_walker(root: &Path) -> WalkBuilder {
     let mut walker = WalkBuilder::new(root);
     walker
         .hidden(false)
+        .require_git(false)
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)

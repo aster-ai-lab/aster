@@ -1337,12 +1337,41 @@ impl ScopeGraphIndex {
     // Binary serialization (custom format with magic bytes)
     // ========================================================================
 
-    /// Save the index to a file in binary format.
+    /// Save the index to a file in binary format atomically (temp file + sync + rename).
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let file = std::fs::File::create(path)?;
-        let mut writer = std::io::BufWriter::new(file);
-        self.write_to(&mut writer)?;
-        writer.flush()
+        static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("goto_index.bin");
+        let temp_path =
+            path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+        let write_result = (|| -> io::Result<()> {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?;
+            let mut writer = std::io::BufWriter::new(file);
+            self.write_to(&mut writer)?;
+            writer.flush()?;
+            let file = writer
+                .into_inner()
+                .map_err(io::IntoInnerError::into_error)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&temp_path, path)?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&temp_path);
+        }
+        write_result
     }
 
     /// Load an index from a file. Returns None if format is unrecognized (legacy).

@@ -153,7 +153,7 @@ pub(crate) fn prepare_settlement(
             ));
         }
     }
-    if crate::fact_control::has_unsettled_effects(facts) {
+    if crate::fact_control::has_unknown_tool_outcomes(facts) {
         return Err(refused(
             GoalRefusal::ReceiptUnsettled,
             "slice execution outcome is unknown",
@@ -262,7 +262,7 @@ pub(super) fn fold_settle(
             )?
         || !consistent
         || refs != (body.completion_sequence, body.step_sequence)
-        || crate::fact_control::has_unsettled_effects(prefix)
+        || crate::fact_control::has_unknown_tool_outcomes(prefix)
         || stored.goal_id != current.binding.goal_id
         || stored.goal_revision != current.binding.goal_revision
         || stored.plan_revision != current.plan_revision

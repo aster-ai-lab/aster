@@ -489,3 +489,102 @@ async fn a_rejected_fact_confirmation_publishes_a_terminal_without_executing() {
         crate::AgentEvent::ToolExecutionStart { id, .. } if id == rejected_id
     )));
 }
+
+#[tokio::test]
+async fn sequential_runs_in_the_same_session_each_receive_a_fresh_question_budget() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut config = test_config();
+    config.memory = Some(crate::memory::MemoryConfig {
+        llm_extraction: false,
+        ..Default::default()
+    });
+    let agent = crate::Agent::from_config(config).await.unwrap();
+    let client = Arc::new(ScriptedClient {
+        seen: Default::default(),
+        responses: std::sync::Mutex::new(vec![
+            // Run 1: 3 questions + final text
+            tool_response(
+                "r1-q1",
+                "ask_user",
+                json!({"question":"Run 1 Q1?","allow_free_text":true}),
+            ),
+            tool_response(
+                "r1-q2",
+                "ask_user",
+                json!({"question":"Run 1 Q2?","allow_free_text":true}),
+            ),
+            tool_response(
+                "r1-q3",
+                "ask_user",
+                json!({"question":"Run 1 Q3?","allow_free_text":true}),
+            ),
+            text_response("Run 1 finished after 3 questions."),
+            // Run 2 in the SAME session: 3 more questions + final text
+            tool_response(
+                "r2-q1",
+                "ask_user",
+                json!({"question":"Run 2 Q1?","allow_free_text":true}),
+            ),
+            tool_response(
+                "r2-q2",
+                "ask_user",
+                json!({"question":"Run 2 Q2?","allow_free_text":true}),
+            ),
+            tool_response(
+                "r2-q3",
+                "ask_user",
+                json!({"question":"Run 2 Q3?","allow_free_text":true}),
+            ),
+            text_response("Run 2 finished after 3 questions."),
+        ]),
+    });
+    let session = session_for(
+        &agent,
+        workspace.path(),
+        "multi-run-question-budget",
+        Arc::clone(&client),
+        &crate::SessionOptions::new()
+            .with_permission_policy(crate::permissions::PermissionPolicy::new())
+            .with_planning_mode(crate::prompts::PlanningMode::Disabled)
+            .with_auto_delegation_enabled(false)
+            .with_continuation(false),
+    );
+
+    for (prompt, expected_text) in [
+        ("Run 1 prompt", "Run 1 finished after 3 questions."),
+        ("Run 2 prompt", "Run 2 finished after 3 questions."),
+    ] {
+        let (mut events, worker) = session.stream(prompt, None).await.unwrap();
+        let (asked, ended_text) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut asked = 0usize;
+            let mut ended_text = String::new();
+            while let Some(event) = events.recv().await {
+                match event {
+                    crate::AgentEvent::UserQuestion { question_id, .. } => {
+                        asked += 1;
+                        crate::ask_user::answer(&question_id, &format!("answer-{asked}"));
+                    }
+                    crate::AgentEvent::End { text, .. } => {
+                        ended_text = text;
+                    }
+                    crate::AgentEvent::Error { message } => {
+                        panic!("unexpected run error: {message}");
+                    }
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();
+            (asked, ended_text)
+        })
+        .await
+        .unwrap();
+        assert_eq!(asked, 3, "each run must allow 3 questions");
+        assert!(
+            ended_text.contains(expected_text),
+            "expected `{expected_text}`, got `{ended_text}`"
+        );
+    }
+
+    session.close().await;
+    agent.close().await;
+}

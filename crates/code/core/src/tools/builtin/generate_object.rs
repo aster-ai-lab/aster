@@ -71,6 +71,15 @@ impl Tool for GenerateObjectTool {
         "generate_object"
     }
 
+    fn capabilities(&self, _args: &Value) -> crate::tools::ToolCapabilities {
+        crate::tools::ToolCapabilities {
+            read_only: true,
+            cancellation_safe: true,
+            output_kind: crate::tools::ToolOutputKind::Structured,
+            ..crate::tools::ToolCapabilities::conservative()
+        }
+    }
+
     fn description(&self) -> &str {
         "Generate a JSON value (object, array, or scalar) matching the supplied JSON Schema."
     }

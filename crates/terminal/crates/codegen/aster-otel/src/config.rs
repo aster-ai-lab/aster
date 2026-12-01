@@ -17,13 +17,26 @@ pub struct OtelClientInfo {
     pub service_version: &'static str,
     pub app_entrypoint: &'static str,
 }
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct OtelExporterConfig {
     pub traces_url: String,
     pub extra_headers: Vec<(String, String)>,
     pub export_interval: Option<Duration>,
     pub timeout: Option<Duration>,
     pub enabled: bool,
+}
+
+impl std::fmt::Debug for OtelExporterConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let header_keys: Vec<&str> = self.extra_headers.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("OtelExporterConfig")
+            .field("traces_url", &self.traces_url)
+            .field("extra_header_keys", &header_keys)
+            .field("export_interval", &self.export_interval)
+            .field("timeout", &self.timeout)
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 pub(crate) fn build_base_resource(client: OtelClientInfo) -> opentelemetry_sdk::Resource {
     let OtelClientInfo {
@@ -221,5 +234,20 @@ mod tests {
             r.get(&Key::from("deployment.id")).map(|v| v.to_string()),
             Some("dep-9".to_string())
         );
+    }
+
+    #[test]
+    fn otel_exporter_config_debug_redacts_header_values() {
+        let secret = "Bearer synthetic-otel-secret-424242";
+        let cfg = OtelExporterConfig {
+            traces_url: "https://otel.example.test/v1/traces".to_string(),
+            extra_headers: vec![("Authorization".to_string(), secret.to_string())],
+            export_interval: None,
+            timeout: None,
+            enabled: true,
+        };
+        let rendered = format!("{cfg:?}");
+        assert!(!rendered.contains(secret), "leaked header: {rendered}");
+        assert!(rendered.contains("Authorization"), "{rendered}");
     }
 }

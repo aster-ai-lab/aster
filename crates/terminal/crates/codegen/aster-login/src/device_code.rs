@@ -58,7 +58,7 @@ fn detect_cli_surface() -> ClientSurface {
 
 /// Result of requesting a device code from the server.
 /// Callers display `verification_uri` and `user_code` to the user, then pass this struct to `complete_device_code_login`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DeviceCode {
     pub verification_uri: String,
     pub verification_uri_complete: Option<String>,
@@ -66,6 +66,25 @@ pub struct DeviceCode {
     device_code: String,
     interval: i32,
     expires_in: i64,
+}
+
+impl std::fmt::Debug for DeviceCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCode")
+            .field("verification_uri", &self.verification_uri)
+            .field(
+                "verification_uri_complete",
+                &self
+                    .verification_uri_complete
+                    .as_ref()
+                    .map(|_| "[REDACTED]"),
+            )
+            .field("user_code", &self.user_code)
+            .field("device_code", &"[REDACTED]")
+            .field("interval", &self.interval)
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
 }
 
 // --- Wire types (serde) ---
@@ -836,5 +855,30 @@ pub mod tests {
             .await
             .expect_err("expired_token must be an error");
         assert!(err.to_string().contains("expired"), "got: {err}");
+    }
+
+    #[test]
+    fn device_code_debug_redacts_secrets() {
+        let secret_code = "synthetic-device-code-99887766";
+        let secret_uri =
+            "https://auth.example.test/device?user_code=ABCD&token=synthetic-uri-token-1122";
+        let dc = super::DeviceCode {
+            verification_uri: "https://auth.example.test/device".to_string(),
+            verification_uri_complete: Some(secret_uri.to_string()),
+            user_code: "ABCD-EFGH".to_string(),
+            device_code: secret_code.to_string(),
+            interval: 5,
+            expires_in: 600,
+        };
+        let rendered = format!("{dc:?}");
+        assert!(
+            !rendered.contains(secret_code),
+            "leaked device_code: {rendered}"
+        );
+        assert!(
+            !rendered.contains("synthetic-uri-token-1122"),
+            "leaked verification_uri_complete: {rendered}"
+        );
+        assert!(rendered.contains("[REDACTED]"), "{rendered}");
     }
 }

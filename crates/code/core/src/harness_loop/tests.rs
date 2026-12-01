@@ -712,6 +712,79 @@ fn push_ignores_empty_paths() {
     assert!(ledger.is_empty());
 }
 
+/// A recorded exact after-identity keeps the judgment valid while the file is
+/// untouched. A `workspace` record from `observe_unseen_paths` carries no
+/// identity, so it must never be compared as if it had one: a path the agent
+/// did not change cannot make the judgment stale.
+#[test]
+fn observes_current_workspace_ignores_unseen_path_records_without_identity() {
+    use aster_effect::{
+        ToolEffectObservationV1, ToolExecutionOutcome, ToolExecutionResultV1, ToolFileIdentityV1,
+        ToolInvocationIdentityV1, ToolPathChangeV1, ToolPreparedV1, ToolRecoveryPolicy,
+        TOOL_PREPARED_SCHEMA, TOOL_RESULT_SCHEMA,
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("out.txt"), "exact bytes\n").unwrap();
+    // The exact on-disk identity, taken through the same observer the ledger
+    // uses when it re-checks the workspace.
+    let after: ToolFileIdentityV1 = crate::porcelain::observe_path_effects(
+        root.path(),
+        crate::porcelain::PathDelta {
+            paths: vec!["out.txt".to_string()],
+            incomplete: false,
+            budget_exceeded: false,
+            status_budget: false,
+        },
+    )
+    .changes
+    .remove(0)
+    .after;
+    let digest = aster_effect::tool_args_digest(&serde_json::json!({"path":"out.txt"})).unwrap();
+    let prepared = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: "call-observe".into(),
+            batch_index: 0,
+            admission: None,
+        },
+        tool_name: "write".into(),
+        original_args_digest: digest.clone(),
+        effective_args_digest: digest,
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    let receipt = ToolExecutionResultV1 {
+        schema: TOOL_RESULT_SCHEMA.into(),
+        identity: prepared.identity.clone(),
+        prepared_digest: prepared.digest().unwrap(),
+        outcome: ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: serde_json::json!("ok"),
+        effects: ToolEffectObservationV1::complete(vec![ToolPathChangeV1 {
+            path: "out.txt".into(),
+            before: None,
+            after,
+        }]),
+    };
+    let mut ledger = MutationLedger::default();
+    ledger.observe_tool_receipt("write", &receipt);
+    // Untouched workspace: the exact recorded identity still matches disk.
+    assert!(
+        ledger.observes_current_workspace(root.path()),
+        "an exact after-identity that still matches disk must keep the judgment valid"
+    );
+
+    // A scan saw a path the ledger did not know. That is bookkeeping, not a
+    // change to any recorded write, so it must not flip the judgment stale.
+    ledger.observe_unseen_paths(&["unrelated.txt".to_string()]);
+    assert!(
+        ledger.observes_current_workspace(root.path()),
+        "an identity-less `workspace` record must not make an untouched workspace stale"
+    );
+}
+
 #[test]
 fn model_visible_observation_covers_empty_and_already_tagged_output() {
     let observation = MutationObservationV1::diagnostics("src/a.rs", Some(1), vec!["warn".into()]);

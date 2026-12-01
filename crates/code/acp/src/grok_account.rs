@@ -23,8 +23,13 @@ use serde_json::Value;
 pub const PROVIDER_NAME: &str = "grok";
 
 const DEFAULT_BASE_URL: &str = "https://cli-chat-proxy.grok.com/v1";
-const TOKEN_AUTH_HEADER: &str = "aster-cli";
+/// Value the upstream proxy's auth middleware expects for a Grok CLI session
+/// token. `aster-cli` (the first-party Aster proxy's value) is rejected with
+/// HTTP 401 `x_xai_token_auth=unknown`; the version gate also requires a
+/// non-empty `x-grok-client-version` (else HTTP 426).
+const TOKEN_AUTH_HEADER: &str = "xai-grok-cli";
 const MIN_CLIENT_VERSION: &str = "0.1.202";
+const CLIENT_VERSION_HEADER: &str = "x-grok-client-version";
 const MAX_GROK_AUTH_BYTES: usize = 256 * 1024;
 const MAX_GROK_CACHE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_GROK_CONFIG_BYTES: usize = 256 * 1024;
@@ -353,7 +358,7 @@ fn provider_from_parts(
         "X-XAI-Token-Auth".to_string(),
         TOKEN_AUTH_HEADER.to_string(),
     );
-    headers.insert("x-grok-client-version".to_string(), client_version);
+    headers.insert(CLIENT_VERSION_HEADER.to_string(), client_version);
     if let Some(user_id) = credential.user_id.as_ref() {
         headers.insert("x-userid".to_string(), user_id.clone());
     }
@@ -496,11 +501,14 @@ mod tests {
             import
                 .provider
                 .headers
-                .get("x-grok-client-version")
+                .get(CLIENT_VERSION_HEADER)
                 .map(String::as_str),
             Some("1.0.41")
         );
         assert_eq!(import.provider.base_url.as_deref(), Some(DEFAULT_BASE_URL));
+        // The upstream proxy rejects the Aster first-party value with HTTP 401
+        // `x_xai_token_auth=unknown`; only the Grok CLI value authenticates.
+        assert_eq!(TOKEN_AUTH_HEADER, "xai-grok-cli");
     }
 
     #[test]

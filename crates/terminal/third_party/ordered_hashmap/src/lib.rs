@@ -133,10 +133,7 @@ impl<K: Eq + Hash + Clone, V> OrderedHashMap<K, V> {
     /// assert_eq!(ordered_map.get(&"key2".to_string()), Some(&25));
     /// ```
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        let map_ptr = &mut self.map as *mut HashMap<K, V>;
-        self.keys
-            .iter()
-            .filter_map(move |k| unsafe { (*map_ptr).get_mut(k) })
+        self.iter_mut().map(|(_, v)| v)
     }
 
     /// Returns an iterator over the keys in the ordered hash map.
@@ -188,7 +185,9 @@ impl<K: Eq + Hash + Clone, V> OrderedHashMap<K, V> {
         match self.map.entry(key.clone()) {
             StdEntry::Occupied(occupied) => Entry::Occupied(occupied),
             StdEntry::Vacant(vacant) => {
-                self.keys.push(key.clone());
+                if !self.keys.contains(&key) {
+                    self.keys.push(key);
+                }
                 Entry::Vacant(vacant)
             }
         }
@@ -208,10 +207,17 @@ impl<K: Eq + Hash + Clone, V> OrderedHashMap<K, V> {
     /// assert_eq!(ordered_map.get(&"key2".to_string()), Some(&25));
     /// ```
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
-        let map_ptr = &mut self.map as *mut HashMap<K, V>;
-        self.keys
-            .iter()
-            .filter_map(move |k| unsafe { (*map_ptr).get_mut(k).map(|v| (k, v)) })
+        let mut order: HashMap<&K, usize> = HashMap::with_capacity(self.keys.len());
+        for (idx, k) in self.keys.iter().enumerate() {
+            order.entry(k).or_insert(idx);
+        }
+        let mut pairs: Vec<(usize, (&K, &mut V))> = self
+            .map
+            .iter_mut()
+            .filter_map(|(k, v)| order.get(k).copied().map(|idx| (idx, (k, v))))
+            .collect();
+        pairs.sort_by_key(|(idx, _)| *idx);
+        pairs.into_iter().map(|(_, pair)| pair)
     }
 
     /// Returns a vector of the values in the map, in the order corresponding to their keys.
@@ -329,5 +335,32 @@ impl<K: Eq + Hash + Clone, V> IntoIterator for OrderedHashMap<K, V> {
             })
             .collect::<Vec<_>>()
             .into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_and_iter_mut_preserve_order_without_duplicate_keys() {
+        let mut map = OrderedHashMap::new();
+        map.insert("a".to_string(), 1);
+        // Dropping a vacant entry and calling entry() again must not duplicate keys.
+        let _ = map.entry("b".to_string());
+        map.entry("b".to_string()).or_insert(2);
+        map.insert("c".to_string(), 3);
+
+        let visited: Vec<String> = map
+            .iter_mut()
+            .map(|(k, v)| {
+                *v *= 10;
+                k.clone()
+            })
+            .collect();
+        assert_eq!(visited, vec!["a", "b", "c"]);
+        assert_eq!(map.get(&"a".to_string()), Some(&10));
+        assert_eq!(map.get(&"b".to_string()), Some(&20));
+        assert_eq!(map.get(&"c".to_string()), Some(&30));
     }
 }

@@ -246,13 +246,16 @@ impl CircuitBreaker {
     }
 
     fn trip(&self, prev: BreakerState, reason: &'static str) {
-        self.inner
-            .state
-            .store(BreakerState::Open as u8, Ordering::Release);
+        // Publish timestamp and reset probe budget BEFORE storing `Open` so a
+        // concurrent `check_open()` cannot observe a stale `opened_at_millis`
+        // and race `Open -> HalfOpen` before `half_open_probes` is cleared.
         self.inner
             .opened_at_millis
             .store(self.elapsed_millis(), Ordering::Release);
         self.inner.half_open_probes.store(0, Ordering::Release);
+        self.inner
+            .state
+            .store(BreakerState::Open as u8, Ordering::Release);
         // Mirror after the authoritative state store.
         self.inner.is_open_fast.store(true, Ordering::Release);
         if prev != BreakerState::Open {

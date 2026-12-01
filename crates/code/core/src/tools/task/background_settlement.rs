@@ -44,11 +44,11 @@ pub(super) async fn retain(
         let child_thread = crate::fact_control::thread_for_session(&binding.child_session_id);
         let (facts, freeze) = child_log.read_freeze(&child_thread)?;
         // Every caller has already watched the child's own future return, so a
-        // log without `turn.complete` is a failed or cancelled child that cannot
-        // write again. Its externally observed workspace delta is what the parent
-        // must settle; requiring the child's own ledger closure here left the
-        // `workspace-child` obligation permanently undischargeable in the parent.
-        anyhow::ensure!(!facts.is_empty(), "background child has no original facts");
+        // log without `turn.complete` (including a child that failed during
+        // setup before writing its first fact) cannot write again. Its
+        // externally observed workspace delta is what the parent must settle;
+        // refusing to settle here would leave `workspace-child` permanently
+        // undischargeable in the parent.
         let child_terminal = if facts.last().is_some_and(|fact| fact.kind == crate::fact_control::TURN_COMPLETE_FACT_KIND) {
             "complete"
         } else {

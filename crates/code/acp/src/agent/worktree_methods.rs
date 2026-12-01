@@ -124,8 +124,9 @@ pub(super) async fn gc(args: &acp::ExtRequest) -> acp::Result<acp::ExtResponse> 
 
 pub(super) fn db_path(args: &acp::ExtRequest) -> acp::Result<acp::ExtResponse> {
     params::<serde_json::Value>(args)?;
+    let home = resolve_grok_home().map_err(internal)?;
     response(serde_json::json!({
-        "path": resolve_grok_home().map_err(internal)?.join("worktrees.db"),
+        "path": WorktreeDb::resolve_db_path(&home),
     }))
 }
 

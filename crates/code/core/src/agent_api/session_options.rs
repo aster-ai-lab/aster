@@ -753,6 +753,17 @@ impl SessionOptions {
         self
     }
 
+    /// Hold the session-owned catalog's first reconcile and the manifest scan
+    /// until the host activates them.
+    ///
+    /// Host-supplied workspace services are left running. [`crate::AgentSession::save`]
+    /// does not release the hold. The index still reaches the same admitted set
+    /// after the host releases it.
+    pub fn with_deferred_catalog_reconcile(mut self) -> Self {
+        self.defer_initial_catalog_reconcile = true;
+        self
+    }
+
     /// Enable session-bound Code Intelligence.
     ///
     /// The code_symbols, code_navigation, and code_diagnostics tools get a

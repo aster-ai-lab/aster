@@ -154,8 +154,9 @@ impl crate::agent::TurnEngine {
                     if let Some(tx) = event_tx {
                         let mut parked = false;
                         if form.interactive {
+                            let budget_scope = self.tool_context.run_id().or(session_id);
                             if let Some(question) =
-                                admit_surface_form(session_id, &tool_call.id, &form.prompt)
+                                admit_surface_form(budget_scope, &tool_call.id, &form.prompt)
                             {
                                 parked = tx
                                     .send(AgentEvent::UserQuestion {

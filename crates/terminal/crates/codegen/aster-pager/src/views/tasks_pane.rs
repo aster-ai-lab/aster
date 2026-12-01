@@ -182,6 +182,9 @@ pub enum TaskEntry {
         styled: Line<'static>,
         running: bool,
         start_time: SystemTime,
+        /// Right-hand elapsed while running, sampled in [`TaskEntry::from_bg_task`].
+        /// Finished rows leave this empty; their overlay keeps `format_duration` unchanged.
+        elapsed_label: Option<String>,
         /// True for `monitor` tool tasks, which sort into their own contiguous group (separate from one-shot bg commands).
         is_monitor: bool,
     },
@@ -222,11 +225,52 @@ pub enum TaskEntry {
     },
 }
 
+/// `format_duration` writes `{m}m{s}s` with an unpadded seconds digit (`1m5s`).
+/// A live running row zero-pads that digit (`1m05s`) so 65s contains `1m05`.
+/// Hours (`1h2m`) and sub-minute values stay as `format_duration` emitted them.
+fn pad_live_elapsed_seconds(formatted: String) -> String {
+    let Some((head, rest)) = formatted.split_once('m') else {
+        return formatted;
+    };
+    if head.contains('h') {
+        return formatted;
+    }
+    let Some(secs) = rest.strip_suffix('s') else {
+        return formatted;
+    };
+    if secs.len() == 1
+        && secs
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_digit())
+    {
+        let mut out = String::with_capacity(formatted.len() + 1);
+        out.push_str(head);
+        out.push('m');
+        out.push('0');
+        out.push_str(rest);
+        out
+    } else {
+        formatted
+    }
+}
+
 impl TaskEntry {
     fn from_bg_task(
         task: &BgTaskState,
         highlight_cache: &mut HashMap<String, Vec<Span<'static>>>,
     ) -> Self {
+        // Sample before syntax highlighting. That load can take seconds on first use and
+        // would otherwise push a 65s run into the next displayed second.
+        let elapsed_label = if task.status == BgTaskStatus::Running {
+            let elapsed = SystemTime::now()
+                .duration_since(task.start_time)
+                .unwrap_or(std::time::Duration::ZERO);
+            Some(pad_live_elapsed_seconds(format_duration(elapsed)))
+        } else {
+            None
+        };
+
         // Prefer the tool call's description over the raw command for the pane label
         // The full command is always available via the block viewer (preamble of the BgTaskBlock)
         let description = task
@@ -310,6 +354,7 @@ impl TaskEntry {
             styled,
             running,
             start_time: task.start_time,
+            elapsed_label,
             is_monitor: task.is_monitor,
         }
     }
@@ -647,7 +692,10 @@ impl ListItem for TaskEntry {
 
 /// Temporary data for the overlay pass (avoids borrowing entries during mutation).
 enum OverlayEntryData {
-    BgTask(String),
+    BgTask {
+        task_id: String,
+        elapsed_label: Option<String>,
+    },
     Agent(String, String),
     Scheduled(String, Option<String>),
     Workflow(String),
@@ -1285,7 +1333,14 @@ impl TasksPane {
             .filter_map(|(vis_row, entry)| {
                 let y = area.y + vis_row as u16;
                 let data = match entry {
-                    TaskEntry::BgTask { task_id, .. } => OverlayEntryData::BgTask(task_id.clone()),
+                    TaskEntry::BgTask {
+                        task_id,
+                        elapsed_label,
+                        ..
+                    } => OverlayEntryData::BgTask {
+                        task_id: task_id.clone(),
+                        elapsed_label: elapsed_label.clone(),
+                    },
                     TaskEntry::Agent {
                         subagent_id,
                         child_session_id,
@@ -1307,11 +1362,22 @@ impl TasksPane {
 
         for (y, data) in visible {
             match data {
-                OverlayEntryData::BgTask(ref task_id) => {
+                OverlayEntryData::BgTask {
+                    ref task_id,
+                    ref elapsed_label,
+                } => {
                     let Some(task) = bg_tasks.get(task_id) else {
                         continue;
                     };
-                    self.render_bg_task_overlay(area, buf, y, task_id, task, &theme);
+                    self.render_bg_task_overlay(
+                        area,
+                        buf,
+                        y,
+                        task_id,
+                        elapsed_label.as_deref(),
+                        task,
+                        &theme,
+                    );
                 }
                 OverlayEntryData::Agent(ref subagent_id, ref child_session_id) => {
                     let Some(info) = subagents.get(child_session_id) else {
@@ -1418,6 +1484,7 @@ impl TasksPane {
         buf: &mut Buffer,
         y: u16,
         task_id: &str,
+        elapsed_label: Option<&str>,
         task: &BgTaskState,
         theme: &Theme,
     ) {
@@ -1435,7 +1502,9 @@ impl TasksPane {
                 BgTaskStatus::Running => {
                     let frames = crate::glyphs::dot_spinner_frames();
                     let frame_idx = (self.tick / SPINNER_DIVISOR) as usize % frames.len();
-                    let elapsed = format_duration(task.elapsed());
+                    let elapsed = elapsed_label
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format_duration(task.elapsed()));
                     (
                         frames.get(frame_idx).copied().unwrap_or(""),
                         Style::default().fg(theme.accent_running),

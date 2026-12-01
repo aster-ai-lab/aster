@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex;
 
 const JOURNAL_FILE: &str = "memory-v2.journal";
@@ -340,7 +340,8 @@ async fn read_journal(
 
     loop {
         line.clear();
-        let bytes_read = reader
+        let bytes_read = (&mut reader)
+            .take((MAX_JOURNAL_RECORD_BYTES + 2) as u64)
             .read_until(b'\n', &mut line)
             .await
             .map_err(|error| persistence("read journal record", error))?;

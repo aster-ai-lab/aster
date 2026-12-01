@@ -581,7 +581,8 @@ async fn goal_step_late_artifact_drift_refuses_original_completion_and_progress(
             root: root.path().into(),
             calls: AtomicUsize::new(0),
         });
-        let (agent, session, client) = fixture(
+        let limits = super::automatic::policy(true, 8, 4, super::automatic::now_ms() + 600_000);
+        let (agent, session, client) = fixture_with(
             root.path(),
             true,
             options("goal-run")
@@ -590,6 +591,7 @@ async fn goal_step_late_artifact_drift_refuses_original_completion_and_progress(
                 .with_permission_policy(
                     crate::permissions::PermissionPolicy::new().allow("write(*)"),
                 ),
+            Some(limits),
         )
         .await;
         script(&client, true);
@@ -628,6 +630,22 @@ async fn goal_step_late_artifact_drift_refuses_original_completion_and_progress(
             .iter()
             .any(|f| f.kind == "aster.goal.step.accepted" || f.kind == "turn.complete"));
         assert!(crate::fact_control::has_unsettled_effects(&facts));
+        let settled = facts
+            .iter()
+            .rfind(|fact| fact.kind == "aster.goal.slice.settled")
+            .unwrap_or_else(|| panic!("{change}: judged drift must settle the slice"));
+        assert_eq!(
+            settled.payload["body"]["outcome"], "interrupted",
+            "{change}"
+        );
+        assert_eq!(
+            session
+                .preview_goal_tick(&super::automatic::request(&session, "preview-after-drift"))
+                .await
+                .unwrap(),
+            crate::goal_control::GoalTickDecisionV1::Advance,
+            "{change}: judged drift must not leave the goal in Reconcile"
+        );
         session.close().await;
         agent.close().await;
     }

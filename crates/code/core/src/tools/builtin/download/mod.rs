@@ -650,12 +650,16 @@ fn invalid_argument(message: &str) -> ToolOutput {
 }
 
 fn cancelled_output() -> ToolOutput {
-    typed_error(
+    // Download streams into a private temp file and drops it without touching
+    // the destination path on cancellation, so no workspace write occurred.
+    let mut output = typed_error(
         "Download cancelled",
         ToolErrorKind::Cancelled {
             op: "download".to_string(),
         },
-    )
+    );
+    output.metadata = Some(serde_json::json!({ "command_started": false }));
+    output
 }
 
 fn timeout_output(timeout: Duration) -> ToolOutput {

@@ -482,13 +482,27 @@ fn read_package(path: PathBuf, limits: PackageLimits) -> UseResult<NativeOfficeP
                 format!("OOXML package part '{name}' is too large for this platform."),
             )
         })?;
-        let mut bytes = Vec::with_capacity(capacity);
-        entry.read_to_end(&mut bytes).map_err(|error| {
-            package_error(
-                "use.office.package_invalid",
-                format!("Failed to decompress OOXML package part '{name}': {error}"),
-            )
-        })?;
+        // Cap pre-allocation and bound inflation strictly against `max_part_bytes`
+        // so a forged ZIP header claiming a tiny size cannot OOM before validation.
+        let mut bytes = Vec::with_capacity(capacity.min(64 * 1024));
+        let max_read = limits.max_part_bytes.saturating_add(1);
+        std::io::Read::take(&mut entry, max_read)
+            .read_to_end(&mut bytes)
+            .map_err(|error| {
+                package_error(
+                    "use.office.package_invalid",
+                    format!("Failed to decompress OOXML package part '{name}': {error}"),
+                )
+            })?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.max_part_bytes {
+            return Err(package_error(
+                "use.office.package_part_too_large",
+                format!(
+                    "OOXML package part '{name}' exceeds the {}-byte limit.",
+                    limits.max_part_bytes
+                ),
+            ));
+        }
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) != entry.size() {
             return Err(package_error(
                 "use.office.package_invalid",

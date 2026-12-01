@@ -93,6 +93,13 @@ pub mod user_message_chunk_meta {
     pub const MESSAGE_ID: &str = "messageId";
 }
 
+/// `AgentMessageChunk` / `ContentChunk._meta` keys stamped by aster-acp.
+/// The ACP crate duplicates [`agent_message_chunk_meta::GOAL_STATUS`]; it cannot depend on this crate.
+pub mod agent_message_chunk_meta {
+    /// When true, the chunk is a goal status card, not markdown prose.
+    pub const GOAL_STATUS: &str = "asterGoalStatus";
+}
+
 /// Extract the numeric counter from an `eventId` (`"{sessionId}-{counter}"`).
 /// The counter is the part after the last `-` (session ids themselves contain `-`).
 pub fn event_id_counter(event_id: &str) -> Option<u64> {
@@ -158,6 +165,11 @@ mod tests {
         assert!(!meta.is_replay);
         assert_eq!(meta.event_id.as_deref(), Some("sess-1-7"));
         assert_eq!(meta.event_seq, Some(7));
+    }
+
+    #[test]
+    fn goal_status_chunk_meta_key_is_stable() {
+        assert_eq!(agent_message_chunk_meta::GOAL_STATUS, "asterGoalStatus");
     }
 
     #[test]

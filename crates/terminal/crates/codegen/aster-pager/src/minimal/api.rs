@@ -533,6 +533,68 @@ pub fn rewind_state(v: &AgentView) -> Option<&RewindState> {
     v.rewind_state.as_ref()
 }
 
+/// `AgentView::elicitation_view`.
+pub fn elicitation_view(
+    v: &AgentView,
+) -> Option<&crate::views::elicitation_view::ElicitationViewState> {
+    v.elicitation_view.as_ref()
+}
+
+/// `AgentView::elicitation_view` (mutable: rendering updates field scroll/cursor state).
+pub fn elicitation_view_mut(
+    v: &mut AgentView,
+) -> Option<&mut crate::views::elicitation_view::ElicitationViewState> {
+    v.elicitation_view.as_mut()
+}
+
+/// Render the active MCP elicitation modal into `area` and refresh hit targets.
+pub fn render_elicitation_modal(v: &mut AgentView, buf: &mut Buffer, area: Rect, theme: &Theme) {
+    v.elicit_hits.clear();
+    if let Some(ev) = v.elicitation_view.as_mut() {
+        crate::views::elicitation_view::render_elicitation_view(
+            buf,
+            area,
+            ev,
+            theme,
+            true,
+            Some(&mut v.elicit_hits),
+        );
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_elicitation_view(
+    v: &mut AgentView,
+    state: Option<crate::views::elicitation_view::ElicitationViewState>,
+) {
+    v.elicitation_view = state;
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn open_test_elicitation_view(v: &mut AgentView, message: &str) {
+    use aster_tools::mcp_elicitation::{McpElicitExtRequest, McpElicitModeFields};
+    let req = McpElicitExtRequest {
+        require_nonempty: false,
+        session_id: "s1".into(),
+        tool_call_id: "tc-elicit".into(),
+        server_name: "demo".into(),
+        message: message.into(),
+        mode: McpElicitModeFields::Form {
+            requested_schema: Some(serde_json::json!({
+                "type": "object",
+                "properties": { "token": { "type": "string" } }
+            })),
+        },
+    };
+    v.elicitation_view =
+        Some(crate::views::elicitation_view::ElicitationViewState::from_request(req, None, None));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_cancel_turn_view(v: &mut AgentView, state: Option<CancelTurnViewState>) {
+    v.cancel_turn_view = state;
+}
+
 // ── AgentView method wrappers ────────────────────────────────────────────────
 
 /// [`AgentView::resolve_turn_activity`].

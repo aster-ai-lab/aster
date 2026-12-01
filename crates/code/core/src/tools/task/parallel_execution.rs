@@ -99,6 +99,7 @@ impl TaskExecutor {
                 returned_early: false,
                 timeout_ms: None,
                 min_success_count: None,
+                abandoned_task_ids: HashSet::new(),
             };
         }
 
@@ -262,18 +263,20 @@ impl TaskExecutor {
         } else {
             "Task did not return a result before parallel_task ended.".to_string()
         };
+        let mut abandoned_task_ids = HashSet::new();
         if timed_out || returned_early || active_count > 0 {
             let cancelled_indexes = active_indexes.values().copied().collect::<Vec<_>>();
             parallel_cancellation.cancel();
             settle_cancelled_parallel_tasks(&mut join_set, &mut active_indexes).await;
-            self.emit_abandoned_parallel_task_ends(
-                &cancelled_indexes,
-                &labels,
-                event_tx.as_ref(),
-                &unfinished_message,
-                Some(&parallel_lifecycle),
-            )
-            .await;
+            abandoned_task_ids = self
+                .emit_abandoned_parallel_task_ends(
+                    &cancelled_indexes,
+                    &labels,
+                    event_tx.as_ref(),
+                    &unfinished_message,
+                    Some(&parallel_lifecycle),
+                )
+                .await;
         }
 
         let results = results
@@ -300,6 +303,7 @@ impl TaskExecutor {
             returned_early,
             timeout_ms,
             min_success_count,
+            abandoned_task_ids,
         }
     }
 
@@ -314,7 +318,8 @@ impl TaskExecutor {
         event_tx: Option<&broadcast::Sender<AgentEvent>>,
         output: &str,
         lifecycle: Option<&ParallelTaskLifecycle>,
-    ) {
+    ) -> HashSet<String> {
+        let mut abandoned = HashSet::new();
         for &index in indexes {
             let Some((task_id, agent)) = labels.get(index) else {
                 continue;
@@ -324,6 +329,7 @@ impl TaskExecutor {
                     continue;
                 }
             }
+            abandoned.insert(task_id.clone());
             let event = AgentEvent::SubagentEnd {
                 task_id: task_id.clone(),
                 session_id: format!("task-run-{task_id}"),
@@ -355,6 +361,7 @@ impl TaskExecutor {
                 lifecycle.mark_ended(task_id);
             }
         }
+        abandoned
     }
 }
 
@@ -435,6 +442,7 @@ pub(super) struct ParallelTaskRun {
     pub(super) returned_early: bool,
     pub(super) timeout_ms: Option<u64>,
     pub(super) min_success_count: Option<usize>,
+    pub(super) abandoned_task_ids: HashSet<String>,
 }
 
 impl From<TaskResult> for StepOutcome {

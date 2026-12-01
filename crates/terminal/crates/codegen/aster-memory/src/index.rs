@@ -85,6 +85,14 @@ pub struct MemoryIndex {
     /// Whether sqlite-vec loaded successfully (FTS always available).
     vec_available: bool,
     embedding_dimensions: usize,
+    /// Fenced reindex claim token owned by this handle, cleared on release or drop.
+    active_claim: std::sync::Mutex<Option<String>>,
+}
+
+impl Drop for MemoryIndex {
+    fn drop(&mut self) {
+        self.release_claim();
+    }
 }
 
 impl MemoryIndex {
@@ -235,6 +243,7 @@ impl MemoryIndex {
             chunk_config: config,
             vec_available,
             embedding_dimensions: dimensions,
+            active_claim: std::sync::Mutex::new(None),
         })
     }
 
@@ -649,12 +658,16 @@ impl MemoryIndex {
     /// Uses an atomic UPDATE: succeeds only if unclaimed (empty) or stale (older than `stale_threshold_secs`).
     /// Under SQLite's serialized writer model, at most one agent wins.
     pub fn try_claim_reindex(&self, stale_threshold_secs: i64) -> bool {
+        static CLAIM_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let pid = std::process::id();
+        let nonce = CLAIM_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let claim_value = format!("{pid}:{now}");
+        // Keep the first `:` immediately before the Unix timestamp so the SQL
+        // stale-cutoff check (`SUBSTR(value, INSTR(value, ':') + 1)`) stays compatible.
+        let claim_value = format!("{pid}-{nonce}:{now}");
         let stale_cutoff = now - stale_threshold_secs;
 
         let rows = self
@@ -669,14 +682,30 @@ impl MemoryIndex {
                 0
             });
 
-        rows == 1
+        if rows == 1 {
+            *self
+                .active_claim
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(claim_value);
+            true
+        } else {
+            false
+        }
     }
 
-    /// Release the reindex claim. Call after reindex completes.
+    /// Release the reindex claim iff this handle's fenced token still owns it.
     pub fn release_claim(&self) {
-        let _ = self
-            .db
-            .execute("UPDATE meta SET value = '' WHERE key = 'reindex_claim'", []);
+        let token = self
+            .active_claim
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(claim_value) = token {
+            let _ = self.db.execute(
+                "UPDATE meta SET value = '' WHERE key = 'reindex_claim' AND value = ?1",
+                params![claim_value],
+            );
+        }
     }
 
     // -----------------------------------------------------------------------

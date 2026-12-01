@@ -407,6 +407,29 @@ where
     LexicalIndex::build(&documents, engine)
 }
 
+/// Bytes every successful lexical build for `engine` is known to include.
+///
+/// The portable floor is `size_of` of the index struct, which
+/// [`PortableLexicalIndex::build`] always adds. The aster-vec floor is one
+/// empty collection's measured estimate; zero means the measurement failed and
+/// callers must not skip a read. This is not a function of source size: token
+/// text can be much smaller than the file, so file size is not a lower bound.
+pub(crate) fn lexical_estimate_floor(engine: WorkspaceLexicalEngine) -> usize {
+    match engine {
+        WorkspaceLexicalEngine::Portable => size_of::<PortableLexicalIndex>(),
+        WorkspaceLexicalEngine::AsterVec => {
+            #[cfg(feature = "aster-vec-fts")]
+            {
+                super::aster_vec::empty_collection_estimate_floor()
+            }
+            #[cfg(not(feature = "aster-vec-fts"))]
+            {
+                0
+            }
+        }
+    }
+}
+
 pub(crate) struct LexicalPartition {
     index: LexicalIndex,
     chunks: Arc<[Arc<WorkspaceChunk>]>,

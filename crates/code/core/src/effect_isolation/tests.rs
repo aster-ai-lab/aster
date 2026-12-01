@@ -307,7 +307,11 @@ fn replay_of_the_same_digest_is_idempotent() {
     assert!(matches!(second, PromoteOutcome::Idempotent { .. }));
     assert_eq!(applied.load(Ordering::SeqCst), 1);
     state().lock().unwrap().bindings.remove("idem");
-    state().lock().unwrap().applied.remove("same");
+    state()
+        .lock()
+        .unwrap()
+        .applied
+        .retain(|(_, _, digest), _| digest != "same");
 }
 
 #[test]
@@ -345,7 +349,9 @@ fn replay_of_the_same_digest_from_another_session_does_not_apply_again() {
     let mut guard = state().lock().unwrap();
     guard.bindings.remove("idem-a");
     guard.bindings.remove("idem-b");
-    guard.applied.remove("shared-digest");
+    guard
+        .applied
+        .retain(|(_, _, digest), _| digest != "shared-digest");
 }
 
 #[tokio::test]

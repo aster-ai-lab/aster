@@ -23,7 +23,11 @@ impl AsterCodeAgent {
             return Err(acp::Error::internal_error()
                 .data("session snapshot recovery: snapshot store is missing"));
         }
-        let store = std::sync::Arc::new(FileSessionStore::new(directory).await.map_err(failed)?);
+        let store = std::sync::Arc::new(
+            FileSessionStore::new_recovering_corrupt_wal(directory)
+                .await
+                .map_err(failed)?,
+        );
         let snapshot = store
             .load_snapshot(session_id)
             .await

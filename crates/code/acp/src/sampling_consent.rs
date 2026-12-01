@@ -59,15 +59,17 @@ impl aster_core::mcp::SamplingApprover for SamplingConsentBridge {
             question,
             reply: reply_tx,
         };
-        // A closed consent surface is itself a refusal — never generate.
-        if self.asks.send(ask).await.is_err() {
-            return false;
-        }
-        match tokio::time::timeout(self.timeout, reply_rx).await {
-            Ok(Ok(true)) => true,
-            // Denial, dropped reply, or timeout: fail closed.
-            _ => false,
-        }
+        let wait = async {
+            // A closed consent surface is itself a refusal — never generate.
+            if self.asks.send(ask).await.is_err() {
+                return false;
+            }
+            matches!(reply_rx.await, Ok(true))
+        };
+        // Bound both queueing onto the consent channel and waiting for a reply.
+        tokio::time::timeout(self.timeout, wait)
+            .await
+            .unwrap_or(false)
     }
 }
 

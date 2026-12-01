@@ -269,6 +269,7 @@ fn scan_with_ignore(
     let excluded = excluded.to_vec();
     let walker = WalkBuilder::new(root)
         .hidden(false)
+        .require_git(false)
         .parents(true)
         .ignore(true)
         .git_ignore(true)
@@ -403,6 +404,10 @@ fn workspace_file(
         return None;
     }
     let full_path = root.join(&relative);
+    let sym_meta = std::fs::symlink_metadata(&full_path).ok()?;
+    if sym_meta.file_type().is_symlink() && !stays_in_workspace(root, &full_path) {
+        return None;
+    }
     let metadata = std::fs::metadata(&full_path).ok()?;
     if !metadata.is_file() {
         return None;
@@ -462,6 +467,12 @@ pub(super) fn path_has_noise_component(path: &Path) -> bool {
                 | ".next"
                 | "dist"
                 | ".DS_Store"
+                | ".pytest_cache"
+                | ".mypy_cache"
+                | ".ruff_cache"
+                | ".venv"
+                | ".gradle"
+                | "__pycache__"
         )
     })
 }

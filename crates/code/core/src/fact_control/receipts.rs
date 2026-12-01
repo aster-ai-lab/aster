@@ -529,9 +529,19 @@ pub(super) async fn prepare_tools_with_refusal(
             input_hook_ran,
         );
     }
+    let delegated_causal = !read_only
+        && local
+        && tools
+            .executor
+            .registry()
+            .get(&request.call.name)
+            .is_some_and(|tool| tool.delegates_causal_child_effects(&request.call.args));
     let mut executor = tools.as_ref().clone();
     executor.pre_tool_hook_resolved = true;
     executor.context = executor.context.with_native_artifact_verifications();
+    if delegated_causal {
+        executor.context = executor.context.with_delegated_child_effects();
+    }
     executor.context.fact_invocation = Some(prepared.identity.clone());
     let executor = Arc::new(executor);
     let execution_prepared = prepared.clone();
@@ -570,11 +580,26 @@ pub(super) async fn prepare_tools_with_refusal(
                     "tool_effect_unresolved: an earlier call became uncertain after batch preparation".into(), input_hook_ran)
                     .map_err(Exit::Fail);
             }
+            // Snapshot any already-ledgered unsettled paths whose on-disk
+            // identity drifted before this tool began so a fresh verification
+            // run after an external edit can durably re-observe stable state.
+            let drifted_before_start = if local && !read_only {
+                tools.ledger.as_ref().map(|ledger| {
+                    let recorded = ledger
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .observed_identities();
+                    observe_drifted_ledger_identities(tools.context.workspace.as_path(), &recorded)
+                })
+            } else {
+                None
+            };
             // A batch is prepared durably before any call executes. Its
             // prepared baseline is recovery evidence, not a per-call delta:
             // take this live boundary after the preceding call has settled.
-            // Read-only contracts never acquire another call's mutations.
-            let observation = if local && !read_only {
+            // Read-only contracts never acquire another call's mutations;
+            // native read-only specialty subagents report causal child effects.
+            let observation = if local && !read_only && !delegated_causal {
                 Some(crate::porcelain::Watch::start(tools.context.workspace.as_path()).await)
             } else {
                 None
@@ -582,25 +607,33 @@ pub(super) async fn prepare_tools_with_refusal(
             // Preserve a returned terminal result even if cancellation races
             // it. An interrupted execution remains explicitly uncertain.
             let output = tools.run(call.clone(), cancel.clone()).await;
-            let mut effects = match observation {
-                Some(watch) => {
-                    // Parallel HEAD moves during this call are not this tool's
-                    // effect. CommandSpan already attributes a HEAD-moving bash
-                    // through its git witness; this outer watch catches
-                    // unpublished working-tree writers only.
-                    watch
-                        .finish_effects_with_revision(tools.context.workspace.as_path(), false)
-                        .await
+            let mut effects = if delegated_causal {
+                tools.context.take_delegated_child_effects().unwrap_or_else(|| {
+                    ToolEffectObservationV1::incomplete(
+                        "tool_effect_observation_incomplete: delegated child did not report causal effects",
+                    )
+                })
+            } else {
+                match observation {
+                    Some(watch) => {
+                        // Parallel HEAD moves during this call are not this tool's
+                        // effect. CommandSpan already attributes a HEAD-moving bash
+                        // through its git witness; this outer watch catches
+                        // unpublished working-tree writers only.
+                        watch
+                            .finish_effects_with_revision(tools.context.workspace.as_path(), false)
+                            .await
+                    }
+                    None => crate::porcelain::observe_path_effects(
+                        tools.context.workspace.as_path(),
+                        crate::porcelain::PathDelta {
+                            paths: Vec::new(),
+                            incomplete: !read_only,
+                            budget_exceeded: false,
+                            status_budget: false,
+                        },
+                    ),
                 }
-                None => crate::porcelain::observe_path_effects(
-                    tools.context.workspace.as_path(),
-                    crate::porcelain::PathDelta {
-                        paths: Vec::new(),
-                        incomplete: !read_only,
-                        budget_exceeded: false,
-                        status_budget: false,
-                    },
-                ),
             };
             let (output, outcome, exit_code, child, source_incomplete, never_started) = match output
             {
@@ -683,21 +716,31 @@ pub(super) async fn prepare_tools_with_refusal(
             // freeze the next mutating call.
             if never_started {
                 effects = ToolEffectObservationV1::complete(Vec::new());
+            } else if !source_incomplete {
+                if let Some(drifted) = drifted_before_start.as_deref() {
+                    append_stable_pre_start_drift(
+                        tools.context.workspace.as_path(),
+                        &mut effects,
+                        drifted,
+                    );
+                }
             }
             if (outcome == ToolExecutionOutcome::Unknown
                 || (outcome == ToolExecutionOutcome::Cancelled
                     && !tools.context.cancellation_settled(exit_code)))
                 && !read_only
             {
-                effects
-                    .unresolved_external_operations
-                    .push(prepared.identity.key().map_err(Exit::Fail)?);
+                let key = prepared.identity.key().map_err(Exit::Fail)?;
+                if !effects.unresolved_external_operations.contains(&key) {
+                    effects.unresolved_external_operations.push(key);
+                }
             } else if source_incomplete && !never_started && !read_only {
                 // The exit may say success while the execution evidence is
                 // missing. That identity is the obligation, not the file list.
-                effects
-                    .unresolved_external_operations
-                    .push(prepared.identity.key().map_err(Exit::Fail)?);
+                let key = prepared.identity.key().map_err(Exit::Fail)?;
+                if !effects.unresolved_external_operations.contains(&key) {
+                    effects.unresolved_external_operations.push(key);
+                }
             }
             // A live workspace child is tracked separately until its durable
             // background terminal fact commits. Its id is exact bookkeeping.
@@ -813,6 +856,97 @@ pub(super) async fn prepare_tools_with_refusal(
         }
     });
     Ok(PreparedToolExecution { prepared, execute })
+}
+
+fn observe_drifted_ledger_identities(
+    root: &Path,
+    recorded: &std::collections::BTreeMap<String, aster_effect::ToolFileIdentityV1>,
+) -> Vec<(String, aster_effect::ToolFileIdentityV1)> {
+    if recorded.is_empty() {
+        return Vec::new();
+    }
+    let observed = crate::porcelain::observe_path_effects(
+        root,
+        crate::porcelain::PathDelta {
+            paths: recorded.keys().cloned().collect(),
+            incomplete: false,
+            budget_exceeded: false,
+            status_budget: false,
+        },
+    );
+    if observed.completeness != ToolObservationCompleteness::Complete {
+        return Vec::new();
+    }
+    observed
+        .changes
+        .into_iter()
+        .filter_map(|change| {
+            let expected = recorded.get(&change.path)?;
+            (expected != &change.after).then_some((change.path, change.after))
+        })
+        .collect()
+}
+
+fn append_stable_pre_start_drift(
+    root: &Path,
+    effects: &mut ToolEffectObservationV1,
+    drifted_before_start: &[(String, aster_effect::ToolFileIdentityV1)],
+) {
+    if drifted_before_start.is_empty()
+        || effects.completeness != ToolObservationCompleteness::Complete
+    {
+        return;
+    }
+    let candidates: Vec<(&str, &aster_effect::ToolFileIdentityV1)> = drifted_before_start
+        .iter()
+        .filter(|(path, _)| !effects.changes.iter().any(|change| change.path == *path))
+        .map(|(path, id)| (path.as_str(), id))
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let observed = crate::porcelain::observe_path_effects(
+        root,
+        crate::porcelain::PathDelta {
+            paths: candidates
+                .iter()
+                .map(|(path, _)| (*path).to_string())
+                .collect(),
+            incomplete: false,
+            budget_exceeded: false,
+            status_budget: false,
+        },
+    );
+    if observed.completeness != ToolObservationCompleteness::Complete {
+        return;
+    }
+    let after_by_path: std::collections::HashMap<String, aster_effect::ToolFileIdentityV1> =
+        observed
+            .changes
+            .into_iter()
+            .map(|change| (change.path, change.after))
+            .collect();
+    let mut stable_additions = Vec::new();
+    for (path, before_id) in candidates {
+        if after_by_path.get(path) == Some(before_id) {
+            stable_additions.push(aster_effect::ToolPathChangeV1 {
+                path: path.to_string(),
+                before: Some(before_id.clone()),
+                after: before_id.clone(),
+            });
+        }
+    }
+    if stable_additions.is_empty() {
+        return;
+    }
+    let mut candidate_effects = effects.clone();
+    candidate_effects.changes.extend(stable_additions);
+    candidate_effects
+        .changes
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    if !candidate_effects.exceeds_canonical_bound() && candidate_effects.validate().is_ok() {
+        *effects = candidate_effects;
+    }
 }
 
 fn is_malformed_read_batch_schema_denial(

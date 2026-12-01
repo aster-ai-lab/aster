@@ -638,6 +638,13 @@ impl Tool for BackgroundTool {
         })
     }
 
+    fn capabilities(&self, args: &serde_json::Value) -> crate::tools::ToolCapabilities {
+        if args.get("action").and_then(serde_json::Value::as_str) == Some("tail") {
+            return crate::tools::ToolCapabilities::read_only();
+        }
+        crate::tools::ToolCapabilities::conservative()
+    }
+
     fn validate_execution_available(
         &self,
         args: &serde_json::Value,
@@ -881,6 +888,7 @@ impl BackgroundTool {
         let timeout_ms = explicit_timeout_ms
             .unwrap_or(5_000)
             .min(BG_TAIL_MAX_WAIT_MS);
+        let cancellation = ctx.cancellation_token();
         if let Some(pattern) = wait_for {
             let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
             loop {
@@ -894,17 +902,18 @@ impl BackgroundTool {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     ring.iter().any(|line| line.contains(pattern))
                 };
-                if matched {
-                    break;
-                }
-                if task.status().is_some() {
+                if matched || task.status().is_some() || cancellation.is_cancelled() {
                     break;
                 }
                 if tokio::time::Instant::now() >= deadline {
                     break;
                 }
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                let _ = tokio::time::timeout(remaining, notified).await;
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => break,
+                    _ = tokio::time::timeout(remaining, notified) => {}
+                }
             }
         } else if let Some(wait_ms) = explicit_timeout_ms.filter(|&ms| ms > 0) {
             let initial_emitted = task.emitted.load(std::sync::atomic::Ordering::Relaxed);
@@ -916,12 +925,17 @@ impl BackgroundTool {
                 notified.as_mut().enable();
                 if task.emitted.load(std::sync::atomic::Ordering::Relaxed) > initial_emitted
                     || task.status().is_some()
+                    || cancellation.is_cancelled()
                     || tokio::time::Instant::now() >= deadline
                 {
                     break;
                 }
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                let _ = tokio::time::timeout(remaining, notified).await;
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => break,
+                    _ = tokio::time::timeout(remaining, notified) => {}
+                }
             }
         }
         let lines: Vec<String> = task

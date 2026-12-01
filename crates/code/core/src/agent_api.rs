@@ -619,6 +619,14 @@ pub struct SessionOptions {
     pub outcome_ledger: crate::outcome_memory::OutcomeLedger,
     /// A session that cannot write does not get an isolated worktree.
     pub read_only_session: bool,
+    /// Hold this session's first catalog reconcile and manifest scan until the
+    /// host calls [`AgentSession::activate_deferred_manifest`](crate::AgentSession::activate_deferred_manifest)
+    /// and [`AgentSession::release_deferred_catalog_reconcile`](crate::AgentSession::release_deferred_catalog_reconcile).
+    ///
+    /// Queries keep the revision-0 fallback until that reconcile publishes.
+    /// The admitted file set does not change. [`AgentSession::save`](crate::AgentSession::save)
+    /// does not release the hold. Dropping the owned backend does.
+    pub defer_initial_catalog_reconcile: bool,
 }
 
 // ============================================================================

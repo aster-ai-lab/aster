@@ -8,24 +8,64 @@ use std::time::SystemTime;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::RecursiveMode;
 
+fn is_git_metadata_subpath(rest: &[&str]) -> bool {
+    match rest {
+        [first] => {
+            first.starts_with("index")
+                || first.starts_with("HEAD")
+                || *first == "FETCH_HEAD"
+                || first.starts_with("packed-refs")
+                || *first == "gc.pid"
+        }
+        ["refs", ..] => true,
+        _ => false,
+    }
+}
+
 /// Permissive on purpose: lets `.git/index.lock` and `.git/gc.pid` through
 /// to drive the lock state machine. `crate::paths::classify_git_path` keeps
 /// them out of `GitMetaChanged`. Do not unify.
+/// Matches component-wise so Windows paths and linked worktrees
+/// (`.git/worktrees/<name>/{index,HEAD,refs,...}`) work identically.
 pub(crate) fn is_git_path_for_watcher(path: &Path) -> bool {
-    let s = path.to_string_lossy();
-    s.contains(".git/index")
-        || s.contains(".git/HEAD")
-        || s.contains(".git/FETCH_HEAD")
-        || s.contains(".git/refs/")
-        || s.contains(".git/packed-refs")
-        || s.contains(".git/gc.pid")
+    let parts: Vec<_> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect();
+    for (idx, part) in parts.iter().enumerate() {
+        if *part != ".git" {
+            continue;
+        }
+        let Some(rest) = parts.get(idx + 1..) else {
+            continue;
+        };
+        if is_git_metadata_subpath(rest) {
+            return true;
+        }
+        if let ["worktrees", _name, wt_rest @ ..] = rest
+            && is_git_metadata_subpath(wt_rest)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Sapling analogue of [`is_git_path_for_watcher`]: lets only `.sl/wlock` through.
 /// `.sl/dirstate` is not watched — a read-only `sl status` rewrites it without moving the parent.
 /// Watching it would turn every status into a refresh storm.
 pub(crate) fn is_sl_path_for_watcher(path: &Path) -> bool {
-    path.to_string_lossy().contains(".sl/wlock")
+    let parts: Vec<_> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect();
+    parts.windows(2).any(|w| w == [".sl", "wlock"])
 }
 
 /// True if `p`'s final component is exactly `name` (`.git`/`.sl`). Uses
@@ -167,4 +207,28 @@ pub(crate) fn per_dir_git_watches(git_dir: &Path) -> Vec<(PathBuf, RecursiveMode
         }
     }
     watches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_git_path_for_watcher_handles_worktree_metadata_and_non_git() {
+        assert!(is_git_path_for_watcher(Path::new("/repo/.git/index.lock")));
+        assert!(is_git_path_for_watcher(Path::new(
+            "/main/.git/worktrees/feat-1/index.lock"
+        )));
+        assert!(is_git_path_for_watcher(Path::new(
+            "/main/.git/worktrees/feat-1/HEAD"
+        )));
+        assert!(is_git_path_for_watcher(Path::new(
+            "/main/.git/worktrees/feat-1/refs/heads/feat"
+        )));
+        assert!(!is_git_path_for_watcher(Path::new(
+            "/main/.git/worktrees/feat-1/objects/pack/foo"
+        )));
+        assert!(is_sl_path_for_watcher(Path::new("/repo/.sl/wlock")));
+        assert!(!is_sl_path_for_watcher(Path::new("/repo/.sl/dirstate")));
+    }
 }

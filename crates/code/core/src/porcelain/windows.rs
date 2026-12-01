@@ -97,8 +97,13 @@ pub(super) fn directory_entries(
             break;
         }
         let name = entry.file_name();
-        // Runtime metadata directories are outside the observed source tree.
-        if name == ".git" || name == ".aster" {
+        // Runtime metadata and tool cache directories are outside the observed source tree.
+        if name == ".git"
+            || name == ".aster"
+            || name == ".kbox"
+            || name == ".aster-agent-retrievals"
+            || name == ".DS_Store"
+        {
             continue;
         }
         match open_node(&directory, &name)

@@ -56,12 +56,13 @@ pub(crate) async fn assess_goal_step(
     Option<crate::goal_control::PreparedDefinition>,
     crate::llm::TokenUsage,
     Option<crate::goal_control::GoalStepFeedback>,
+    bool,
 )> {
     if surface.cancel.is_cancelled() || result.forced_stop.is_some() {
-        return Ok((None, Default::default(), None));
+        return Ok((None, Default::default(), None, false));
     }
     let Some(run_id) = surface.run_id.as_deref() else {
-        return Ok((None, Default::default(), None));
+        return Ok((None, Default::default(), None, false));
     };
     let log = surface_fact_log(surface).map_err(|error| anyhow::anyhow!(error))?;
     let preparation = {
@@ -93,10 +94,10 @@ pub(crate) async fn assess_goal_step(
                         step_id: step.id.clone(),
                         remaining_criteria: vec![rejection.feedback_criterion().into()],
                     });
-            return Ok((None, Default::default(), feedback));
+            return Ok((None, Default::default(), feedback, false));
         }
         crate::goal_control::GoalStepPreparation::NoActiveGoal => {
-            return Ok((None, Default::default(), None));
+            return Ok((None, Default::default(), None, false));
         }
     };
     let workspace = surface.agent.tool_context_handle().workspace.clone();
@@ -105,7 +106,7 @@ pub(crate) async fn assess_goal_step(
         &reports,
         Some(&workspace),
     ) {
-        return Ok((None, Default::default(), None));
+        return Ok((None, Default::default(), None, false));
     }
     let step = prepared
         .definition
@@ -218,7 +219,9 @@ pub(crate) async fn assess_goal_step(
         step_id: step.id.clone(),
         remaining_criteria: judgment.remaining_criteria,
     };
-    Ok((accepted.then_some(prepared), usage, Some(feedback)))
+    // The judge ran. A negative judgment is still a judgment: later workspace
+    // drift must fail closed. NotAdmissible feedback above is not one.
+    Ok((accepted.then_some(prepared), usage, Some(feedback), true))
 }
 
 pub(crate) fn commit_goal_step(
@@ -264,7 +267,9 @@ pub(crate) fn commit_goal_step(
 /// step acceptance. `usage` is the completed Run's proven usage; after a cancel
 /// an in-flight provider call may be billed unseen, so usage stays unknown. An
 /// unknown tool outcome leaves the slice unsettled for the original receipt path.
-/// When that closeout completes the goal's closure, the owner records completion.
+/// A run id that recorded no slice still closes other known-outcome slices the
+/// owner left open, so a later prompt is not stranded in Reconcile. When that
+/// closeout completes the goal's closure, the owner records completion.
 pub(crate) fn settle_goal_slice(
     surface: &SessionSurface,
     goal: &crate::goal_control::DurableGoalDefinitionV1,
@@ -317,24 +322,67 @@ pub(crate) fn settle_goal_slice(
     ) {
         Ok(Some(pending)) => {
             log.append(&thread, &[pending], None)?;
-            let facts = log.read(&thread)?;
-            if let Some(completed) = crate::goal_control::prepare_completion(
+            append_goal_completion(surface, goal, &log, &thread)
+        }
+        Ok(None) => {
+            // `surface.run_id` recorded no slice, or that slice is already
+            // settled. Close any other admitted run by its fact id. Do not
+            // invent Interrupted when a tool outcome is still unknown, and do
+            // not append that refusal onto this turn's error.
+            match crate::goal_control::reconcile_slices(
                 &facts,
                 &surface.session_id,
                 &goal.binding.workspace,
                 goal.binding.work_policy_digest.as_deref(),
-            )? {
-                log.append(&thread, &[completed], None)?;
+            ) {
+                Ok(pending) if !pending.is_empty() => {
+                    log.append(&thread, &pending, None)?;
+                    append_goal_completion(surface, goal, &log, &thread)
+                }
+                Ok(_) => Ok(()),
+                Err(crate::goal_control::GoalControlError::Refused {
+                    refusal: crate::goal_control::GoalRefusal::ReceiptUnsettled,
+                    ..
+                }) => {
+                    tracing::warn!(
+                        run_id,
+                        "goal slice reconciliation left an open slice because a tool outcome is unknown"
+                    );
+                    Ok(())
+                }
+                Err(error) => Err(error.into()),
             }
-            Ok(())
         }
-        Ok(None)
-        | Err(crate::goal_control::GoalControlError::Refused {
+        Err(crate::goal_control::GoalControlError::Refused {
             refusal: crate::goal_control::GoalRefusal::ReceiptUnsettled,
             ..
-        }) => Ok(()),
+        }) => {
+            tracing::warn!(
+                run_id,
+                "goal slice settlement left the slice open because a tool outcome is unknown"
+            );
+            Ok(())
+        }
         Err(error) => Err(error.into()),
     }
+}
+
+fn append_goal_completion(
+    surface: &SessionSurface,
+    goal: &crate::goal_control::DurableGoalDefinitionV1,
+    log: &aster_effect::FileLog,
+    thread: &str,
+) -> Result<()> {
+    let facts = log.read(thread)?;
+    if let Some(completed) = crate::goal_control::prepare_completion(
+        &facts,
+        &surface.session_id,
+        &goal.binding.workspace,
+        goal.binding.work_policy_digest.as_deref(),
+    )? {
+        log.append(thread, &[completed], None)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn evidence_for_goal_step(
@@ -368,6 +416,14 @@ pub(crate) fn evaluate_goal_step_evidence(
         .iter()
         .position(|fact| fact.seq == run_sequence)
         .ok_or(GoalEvidenceRejection::RunNotFound)?;
+    // Seed the ledger with any unsettled mutations inherited from prior runs
+    // after the latest `turn.complete`, matching `replay_unsettled_mutations_from_facts`.
+    // Slice admission, verification reports, and judge observations stay strictly
+    // scoped to `&facts[start..]` so a run never inherits prior verification authority.
+    let prior_debt = receipts::fold_debt(&facts[..start]);
+    if prior_debt.integrity_invalid || !prior_debt.unresolved.is_empty() {
+        return Err(GoalEvidenceRejection::UnsettledEffects);
+    }
     let debt = receipts::fold_cache_evidence(&facts[start..]);
     if debt.integrity_invalid || !debt.unresolved.is_empty() || !debt.background_results.is_empty()
     {
@@ -378,6 +434,39 @@ pub(crate) fn evaluate_goal_step_evidence(
     }
     let mut ledger = crate::harness_loop::MutationLedger::default();
     ledger.bind_goal_continuation(continuation);
+    let prior_receipt_paths = prior_debt
+        .results
+        .iter()
+        .flat_map(|(_, result)| result.effects.changes.iter())
+        .chain(
+            prior_debt
+                .background_results
+                .iter()
+                .flat_map(|(_, effects)| effects.changes.iter()),
+        )
+        .map(|change| change.path.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let prior_unseen = prior_debt
+        .paths
+        .iter()
+        .filter(|path| !prior_receipt_paths.contains(path.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    ledger.observe_unseen_paths(&prior_unseen);
+    for projection in &prior_debt.projection_order {
+        match *projection {
+            receipts::ReceiptProjection::Tool(index) => {
+                if let Some((tool, result)) = prior_debt.results.get(index) {
+                    ledger.observe_tool_receipt(tool, result);
+                }
+            }
+            receipts::ReceiptProjection::Background(index) => {
+                if let Some((key, effects)) = prior_debt.background_results.get(index) {
+                    ledger.observe_background_receipt(key, effects);
+                }
+            }
+        }
+    }
     let mut current_reports: Vec<(&str, VerificationReport)> = Vec::new();
     let mut capability = None;
     for (tool, result) in &debt.results {

@@ -57,9 +57,14 @@ impl TeardownFence {
             | FenceDecision::SkipWriterWedged
             | FenceDecision::SkipNoFlags => None,
         };
-        // A fence that never read still owes the residue the legacy drain
-        if fence.is_none_or(|pop| matches!(pop.outcome, Unsupported | QueryFailed)) {
-            let _ = event_loop::drain_pending_events(LEGACY_DRAIN_QUIET, |_| false);
+        // A fence that never read still owes the residue the legacy drain, EXCEPT when the
+        // crossterm reader thread is still alive (racing stdin reads there is unsafe/blocked).
+        // Bound the legacy drain with an absolute deadline so continuous terminal events
+        // (e.g. mouse motion) cannot stall exit indefinitely.
+        if decision != FenceDecision::SkipReaderAlive
+            && fence.is_none_or(|pop| matches!(pop.outcome, Unsupported | QueryFailed))
+        {
+            let _ = event_loop::drain_pending_events_bounded(LEGACY_DRAIN_QUIET, |_| false);
         }
         TeardownFenceReport {
             decision,

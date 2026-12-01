@@ -897,16 +897,22 @@ fn index_files_within(root: &Path, cap: usize) -> FileIndex {
         };
         incomplete |= directory_failed;
         budget |= capped;
+        let has_cargo_manifest = found.iter().any(|(name, stat)| {
+            name.to_str().is_some_and(|name| {
+                name == "Cargo.toml" && node_stamp(name, stat).is_some_and(|stamp| stamp.kind == 0)
+            })
+        });
         for (name, stat) in found {
             visited += 1;
             if name == ".git"
                 || name == ".aster"
                 || name == ".aster-agent-retrievals"
                 || name == ".kbox"
+                || name == "__pycache__"
             {
                 continue;
             }
-            let path = dir.join(name);
+            let path = dir.join(&name);
             let Some(stamp) = path
                 .to_str()
                 .and_then(|relative| node_stamp(relative, &stat))
@@ -915,6 +921,11 @@ fn index_files_within(root: &Path, cap: usize) -> FileIndex {
                 continue;
             };
             if stamp.kind == 1 {
+                if name.to_str().is_some_and(|name| {
+                    is_non_git_build_or_cache_dir(root, &path, name, has_cargo_manifest)
+                }) {
+                    continue;
+                }
                 stack.push(path);
             }
             entries.push(stamp);
@@ -931,6 +942,37 @@ fn index_files_within(root: &Path, cap: usize) -> FileIndex {
         budget,
         content: None,
     }
+}
+
+/// Skip structurally verified build/cache directories in non-git workspaces so
+/// compiler caches (e.g. Cargo `target/` in multi-repo workspaces) neither
+/// exhaust [`NONGIT_WALK_CAP`] nor pollute the source mutation ledger.
+fn is_non_git_build_or_cache_dir(
+    root: &Path,
+    relative: &Path,
+    name: &str,
+    parent_has_cargo_manifest: bool,
+) -> bool {
+    let full = root.join(relative);
+    // Cache Directory Tagging Standard (Cargo, uv, pytest, ccache, sccache).
+    if full.join("CACHEDIR.TAG").is_file() {
+        return true;
+    }
+    // Cargo build output directory verified by a sibling Cargo.toml or
+    // Cargo's own .rustc_info.json marker. Plain `target/` directories without
+    // Cargo markers remain tracked.
+    if name == "target" && (parent_has_cargo_manifest || full.join(".rustc_info.json").is_file()) {
+        return true;
+    }
+    // Python virtual environments verified by PEP 405 `pyvenv.cfg`.
+    if (name == ".venv" || name == "venv") && full.join("pyvenv.cfg").is_file() {
+        return true;
+    }
+    // Standard tool cache / framework build metadata directories.
+    matches!(
+        name,
+        ".pytest_cache" | ".mypy_cache" | ".ruff_cache" | ".next" | ".gradle" | "__pycache__"
+    )
 }
 
 #[cfg(unix)]

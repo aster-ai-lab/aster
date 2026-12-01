@@ -1,6 +1,12 @@
 use super::*;
 use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+
+use crate::app::agent::{BgTaskState, BgTaskStatus};
+use crate::appearance::LayoutConfig;
 
 fn workflow_run(name: &str, status: &str) -> crate::views::workflows::WorkflowRunSnapshot {
     crate::views::workflows::WorkflowRunSnapshot {
@@ -130,4 +136,64 @@ fn active_to_paused_stays_visible_without_ticks_then_terminal_closes() {
         &terminal,
     );
     assert!(!pane.is_visible());
+}
+
+#[test]
+fn running_bg_task_renders_elapsed_since_start_time() {
+    // `TasksPane::new` pays first-use init (seconds). Start the 65s clock after that
+    // so sync still samples the 65s bucket (`1m05`).
+    let mut pane = TasksPane::new();
+    pane.overlay.show();
+    let start_time = SystemTime::now() - Duration::from_secs(65);
+    let task = BgTaskState {
+        task_id: "t-live".into(),
+        tool_call_id: String::new(),
+        command: "sleep 99".into(),
+        description: None,
+        cwd: String::new(),
+        output_file: String::new(),
+        status: BgTaskStatus::Running,
+        start_time,
+        end_time: None,
+        exit_code: None,
+        signal: None,
+        stdout: String::new(),
+        stdout_line_count: 0,
+        truncated: false,
+        pending_kill: false,
+        kill_requested_at: None,
+        scrollback_entry_id: None,
+        is_monitor: false,
+        restored_from_replay: false,
+    };
+    let mut bg_tasks = BTreeMap::new();
+    bg_tasks.insert(task.task_id.clone(), task);
+
+    pane.sync(&bg_tasks, &HashMap::new(), &HashMap::new(), &[]);
+
+    let width = 80u16;
+    let height = 16u16;
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = Buffer::empty(area);
+    pane.render(
+        area,
+        &mut buf,
+        false,
+        &LayoutConfig::default(),
+        &bg_tasks,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    let joined = (0..height)
+        .map(|y| {
+            (0..width)
+                .filter_map(|x| buf.cell((x, y)).map(|cell| cell.symbol().to_string()))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        joined.contains("1m05"),
+        "running entry must show elapsed since start_time, got:\n{joined}"
+    );
 }

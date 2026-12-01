@@ -365,9 +365,13 @@ impl AsterCodeAgent {
             return Err(acp::Error::invalid_params().data(message));
         }
         self.ensure_core_agent().await?;
-        let options = self
+        let mut options = self
             .session_options_for(session_id, &setup, &store_dir)
             .await?;
+        // Both new and resumed sessions defer the manifest scan and catalog
+        // reconcile. The caller releases them after the response is assembled.
+        // Resume does not save again. Model replacement does not use this path.
+        options = options.with_deferred_catalog_reconcile();
         let agent = self
             .core_agent
             .lock()
@@ -451,7 +455,6 @@ impl AsterCodeAgent {
             turn_queue: Arc::new(TurnQueue::new()),
             mcp_servers: setup.mcp_servers,
         };
-        start_workspace_indexing(&live);
         tracing::info!(
             target: "aster_acp::retrieval_phase",
             phase = "core_session",
@@ -558,6 +561,7 @@ impl AsterCodeAgent {
         &self,
         current: &LiveSession,
         setup: SessionSetup<'_>,
+        defer_workspace_index: bool,
         prepare: impl AsyncFnOnce(LiveSession) -> acp::Result<T>,
     ) -> acp::Result<T> {
         self.ensure_core_agent().await?;
@@ -566,6 +570,9 @@ impl AsterCodeAgent {
         let mut options = self
             .session_options_for(current.session.session_id(), &setup, &store_dir)
             .await?;
+        if defer_workspace_index {
+            options = options.with_deferred_catalog_reconcile();
+        }
         let agent = self
             .core_agent
             .lock()
@@ -786,6 +793,17 @@ pub(super) fn start_workspace_indexing(live: &LiveSession) {
         }
         .in_current_span(),
     );
+}
+
+/// Open aster-vec, start the deferred manifest scan, then admit catalog bytes.
+///
+/// Indexing is spawned first so its runtime parks on the catalog gate. The
+/// scan is activated next. The catalog hold is released last, so content
+/// reads wait until the scan can publish.
+pub(super) fn release_deferred_workspace_startup(live: &LiveSession) {
+    start_workspace_indexing(live);
+    live.session.activate_deferred_manifest();
+    live.session.release_deferred_catalog_reconcile();
 }
 
 /// The desired global set: baseline ∪ every live session's servers,

@@ -15,14 +15,37 @@ where
 {
     let opts = width_or_options.into();
     let mut lines: Vec<Range<usize>> = Vec::new();
+    let text_start = text.as_ptr() as usize;
+    let text_end = text_start + text.len();
+    let mut cursor = 0usize;
     for line in textwrap::wrap(text, opts).iter() {
         match line {
             Cow::Borrowed(slice) => {
-                let start = unsafe { slice.as_ptr().offset_from(text.as_ptr()) as usize };
-                let end = start + slice.len();
+                let slice_addr = slice.as_ptr() as usize;
+                // Guard against slices pointing outside `text` (e.g. static `""` slices
+                // returned by textwrap at zero or degenerate widths).
+                if slice_addr < text_start || slice_addr > text_end {
+                    continue;
+                }
+                let start = slice_addr - text_start;
+                let end = (start + slice.len()).min(text.len());
                 lines.push(start..end);
+                cursor = end;
             }
-            Cow::Owned(_) => panic!("wrap_ranges_trim: unexpected owned string"),
+            Cow::Owned(owned) => {
+                if owned.is_empty() {
+                    continue;
+                }
+                if let Some(rel) = text
+                    .get(cursor..)
+                    .and_then(|tail| tail.find(owned.as_str()))
+                {
+                    let start = cursor + rel;
+                    let end = start + owned.len();
+                    lines.push(start..end);
+                    cursor = end;
+                }
+            }
         }
     }
     lines
@@ -1511,5 +1534,16 @@ mod tests {
             visual.len(),
             ranges.len()
         );
+    }
+
+    #[test]
+    fn wrap_ranges_trim_handles_zero_width_and_non_ascii_without_panic() {
+        // Zero width triggers textwrap static empty slices; must not trigger UB or panic.
+        let ranges = wrap_ranges_trim("hello world 你好世界", 0);
+        for range in ranges {
+            assert!(range.end <= "hello world 你好世界".len());
+        }
+        let non_empty = wrap_ranges_trim("alpha beta gamma", 6);
+        assert!(!non_empty.is_empty());
     }
 }

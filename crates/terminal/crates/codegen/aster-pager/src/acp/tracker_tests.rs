@@ -136,6 +136,42 @@ fn streaming_agent_message() {
     assert_eq!(sb.len(), 1);
     assert!(tracker.current_agent_msg.is_some());
 }
+fn goal_status_chunk(text: &str) -> acp::SessionUpdate {
+    let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+        text.to_string(),
+    )))
+    .meta(Some(
+        [(
+            crate::acp::meta::agent_message_chunk_meta::GOAL_STATUS.to_string(),
+            serde_json::Value::Bool(true),
+        )]
+        .into_iter()
+        .collect(),
+    ));
+    acp::SessionUpdate::AgentMessageChunk(chunk)
+}
+#[test]
+fn goal_status_chunk_is_its_own_block() {
+    let mut sb = ScrollbackState::new();
+    let mut tracker = AcpUpdateTracker::new();
+    assert!(tracker.handle_update(agent_chunk("Hello"), &meta(), &mut sb));
+    assert!(tracker.handle_update(
+        goal_status_chunk("目标进行中\n已完成 0/5 项。"),
+        &meta(),
+        &mut sb,
+    ));
+    assert_eq!(sb.len(), 2);
+    let entries = sb.entries_in_range(0..sb.len());
+    assert!(matches!(entries[0].block, RenderBlock::AgentMessage(_)));
+    assert!(matches!(entries[1].block, RenderBlock::GoalStatus(_)));
+    assert!(tracker.current_agent_msg.is_none());
+    assert!(tracker.handle_update(agent_chunk("later"), &meta(), &mut sb));
+    assert_eq!(sb.len(), 3);
+    assert!(matches!(
+        sb.entry(2).unwrap().block,
+        RenderBlock::AgentMessage(_)
+    ));
+}
 #[test]
 fn agent_output_epoch_tracks_visible_live_output() {
     crate::appearance::cache::set_show_thinking_blocks(true);

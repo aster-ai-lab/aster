@@ -45,7 +45,7 @@ impl WireErrorType {
             "prior_verification_pending" => Self::PriorVerificationPending,
             "goal_plan_required" => Self::GoalPlanRequired,
             "goal_paused" => Self::GoalPaused,
-            "goal_refused" | "goal_waiting" => Self::GoalRefused,
+            "goal_refused" | "goal_waiting" | "goal.evidence_stale" => Self::GoalRefused,
             "goal_planning_timeout" => Self::GoalPlanningTimeout,
             "work_policy_invalid" => Self::WorkPolicyInvalid,
             "completion_gate" => Self::CompletionGate,
@@ -234,7 +234,9 @@ pub(crate) fn format_request_failure(
             wire,
         };
     }
-    if error_type == Some(WireErrorType::ToolEffectUnresolved) {
+    if error_type == Some(WireErrorType::ToolEffectUnresolved)
+        || raw.starts_with("Tool execution needs reconciliation")
+    {
         return FormattedRequestFailure {
             status: None,
             headline: "Tool execution needs reconciliation".into(),
@@ -328,6 +330,11 @@ fn classify(status: Option<u16>, wire: WireErrorType) -> Classified {
                 None,
                 Some("The server rejected this request."),
             ),
+            401 => (
+                "Authentication failed",
+                Some("Check your API key or run /config."),
+                Some("Your credentials were rejected by the provider."),
+            ),
             403 => (
                 "Request denied",
                 None,
@@ -420,6 +427,11 @@ fn classify(status: Option<u16>, wire: WireErrorType) -> Classified {
             "Server error",
             Some("Something went wrong on our side. Wait a minute and send again."),
             None,
+        ),
+        WireErrorType::Auth => (
+            "Authentication failed",
+            Some("Check your API key or run /config."),
+            Some("Your credentials were rejected by the provider."),
         ),
         WireErrorType::AuthTransient => (
             "Authentication temporarily unavailable",

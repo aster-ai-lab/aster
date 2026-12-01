@@ -230,6 +230,7 @@ async fn workspace_index_builds_asynchronously_after_acp_session_open_without_a_
         )
         .await
         .unwrap();
+    super::session_open::release_deferred_workspace_startup(&live);
     tokio::time::timeout(Duration::from_secs(15), async {
         while !workspace.join(".aster/index/CURRENT").is_file() {
             tokio::time::sleep(Duration::from_millis(20)).await;

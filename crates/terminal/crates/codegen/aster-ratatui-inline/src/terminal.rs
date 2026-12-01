@@ -127,6 +127,13 @@ impl<'a> From<OurFrame<'a>> for Frame<'a> {
             std::mem::size_of::<Frame>(),
             std::mem::size_of::<OurFrame>()
         );
+        assert_eq!(
+            std::mem::align_of::<Frame>(),
+            std::mem::align_of::<OurFrame>()
+        );
+        // SAFETY: `ratatui::Frame<'a>` has private fields and no public constructor in the
+        // pinned workspace `ratatui` version; `OurFrame<'a>` mirrors its exact field types
+        // and declarations, with size and alignment checked above.
         unsafe { std::mem::transmute(value) }
     }
 }
@@ -137,6 +144,12 @@ impl<'a> From<Frame<'a>> for OurFrame<'a> {
             std::mem::size_of::<Frame>(),
             std::mem::size_of::<OurFrame>()
         );
+        assert_eq!(
+            std::mem::align_of::<Frame>(),
+            std::mem::align_of::<OurFrame>()
+        );
+        // SAFETY: Inverse of `From<OurFrame<'a>> for Frame<'a>` over the same pinned
+        // `ratatui::Frame<'a>` layout, with size and alignment verified above.
         unsafe { std::mem::transmute(value) }
     }
 }

@@ -61,14 +61,16 @@ impl Tool for AskUserTool {
             .get("allow_free_text")
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
-        let question_id = format!(
-            "ask-{}-{}",
-            ctx.session_id.as_deref().unwrap_or("run"),
-            ctx.run_id().unwrap_or("0")
-        );
-        let run_id = ctx.session_id.as_deref().unwrap_or("run");
-        let event = match ask_user::begin(run_id, &question_id, question, &options, allow_free_text)
-        {
+        let session_id = ctx.session_id.as_deref().unwrap_or("run");
+        let budget_run_id = ctx.run_id().unwrap_or(session_id);
+        let question_id = format!("ask-{}-{}", session_id, ctx.run_id().unwrap_or("0"));
+        let event = match ask_user::begin(
+            budget_run_id,
+            &question_id,
+            question,
+            &options,
+            allow_free_text,
+        ) {
             Ok(event) => event,
             Err(AskUserError::CapExceeded) => {
                 return Ok(ToolOutput::error("ask_user question cap exceeded"));
@@ -89,7 +91,7 @@ impl Tool for AskUserTool {
                 form: None,
             });
         }
-        let thread = crate::fact_control::thread_for_session(run_id);
+        let thread = crate::fact_control::thread_for_session(session_id);
         let payload = serde_json::to_value(aster_effect::ModelDecision::Question {
             question_id: event.question_id.clone(),
             question: event.question.clone(),
@@ -99,10 +101,14 @@ impl Tool for AskUserTool {
         .unwrap_or_else(|error| serde_json::json!({ "kind": "text", "text": error.to_string() }));
         let log = match aster_effect::FileLog::open(crate::session_folder::effect_log_dir(
             &ctx.workspace,
-            run_id,
+            session_id,
         )) {
             Ok(log) => log,
-            Err(error) => return Ok(ToolOutput::error(error.to_string())),
+            Err(error) => {
+                let _ = crate::elicitation::cancel(&event.question_id);
+                ask_user::rollback_budget_slot(budget_run_id);
+                return Ok(ToolOutput::error(error.to_string()));
+            }
         };
         if let Err(error) = aster_effect::LogStore::append(
             &log,
@@ -114,6 +120,8 @@ impl Tool for AskUserTool {
             }],
             None,
         ) {
+            let _ = crate::elicitation::cancel(&event.question_id);
+            ask_user::rollback_budget_slot(budget_run_id);
             return Ok(ToolOutput::error(error.to_string()));
         }
         let content = serde_json::json!({
@@ -200,5 +208,60 @@ mod tests {
             visible.is_some_and(|text| text.contains("\"status\":\"parked\"") && text.contains("left")),
             "the parked question, including its options, is the tool result"
         );
+    }
+
+    #[tokio::test]
+    async fn ask_user_cap_is_scoped_per_run_not_per_session() {
+        let root = tempfile::tempdir().unwrap();
+        let session = format!("ask-per-run-{}", uuid::Uuid::new_v4());
+        let tool = AskUserTool;
+        let args = serde_json::json!({
+            "question": "Pick one?",
+            "options": ["a", "b"]
+        });
+
+        let run1 = format!("run-1-{}", uuid::Uuid::new_v4());
+        let ctx1 = ToolContext::new(root.path().to_path_buf())
+            .with_session_id(&session)
+            .with_run_id(&run1);
+        for index in 0..3 {
+            let out = tool.execute(&args, &ctx1).await.unwrap();
+            assert!(
+                out.success,
+                "run1 question {index} should succeed: {}",
+                out.content
+            );
+        }
+        let fourth = tool.execute(&args, &ctx1).await.unwrap();
+        assert!(
+            !fourth.success && fourth.content.contains("ask_user question cap exceeded"),
+            "fourth question in run1 must fail closed: {}",
+            fourth.content
+        );
+        ask_user::release_run(&run1);
+
+        // A second run in the exact same session must receive a fresh 3-question budget.
+        let run2 = format!("run-2-{}", uuid::Uuid::new_v4());
+        let ctx2 = ToolContext::new(root.path().to_path_buf())
+            .with_session_id(&session)
+            .with_run_id(&run2);
+        for index in 0..3 {
+            let out = tool.execute(&args, &ctx2).await.unwrap();
+            assert!(
+                out.success,
+                "run2 question {index} should succeed: {}",
+                out.content
+            );
+        }
+        let fourth_run2 = tool.execute(&args, &ctx2).await.unwrap();
+        assert!(
+            !fourth_run2.success
+                && fourth_run2
+                    .content
+                    .contains("ask_user question cap exceeded"),
+            "fourth question in run2 must still fail closed: {}",
+            fourth_run2.content
+        );
+        ask_user::release_run(&run2);
     }
 }

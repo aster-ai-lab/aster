@@ -1830,6 +1830,92 @@ async fn new_session_attaches_file_session_store() {
 }
 
 #[tokio::test]
+async fn workspace_release_does_not_save_and_new_session_saves_before_return() {
+    let root = std::env::temp_dir().join(format!("aster-acp-disk-quiet-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).expect("temp workspace");
+    let sessions_dir = root.join("sessions");
+    let mut launch = test_launch(Some(sessions_dir.clone()));
+    launch.workspace = root.clone();
+    let model = launch.model_id.clone();
+    let agent = AsterCodeAgent::new(launch);
+    let checked = async {
+        let live = agent
+            .open_core_session(
+                "disk-quiet-open",
+                SessionSetup {
+                    workspace: root.clone(),
+                    model_id: &model,
+                    effort: None,
+                    host: Default::default(),
+                    components: &[],
+                    mcp_servers: Vec::new(),
+                },
+                false,
+            )
+            .await?;
+        let before_release = snapshot_json_files(&sessions_dir);
+        super::session_open::release_deferred_workspace_startup(&live);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let after_release = snapshot_json_files(&sessions_dir);
+        live.session
+            .save()
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        let after_save = snapshot_json_files(&sessions_dir);
+        live.session.close().await;
+        acp::Agent::new_session(&agent, acp::NewSessionRequest::new(root.clone())).await?;
+        let after_new = snapshot_json_files(&sessions_dir);
+        Ok::<_, acp::Error>((before_release, after_release, after_save, after_new))
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&root);
+    let (before_release, after_release, after_save, after_new) = checked.expect("session startup");
+    assert!(
+        before_release.is_empty(),
+        "open_core_session wrote a snapshot before release"
+    );
+    assert_eq!(
+        before_release, after_release,
+        "releasing the deferred workspace startup saved the session"
+    );
+    assert!(
+        !after_save.is_empty(),
+        "explicit save must still write a snapshot"
+    );
+    assert!(
+        after_new.len() > after_save.len(),
+        "new_session must save before it returns"
+    );
+}
+
+fn snapshot_json_files(dir: &std::path::Path) -> Vec<(String, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir.join("v1").join("sessions")) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let modified = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .expect("snapshot mtime");
+        let bytes = std::fs::read(&path).expect("snapshot bytes");
+        out.push((
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            modified,
+            bytes,
+        ));
+    }
+    out.sort_by(|left, right| left.0.cmp(&right.0));
+    out
+}
+
+#[tokio::test]
 async fn set_session_model_replaces_a_live_session() {
     let root =
         std::env::temp_dir().join(format!("aster-acp-model-switch-{}", uuid::Uuid::new_v4()));
@@ -3605,4 +3691,46 @@ fn model_catalog_preserves_configured_limits_and_marks_unknown_context() {
         ),
         32_768
     );
+}
+
+#[tokio::test]
+async fn new_session_honors_meta_session_id_and_rejects_collisions_and_malformed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let mut launch = test_launch(None);
+    launch.workspace = root.clone();
+    let agent = AsterCodeAgent::new(launch);
+    let requested = uuid::Uuid::new_v4().to_string();
+
+    let mut req = acp::NewSessionRequest::new(root.clone());
+    req.meta = Some(
+        serde_json::json!({ "sessionId": requested })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    let created = acp::Agent::new_session(&agent, req)
+        .await
+        .expect("new_session with valid _meta.sessionId succeeds");
+    assert_eq!(created.session_id.0.as_ref(), requested.as_str());
+
+    // Duplicate requested sessionId must fail closed.
+    let mut dup_req = acp::NewSessionRequest::new(root.clone());
+    dup_req.meta = Some(
+        serde_json::json!({ "sessionId": requested })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    assert!(acp::Agent::new_session(&agent, dup_req).await.is_err());
+
+    // Malformed non-UUID sessionId must fail closed.
+    let mut bad_req = acp::NewSessionRequest::new(root.clone());
+    bad_req.meta = Some(
+        serde_json::json!({ "sessionId": "not-a-valid-uuid" })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    assert!(acp::Agent::new_session(&agent, bad_req).await.is_err());
 }

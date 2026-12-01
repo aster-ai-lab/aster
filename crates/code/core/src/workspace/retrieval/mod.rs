@@ -4,9 +4,11 @@
 //! providers. It is the single source of chunk boundaries for lexical and
 //! future semantic retrieval.
 
+mod admission;
 #[cfg(feature = "aster-vec-fts")]
 mod aster_vec;
 mod catalog;
+pub(crate) mod catalog_gate;
 mod chunk;
 mod chunking_strategy;
 mod collection;
@@ -27,6 +29,7 @@ mod semantic_query;
 mod semantic_runtime;
 mod semantic_status;
 mod semantic_types;
+pub(crate) mod tool_io;
 mod types;
 mod vector_contract;
 mod verification;

@@ -73,6 +73,10 @@ impl OpenAiClient {
                             .and_then(|v| RetryConfig::parse_retry_after(Some(v)));
                         if self.retry_config.is_retryable_status(status)
                             && !self.zhipu_account_exhausted(status, &resp.error_body)
+                            && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                                status.as_u16(),
+                                &resp.error_body,
+                            )
                         {
                             AttemptOutcome::Retryable {
                                 status,
@@ -143,6 +147,7 @@ impl OpenAiClient {
 
                     if let Err(error) = utf8_decoder.push_to(&chunk, &mut buffer) {
                         tracing::error!(%error, "OpenAI-compatible stream returned invalid UTF-8");
+                        stream_failed = true;
                         break;
                     }
 

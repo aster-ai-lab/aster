@@ -239,7 +239,7 @@ pub(super) async fn compact_handoff(
 ) -> String {
     let joined = messages.join("\n");
     let summary_token_limit = budget.summary_token_limit();
-    if joined.len() <= summary_token_limit.saturating_mul(4) {
+    if crate::llm::token_estimation::estimate_text_tokens(&joined) <= summary_token_limit {
         let mut carried = crate::compaction_carry::obligations_from_folded(messages);
         carried.durable_source = source.cloned();
         let handoff = crate::compaction_carry::seal_summary(&joined, &carried);

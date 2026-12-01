@@ -398,6 +398,8 @@ async fn catalog_runtime_seeds_from_an_already_scanned_manifest_with_persistent(
         file_system,
         std::sync::Arc::clone(&catalog),
         Some(std::sync::Arc::clone(&persistent)),
+        super::super::catalog_gate::CatalogReconcileGate::released(),
+        super::super::tool_io::ToolIoGate::new(),
     );
 
     tokio::time::timeout(Duration::from_secs(15), async {

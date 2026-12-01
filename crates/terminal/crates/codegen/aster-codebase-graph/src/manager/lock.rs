@@ -88,16 +88,22 @@ impl Drop for WorkspaceLockGuard {
         // Release in-memory lock
         release_in_memory_lock(&self.workspace, self.operation);
 
-        // Release file lock (only for exclusive operations)
-        if self.operation.is_exclusive()
-            && let Err(e) = std::fs::remove_file(&self.lock_file_path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                path = %self.lock_file_path.display(),
-                error = %e,
-                "Failed to remove lock file"
-            );
+        // Release file lock (only for exclusive operations, and only if this process still owns it)
+        if self.operation.is_exclusive() {
+            let owned = std::fs::read_to_string(&self.lock_file_path)
+                .ok()
+                .and_then(|c| parse_lock_file(&c))
+                .is_none_or(|(_, pid, _)| pid == std::process::id());
+            if owned
+                && let Err(e) = std::fs::remove_file(&self.lock_file_path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    path = %self.lock_file_path.display(),
+                    error = %e,
+                    "Failed to remove lock file"
+                );
+            }
         }
     }
 }
@@ -138,7 +144,26 @@ impl LockResult {
 pub fn try_lock(workspace: &Path, operation: IndexOperation) -> LockResult {
     let workspace = canonicalize_workspace(workspace);
     let lock_file_path = get_lock_file_path(&workspace);
+    try_lock_with_path(workspace, lock_file_path, operation)
+}
 
+/// Try to acquire a lock placing the cross-process lock file adjacent to
+/// `cache_path` (e.g. in the user cache directory instead of the workspace root).
+pub fn try_lock_for_cache(
+    workspace: &Path,
+    cache_path: &Path,
+    operation: IndexOperation,
+) -> LockResult {
+    let workspace = canonicalize_workspace(workspace);
+    let lock_file_path = cache_path.with_extension("lock");
+    try_lock_with_path(workspace, lock_file_path, operation)
+}
+
+fn try_lock_with_path(
+    workspace: PathBuf,
+    lock_file_path: PathBuf,
+    operation: IndexOperation,
+) -> LockResult {
     // Step 1: Check/acquire in-memory lock (fast path for same process)
     if !try_acquire_in_memory_lock(&workspace, operation) {
         tracing::debug!(
@@ -290,32 +315,12 @@ fn release_in_memory_lock(workspace: &Path, operation: IndexOperation) {
     }
 }
 
-/// Try to acquire a file-based lock for cross-process coordination.
+/// Try to acquire a file-based lock for cross-process coordination using atomic `create_new`.
 fn try_acquire_file_lock(
     lock_path: &Path,
     operation: IndexOperation,
 ) -> Result<(), (String, Option<u32>)> {
-    // Check if existing lock file is valid
-    if let Ok(contents) = std::fs::read_to_string(lock_path)
-        && let Some((op, pid, started)) = parse_lock_file(&contents)
-    {
-        // Check if lock is stale
-        let age = SystemTime::now()
-            .duration_since(started)
-            .unwrap_or(Duration::ZERO);
-
-        if age < operation.stale_timeout() && is_process_alive(pid) {
-            return Err((op, Some(pid)));
-        }
-        // Lock is stale - we can take over
-        tracing::debug!(
-            lock_path = %lock_path.display(),
-            stale_op = %op,
-            stale_pid = pid,
-            age_secs = age.as_secs(),
-            "Taking over stale lock"
-        );
-    }
+    use std::io::Write;
 
     // Create parent directory if needed
     if let Some(parent) = lock_path.parent()
@@ -328,15 +333,15 @@ fn try_acquire_file_lock(
         );
     }
 
-    // Write our lock file
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs();
     let contents = format!(
         "operation={}\npid={}\nstarted={}\nworkspace={}\n",
         operation.as_ref(),
         std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
+        now_secs,
         lock_path
             .parent()
             .and_then(|p| p.file_name())
@@ -344,7 +349,47 @@ fn try_acquire_file_lock(
             .unwrap_or("unknown")
     );
 
-    std::fs::write(lock_path, contents).map_err(|e| (format!("io_error: {}", e), None))
+    for attempt in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock_path)
+        {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(contents.as_bytes()) {
+                    let _ = std::fs::remove_file(lock_path);
+                    return Err((format!("io_error: {e}"), None));
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if let Ok(existing) = std::fs::read_to_string(lock_path)
+                    && let Some((op, pid, started)) = parse_lock_file(&existing)
+                {
+                    let age = SystemTime::now()
+                        .duration_since(started)
+                        .unwrap_or(Duration::ZERO);
+                    if age < operation.stale_timeout() && is_process_alive(pid) {
+                        return Err((op, Some(pid)));
+                    }
+                    tracing::debug!(
+                        lock_path = %lock_path.display(),
+                        stale_op = %op,
+                        stale_pid = pid,
+                        age_secs = age.as_secs(),
+                        "Taking over stale lock"
+                    );
+                } else if attempt > 0 {
+                    return Err(("lock_busy".to_string(), None));
+                }
+                // Remove stale/corrupt lock file and retry atomic creation once.
+                let _ = std::fs::remove_file(lock_path);
+            }
+            Err(e) => return Err((format!("io_error: {e}"), None)),
+        }
+    }
+
+    Err(("lock_contention".to_string(), None))
 }
 
 /// Parse a lock file's contents.

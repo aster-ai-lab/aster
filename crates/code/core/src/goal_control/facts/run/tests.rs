@@ -239,6 +239,8 @@ fn run_brief_preserves_full_goal_and_step_beyond_legacy_limits() {
     let brief = render_run_context(&view, "run-1").unwrap();
     assert!(!brief.contains("brief truncated") && tokens(&brief) <= 512);
     assert!(brief.contains(r#""accepted_steps":[],"#) && brief.contains(r#""remaining_steps":2"#));
+    assert!(brief.contains(r#""upcoming_steps":["b"]"#));
+    assert!(brief.contains("passing verification report"));
 
     view.goal.description = format!(
         "{}\nWrite the complete delivery report to /app/output/mutation.report.json",
@@ -270,6 +272,10 @@ fn run_brief_preserves_full_goal_and_step_beyond_legacy_limits() {
     ] {
         assert!(brief.contains(kept), "{kept}");
     }
+    assert!(
+        !brief.contains("upcoming_steps"),
+        "final step must not emit empty upcoming_steps"
+    );
 }
 
 mod continuation;

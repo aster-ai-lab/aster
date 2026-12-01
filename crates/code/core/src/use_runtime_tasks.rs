@@ -334,11 +334,26 @@ impl Tool for UseRuntimeTaskTool {
         }
     }
 
+    fn validate_execution_available(&self, args: &Value, _ctx: &ToolContext) -> anyhow::Result<()> {
+        let argv = parse_argv(args)?;
+        let request = UseRuntimeTaskRequestV1 {
+            schema: USE_RUNTIME_TASK_REQUEST_SCHEMA.to_owned(),
+            projection: self.projection.clone(),
+            invocation_id: "validate-invocation".to_owned(),
+            request_id: "validate-request".to_owned(),
+            argv,
+            deadline_at_ms: deadline_at_ms(self.projection.timeout_ms)?,
+        };
+        request.validate()?;
+        Ok(())
+    }
+
     async fn execute(&self, args: &Value, ctx: &ToolContext) -> anyhow::Result<ToolOutput> {
         if ctx.is_cancelled() {
-            return Ok(ToolOutput::error(
-                "the managed Runtime Task was cancelled before dispatch",
-            ));
+            let mut out =
+                ToolOutput::error("the managed Runtime Task was cancelled before dispatch");
+            out.metadata = Some(serde_json::json!({ "command_started": false }));
+            return Ok(out);
         }
         let argv = parse_argv(args)?;
         let invocation_id = format!("code-use-{}-invocation", uuid::Uuid::new_v4());

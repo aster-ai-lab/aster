@@ -211,8 +211,14 @@ impl Tool for InstalledExecutable {
         match output.termination {
             OwnedProcessTermination::Completed => {}
             OwnedProcessTermination::Cancelled => {
+                let exit_code = output.status.and_then(|s| s.code()).unwrap_or(130);
+                ctx.record_cancelled_command(exit_code);
                 return Ok(
                     ToolOutput::error(format!("plugin tool {} cancelled", self.name))
+                        .with_metadata(serde_json::json!({
+                            "command_cancelled": true,
+                            "exit_code": exit_code,
+                        }))
                         .with_error_kind(ToolErrorKind::Cancelled {
                             op: self.name.clone(),
                         }),

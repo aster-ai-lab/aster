@@ -687,6 +687,7 @@ impl AgentView {
         self.session.model_switch_pending = false;
         self.pending_model_switch_target = None;
         self.pending_reasoning_effort = None;
+        self.clear_turn_acp_interactions();
         self.release_hook_block_hold();
         self.pending_adoption_updates.clear();
         let stash = self.take_replay_rebuilt_state();

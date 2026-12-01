@@ -22,7 +22,7 @@ use tokio::process::{Child, Command};
 const MAX_CAPTURE_BYTES: usize = MAX_OUTPUT_SIZE;
 const OUTPUT_HEAD_BYTES: usize = 64 * 1024;
 const READ_CHUNK_BYTES: usize = 8 * 1024;
-const PROCESS_SETTLEMENT_MS: u64 = 500;
+const PROCESS_SETTLEMENT_MS: u64 = 3_000;
 
 /// Run Bash on the host process with process-group and output bounds.
 ///
@@ -134,6 +134,19 @@ impl BashSandbox for ProcessHostBashSandbox {
     }
 
     async fn exec(&self, request: SandboxCommandRequest) -> Result<SandboxExecutionOutput> {
+        let never = tokio_util::sync::CancellationToken::new();
+        let (output, _) = self.exec_cancellable(request, &never).await?;
+        Ok(output)
+    }
+
+    async fn exec_cancellable(
+        &self,
+        request: SandboxCommandRequest,
+        cancellation: &tokio_util::sync::CancellationToken,
+    ) -> Result<(
+        SandboxExecutionOutput,
+        crate::tools::OwnedProcessTermination,
+    )> {
         let timeout_ms = self.remaining_timeout_ms(request.timeout_ms);
         if timeout_ms == 0 {
             let output = SandboxExecutionOutput {
@@ -153,7 +166,7 @@ impl BashSandbox for ProcessHostBashSandbox {
                     })
                     .await;
             }
-            return Ok(output);
+            return Ok((output, crate::tools::OwnedProcessTermination::TimedOut));
         }
 
         // Non-login `-c`: login shells (`-lc`) source profile scripts that often
@@ -169,7 +182,7 @@ impl BashSandbox for ProcessHostBashSandbox {
             .kill_on_drop(true);
         #[cfg(unix)]
         {
-            // The shell is the process-group leader. A timeout therefore
+            // The shell is the process-group leader. A timeout or cancel therefore
             // terminates descendants spawned by scripts, package managers, or
             // test runners instead of leaving them behind in the outer job.
             shell.process_group(0);
@@ -181,24 +194,40 @@ impl BashSandbox for ProcessHostBashSandbox {
         // bash receipt can settle it as a known refusal. A capture failure
         // after this point stays untyped: the process may already have run.
         let mut child = shell.spawn().map_err(process_host_spawn_refused)?;
-        let captured =
-            capture_process_output(&mut child, timeout_ms, request.output_observer.as_deref())
-                .await
-                .context("capture process-host bash output")?;
+        let captured = capture_process_output(
+            &mut child,
+            timeout_ms,
+            request.output_observer.as_deref(),
+            cancellation,
+        )
+        .await
+        .context("capture process-host bash output")?;
         let exit_code = if captured.timed_out {
             124
+        } else if captured.cancelled {
+            captured.status.and_then(|s| s.code()).unwrap_or(130)
         } else {
             captured
                 .status
                 .and_then(|status| status.code())
                 .unwrap_or(1)
         };
-        Ok(SandboxExecutionOutput {
-            stdout: captured.stdout,
-            stderr: captured.stderr,
-            exit_code,
-            timed_out: captured.timed_out,
-        })
+        let termination = if captured.cancelled {
+            crate::tools::OwnedProcessTermination::Cancelled
+        } else if captured.timed_out {
+            crate::tools::OwnedProcessTermination::TimedOut
+        } else {
+            crate::tools::OwnedProcessTermination::Completed
+        };
+        Ok((
+            SandboxExecutionOutput {
+                stdout: captured.stdout,
+                stderr: captured.stderr,
+                exit_code,
+                timed_out: captured.timed_out,
+            },
+            termination,
+        ))
     }
 
     async fn shutdown(&self) {}
@@ -344,12 +373,14 @@ struct CapturedProcessOutput {
     stderr: String,
     status: Option<std::process::ExitStatus>,
     timed_out: bool,
+    cancelled: bool,
 }
 
 async fn capture_process_output(
     child: &mut Child,
     timeout_ms: u64,
     observer: Option<&dyn crate::workspace::CommandOutputObserver>,
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> std::io::Result<CapturedProcessOutput> {
     let mut stdout = child
         .stdout
@@ -366,55 +397,67 @@ async fn capture_process_output(
     let mut stdout_buffer = vec![0_u8; READ_CHUNK_BYTES];
     let mut stderr_buffer = vec![0_u8; READ_CHUNK_BYTES];
 
-    let execution = tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), async {
-        while !stdout_done || !stderr_done {
-            tokio::select! {
-                read = stdout.read(&mut stdout_buffer), if !stdout_done => {
-                    match read {
-                        Ok(0) => stdout_done = true,
-                        Ok(count) => {
-                            let bytes = &stdout_buffer[..count];
-                            capture.push(OutputStream::Stdout, bytes);
-                            if let Some(observer) = observer {
-                                observer.on_output_delta(&String::from_utf8_lossy(bytes)).await;
+    enum CaptureStop {
+        Completed(std::io::Result<std::process::ExitStatus>),
+        TimedOut,
+        Cancelled,
+    }
+
+    let stop = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => CaptureStop::Cancelled,
+        execution = tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), async {
+            while !stdout_done || !stderr_done {
+                tokio::select! {
+                    read = stdout.read(&mut stdout_buffer), if !stdout_done => {
+                        match read {
+                            Ok(0) => stdout_done = true,
+                            Ok(count) => {
+                                let bytes = &stdout_buffer[..count];
+                                capture.push(OutputStream::Stdout, bytes);
+                                if let Some(observer) = observer {
+                                    observer.on_output_delta(&String::from_utf8_lossy(bytes)).await;
+                                }
                             }
-                        }
-                        Err(error) => {
-                            let message = format!("\n[failed to read command stdout: {error}]\n");
-                            capture.push(OutputStream::Stderr, message.as_bytes());
-                            stdout_done = true;
+                            Err(error) => {
+                                let message = format!("\n[failed to read command stdout: {error}]\n");
+                                capture.push(OutputStream::Stderr, message.as_bytes());
+                                stdout_done = true;
+                            }
                         }
                     }
-                }
-                read = stderr.read(&mut stderr_buffer), if !stderr_done => {
-                    match read {
-                        Ok(0) => stderr_done = true,
-                        Ok(count) => {
-                            let bytes = &stderr_buffer[..count];
-                            capture.push(OutputStream::Stderr, bytes);
-                            if let Some(observer) = observer {
-                                observer.on_output_delta(&String::from_utf8_lossy(bytes)).await;
+                    read = stderr.read(&mut stderr_buffer), if !stderr_done => {
+                        match read {
+                            Ok(0) => stderr_done = true,
+                            Ok(count) => {
+                                let bytes = &stderr_buffer[..count];
+                                capture.push(OutputStream::Stderr, bytes);
+                                if let Some(observer) = observer {
+                                    observer.on_output_delta(&String::from_utf8_lossy(bytes)).await;
+                                }
                             }
-                        }
-                        Err(error) => {
-                            let message = format!("\n[failed to read command stderr: {error}]\n");
-                            capture.push(OutputStream::Stderr, message.as_bytes());
-                            stderr_done = true;
+                            Err(error) => {
+                                let message = format!("\n[failed to read command stderr: {error}]\n");
+                                capture.push(OutputStream::Stderr, message.as_bytes());
+                                stderr_done = true;
+                            }
                         }
                     }
                 }
             }
-        }
-        child.wait().await
-    })
-    .await;
+            child.wait().await
+        }) => match execution {
+            Ok(status) => CaptureStop::Completed(status),
+            Err(_) => CaptureStop::TimedOut,
+        },
+    };
 
-    let (status, timed_out) = match execution {
-        Ok(status) => {
+    let (status, timed_out, cancelled) = match stop {
+        CaptureStop::Completed(status) => {
             process_group.disarm();
-            (Some(status?), false)
+            (Some(status?), false, false)
         }
-        Err(_) => {
+        CaptureStop::TimedOut => {
             process_group.kill();
             child.start_kill().ok();
             let status = match tokio::time::timeout(
@@ -426,7 +469,21 @@ async fn capture_process_output(
                 Ok(Ok(status)) => Some(status),
                 Ok(Err(_)) | Err(_) => None,
             };
-            (status, true)
+            (status, true, false)
+        }
+        CaptureStop::Cancelled => {
+            process_group.kill();
+            child.start_kill().ok();
+            let status = match tokio::time::timeout(
+                Duration::from_millis(PROCESS_SETTLEMENT_MS),
+                child.wait(),
+            )
+            .await
+            {
+                Ok(Ok(status)) => Some(status),
+                Ok(Err(_)) | Err(_) => None,
+            };
+            (status, false, true)
         }
     };
 
@@ -439,6 +496,7 @@ async fn capture_process_output(
         stderr: capture.render_stream(OutputStream::Stderr),
         status,
         timed_out,
+        cancelled,
     })
 }
 

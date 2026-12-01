@@ -340,10 +340,7 @@ fn cancel_agent_turn(
     } else {
         agent.cancel_and_arm(CancellationScope::Turn, origin);
     }
-    agent.cancel_turn_view = None;
-    agent.cancel_turn_buttons.clear();
-    drain_permission_queue(agent);
-    agent.dismiss_in_turn_plan_review();
+    agent.clear_turn_acp_interactions();
 
     let Some(session_id) = agent.session.session_id.clone() else {
         return vec![];
@@ -369,9 +366,7 @@ pub(super) fn finish_turn_view(agent: &mut AgentView, end: TurnEnd) {
     agent.mark_turn_finished(end);
     agent.activity_started_at = None;
     agent.last_activity = None;
-    drain_permission_queue(agent);
-    agent.cancel_turn_view = None;
-    agent.cancel_turn_buttons.clear();
+    agent.clear_turn_acp_interactions();
     // After a bash-mode turn, scroll to bottom so the user sees the command output
     if agent.bash_turn {
         agent.bash_turn = false;

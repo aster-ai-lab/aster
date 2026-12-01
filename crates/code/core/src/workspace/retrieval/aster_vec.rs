@@ -613,6 +613,20 @@ fn map_query_documents(
     Ok(hits)
 }
 
+/// Estimated bytes of one empty collection built by this process.
+///
+/// `build_at_path` always creates, flushes, and measures a collection, including
+/// when no document is inserted. A failed measurement returns zero so admission
+/// keeps reading rather than skipping a file that might fit.
+pub(crate) fn empty_collection_estimate_floor() -> usize {
+    static FLOOR: OnceLock<usize> = OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        AsterVecLexicalIndex::build(Vec::new())
+            .map(|index| index.estimated_bytes())
+            .unwrap_or(0)
+    })
+}
+
 fn directory_size(root: &std::path::Path) -> Result<usize, String> {
     fn visit(path: &std::path::Path) -> Result<usize, String> {
         let metadata = fs::symlink_metadata(path).map_err(display_error)?;

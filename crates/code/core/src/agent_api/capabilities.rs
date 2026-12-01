@@ -301,7 +301,18 @@ fn prepare_backend_services(
         }
         _ => {
             // Isolation never reuses a host backend bound to the source tree.
-            let backend = crate::workspace::ManifestWorkspaceBackend::new(write_root);
+            // Defer arms both holds before catalog configuration so the runtime
+            // cannot start the scan or the first content reconcile early.
+            let defer = input.opts.defer_initial_catalog_reconcile;
+            let backend = if defer {
+                crate::workspace::ManifestWorkspaceBackend::new_deferred(write_root)
+            } else {
+                crate::workspace::ManifestWorkspaceBackend::new(write_root)
+            };
+            if defer {
+                backend.defer_initial_catalog_reconcile();
+                backend.defer_initial_manifest_scan();
+            }
             if let Some(options) = retrieval_options {
                 if options.has_catalog_configuration() {
                     backend

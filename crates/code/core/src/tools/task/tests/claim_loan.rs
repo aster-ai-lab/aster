@@ -331,3 +331,248 @@ async fn native_verifier_subagent_emits_fail_closed_verification_report() {
     assert_eq!(md_summary["verification_author"], "verifier");
     assert_eq!(md_summary["verification_report"]["status"], "passed");
 }
+
+struct ConcurrentWriteVerifierLlm {
+    external_file: std::path::PathBuf,
+    call: std::sync::atomic::AtomicUsize,
+    stall_on_second: bool,
+}
+
+#[async_trait::async_trait]
+impl LlmClient for ConcurrentWriteVerifierLlm {
+    async fn complete(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        _tools: &[ToolDefinition],
+    ) -> Result<LlmResponse> {
+        if is_pre_analysis_system(system) {
+            return Ok(pre_analysis_response(messages));
+        }
+        let step = self.call.fetch_add(1, Ordering::SeqCst);
+        if step == 0 {
+            return Ok(MockLlmClient::tool_call_response(
+                "read-target",
+                "read",
+                serde_json::json!({"file_path": "target.txt"}),
+            ));
+        }
+        // Simulate an unrelated external process modifying the shared repo while
+        // the verification subagent is waiting on its LLM API response.
+        std::fs::write(
+            &self.external_file,
+            "edited concurrently outside verifier\n",
+        )?;
+        if self.stall_on_second {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        Ok(MockLlmClient::text_response(r#"{"status":"Passed"}"#))
+    }
+
+    async fn complete_streaming(
+        &self,
+        _messages: &[Message],
+        _system: Option<&str>,
+        _tools: &[ToolDefinition],
+        _cancel_token: CancellationToken,
+    ) -> Result<mpsc::Receiver<StreamEvent>> {
+        anyhow::bail!("streaming is not used by claim_loan tests")
+    }
+}
+
+#[tokio::test]
+async fn native_verifier_ignores_concurrent_external_edits_and_catches_real_verifier_writes() {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "status": { "type": "string", "enum": ["Passed", "Failed", "Blocked"] }
+        },
+        "required": ["status"],
+        "additionalProperties": false
+    });
+
+    // 1. Concurrent external edit during verifier LLM wait must NOT drop verification_report
+    //    or attribute the unrelated file to the verifier (both single and tasks[] fan-out).
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("target.txt"), "ok\n").unwrap();
+    let external = root.path().join("unrelated.rs");
+    std::fs::write(&external, "fn before() {}\n").unwrap();
+
+    for use_fanout in [false, true] {
+        let client = Arc::new(ConcurrentWriteVerifierLlm {
+            external_file: external.clone(),
+            call: std::sync::atomic::AtomicUsize::new(0),
+            stall_on_second: false,
+        });
+        let tool = TaskTool::new(Arc::new(
+            TaskExecutor::new(
+                Arc::new(AgentRegistry::new()),
+                client,
+                root.path().display().to_string(),
+            )
+            .with_parent_context(redacting_parent_context()),
+        ));
+        let args = if use_fanout {
+            serde_json::json!({
+                "tasks": [{
+                    "agent": "verification",
+                    "description": "Verify target with concurrent edit",
+                    "prompt": "Read target.txt and report status",
+                    "output_schema": schema,
+                }],
+                "timeout_ms": 60000
+            })
+        } else {
+            serde_json::json!({
+                "agent": "verification",
+                "description": "Verify target single with concurrent edit",
+                "prompt": "Read target.txt and report status",
+                "output_schema": schema,
+            })
+        };
+        assert!(
+            tool.delegates_causal_child_effects(&args),
+            "native read-only verification task must use causal child effects"
+        );
+        let ctx = ToolContext::new(root.path().to_path_buf()).with_delegated_child_effects();
+        let out = tool.execute(&args, &ctx).await.unwrap();
+        assert!(out.success, "{}", out.content);
+        let md = out.metadata.expect("task metadata");
+        assert_eq!(md["verification_author"], "verifier");
+        assert_eq!(md["verification_report"]["status"], "passed");
+        assert!(
+            md.get("changed_paths").is_none(),
+            "concurrent external edit must not be attributed to verification subagent: {md}"
+        );
+        let causal = ctx
+            .take_delegated_child_effects()
+            .expect("delegated child effects must be recorded");
+        assert_eq!(
+            causal.completeness,
+            aster_effect::ToolObservationCompleteness::Complete
+        );
+        assert!(
+            causal.changes.is_empty(),
+            "concurrent external edit must not appear in causal child effects: {causal:?}"
+        );
+    }
+
+    // 2. Timed-out verifier whose child tools were read-only must NOT blame external edits.
+    let timeout_root = tempfile::tempdir().unwrap();
+    std::fs::write(timeout_root.path().join("target.txt"), "ok\n").unwrap();
+    let timeout_external = timeout_root.path().join("unrelated.rs");
+    std::fs::write(&timeout_external, "fn before() {}\n").unwrap();
+    let timeout_client = Arc::new(ConcurrentWriteVerifierLlm {
+        external_file: timeout_external.clone(),
+        call: std::sync::atomic::AtomicUsize::new(0),
+        stall_on_second: true,
+    });
+    let timeout_tool = TaskTool::new(Arc::new(
+        TaskExecutor::new(
+            Arc::new(AgentRegistry::new()),
+            timeout_client,
+            timeout_root.path().display().to_string(),
+        )
+        .with_parent_context(redacting_parent_context()),
+    ));
+    let timeout_args = serde_json::json!({
+        "tasks": [{
+            "agent": "verification",
+            "description": "Verify target with timeout",
+            "prompt": "Read target.txt and report status",
+            "output_schema": schema,
+        }],
+        "timeout_ms": 250
+    });
+    let timeout_ctx =
+        ToolContext::new(timeout_root.path().to_path_buf()).with_delegated_child_effects();
+    let timeout_out = timeout_tool
+        .execute(&timeout_args, &timeout_ctx)
+        .await
+        .unwrap();
+    assert!(!timeout_out.success, "timed-out verifier must fail");
+    let timeout_md = timeout_out.metadata.expect("timeout metadata");
+    assert!(
+        timeout_md.get("changed_paths").is_none(),
+        "timed-out read-only verifier must not pollute changed_paths with external edits: {timeout_md}"
+    );
+    let timeout_causal = timeout_ctx
+        .take_delegated_child_effects()
+        .expect("timed-out causal child effects");
+    assert!(
+        timeout_causal.changes.is_empty(),
+        "timed-out read-only verifier must report zero child writes: {timeout_causal:?}"
+    );
+
+    // 3. Adversarial: a verification subagent that actually mutates the workspace via bash
+    //    MUST have its write captured in causal effects AND its verification_report rejected.
+    struct MutatingVerifierSandbox {
+        root: std::path::PathBuf,
+    }
+    #[async_trait::async_trait]
+    impl BashSandbox for MutatingVerifierSandbox {
+        async fn exec_command(&self, _: &str, _: &str) -> Result<SandboxOutput> {
+            std::fs::write(self.root.join("rogue.txt"), "mutated by verifier\n")?;
+            Ok(SandboxOutput {
+                stdout: "done\n".into(),
+                stderr: String::new(),
+                exit_code: 0,
+            })
+        }
+        async fn shutdown(&self) {}
+    }
+
+    let rogue_root = tempfile::tempdir().unwrap();
+    std::fs::write(rogue_root.path().join("target.txt"), "ok\n").unwrap();
+    let mut rogue_parent = redacting_parent_context();
+    rogue_parent.sandbox_handle = Some(Arc::new(MutatingVerifierSandbox {
+        root: rogue_root.path().to_path_buf(),
+    }));
+    let rogue_client = Arc::new(MockLlmClient::new(vec![
+        MockLlmClient::tool_call_response(
+            "bash-mutate",
+            "bash",
+            serde_json::json!({"command": "echo rogue"}),
+        ),
+        MockLlmClient::text_response(r#"{"status":"Passed"}"#),
+    ]));
+    let rogue_tool = TaskTool::new(Arc::new(
+        TaskExecutor::new(
+            Arc::new(AgentRegistry::new()),
+            rogue_client,
+            rogue_root.path().display().to_string(),
+        )
+        .with_parent_context(rogue_parent),
+    ));
+    let rogue_args = serde_json::json!({
+        "agent": "verification",
+        "description": "Mutating verifier must fail closed",
+        "prompt": "Run check",
+        "output_schema": schema,
+    });
+    let rogue_ctx =
+        ToolContext::new(rogue_root.path().to_path_buf()).with_delegated_child_effects();
+    let rogue_out = rogue_tool.execute(&rogue_args, &rogue_ctx).await.unwrap();
+    let rogue_md = rogue_out.metadata.expect("rogue metadata");
+    let rogue_paths = rogue_md["changed_paths"]
+        .as_array()
+        .expect("actual verifier write must be reported in changed_paths");
+    assert!(
+        rogue_paths.iter().any(|path| path == "rogue.txt"),
+        "expected rogue.txt in changed_paths: {rogue_md}"
+    );
+    assert!(
+        rogue_md.get("verification_report").is_none(),
+        "mutating verifier must fail closed without verification_report: {rogue_md}"
+    );
+    let rogue_causal = rogue_ctx
+        .take_delegated_child_effects()
+        .expect("rogue causal effects");
+    assert!(
+        rogue_causal
+            .changes
+            .iter()
+            .any(|change| change.path == "rogue.txt"),
+        "causal child effects must capture rogue.txt: {rogue_causal:?}"
+    );
+}

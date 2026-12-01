@@ -719,6 +719,9 @@ async fn select_candidates(
 }
 
 async fn scan_candidates(paths: Vec<WorkspacePath>, ctx: &ToolContext) -> ScanOutcome {
+    // Hold the gate for the whole scan. Each `read_text` enters again, so the
+    // depth stays above zero between files and the catalog cannot start a batch.
+    let _tool_io = ctx.workspace_services.enter_tool_io();
     let calls = paths.into_iter().map(|path| {
         let services = ctx.workspace_services.clone();
         async move {

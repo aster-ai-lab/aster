@@ -588,6 +588,14 @@ impl AgentSession {
         .map_err(goal_error)
     }
 
+    /// Conversation fact sequences eligible to bound a new Goal, read through
+    /// the session's cached `FileLog` handle so a second handle never races
+    /// the writer fence.
+    pub fn goal_scope_sequences(&self) -> Result<Vec<u64>> {
+        let facts = self.goal_facts()?;
+        crate::fact_control::goal_scope_sequences_from_facts(&facts).map_err(goal_error)
+    }
+
     /// Digest of the work policy admitted into this session's facts. A session
     /// built with a policy admits it before its first Run.
     pub fn work_policy_digest(&self) -> Result<Option<String>> {

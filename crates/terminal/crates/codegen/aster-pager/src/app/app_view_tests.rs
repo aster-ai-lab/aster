@@ -1610,6 +1610,71 @@ fn first_spinner_frame_arms_the_tick_only_after_the_paint() {
     );
 }
 #[test]
+fn schedule_tick_arms_within_one_second_while_running_task_dock_is_visible() {
+    use crate::app::agent_test_fixtures::running_bg_task;
+    use crate::app::event_loop::schedule_tick;
+    use std::time::Duration;
+
+    let mut app = test_app_with_agent();
+    let id = super::super::agent::AgentId(0);
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent
+            .session
+            .bg_tasks
+            .insert("t-live".to_owned(), running_bg_task("t-live", false));
+        let bg = agent.session.bg_tasks.clone();
+        agent.tasks.sync(
+            &bg,
+            &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            &[],
+        );
+        assert!(
+            agent.tasks.is_visible(),
+            "a new running task opens the tasks dock"
+        );
+        assert!(
+            agent
+                .session
+                .bg_tasks
+                .values()
+                .any(|task| task.status == crate::app::agent::BgTaskStatus::Running),
+            "fixture must be Running"
+        );
+    }
+
+    let interval = Duration::from_secs(5);
+    let mut tick_at = None;
+    schedule_tick(&mut tick_at, &app, interval);
+    let armed = tick_at.expect("visible running task must arm a tick");
+    let delay = armed.saturating_duration_since(tokio::time::Instant::now());
+    assert!(
+        delay <= Duration::from_secs(1),
+        "next tick must be no later than 1s, delay={delay:?}"
+    );
+
+    let sooner = tokio::time::Instant::now() + Duration::from_millis(10);
+    let mut tick_at = Some(sooner);
+    schedule_tick(&mut tick_at, &app, interval);
+    assert_eq!(
+        tick_at,
+        Some(sooner),
+        "an already-armed sooner tick stays in place"
+    );
+
+    app.agents.get_mut(&id).unwrap().tasks.overlay.hide();
+    let mut tick_at = None;
+    let before = tokio::time::Instant::now();
+    schedule_tick(&mut tick_at, &app, interval);
+    let hidden = tick_at.expect("a running entry still demands a tick when the dock is hidden");
+    let hidden_delay = hidden.saturating_duration_since(before);
+    assert!(
+        hidden_delay > Duration::from_secs(1),
+        "a hidden tasks dock must not force the 1s cap, delay={hidden_delay:?}"
+    );
+}
+#[test]
 #[serial_test::serial(MEMORY_RELEASE_DEFER)]
 fn tick_demand_dashboard_parks_when_filter_hides_the_working_row() {
     use crate::app::agent_test_fixtures::running_bg_task;

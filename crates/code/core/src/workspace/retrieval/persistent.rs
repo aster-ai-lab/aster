@@ -5,6 +5,7 @@
 //! be reopened after a process restart. The generation is replaced atomically
 //! after a catalog snapshot has been fully built.
 
+use super::admission::{AdmissionLedger, LoadedAdmission, ADMISSION_FILE};
 use super::catalog::ChunkCatalogSnapshot;
 #[cfg(feature = "aster-vec-fts")]
 use super::chunk::{chunk_id, digest_content};
@@ -130,6 +131,7 @@ struct PersistentState {
     /// stale. Numeric staleness is only authoritative within the epoch that
     /// published the numbers.
     from_disk: bool,
+    loaded_admission: Option<LoadedAdmission>,
 }
 
 #[cfg(feature = "aster-vec-fts")]
@@ -307,6 +309,17 @@ impl WorkspacePersistentIndex {
     #[cfg(all(test, feature = "aster-vec-fts"))]
     pub(crate) fn non_retryable_sync_failure_is_armed(&self) -> bool {
         self.fail_next_sync.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn loaded_admission(&self) -> Option<LoadedAdmission> {
+        #[cfg(feature = "aster-vec-fts")]
+        {
+            self.loaded_admission_locked()
+        }
+        #[cfg(not(feature = "aster-vec-fts"))]
+        {
+            None
+        }
     }
 
     pub fn is_ready(&self) -> bool {
@@ -551,6 +564,28 @@ impl WorkspacePersistentIndex {
                     current.indexed_files = distinct_path_count(&indexed_chunks);
                     current.indexed_chunks = indexed_chunks;
                     current.from_disk = false;
+                    if current.loaded_admission.is_none() {
+                        if let Some(ledger) = snapshot.admission_ledger() {
+                            let admission_path = self.root.join(&generation).join(ADMISSION_FILE);
+                            if !admission_path.is_file() {
+                                match write_json_atomic(&admission_path, &ledger) {
+                                    Ok(()) => {
+                                        current.loaded_admission = Some(LoadedAdmission {
+                                            ledger,
+                                            chunks: snapshot.chunks(),
+                                        });
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(
+                                            %error,
+                                            path = %admission_path.display(),
+                                            "persistent admission ledger was not written"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
                     drop(_operation);
                     if let Err(error) = gc_generations(&self.root, &generation) {
                         tracing::warn!(%error, path = %self.root.display(), "persistent workspace generation cleanup failed");
@@ -690,6 +725,17 @@ impl WorkspacePersistentIndex {
                     .collect(),
             };
             write_json_atomic(&staging.join(MANIFEST_FILE), &manifest)?;
+            let loaded_admission = snapshot.admission_ledger().and_then(|ledger| {
+                let loaded = LoadedAdmission {
+                    ledger,
+                    chunks: snapshot.chunks(),
+                };
+                if !loaded.is_consistent() {
+                    return None;
+                }
+                write_json_atomic(&staging.join(ADMISSION_FILE), &loaded.ledger).ok()?;
+                Some(loaded)
+            });
             fs::rename(&staging, &destination).map_err(|error| {
                 WorkspaceIndexError::ReadFailed {
                     path: destination.display().to_string(),
@@ -709,6 +755,7 @@ impl WorkspacePersistentIndex {
                 pks,
                 index,
                 from_disk: false,
+                loaded_admission,
             };
             *self
                 .state
@@ -1007,8 +1054,18 @@ impl WorkspacePersistentIndex {
             pks: Arc::from(pks),
             index,
             from_disk: true,
+            loaded_admission: read_loaded_admission(&generation_root, &chunks),
         });
         Ok(())
+    }
+
+    #[cfg(feature = "aster-vec-fts")]
+    fn loaded_admission_locked(&self) -> Option<LoadedAdmission> {
+        self.state.read().ok().and_then(|state| {
+            state
+                .as_ref()
+                .and_then(|state| state.loaded_admission.clone())
+        })
     }
 
     #[cfg(feature = "aster-vec-fts")]
@@ -1111,6 +1168,49 @@ fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+#[cfg(feature = "aster-vec-fts")]
+fn read_loaded_admission(
+    generation_root: &Path,
+    chunks: &Arc<[Arc<WorkspaceChunk>]>,
+) -> Option<LoadedAdmission> {
+    let path = generation_root.join(ADMISSION_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                path = %path.display(),
+                "ignoring unreadable admission ledger"
+            );
+            return None;
+        }
+    };
+    let ledger = match serde_json::from_slice::<AdmissionLedger>(&bytes) {
+        Ok(ledger) => ledger,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                path = %path.display(),
+                "ignoring unreadable admission ledger"
+            );
+            return None;
+        }
+    };
+    let loaded = LoadedAdmission {
+        ledger,
+        chunks: Arc::clone(chunks),
+    };
+    if !loaded.is_consistent() {
+        tracing::warn!(
+            path = %path.display(),
+            "ignoring inconsistent admission ledger"
+        );
+        return None;
+    }
+    Some(loaded)
 }
 
 #[cfg(feature = "aster-vec-fts")]

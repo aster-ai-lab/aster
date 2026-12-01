@@ -62,6 +62,10 @@ impl Tool for OpenLocalAssetTool {
         TOOL_NAME
     }
 
+    fn capabilities(&self, _args: &Value) -> aster_core::tools::ToolCapabilities {
+        aster_core::tools::ToolCapabilities::read_only()
+    }
+
     fn description(&self) -> &str {
         "Read one installed local connector, skill, or wiki page by kind and name. Returns that item only."
     }

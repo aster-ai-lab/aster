@@ -314,7 +314,7 @@ pub fn admit_untrusted_layers(
     let mut agent_dirs = trusted.agent_dirs;
 
     for layer in layers.iter().filter(|layer| !layer.trusted) {
-        let Ok(parsed) = CodeConfig::from_acl(&layer.acl) else {
+        let Ok(parsed) = CodeConfig::from_untrusted_acl(&layer.acl) else {
             continue;
         };
         for server in parsed.mcp_servers {

@@ -214,16 +214,87 @@ impl AnthropicClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
     ) -> serde_json::Value {
+        // Strip NUL bytes and guard against empty content arrays so Anthropic
+        // never rejects follow-up turns with HTTP 400 on malformed wire blocks.
+        let sanitized_messages: Vec<Message> = messages
+            .iter()
+            .map(|msg| {
+                let mut content: Vec<ContentBlock> = msg
+                    .content
+                    .iter()
+                    .map(|block| match block {
+                        ContentBlock::Text { text } => ContentBlock::Text {
+                            text: super::sanitize::strip_nul(text).into_owned(),
+                        },
+                        ContentBlock::ToolResult {
+                            tool_use_id,
+                            content,
+                            is_error,
+                            trust,
+                            redaction_reviewed,
+                        } => {
+                            let sanitized_content = match content {
+                                super::ToolResultContentField::Text(text) => {
+                                    super::ToolResultContentField::Text(
+                                        super::sanitize::strip_nul(text).into_owned(),
+                                    )
+                                }
+                                super::ToolResultContentField::Blocks(blocks) => {
+                                    super::ToolResultContentField::Blocks(
+                                        blocks
+                                            .iter()
+                                            .map(|part| match part {
+                                                super::ToolResultContent::Text { text } => {
+                                                    super::ToolResultContent::Text {
+                                                        text: super::sanitize::strip_nul(text)
+                                                            .into_owned(),
+                                                    }
+                                                }
+                                                other => other.clone(),
+                                            })
+                                            .collect(),
+                                    )
+                                }
+                            };
+                            ContentBlock::ToolResult {
+                                tool_use_id: tool_use_id.clone(),
+                                content: sanitized_content,
+                                is_error: *is_error,
+                                trust: *trust,
+                                redaction_reviewed: *redaction_reviewed,
+                            }
+                        }
+                        other => other.clone(),
+                    })
+                    .collect();
+                if content.is_empty() {
+                    content.push(ContentBlock::Text {
+                        text: String::new(),
+                    });
+                }
+                Message {
+                    role: msg.role.clone(),
+                    content,
+                    reasoning_content: msg
+                        .reasoning_content
+                        .as_deref()
+                        .map(|r| super::sanitize::strip_nul(r).into_owned()),
+                    transcript_text: msg.transcript_text.clone(),
+                    transcript_visibility: msg.transcript_visibility,
+                }
+            })
+            .collect();
         let mut request = serde_json::json!({
             "model": self.model,
             "max_tokens": self.request_max_tokens(),
-            "messages": messages,
+            "messages": sanitized_messages,
         });
 
         // System prompt with cache_control for prompt caching.
         // Anthropic caches system content blocks marked with
         // `cache_control: { type: "ephemeral" }`.
         if let Some(sys) = system {
+            let sys = super::sanitize::strip_nul(sys);
             request["system"] = serde_json::json!([
                 {
                     "type": "text",
@@ -413,7 +484,12 @@ impl AnthropicClient {
                                 .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
                             if status.is_success() {
                                 AttemptOutcome::Success(resp.body)
-                            } else if self.retry_config.is_retryable_status(status) {
+                            } else if self.retry_config.is_retryable_status(status)
+                                && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                                    status.as_u16(),
+                                    &resp.body,
+                                )
+                            {
                                 AttemptOutcome::Retryable {
                                     status,
                                     body: resp.body,
@@ -702,7 +778,12 @@ impl AnthropicClient {
                             .retry_after
                             .as_deref()
                             .and_then(|v| RetryConfig::parse_retry_after(Some(v)));
-                        if self.retry_config.is_retryable_status(status) {
+                        if self.retry_config.is_retryable_status(status)
+                            && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                                status.as_u16(),
+                                &resp.error_body,
+                            )
+                        {
                             AttemptOutcome::Retryable {
                                 status,
                                 body: resp.error_body,
@@ -965,6 +1046,15 @@ impl AnthropicClient {
                                             };
                                             emitted_done = true;
                                             let _ = tx.send(StreamEvent::Done(response)).await;
+                                        }
+                                        AnthropicStreamEvent::Error { error } => {
+                                            tracing::error!(
+                                                error_type = %error.error_type,
+                                                message = %error.message,
+                                                "Anthropic SSE stream returned inline error"
+                                            );
+                                            stream_failed = true;
+                                            break;
                                         }
                                         _ => {}
                                     }

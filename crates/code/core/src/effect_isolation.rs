@@ -39,15 +39,26 @@ pub enum PromoteOutcome {
     },
 }
 
+const MAX_APPLIED_PROMOTIONS: usize = 1024;
+
 #[derive(Debug, Default)]
 struct IsolationState {
     bindings: HashMap<String, IsolationBinding>,
-    applied: HashMap<String, String>,
+    /// Keyed by `(source_root, source_revision, digest)` so promotions in one
+    /// repository or revision never falsely short-circuit another.
+    applied: HashMap<(PathBuf, String, String), String>,
+    applied_order: std::collections::VecDeque<(PathBuf, String, String)>,
 }
 
 fn state() -> &'static Mutex<IsolationState> {
     static STATE: OnceLock<Mutex<IsolationState>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(IsolationState::default()))
+}
+
+fn lock_state() -> std::sync::MutexGuard<'static, IsolationState> {
+    state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Read-only sessions bind the source tree and do not create a worktree.
@@ -97,9 +108,7 @@ pub fn bind_sync(
             worktree_path,
             source_revision: revision,
         };
-        state()
-            .lock()
-            .expect("isolation state")
+        lock_state()
             .bindings
             .insert(session_id.to_string(), binding.clone());
         register_shell_on_worktree(session_id, &binding.worktree_path);
@@ -129,9 +138,7 @@ pub fn bind_sync(
         worktree_path,
         source_revision: revision,
     };
-    state()
-        .lock()
-        .expect("isolation state")
+    lock_state()
         .bindings
         .insert(session_id.to_string(), binding.clone());
     register_shell_on_worktree(session_id, &binding.worktree_path);
@@ -473,12 +480,7 @@ fn safe_relative_path(path: &str) -> Result<PathBuf> {
 }
 
 pub fn binding(session_id: &str) -> Option<IsolationBinding> {
-    state()
-        .lock()
-        .expect("isolation state")
-        .bindings
-        .get(session_id)
-        .cloned()
+    lock_state().bindings.get(session_id).cloned()
 }
 
 /// Remove the conversation worktree. Does not delete source files.
@@ -486,9 +488,7 @@ pub fn binding(session_id: &str) -> Option<IsolationBinding> {
 /// Idempotent when the worktree directory is already gone or Git no longer
 /// lists it as a worktree (for example after an earlier cleanup).
 pub async fn discard(session_id: &str) -> Result<()> {
-    let binding = state()
-        .lock()
-        .expect("isolation state")
+    let binding = lock_state()
         .bindings
         .remove(session_id)
         .ok_or_else(|| anyhow!("isolation unavailable: no binding for {session_id}"))?;
@@ -508,9 +508,7 @@ pub async fn discard(session_id: &str) -> Result<()> {
                 || message.contains("not a valid path");
             if !already_gone {
                 // Re-bind so a later discard/retry can still find the session.
-                state()
-                    .lock()
-                    .expect("isolation state")
+                lock_state()
                     .bindings
                     .insert(session_id.to_string(), binding);
                 return Err(error);
@@ -535,19 +533,25 @@ where
     if digest.trim().is_empty() {
         return Err(anyhow!("promote requires a change-set digest"));
     }
-    let guard = state().lock().expect("isolation state");
-    // The digest is the applied change-set identity. A later session must not
-    // apply it again just because the first marker was recorded under another id.
-    if guard.applied.contains_key(digest) {
-        return Ok(PromoteOutcome::Idempotent {
-            digest: digest.to_string(),
-        });
-    }
+    let guard = lock_state();
     let binding = guard
         .bindings
         .get(session_id)
         .cloned()
         .ok_or_else(|| anyhow!("isolation unavailable: no binding for {session_id}"))?;
+    let applied_key = (
+        binding.source_root.clone(),
+        binding.source_revision.clone(),
+        digest.to_string(),
+    );
+    // The scoped `(source_root, source_revision, digest)` tuple is the applied
+    // change-set identity. A later session in the same repo+revision must not
+    // apply it again, while another repo or revision stays independent.
+    if guard.applied.contains_key(&applied_key) {
+        return Ok(PromoteOutcome::Idempotent {
+            digest: digest.to_string(),
+        });
+    }
     if current_revision != binding.source_revision {
         return Ok(PromoteOutcome::Conflict {
             bound_revision: binding.source_revision,
@@ -556,11 +560,18 @@ where
     }
     drop(guard);
     apply(&binding)?;
-    state()
-        .lock()
-        .expect("isolation state")
-        .applied
-        .insert(digest.to_string(), session_id.to_string());
+    let mut guard = lock_state();
+    if !guard.applied.contains_key(&applied_key) {
+        guard.applied_order.push_back(applied_key.clone());
+    }
+    guard.applied.insert(applied_key, session_id.to_string());
+    while guard.applied.len() > MAX_APPLIED_PROMOTIONS {
+        if let Some(oldest) = guard.applied_order.pop_front() {
+            guard.applied.remove(&oldest);
+        } else {
+            break;
+        }
+    }
     Ok(PromoteOutcome::Applied {
         digest: digest.to_string(),
     })

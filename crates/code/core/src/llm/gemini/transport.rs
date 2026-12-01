@@ -281,7 +281,13 @@ impl GeminiClient {
                                 .into(),
                             );
                         };
-                        if retry.is_retryable_status(status) {
+                        let err_body = response.error_body.as_str();
+                        if retry.is_retryable_status(status)
+                            && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                                response.status,
+                                err_body,
+                            )
+                        {
                             AttemptOutcome::Retryable {
                                 status,
                                 body: "Gemini request failed".into(),
@@ -291,9 +297,10 @@ impl GeminiClient {
                             }
                         } else {
                             AttemptOutcome::Fatal(anyhow::Error::new(
-                                crate::llm::NonRetryableLlmError::from_status(
+                                crate::llm::NonRetryableLlmError::from_status_with_display(
                                     &self.config.provider,
                                     response.status,
+                                    err_body,
                                     "Gemini request failed",
                                 ),
                             ))

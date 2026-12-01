@@ -481,7 +481,7 @@ impl AsterCodeAgent {
         };
         if let Some(bound) = bound {
             self.goals.lock().await.remove(&key);
-            self.emit_text(session_id, &bound.reply, false).await;
+            self.emit_goal_status(session_id, &bound.reply).await;
             if !bound.tick {
                 drop(turn_permit);
                 return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
@@ -514,19 +514,15 @@ impl AsterCodeAgent {
                         );
                     }
                 };
-                let (run_id, response) = match session
+                let (run_id, response, returned_permit) = match session
                     .stream_goal_tick(&command)
                     .await
                     .map_err(|error| core_error_to_acp(&error, language))?
                 {
                     aster_core::GoalTickStream::Decided(decision) => {
                         drop(permit);
-                        self.emit_text(
-                            session_id,
-                            &format!("\n\n{}\n", language.decision(decision)),
-                            false,
-                        )
-                        .await;
+                        self.emit_goal_status(session_id, language.decision(decision))
+                            .await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Replayed(snapshot) => {
@@ -535,15 +531,14 @@ impl AsterCodeAgent {
                             crate::goal::bound_slice_report(session, Some(&snapshot.id), language)
                                 .await
                                 .map_err(goal_error)?;
-                        self.emit_text(session_id, &format!("\n\n{report}"), false)
-                            .await;
+                        self.emit_goal_status(session_id, report).await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Started(stream) => {
                         self.emit_text(session_id, "\n\n", false).await;
                         let run_id = stream.run.as_ref().map(|run| run.id().to_string());
-                        let response = self
-                            .drain_turn(
+                        let (response, returned_permit) = self
+                            .drain_turn_with_output(
                                 session_id,
                                 session,
                                 stream,
@@ -551,11 +546,27 @@ impl AsterCodeAgent {
                                 generation,
                                 permit,
                                 observation,
+                                "",
+                                None,
                             )
                             .await;
-                        (run_id, response)
+                        (run_id, response, returned_permit)
                     }
                 };
+                // The automatic loop does not start another slice after a
+                // failure. Close a known-outcome orphan first so the status
+                // below is not stranded on "review the execution record".
+                // An unknown tool outcome fails closed and keeps the original
+                // error; this prompt still does not continue.
+                if response.is_err() {
+                    if let Err(error) = session.reconcile_goal_slices() {
+                        tracing::warn!(
+                            session_id = %key,
+                            %error,
+                            "goal slice failure left an open slice and reconciliation failed closed"
+                        );
+                    }
+                }
                 let report = crate::goal::bound_slice_report(session, run_id.as_deref(), language)
                     .await
                     .map_err(goal_error)?;
@@ -565,21 +576,13 @@ impl AsterCodeAgent {
                 if response.stop_reason == acp::StopReason::Cancelled {
                     return Ok(response);
                 }
-                let queue = self
-                    .sessions
-                    .lock()
-                    .await
-                    .get(&key)
-                    .map(|live| Arc::clone(&live.turn_queue));
-                let Some(queue) = queue else {
+                if !self.sessions.lock().await.contains_key(&key) {
+                    return Ok(response);
+                }
+                let Some(next_permit) = returned_permit else {
                     return Ok(response);
                 };
-                turn_permit = Some(
-                    queue
-                        .acquire_owned()
-                        .await
-                        .ok_or_else(|| acp::Error::invalid_params().data("goal queue is full"))?,
-                );
+                turn_permit = Some(next_permit);
             }
         }
         let applied = crate::goal::apply_session_goal(session, op)
@@ -594,10 +597,9 @@ impl AsterCodeAgent {
             }
         }
         if let Some(reply) = applied.reply {
-            self.emit_text(
+            self.emit_goal_status(
                 session_id,
-                &language.legacy_reply(applied.next.as_ref(), &reply),
-                false,
+                language.legacy_reply(applied.next.as_ref(), &reply),
             )
             .await;
         }
@@ -630,8 +632,7 @@ impl AsterCodeAgent {
         previous: &mut String,
     ) {
         if report != *previous {
-            self.emit_text(session_id, &format!("\n\n{report}"), false)
-                .await;
+            self.emit_goal_status(session_id, &report).await;
             *previous = report;
         }
     }

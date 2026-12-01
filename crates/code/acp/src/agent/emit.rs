@@ -212,6 +212,36 @@ impl AsterCodeAgent {
         .await;
     }
 
+    /// Goal status is a pager card, not markdown. The meta key matches
+    /// `aster_pager::acp::meta::agent_message_chunk_meta::GOAL_STATUS`.
+    /// This crate cannot depend on the pager.
+    pub(super) async fn emit_goal_status(
+        &self,
+        session_id: &acp::SessionId,
+        text: impl Into<String>,
+    ) {
+        let text = text.into();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.emit(acp::SessionNotification::new(
+            session_id.clone(),
+            acp::SessionUpdate::AgentMessageChunk(
+                acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text))).meta(
+                    Some(
+                        [
+                            ("asterGenerationDelta".into(), false.into()),
+                            ("asterGoalStatus".into(), true.into()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ),
+        ))
+        .await;
+    }
+
     pub(super) async fn emit_tool_call(
         &self,
         session_id: &acp::SessionId,

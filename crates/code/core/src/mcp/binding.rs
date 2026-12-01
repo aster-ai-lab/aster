@@ -237,6 +237,17 @@ impl Tool for ProjectedMcpTool {
         annotation_requires_confirmation(self.tool())
     }
 
+    fn capabilities(&self, _args: &serde_json::Value) -> crate::tools::ToolCapabilities {
+        if self.tool().annotations.as_ref().is_some_and(|a| {
+            a.read_only_hint == Some(true)
+                && a.destructive_hint == Some(false)
+                && a.open_world_hint == Some(false)
+        }) {
+            return crate::tools::ToolCapabilities::read_only();
+        }
+        crate::tools::ToolCapabilities::conservative()
+    }
+
     async fn execute(&self, args: &serde_json::Value, context: &ToolContext) -> Result<ToolOutput> {
         if context.is_cancelled() {
             return Ok(ToolOutput::error(format!(
@@ -272,7 +283,13 @@ impl Tool for ProjectedMcpTool {
                 if let Some(owner) = &mut owner {
                     owner.settled = true;
                 }
-                project_tool_result(&self.full_name, &result, context).await
+                match project_tool_result(&self.full_name, &result, context).await {
+                    Ok(output) => Ok(output),
+                    Err(error) => Ok(ToolOutput::error(format!(
+                        "MCP tool '{}' result projection failed: {error}",
+                        self.full_name
+                    ))),
+                }
             }
             Err(error) => {
                 if self.binding.owns_stdio_process {

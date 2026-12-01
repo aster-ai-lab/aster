@@ -54,6 +54,7 @@ async fn opted_in_agent_registers_reader_on_open_and_replacement_only() {
                     components: &components,
                     mcp_servers: Vec::new(),
                 },
+                false,
                 async |live| agent.finish_plugin_tools(live, vec![]).await,
             )
             .await

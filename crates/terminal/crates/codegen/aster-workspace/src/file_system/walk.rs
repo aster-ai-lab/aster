@@ -60,18 +60,23 @@ pub(super) fn walk_fs_entries(
     opts: FsWalk<'_>,
     max_entries: usize,
 ) -> (Vec<RawFsEntry>, bool) {
-    let overrides = build_glob_overrides(abs_dir, opts.include_globs, opts.exclude_globs);
+    // Only pass excludes into `WalkBuilder::overrides`: positive whitelist
+    // patterns in `ignore::overrides::Override` take precedence over
+    // `.gitignore` and would silently un-ignore gitignored files.
+    let exclude_overrides = build_exclude_overrides(abs_dir, opts.exclude_globs);
+    let include_matcher = build_include_overrides(abs_dir, opts.include_globs);
     let mut builder = WalkBuilder::new(abs_dir);
     builder
         .max_depth(Some(opts.depth))
         .follow_links(opts.follow_symlinks)
         .same_file_system(true)
         .standard_filters(true)
+        .require_git(false)
         .git_ignore(opts.respect_git_ignore)
         .git_global(opts.respect_git_ignore)
         .git_exclude(opts.respect_git_ignore)
         .hidden(!opts.include_hidden)
-        .overrides(overrides);
+        .overrides(exclude_overrides);
     if let Some(canonical_root) = opts.confine_to_canonical_root {
         builder.filter_entry(move |dent| symlink_stays_in_root(dent.path(), &canonical_root));
     }
@@ -83,11 +88,17 @@ pub(super) fn walk_fs_entries(
         if entry.depth() == 0 {
             continue;
         }
+        let path = entry.path().to_path_buf();
+        let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+        if let Some(ref matcher) = include_matcher
+            && !matcher.matched(&path, is_dir).is_whitelist()
+        {
+            continue;
+        }
         if entries.len() >= max_entries {
             hit_cap = true;
             break;
         }
-        let path = entry.path().to_path_buf();
         let is_symlink = std::fs::symlink_metadata(&path)
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false);
@@ -119,13 +130,9 @@ fn symlink_stays_in_root(path: &Path, canonical_root: &Path) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) fn build_glob_overrides(
-    base: &Path,
-    include: &[String],
-    exclude: &[String],
-) -> ignore::overrides::Override {
+fn build_exclude_overrides(base: &Path, exclude: &[String]) -> ignore::overrides::Override {
     let mut ob = OverrideBuilder::new(base);
-    for pat in include {
+    for pat in exclude {
         let patt = if pat.starts_with('!') {
             pat.clone()
         } else {
@@ -133,14 +140,23 @@ pub(super) fn build_glob_overrides(
         };
         let _ = ob.add(&patt);
     }
-    for pat in exclude {
-        let _ = ob.add(pat);
-    }
     ob.build().unwrap_or_else(|_| {
         OverrideBuilder::new(base)
             .build()
             .expect("override build fallback")
     })
+}
+
+fn build_include_overrides(base: &Path, include: &[String]) -> Option<ignore::overrides::Override> {
+    if include.is_empty() {
+        return None;
+    }
+    let mut ob = OverrideBuilder::new(base);
+    for pat in include {
+        let patt = pat.strip_prefix('!').unwrap_or(pat);
+        let _ = ob.add(patt);
+    }
+    ob.build().ok()
 }
 
 /// One listed node in neutral form (no wire serialization). Consumers map this to their own node shape.
@@ -308,5 +324,31 @@ mod tests {
         // A `while truncated { offset += limit }` loop terminates instead of fetching empty pages forever
         assert!(!page_truncated(50, 50, 50, true));
         assert!(!page_truncated(60, 50, 50, true));
+    }
+
+    #[test]
+    fn walk_fs_entries_honors_include_and_exclude_globs_without_git_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "ignored.rs\n").unwrap();
+        std::fs::write(dir.path().join("keep.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.path().join("skip.rs"), "fn skip() {}").unwrap();
+        std::fs::write(dir.path().join("ignored.rs"), "fn ignored() {}").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "hello").unwrap();
+
+        let (entries, _) = walk_fs_entries(
+            dir.path(),
+            FsWalk {
+                depth: 4,
+                follow_symlinks: false,
+                respect_git_ignore: true,
+                include_hidden: false,
+                include_globs: &["*.rs".to_string()],
+                exclude_globs: &["skip.rs".to_string()],
+                confine_to_canonical_root: None,
+            },
+            100,
+        );
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["keep.rs"]);
     }
 }

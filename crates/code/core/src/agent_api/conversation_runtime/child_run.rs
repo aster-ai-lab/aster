@@ -27,6 +27,13 @@ impl ChildRun {
             events,
             cancel,
         } = self;
+        struct AskUserChildGuard(String);
+        impl Drop for AskUserChildGuard {
+            fn drop(&mut self) {
+                crate::ask_user::release_run(&self.0);
+            }
+        }
+        let _ask_user_guard = AskUserChildGuard(child_id.clone());
         let agent = agent.into_child_run();
         let workspace = agent.tool_context_handle().workspace.clone();
         let effect_dir = crate::session_folder::child_effect_log_dir(&workspace, &child_id)?;

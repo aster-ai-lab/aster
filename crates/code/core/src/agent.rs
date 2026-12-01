@@ -1196,12 +1196,20 @@ impl AgentResult {
 
 /// Queue results are JSON `Value`s; images cross that boundary by stash id so
 /// pixels stay as shared [`Attachment`] arcs instead of a second base64 copy.
-fn tool_queue_image_stash(
-) -> &'static std::sync::Mutex<std::collections::HashMap<u64, Vec<crate::llm::Attachment>>> {
-    static STASH: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<u64, Vec<crate::llm::Attachment>>>,
-    > = std::sync::OnceLock::new();
-    STASH.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+/// Bounded FIFO prevents orphaned multi-MiB attachments if a queued caller
+/// times out or cancels before taking its stash id.
+#[derive(Default)]
+struct ToolQueueImageStash {
+    entries: std::collections::HashMap<u64, Vec<crate::llm::Attachment>>,
+    order: std::collections::VecDeque<u64>,
+}
+
+const MAX_TOOL_QUEUE_IMAGE_STASH_ENTRIES: usize = 128;
+
+fn tool_queue_image_stash() -> &'static std::sync::Mutex<ToolQueueImageStash> {
+    static STASH: std::sync::OnceLock<std::sync::Mutex<ToolQueueImageStash>> =
+        std::sync::OnceLock::new();
+    STASH.get_or_init(|| std::sync::Mutex::new(ToolQueueImageStash::default()))
 }
 
 static TOOL_QUEUE_IMAGE_STASH_SEQ: std::sync::atomic::AtomicU64 =
@@ -1212,18 +1220,26 @@ pub(crate) fn stash_tool_queue_images(images: Vec<crate::llm::Attachment>) -> Op
         return None;
     }
     let id = TOOL_QUEUE_IMAGE_STASH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    tool_queue_image_stash()
+    let mut guard = tool_queue_image_stash()
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id, images);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.entries.insert(id, images);
+    guard.order.push_back(id);
+    while guard.entries.len() > MAX_TOOL_QUEUE_IMAGE_STASH_ENTRIES {
+        if let Some(oldest) = guard.order.pop_front() {
+            guard.entries.remove(&oldest);
+        } else {
+            break;
+        }
+    }
     Some(id)
 }
 
 pub(crate) fn take_tool_queue_images(id: u64) -> Option<Vec<crate::llm::Attachment>> {
-    tool_queue_image_stash()
+    let mut guard = tool_queue_image_stash()
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&id)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.entries.remove(&id)
 }
 
 /// Adapter that implements `SessionCommand` for tool execution via the queue.

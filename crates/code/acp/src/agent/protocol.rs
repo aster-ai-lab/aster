@@ -1,6 +1,15 @@
 use super::*;
 use std::path::Path;
 
+fn log_acp_phase(phase: &'static str, started: std::time::Instant) {
+    tracing::info!(
+        target: "aster_acp::retrieval_phase",
+        phase,
+        elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0,
+        "ACP phase completed"
+    );
+}
+
 async fn load_legacy_goal_if_needed(
     session: &AgentSession,
     workspace: &Path,
@@ -138,7 +147,6 @@ impl acp::Agent for AsterCodeAgent {
         let components = crate::harness_assemble::components_from_meta(args.meta.as_ref())
             .map_err(|error| acp::Error::invalid_params().data(error))?;
         self.admit_studio_documents(args.meta.as_ref());
-        let session_id = uuid::Uuid::new_v4().to_string();
         let workspace = if args.cwd.as_os_str().is_empty() {
             self.launch.workspace.clone()
         } else {
@@ -151,6 +159,53 @@ impl acp::Agent for AsterCodeAgent {
                     acp::Error::invalid_params().data("native plugin workspace is not admitted")
                 })?;
         }
+        let session_id = match args.meta.as_ref().and_then(|meta| meta.get("sessionId")) {
+            None => uuid::Uuid::new_v4().to_string(),
+            Some(serde_json::Value::String(raw)) => {
+                let parsed = uuid::Uuid::try_parse(raw).map_err(|error| {
+                    acp::Error::invalid_params()
+                        .data(format!("invalid _meta.sessionId '{raw}': {error}"))
+                })?;
+                let candidate = parsed.to_string();
+                if self.sessions.lock().await.contains_key(&candidate) {
+                    return Err(acp::Error::invalid_params()
+                        .data(format!("sessionId already exists: {candidate}")));
+                }
+                let exists_in_workspace =
+                    aster_core::session_folder::resolve_workspace_session(&workspace, &candidate)
+                        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+                        .is_some();
+                if exists_in_workspace {
+                    return Err(acp::Error::invalid_params()
+                        .data(format!("sessionId already exists: {candidate}")));
+                }
+                let store_dir =
+                    Self::interactive_session_store_dir(self.launch.config.sessions_dir.as_deref());
+                if store_dir
+                    .try_exists()
+                    .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+                {
+                    use aster_core::store::{FileSessionStore, SessionStore};
+                    let store = FileSessionStore::new(&store_dir)
+                        .await
+                        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+                    if store
+                        .load_snapshot(&candidate)
+                        .await
+                        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+                        .is_some()
+                    {
+                        return Err(acp::Error::invalid_params()
+                            .data(format!("sessionId already exists: {candidate}")));
+                    }
+                }
+                candidate
+            }
+            Some(_) => {
+                return Err(acp::Error::invalid_params()
+                    .data("invalid _meta.sessionId: expected UUID string"));
+            }
+        };
         let session_kind = match args.meta.as_ref().and_then(|meta| meta.get("sessionKind")) {
             None => None,
             Some(serde_json::Value::String(kind)) if kind == "interactive" => {
@@ -193,7 +248,9 @@ impl acp::Agent for AsterCodeAgent {
                 false,
             )
             .await?;
+        let phase_started = std::time::Instant::now();
         let mut live = self.finish_plugin_tools(live, plugin_tools).await?;
+        log_acp_phase("new_session_plugin_tools", phase_started);
         if let Some(posture) = posture {
             live.set_posture(posture, Vec::new())?;
         }
@@ -205,6 +262,7 @@ impl acp::Agent for AsterCodeAgent {
             .modes();
         let effort_token = live.effort.map(|limits| limits.token);
         let models = self.model_state_with(&live.model_id, effort_token);
+        let phase_started = std::time::Instant::now();
         let goal = match live.session.goal_definition() {
             Ok(Some(_)) => Ok(None),
             Ok(None) => crate::goal::load_goal(&workspace, &session_id)
@@ -212,6 +270,7 @@ impl acp::Agent for AsterCodeAgent {
                 .map_err(|error| acp::Error::invalid_params().data(error.to_string())),
             Err(error) => Err(acp::Error::invalid_params().data(error.to_string())),
         };
+        log_acp_phase("new_session_goal", phase_started);
         let goal = match goal {
             Ok(goal) => goal,
             Err(error) => {
@@ -219,14 +278,22 @@ impl acp::Agent for AsterCodeAgent {
                 return Err(error);
             }
         };
+        let phase_started = std::time::Instant::now();
         let available_commands = commands::session_commands(&live.session)?;
+        log_acp_phase("new_session_commands", phase_started);
+        let phase_started = std::time::Instant::now();
         let tooling = session_tooling_projection(&live.session).await;
+        log_acp_phase("new_session_tooling", phase_started);
         let usage_session = Arc::clone(&live.session);
         // A session may be resumed before its first turn triggers auto-save.
+        // Indexing stays deferred until the response below is assembled.
+        let phase_started = std::time::Instant::now();
         if let Err(error) = live.session.save().await {
+            log_acp_phase("new_session_save", phase_started);
             live.session.close().await;
             return Err(acp::Error::internal_error().data(error.to_string()));
         }
+        log_acp_phase("new_session_save", phase_started);
         self.sessions.lock().await.insert(session_id.clone(), live);
         drop(mcp_reservation);
         if let Some(goal) = goal {
@@ -240,10 +307,16 @@ impl acp::Agent for AsterCodeAgent {
         self.announce_commands(&session_id, available_commands);
         self.announce_tooling(&session_id, tooling);
         self.announce_session_usage(&session_id, &usage_session);
-        let response = acp::NewSessionResponse::new(acp::SessionId::new(session_id))
+        let response = acp::NewSessionResponse::new(acp::SessionId::new(session_id.clone()))
             .modes(modes)
             .models(models)
             .config_options(config_options);
+        {
+            let sessions = self.sessions.lock().await;
+            if let Some(live) = sessions.get(&session_id) {
+                session_open::release_deferred_workspace_startup(live);
+            }
+        }
         tracing::info!(
             target: "aster_acp::retrieval_phase",
             phase = "new_session",
@@ -366,8 +439,9 @@ impl acp::Agent for AsterCodeAgent {
         let (modes, models, transcript, goal, available_commands) = {
             let mut sessions = self.sessions.lock().await;
             let (live, goal, commands) = if let Some(current) = sessions.get(&session_id) {
-                let prepared = self.replace_core_session(current, setup, prepare).await?;
-                session_open::start_workspace_indexing(&prepared.0);
+                let prepared = self
+                    .replace_core_session(current, setup, true, prepare)
+                    .await?;
                 prepared
             } else {
                 drop(sessions);
@@ -444,6 +518,12 @@ impl acp::Agent for AsterCodeAgent {
             "activeGoalResumable".into(),
             serde_json::json!(active_goal_resumable),
         );
+        {
+            let sessions = self.sessions.lock().await;
+            if let Some(live) = sessions.get(&session_id) {
+                session_open::release_deferred_workspace_startup(live);
+            }
+        }
         Ok(acp::LoadSessionResponse::new()
             .modes(modes)
             .models(models)
@@ -518,6 +598,7 @@ impl acp::Agent for AsterCodeAgent {
                         components: &current.components,
                         mcp_servers: current.mcp_servers.clone(),
                     },
+                    false,
                     async |live| {
                         self.finish_plugin_tools(live, current.plugin_tools.clone())
                             .await

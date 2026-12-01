@@ -885,6 +885,25 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(_error) if to.exists() => {
+            #[cfg(windows)]
+            {
+                // Windows refuses removing or overwriting a currently running
+                // `.exe`, but allows renaming it aside in the same directory.
+                let displaced = to.with_extension("exe.old");
+                let _ = fs::remove_file(&displaced);
+                if fs::rename(to, &displaced).is_ok() {
+                    match fs::rename(from, to) {
+                        Ok(()) => {
+                            let _ = fs::remove_file(&displaced);
+                            return Ok(());
+                        }
+                        Err(rename_error) => {
+                            let _ = fs::rename(&displaced, to);
+                            return Err(rename_error);
+                        }
+                    }
+                }
+            }
             fs::remove_file(to)?;
             match fs::rename(from, to) {
                 Ok(()) => Ok(()),
@@ -1137,14 +1156,6 @@ fn require_members(seen: &std::collections::BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-fn archive_member(path: &Path) -> Option<String> {
-    if let Some(name) = sole_name(path) {
-        return allowed_member(name).then(|| name.to_owned());
-    }
-    let name = path.to_str()?;
-    allowed_member(name).then(|| name.to_owned())
-}
-
 /// Admit a tar/zip member for extraction.
 ///
 /// Known release files are accepted. Retired `sandbox/` trees and path
@@ -1169,11 +1180,26 @@ fn admit_archive_member(path: &Path, is_file: bool) -> Result<String> {
     );
 }
 
+#[cfg(test)]
+fn archive_member(path: &Path) -> Option<String> {
+    member_path_name(path).filter(|name| allowed_member(name))
+}
+
 fn member_path_name(path: &Path) -> Option<String> {
     if let Some(name) = sole_name(path) {
         return Some(name.to_owned());
     }
-    path.to_str().map(str::to_owned)
+    // Normalize relative archive path components with `/` so Windows zip
+    // extraction matches the canonical `/`-delimited allowlist.
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_str()?),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn sole_name(path: &Path) -> Option<&str> {

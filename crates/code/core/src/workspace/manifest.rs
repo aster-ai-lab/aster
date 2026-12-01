@@ -475,12 +475,46 @@ struct ManifestSearchSnapshot {
     index: Arc<ManifestIndex>,
 }
 
+/// Keeps a deferred manifest inactive until activate or drop.
+struct ManifestScanHold {
+    manifest: Arc<LocalWorkspaceManifest>,
+    armed: AtomicBool,
+}
+
+impl ManifestScanHold {
+    fn arm(manifest: Arc<LocalWorkspaceManifest>) -> Self {
+        Self {
+            manifest,
+            armed: AtomicBool::new(true),
+        }
+    }
+
+    fn activate(&self) {
+        if self.armed.swap(false, Ordering::AcqRel) {
+            self.manifest.activate();
+        }
+    }
+}
+
+impl Drop for ManifestScanHold {
+    fn drop(&mut self) {
+        self.activate();
+    }
+}
+
 /// Local backend that uses an in-memory manifest for search.
 pub struct ManifestWorkspaceBackend {
     local: Arc<LocalWorkspaceBackend>,
     catalog_local: Arc<LocalWorkspaceBackend>,
     manifest: Arc<LocalWorkspaceManifest>,
     catalog_runtime: OnceLock<Arc<LocalWorkspaceCatalogRuntime>>,
+    catalog_reconcile_gate: crate::workspace::retrieval::catalog_gate::CatalogReconcileGate,
+    catalog_reconcile_hold:
+        std::sync::Mutex<Option<crate::workspace::retrieval::catalog_gate::CatalogReconcileHold>>,
+    /// Declared after `manifest` so this hold drops first and can still activate
+    /// the scan. See [`ManifestScanHold`].
+    manifest_scan_hold: std::sync::Mutex<Option<ManifestScanHold>>,
+    tool_io: crate::workspace::retrieval::tool_io::ToolIoGate,
     persistent_index: OnceLock<Arc<WorkspacePersistentIndex>>,
     /// Optional host-configured content-level grep candidate pruner.
     grep_candidates: OnceLock<crate::workspace::SharedGrepCandidateIndex>,
@@ -541,6 +575,11 @@ impl ManifestWorkspaceBackend {
             catalog_local,
             manifest,
             catalog_runtime: OnceLock::new(),
+            catalog_reconcile_gate:
+                crate::workspace::retrieval::catalog_gate::CatalogReconcileGate::released(),
+            catalog_reconcile_hold: std::sync::Mutex::new(None),
+            manifest_scan_hold: std::sync::Mutex::new(None),
+            tool_io: crate::workspace::retrieval::tool_io::ToolIoGate::new(),
             persistent_index: OnceLock::new(),
             grep_candidates: OnceLock::new(),
             #[cfg(feature = "grep-trigram")]
@@ -561,6 +600,11 @@ impl ManifestWorkspaceBackend {
             local,
             manifest,
             catalog_runtime: OnceLock::new(),
+            catalog_reconcile_gate:
+                crate::workspace::retrieval::catalog_gate::CatalogReconcileGate::released(),
+            catalog_reconcile_hold: std::sync::Mutex::new(None),
+            manifest_scan_hold: std::sync::Mutex::new(None),
+            tool_io: crate::workspace::retrieval::tool_io::ToolIoGate::new(),
             persistent_index: OnceLock::new(),
             grep_candidates: OnceLock::new(),
             #[cfg(feature = "grep-trigram")]
@@ -722,6 +766,8 @@ impl ManifestWorkspaceBackend {
                 file_system,
                 catalog,
                 persistent,
+                self.catalog_reconcile_gate.clone(),
+                self.tool_io.clone(),
             )
         });
         if let Some(index) = self.persistent_index.get() {
@@ -776,6 +822,71 @@ impl ManifestWorkspaceBackend {
         Some(index)
     }
 
+    /// Hold the first catalog reconcile until [`Self::release_deferred_catalog_reconcile`].
+    ///
+    /// The admitted set is unchanged. Calls after the runtime has started do
+    /// nothing: a shared catalog that is already indexing is left alone.
+    /// Dropping the backend releases a hold that was never released explicitly.
+    pub(crate) fn defer_initial_catalog_reconcile(&self) {
+        if self.catalog_runtime.get().is_some() {
+            return;
+        }
+        let mut hold = self
+            .catalog_reconcile_hold
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if hold.is_some() {
+            return;
+        }
+        *hold = Some(self.catalog_reconcile_gate.arm());
+    }
+
+    /// Let the held catalog reconcile run. A second call is a no-op.
+    pub(crate) fn release_deferred_catalog_reconcile(&self) {
+        let hold = self
+            .catalog_reconcile_hold
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(hold) = hold {
+            hold.release();
+        }
+    }
+
+    /// Keep a deferred manifest inactive until [`Self::activate_deferred_manifest_scan`].
+    ///
+    /// An already active manifest is left running. Dropping the hold activates
+    /// the scan so a discarded session cannot leave the task parked.
+    pub(crate) fn defer_initial_manifest_scan(&self) {
+        if self.manifest.is_active() {
+            return;
+        }
+        let mut hold = self
+            .manifest_scan_hold
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if hold.is_some() {
+            return;
+        }
+        *hold = Some(ManifestScanHold::arm(Arc::clone(&self.manifest)));
+    }
+
+    /// Start the deferred manifest scan once. A second call is a no-op.
+    pub(crate) fn activate_deferred_manifest_scan(&self) {
+        let hold = self
+            .manifest_scan_hold
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(hold) = hold {
+            hold.activate();
+        }
+    }
+
+    pub(crate) fn enter_tool_io(&self) -> crate::workspace::retrieval::tool_io::ToolIoGuard {
+        self.tool_io.enter()
+    }
+
     /// True after [`Self::configure_chunk_catalog`] or the first
     /// [`Self::chunk_catalog`] call has started the shared catalog runtime.
     pub(crate) fn catalog_is_configured(&self) -> bool {
@@ -825,6 +936,8 @@ impl ManifestWorkspaceBackend {
             file_system,
             Arc::clone(&catalog),
             self.persistent_index.get().cloned(),
+            self.catalog_reconcile_gate.clone(),
+            self.tool_io.clone(),
         );
         if let Err(runtime) = self.catalog_runtime.set(runtime) {
             runtime.shutdown();
@@ -888,6 +1001,42 @@ impl ManifestWorkspaceBackend {
         })
     }
 
+    /// Manifest search snapshot, waiting at most one second for an active scan.
+    ///
+    /// An inactive scan cannot publish, so search falls back immediately.
+    /// The wait does not hold the tool-IO gate. One second matches the hybrid
+    /// revision-0 bound and stays under the git command timeout.
+    async fn search_snapshot(&self) -> Option<ManifestSearchSnapshot> {
+        if let Some(ready) = self.manifest_ready() {
+            return Some(ready);
+        }
+        if !self.manifest.is_active() {
+            return None;
+        }
+        let mut snapshots = self.manifest.subscribe();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            if let Some(ready) = self.manifest_ready() {
+                return Some(ready);
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return self.manifest_ready();
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(remaining) => return self.manifest_ready(),
+                update = snapshots.recv() => {
+                    match update {
+                        Ok(snapshot) if snapshot.version > 0 => return self.manifest_ready(),
+                        Ok(_) => {}
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return self.manifest_ready(),
+                    }
+                }
+            }
+        }
+    }
+
     fn fallback_search(&self) -> Arc<LocalWorkspaceBackend> {
         Arc::clone(&self.local)
     }
@@ -948,7 +1097,10 @@ impl WorkspacePathResolver for ManifestWorkspaceBackend {
 #[async_trait]
 impl WorkspaceFileSystem for ManifestWorkspaceBackend {
     async fn read_text(&self, path: &WorkspacePath) -> WorkspaceResult<String> {
-        let content = self.local.read_text(path).await?;
+        let content = {
+            let _guard = self.tool_io.enter();
+            self.local.read_text(path).await?
+        };
         self.manifest.touch_file(path.as_str());
         Ok(content)
     }
@@ -976,7 +1128,10 @@ impl WorkspaceTextReader for ManifestWorkspaceBackend {
         offset: usize,
         limit: usize,
     ) -> WorkspaceResult<WorkspaceTextRange> {
-        let range = self.local.read_text_range(path, offset, limit).await?;
+        let range = {
+            let _guard = self.tool_io.enter();
+            self.local.read_text_range(path, offset, limit).await?
+        };
         self.manifest.touch_file(path.as_str());
         Ok(range)
     }
@@ -987,10 +1142,12 @@ impl WorkspaceTextReader for ManifestWorkspaceBackend {
         offset: usize,
         limit: usize,
     ) -> WorkspaceResult<Option<WorkspaceTextRange>> {
-        let range = self
-            .local
-            .read_text_range_with_terminators(path, offset, limit)
-            .await?;
+        let range = {
+            let _guard = self.tool_io.enter();
+            self.local
+                .read_text_range_with_terminators(path, offset, limit)
+                .await?
+        };
         self.manifest.touch_file(path.as_str());
         Ok(range)
     }
@@ -1027,7 +1184,8 @@ impl WorkspaceCommandRunner for ManifestWorkspaceBackend {
 impl WorkspaceSearch for ManifestWorkspaceBackend {
     async fn glob(&self, request: WorkspaceGlobRequest) -> Result<WorkspaceGlobResult> {
         validate_relative_pattern(&request.pattern, "glob pattern")?;
-        let Some(search_snapshot) = self.manifest_ready() else {
+        let Some(search_snapshot) = self.search_snapshot().await else {
+            let _guard = self.tool_io.enter();
             return self.fallback_search().glob(request).await;
         };
         let pattern = BraceGlob::new(&request.pattern)
@@ -1067,7 +1225,8 @@ impl WorkspaceSearch for ManifestWorkspaceBackend {
             validate_relative_pattern(glob, "grep glob filter")?;
         }
         self.local.ensure_search_base_allowed(&request.base)?;
-        let Some(search_snapshot) = self.manifest_ready() else {
+        let Some(search_snapshot) = self.search_snapshot().await else {
+            let _guard = self.tool_io.enter();
             return self.fallback_search().grep_with_sources(request).await;
         };
         let recent_ranks = self.recent_path_ranks(&search_snapshot.index);

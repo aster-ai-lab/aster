@@ -237,6 +237,17 @@ impl Tool for SkillTool {
         })
     }
 
+    fn capabilities(&self, args: &Value) -> crate::tools::ToolCapabilities {
+        if let Ok(parsed) = SkillArgs::from_tool_args(args) {
+            if let Ok(skill) = self.invocable_skill(&parsed.skill_name) {
+                if skill.inherits_session_tools() {
+                    return crate::tools::ToolCapabilities::read_only();
+                }
+            }
+        }
+        crate::tools::ToolCapabilities::conservative()
+    }
+
     // A refusal here is final and effect-free, so admission reports it as a
     // denial instead of an execution error with an unknown outcome.
     fn validate_execution_available(&self, args: &Value, _ctx: &ToolContext) -> Result<()> {
@@ -288,7 +299,9 @@ impl Tool for SkillTool {
 
         // Create a temporary skill registry with only this skill
         let temp_registry = Arc::new(SkillRegistry::new());
-        temp_registry.register(skill.clone())?;
+        if let Err(error) = temp_registry.register(skill.clone()) {
+            return Ok(skill_prestart_error_output(&skill.name, error.to_string()));
+        }
         skill_config.skill_registry = Some(temp_registry);
 
         if skill_config.work_policy.is_some() {
@@ -301,10 +314,16 @@ impl Tool for SkillTool {
             skill.name, skill.description, skill.content
         ));
 
-        let capability_subtask = ctx
+        let capability_subtask = match ctx
             .capability_context()
             .map(|context| context.admit_subtask(format!("skill-{}", uuid::Uuid::new_v4()), false))
-            .transpose()?;
+            .transpose()
+        {
+            Ok(subtask) => subtask,
+            Err(error) => {
+                return Ok(skill_prestart_error_output(&skill.name, error.to_string()));
+            }
+        };
         let cancellation = capability_subtask.as_ref().map_or_else(
             || ctx.cancellation_token(),
             crate::capability::AgentCapabilitySubtask::cancellation,
@@ -312,10 +331,12 @@ impl Tool for SkillTool {
 
         // Create the child Agent loop inside the Skill's spatial Subtask. Its
         // provider/tool iterations will recursively create temporal Turns.
-        let tool_executor = self
-            .tool_executor
-            .resolve()
-            .ok_or_else(|| anyhow!("Skill tool executor is closed"))?;
+        let Some(tool_executor) = self.tool_executor.resolve() else {
+            return Ok(skill_prestart_error_output(
+                &skill.name,
+                "Skill tool executor is closed".to_string(),
+            ));
+        };
         let mut agent_loop = AgentLoop::new(
             self.llm_client.clone(),
             tool_executor,
@@ -350,7 +371,10 @@ impl Tool for SkillTool {
         .await;
         let cancelled = cancellation.is_cancelled();
         let close = close_skill_capability_subtask(capability_subtask.as_ref()).await;
-        let changed = watch.finish(&ctx.workspace).await;
+        let observed = watch
+            .finish_observed_with_revision(&ctx.workspace, false)
+            .await;
+        let changed = observed.paths;
         crate::external_observation::settle_child_write_claims(
             ctx.session_id.as_deref(),
             &child_id,
@@ -478,6 +502,14 @@ fn skill_error_output(
         trust: crate::tools::ToolResultTrustV1::WorkspaceData,
         error_kind: None,
     }
+}
+
+fn skill_prestart_error_output(skill_name: &str, error: String) -> ToolOutput {
+    let mut output = skill_error_output(skill_name, 0, error, &[]);
+    if let Some(map) = output.metadata.as_mut().and_then(Value::as_object_mut) {
+        map.insert("command_started".into(), Value::Bool(false));
+    }
+    output
 }
 
 fn skill_cancelled_or_effect(

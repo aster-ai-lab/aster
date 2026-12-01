@@ -629,6 +629,10 @@ impl OpenAiClient {
                                 AttemptOutcome::Success(resp.body)
                             } else if self.retry_config.is_retryable_status(status)
                                 && !self.zhipu_account_exhausted(status, &resp.body)
+                                && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                                    status.as_u16(),
+                                    &resp.body,
+                                )
                             {
                                 AttemptOutcome::Retryable {
                                     status,

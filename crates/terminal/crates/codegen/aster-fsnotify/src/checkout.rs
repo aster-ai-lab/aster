@@ -48,7 +48,9 @@ fn is_declared_submodule(dir: &Path) -> bool {
     let Some(workdir) = superproject.workdir() else {
         return false;
     };
-    let Ok(relative) = dir.strip_prefix(workdir) else {
+    let dir_canonical = canonical(dir);
+    let workdir_canonical = canonical(workdir);
+    let Ok(relative) = dir_canonical.strip_prefix(&workdir_canonical) else {
         return false;
     };
     // `.gitmodules` records paths with forward slashes on every platform.

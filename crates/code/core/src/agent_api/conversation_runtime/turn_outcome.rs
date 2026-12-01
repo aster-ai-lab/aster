@@ -185,10 +185,20 @@ pub(super) fn combine_retention_failure(
     }
 }
 
+/// Goal-run gating context passed from `owned_worker` to `gate_result`.
+pub(crate) struct GoalGateContext<'a> {
+    pub(crate) attestation: &'a [crate::verification::VerificationReport],
+    /// True only after this step's achievement judge returned. A host disk
+    /// attestation is not a judgment, and neither is evidence that was not
+    /// admissible. Late workspace drift after the judge invalidates the
+    /// evidence.
+    pub(crate) judged: bool,
+}
+
 pub(super) fn gate_result(
     parts: &FactSession,
     result: AgentResult,
-    goal_attestation: Option<&[crate::verification::VerificationReport]>,
+    goal_gate: Option<GoalGateContext<'_>>,
 ) -> std::result::Result<AgentResult, anyhow::Error> {
     match &parts.surface {
         // The original controls have been sealed before this call. A cancelled
@@ -196,7 +206,7 @@ pub(super) fn gate_result(
         // narrative must not append an accountable completion boundary or cover
         // prior effects. Preserve the result for retained interrupted history.
         Some(surface) if surface.cancel.is_cancelled() => Ok(result),
-        Some(surface) => gate_surface_result(surface, result, goal_attestation),
+        Some(surface) => gate_surface_result(surface, result, goal_gate),
         None => Ok(result),
     }
 }
@@ -205,7 +215,7 @@ pub(super) fn gate_result(
 pub(crate) fn gate_surface_result(
     surface: &crate::fact_control::SessionSurface,
     result: AgentResult,
-    goal_attestation: Option<&[crate::verification::VerificationReport]>,
+    goal_gate: Option<GoalGateContext<'_>>,
 ) -> std::result::Result<AgentResult, anyhow::Error> {
     // The gate can fail after parent Run close; stop that parent's background group too.
     let guard = surface
@@ -219,7 +229,7 @@ pub(crate) fn gate_surface_result(
                 .clone()
         })
         .map(|admission| admission.cancellation().drop_guard());
-    let outcome = checked_surface_result(surface, result, goal_attestation);
+    let outcome = checked_surface_result(surface, result, goal_gate);
     if outcome.is_ok() {
         if let Some(guard) = guard {
             guard.disarm();
@@ -231,7 +241,7 @@ pub(crate) fn gate_surface_result(
 fn checked_surface_result(
     surface: &crate::fact_control::SessionSurface,
     mut result: AgentResult,
-    goal_attestation: Option<&[crate::verification::VerificationReport]>,
+    goal_gate: Option<GoalGateContext<'_>>,
 ) -> std::result::Result<AgentResult, anyhow::Error> {
     let ledger = surface
         .ledger
@@ -243,11 +253,13 @@ fn checked_surface_result(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    if let Some(fresh) = goal_attestation {
-        if !ledger.observes_current_workspace(&surface.agent.tool_context_handle().workspace) {
+    if let Some(goal) = &goal_gate {
+        if goal.judged
+            && !ledger.observes_current_workspace(&surface.agent.tool_context_handle().workspace)
+        {
             anyhow::bail!("goal.evidence_stale: workspace effects changed after judgment");
         }
-        reports.extend_from_slice(fresh);
+        reports.extend_from_slice(goal.attestation);
     } else {
         surface
             .agent
@@ -257,14 +269,14 @@ fn checked_surface_result(
         *lock = reports.clone();
     }
     result.verification_reports = reports.clone();
-    let strict_goal = goal_attestation.is_some() || surface.goal_tick.is_some();
+    let strict_goal = goal_gate.is_some() || surface.goal_tick.is_some();
     let policy = if strict_goal {
         crate::harness_loop::CompletionPolicy::ContractEnforced
     } else {
         surface.agent.completion_policy()
     };
     let forced_stop = result.forced_stop;
-    if forced_stop.is_none() && goal_attestation.is_none() && surface.goal_tick.is_none() {
+    if forced_stop.is_none() && goal_gate.is_none() && surface.goal_tick.is_none() {
         let live = surface
             .agent
             .tool_context_handle()

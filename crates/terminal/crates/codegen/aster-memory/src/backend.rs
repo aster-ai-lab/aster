@@ -335,13 +335,58 @@ impl MemoryBackend for MemoryBackendImpl {
         let keyword_count = super::query_expansion::extract_keywords(query).len();
 
         let embed_dims = self.embed_config.as_ref().map_or(1024, |ec| ec.dimensions);
-        let mut index = match super::index::MemoryIndex::open_or_create(
-            &self.db_path,
-            self.storage.clone(),
-            aster_config_types::MemoryIndexConfig::default(),
-            embed_dims,
-        ) {
-            Ok(index) => index,
+        let db_path = self.db_path.clone();
+        let storage = self.storage.clone();
+        let watcher = self.watcher.clone();
+        let stale_claim_secs = self.stale_claim_secs;
+
+        // ── Blocking phase 1: open SQLite index + reindex dirty files off async worker threads ──
+        let phase1 = tokio::task::spawn_blocking(move || {
+            let mut index = super::index::MemoryIndex::open_or_create(
+                &db_path,
+                storage.clone(),
+                aster_config_types::MemoryIndexConfig::default(),
+                embed_dims,
+            )?;
+
+            let mut reindex_chunks: Vec<(String, String)> = Vec::new();
+            let mut needs_release = false;
+            let mut watcher_sync_stats: Option<(usize, usize, std::time::Instant)> = None;
+            if let Some(ref watcher) = watcher
+                && watcher.is_dirty()
+                && index.try_claim_reindex(stale_claim_secs)
+            {
+                needs_release = true;
+                let sync_start = std::time::Instant::now();
+                let dirty_files = watcher.take_dirty();
+                let dirty_count = dirty_files.len();
+                let mut changed_chunk_count: usize = 0;
+                for file in &dirty_files {
+                    if file.exists() {
+                        let source = storage.classify_source(file);
+                        if let Ok(stats) = index.reindex_file(file, source) {
+                            changed_chunk_count += stats.added + stats.updated + stats.removed;
+                        }
+                    } else if let Ok(n) = index.delete_path(file) {
+                        changed_chunk_count += n;
+                    }
+                }
+                if dirty_count > 0 {
+                    reindex_chunks = index.chunks_without_embeddings().unwrap_or_default();
+                }
+                watcher_sync_stats = Some((dirty_count, changed_chunk_count, sync_start));
+            }
+            Ok::<_, rusqlite::Error>((index, reindex_chunks, needs_release, watcher_sync_stats))
+        })
+        .await
+        .map_err(|error| {
+            Box::new(std::io::Error::other(format!(
+                "memory index open task failed: {error}"
+            ))) as Box<dyn std::error::Error + Send + Sync>
+        })?;
+
+        let (index, reindex_chunks, needs_release, watcher_sync_stats) = match phase1 {
+            Ok(state) => state,
             Err(error) => {
                 self.observation_sink
                     .observe_search(MemorySearchObservation {
@@ -361,50 +406,12 @@ impl MemoryBackend for MemoryBackendImpl {
             }
         };
 
-        // ── Sync phase 1: reindex dirty files, collect chunks needing embeddings ──
-        let mut reindex_chunks: Vec<(String, String)> = Vec::new();
-        let mut needs_release = false;
-        // Watcher-sync telemetry data (populated inside the claim guard below).
-        let mut watcher_sync_stats: Option<(usize, usize, std::time::Instant)> = None;
-        if let Some(ref watcher) = self.watcher
-            && watcher.is_dirty()
-            && index.try_claim_reindex(self.stale_claim_secs)
-        {
-            needs_release = true;
-            let sync_start = std::time::Instant::now();
-            let dirty_files = watcher.take_dirty();
-            let dirty_count = dirty_files.len();
-            // Sum of all index-chunk changes this cycle: chunks added, updated, or removed by reindex_file, plus chunks removed by delete_path
-            // One counter covers delete-only syncs, where reindex_file never runs
-            let mut changed_chunk_count: usize = 0;
-            for file in &dirty_files {
-                if file.exists() {
-                    // The file was created or modified; reindex it
-                    let source = self.storage.classify_source(file);
-                    if let Ok(stats) = index.reindex_file(file, source) {
-                        changed_chunk_count += stats.added + stats.updated + stats.removed;
-                    }
-                } else {
-                    // The file was deleted; remove its stale chunks so they are no longer searchable
-                    // reindex_file alone would return early on the unreadable file and leave orphaned chunks behind
-                    if let Ok(n) = index.delete_path(file) {
-                        changed_chunk_count += n;
-                    }
-                }
-            }
-            if dirty_count > 0 {
-                reindex_chunks = index.chunks_without_embeddings().unwrap_or_default();
-            }
-            watcher_sync_stats = Some((dirty_count, changed_chunk_count, sync_start));
-        }
-
-        // ── Async phase: embed missing chunks (no &index borrow) ──
+        // ── Async phase: embed missing chunks (no &index borrow; Drop releases claim on cancel) ──
         let provider = self.make_embedding_provider().await;
-        let mut embedded_count: usize = 0;
+        let mut upserts: Vec<(String, Vec<f32>)> = Vec::new();
         if !reindex_chunks.is_empty()
             && let Some(ref provider) = provider
         {
-            let mut upserts: Vec<(String, Vec<f32>)> = Vec::new();
             for batch in reindex_chunks.chunks(32) {
                 let texts: Vec<&str> = batch.iter().map(|(_, t)| t.as_str()).collect();
                 match provider.embed_batch(&texts).await {
@@ -422,76 +429,102 @@ impl MemoryBackend for MemoryBackendImpl {
                     }
                 }
             }
-            // Sync: upsert embeddings back (borrows &index, no await)
-            for (chunk_id, emb) in &upserts {
-                let _ = index.upsert_embedding(chunk_id, emb);
-            }
-            embedded_count = upserts.len();
         }
-        if needs_release {
-            index.release_claim();
-            if let Some((dirty_file_count, reindexed_count, sync_start)) = watcher_sync_stats {
-                self.observation_sink
-                    .observe_watcher_sync(MemoryWatcherSyncObservation {
-                        dirty_file_count,
-                        is_claimed: true,
-                        reindexed_count,
-                        embedded_count,
-                        duration_ms: sync_start.elapsed().as_millis() as u64,
-                    });
-            }
-        }
+        let embedded_count = upserts.len();
 
-        // ── Sync phase 2: FTS search ──
+        // ── Blocking phase 2: upsert embeddings, release claim, and run FTS search ──
         let mut search_config = self.search_config.clone();
         search_config.max_results = max_results;
         search_config.min_score = min_score as f32;
-
         let candidate_limit = search_config.max_results * 3;
-        let primary = index.search_fts(query, candidate_limit);
-        let fts_error_class = primary.as_ref().err().map(|error| {
-            tracing::warn!(target: crate::MEMORY_LOG_TARGET, %error, "FTS search failed");
-            MemorySearchErrorClass::Fts
-        });
-        let fts_results = merge_fts_results(
-            primary,
-            index.search_fts_by_sources(query, candidate_limit, &["global", "workspace"]),
-        );
+        let query_owned = query.to_string();
+
+        let (mut index, vec_available, fts_error_class, fts_results) =
+            tokio::task::spawn_blocking(move || {
+                for (chunk_id, emb) in &upserts {
+                    let _ = index.upsert_embedding(chunk_id, emb);
+                }
+                if needs_release {
+                    index.release_claim();
+                }
+                let primary = index.search_fts(&query_owned, candidate_limit);
+                let fts_error_class = primary.as_ref().err().map(|error| {
+                    tracing::warn!(target: crate::MEMORY_LOG_TARGET, %error, "FTS search failed");
+                    MemorySearchErrorClass::Fts
+                });
+                let fts_results = merge_fts_results(
+                    primary,
+                    index.search_fts_by_sources(
+                        &query_owned,
+                        candidate_limit,
+                        &["global", "workspace"],
+                    ),
+                );
+                let vec_available = index.vec_available();
+                (index, vec_available, fts_error_class, fts_results)
+            })
+            .await
+            .map_err(|error| {
+                Box::new(std::io::Error::other(format!(
+                    "memory FTS task failed: {error}"
+                ))) as Box<dyn std::error::Error + Send + Sync>
+            })?;
+
+        if needs_release
+            && let Some((dirty_file_count, reindexed_count, sync_start)) = watcher_sync_stats
+        {
+            self.observation_sink
+                .observe_watcher_sync(MemoryWatcherSyncObservation {
+                    dirty_file_count,
+                    is_claimed: true,
+                    reindexed_count,
+                    embedded_count,
+                    duration_ms: sync_start.elapsed().as_millis() as u64,
+                });
+        }
 
         // ── Async phase: embed query for vector search (no &index borrow) ──
         let query_embedding = super::search::resolve_query_embedding(
             provider
                 .as_ref()
                 .map(|provider| provider as &dyn super::embedding::EmbeddingProvider),
-            index.vec_available(),
+            vec_available,
             query,
         )
         .await;
 
-        // ── Sync phase 3: vector search + scoring + merge (borrows &index) ──
-        let merged = super::search::hybrid_search_merge(
-            &index,
-            fts_results,
-            query_embedding.embedding(),
-            &search_config,
-        )
+        // ── Blocking phase 3: vector search + scoring + merge + record_access ──
+        let query_embedding_mode = query_embedding.mode();
+        let query_vec: Option<Vec<f32>> = query_embedding.embedding().map(|slice| slice.to_vec());
+        let merged = tokio::task::spawn_blocking(move || {
+            let merged = super::search::hybrid_search_merge(
+                &index,
+                fts_results,
+                query_vec.as_deref(),
+                &search_config,
+            )
+            .map_err(|error| error.to_string())?;
+            for result in &merged.results {
+                let _ = index.record_access(&result.chunk_id);
+            }
+            Ok::<_, String>(merged)
+        })
+        .await
         .map_err(|error| {
-            Box::new(std::io::Error::other(error.to_string()))
-                as Box<dyn std::error::Error + Send + Sync>
+            Box::new(std::io::Error::other(format!(
+                "memory hybrid merge task failed: {error}"
+            ))) as Box<dyn std::error::Error + Send + Sync>
+        })?
+        .map_err(|error| {
+            Box::new(std::io::Error::other(error)) as Box<dyn std::error::Error + Send + Sync>
         })?;
         let mode = if merged.is_vector_degraded {
             MemoryRetrievalMode::FtsOnly
         } else {
-            query_embedding.mode()
+            query_embedding_mode
         };
         let error_class = select_search_error_class(fts_error_class, merged.is_vector_degraded);
         let results = merged.results;
-
-        // Record accesses for the returned chunks so access_count and last_accessed stay current
-        // Non-fatal: a failed write does not affect the search response
-        for result in &results {
-            let _ = index.record_access(&result.chunk_id);
-        }
 
         self.observation_sink
             .observe_search(MemorySearchObservation {
@@ -508,7 +541,7 @@ impl MemoryBackend for MemoryBackendImpl {
                 top_score: results.first().map_or(0.0, |result| result.score),
                 min_score_threshold: min_score,
                 duration_ms: search_start.elapsed().as_millis() as u64,
-                is_vector_available: query_embedding.mode() != MemoryRetrievalMode::FtsOnly,
+                is_vector_available: query_embedding_mode != MemoryRetrievalMode::FtsOnly,
                 error_class,
             });
         self.search_counter

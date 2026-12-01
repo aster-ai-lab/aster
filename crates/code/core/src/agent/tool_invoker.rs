@@ -641,25 +641,6 @@ impl ToolInvoker for ScopedToolInvoker {
         }
         let transition = lifecycle.transition(ToolInvocationState::GatePending);
         debug_assert!(transition.is_ok());
-        let read_only = self
-            .agent
-            .tool_executor
-            .registry()
-            .capabilities(&invocation.name, &invocation.args)
-            .is_some_and(|capabilities| capabilities.read_only);
-        let artifact_watch =
-            if nested_artifacts && !read_only && ctx.workspace_services.local_root().is_some() {
-                Some(crate::porcelain::Watch::start(&ctx.workspace).await)
-            } else {
-                None
-            };
-        let mut mutation_fence = (nested_artifacts && !read_only)
-            .then(|| {
-                ctx.native_artifact_verifications
-                    .as_ref()
-                    .map(|scope| NestedMutationFence::new(Arc::clone(scope)))
-            })
-            .flatten();
         let decision = tokio::select! {
             biased;
             _ = cancellation.cancelled() => {
@@ -667,8 +648,30 @@ impl ToolInvoker for ScopedToolInvoker {
             }
             decision = self.decide_gate(&mut invocation) => Some(decision),
         };
+        // Compute read-only and open the workspace watch *after* `decide_gate`
+        // so PreToolUse argument rewrites are reflected and denied/cancelled
+        // calls never attribute ambient external edits during gate wait.
+        let read_only = self
+            .agent
+            .tool_executor
+            .registry()
+            .capabilities(&invocation.name, &invocation.args)
+            .is_some_and(|capabilities| capabilities.read_only);
+        let mut mutation_fence = None;
+        let mut artifact_watch = None;
+        let mut executed = false;
         let normalized = match decision {
             Some(Ok(decision)) => {
+                executed = true;
+                if nested_artifacts && !read_only && ctx.workspace_services.local_root().is_some() {
+                    artifact_watch = Some(crate::porcelain::Watch::start(&ctx.workspace).await);
+                }
+                if nested_artifacts && !read_only {
+                    mutation_fence = ctx
+                        .native_artifact_verifications
+                        .as_ref()
+                        .map(|scope| NestedMutationFence::new(Arc::clone(scope)));
+                }
                 // Once execution starts, its deadline wrapper owns
                 // cancellation and settlement. Do not drop that future from an
                 // outer select: blocking VMs and process-backed tools need a
@@ -699,12 +702,12 @@ impl ToolInvoker for ScopedToolInvoker {
             let delta = match artifact_watch {
                 Some(watch) => {
                     watch
-                        .finish_observed_with_revision(&ctx.workspace, true)
+                        .finish_observed_with_revision(&ctx.workspace, false)
                         .await
                 }
                 None => crate::porcelain::PathDelta {
                     paths: vec![],
-                    incomplete: !read_only,
+                    incomplete: executed && !read_only,
                     budget_exceeded: false,
                     status_budget: false,
                 },

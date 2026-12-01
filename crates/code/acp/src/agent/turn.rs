@@ -571,6 +571,14 @@ impl AsterCodeAgent {
         // or releasing the turn permit so the next queued turn sees its mode.
         if let Some(gate) = research_gate.as_mut() {
             if let Err(error) = gate.restore() {
+                if let Ok(stream) = admitted {
+                    if let Some(run) = stream.run {
+                        run.cancel().await;
+                    }
+                    drop(stream.events);
+                    self.settle_public_join(stream.worker, turn_permit).await;
+                    return (Err(error), None);
+                }
                 return (Err(error), Some(turn_permit));
             }
         }
@@ -603,6 +611,7 @@ impl AsterCodeAgent {
 
     /// Render one admitted Run's events, answer its confirmations and honour
     /// `cancel`, exactly as for a prompt turn.
+    #[cfg(test)]
     pub(super) async fn drain_turn(
         &self,
         session_id: &acp::SessionId,
@@ -629,7 +638,7 @@ impl AsterCodeAgent {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn drain_turn_with_output(
+    pub(super) async fn drain_turn_with_output(
         &self,
         session_id: &acp::SessionId,
         session: &AgentSession,
@@ -940,7 +949,23 @@ impl AsterCodeAgent {
             .get(session_key)
             .copied()
             == Some(generation);
-        let mut response = if cancelled {
+        let pending_cancel_cleanup = matches!(
+            &response,
+            Err(error)
+                if error
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.as_str())
+                    .is_some_and(|text| {
+                        text.contains(
+                            "cancelled run cleanup or foreground tool results are still pending",
+                        )
+                    })
+                    || error.message.contains(
+                        "cancelled run cleanup or foreground tool results are still pending"
+                    )
+        );
+        let mut response = if cancelled && !pending_cancel_cleanup {
             Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))
         } else {
             response

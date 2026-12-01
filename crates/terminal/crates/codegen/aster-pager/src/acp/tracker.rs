@@ -3,7 +3,9 @@
 //! This is a stateful streaming machine.
 //! It tracks which entries are currently being streamed to (agent message, thinking) and which tool calls are pending.
 //! Each `handle_update()` call processes one event and mutates the scrollback.
-use crate::acp::meta::{NotificationMeta, user_message_chunk_meta, user_prompt_meta};
+use crate::acp::meta::{
+    NotificationMeta, agent_message_chunk_meta, user_message_chunk_meta, user_prompt_meta,
+};
 use crate::acp::subagent_label_registry::SubagentLabelRegistry;
 use crate::scrollback::block::RenderBlock;
 use crate::scrollback::blocks::SessionEvent;
@@ -1172,6 +1174,16 @@ impl AcpUpdateTracker {
         let text = extract_text_from_content(&chunk.content);
         if text.is_empty() {
             return false;
+        }
+        if chunk_meta_flag(&chunk, agent_message_chunk_meta::GOAL_STATUS) {
+            if text.trim().is_empty() {
+                return false;
+            }
+            if let Some(id) = self.current_agent_msg.take() {
+                scrollback.finish_running(id);
+            }
+            scrollback.push_block(RenderBlock::goal_status(text));
+            return true;
         }
         if self.current_agent_msg.is_none() && text.trim().is_empty() {
             tracing::warn!(

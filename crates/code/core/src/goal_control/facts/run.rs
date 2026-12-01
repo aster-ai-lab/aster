@@ -263,10 +263,20 @@ pub(crate) fn render_run_context(
     context["accepted_steps"] =
         serde_json::to_value(&accepted[accepted.len().saturating_sub(SHOWN)..])?;
     context["remaining_steps"] = serde_json::json!(steps.len() - accepted.len());
+    let upcoming = steps
+        .iter()
+        .filter(|candidate| {
+            candidate.status != crate::planning::TaskStatus::Completed && candidate.id != step.id
+        })
+        .map(|candidate| candidate.id.as_str())
+        .collect::<Vec<_>>();
+    if !upcoming.is_empty() {
+        context["upcoming_steps"] = serde_json::to_value(&upcoming[..upcoming.len().min(SHOWN)])?;
+    }
     // Preserve the complete admitted step and goal. Conversation compaction,
     // not this run brief, owns any later model-window truncation.
     Ok(format!(
-        "## Current admitted goal\nThis binding describes the current task; it does not prove accepted progress or completion. Advance only with fresh evidence that meets current_step.success_criteria.{note}\n{}\ngoal: {}",
+        "## Current admitted goal\nThis binding describes the current task; it does not prove accepted progress or completion. Advance only with fresh evidence that meets current_step.success_criteria; step acceptance requires a passing verification report (workspace verification command or synchronous `verification` subagent with structured `status`/`verdict`).{note}\n{}\ngoal: {}",
         serde_json::to_string(&context)?,
         serde_json::to_string(&serde_json::json!({"goal": view.goal, "non_goals": non_goals}))?
     ))

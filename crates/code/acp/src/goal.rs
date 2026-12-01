@@ -118,6 +118,12 @@ pub(crate) fn host_clock_ms() -> anyhow::Result<u64> {
 }
 
 /// Product-host bounds; a trusted ACL declaration, including disabled, wins.
+///
+/// Interactive sessions share the unattended long-horizon policy (a 1,000
+/// slice abuse ceiling and a 3-slice stall bound over a 24 hour deadline).
+/// The former local default of 8 slices stopped a progressing multi-step
+/// plan mid-flight and, being a `BudgetExhausted` refusal, could not be
+/// resumed without clearing the goal.
 pub(crate) fn default_continuation_policy(
     now_ms: u64,
 ) -> anyhow::Result<aster_core::goal_control::GoalContinuationPolicyV1> {
@@ -126,12 +132,9 @@ pub(crate) fn default_continuation_policy(
     let deadline = now_ms
         .checked_add(24 * 60 * 60 * 1_000)
         .context("goal deadline overflow")?;
-    let policy = aster_core::goal_control::GoalContinuationPolicyV1 {
-        automatic_enabled: true,
-        max_slices: NonZeroU64::new(8).context("goal slice bound")?,
-        max_no_progress_slices: NonZeroU64::new(2).context("goal progress bound")?,
-        deadline_unix_ms: NonZeroU64::new(deadline).context("goal deadline")?,
-    };
+    let deadline = NonZeroU64::new(deadline).context("goal deadline")?;
+    let policy = aster_core::goal_control::GoalContinuationPolicyV1::until_deadline(deadline)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     policy.check_admission(now_ms)?;
     Ok(policy)
 }
@@ -648,19 +651,11 @@ pub(crate) async fn bind_task_goal_with_activity(
         }
         (current, None)
     } else {
-        let thread = aster_core::fact_control::thread_for_session(session.session_id());
-        let source_sequences = || {
-            let workspace = session.workspace().to_path_buf();
-            let thread = thread.clone();
-            tokio_util::task::AbortOnDropHandle::new(tokio::task::spawn_blocking(move || {
-                aster_core::fact_control::goal_scope_sequences(&workspace, &thread)
-            }))
-        };
-        let mut scope_fact_sequences = source_sequences().await??;
+        let mut scope_fact_sequences = session.goal_scope_sequences()?;
         if scope_fact_sequences.len() > 32 {
             report_progress(GoalSetupPhase::Compacting).await;
             session.compact_conversation(Some("Preserve the authorized plan, original requirements, constraints, unfinished work and failures. Checklist completion is not accepted Goal progress.")).await?;
-            scope_fact_sequences = source_sequences().await??;
+            scope_fact_sequences = session.goal_scope_sequences()?;
         }
         anyhow::ensure!(
             scope_fact_sequences.len() <= 32,
@@ -834,15 +829,45 @@ mod tests {
     fn product_default_bounds_are_finite_and_explicit() {
         let policy = super::default_continuation_policy(5_000).unwrap();
         assert!(policy.automatic_enabled);
-        assert_eq!(policy.max_slices.get(), 8);
-        assert_eq!(policy.max_no_progress_slices.get(), 2);
+        // Interactive sessions get the same long-horizon bounds as unattended
+        // runs: a multi-step task that keeps making progress must not stop at a
+        // small slice count (the old default of 8 stopped a plan mid-flight).
+        let unattended = aster_core::goal_control::GoalContinuationPolicyV1::until_deadline(
+            std::num::NonZeroU64::new(5_000 + 24 * 60 * 60 * 1_000).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(policy.max_slices, unattended.max_slices);
+        assert_eq!(
+            policy.max_no_progress_slices,
+            unattended.max_no_progress_slices
+        );
+        assert_eq!(policy.max_no_progress_slices.get(), 3);
         assert_eq!(policy.deadline_unix_ms.get(), 5_000 + 24 * 60 * 60 * 1_000);
-        assert!(policy.check_limits(5_000, 8, 0).is_err());
-        assert!(policy.check_limits(5_000, 0, 2).is_err());
+        // The finite limit still exists: it is an abuse ceiling, not a budget.
+        assert!(policy
+            .check_limits(5_000, policy.max_slices.get(), 0)
+            .is_err());
+        assert!(policy.check_limits(5_000, 0, 3).is_err());
         assert!(policy
             .check_limits(policy.deadline_unix_ms.get(), 0, 0)
             .is_err());
         assert!(super::default_continuation_policy(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn interactive_default_matches_the_unattended_long_horizon_shape() {
+        // Both product hosts share one progress policy so a session moved
+        // between them keeps the same stall semantics.
+        let interactive = super::default_continuation_policy(5_000).unwrap();
+        let unattended = aster_core::goal_control::GoalContinuationPolicyV1::until_deadline(
+            std::num::NonZeroU64::new(5_000 + 24 * 60 * 60 * 1_000).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(interactive.max_slices, unattended.max_slices);
+        assert_eq!(
+            interactive.max_no_progress_slices,
+            unattended.max_no_progress_slices
+        );
     }
 
     use super::*;

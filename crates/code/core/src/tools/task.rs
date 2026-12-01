@@ -56,7 +56,7 @@ const MAX_TASK_SOURCE_CANDIDATES: usize = MAX_TASK_SOURCE_ANCHORS * 4;
 const MAX_TASK_SOURCE_TOOL_BYTES: usize = 64;
 const MAX_TASK_SOURCE_VALUE_BYTES: usize = 4 * 1024;
 const MAX_PARALLEL_TASK_SOURCE_ANCHORS: usize = MAX_TASK_SOURCE_ANCHORS;
-const TASK_TOOL_DESCRIPTION: &str = "Delegate >=1 concurrent child tasks; background=true needs 1 item. Fails if any child fails unless allow_partial_failure=true. Custom agents: agent_dirs, .aster/agents, .claude/agents.";
+const TASK_TOOL_DESCRIPTION: &str = "Delegate >=1 concurrent child tasks using {\"tasks\": [{\"agent\": \"...\", \"description\": \"...\", \"prompt\": \"...\"}]}; background=true needs 1 item. Fails if any child fails unless allow_partial_failure=true. Custom agents: agent_dirs, .aster/agents, .claude/agents.";
 
 /// Task tool parameters
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -373,6 +373,9 @@ pub struct TaskExecutor {
     /// Host-verified reports produced by synchronous native `verification`
     /// subagents, keyed by `task_id` and drained by `TaskTool`/`ParallelTaskTool`.
     verifier_reports: Arc<Mutex<HashMap<String, crate::verification::VerificationReport>>>,
+    /// Causal workspace effects collected from synchronous delegated child fact
+    /// runs, keyed by `task_id` and drained by `TaskTool`/`ParallelTaskTool`.
+    child_effects: Arc<Mutex<HashMap<String, aster_effect::ToolEffectObservationV1>>>,
 }
 
 impl TaskExecutor {
@@ -412,6 +415,7 @@ impl TaskExecutor {
             provider_quota,
             provider_admission: None,
             verifier_reports: Arc::new(Mutex::new(HashMap::new())),
+            child_effects: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -462,6 +466,7 @@ impl TaskExecutor {
             provider_quota,
             provider_admission: None,
             verifier_reports: Arc::new(Mutex::new(HashMap::new())),
+            child_effects: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -618,6 +623,37 @@ impl TaskExecutor {
         })
     }
 
+    pub(super) fn is_native_read_only_specialty(&self, agent_name: &str) -> bool {
+        self.registry.get(agent_name).is_some_and(|agent| {
+            agent.native
+                && matches!(
+                    agent.name.as_str(),
+                    "plan" | "explore" | "verification" | "review"
+                )
+        })
+    }
+
+    fn record_child_effects(&self, task_id: &str, effects: aster_effect::ToolEffectObservationV1) {
+        let mut map = self
+            .child_effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if map.len() >= 128 {
+            map.clear();
+        }
+        map.insert(task_id.to_string(), effects);
+    }
+
+    pub(super) fn take_child_effects(
+        &self,
+        task_id: &str,
+    ) -> Option<aster_effect::ToolEffectObservationV1> {
+        self.child_effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(task_id)
+    }
+
     fn record_verifier_report(
         &self,
         task_id: &str,
@@ -759,14 +795,14 @@ impl TaskExecutor {
         .await
     }
 
-    async fn execute_with_parent_cancellation(
+    async fn execute_with_task_id_and_parent_cancellation(
         &self,
+        task_id: String,
         params: TaskParams,
         event_tx: Option<broadcast::Sender<AgentEvent>>,
         parent_session_id: Option<&str>,
         parent_cancellation: Option<&CancellationToken>,
     ) -> Result<TaskResult> {
-        let task_id = format!("task-{}", uuid::Uuid::new_v4());
         self.execute_with_task_id_scoped(
             task_id,
             params,
@@ -780,6 +816,24 @@ impl TaskExecutor {
                 parallel_lifecycle: None,
                 terminal_persistence: None,
             },
+        )
+        .await
+    }
+
+    async fn execute_with_parent_cancellation(
+        &self,
+        params: TaskParams,
+        event_tx: Option<broadcast::Sender<AgentEvent>>,
+        parent_session_id: Option<&str>,
+        parent_cancellation: Option<&CancellationToken>,
+    ) -> Result<TaskResult> {
+        let task_id = format!("task-{}", uuid::Uuid::new_v4());
+        self.execute_with_task_id_and_parent_cancellation(
+            task_id,
+            params,
+            event_tx,
+            parent_session_id,
+            parent_cancellation,
         )
         .await
     }
@@ -1366,6 +1420,10 @@ impl TaskExecutor {
                 operation.close().await,
                 "structured task generation",
             );
+            self.record_child_effects(
+                &task_id,
+                aster_effect::ToolEffectObservationV1::complete(Vec::new()),
+            );
             match generation {
                 Ok(object) => {
                     let output = serde_json::to_string_pretty(&object)
@@ -1413,6 +1471,13 @@ impl TaskExecutor {
                     Err(anyhow::anyhow!("child task died: {detail}"))
                 }
             };
+            self.record_child_effects(
+                &task_id,
+                crate::fact_control::collect_child_effects_from_log(
+                    std::path::Path::new(&self.workspace),
+                    &session_id,
+                ),
+            );
             match child_outcome {
                 Ok(_) if cancel_token.is_cancelled() => {
                     ("Task cancelled by caller".to_string(), false, None)
@@ -2240,7 +2305,10 @@ impl TaskTool {
         if params.background {
             let task_id = format!("task-{}", uuid::Uuid::new_v4());
             let binding =
-                background_settlement::BackgroundChildBinding::from_context(ctx, &task_id)?;
+                match background_settlement::BackgroundChildBinding::from_context(ctx, &task_id) {
+                    Ok(binding) => binding,
+                    Err(error) => return Ok(invalid_delegation_argument(error.to_string())),
+                };
             crate::porcelain::reserve_workspace_child(&task_id);
             crate::porcelain::begin_workspace_child(&task_id, ctx.workspace.as_path()).await;
             let launch = if let Some(admission) = &ctx.background_admission {
@@ -2291,9 +2359,15 @@ impl TaskTool {
             })));
         }
 
-        let watch = crate::porcelain::Watch::start(&ctx.workspace).await;
+        let task_id = format!("task-{}", uuid::Uuid::new_v4());
+        let watch = if !params.background && executor.is_native_read_only_specialty(&params.agent) {
+            None
+        } else {
+            Some(crate::porcelain::Watch::start(&ctx.workspace).await)
+        };
         let result = match executor
-            .execute_with_parent_cancellation(
+            .execute_with_task_id_and_parent_cancellation(
+                task_id.clone(),
                 params,
                 ctx.agent_event_tx.clone(),
                 ctx.session_id.as_deref(),
@@ -2323,11 +2397,53 @@ impl TaskTool {
                 }
                 let never_started = message.contains("Operation cancelled by parent session")
                     || message.contains("Operation cancelled before child execution");
-                let changed = watch.finish(&ctx.workspace).await;
+                let (changed, observation_incomplete) = match watch {
+                    Some(watch) => {
+                        let observed = watch
+                            .finish_observed_with_revision(&ctx.workspace, false)
+                            .await;
+                        (observed.paths, observed.incomplete)
+                    }
+                    None => {
+                        let child_session = format!("task-run-{task_id}");
+                        let effects = if never_started {
+                            aster_effect::ToolEffectObservationV1::complete(Vec::new())
+                        } else if let Some(effects) = executor.take_child_effects(&task_id) {
+                            effects
+                        } else if crate::session_folder::child_effect_log_dir(
+                            &ctx.workspace,
+                            &child_session,
+                        )
+                        .is_ok_and(|dir| dir.exists())
+                        {
+                            crate::fact_control::collect_child_effects_from_log(
+                                &ctx.workspace,
+                                &child_session,
+                            )
+                        } else {
+                            aster_effect::ToolEffectObservationV1::complete(Vec::new())
+                        };
+                        let incomplete = effects.completeness
+                            != aster_effect::ToolObservationCompleteness::Complete
+                            || !effects.unresolved_external_operations.is_empty();
+                        let changed: Vec<String> = effects
+                            .changes
+                            .iter()
+                            .map(|change| change.path.clone())
+                            .collect();
+                        ctx.record_delegated_child_effects(effects);
+                        (changed, incomplete)
+                    }
+                };
                 let mut metadata = Some(serde_json::json!({
                     "success": false,
                     "command_started": !never_started,
                 }));
+                if observation_incomplete {
+                    if let Some(meta) = metadata.as_mut() {
+                        meta["observation_incomplete"] = serde_json::Value::Bool(true);
+                    }
+                }
                 if !never_started {
                     crate::porcelain::attach(&mut metadata, &changed);
                 }
@@ -2335,7 +2451,34 @@ impl TaskTool {
                     .with_metadata(metadata.unwrap_or_else(|| serde_json::json!({}))));
             }
         };
-        let changed = watch.finish(&ctx.workspace).await;
+        let (changed, observation_complete) = match watch {
+            Some(watch) => {
+                let observed = watch
+                    .finish_observed_with_revision(&ctx.workspace, false)
+                    .await;
+                (observed.paths, !observed.incomplete)
+            }
+            None => {
+                let effects = executor
+                    .take_child_effects(&result.task_id)
+                    .unwrap_or_else(|| {
+                        crate::fact_control::collect_child_effects_from_log(
+                            &ctx.workspace,
+                            &result.session_id,
+                        )
+                    });
+                let complete = effects.completeness
+                    == aster_effect::ToolObservationCompleteness::Complete
+                    && effects.unresolved_external_operations.is_empty();
+                let changed: Vec<String> = effects
+                    .changes
+                    .iter()
+                    .map(|change| change.path.clone())
+                    .collect();
+                ctx.record_delegated_child_effects(effects);
+                (changed, complete)
+            }
+        };
         adopt_dirtied_paths(
             ctx.session_id.as_deref(),
             &result.session_id,
@@ -2356,17 +2499,24 @@ impl TaskTool {
             "structured": result.structured,
             "source_anchors": result.source_anchors,
         }));
+        if !observation_complete {
+            if let Some(meta) = metadata.as_mut() {
+                meta["observation_incomplete"] = serde_json::Value::Bool(true);
+            }
+        }
         if let Some(meta) = metadata.as_mut() {
             if !result.completion.is_narrative() {
                 meta["completion"] =
                     serde_json::to_value(&result.completion).unwrap_or(serde_json::Value::Null);
             }
         }
-        executor.attach_verifier_report_if_read_only(
-            std::slice::from_ref(&result),
-            &changed,
-            &mut metadata,
-        );
+        if observation_complete {
+            executor.attach_verifier_report_if_read_only(
+                std::slice::from_ref(&result),
+                &changed,
+                &mut metadata,
+            );
+        }
         crate::porcelain::attach(&mut metadata, &changed);
         let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
 
@@ -2398,6 +2548,23 @@ impl Tool for TaskTool {
             name: self.name().to_string(),
             description: self.description().to_string(),
             parameters: task_model_params_schema_for_agents(&agents),
+        }
+    }
+
+    fn delegates_causal_child_effects(&self, args: &serde_json::Value) -> bool {
+        if args.get("tasks").is_some() {
+            let Ok(params) = ParallelTaskParams::deserialize(args) else {
+                return false;
+            };
+            !params.tasks.is_empty()
+                && params.tasks.iter().all(|task| {
+                    !task.background && self.executor.is_native_read_only_specialty(&task.agent)
+                })
+        } else {
+            let Ok(params) = TaskParams::deserialize(args) else {
+                return false;
+            };
+            !params.background && self.executor.is_native_read_only_specialty(&params.agent)
         }
     }
 

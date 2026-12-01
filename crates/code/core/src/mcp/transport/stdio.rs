@@ -226,29 +226,40 @@ impl StdioTransport {
                                                 .get("params")
                                                 .cloned()
                                                 .unwrap_or(serde_json::Value::Null);
-                                            let reply = match handler.create_message(params).await {
-                                                Ok(result) => serde_json::json!({
-                                                    "jsonrpc": "2.0",
-                                                    "id": id,
-                                                    "result": result,
-                                                }),
-                                                Err(error) => serde_json::json!({
-                                                    "jsonrpc": "2.0",
-                                                    "id": id,
-                                                    "error": {
-                                                        "code": -32603,
-                                                        "message": format!("sampling failed: {error}"),
+                                            // Run sampling off the stdout reader loop so concurrent
+                                            // JSON-RPC responses and ping requests keep flowing while
+                                            // user consent or model generation is in flight.
+                                            let reply_tx = reply_tx.clone();
+                                            let shutdown = reader_shutdown.clone();
+                                            tokio::spawn(async move {
+                                                let reply = tokio::select! {
+                                                    _ = shutdown.cancelled() => return,
+                                                    result = handler.create_message(params) => match result {
+                                                        Ok(result) => serde_json::json!({
+                                                            "jsonrpc": "2.0",
+                                                            "id": id,
+                                                            "result": result,
+                                                        }),
+                                                        Err(error) => serde_json::json!({
+                                                            "jsonrpc": "2.0",
+                                                            "id": id,
+                                                            "error": {
+                                                                "code": -32603,
+                                                                "message": format!("sampling failed: {error}"),
+                                                            },
+                                                        }),
                                                     },
-                                                }),
-                                            };
-                                            let frame = format!(
-                                                "{}\n",
-                                                serde_json::to_string(&reply).unwrap_or_default()
-                                            );
-                                            tokio::select! {
-                                                _ = reader_shutdown.cancelled() => break,
-                                                _ = reply_tx.send(frame) => {}
-                                            }
+                                                };
+                                                let frame = format!(
+                                                    "{}\n",
+                                                    serde_json::to_string(&reply)
+                                                        .unwrap_or_default()
+                                                );
+                                                tokio::select! {
+                                                    _ = shutdown.cancelled() => {}
+                                                    _ = reply_tx.send(frame) => {}
+                                                }
+                                            });
                                             continue;
                                         }
                                         None => {
@@ -383,13 +394,40 @@ impl McpTransport for StdioTransport {
         let (tx, rx) = oneshot::channel();
         let request_id = request.id;
 
-        // Register pending request
+        // Register pending request with an RAII cleanup guard so cancelling or
+        // dropping this future never leaks orphaned pending-response entries.
+        struct PendingGuard {
+            pending: Arc<RwLock<HashMap<u64, oneshot::Sender<JsonRpcResponse>>>>,
+            id: u64,
+            armed: bool,
+        }
+        impl Drop for PendingGuard {
+            fn drop(&mut self) {
+                if self.armed {
+                    if let Ok(mut pending) = self.pending.try_write() {
+                        pending.remove(&self.id);
+                    } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        let pending = Arc::clone(&self.pending);
+                        let id = self.id;
+                        handle.spawn(async move {
+                            pending.write().await.remove(&id);
+                        });
+                    }
+                }
+            }
+        }
         {
             let mut pending = self.pending.write().await;
             pending.insert(request_id, tx);
         }
+        let mut pending_guard = PendingGuard {
+            pending: Arc::clone(&self.pending),
+            id: request_id,
+            armed: true,
+        };
         if !self.connected.load(Ordering::SeqCst) {
             self.pending.write().await.remove(&request_id);
+            pending_guard.armed = false;
             return Err(anyhow!("Transport not connected"));
         }
 
@@ -407,15 +445,20 @@ impl McpTransport for StdioTransport {
         )
         .await
         {
-            Ok(Ok(resp)) => resp,
+            Ok(Ok(resp)) => {
+                pending_guard.armed = false;
+                resp
+            }
             Ok(Err(_)) => {
                 // Channel closed — clean up pending entry
                 self.pending.write().await.remove(&request_id);
+                pending_guard.armed = false;
                 return Err(anyhow!("Response channel closed"));
             }
             Err(_) => {
                 // Timeout — clean up pending entry to prevent memory leak
                 self.pending.write().await.remove(&request_id);
+                pending_guard.armed = false;
                 return Err(anyhow!(
                     "MCP request timed out after {}s",
                     self.request_timeout_secs

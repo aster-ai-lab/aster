@@ -280,6 +280,11 @@ mod imp {
             sa.sa_sigaction = handler as *const () as usize;
             sa.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK | libc::SA_RESETHAND;
             libc::sigemptyset(&mut sa.sa_mask);
+            // Mask sibling crash signals during handler execution so a secondary
+            // fault during frame walking cannot re-enter `write_crash_blob`.
+            libc::sigaddset(&mut sa.sa_mask, libc::SIGBUS);
+            libc::sigaddset(&mut sa.sa_mask, libc::SIGSEGV);
+            libc::sigaddset(&mut sa.sa_mask, libc::SIGABRT);
 
             libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut());
             libc::sigaction(libc::SIGSEGV, &sa, std::ptr::null_mut());
@@ -294,6 +299,7 @@ mod imp {
         _ctx: *mut libc::c_void,
     ) {
         unsafe {
+            libc::alarm(3);
             restore_termios_and_reraise(sig);
         }
     }
@@ -305,6 +311,7 @@ mod imp {
         _ctx: *mut libc::c_void,
     ) {
         unsafe {
+            libc::alarm(3);
             restore_terminal_and_reraise(sig);
         }
     }
@@ -318,7 +325,9 @@ mod imp {
         ctx: *mut libc::c_void,
     ) {
         unsafe {
-            let fd = CRASH_FD.load(Ordering::Relaxed);
+            // Claim `CRASH_FD` atomically before touching `CRASH_BUF` so a
+            // concurrent thread crash or secondary fault cannot alias `&mut CRASH_BUF`.
+            let fd = CRASH_FD.swap(-1, Ordering::AcqRel);
             if fd >= 0 {
                 let si_code = if !info.is_null() { (*info).si_code } else { 0 };
 
@@ -382,7 +391,6 @@ mod imp {
                     }
                 }
 
-                CRASH_FD.store(-1, Ordering::Relaxed);
                 libc::close(fd);
             }
         }
@@ -442,7 +450,7 @@ mod imp {
         let fd = unsafe {
             libc::open(
                 c_path.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC,
                 0o600,
             )
         };
@@ -531,6 +539,9 @@ mod win {
 
     // CreateFileW constants.
     const GENERIC_WRITE: u32 = 0x40000000;
+    const FILE_SHARE_READ: u32 = 0x00000001;
+    const FILE_SHARE_WRITE: u32 = 0x00000002;
+    const FILE_SHARE_DELETE: u32 = 0x00000004;
     const CREATE_ALWAYS: u32 = 2;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x00000080;
     const FILE_BEGIN: u32 = 0;
@@ -608,7 +619,9 @@ mod win {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
 
-            let handle = CRASH_HANDLE.load(Ordering::Relaxed);
+            // Claim the shared crash handle atomically before touching static
+            // CRASH_BUF so two concurrently faulting threads cannot alias it.
+            let handle = CRASH_HANDLE.swap(std::ptr::null_mut(), Ordering::AcqRel);
             if handle.is_null() || handle == INVALID_HANDLE_VALUE {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
@@ -689,7 +702,6 @@ mod win {
                 }
             }
 
-            CRASH_HANDLE.store(std::ptr::null_mut(), Ordering::Relaxed);
             windows_sys::Win32::Foundation::CloseHandle(handle);
 
             EXCEPTION_CONTINUE_SEARCH
@@ -773,7 +785,7 @@ mod win {
             windows_sys::Win32::Storage::FileSystem::CreateFileW(
                 wide_path.as_ptr(),
                 GENERIC_WRITE,
-                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 std::ptr::null(),
                 CREATE_ALWAYS,
                 FILE_ATTRIBUTE_NORMAL,

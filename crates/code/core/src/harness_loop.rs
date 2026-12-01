@@ -440,11 +440,34 @@ impl MutationLedger {
         &self.records
     }
 
+    pub(crate) fn observed_identities(
+        &self,
+    ) -> std::collections::BTreeMap<String, aster_effect::ToolFileIdentityV1> {
+        self.records
+            .iter()
+            .filter_map(|record| {
+                record
+                    .after_identity
+                    .as_ref()
+                    .map(|after| (record.path.clone(), after.clone()))
+            })
+            .collect()
+    }
+
     pub(crate) fn observes_current_workspace(&self, root: &std::path::Path) -> bool {
+        // Only a record that stored an exact after-identity claims a state the
+        // workspace must still show. Identity-less records (`workspace` scans,
+        // legacy path receipts) are bookkeeping: a path the agent did not
+        // change must never make the judgment stale.
         let expected = self
             .records
             .iter()
-            .map(|record| (record.path.as_str(), record.after_identity.as_ref()))
+            .filter_map(|record| {
+                record
+                    .after_identity
+                    .as_ref()
+                    .map(|after| (record.path.as_str(), after))
+            })
             .collect::<std::collections::BTreeMap<_, _>>();
         let observed = crate::porcelain::observe_path_effects(
             root,
@@ -457,9 +480,10 @@ impl MutationLedger {
         );
         observed.completeness == aster_effect::ToolObservationCompleteness::Complete
             && observed.changes.len() == expected.len()
-            && observed.changes.iter().all(|change| {
-                expected.get(change.path.as_str()).copied().flatten() == Some(&change.after)
-            })
+            && observed
+                .changes
+                .iter()
+                .all(|change| expected.get(change.path.as_str()).copied() == Some(&change.after))
     }
 
     /// Latest content digest recorded for a mutated path (path-boundary match).

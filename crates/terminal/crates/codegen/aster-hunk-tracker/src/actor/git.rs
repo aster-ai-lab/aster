@@ -177,8 +177,18 @@ impl HunkTrackerActor {
                 let path_str = item.location().to_string();
                 let path = PathBuf::from(&path_str);
 
-                // Only include files under our working_dir, and make them relative to it
+                // Only include files under our working_dir, and make them relative to it.
+                // Exclude Aster control-plane metadata directories (`.aster/`, `.aster-agent-retrievals/`).
                 if let Ok(relative_path) = path.strip_prefix(&prefix) {
+                    let is_aster_metadata = relative_path.components().next().is_some_and(|c| {
+                        matches!(
+                            c.as_os_str().to_str(),
+                            Some(".aster" | ".aster-agent-retrievals")
+                        )
+                    });
+                    if is_aster_metadata {
+                        continue;
+                    }
                     let rel = relative_path.to_path_buf();
                     dirty_files.insert(rel.clone());
 

@@ -11,10 +11,17 @@ pub(super) fn stamp_lines(
     let mut read_failed = false;
     for line in lines {
         match paths_of(line) {
-            Some(found) if paths.len() + found.len() <= FILE_WALK_CAP => paths.extend(found),
-            Some(_) => {
-                incomplete = true;
-                break;
+            Some(found) => {
+                let filtered: Vec<String> = found
+                    .into_iter()
+                    .filter(|path| !is_harness_path(path))
+                    .collect();
+                if paths.len() + filtered.len() <= FILE_WALK_CAP {
+                    paths.extend(filtered);
+                } else {
+                    incomplete = true;
+                    break;
+                }
             }
             None => {
                 incomplete = true;

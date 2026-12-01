@@ -46,6 +46,10 @@ pub struct ClusterState {
     representatives: HashMap<String, f64>,
     /// exact digest -> the first id that carried it.
     exact: HashMap<[u8; 32], String>,
+    /// number of admitted entries that matched an earlier exact text digest.
+    exact_duplicates: usize,
+    /// number of admitted entries that semantically merged into a representative.
+    semantic_merges: usize,
     /// every entry seen, for the outlier mean and rethreshold.
     entries: Vec<HygieneEntry>,
     similarity_threshold: f64,
@@ -57,6 +61,8 @@ impl ClusterState {
         Self {
             representatives: HashMap::new(),
             exact: HashMap::new(),
+            exact_duplicates: 0,
+            semantic_merges: 0,
             entries: Vec::new(),
             similarity_threshold: DEFAULT_SIMILARITY_THRESHOLD,
             outlier_threshold: DEFAULT_OUTLIER_THRESHOLD,
@@ -68,6 +74,7 @@ impl ClusterState {
         // 1. Exact duplicates short-circuit before any cosine.
         if let Some(first) = self.exact.get(&candidate.text_digest) {
             let first = first.clone();
+            self.exact_duplicates += 1;
             self.entries.push(candidate);
             return HygieneDecision::ExactDuplicateOf(first);
         }
@@ -84,6 +91,7 @@ impl ClusterState {
         if let Some((id, score)) = best {
             if score >= self.similarity_threshold {
                 let id = id.clone();
+                self.semantic_merges += 1;
                 self.entries.push(candidate);
                 return HygieneDecision::MergeInto(id);
             }
@@ -99,42 +107,32 @@ impl ClusterState {
         if self.entries.is_empty() {
             return 0.0;
         }
-        let exact = self.exact.len() as f64;
-        let representatives = self.representatives.len() as f64;
-        let merged = self.entries.len() as f64 - representatives - exact;
-        (exact + merged.max(0.0)) / self.entries.len() as f64
+        (self.exact_duplicates + self.semantic_merges) as f64 / self.entries.len() as f64
     }
 
     /// Change τ and re-derive every representative from the retained member
     /// vectors — a graph walk, never a model call. Returns how many entries
     /// changed class.
     pub fn rethreshold(&mut self, similarity: f64) -> usize {
-        self.similarity_threshold = similarity;
+        let previous_representatives = std::mem::take(&mut self.representatives);
         let entries = std::mem::take(&mut self.entries);
-        let exact = std::mem::take(&mut self.exact);
-        let mut changed = 0;
+        let outlier_threshold = self.outlier_threshold;
         *self = Self {
             similarity_threshold: similarity,
-            outlier_threshold: self.outlier_threshold,
+            outlier_threshold,
             ..Default::default()
         };
-        // Replay from a blank state; every decision that differs counts.
-        let mut seen_exact = exact;
+        // Replay from a blank state; count entries whose representative role changed.
+        let mut changed = 0;
         for entry in entries {
-            let was_representative = self.was_representative(&entry.id);
-            seen_exact.remove(&entry.text_digest);
+            let was_representative = previous_representatives.contains_key(&entry.id);
             let decision = self.admit(entry);
             let is_representative = matches!(decision, HygieneDecision::NewRepresentative);
             if was_representative != is_representative {
                 changed += 1;
             }
         }
-        self.exact = seen_exact;
         changed
-    }
-
-    fn was_representative(&self, _id: &str) -> bool {
-        false // replaced during replay; kept simple for the walk contract
     }
 
     /// Cosine similarity between two unit-normalized vectors.
@@ -247,15 +245,31 @@ mod hygiene_tests {
     }
 
     #[test]
-    fn rethreshold_reclassifies_without_reembedding() {
+    fn duplicate_ratio_is_zero_when_all_entries_are_unique() {
+        let mut state = ClusterState::new();
+        state.admit(entry("a", unit(0.0), "alpha unique"));
+        state.admit(entry("b", unit(0.5), "beta unique"));
+        assert_eq!(state.duplicate_ratio(), 0.0);
+        state.admit(entry("c", unit(0.5), "alpha unique"));
+        assert!((state.duplicate_ratio() - (1.0 / 3.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rethreshold_reclassifies_without_reembedding_and_keeps_exact_map() {
         let mut state = ClusterState::new();
         state.admit(entry("a", unit(0.0), "text a"));
-        state.admit(entry("b", unit(0.1), "text b")); // merged at 0.90
+        state.admit(entry("b", unit(0.1), "text b")); // cosine ~0.995 -> merged at 0.90
         assert_eq!(state.representatives.len(), 1);
-        // Lower the bar: b becomes its own representative by replay.
-        let changed = state.rethreshold(0.05);
-        assert!(changed >= 1, "at least one entry changed class");
-        assert!(state.representatives.len() >= 1);
+        // Raise τ above cos(0.1) (~0.995): `b` splits into its own representative.
+        let changed = state.rethreshold(0.999);
+        assert_eq!(
+            changed, 1,
+            "exactly b changed from merged to representative"
+        );
+        assert_eq!(state.representatives.len(), 2);
+        // Exact duplicate map must remain populated after rethreshold.
+        let dup = state.admit(entry("a-dup", unit(1.2), "text a"));
+        assert_eq!(dup, HygieneDecision::ExactDuplicateOf("a".into()));
     }
 
     #[test]

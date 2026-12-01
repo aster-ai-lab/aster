@@ -27,9 +27,17 @@ impl ParallelTaskTool {
         min_tasks: usize,
     ) -> Result<ToolOutput> {
         let started_at = std::time::Instant::now();
-        let watch = crate::porcelain::Watch::start(&ctx.workspace).await;
         let parent_cancellation = ctx.cancellation_token();
         let executor = self.executor.scoped_for_invocation(ctx);
+        let watch = if params
+            .tasks
+            .iter()
+            .all(|task| !task.background && executor.is_native_read_only_specialty(&task.agent))
+        {
+            None
+        } else {
+            Some(crate::porcelain::Watch::start(&ctx.workspace).await)
+        };
 
         if params.tasks.len() < min_tasks {
             return Ok(invalid_delegation_argument(format!(
@@ -185,7 +193,56 @@ impl ParallelTaskTool {
             });
         }
 
-        let changed = watch.finish(&ctx.workspace).await;
+        let (changed, observation_complete) = match watch {
+            Some(watch) => {
+                let observed = watch
+                    .finish_observed_with_revision(&ctx.workspace, false)
+                    .await;
+                (observed.paths, !observed.incomplete)
+            }
+            None => {
+                let mut branch_effects = Vec::with_capacity(results.len());
+                for result in &results {
+                    if run.abandoned_task_ids.contains(&result.task_id) && result.agent != "plan" {
+                        branch_effects.push(aster_effect::ToolEffectObservationV1::incomplete(
+                            "tool_effect_observation_incomplete: abandoned child task did not settle before timeout",
+                        ));
+                        continue;
+                    }
+                    if let Some(effects) = executor.take_child_effects(&result.task_id) {
+                        branch_effects.push(effects);
+                        continue;
+                    }
+                    let child_session = if result.session_id.is_empty() {
+                        format!("task-run-{}", result.task_id)
+                    } else {
+                        result.session_id.clone()
+                    };
+                    if crate::session_folder::child_effect_log_dir(&ctx.workspace, &child_session)
+                        .is_ok_and(|dir| dir.exists())
+                    {
+                        branch_effects.push(crate::fact_control::collect_child_effects_from_log(
+                            &ctx.workspace,
+                            &child_session,
+                        ));
+                    } else {
+                        branch_effects
+                            .push(aster_effect::ToolEffectObservationV1::complete(Vec::new()));
+                    }
+                }
+                let merged = crate::fact_control::merge_child_effect_observations(branch_effects);
+                let complete = merged.completeness
+                    == aster_effect::ToolObservationCompleteness::Complete
+                    && merged.unresolved_external_operations.is_empty();
+                let changed: Vec<String> = merged
+                    .changes
+                    .iter()
+                    .map(|change| change.path.clone())
+                    .collect();
+                ctx.record_delegated_child_effects(merged);
+                (changed, complete)
+            }
+        };
         for result in &results {
             adopt_dirtied_paths(
                 ctx.session_id.as_deref(),
@@ -209,7 +266,14 @@ impl ParallelTaskTool {
             "duration_ms": started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
             "results": metadata_results,
         }));
-        executor.attach_verifier_report_if_read_only(&results, &changed, &mut metadata);
+        if !observation_complete {
+            if let Some(meta) = metadata.as_mut() {
+                meta["observation_incomplete"] = serde_json::Value::Bool(true);
+            }
+        }
+        if observation_complete {
+            executor.attach_verifier_report_if_read_only(&results, &changed, &mut metadata);
+        }
         crate::porcelain::attach(&mut metadata, &changed);
         Ok(output.with_metadata(metadata.unwrap_or_else(|| serde_json::json!({}))))
     }
@@ -240,6 +304,16 @@ impl Tool for ParallelTaskTool {
 
     fn is_model_visible(&self) -> bool {
         false
+    }
+
+    fn delegates_causal_child_effects(&self, args: &serde_json::Value) -> bool {
+        let Ok(params) = ParallelTaskParams::deserialize(args) else {
+            return false;
+        };
+        !params.tasks.is_empty()
+            && params.tasks.iter().all(|task| {
+                !task.background && self.executor.is_native_read_only_specialty(&task.agent)
+            })
     }
 
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput> {

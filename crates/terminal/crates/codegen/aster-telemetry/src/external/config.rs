@@ -155,7 +155,7 @@ pub struct ExternalOtelFileConfig {
 
 /// Returned by [`ExternalOtelConfig::resolve`] only when the double opt-in is satisfied.
 /// `None` means the module is never constructed (zero allocation, zero threads, zero sockets).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ExternalOtelConfig {
     pub metrics_exporter: ExporterSelection,
     pub logs_exporter: ExporterSelection,
@@ -202,6 +202,63 @@ pub struct ExternalOtelConfig {
     /// Which layer supplied the master switch (`"env"` | `"config"`), for the internal adoption meta-event.
     /// `remote` is not a possible startup source (init reads env and local config only).
     pub enabled_source: &'static str,
+}
+
+impl std::fmt::Debug for ExternalOtelConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let logs_header_keys: Vec<&str> =
+            self.logs_headers.iter().map(|(k, _)| k.as_str()).collect();
+        let metrics_header_keys: Vec<&str> = self
+            .metrics_headers
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        f.debug_struct("ExternalOtelConfig")
+            .field("metrics_exporter", &self.metrics_exporter)
+            .field("logs_exporter", &self.logs_exporter)
+            .field("logs_transport", &self.logs_transport)
+            .field("metrics_transport", &self.metrics_transport)
+            .field("logs_endpoint", &self.logs_endpoint)
+            .field("metrics_endpoint", &self.metrics_endpoint)
+            .field("logs_header_keys", &logs_header_keys)
+            .field("metrics_header_keys", &metrics_header_keys)
+            .field("logs_ca_certificate", &self.logs_ca_certificate)
+            .field("metrics_ca_certificate", &self.metrics_ca_certificate)
+            .field("logs_client_certificate", &self.logs_client_certificate)
+            .field(
+                "logs_client_key",
+                &self.logs_client_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "metrics_client_certificate",
+                &self.metrics_client_certificate,
+            )
+            .field(
+                "metrics_client_key",
+                &self.metrics_client_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("timeout", &self.timeout)
+            .field("logs_export_timeout", &self.logs_export_timeout)
+            .field("metric_export_interval", &self.metric_export_interval)
+            .field("logs_export_interval", &self.logs_export_interval)
+            .field("gates", &self.gates)
+            .field("temporality", &self.temporality)
+            .field(
+                "include_session_id_on_metrics",
+                &self.include_session_id_on_metrics,
+            )
+            .field(
+                "include_version_on_metrics",
+                &self.include_version_on_metrics,
+            )
+            .field("client", &self.client)
+            .field(
+                "internal_pipeline_consumed_otel_vars",
+                &self.internal_pipeline_consumed_otel_vars,
+            )
+            .field("enabled_source", &self.enabled_source)
+            .finish()
+    }
 }
 
 fn env_bool(raw: &str) -> Option<bool> {
@@ -1515,5 +1572,33 @@ mod tests {
             Some("/base/client.crt")
         );
         assert_eq!(cfg.metrics_client_key.as_deref(), Some("/base/client.key"));
+    }
+
+    #[test]
+    fn external_otel_config_debug_redacts_headers_and_client_keys() {
+        let secret = "Bearer synthetic-external-otel-secret-9876";
+        let key_path = "/tmp/synthetic-super-secret-client.key";
+        let cfg = ExternalOtelConfig::resolve_with(
+            env(&[
+                ("GROK_EXTERNAL_OTEL", "1"),
+                ("OTEL_LOGS_EXPORTER", "otlp"),
+                ("OTEL_METRICS_EXPORTER", "otlp"),
+                (
+                    "OTEL_EXPORTER_OTLP_HEADERS",
+                    &format!("Authorization={secret}"),
+                ),
+                ("OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "/tmp/client.crt"),
+                ("OTEL_EXPORTER_OTLP_CLIENT_KEY", key_path),
+            ]),
+            None,
+        )
+        .unwrap();
+        let rendered = format!("{cfg:?}");
+        assert!(!rendered.contains(secret), "leaked otlp header: {rendered}");
+        assert!(
+            !rendered.contains(key_path),
+            "leaked client key: {rendered}"
+        );
+        assert!(rendered.contains("Authorization"), "{rendered}");
     }
 }
