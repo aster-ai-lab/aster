@@ -190,6 +190,12 @@ impl BashSandbox for ProcessHostBashSandbox {
         if let Some(env) = request.env.as_deref() {
             shell.envs(env);
         }
+        if cancellation.is_cancelled() {
+            return Err(process_host_spawn_refused(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "command cancelled before spawn",
+            )));
+        }
         // A spawn error means no child exists. Keep the I/O error typed so the
         // bash receipt can settle it as a known refusal. A capture failure
         // after this point stays untyped: the process may already have run.
@@ -202,19 +208,21 @@ impl BashSandbox for ProcessHostBashSandbox {
         )
         .await
         .context("capture process-host bash output")?;
+        if captured.cancelled {
+            // ProcessHostBashSandbox has no OS cgroup/Job-Object containment
+            // across descendants; kill and reap immediately, then fail closed
+            // so mid-flight cancellation never forges a settled receipt.
+            anyhow::bail!("process-host bash command cancelled");
+        }
         let exit_code = if captured.timed_out {
             124
-        } else if captured.cancelled {
-            captured.status.and_then(|s| s.code()).unwrap_or(130)
         } else {
             captured
                 .status
                 .and_then(|status| status.code())
                 .unwrap_or(1)
         };
-        let termination = if captured.cancelled {
-            crate::tools::OwnedProcessTermination::Cancelled
-        } else if captured.timed_out {
+        let termination = if captured.timed_out {
             crate::tools::OwnedProcessTermination::TimedOut
         } else {
             crate::tools::OwnedProcessTermination::Completed
@@ -749,5 +757,73 @@ mod tests {
             .expect("exec_command");
         assert_eq!(via_exec_command.exit_code, 0);
         assert!(via_exec_command.stdout.contains("via-exec-command"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exec_cancellable_refuses_pre_spawn_and_fails_closed_after_killing_mid_flight() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let sandbox = ProcessHostBashSandbox::new(directory.path().to_path_buf(), None);
+
+        // Pre-cancelled token never spawns and returns typed pre-spawn refusal.
+        let pre_cancel = tokio_util::sync::CancellationToken::new();
+        pre_cancel.cancel();
+        let pre_err = match sandbox
+            .exec_cancellable(
+                SandboxCommandRequest {
+                    command: "touch should-not-exist".into(),
+                    guest_workspace: directory.path().to_string_lossy().into_owned(),
+                    timeout_ms: 5_000,
+                    output_observer: None,
+                    env: None,
+                },
+                &pre_cancel,
+            )
+            .await
+        {
+            Err(error) => error,
+            Ok(_) => panic!("pre-cancelled command must return typed refusal error"),
+        };
+        assert!(is_process_host_spawn_refused(&pre_err), "{pre_err:#}");
+        assert!(!directory.path().join("should-not-exist").exists());
+
+        // Mid-flight cancel kills immediately (no late write) and fails closed
+        // without forging a settled receipt.
+        let mid_cancel = tokio_util::sync::CancellationToken::new();
+        let cancel_trigger = mid_cancel.clone();
+        let root = directory.path().to_path_buf();
+        let started = Instant::now();
+        let watcher = tokio::spawn(async move {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !root.join("started.txt").exists() && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            cancel_trigger.cancel();
+        });
+        let mid_err = match sandbox
+            .exec_cancellable(
+                SandboxCommandRequest {
+                    command: "printf started > started.txt; sleep 5; printf late > late.txt".into(),
+                    guest_workspace: directory.path().to_string_lossy().into_owned(),
+                    timeout_ms: 10_000,
+                    output_observer: None,
+                    env: None,
+                },
+                &mid_cancel,
+            )
+            .await
+        {
+            Err(error) => error,
+            Ok(_) => panic!("mid-flight cancelled command must fail closed"),
+        };
+        watcher.await.unwrap();
+        assert!(!is_process_host_spawn_refused(&mid_err), "{mid_err:#}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "mid-flight cancel should kill immediately without waiting for sleep"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(directory.path().join("started.txt").exists());
+        assert!(!directory.path().join("late.txt").exists());
     }
 }
