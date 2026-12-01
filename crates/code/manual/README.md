@@ -88,4 +88,5 @@ Product tags, build boundaries, release gates, and retention follow the
 - [9.3.4 / Aster CLI 0.4.4](RELEASE_9.3.4.md)
 - [9.3.5 / Aster CLI 0.4.5](RELEASE_9.3.5.md)
 - [9.3.6 / Aster CLI 0.4.6](RELEASE_9.3.6.md)
+- [9.3.7 / Aster CLI 0.4.7](RELEASE_9.3.7.md)
 - [Historical upstream 9.1.3 test contract](TEST_PLAN_9.1.3.md)
