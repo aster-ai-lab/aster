@@ -542,13 +542,19 @@ impl ToolRunner for ExecutorTools {
             let execution = async {
                 match &tools.agent {
                     Some(agent) => {
-                        let stream_context = agent.streaming_tool_context(
-                            &invocation_context,
-                            &tools.events,
-                            &call.id,
-                            &call.name,
-                        );
-                        agent.execute_tool_queued_or_direct(&tools.executor, &call.name, &args, &stream_context).await
+                        let registry = tools.executor.registry();
+                        // Projected tools can retain a context through Run cleanup.
+                        // The Bash observer returns its writer with the invocation.
+                        let stream_context = registry.get(&call.name)
+                            .filter(|tool| tool.name() == "bash" && registry.is_builtin(tool.name()))
+                            .map(|tool| agent.streaming_tool_context(
+                                &invocation_context,
+                                &tools.events,
+                                &call.id,
+                                tool.name(),
+                            ));
+                        let context = stream_context.as_ref().unwrap_or(&invocation_context);
+                        agent.execute_tool_queued_or_direct(&tools.executor, &call.name, &args, context).await
                     }
                     None => crate::agent::execute_tool_with_deadline(&tools.executor, &call.name, &args, &invocation_context, None).await,
                 }

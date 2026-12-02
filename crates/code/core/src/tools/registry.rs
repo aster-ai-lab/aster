@@ -321,6 +321,10 @@ impl ToolRegistry {
             .map(|(_, tool)| tool.clone())
     }
 
+    pub(crate) fn is_builtin(&self, registered_name: &str) -> bool {
+        read_or_recover(&self.builtins).contains(registered_name)
+    }
+
     pub(crate) fn capabilities(
         &self,
         name: &str,
