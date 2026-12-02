@@ -74,9 +74,11 @@ $env:Path = "$bin;$env:Path"
 aster --version
 ```
 
-安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`（此源码版本为 `aster-cli v0.4.8` / Core & ACP `9.3.8`）。
-两个可执行文件需要保持配套。另指定 ACP 路径时使用 `ASTER_ACP_AGENT_BIN`。
-Linux 归档分 x86_64 与 arm64，安装器优先选择不依赖宿主机 glibc 的静态 musl 配对包（`linux-musl` / `linux-musl-arm64`）；glibc 兼容归档基线为 2.31（`linux` / `linux-arm64`，另有与 `linux` 字节一致的 `kylin-x86_64` 具名通道）。独立发布的 `aster-acp` 同样提供 `linux-musl` / `linux-musl-arm64` 静态包。解压后将两个程序与 `embedding/` 保留在同一目录。
+当前 CLI 稳定版为 `0.4.8`，内含 Core／ACP `9.3.8`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.4.8](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.4.8) · [Core／ACP 9.3.8](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.8) · [发布说明](crates/code/manual/RELEASE_9.3.8.md)
+
+安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`。手动解压 CLI 归档时，将两个程序和 `embedding/` 保留在同一目录。用 `ASTER_ACP_AGENT_BIN` 指定 ACP 路径时，分别对 `aster` 和指定的 ACP 可执行文件运行 `--build-id`，核对结果一致。
+
+Linux 归档分 x86_64 与 arm64。安装器优先选择静态 musl 配对包（`linux-musl` / `linux-musl-arm64`）。glibc 兼容归档基线为 2.31（`linux` / `linux-arm64`，另有与 `linux` 字节一致的 `kylin-x86_64` 具名通道）。独立 ACP 也提供双架构 musl 静态包。
 
 | 需求 | 参数 |
 | --- | --- |
@@ -123,7 +125,7 @@ cd /path/to/your/project
 aster
 ```
 
-终端负责绘制 Aster 的文字。先在运行终端的机器上安装 [Fira Code](https://github.com/tonsky/FiraCode)，再为运行 Aster 的窗口选择字体。
+终端负责绘制 Aster 的文字。如需使用 [Fira Code](https://github.com/tonsky/FiraCode)，请先在运行终端的机器上安装该字体，再为运行 Aster 的窗口选择它。
 
 | 终端 | Fira Code 设置 |
 | --- | --- |
@@ -132,6 +134,8 @@ aster
 | kitty | 运行 `kitty -o 'font_family=Fira Code' aster`，为本次启动的窗口指定字体。 |
 
 在本仓库的 macOS 终端标签页中，也可运行 `osascript scripts/terminal-fira-code.applescript "$(tty)"`。脚本只为当前标签页设置字体，成功时输出 `FiraCode-Regular`。
+
+调整全屏终端尺寸时，输入框保留草稿。窄屏上仍可查看子任务名称与状态。
 
 指定工作区、模型或初始任务：
 
@@ -152,7 +156,7 @@ aster update
 aster update --version X.Y.Z
 ```
 
-`aster update` 会保持当前运行二进制所在的分发通道（静态 musl 继续更新 musl 通道，glibc 继续更新 glibc 通道）。旧更新器无法处理新增归档成员时，重新运行安装器以安装完整的 pair 与资源目录。
+`aster update` 通过 CLI 稳定通道检查版本，并沿用当前运行二进制的分发类型（静态 musl 或 glibc）。更新完成后重启 Aster。旧更新器无法处理新增归档成员时，重新运行安装器以安装完整的配对程序与资源目录。[CLI 稳定通道](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-stable)
 
 macOS / Linux 卸载默认安装：
 
@@ -183,11 +187,15 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$bin\embedding"
 - **为什么需要**：关闭输出流不会结束命令，旧任务可能干扰新任务。
 - **原理**：准入时绑定运行身份与取消令牌，由原执行器收尾后释放许可。[源码](crates/code/core/src/agent_api/conversation_runtime/owned_worker.rs)
 
+只读、幂等且声明可安全取消的工具即使一直挂起，取消也能结束等待。
+
 ### 事实日志与恢复
 
 - **场景**：工具执行后进程崩溃，重启继续任务。
 - **为什么需要**：只存对话无法确认工具执行状态，重试可能重复写入。
 - **原理**：`FactRun` 从日志重建状态，按 `cause` 跳过已提交动作；结果未知时先核实。[源码](crates/code/core/src/fact_control.rs)
+
+用 `aster --resume <会话 ID>` 重开指定会话。事实记录损坏时停止自动恢复，TUI 会显示原因。工具副作用待核对时保留恢复状态，并暂停进一步写入。[ACP 恢复](crates/code/acp/src/agent/resume.rs)
 
 ### Meta Harness
 
@@ -291,6 +299,8 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 - **为什么需要**：共享全部历史会相互干扰，独立授权又可能突破父任务限制。
 - **原理**：子任务使用独立上下文，继承权限、沙箱、共享预算与取消；后台结果和写入仍需观察。[源码](crates/code/core/src/tools/task.rs)
 
+验证子任务超时后，父任务会收到收尾阶段取得的副作用观察结果。副作用核对完整时，父任务可以继续写入。
+
 ### Skill
 
 - **场景**：复用团队写作规范，或运行一套限定工具的检查流程。
@@ -345,6 +355,8 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 - **为什么需要**：一轮回复结束不代表目标完成，重复尝试也不代表新进展。
 - **原理**：目标拆为多个 Run，tick 按计划版本、等待条件、进展、验收证据和预算决定下一步。[源码](crates/code/core/src/goal_control/continuation.rs)
 
+重开会话时，活动 Goal 恢复已接受的待办，已取消的 Goal 保留取消状态。用 `/goal status` 查看进度和阻塞原因。
+
 ### 无人值守
 
 - **场景**：批处理或评测运行，没有用户在场回答。
@@ -361,7 +373,7 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 构建特性只决定代码是否可用，运行配置与宿主绑定决定是否启用：
 
-- ACP 显式依赖 Core 的 `local-code`。浏览器搜索使用 ACP 的 `headless-search` 特性；Core 的 QuickJS 程序化工具调用由 `ptc` 特性开关控制（默认关闭，嵌入宿主也可通过 `disable_builtin_tools` 自行接管完整工具集）。
+- ACP 显式依赖 Core 的 `local-code`。浏览器搜索使用 ACP 的 `headless-search` 特性。默认的 `local-code` 包含 `ptc`，用于编译 QuickJS 程序化工具调用。嵌入宿主可通过 `disable_builtin_tools` 接管工具集。
 - ACP 默认构建包含 SVG 图像处理、账号导入代码和嵌入资产；账号导入仍需显式选择。
 - CLI 发行构建从同目录 `embedding/` 加载资产，Studio / 本地默认构建保留内嵌资产。
 - ACP 工作区语义检索需要启用 `workspace_retrieval.local_cpu`；嵌入资产存在不代表语义索引已经启用。
