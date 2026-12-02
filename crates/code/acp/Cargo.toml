@@ -4,7 +4,7 @@ version = "9.3.9"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"
-description = "ACP stdio agent over aster-core 9.3.8 for Aster desktop hosts"
+description = "ACP stdio agent over aster-core for Aster desktop hosts"
 publish = false
 
 [[bin]]
