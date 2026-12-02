@@ -139,6 +139,9 @@ pub enum InterruptedTurnState {
 /// Inspect the durable session fact log without spawning transitions, to
 /// distinguish an idle thread, a cleanly resumable mid-turn pause/crash,
 /// and an unresolved prepared tool invocation.
+///
+/// # Errors
+/// Returns an error if the log cannot be read or its coding facts cannot be classified.
 pub fn inspect_interrupted_turn(
     workspace: &Path,
     session_id: &str,
@@ -150,8 +153,16 @@ pub fn inspect_interrupted_turn(
     }
     let probe =
         aster_effect::inspect_coding_phase(&facts).map_err(|error| anyhow::anyhow!(error))?;
-    if probe.has_unresolved_preparation || probe.has_legacy_pending {
+    // A final model message closes the scheduler phase even when a returned
+    // tool receipt still has an unknown outcome.
+    if probe.has_unresolved_preparation
+        || probe.has_legacy_pending
+        || has_unknown_tool_outcomes(&facts)
+    {
         return Ok(InterruptedTurnState::UnresolvedTool);
+    }
+    if probe.schema_error {
+        anyhow::bail!("invalid coding fact while inspecting interrupted execution");
     }
     Ok(match probe.phase {
         CodingPhase::Infer | CodingPhase::Compact | CodingPhase::Tool => {

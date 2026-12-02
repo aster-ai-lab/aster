@@ -1179,10 +1179,11 @@ impl AcpUpdateTracker {
             if text.trim().is_empty() {
                 return false;
             }
+            let steps = super::meta::parse_goal_steps(&chunk);
             if let Some(id) = self.current_agent_msg.take() {
                 scrollback.finish_running(id);
             }
-            scrollback.push_block(RenderBlock::goal_status(text));
+            scrollback.push_block(RenderBlock::goal_status_with_steps(text, steps));
             return true;
         }
         if self.current_agent_msg.is_none() && text.trim().is_empty() {

@@ -1,18 +1,18 @@
-//! End-to-end frame checks for the Cursor-like borderless follow-up composer.
+//! Frame checks for the borderless follow-up composer.
 use super::{AgentView, AppRenderParams, BannerSlotParams, test_fixtures};
-use crate::actions::ActionRegistry;
+use crate::actions::{ActionId, ActionRegistry};
+use crate::app::agent::AgentState;
 use crate::scrollback::render::ScratchBuffer;
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-fn draw(agent: &mut AgentView, width: u16, height: u16) -> Buffer {
-    agent.last_terminal_size = (width, height);
+fn draw(agent: &mut AgentView, width: u16, height: u16) -> (Buffer, Option<(u16, u16)>) {
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
     let mut scratch = ScratchBuffer::new();
     let registry = ActionRegistry::defaults();
-    agent.draw(
+    let (cursor, _) = agent.draw(
         area,
         &mut buf,
         &registry,
@@ -24,7 +24,7 @@ fn draw(agent: &mut AgentView, width: u16, height: u16) -> Buffer {
         &mut Vec::new(),
         AppRenderParams::default(),
     );
-    buf
+    (buf, cursor)
 }
 
 fn row_text(buf: &Buffer, y: u16) -> String {
@@ -43,7 +43,7 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
     agent.session.models.current = Some(agent_client_protocol::ModelId::new("kimi/K3.1 Pro"));
     agent.session.yolo_mode = true;
 
-    let buf = draw(&mut agent, 100, 36);
+    let (buf, _) = draw(&mut agent, 100, 36);
     let ta = agent.prompt.textarea_area();
     assert!(
         ta.width > 0 && ta.height >= 1,
@@ -83,28 +83,7 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
         Some(theme.bg_light),
         "draft row must be elevated fill"
     );
-    assert!(draft_y > 0, "draft must sit below an inner top pad row");
-    let top_pad = buf.cell((ta.x, draft_y - 1)).expect("top pad");
-    if crate::glyphs::upper_half_block().is_some() {
-        assert_eq!(top_pad.symbol(), "\u{2580}", "top pad is a half-block halo");
-        assert_eq!(top_pad.bg, theme.bg_light);
-    } else {
-        assert_eq!(top_pad.bg, theme.bg_light, "legacy full-cell top pad");
-    }
-    let bottom_pad_y = draft_y + ta.height;
-    let bottom_pad = buf.cell((ta.x, bottom_pad_y)).expect("bottom pad");
-    if crate::glyphs::upper_half_block().is_some() {
-        assert_eq!(
-            bottom_pad.symbol(),
-            "\u{2580}",
-            "bottom pad is a half-block halo"
-        );
-        assert_eq!(bottom_pad.fg, theme.bg_light);
-        assert_eq!(bottom_pad.bg, theme.bg_base);
-    } else {
-        assert_eq!(bottom_pad.bg, theme.bg_light, "legacy full-cell bottom pad");
-    }
-    let status_y = bottom_pad_y + 1;
+    let status_y = draft_y + ta.height;
     let status = row_text(&buf, status_y);
     assert!(
         status.contains("kimi") || status.contains("K3.1") || status.contains("yolo"),
@@ -121,9 +100,80 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
             && !status.contains('\u{2570}'),
         "no box border glyphs around the Cursor-like composer, got {status:?}"
     );
+    assert!(draft_y > 0);
+    let above_draft = row_text(&buf, draft_y - 1);
+    assert!(
+        [&above_draft, &draft, &status]
+            .iter()
+            .all(|row| !row.contains('▀')),
+        "the draft and neighboring rows must not contain a half-block halo"
+    );
     let last_row = row_text(&buf, buf.area.height - 1);
     assert!(
         last_row.contains("Shift+Tab") && last_row.contains("shortcuts"),
         "the final terminal row paints shortcuts, got {last_row:?}"
     );
+}
+
+#[test]
+fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
+    let _guard = crate::theme::cache::pin_theme();
+    let theme = Theme::current();
+    let mut agent = test_fixtures::make_agent();
+    agent.session.session_id = Some(agent_client_protocol::SessionId::new("running-composer"));
+    agent.session.state = AgentState::TurnRunning;
+
+    let sizes = [(96, 24), (68, 18), (96, 24)];
+    for (width, height) in sizes {
+        agent.note_terminal_resize();
+        let (buf, cursor) = draw(&mut agent, width, height);
+        let (x, y) = cursor.expect("focused composer caret");
+        assert!(y > 0 && y + 1 < height, "{width}: caret at row {y}");
+        let draft = row_text(&buf, y);
+        assert!(draft.contains("Queue a follow-up"), "{width}: {draft:?}");
+        let caret = buf.cell((x, y)).expect("caret cell");
+        assert_eq!(caret.symbol(), " ", "{width}: caret overlaps placeholder");
+        assert_eq!(caret.bg, theme.bg_light, "{width}: caret fill");
+        assert_eq!(
+            buf.cell((x + 1, y)).expect("placeholder cell").symbol(),
+            "Q"
+        );
+        for row in y - 1..=y + 1 {
+            assert!(!row_text(&buf, row).contains('▀'), "{width}: halo at {row}");
+        }
+    }
+
+    let draft = "继续验收中文";
+    agent.prompt.set_text(draft);
+    agent.prompt.set_cursor(draft.len());
+    let registry = ActionRegistry::defaults();
+    let interject = registry
+        .find(ActionId::InterjectPrompt)
+        .expect("send-now action");
+    assert_eq!(
+        agent
+            .current_shortcut_hints(&registry)
+            .iter()
+            .filter(|hint| hint.label == interject.label)
+            .count(),
+        1,
+        "the running composer should advertise send-now once"
+    );
+    for (width, height) in sizes {
+        agent.note_terminal_resize();
+        let (buf, cursor) = draw(&mut agent, width, height);
+        let ta = agent.prompt.textarea_area();
+        assert_eq!(agent.prompt.text(), draft);
+        for (index, character) in draft.chars().enumerate() {
+            let col = ta.x + index as u16 * 2;
+            let cell = buf.cell((col, ta.y)).expect("draft cell");
+            assert_eq!(
+                cell.symbol(),
+                character.to_string(),
+                "{width}: column {col}"
+            );
+            assert_eq!(cell.bg, theme.bg_light, "{width}: draft fill at {col}");
+        }
+        assert_eq!(cursor, Some((ta.x + 12, ta.y)), "{width}: draft caret");
+    }
 }

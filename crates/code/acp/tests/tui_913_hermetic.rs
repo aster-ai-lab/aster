@@ -964,6 +964,30 @@ fn composer_opens_on_the_acl_default_model() {
     eprintln!("ORACLE case=launch model={ACL_MODEL}");
 }
 
+#[test]
+fn wide_file_search_previews_its_only_match() {
+    let (addr, _mock) = spawn_mock();
+    let fixture = prepare(&catalog_acl(&format!("http://{addr}/v1")));
+    let name = "unique-preview-中文.txt";
+    let body = format!(
+        "混排 English 🙂\n{}\nBEYOND-PREVIEW-BOUND\n",
+        "x".repeat(4096)
+    );
+    std::fs::write(fixture.workspace.join(name), body).expect("preview sample");
+    let mut pty = open_on_model(&fixture, ACL_MODEL);
+    pty.wait_for("Type a message...", Duration::from_secs(8));
+    pty.type_text("@unique-preview");
+    pty.wait_for(&format!("❯ {name}"), Duration::from_secs(8));
+    let screen = pty.wait_for("1 混排 English 🙂", Duration::from_secs(5));
+    assert!(screen.contains("2 xxxx"), "{}", redact(&screen));
+    assert!(
+        !screen.contains("BEYOND-PREVIEW-BOUND"),
+        "{}",
+        redact(&screen)
+    );
+    assert_no_secret(&screen);
+}
+
 /// A1: CLI `--model` outranks ACL / workspace `default_model`.
 /// Oracle is the mock request `model` field (L0/L2), not chrome alone.
 #[test]

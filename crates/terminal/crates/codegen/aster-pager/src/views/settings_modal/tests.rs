@@ -222,6 +222,9 @@ fn setting_row_visible_hides_voice_rows_when_voice_mode_off() {
 
 #[test]
 fn setting_row_visible_hides_aster_unavailable_settings() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     let reg = SettingsRegistry::defaults();
     let prev = crate::app::aster_active();
     crate::app::ASTER_ACTIVE.store(true, std::sync::atomic::Ordering::Release);

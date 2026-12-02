@@ -1,6 +1,116 @@
 use super::*;
 
 #[tokio::test]
+async fn timed_out_foreground_verifier_allows_the_next_parent_write() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct VerifierWait(AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl crate::llm::LlmClient for VerifierWait {
+        async fn complete(
+            &self,
+            _: &[Message],
+            _: Option<&str>,
+            _: &[crate::llm::ToolDefinition],
+        ) -> anyhow::Result<LlmResponse> {
+            Ok(match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => scripted_tool_call_response(
+                    "delegate",
+                    "task",
+                    serde_json::json!({
+                        "tasks":[{"agent":"verification","description":"Inspect","prompt":"Read the source."}],
+                        "timeout_ms":2000
+                    }),
+                ),
+                1 => scripted_tool_call_response(
+                    "inspect",
+                    "read",
+                    serde_json::json!({
+                        "file_path":"source.txt"
+                    }),
+                ),
+                2 => return std::future::pending().await,
+                3 => scripted_tool_call_response(
+                    "follow-up",
+                    "write",
+                    serde_json::json!({
+                        "file_path":"next.txt","content":"continued"
+                    }),
+                ),
+                _ => scripted_text_response("Done."),
+            })
+        }
+
+        async fn complete_streaming(
+            &self,
+            messages: &[Message],
+            system: Option<&str>,
+            tools: &[crate::llm::ToolDefinition],
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<tokio::sync::mpsc::Receiver<StreamEvent>> {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tx.try_send(StreamEvent::Done(
+                self.complete(messages, system, tools).await?,
+            ))?;
+            Ok(rx)
+        }
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join("source.txt"), "input").unwrap();
+    let agent = Agent::from_config(test_config()).await.unwrap();
+    let session = agent
+        .build_session(
+            workspace.path().display().to_string(),
+            Arc::new(VerifierWait(AtomicUsize::new(0))),
+            &SessionOptions::new()
+                .with_planning_mode(crate::prompts::PlanningMode::Disabled)
+                .with_auto_delegation_enabled(false)
+                .with_manual_delegation_enabled(true)
+                .with_permission_policy(crate::permissions::PermissionPolicy::new().allow("*"))
+                .with_completion_policy(crate::harness_loop::CompletionPolicy::Advisory),
+        )
+        .unwrap();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        session.send("Inspect the source, then write the next file.", None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.path().join("next.txt"))
+            .ok()
+            .as_deref(),
+        Some(b"continued".as_slice()),
+        "a settled verifier timeout blocked the parent's next write: {result:?}"
+    );
+    let facts = crate::fact_control::read_workspace_facts(
+        workspace.path(),
+        &crate::fact_control::thread_for_session(session.id()),
+    )
+    .unwrap();
+    let receipts: Vec<aster_effect::ToolExecutionResultV1> = facts
+        .iter()
+        .filter(|fact| fact.kind == "tool.result")
+        .map(|fact| serde_json::from_value(fact.payload["receipt"].clone()).unwrap())
+        .collect();
+    let [task, write] = receipts.as_slice() else {
+        panic!("expected one delegation and one parent write, got {receipts:?}");
+    };
+    assert_eq!(task.outcome, aster_effect::ToolExecutionOutcome::Failed);
+    assert!(task.has_complete_observation());
+    assert!(task.effects.changes.is_empty());
+    assert_eq!(write.outcome, aster_effect::ToolExecutionOutcome::Succeeded);
+    let envelope: serde_json::Value = serde_json::from_str(task.output.as_str().unwrap()).unwrap();
+    assert_eq!(envelope["metadata"]["timed_out"], true);
+    assert!(!crate::fact_control::has_unknown_tool_outcomes(&facts));
+    result.unwrap();
+    session.close().await;
+    agent.close().await;
+}
+
+#[tokio::test]
 async fn subagent_events_populate_session_tracker() {
     use super::runtime_events::RuntimeEventSink;
     use crate::agent::AgentEvent;

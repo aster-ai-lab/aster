@@ -465,6 +465,155 @@ impl ExecuteToolCallBlock {
         }
     }
 
+    /// Compact human duration for collapsed headers (`180ms`, `2.4s`, `1m12s`).
+    fn format_elapsed_compact(ms: i64) -> String {
+        let ms = ms.max(0);
+        if ms < 1_000 {
+            format!("{ms}ms")
+        } else if ms < 60_000 {
+            format!("{:.1}s", ms as f64 / 1_000.0)
+        } else {
+            let total_secs = ms / 1_000;
+            format!("{}m{}s", total_secs / 60, total_secs % 60)
+        }
+    }
+
+    /// Optional status/duration suffix appended to a collapsed execute header when width permits.
+    fn collapsed_status_suffix(&self, ctx: &BlockContext, theme: &Theme) -> Vec<Span<'static>> {
+        let mut spans = Vec::new();
+        if self.error.is_some() {
+            spans.push(Span::styled(
+                format!("  {}", crate::glyphs::ballot_x()),
+                ratatui::style::Style::default().fg(theme.accent_error),
+            ));
+            if let Some(ms) = self.elapsed_ms().filter(|&ms| ms >= 100) {
+                spans.push(Span::styled(
+                    format!(" {}", Self::format_elapsed_compact(ms)),
+                    theme.dim(),
+                ));
+            }
+        } else if ctx.is_running {
+            if let Some(ms) = self.elapsed_ms().filter(|&ms| ms >= 500) {
+                spans.push(Span::styled(
+                    format!("  {}", Self::format_elapsed_compact(ms)),
+                    theme.dim(),
+                ));
+            }
+        } else if let Some(ms) = self.elapsed_ms().filter(|&ms| ms >= 200) {
+            spans.push(Span::styled(
+                format!("  {}", Self::format_elapsed_compact(ms)),
+                theme.dim(),
+            ));
+        }
+        spans
+    }
+
+    /// Compact non-selectable tail preview for collapsed running commands (live streaming output)
+    /// and collapsed failed commands (error lines so failures are never silently swallowed).
+    fn push_collapsed_preview_lines(
+        &self,
+        lines: &mut Vec<BlockLine>,
+        ctx: &BlockContext,
+        theme: &Theme,
+        content_width: usize,
+        result_pad: usize,
+    ) {
+        // On compact terminals (<72 cols), keep collapsed rows strictly single-line.
+        if content_width < 72 {
+            return;
+        }
+        let max_lines: usize = if ctx.is_running {
+            if content_width >= 100 { 3 } else { 2 }
+        } else if self.error.is_some() {
+            4
+        } else {
+            return;
+        };
+        let indent = " ".repeat(result_pad + 2);
+        let avail = content_width.saturating_sub(result_pad + 2).max(16);
+
+        if ctx.is_running {
+            let Some(output) = self.output.as_deref().filter(|s| !s.trim().is_empty()) else {
+                return;
+            };
+            let plain = crate::render::terminal_output::render_terminal_plain(output);
+            let non_empty: Vec<&str> = plain
+                .lines()
+                .map(str::trim_end)
+                .filter(|l| !l.trim().is_empty())
+                .collect();
+            if non_empty.is_empty() {
+                return;
+            }
+            let skip = non_empty.len().saturating_sub(max_lines);
+            for raw in non_empty.into_iter().skip(skip) {
+                let display = crate::util::truncate_to_width(raw, avail);
+                lines.push(
+                    BlockLine::separator(Line::from(Span::styled(
+                        format!("{indent}{display}"),
+                        theme.dim(),
+                    )))
+                    .with_panel_background(theme.bg_dark),
+                );
+            }
+            return;
+        }
+
+        // Failed collapsed command: surface error lines (or stderr/stdout tail when error text is terse).
+        let Some(error) = self.error.as_deref() else {
+            return;
+        };
+        let error_lines: Vec<String> = error
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.trim().is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        let output_tail: Vec<String> = self
+            .output
+            .as_deref()
+            .map(crate::render::terminal_output::render_terminal_plain)
+            .map(|plain| {
+                plain
+                    .lines()
+                    .map(str::trim_end)
+                    .filter(|l| !l.trim().is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let source = if output_tail.len() > error_lines.len() && error_lines.len() <= 1 {
+            output_tail
+        } else {
+            error_lines
+        };
+        if source.is_empty() {
+            return;
+        }
+        let total = source.len();
+        let skip = total.saturating_sub(max_lines);
+        let err_style = ratatui::style::Style::default().fg(theme.accent_error);
+        for raw in source.into_iter().skip(skip) {
+            let display = crate::util::truncate_to_width(&raw, avail);
+            lines.push(
+                BlockLine::separator(Line::from(Span::styled(
+                    format!("{indent}{display}"),
+                    err_style,
+                )))
+                .with_panel_background(theme.bg_dark),
+            );
+        }
+        if skip > 0 {
+            lines.push(
+                BlockLine::separator(Line::from(Span::styled(
+                    format!("{indent}\u{2026} +{skip} hidden (e to expand)"),
+                    theme.dim(),
+                )))
+                .with_panel_background(theme.bg_dark),
+            );
+        }
+    }
+
     /// Render with optional truncation.
     /// If `truncate` is Some((first, last)), shows first N lines, ellipsis, last M lines.
     /// If `truncate` is None, shows all output lines.
@@ -634,18 +783,39 @@ impl BlockContent for ExecuteToolCallBlock {
 
         match ctx.mode {
             DisplayMode::Collapsed => {
+                use unicode_width::UnicodeWidthStr;
                 let muted = ctx.mute_when_collapsed(config.muted_command_collapsed);
                 let mut lines = Vec::new();
+                let suffix = self.collapsed_status_suffix(ctx, &theme);
+                let suffix_w: usize = suffix.iter().map(|s| s.content.width()).sum();
+                let header_budget = if suffix_w > 0 && content_width > suffix_w + 16 {
+                    content_width - suffix_w
+                } else {
+                    content_width
+                };
                 // Collapsed: description title only (no `$ command`) for density; without description, still show the single-line command header
                 self.push_header_lines(
                     &mut lines,
                     &theme,
                     header_style,
                     muted,
-                    content_width,
+                    header_budget,
                     0,
                     true,
                     false, // hide command when description is the title
+                );
+                if suffix_w > 0
+                    && content_width > suffix_w + 16
+                    && let Some(first) = lines.first_mut()
+                {
+                    first.content.spans.extend(suffix);
+                }
+                self.push_collapsed_preview_lines(
+                    &mut lines,
+                    ctx,
+                    &theme,
+                    content_width,
+                    result_pad,
                 );
                 BlockOutput { lines }
             }
@@ -1055,5 +1225,77 @@ mod tests {
             plain,
             vec!["$ export ASTER_ROOT=/tmp", "  cd /tmp", "  echo start"]
         );
+    }
+
+    #[test]
+    fn collapsed_running_execute_shows_live_three_line_tail_and_folds_on_success() {
+        let mut block = ExecuteToolCallBlock::new("cargo test --lib")
+            .with_output("line 1\nline 2\nline 3\nline 4\nline 5\n");
+        block.elapsed_ms = Some(2_400);
+        let running_ctx = BlockContext {
+            mode: DisplayMode::Collapsed,
+            is_running: true,
+            width: 110,
+            raw: false,
+            max_lines: None,
+            appearance: std::sync::Arc::new(AppearanceConfig::default()),
+            is_selected: false,
+            cwd: None,
+        };
+        let running_out = block.output(&running_ctx);
+        assert_eq!(running_out.lines.len(), 4, "header + 3 live tail lines");
+        let tail: Vec<String> = running_out
+            .lines
+            .iter()
+            .skip(1)
+            .map(|l| line_text(&l.content).trim().to_string())
+            .collect();
+        assert_eq!(tail, vec!["line 3", "line 4", "line 5"]);
+
+        let done_ctx = BlockContext {
+            is_running: false,
+            ..running_ctx
+        };
+        let done_out = block.output(&done_ctx);
+        assert_eq!(
+            done_out.lines.len(),
+            1,
+            "completed success returns to 1 line"
+        );
+        assert!(
+            line_text(&done_out.lines[0].content).contains("2.4s"),
+            "completed header shows elapsed time: {:?}",
+            line_text(&done_out.lines[0].content)
+        );
+    }
+
+    #[test]
+    fn collapsed_failed_execute_surfaces_error_badge_and_tail() {
+        let mut block = ExecuteToolCallBlock::new("cargo test")
+            .with_error("exit 101")
+            .with_output("err 1\nerr 2\nerr 3\nerr 4\nerr 5\n");
+        block.elapsed_ms = Some(3_100);
+        let ctx = BlockContext {
+            mode: DisplayMode::Collapsed,
+            is_running: false,
+            width: 110,
+            raw: false,
+            max_lines: None,
+            appearance: std::sync::Arc::new(AppearanceConfig::default()),
+            is_selected: false,
+            cwd: None,
+        };
+        let out = block.output(&ctx);
+        let header = line_text(&out.lines[0].content);
+        assert!(
+            header.contains(crate::glyphs::ballot_x()) && header.contains("3.1s"),
+            "failed header must show x badge + elapsed: {header:?}"
+        );
+        assert!(
+            out.lines.len() == 6,
+            "header + 4 tail lines + hidden hint, got {}",
+            out.lines.len()
+        );
+        assert!(line_text(&out.lines[5].content).contains("e to expand"));
     }
 }

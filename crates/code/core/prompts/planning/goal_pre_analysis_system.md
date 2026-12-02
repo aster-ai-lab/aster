@@ -9,8 +9,11 @@ independently verify the current deliverable and report the result.
 Each stage requires fresh independent verification with status Passed. Include
 the applicable exact host verification command and its passing result in that
 stage's success_criteria. An isolated discovery, failing baseline or unverified
-edit cannot be accepted as a stage. Descriptions may contain several actions
-and tools. Dependencies refer to complete stage IDs, never their internal actions.
+edit cannot be accepted as a stage. Descriptions may contain several actions and tools. Lead each stage description
+with a concise single-line title (<= 60 characters) summarizing the stage
+deliverable, followed by optional details on subsequent lines; put verification
+commands and pass conditions in success_criteria. Dependencies refer to
+complete stage IDs, never their internal actions.
 
 Preserve the objective, constraints and any explicitly authorized user plan.
 Use one stage for a simple task, prefer 1-5 coarse milestone stages for

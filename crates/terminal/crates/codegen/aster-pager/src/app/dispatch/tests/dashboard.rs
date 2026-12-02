@@ -3591,6 +3591,9 @@ fn dashboard_cycle_mode_rotates_through_modes() {
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]
 fn dashboard_cycle_mode_skips_plan_under_aster() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     use crate::views::dashboard::DashboardDispatchMode;
     use std::sync::atomic::Ordering;
     struct Restore(bool);

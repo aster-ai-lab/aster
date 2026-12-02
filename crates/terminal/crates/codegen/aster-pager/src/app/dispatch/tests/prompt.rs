@@ -7217,6 +7217,9 @@ fn selected_setting(app: &AppView) -> &'static str {
 /// bool row goes through the terminal key path into visible UI state.
 #[test]
 fn aster_settings_space_toggles_a_visible_row() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     use crossterm::event::KeyCode;
     let _guard = AsterGateGuard {
         aster: crate::app::aster_active(),
@@ -7313,6 +7316,9 @@ fn aster_toggle_mouse_reporting_flips_capture() {
 #[serial_test::serial(MOUSE_REPORTING_TOGGLE_ENABLED)]
 #[test]
 fn aster_tui_function_coverage_is_at_least_95_percent() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     let _guard = AsterGateGuard {
         aster: crate::app::aster_active(),
         voice: crate::app::voice_mode_enabled(),
@@ -7536,6 +7542,9 @@ fn shift_tab_never_selects_plan() -> bool {
 
 #[test]
 fn aster_pager_shift_tab_never_selects_plan() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     assert!(shift_tab_never_selects_plan());
 }
 

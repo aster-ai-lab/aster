@@ -3,8 +3,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
 
 use crate::theme::Theme;
+use crate::util::truncate_to_width;
 use crate::views::prompt_widget::StashedPrompt;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -450,20 +452,18 @@ pub fn render_rewind_overlay(buf: &mut Buffer, area: Rect, phase: &RewindPhase, 
         } => {
             let mut y = area.y + 1;
             let preview_text = prompt_preview.as_deref().unwrap_or("this turn");
-            let prefix = "Rewind conversation to \u{201C}";
-            let suffix = "\u{201D}?";
-            let chrome = prefix.chars().count() + suffix.chars().count();
-            let max_preview = (content_w as usize).saturating_sub(chrome + 1);
-            let preview_trunc: String = if preview_text.chars().count() > max_preview {
-                let truncated: String = preview_text
-                    .chars()
-                    .take(max_preview.saturating_sub(1))
-                    .collect();
-                format!("{truncated}\u{2026}")
-            } else {
-                preview_text.to_string()
-            };
-            let title = format!("{prefix}{preview_trunc}{suffix}");
+            let width = usize::from(content_w);
+            let suffix = "”?";
+            let title = ["Rewind conversation to “", "Rewind to “"]
+                .into_iter()
+                .find_map(|prefix| {
+                    let chrome = prefix.width() + suffix.width();
+                    (width > chrome).then(|| {
+                        let preview = truncate_to_width(preview_text, width - chrome);
+                        format!("{prefix}{preview}{suffix}")
+                    })
+                })
+                .unwrap_or_else(|| "Rewind?".to_owned());
             buf.set_line(
                 content_x,
                 y,
@@ -521,12 +521,11 @@ pub fn render_rewind_overlay(buf: &mut Buffer, area: Rect, phase: &RewindPhase, 
                 content_w,
             );
             y += 1;
-            let truncated: String = message.chars().take(content_w as usize).collect();
             buf.set_line(
                 content_x,
                 y,
                 &Line::from(Span::styled(
-                    truncated,
+                    truncate_to_width(message, usize::from(content_w)),
                     Style::default().fg(theme.text_primary),
                 )),
                 content_w,
@@ -607,6 +606,10 @@ fn render_radio_row(
         buf.set_style(row_rect, theme.selection_overlay());
     }
 }
+
+#[cfg(test)]
+#[path = "rewind_render_tests.rs"]
+mod render_tests;
 
 #[cfg(test)]
 mod tests {

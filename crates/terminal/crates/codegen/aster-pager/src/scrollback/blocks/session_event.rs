@@ -576,6 +576,28 @@ impl SessionEvent {
         }
     }
 
+    /// Actionable recovery suggestion shown under terminal error banners that benefit from next steps.
+    fn recovery_hint(&self) -> Option<&'static str> {
+        match self {
+            SessionEvent::ContextTooLarge => {
+                Some("Next: /compact to shrink context  ·  /model for a larger window  ·  /new")
+            }
+            SessionEvent::ReAuthRequired => {
+                Some("Next: /login to re-authenticate  ·  /config to inspect providers")
+            }
+            SessionEvent::DiskFull => Some("Next: free disk space, then resend your message"),
+            SessionEvent::RequestFailed {
+                status: Some(401 | 403),
+                ..
+            } => Some("Next: /config to check API key  ·  /login"),
+            SessionEvent::RequestFailed {
+                status: Some(429 | 500..=599),
+                ..
+            } => Some("Next: resend your message  ·  /model to switch provider"),
+            _ => None,
+        }
+    }
+
     /// Failures and actionable prompts stand out (warning color and accent bar).
     fn is_warning_banner(&self) -> bool {
         matches!(
@@ -724,21 +746,28 @@ impl BlockContent for SessionEventBlock {
 
         let theme = Theme::current();
         // Failures and re-auth / context-overflow prompts are actionable, not informational; render them in the warning color rather than muted
-        let style = if self.event.is_warning_banner() {
+        let is_warning = self.event.is_warning_banner();
+        let style = if is_warning {
             ratatui::style::Style::default().fg(theme.warning)
         } else {
             theme.muted()
         };
+        let headline_style = if is_warning {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
+        };
 
         let text = self.event.message();
         let wrapped = if text.contains('\n') {
-            let input_lines = text
-                .split('\n')
-                .map(|s| Line::from(Span::styled(s.to_owned(), style)));
+            let input_lines = text.split('\n').enumerate().map(|(i, s)| {
+                let s_style = if i == 0 { headline_style } else { style };
+                Line::from(Span::styled(s.to_owned(), s_style))
+            });
             word_wrap_lines(input_lines, ctx.width as usize)
         } else {
             word_wrap_lines(
-                std::iter::once(Line::from(Span::styled(text, style))),
+                std::iter::once(Line::from(Span::styled(text, headline_style))),
                 ctx.width as usize,
             )
         };
@@ -746,6 +775,19 @@ impl BlockContent for SessionEventBlock {
             .into_iter()
             .map(|line| BlockLine::styled(line).with_selection_range(Some(0)))
             .collect();
+
+        if let Some(hint) = self.event.recovery_hint() {
+            let hint_wrapped = word_wrap_lines(
+                std::iter::once(Line::from(Span::styled(
+                    format!("\u{21b3} {hint}"),
+                    theme.muted(),
+                ))),
+                ctx.width as usize,
+            );
+            for line in hint_wrapped {
+                lines.push(BlockLine::separator(line));
+            }
+        }
 
         if lines.is_empty() {
             lines.push(BlockLine::styled(Line::from("")).with_selection_range(Some(0)));
@@ -1542,5 +1584,40 @@ mod tests {
         assert!(!block.is_selectable());
         assert!(!block.has_bullet(&ctx()));
         assert_eq!(block.accent(&ctx()), None);
+    }
+
+    #[test]
+    fn actionable_error_banners_append_recovery_hint_row() {
+        let block = SessionEventBlock::new(SessionEvent::ContextTooLarge);
+        let out = block.output(&BlockContext {
+            width: 120,
+            ..ctx()
+        });
+        let joined: String = out
+            .lines
+            .iter()
+            .map(|l| crate::scrollback::types::line_plain_text(&l.content))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("/compact"), "{joined}");
+        assert!(joined.contains("/model"), "{joined}");
+        assert!(joined.contains("/new"), "{joined}");
+
+        let req = SessionEventBlock::new(SessionEvent::RequestFailed {
+            status: Some(429),
+            headline: "Rate limited (429)".into(),
+            detail: "try again shortly".into(),
+        });
+        let req_out = req.output(&BlockContext {
+            width: 120,
+            ..ctx()
+        });
+        let req_joined: String = req_out
+            .lines
+            .iter()
+            .map(|l| crate::scrollback::types::line_plain_text(&l.content))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(req_joined.contains("Next:"), "{req_joined}");
     }
 }

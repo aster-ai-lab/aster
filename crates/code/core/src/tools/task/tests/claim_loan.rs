@@ -482,10 +482,30 @@ async fn native_verifier_ignores_concurrent_external_edits_and_catches_real_veri
             "prompt": "Read target.txt and report status",
             "output_schema": schema,
         }],
-        "timeout_ms": 250
+        "timeout_ms": 2_000
     });
-    let timeout_ctx =
-        ToolContext::new(timeout_root.path().to_path_buf()).with_delegated_child_effects();
+    let set = crate::capability::CapabilitySet::empty().unwrap();
+    let ceiling = crate::capability::CapabilityCeiling::all(
+        &set,
+        crate::capability::WorkspaceCapabilityCeiling::all(),
+        crate::capability::GovernanceCapabilityCeiling::none_required(),
+        crate::capability::CapabilityExecutionCeiling::new(4, 2, None, None, None).unwrap(),
+    )
+    .unwrap();
+    let session = crate::capability::CapabilityScope::<crate::capability::Session>::new_session(
+        "parent",
+        set,
+        ceiling.clone(),
+    )
+    .unwrap();
+    let run = session.admit_run("run", ceiling).unwrap();
+    let turn = crate::capability::AgentCapabilityRuntime::from_run(&run)
+        .begin_turn(1)
+        .unwrap();
+    let timeout_ctx = ToolContext::new(timeout_root.path().to_path_buf())
+        .with_cancellation(turn.cancellation())
+        .with_capability_context(turn.tool_context())
+        .with_delegated_child_effects();
     let timeout_out = timeout_tool
         .execute(&timeout_args, &timeout_ctx)
         .await
@@ -499,6 +519,23 @@ async fn native_verifier_ignores_concurrent_external_edits_and_catches_real_veri
     let timeout_causal = timeout_ctx
         .take_delegated_child_effects()
         .expect("timed-out causal child effects");
+    assert_eq!(timeout_md["timed_out"], true);
+    assert!(timeout_md.get("verification_report").is_none());
+    assert_eq!(
+        std::fs::read_to_string(timeout_external).unwrap(),
+        "edited concurrently outside verifier\n",
+        "the child must have completed its read and entered the model wait"
+    );
+    assert_eq!(
+        timeout_causal.completeness,
+        aster_effect::ToolObservationCompleteness::Complete,
+        "the child must settle before the parent publishes the timed-out result"
+    );
+    assert!(timeout_causal.unresolved_external_operations.is_empty());
+    assert!(!turn.cancellation().is_cancelled());
+    assert!(turn.close().await.unwrap().is_clean());
+    assert!(run.close().await.unwrap().is_clean());
+    assert!(session.close().await.unwrap().is_clean());
     assert!(
         timeout_causal.changes.is_empty(),
         "timed-out read-only verifier must report zero child writes: {timeout_causal:?}"

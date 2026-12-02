@@ -186,3 +186,29 @@ fn controller_text_and_usage_updates_preserve_the_last_measured_generation_rate(
     );
     assert!(meter.caption(now, false).ends_with("— tok/s"));
 }
+
+#[test]
+fn compact_caption_hides_placeholder_rate_until_throughput_exists() {
+    let now = Instant::now();
+    let mut meter = UsageMeter::default();
+    assert_eq!(meter.compact_caption(now, false), "Σ — tokens");
+    assert_eq!(meter.compact_caption(now, true), "Σ — tokens");
+
+    meter.reconcile(Some(306_000), None, None);
+    assert_eq!(meter.compact_caption(now, true), "Σ 306k tokens");
+
+    let chunk = acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(
+        acp::ContentBlock::Text(acp::TextContent::new("abcdefgh")),
+    ));
+    meter.observe(&chunk, Some("p1"), now);
+    assert_eq!(
+        meter.compact_caption(now + Duration::from_secs(1), true),
+        "Σ 306k tokens · ≈2.0 tok/s"
+    );
+
+    meter.reconcile(Some(306_500), Some(100), Some(2000));
+    assert_eq!(
+        meter.compact_caption(now + Duration::from_secs(2), false),
+        "Σ 306.5k tokens · 50.0 tok/s"
+    );
+}

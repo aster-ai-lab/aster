@@ -859,6 +859,106 @@ fn rendered_verb_group_folds_subagent_row_and_expansion_keeps_activity() {
 }
 
 #[test]
+fn folded_goal_reports_why_execution_stopped() {
+    use crate::scrollback::types::{BlockContext, line_plain_text};
+
+    for (report, reason) in [
+        (
+            "Goal not complete yet.\nCompleted 0 of 3 steps.\nExecution records need review before work can continue.",
+            "Execution records need review before work can continue.",
+        ),
+        (
+            "目标已暂停\n已完成 1/2 项。\n发送 /goal resume 可继续执行。",
+            "发送 /goal resume 可继续执行。",
+        ),
+        (
+            "The latest execution was cancelled.\n\nGoal in progress.\nCompleted 0 of 3 steps.",
+            "The latest execution was cancelled.",
+        ),
+    ] {
+        let block = RenderBlock::goal_status(report);
+        for mode in [DisplayMode::Collapsed, DisplayMode::Truncated] {
+            let ctx = BlockContext {
+                mode,
+                is_running: false,
+                width: 68,
+                raw: false,
+                max_lines: Some(2),
+                appearance: Default::default(),
+                is_selected: false,
+                cwd: None,
+            };
+            let out = block.output(&ctx);
+            assert!(out.lines.len() <= 2);
+            assert!(
+                out.lines
+                    .iter()
+                    .any(|row| line_plain_text(&row.content).contains(reason)),
+                "{out:?}"
+            );
+            for (width, rows) in [(18, 1), (68, 0)] {
+                let limited = block.output(&BlockContext {
+                    width,
+                    max_lines: Some(rows),
+                    ..ctx.clone()
+                });
+                assert!(limited.lines.len() <= usize::from(rows));
+                assert!(
+                    limited
+                        .lines
+                        .iter()
+                        .all(|row| row.content.width() <= usize::from(width))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_subagent_notifications_keep_the_task_name_and_state() {
+    use crate::scrollback::blocks::SubagentBlock;
+    use std::time::Duration;
+
+    let task = "构建验收";
+    let mut running = SubagentBlock::started(
+        task,
+        "child",
+        "explore",
+        None,
+        None,
+        Some("very-long-model-name".repeat(4)),
+        false,
+    );
+    running.activity_label = Some("Running: cargo test --workspace".to_owned());
+    let failed = SubagentBlock::failed(
+        task,
+        "child",
+        Duration::from_secs(90),
+        Some("timeout while waiting for execution evidence".repeat(2)),
+    );
+    for (block, verb, detail) in [
+        (running, "running", "Running"),
+        (failed, "failed", "timeout"),
+    ] {
+        let entry = ScrollbackEntry::new(RenderBlock::Subagent(block));
+        for width in [68, 96, 140] {
+            let viewport = Rect::new(0, 0, width, 4);
+            let (_, buffer) =
+                render_with_scratch_and_buffer(std::slice::from_ref(&entry), viewport, 0, None);
+            let row = buffer_row_text(&buffer, 0);
+            assert!(
+                row.contains(verb) && row.replace(' ', "").contains(task) && row.contains(detail),
+                "width={width}: {row}"
+            );
+            assert!(
+                buffer_row_text(&buffer, 1).trim().is_empty(),
+                "wrapped at width {width}"
+            );
+        }
+    }
+}
+
+#[test]
 fn background_terminal_notifications_remain_visible_across_tool_folds() {
     use crate::scrollback::blocks::SubagentBlock;
     use std::time::Duration;

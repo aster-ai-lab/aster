@@ -2182,6 +2182,9 @@ fn external_auth_provider_keeps_billing_off_after_auth_meta() {
 
 #[test]
 fn apply_aster_slash_gate_hides_unsupported_builtins() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     let mut app = test_app();
     app.plan_mode = true;
     app.contextual_hints.plan_mode = true;
@@ -2273,6 +2276,9 @@ fn apply_aster_slash_gate_hides_unsupported_builtins() {
 }
 #[test]
 fn aster_catalog_can_replace_incompatible_local_command_handlers() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     for catalog_first in [false, true] {
         let mut app = test_app();
         let catalog = [

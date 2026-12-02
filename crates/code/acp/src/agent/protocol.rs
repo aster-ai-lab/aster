@@ -471,9 +471,10 @@ impl acp::Agent for AsterCodeAgent {
         };
         drop(mcp_reservation);
         loading.ready();
-        let interrupted_state = transcript
-            .interrupted_turn_state()
-            .unwrap_or(aster_core::fact_control::InterruptedTurnState::Idle);
+        use aster_core::fact_control::InterruptedTurnState;
+        let interrupted_state = transcript.interrupted_turn_state().inspect_err(|error| {
+            tracing::warn!(%session_id, %error, "could not inspect interrupted execution on load");
+        }).ok();
         let active_goal_resumable = match transcript.goal_definition() {
             Ok(Some(goal)) => {
                 goal.state == aster_core::goal_control::GoalState::Active
@@ -504,19 +505,21 @@ impl acp::Agent for AsterCodeAgent {
         let mut meta = acp::Meta::new();
         meta.insert(
             "interruptedTurnResumable".into(),
-            serde_json::json!(
-                interrupted_state == aster_core::fact_control::InterruptedTurnState::Resumable
-            ),
+            serde_json::json!(interrupted_state == Some(InterruptedTurnState::Resumable)),
         );
         meta.insert(
             "interruptedTurnUnresolvedTool".into(),
-            serde_json::json!(
-                interrupted_state == aster_core::fact_control::InterruptedTurnState::UnresolvedTool
-            ),
+            serde_json::json!(interrupted_state == Some(InterruptedTurnState::UnresolvedTool)),
         );
         meta.insert(
             "activeGoalResumable".into(),
-            serde_json::json!(active_goal_resumable),
+            serde_json::json!(
+                active_goal_resumable
+                    && matches!(
+                        interrupted_state,
+                        Some(InterruptedTurnState::Idle | InterruptedTurnState::Resumable)
+                    )
+            ),
         );
         {
             let sessions = self.sessions.lock().await;

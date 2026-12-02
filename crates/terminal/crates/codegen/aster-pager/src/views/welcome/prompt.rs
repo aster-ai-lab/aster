@@ -34,7 +34,7 @@ fn prompt_style(focus: WelcomePromptFocus, compact: bool) -> PromptStyle {
         // Default remaps to bg_light when borderless.
         bg: crate::views::prompt_widget::PromptBg::Default,
         placeholder_when_focused: true,
-        placeholder_override: Some("Type a message..."),
+        placeholder_override: Some("Type a message... (/goal \u{00b7} @file \u{00b7} /)"),
         ..PromptStyle::default()
     }
 }

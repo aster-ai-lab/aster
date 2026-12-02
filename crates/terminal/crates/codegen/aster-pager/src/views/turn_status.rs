@@ -316,18 +316,42 @@ pub fn render_turn_status(
         return TurnStatusOutput::default();
     }
 
-    // Build right-aligned content first (to know how much space is left)
-    // Format: `1m20s` or `1m20s ⇣12k` (with tokens).
+    // "Ask" tools (AskUserQuestion): suppress the phase timer so the user doesn't feel time-pressured while answering questions
+    let is_asking = is_tool
+        && matches!(
+            activity,
+            Some(TurnActivity::ToolRunning { title, .. })
+                if title.starts_with("Ask: ") || title.starts_with("Ask ")
+        );
+
+    // Phase timer (gray, same as turn timer); hidden for ask tools and on narrow rows
+    let phase_timer_str = if is_asking || area.width < PHASE_TIMER_MIN_WIDTH {
+        String::new()
+    } else {
+        activity_started_at
+            .map(|t| format!(" {}", format_turn_timer(t.elapsed())))
+            .unwrap_or_default()
+    };
+    let phase_timer_width = phase_timer_str.width();
+
+    // Build right-aligned content next (to know how much space is left for the label).
+    // When both phase and turn timers are visible, label the right-side timer `turn Xm Ys` so the
+    // two durations cannot be confused for duplicate clocks.
+    let turn_prefix = if phase_timer_str.is_empty() {
+        ""
+    } else {
+        "turn "
+    };
     let turn_timer_str = match (turn_elapsed, total_tokens) {
         (Some(d), Some(tokens)) if tokens > 0 => {
             format!(
-                "{} {}{}",
+                "{turn_prefix}{} {}{}",
                 format_turn_timer(d),
                 crate::glyphs::token_arrow(),
                 format_tokens_short(tokens)
             )
         }
-        (Some(d), _) => format_turn_timer(d),
+        (Some(d), _) => format!("{turn_prefix}{}", format_turn_timer(d)),
         _ => String::new(),
     };
     let turn_timer_width = turn_timer_str.width();
@@ -377,24 +401,6 @@ pub fn render_turn_status(
         }
     };
     let spinner_width = spinner_str.width();
-
-    // "Ask" tools (AskUserQuestion): suppress the phase timer so the user doesn't feel time-pressured while answering questions
-    let is_asking = is_tool
-        && matches!(
-            activity,
-            Some(TurnActivity::ToolRunning { title, .. })
-                if title.starts_with("Ask: ") || title.starts_with("Ask ")
-        );
-
-    // Phase timer (gray, same as turn timer); hidden for ask tools and on narrow rows
-    let phase_timer_str = if is_asking || area.width < PHASE_TIMER_MIN_WIDTH {
-        String::new()
-    } else {
-        activity_started_at
-            .map(|t| format!(" {}", format_turn_timer(t.elapsed())))
-            .unwrap_or_default()
-    };
-    let phase_timer_width = phase_timer_str.width();
 
     // Timer style (gray for both phase and turn timers). A Style with bg:None (the default) cannot
     // restore bg after a reset, and a Style without remove_modifier cannot clear leaked modifiers.
@@ -1525,13 +1531,13 @@ mod tests {
         };
         let wide = render(PHASE_TIMER_MIN_WIDTH);
         assert!(
-            wide.contains("Working… 4m0s") && wide.contains("11s"),
-            "a wide row keeps both timers, got: {wide:?}"
+            wide.contains("Working… 4m0s") && wide.contains("turn 11s"),
+            "a wide row keeps both timers and labels the turn clock, got: {wide:?}"
         );
         let narrow = render(PHASE_TIMER_MIN_WIDTH - 1);
         assert!(
-            narrow.contains("Working…") && narrow.contains("11s"),
-            "the narrow row keeps the label and turn timer, got: {narrow:?}"
+            narrow.contains("Working…") && narrow.contains("11s") && !narrow.contains("turn 11s"),
+            "the narrow row keeps the label and plain turn timer, got: {narrow:?}"
         );
         assert!(
             !narrow.contains("4m0s"),

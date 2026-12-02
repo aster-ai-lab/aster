@@ -4,6 +4,10 @@ Authoritative Layer C oracles remain the ignored PTY tests in
 `tui_913_real_llm.rs`. This harness is a **visual companion** for macOS
 Terminal + `agent-desktop` window ops.
 
+Install [Fira Code](https://github.com/tonsky/FiraCode) on the Mac that runs
+Terminal. Each driver sets the launched tab's font to `FiraCode-Regular` and
+checks Terminal's reported face before starting Aster, including on reopen.
+
 ## Trusted signals
 
 | Signal | Use |

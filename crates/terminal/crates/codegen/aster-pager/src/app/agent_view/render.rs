@@ -491,6 +491,31 @@ impl AgentView {
         {
             hints.push(def.hint());
         }
+        if self.active_pane == ActivePane::Prompt
+            && self.surface() == ViewSurface::Root
+            && !is_editing
+            && !self.prompt.history_search.is_active()
+        {
+            if let Some(def) = registry.find(ActionId::InterjectPrompt)
+                && let Some(index) = hints.iter().position(|hint| hint.label == def.label)
+            {
+                let hint = hints.remove(index);
+                let insert_at = hints.len().min(1);
+                hints.insert(insert_at, hint);
+            }
+            if !self.todo.todos().is_empty()
+                && let Some(def) = registry.find(ActionId::ToggleTodos)
+            {
+                let mut hint = def.hint();
+                hint.label = "tasks".into();
+                hints.push(hint);
+            }
+            if !self.in_dashboard_overlay
+                && let Some(def) = registry.find(ActionId::CommandPalette)
+            {
+                hints.push(HintItem::new(def.default_key, def.label));
+            }
+        }
         if self.in_dashboard_overlay {
             hints.insert(
                 0,
@@ -536,8 +561,35 @@ impl AgentView {
     ) -> Vec<Span<'static>> {
         let mut left_spans: Vec<Span<'static>> = Vec::new();
         if qv.questions.len() > 1 {
+            let theme = Theme::current();
             let counter = format!("[{}/{}] ", qv.active_tab + 1, qv.questions.len());
             left_spans.push(Span::styled(counter, hint_style));
+            let answered_style = Style::default().fg(theme.accent_success);
+            for i in 0..qv.questions.len() {
+                let is_answered = qv
+                    .per_question_freeform_selected
+                    .get(i)
+                    .copied()
+                    .unwrap_or(false)
+                    || match qv.selections.get(i) {
+                        Some(crate::views::question_view::QuestionSelection::Single(Some(_))) => {
+                            true
+                        }
+                        Some(crate::views::question_view::QuestionSelection::Multi(set)) => {
+                            !set.is_empty()
+                        }
+                        _ => false,
+                    };
+                let (dot, style) = if i == qv.active_tab {
+                    (crate::glyphs::filled_dot(), hint_key)
+                } else if is_answered {
+                    (crate::glyphs::filled_dot(), answered_style)
+                } else {
+                    ("\u{25cb}", hint_style)
+                };
+                left_spans.push(Span::styled(format!("{dot} "), style));
+            }
+            left_spans.push(Span::styled(" ", hint_style));
         }
         left_spans.push(Span::styled("\u{2191}/\u{2193}", hint_key));
         left_spans.push(Span::styled(" navigate", hint_style));
@@ -715,14 +767,32 @@ impl AgentView {
         } else {
             None
         };
+        let running_placeholder: Option<&'static str> = if (self.session.state.is_turn_running()
+            || self.wake_turn_active())
+            && !self.renders_parked()
+        {
+            match registry.key_for(ActionId::InterjectPrompt) {
+                Some(k) if k == key!('o', CONTROL) => {
+                    Some("Queue a follow-up (Enter: queue · Ctrl+O: send now)")
+                }
+                Some(k) if k == key!('l', CONTROL) => {
+                    Some("Queue a follow-up (Enter: queue · Ctrl+L: send now)")
+                }
+                Some(k) if k == key!(Enter, CONTROL) => {
+                    Some("Queue a follow-up (Enter: queue · Ctrl+Enter: send now)")
+                }
+                _ => Some("Queue a follow-up (Enter: queue)"),
+            }
+        } else {
+            None
+        };
         let prompt_style = PromptStyle {
             focused: prompt_focused,
             // Cursor-like: dim horizontal → on the left (mode prefixes still win).
             show_prefix: true,
-            // 1-cell pad on every side. Borderless draw paints vpad as half-block
-            // halos so the vertical distance matches 1-col chrome_pad visually.
-            vpad_top: 1,
-            vpad_bottom: 1,
+            // Use a continuous fill. Terminal line spacing can separate half-block padding from the draft.
+            vpad_top: 0,
+            vpad_bottom: 0,
             compact: appearance.prompt.compact,
             chrome: true,
             chrome_pad_left: 1,
@@ -743,7 +813,7 @@ impl AgentView {
                 None
             },
             prefix_override,
-            // Keep the empty-state hint visible under the block caret.
+            // Keep the empty-state hint visible while the composer has focus.
             placeholder_when_focused: true,
             placeholder_override: if let Some(ph) = self
                 .prompt_input_mode
@@ -763,6 +833,8 @@ impl AgentView {
                 .is_some_and(|pav| pav.focus == PlanApprovalFocus::Prompt)
             {
                 Some("Type revision notes...")
+            } else if let Some(ph) = running_placeholder {
+                Some(ph)
             } else {
                 Some("Add a follow-up")
             },
@@ -1332,10 +1404,11 @@ impl AgentView {
             .and_then(|c| (c.total > 0).then_some(c.total))
             .or(model_window)
             .filter(|_| self.session.models.context_window_is_known());
-        if let Some(ctx_line) = context_bar::context_bar_line_for_session(
+        if let Some(ctx_line) = context_bar::context_bar_line_with_meter(
             ctx_used,
             ctx_total,
             self.hit_context.hovered,
+            area.width >= 100,
             &theme,
             self.chat_kind,
         ) {
@@ -1434,6 +1507,10 @@ impl AgentView {
             .or_else(|| lazy_git.as_ref().and_then(|i| i.branch.clone()))
             .map(crate::views::location::branch_label);
         if let Some(branch) = branch {
+            location.push(Span::styled(
+                format!("{} ", crate::glyphs::filled_dot()),
+                bg.fg(theme.accent_success),
+            ));
             location.push(Span::styled(branch, dim));
             location.push(Span::styled(" ", bg));
         }
@@ -2099,11 +2176,16 @@ impl AgentView {
                             watching_hovered: self.hit_watching_cue.hovered,
                         }),
                         has_running_execute,
-                        total_tokens: self
-                            .context_state
-                            .as_ref()
-                            .filter(|c| c.has_usage())
-                            .map(|c| c.used),
+                        // Top status bar already shows context usage for non-chat sessions; omit
+                        // the duplicate `⇣Nk` counter here so token telemetry stays single-source.
+                        total_tokens: if !self.chat_kind && ctx_used.is_some() {
+                            None
+                        } else {
+                            self.context_state
+                                .as_ref()
+                                .filter(|c| c.has_usage())
+                                .map(|c| c.used)
+                        },
                         session_starting_since: self.session_starting_since,
                         is_bash_turn: self.bash_turn,
                         is_pending_user_input,
@@ -2347,7 +2429,7 @@ impl AgentView {
         };
         let telemetry = self
             .usage_meter
-            .caption(std::time::Instant::now(), self.session.state.is_busy());
+            .compact_caption(std::time::Instant::now(), self.session.state.is_busy());
         let info = match &self.prompt_mode {
             PromptMode::Normal => PromptInfo {
                 telemetry: Some(&telemetry),
@@ -2844,16 +2926,29 @@ impl AgentView {
             }
         }
         if self.prompt.file_search_visible() {
-            use crate::views::file_search::dropdown::{MAX_DROPDOWN_ROWS, render_dropdown};
+            use crate::views::file_search::dropdown::{
+                FILE_PREVIEW_MIN_ROWS, MAX_DROPDOWN_ROWS, can_split_preview,
+                render_dropdown_with_preview,
+            };
             let item_count = self.prompt.file_search.result_count();
             let item_rows = (item_count as u16).min(MAX_DROPDOWN_ROWS);
             if item_rows > 0 {
-                self.prompt.file_search.ensure_visible(item_rows as usize);
                 let bottom_border_y = if let Some(ipa) = self.inline_prompt_area {
                     ipa.y.saturating_sub(1)
                 } else {
                     layout.prompt.y.saturating_sub(1)
                 };
+                let items_width = dropdown_items_width(layout.prompt);
+                // Keep room for the preview when the query narrows to a single match.
+                let available_rows = bottom_border_y.saturating_sub(area.y.saturating_add(1));
+                let item_rows = if available_rows >= FILE_PREVIEW_MIN_ROWS
+                    && can_split_preview(items_width, &self.prompt.file_search)
+                {
+                    item_rows.max(FILE_PREVIEW_MIN_ROWS)
+                } else {
+                    item_rows
+                };
+                self.prompt.file_search.ensure_visible(item_rows as usize);
                 let panel_height = item_rows + 2;
                 let top_border_y = bottom_border_y.saturating_sub(panel_height - 1);
                 let panel_x = area.x + layout_cfg.eff_hpad_left(compact);
@@ -2900,14 +2995,19 @@ impl AgentView {
                         }
                     }
                     let items_x = layout.prompt.x + dropdown_content_inset();
-                    let items_width = dropdown_items_width(layout.prompt);
                     let items_area = Rect {
                         x: items_x,
                         y: top_border_y + 1,
                         width: items_width,
                         height: item_rows,
                     };
-                    render_dropdown(buf, items_area, &self.prompt.file_search, &theme);
+                    render_dropdown_with_preview(
+                        buf,
+                        items_area,
+                        &self.prompt.file_search,
+                        &self.session.cwd,
+                        &theme,
+                    );
                     self.dropdown_items_area = Some(items_area);
                 } else {
                     self.dropdown_items_area = None;
@@ -3251,8 +3351,15 @@ impl AgentView {
                     }
                     hint
                 });
+                let max_visible = if area.width >= 110 {
+                    6
+                } else if area.width >= 80 {
+                    4
+                } else {
+                    2
+                };
                 ShortcutsBar::new(&hints)
-                    .compact(5, help_hint)
+                    .compact(max_visible, help_hint)
                     .with_pending(pending_hint)
                     .render(layout.shortcuts, buf);
             }
@@ -5008,28 +5115,28 @@ mod status_line_draw_tests {
     const FIVE_ROW_SCRIPT: &str = "row-1\nrow-2\nrow-3\nrow-4\nrow-5";
     #[test]
     fn short_terminal_keeps_script_usage_prompt_and_shortcuts() {
-        let buf = draw_script(FIVE_ROW_SCRIPT, 16);
-        let screen = dump(&buf);
-        for row in ["row-1", "row-2", "row-3"] {
-            assert!(find(&buf, row).is_some(), "missing {row}\n{screen}");
+        let _guard = crate::theme::cache::pin_theme();
+        let theme = crate::theme::Theme::current();
+        for (height, visible_script_rows) in [(14, 3), (16, 5)] {
+            let buf = draw_script(FIVE_ROW_SCRIPT, height);
+            let screen = dump(&buf);
+            for row in 1..=5 {
+                assert_eq!(
+                    find(&buf, &format!("row-{row}")).is_some(),
+                    row <= visible_script_rows,
+                    "script row {row} at height {height}\n{screen}"
+                );
+            }
+            let (_, usage_y) = find(&buf, "Σ — tokens").expect("usage row");
+            let (x, prompt_y) = find(&buf, "Add a follow-up").expect("draft row");
+            assert_eq!(usage_y, prompt_y + 1, "{screen}");
+            assert_eq!(
+                buf.cell((x, prompt_y)).map(|cell| cell.bg),
+                Some(theme.bg_light)
+            );
+            // The label is shared across terminal-specific shortcut bindings.
+            assert!(find(&buf, ":shortcuts").is_some(), "{screen}");
         }
-        assert!(
-            find(&buf, "Σ — tokens").is_some(),
-            "the usage meter keeps its row\n{screen}"
-        );
-        assert!(
-            find(&buf, "row-4").is_none() && find(&buf, "row-5").is_none(),
-            "the usage meter consumes one row, so later script rows stay clipped\n{screen}"
-        );
-        assert!(
-            find(&buf, "Add a follow-up").is_some() && find(&buf, "▀").is_some(),
-            "the borderless prompt keeps its text and half-block rule\n{screen}"
-        );
-        assert!(
-            // The label, not the binding: a terminal that cannot send `Ctrl+.` draws `Ctrl+x` for the same cheatsheet
-            find(&buf, ":shortcuts").is_some(),
-            "the shortcuts bar keeps its row\n{screen}"
-        );
     }
     const ONE_ROW_SCRIPT: &str = "solo-row";
     #[test]

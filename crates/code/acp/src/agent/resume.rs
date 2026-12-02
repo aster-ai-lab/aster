@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol as acp;
+use aster_core::error::CodeError;
+use aster_core::session_folder::{resolve_workspace_session, InvalidSessionFacts};
 
 use super::{workspace_scope::canonical_workspace, AsterCodeAgent};
 
@@ -81,13 +83,20 @@ impl AsterCodeAgent {
             } else {
                 canonical_workspace(&launch, Some(&cwd))?
             };
-            let entry =
-                aster_core::session_folder::resolve_workspace_session(&workspace, &session_id)
-                    .map_err(|_| acp::Error::resource_not_found(None))?;
-            if entry.is_none() {
-                return Err(acp::Error::resource_not_found(None));
+            match resolve_workspace_session(&workspace, &session_id) {
+                Ok(Some(_)) => Ok(workspace),
+                Err(CodeError::Io(error))
+                    if error
+                        .get_ref()
+                        .is_some_and(|source| source.is::<InvalidSessionFacts>()) =>
+                {
+                    Err(acp::Error::new(
+                        acp::ErrorCode::InvalidParams.into(),
+                        "Session fact record is invalid. Automatic recovery stopped.",
+                    ))
+                }
+                _ => Err(acp::Error::resource_not_found(None)),
             }
-            Ok(workspace)
         })
         .await
         .map_err(|_| acp::Error::internal_error().data("session recovery admission failed"))?

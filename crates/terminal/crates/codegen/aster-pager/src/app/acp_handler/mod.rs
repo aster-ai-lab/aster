@@ -268,7 +268,7 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                             .into_iter()
                             .map(todo_item_from_plan_entry)
                             .collect();
-                        agent.todo.update_todos(items);
+                        agent.todo.apply_plan_update(items);
                         agent.mark_reload_todo_update();
                         advance_reconnect_cursor(agent, &mut meta);
                         !meta.is_replay && !agent.session.loading_replay

@@ -212,32 +212,91 @@ impl AsterCodeAgent {
         .await;
     }
 
-    /// Goal status is a pager card, not markdown. The meta key matches
-    /// `aster_pager::acp::meta::agent_message_chunk_meta::GOAL_STATUS`.
+    /// Goal status is a pager card, not markdown. The meta keys match
+    /// `aster_pager::acp::meta::agent_message_chunk_meta::{GOAL_STATUS, GOAL_STEPS}`.
     /// This crate cannot depend on the pager.
     pub(super) async fn emit_goal_status(
         &self,
         session_id: &acp::SessionId,
         text: impl Into<String>,
     ) {
+        self.emit_goal_status_with_steps(session_id, text, Vec::new())
+            .await;
+    }
+
+    pub(super) async fn emit_goal_status_for_session(
+        &self,
+        session_id: &acp::SessionId,
+        session: &AgentSession,
+        text: impl Into<String>,
+        mark_active_in_progress: bool,
+    ) {
+        let steps = session
+            .goal_definition()
+            .ok()
+            .flatten()
+            .map(|definition| {
+                let active_id = if mark_active_in_progress {
+                    crate::goal::active_goal_step_id(&definition)
+                } else {
+                    None
+                };
+                crate::goal::goal_status_steps_meta(&definition, active_id)
+            })
+            .unwrap_or_default();
+        self.emit_goal_status_with_steps(session_id, text, steps)
+            .await;
+    }
+
+    async fn emit_goal_status_with_steps(
+        &self,
+        session_id: &acp::SessionId,
+        text: impl Into<String>,
+        steps: Vec<serde_json::Value>,
+    ) {
         let text = text.into();
         if text.trim().is_empty() {
             return;
         }
+        let mut meta = acp::Meta::new();
+        meta.insert("asterGenerationDelta".into(), false.into());
+        meta.insert("asterGoalStatus".into(), true.into());
+        if !steps.is_empty() {
+            meta.insert("asterGoalSteps".into(), serde_json::Value::Array(steps));
+        }
         self.emit(acp::SessionNotification::new(
             session_id.clone(),
             acp::SessionUpdate::AgentMessageChunk(
-                acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text))).meta(
-                    Some(
-                        [
-                            ("asterGenerationDelta".into(), false.into()),
-                            ("asterGoalStatus".into(), true.into()),
-                        ]
-                        .into_iter()
-                        .collect(),
-                    ),
-                ),
+                acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text)))
+                    .meta(Some(meta)),
             ),
+        ))
+        .await;
+    }
+
+    /// Push the durable Goal's plan steps over ACP `SessionUpdate::Plan` so
+    /// TUI clients render a live TodoList in sync with Goal execution.
+    pub(super) async fn emit_goal_plan(
+        &self,
+        session_id: &acp::SessionId,
+        session: &AgentSession,
+        mark_active_in_progress: bool,
+    ) {
+        let Ok(Some(definition)) = session.goal_definition() else {
+            return;
+        };
+        let active_id = if mark_active_in_progress {
+            crate::goal::active_goal_step_id(&definition)
+        } else {
+            None
+        };
+        let entries = crate::goal::goal_plan_entries(&definition, active_id);
+        if entries.is_empty() {
+            return;
+        }
+        self.emit(acp::SessionNotification::new(
+            session_id.clone(),
+            acp::SessionUpdate::Plan(acp::Plan::new(entries)),
         ))
         .await;
     }

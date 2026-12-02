@@ -209,6 +209,41 @@ async fn interactive_and_unattended_entries_fail_closed_on_eof_and_worker_failur
 }
 
 #[tokio::test]
+async fn interactive_error_eof_releases_prompt_without_waiting_for_pending_run() {
+    let fixture = Fixture::new().await;
+    let turn_lock = Arc::new(tokio::sync::Mutex::new(()));
+    let permit = Arc::clone(&turn_lock).lock_owned().await;
+    let worker = tokio::spawn(std::future::pending::<()>());
+    let reason = "Capability Run close was incomplete (child scopes failed: 1)";
+    let result = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        fixture.agent.drain_turn(
+            &fixture.session_id,
+            &fixture.session,
+            fixture.stream(
+                vec![AgentEvent::Error {
+                    message: reason.into(),
+                }],
+                worker,
+            ),
+            None,
+            1,
+            permit,
+            None,
+        ),
+    )
+    .await
+    .expect("an Error followed by EOF must not wait for the retained public guardian");
+    let error = result.expect_err("failed Run close must fail the ACP prompt");
+    assert!(format!("{error:?}").contains(reason), "{error:?}");
+    assert!(
+        turn_lock.try_lock().is_ok(),
+        "the terminal error must release the ACP prompt permit"
+    );
+    fixture.session.close().await;
+}
+
+#[tokio::test]
 async fn interactive_and_unattended_entries_share_cancellation() {
     let interactive = Fixture::new().await;
     let response = interactive

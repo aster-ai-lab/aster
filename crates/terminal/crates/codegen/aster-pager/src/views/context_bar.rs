@@ -206,6 +206,91 @@ pub fn context_bar_line_for_session(
     }
 }
 
+/// Format an integer percentage as a fixed-width 5-char parenthesized badge:
+/// `" ( 5%)"`, `"(42%)"`, `"(MAX)"`. Matches [`fmt_pct5`]'s 5-char width so hover never shifts layout.
+fn fmt_pct_paren5(pct: f64) -> String {
+    if pct >= 100.0 {
+        "(MAX)".to_string()
+    } else {
+        let rounded = pct.round().clamp(0.0, 99.0) as u8;
+        format!("({rounded:>2}%)")
+    }
+}
+
+/// Inline meter width (in cells) for wide status bars.
+const INLINE_METER_WIDTH: u16 = 8;
+
+/// Context usage percentage at which the top bar appends a `/compact` nudge.
+const COMPACT_NUDGE_PCT: f64 = 80.0;
+
+/// Like [`context_bar_line_for_session`], but on wide bars (`show_meter == true`) renders an
+/// inline progress meter alongside the compact token usage and percentage, plus a `/compact`
+/// nudge once usage reaches 80%. Hover swaps `( 5%)` for `5.12%` at identical width (no shift).
+pub fn context_bar_line_with_meter(
+    used_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+    hovered: bool,
+    show_meter: bool,
+    theme: &Theme,
+    gateway_chat: bool,
+) -> Option<Line<'static>> {
+    if !show_meter || gateway_chat {
+        return context_bar_line_for_session(
+            used_tokens,
+            total_tokens,
+            hovered,
+            theme,
+            gateway_chat,
+        );
+    }
+    let (Some(used), Some(total)) = (used_tokens, total_tokens.filter(|&t| t > 0)) else {
+        return context_bar_line_for_session(
+            used_tokens,
+            total_tokens,
+            hovered,
+            theme,
+            gateway_chat,
+        );
+    };
+    let pct = aster_token_estimation::usage_percentage(used, total);
+    let breakpoints = default_breakpoints(theme);
+    let color = crate::theme::quantize(blend_color(pct, &breakpoints));
+    let bg = Style::default().bg(theme.bg_base);
+
+    let mut spans = progress_bar_spans(
+        INLINE_METER_WIDTH,
+        pct as f32 / 100.0,
+        color,
+        theme.bg_highlight,
+    );
+    spans.push(Span::styled(" ", bg));
+    spans.push(Span::styled(
+        format!("{}/{}", fmt_tokens(used), fmt_tokens(total)),
+        bg.fg(color),
+    ));
+    spans.push(Span::styled(" ", bg));
+    let pct_text = if hovered {
+        fmt_pct5(pct)
+    } else {
+        fmt_pct_paren5(pct)
+    };
+    let pct_fg = if hovered {
+        theme.text_primary
+    } else {
+        theme.text_secondary
+    };
+    spans.push(Span::styled(pct_text, bg.fg(pct_fg)));
+    if pct >= COMPACT_NUDGE_PCT {
+        let nudge_fg = if pct >= 90.0 {
+            theme.accent_error
+        } else {
+            theme.warning
+        };
+        spans.push(Span::styled(" /compact", bg.fg(nudge_fg)));
+    }
+    Some(Line::from(spans))
+}
+
 #[cfg(test)]
 #[path = "context_bar_tests.rs"]
 mod availability_tests;
@@ -418,5 +503,59 @@ mod tests {
             context_bar_line_for_session(Some(1_000), Some(1_000_000), false, &theme, false)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn context_bar_with_meter_preserves_hover_width_and_nudges_compact_at_80_pct() {
+        let theme = Theme::default();
+        for (used, total) in [
+            (46_000u64, 1_000_000u64),
+            (420_000, 1_000_000),
+            (850_000, 1_000_000),
+            (1_000_000, 1_000_000),
+        ] {
+            let resting =
+                context_bar_line_with_meter(Some(used), Some(total), false, true, &theme, false)
+                    .expect("meter line");
+            let hovered =
+                context_bar_line_with_meter(Some(used), Some(total), true, true, &theme, false)
+                    .expect("hovered meter line");
+            assert_eq!(
+                resting.width(),
+                hovered.width(),
+                "hover must not shift layout for {used}/{total}: {:?} vs {:?}",
+                line_text(&resting),
+                line_text(&hovered)
+            );
+        }
+        let low = line_text(
+            &context_bar_line_with_meter(Some(46_000), Some(1_000_000), false, true, &theme, false)
+                .unwrap(),
+        );
+        assert!(
+            low.contains("46K/1.0M") && low.contains("( 5%)") && !low.contains("/compact"),
+            "{low:?}"
+        );
+        let high = line_text(
+            &context_bar_line_with_meter(
+                Some(850_000),
+                Some(1_000_000),
+                false,
+                true,
+                &theme,
+                false,
+            )
+            .unwrap(),
+        );
+        assert!(
+            high.contains("850K/1.0M") && high.contains("/compact"),
+            "{high:?}"
+        );
+        // Narrow fallback delegates to the compact token line.
+        let narrow = line_text(
+            &context_bar_line_with_meter(Some(8_500), Some(1_000_000), false, false, &theme, false)
+                .unwrap(),
+        );
+        assert_eq!(narrow, "8.5K / 1.0M");
     }
 }

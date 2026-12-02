@@ -553,6 +553,13 @@ impl RenderBlock {
         RenderBlock::GoalStatus(GoalStatusBlock::new(text))
     }
 
+    pub fn goal_status_with_steps(
+        text: impl Into<String>,
+        steps: Vec<super::blocks::GoalTodoStep>,
+    ) -> Self {
+        RenderBlock::GoalStatus(GoalStatusBlock::with_steps(text, steps))
+    }
+
     pub fn memory_capture(
         from_turn: u32,
         through_turn: u32,
@@ -1199,7 +1206,7 @@ impl RenderBlock {
             ]),
             RenderBlock::ContextInfo(b) => join_searchable([Some(b.model.clone())]),
             RenderBlock::MemoryCapture(b) => join_searchable([Some(b.searchable_text())]),
-            RenderBlock::GoalStatus(b) => join_searchable([Some(b.text().to_string())]),
+            RenderBlock::GoalStatus(b) => join_searchable([Some(b.searchable_text())]),
             RenderBlock::ToolCall(tc) => tc.searchable_text(),
         }
     }

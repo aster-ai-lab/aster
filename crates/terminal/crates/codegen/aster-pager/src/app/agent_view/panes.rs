@@ -256,8 +256,7 @@ impl AgentView {
     ) -> InputOutcome {
         use crate::views::overlay::{handle_overlay_key, handle_overlay_nav_key};
         if key!('t', CONTROL).matches(key) {
-            self.todo.overlay.toggle();
-            self.todo.on_state_change();
+            self.todo.toggle_user();
             if !self.todo.overlay.focused {
                 return InputOutcome::Action(Action::FocusScrollback);
             }
@@ -273,6 +272,7 @@ impl AgentView {
         });
         if let Some(action) = action {
             self.todo.on_state_change();
+            self.todo.record_user_dismissal_if_hidden();
             if !self.todo.overlay.visible || !self.todo.overlay.focused {
                 self.set_active_pane(AgentPane::Scrollback, false);
             }

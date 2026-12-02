@@ -173,6 +173,55 @@ fn goal_status_chunk_is_its_own_block() {
     ));
 }
 #[test]
+fn goal_status_chunk_parses_structured_steps() {
+    let mut sb = ScrollbackState::new();
+    let mut tracker = AcpUpdateTracker::new();
+    let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+        "目标进行中\n已完成 1/2 项。".to_string(),
+    )))
+    .meta(Some(
+        [
+            (
+                crate::acp::meta::agent_message_chunk_meta::GOAL_STATUS.to_string(),
+                serde_json::Value::Bool(true),
+            ),
+            (
+                crate::acp::meta::agent_message_chunk_meta::GOAL_STEPS.to_string(),
+                serde_json::json!([
+                    {"label": "第一步", "status": "completed"},
+                    {"label": "第二步", "status": "in_progress"},
+                    {"label": "", "status": "pending"},
+                    {"label": "坏状态", "status": "bogus"}
+                ]),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    assert!(tracker.handle_update(
+        acp::SessionUpdate::AgentMessageChunk(chunk),
+        &meta(),
+        &mut sb,
+    ));
+    let Some(entry) = sb.entry(0) else {
+        panic!("expected goal status block");
+    };
+    let RenderBlock::GoalStatus(block) = &entry.block else {
+        panic!("expected RenderBlock::GoalStatus");
+    };
+    assert_eq!(block.steps().len(), 2);
+    assert_eq!(block.steps()[0].label, "第一步");
+    assert_eq!(
+        block.steps()[0].status,
+        crate::scrollback::blocks::GoalStepStatus::Completed
+    );
+    assert_eq!(block.steps()[1].label, "第二步");
+    assert_eq!(
+        block.steps()[1].status,
+        crate::scrollback::blocks::GoalStepStatus::InProgress
+    );
+}
+#[test]
 fn agent_output_epoch_tracks_visible_live_output() {
     crate::appearance::cache::set_show_thinking_blocks(true);
     let mut sb = ScrollbackState::new();

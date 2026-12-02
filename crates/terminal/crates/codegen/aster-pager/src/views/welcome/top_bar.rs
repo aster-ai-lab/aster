@@ -52,6 +52,10 @@ pub(crate) fn location_line(theme: &Theme) -> Line<'static> {
         let git_style = Style::default()
             .fg(theme.text_primary)
             .add_modifier(Modifier::DIM);
+        spans.push(Span::styled(
+            format!("{} ", crate::glyphs::filled_dot()),
+            Style::default().fg(theme.accent_success),
+        ));
         spans.push(Span::styled(format!("{icon} {branch}"), git_style));
         spans.push(Span::styled(" ", info_style));
     }

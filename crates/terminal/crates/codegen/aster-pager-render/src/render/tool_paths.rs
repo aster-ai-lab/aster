@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::line_utils::truncate_str;
+use super::line_utils::{byte_offset_at_width, truncate_str};
 
 /// How a Read/Edit tool header displays its path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,63 +126,84 @@ pub fn shorten_path(path: &str, budget: usize) -> String {
     if budget == 0 {
         return String::new();
     }
-    if path.width() <= budget {
+    let mut width = path.width();
+    if width <= budget {
         return path.to_string();
     }
 
-    let parts: Vec<&str> = path.split('/').collect();
-    if parts.len() <= 1 {
+    let mut compact = String::new();
+    let mut rest = path;
+    while let Some(index) = rest.find(['/', '\\']) {
+        let (component, suffix) = rest.split_at(index);
+        let (separator, next) = suffix.split_at(1);
+        if width > budget
+            && let Some(first) = component.graphemes(true).next()
+        {
+            compact.push_str(first);
+            width -= component.width() - first.width();
+        } else {
+            compact.push_str(component);
+        }
+        compact.push_str(separator);
+        rest = next;
+    }
+    if width <= budget {
+        compact.push_str(rest);
+        return compact;
+    }
+    if rest == path {
         return truncate_str(path, budget);
     }
 
-    let mut shortened: Vec<String> = parts.iter().map(|part| part.to_string()).collect();
-    let last_idx = shortened.len() - 1;
-    for i in 0..last_idx {
-        if shortened.iter().map(String::len).sum::<usize>() + shortened.len() - 1 <= budget {
+    let mut suffix_start = path.len();
+    let mut suffix_width = 1; // Leading ellipsis.
+    for (index, _) in path.rmatch_indices(['/', '\\']) {
+        let (prefix, _) = path.split_at(suffix_start);
+        let (_, component) = prefix.split_at(index);
+        suffix_width += component.width();
+        if suffix_width > budget {
             break;
         }
-        if let Some(part) = parts.get(i)
-            && let Some(first) = part.chars().next()
-            && let Some(slot) = shortened.get_mut(i)
-        {
-            *slot = first.to_string();
-        }
+        suffix_start = index;
     }
+    if suffix_start < path.len() {
+        let (_, suffix) = path.split_at(suffix_start);
+        return format!("…{suffix}");
+    }
+    truncate_media_path(path, budget)
+}
 
-    let joined = shortened.join("/");
-    if joined.width() <= budget {
-        return joined;
+/// Fit a media path into terminal cells, retaining the filename when it fits and abbreviating the middle otherwise.
+pub fn truncate_media_path(path: &str, budget: usize) -> String {
+    if path.width() <= budget {
+        return path.to_owned();
     }
-
-    let mut tail_start = 0;
-    for (i, _) in path.char_indices() {
-        if i == 0 {
-            continue;
-        }
-        if path.as_bytes().get(i.wrapping_sub(1)) == Some(&b'/') {
-            let Some(j) = i.checked_sub(1) else {
-                continue;
-            };
-            let Some(suffix) = path.get(j..) else {
-                continue;
-            };
-            let candidate = format!("\u{2026}{suffix}");
-            if candidate.width() <= budget {
-                tail_start = j;
-                break;
-            }
-        }
+    let filename = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let filename_width = filename.width();
+    let available = budget.saturating_sub(3);
+    if !filename.is_empty() && filename_width <= budget && filename_width > available {
+        return filename.to_owned();
     }
-    if tail_start > 0 {
-        let Some(suffix) = path.get(tail_start..) else {
-            return truncate_str(path, budget);
-        };
-        let result = format!("\u{2026}{suffix}");
-        if result.width() <= budget {
-            return result;
-        }
+    if available == 0 {
+        return truncate_str(path, budget);
     }
-    truncate_str(path, budget)
+    let mut tail_budget = available.div_ceil(2);
+    if filename_width <= available {
+        tail_budget = tail_budget.max(filename_width);
+    }
+    let mut tail_start = path.len();
+    let mut tail_width = 0;
+    for (index, grapheme) in path.grapheme_indices(true).rev() {
+        let width = grapheme.width();
+        if tail_width + width > tail_budget {
+            break;
+        }
+        tail_width += width;
+        tail_start = index;
+    }
+    let (before_tail, tail) = path.split_at(tail_start);
+    let (head, _) = before_tail.split_at(byte_offset_at_width(before_tail, available - tail_width));
+    format!("{head}...{tail}")
 }
 
 pub fn path_basename(path: &str, budget: usize) -> String {
@@ -233,6 +255,8 @@ mod tests {
         let result = shorten_path("crates/codegen/aster-pager/src/views/foo.rs", 25);
         assert!(result.width() <= 25, "got: {result}");
         assert!(result.ends_with("foo.rs"), "got: {result}");
+        assert_eq!(shorten_path("e\u{301}cole/中文/x", 8), "e\u{301}/中文/x");
+        assert_eq!(shorten_path(r"verylong\directory\图.png", 6), "图.png");
     }
 
     #[test]

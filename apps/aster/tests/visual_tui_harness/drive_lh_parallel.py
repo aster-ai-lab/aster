@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from drive_shop_multiturn import (  # noqa: E402
     FAIL_LINE,
     PASS_LINE,
+    SET_TAB_FONT,
     capture,
     find_wid,
     list_aster_terminal_windows,
@@ -73,6 +74,7 @@ def main() -> int:
             [
                 "#!/bin/bash",
                 "set -euo pipefail",
+                SET_TAB_FONT,
                 f"export PATH='{bin_dir}':\"$PATH\"",
                 config_line,
                 f"cd '{ws}'",

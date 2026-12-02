@@ -698,10 +698,21 @@ fn render_prompt_info(
             && total > 0
         {
             let pct = aster_token_estimation::usage_percentage(used, total);
-            segs.push((
-                format!("{} / {} ({:.0}%)", fmt_tokens(used), fmt_tokens(total), pct),
-                base,
-            ));
+            let breakpoints = aster_pager::views::context_bar::default_breakpoints(theme);
+            let ctx_color = aster_pager::theme::quantize(
+                aster_pager::views::context_bar::blend_color(pct, &breakpoints),
+            );
+            let label = if pct >= 80.0 {
+                format!(
+                    "{} / {} ({:.0}%) /compact",
+                    fmt_tokens(used),
+                    fmt_tokens(total),
+                    pct
+                )
+            } else {
+                format!("{} / {} ({:.0}%)", fmt_tokens(used), fmt_tokens(total), pct)
+            };
+            segs.push((label, base.fg(ctx_color)));
         } else if let Some(total) = total.filter(|&total| total > 0) {
             segs.push((format!("— / {}", fmt_tokens(total)), base));
         }

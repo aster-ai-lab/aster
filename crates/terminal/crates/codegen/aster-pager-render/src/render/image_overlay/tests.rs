@@ -205,6 +205,36 @@ fn paint_metadata_with_path_shows_all_fields() {
 }
 
 #[test]
+fn metadata_centers_unicode_title_and_footer_keeps_the_filename() {
+    let _guard = set_protocol_for_test(GraphicsProtocol::None);
+    let path = "/项目目录/素材图库/图片归档/你好👩‍💻.png";
+    let image = sample_image(Some(path), true);
+    let area = Rect::new(0, 0, 72, 20);
+    let rect = overlay_geometry(area, false, true, (640, 480))
+        .unwrap()
+        .overlay_rect;
+    let mut buf = Buffer::empty(area);
+    render_image_overlay_inner(
+        &mut buf,
+        area,
+        &image,
+        Color::Black,
+        Color::White,
+        Color::Gray,
+    );
+    let title = format!(
+        " Image #1 ─ {} ",
+        build_meta_line(&image, Some(Path::new(path)))
+    );
+    let title_x = rect.x + (rect.width - title.width() as u16) / 2;
+    assert_eq!(buf[(title_x + 1, rect.y)].symbol(), "I");
+    assert_eq!(buf[(title_x + 10, rect.y)].symbol(), "─");
+    let label = path_label(Path::new(path), 16);
+    assert!(label.ends_with("你好👩‍💻.png"), "{label}");
+    assert!(label.width() <= 16, "{label}");
+}
+
+#[test]
 fn failed_preview_uses_stable_metadata_fallback() {
     let _guard = set_protocol_for_test(GraphicsProtocol::Kitty);
     let mut image = sample_image(Some("/tmp/photo.jpg"), false);

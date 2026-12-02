@@ -742,7 +742,23 @@ fn context_tab_lines(state: &UsageInfoModalState, theme: &Theme, width: u16) -> 
         )];
     }
     if let Some(block) = &state.context {
-        return block.lines_for_width(theme, width);
+        let mut lines = block.lines_for_width(theme, width);
+        if block.snapshot.has_usage() {
+            lines.push(Line::from(""));
+            let (tip, style) = if block.snapshot.usage_pct >= 75 {
+                (
+                    "Tip: context is running high — run /compact to free headroom.",
+                    Style::default().fg(theme.warning),
+                )
+            } else {
+                (
+                    "Tip: run /compact to summarize history, or /model to switch window size.",
+                    theme.dim(),
+                )
+            };
+            lines.push(Line::from(Span::styled(tip, style)));
+        }
+        return lines;
     }
     if state.ctx.session_id.is_none() {
         return vec![muted_line(theme, "No active session.")];

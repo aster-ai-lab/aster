@@ -1,11 +1,13 @@
 use std::borrow::Cow;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// Display-only middle-component shortener for already-abbreviated location paths.
 ///
 /// After a `~` / `$ASTER_HOME` prefix (or a leading `/` / drive letter / UNC
 /// `\\server\share` / `//host/share` / `\\?\UNC\server\share`), the last two
 /// components stay full and earlier ones become one letter. Leading dots are
-/// kept plus the first non-dot character (`.aster` → `.g`, `..cache` → `..c`).
+/// kept plus the first non-dot grapheme (`.aster` → `.a`, `..cache` → `..c`).
 /// Literal `.` / `..` stay as-is. Drive-relative `C:foo\bar` does not gain a
 /// root separator; rooted `\foo\bar` keeps one. Paths with 0–2 components
 /// after the prefix are unchanged.
@@ -129,9 +131,9 @@ pub(crate) fn shorten_location_path(path: &str) -> Cow<'_, str> {
 fn shorten_location_component(component: &str) -> &str {
     // Leading dots plus the first non-dot so `..cache` is `..c`, not traversal `..`.
     let mut end = 0;
-    for (i, c) in component.char_indices() {
-        end = i + c.len_utf8();
-        if c != '.' {
+    for (i, grapheme) in component.grapheme_indices(true) {
+        end = i + grapheme.len();
+        if grapheme != "." {
             break;
         }
     }

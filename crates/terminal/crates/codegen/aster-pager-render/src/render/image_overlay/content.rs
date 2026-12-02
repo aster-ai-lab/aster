@@ -6,6 +6,7 @@ use ratatui::text::Span;
 
 use crate::prompt_images::PastedImage;
 use crate::render::SafeBuf;
+use crate::render::tool_paths::truncate_media_path;
 use crate::util::format_bytes;
 
 pub(super) fn paint_path_line(
@@ -17,16 +18,11 @@ pub(super) fn paint_path_line(
     text_fg: Color,
     bg: Color,
 ) {
-    let raw = path.display().to_string();
-    let label = format!(
-        "Path: {}",
-        truncate_path_for_overlay(&raw, width.saturating_sub(6) as usize)
-    );
-    let clipped = crate::render::line_utils::truncate_str(&label, width as usize);
+    let label = path_label(path, width);
     buf.set_span_safe(
         x,
         y,
-        &Span::styled(clipped, Style::default().fg(text_fg).bg(bg)),
+        &Span::styled(label, Style::default().fg(text_fg).bg(bg)),
         width,
     );
 }
@@ -58,24 +54,7 @@ pub(super) fn format_mime(mime: &str) -> String {
     }
 }
 
-pub(super) fn truncate_path_for_overlay(path: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let char_count = path.chars().count();
-    if char_count <= max_chars {
-        return path.to_owned();
-    }
-    if max_chars <= 3 {
-        return path.chars().take(max_chars).collect();
-    }
-    let keep = max_chars.saturating_sub(3) / 2;
-    let end_keep = max_chars.saturating_sub(3) - keep;
-    let chars: Vec<char> = path.chars().collect();
-    let head: String = chars.iter().take(keep).collect();
-    let tail: String = match chars.len().checked_sub(end_keep) {
-        Some(start) => chars.iter().skip(start).collect(),
-        None => String::new(),
-    };
-    format!("{head}...{tail}")
+pub(super) fn path_label(path: &Path, width: u16) -> String {
+    let path = truncate_media_path(&path.display().to_string(), width.saturating_sub(6).into());
+    format!("Path: {path}")
 }

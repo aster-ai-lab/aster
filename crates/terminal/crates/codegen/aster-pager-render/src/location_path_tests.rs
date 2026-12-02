@@ -1,9 +1,13 @@
 use super::*;
 
 #[test]
-fn shorten_location_path_kerem_grok_home() {
+fn shorten_location_path_home_prefixes() {
     assert_eq!(
         shorten_location_path("~/.aster/worktrees/code-aster/dashboard-design").as_ref(),
+        "~/.a/w/code-aster/dashboard-design"
+    );
+    assert_eq!(
+        shorten_location_path("~/.grok/worktrees/code-aster/dashboard-design").as_ref(),
         "~/.g/w/code-aster/dashboard-design"
     );
     assert_eq!(
@@ -225,4 +229,12 @@ fn shorten_location_path_unc_host_without_share_unchanged() {
         r"\\fileserver\"
     );
     assert_eq!(shorten_location_path("//host/").as_ref(), "//host/");
+}
+
+#[test]
+fn directory_initials_keep_whole_graphemes() {
+    assert_eq!(
+        shorten_location_path("~/..👩‍💻work/e\u{301}quipe/src/main.rs"),
+        "~/..👩‍💻/e\u{301}/src/main.rs"
+    );
 }

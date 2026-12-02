@@ -34,6 +34,7 @@ impl AgentView {
                 if self.hit_todo_close.contains(mouse.column, mouse.row) {
                     self.todo.overlay.escape();
                     self.todo.on_state_change();
+                    self.todo.record_user_dismissal_if_hidden();
                     if self.active_pane == AgentPane::Todo {
                         self.set_active_pane(AgentPane::Scrollback, false);
                     }

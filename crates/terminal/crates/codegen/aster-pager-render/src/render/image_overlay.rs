@@ -16,6 +16,8 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget, Wrap};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::prompt_images::PastedImage;
 use crate::terminal::image as terminal_image;
 use crate::terminal::overlay;
@@ -24,7 +26,7 @@ use crate::util::format_bytes;
 mod content;
 mod geometry;
 
-use content::{build_meta_line, format_mime, paint_path_line, truncate_path_for_overlay};
+use content::{build_meta_line, format_mime, paint_path_line, path_label};
 
 #[cfg(test)]
 use geometry::ImagePlacement;
@@ -98,16 +100,16 @@ fn render_image_overlay_inner(
 
     let title_text = format!(" Image #{} ", image.display_number);
     let meta = build_meta_line(image, plan.display_path);
-    let full_title = if meta.len() + title_text.len() + 6 < overlay_rect.width as usize {
+    let full_title = if meta.width() + title_text.width() + 6 < overlay_rect.width as usize {
         format!("{}\u{2500} {} ", title_text, meta)
     } else {
-        title_text.clone()
+        title_text
     };
     let title_style = Style::default()
         .fg(text_fg)
         .bg(bg)
         .add_modifier(ratatui::style::Modifier::BOLD);
-    let title_width = full_title.len() as u16;
+    let title_width = full_title.width() as u16;
     let title_x = overlay_rect.x + (overlay_rect.width.saturating_sub(title_width)) / 2;
     buf.set_span(
         title_x,
@@ -162,10 +164,7 @@ fn render_image_overlay_inner(
         if path_footer.is_none()
             && let Some(path) = plan.display_path
         {
-            lines.push(Line::from(format!(
-                "Path: {}",
-                truncate_path_for_overlay(&path.display().to_string(), inner.width as usize)
-            )));
+            lines.push(Line::from(path_label(path, inner.width)));
         }
 
         let body = if path_footer.is_some() {

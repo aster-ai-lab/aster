@@ -6,6 +6,7 @@ use crate::tools::ToolInvocation;
 use crate::tools::{ToolContext, ToolErrorKind, ToolExecutor, ToolResult, ToolStreamEvent};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
+use futures::FutureExt;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +49,10 @@ pub(crate) async fn execute_tool_with_deadline(
     let invocation_ctx = ctx
         .clone()
         .with_cancellation(invocation_cancellation.clone());
+    let can_drop_on_cancel = tool_executor
+        .registry()
+        .capabilities(name, args)
+        .is_some_and(|tool| tool.read_only && tool.idempotent && tool.cancellation_safe);
     let execution = tool_executor.execute_with_context(name, args, &invocation_ctx);
     tokio::pin!(execution);
 
@@ -77,13 +82,20 @@ pub(crate) async fn execute_tool_with_deadline(
     };
 
     invocation_cancellation.cancel();
-    let settled = tokio::time::timeout(TOOL_CANCELLATION_SETTLE_GRACE, &mut execution).await;
+    let settled = if can_drop_on_cancel && matches!(stop, Stop::Cancelled) {
+        // Give a cancellation-aware read its ready result before dropping the future.
+        execution.as_mut().now_or_never()
+    } else {
+        tokio::time::timeout(TOOL_CANCELLATION_SETTLE_GRACE, &mut execution)
+            .await
+            .ok()
+    };
     match (&stop, settled) {
-        (Stop::Cancelled, Ok(result)) => {
+        (Stop::Cancelled, Some(result)) => {
             // The original invocation returned its own terminal evidence.
             return result;
         }
-        (Stop::TimedOut(timeout_ms), Ok(Ok(mut result))) => {
+        (Stop::TimedOut(timeout_ms), Some(Ok(mut result))) => {
             // The invocation settled cleanly after cancellation; preserve its
             // observed metadata (such as `changed_paths`) while reporting the
             // timeout error kind.

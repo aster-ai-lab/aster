@@ -284,11 +284,72 @@ impl ThinkingBlock {
         }
     }
 
-    /// Render the collapsed view: header line only, truncated to fit.
+    /// Extract a concise single-line preview from the reasoning body for collapsed display.
+    fn collapsed_summary_snippet(&self) -> Option<String> {
+        let raw = self.content.text();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            // Strip common markdown heading/blockquote/list prefixes so the snippet reads cleanly.
+            let cleaned = trimmed
+                .trim_start_matches(['#', '>', '-', '*', '+'])
+                .trim_start();
+            let cleaned = cleaned
+                .split_once(". ")
+                .filter(|(num, _)| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()))
+                .map_or(cleaned, |(_, rest)| rest.trim_start());
+            let cleaned = cleaned.replace(['`', '*'], "");
+            let compact: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !compact.is_empty() {
+                return Some(compact);
+            }
+        }
+        None
+    }
+
+    /// Render the collapsed view: header line plus a one-line summary snippet when room allows.
     fn render_collapsed(&self, ctx: &BlockContext) -> BlockOutput {
-        let line = self.header_line(ctx);
+        let mut line = self.header_line(ctx);
+        let content_width = ctx.content_width();
+        let hint_reserve = if ctx
+            .appearance
+            .scrollback
+            .blocks
+            .thinking
+            .collapsed_expand_hint
+            && ctx.mode == DisplayMode::Collapsed
+        {
+            EXPAND_HINT_GAP.width() + EXPAND_HINT.width() + 2
+        } else {
+            0
+        };
+        if !ctx.is_running
+            && ctx.mode == DisplayMode::Collapsed
+            && let Some(snippet) = self.collapsed_summary_snippet()
+        {
+            let used: usize = line.spans.iter().map(|s| s.content.width()).sum();
+            let avail = content_width
+                .saturating_sub(used)
+                .saturating_sub(hint_reserve);
+            // Require enough width for `" · “…”"` + meaningful words without crowding the expand hint.
+            const SEP: &str = " · ";
+            const MIN_SUMMARY_BUDGET: usize = 18;
+            if avail >= MIN_SUMMARY_BUDGET {
+                let text_budget = avail.saturating_sub(SEP.width() + 2);
+                let truncated = crate::util::truncate_to_width(&snippet, text_budget);
+                if !truncated.is_empty() {
+                    let theme = Theme::current();
+                    line.spans.push(Span::styled(
+                        format!("{SEP}\u{201C}{truncated}\u{201D}"),
+                        theme.dim(),
+                    ));
+                }
+            }
+        }
         let line = append_expand_hint(line, ctx);
-        let line = crate::render::line_utils::truncate_line(line, ctx.content_width());
+        let line = crate::render::line_utils::truncate_line(line, content_width);
         BlockOutput {
             lines: vec![BlockLine::separator(line)],
         }
@@ -919,5 +980,29 @@ mod tests {
             let out = empty.output(&hinted(mode, 60));
             assert!(!text_of(&out).contains(EXPAND_HINT), "empty/{mode:?}");
         }
+    }
+
+    #[test]
+    fn collapsed_thinking_includes_concise_summary_snippet_when_width_permits() {
+        let mut block =
+            ThinkingBlock::new("## Step 1\n- Verify process_host cancellation semantics");
+        block.set_elapsed_time_ms(Some(28_100));
+        let out = block.output(&ctx(DisplayMode::Collapsed, 100));
+        assert_eq!(out.lines.len(), 1);
+        let text = crate::scrollback::types::line_plain_text(&out.lines[0].content);
+        assert!(text.starts_with("Thought for 28.1s"), "{text:?}");
+        assert!(
+            text.contains("Step 1"),
+            "expected summary snippet: {text:?}"
+        );
+        assert!(
+            !text.contains("##"),
+            "markdown prefix must be stripped: {text:?}"
+        );
+
+        // Narrow row skips the snippet gracefully without corrupting the header.
+        let narrow = block.output(&ctx(DisplayMode::Collapsed, 20));
+        let narrow_text = crate::scrollback::types::line_plain_text(&narrow.lines[0].content);
+        assert_eq!(narrow_text, "Thought for 28.1s");
     }
 }

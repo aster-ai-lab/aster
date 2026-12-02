@@ -136,7 +136,7 @@ pub struct ScrollbackDisplayConfig {
     pub tab_width: u8,
     /// Maximum number of visible entries in a group of consecutive collapsed tool-call / thinking blocks.
     /// Older entries beyond this limit are hidden behind a compact "╶╶ N more" header.
-    /// 0 disables group truncation. Default: 10.
+    /// 0 disables group truncation. Default: 5.
     pub group_max_visible: u16,
     /// Apply UAX #9 bidi reordering in the app before painting scrollback lines.
     /// **Default false**: many terminals already reorder; enabling both double-flips Arabic/Persian.
@@ -158,7 +158,7 @@ impl Default for ScrollbackDisplayConfig {
             selection_buttons: false,
             sticky_headers: true,
             tab_width: 4,
-            group_max_visible: 10,
+            group_max_visible: 5,
             rtl_bidi: false,
         }
     }
@@ -761,7 +761,7 @@ pub struct RawScrollbackDisplayConfig {
     /// Default: 4. Set to 0 to pass through tabs unchanged.
     pub tab_width: Option<u8>,
     /// Maximum visible entries in a consecutive group of collapsed tool/thinking blocks.
-    /// Older entries are hidden behind a compact header. 0 = disable. Default: 10.
+    /// Older entries are hidden behind a compact header. 0 = disable. Default: 5.
     pub group_max_visible: Option<u16>,
     /// App-side RTL bidi reordering for scrollback. Default false (terminals often
     /// already reorder; enabling both double-flips Arabic/Persian).
@@ -782,7 +782,7 @@ impl Default for RawScrollbackDisplayConfig {
             selection_buttons: Some(false),
             sticky_headers: Some(true),
             tab_width: Some(4),
-            group_max_visible: Some(10),
+            group_max_visible: Some(5),
             rtl_bidi: Some(false),
         }
     }
@@ -1257,7 +1257,7 @@ impl From<RawAppearanceConfig> for AppearanceConfig {
                     selection_buttons: raw.scrollback.display.selection_buttons.unwrap_or(false),
                     sticky_headers: raw.scrollback.display.sticky_headers.unwrap_or(true),
                     tab_width: raw.scrollback.display.tab_width.unwrap_or(4),
-                    group_max_visible: raw.scrollback.display.group_max_visible.unwrap_or(10),
+                    group_max_visible: raw.scrollback.display.group_max_visible.unwrap_or(5),
                     rtl_bidi: raw.scrollback.display.rtl_bidi.unwrap_or(false),
                 },
             },

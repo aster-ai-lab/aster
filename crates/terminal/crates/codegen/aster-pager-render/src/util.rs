@@ -2,7 +2,8 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub use aster_config::grok_home;
 pub use aster_tools::util::format_bytes;
@@ -215,15 +216,25 @@ pub fn truncate_to_width(s: &str, max_width: usize) -> Cow<'_, str> {
     Cow::Owned(format!("{prefix}…"))
 }
 
-/// Byte offset at which display width would exceed `max_width`, or `s.len()`.
+/// Byte offset of the first whole grapheme that exceeds the available columns, or `s.len()`.
 pub fn byte_offset_at_width(s: &str, max_width: usize) -> usize {
+    // One extra printable ASCII byte proves the cut is between graphemes even when
+    // the rest of a long line contains combining marks.
+    let probe_len = s.len().min(max_width.saturating_add(1));
+    let (probe, _) = s.as_bytes().split_at(probe_len);
+    if probe.iter().all(|byte| (b' '..=b'~').contains(byte)) {
+        return s.len().min(max_width);
+    }
     let mut width = 0;
-    for (i, ch) in s.char_indices() {
-        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if width + cw > max_width {
+    for (i, grapheme) in s.grapheme_indices(true) {
+        if grapheme.starts_with(char::is_control) {
+            continue;
+        }
+        let cells = grapheme.width();
+        if width + cells > max_width {
             return i;
         }
-        width += cw;
+        width += cells;
     }
     s.len()
 }
@@ -271,6 +282,10 @@ mod tests {
         assert_eq!(truncate_to_width("hello world", 5).as_ref(), "hell…");
         assert_eq!(truncate_to_width("héllo wörld", 5).as_ref(), "héll…");
         assert_eq!(truncate_to_width("日本語ラベル", 5).as_ref(), "日本…");
+        assert_eq!(truncate_to_width("👩‍💻ab", 3).as_ref(), "👩‍💻…");
+        assert_eq!(truncate_to_width("🇨🇳", 2).as_ref(), "🇨🇳");
+        assert_eq!(byte_offset_at_width("e\u{301}xy", 1), "e\u{301}".len());
+        assert_eq!(byte_offset_at_width("a\r\nb", 1), 3);
         assert_eq!(truncate_to_width("hello", 1).as_ref(), "…");
         assert_eq!(truncate_to_width("hello", 0).as_ref(), "");
     }

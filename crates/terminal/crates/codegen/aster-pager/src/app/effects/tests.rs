@@ -2333,6 +2333,9 @@ fn default_flags_produce_no_profile() {
 }
 #[test]
 fn default_flags_stamp_normal_permission_posture() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -2344,7 +2347,9 @@ fn default_flags_stamp_normal_permission_posture() {
         std::sync::atomic::Ordering::Release,
     ));
     let flags = SessionFlags::default();
-    let meta = flags.to_meta().expect("aster session create stamps a posture");
+    let meta = std::thread::scope(|scope| scope.spawn(|| flags.to_meta()).join())
+        .expect("metadata worker completed")
+        .expect("aster session create stamps a posture");
     assert_eq!(flags.effective_permission_posture(), "default");
     assert_eq!(j(&meta, "permissionPosture"), "default");
     assert_eq!(j(&meta, "sessionKind"), "interactive");

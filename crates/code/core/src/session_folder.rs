@@ -20,8 +20,8 @@ use serde::Deserialize;
 
 mod catalog;
 pub use catalog::{
-    list_workspace_sessions, resolve_workspace_session, SessionCatalog, SessionCatalogEntry,
-    SessionKind,
+    list_workspace_sessions, resolve_workspace_session, InvalidSessionFacts, SessionCatalog,
+    SessionCatalogEntry, SessionKind,
 };
 
 pub const SESSION_FOLDER_SCHEMA: &str = "aster.code.session-folder.v1";

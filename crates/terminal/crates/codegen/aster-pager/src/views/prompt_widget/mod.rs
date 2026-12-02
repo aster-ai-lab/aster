@@ -3542,10 +3542,19 @@ impl PromptWidget {
             && !voice_interim_shown
         {
             let placeholder = style.placeholder_override.unwrap_or("Build anything");
+            // Leave the terminal's block caret cell clear on an empty borderless composer.
+            let inset = u16::from(borderless && style.focused);
             // `set_string` clips at the buffer edge, not at the textarea, so a placeholder longer than the box would paint over its border.
-            let truncated =
-                crate::render::line_utils::truncate_str(placeholder, ta_area.width as usize);
-            buf.set_string(ta_area.x, ta_area.y, &truncated, theme.muted().bg(bg));
+            let truncated = crate::render::line_utils::truncate_str(
+                placeholder,
+                ta_area.width.saturating_sub(inset) as usize,
+            );
+            buf.set_string(
+                ta_area.x + inset,
+                ta_area.y,
+                &truncated,
+                theme.muted().bg(bg),
+            );
         }
 
         // Side borders: │ on left and right of each text row.

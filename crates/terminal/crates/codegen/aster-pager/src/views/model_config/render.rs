@@ -104,10 +104,13 @@ fn paint(buf: &mut Buffer, area: Rect, state: &ModelConfigState) {
     if area.width == 0 || area.height == 0 {
         return;
     }
+    let theme = Theme::current();
     let normal = Style::default();
     let dim = Style::default().add_modifier(Modifier::DIM);
     let selected = Style::default().add_modifier(Modifier::REVERSED);
-    let header = Style::default().add_modifier(Modifier::BOLD);
+    let header = Style::default()
+        .fg(theme.accent_user)
+        .add_modifier(Modifier::BOLD);
     buf.set_stringn(area.x, area.y, &state.status, area.width as usize, dim);
     if area.height < 3 {
         return;
@@ -127,35 +130,59 @@ fn paint(buf: &mut Buffer, area: Rect, state: &ModelConfigState) {
         width: left_width,
         height: body.height,
     };
+    let has_divider = body.width.saturating_sub(left_width) >= 24;
+    let right_x = if has_divider {
+        body.x + left_width + 2
+    } else {
+        body.x + left_width
+    };
     let right = Rect {
-        x: body.x + left_width,
+        x: right_x,
         y: body.y,
-        width: body.width.saturating_sub(left_width),
+        width: body.x.saturating_add(body.width).saturating_sub(right_x),
         height: body.height,
     };
+    if has_divider {
+        let div_x = body.x + left_width;
+        let div_style = Style::default().fg(theme.gray_dim);
+        for y in body.y..body.y + body.height {
+            if let Some(cell) = buf.cell_mut((div_x, y)) {
+                cell.set_symbol("\u{2502}");
+                cell.set_style(div_style);
+            }
+        }
+    }
     buf.set_stringn(left.x, left.y, "Providers", left.width as usize, header);
     let mut row = 1u16;
     for (index, provider) in state.draft.providers.iter().enumerate() {
         if row >= left.height {
             break;
         }
-        let marker = if state.focus == Focus::Providers && state.provider_index == index {
-            ">"
+        let is_selected = state.focus == Focus::Providers && state.provider_index == index;
+        let marker = if is_selected { ">" } else { " " };
+        let is_default_provider = state
+            .draft
+            .default_model
+            .starts_with(&format!("{}/", provider.id));
+        let status_dot = if is_default_provider {
+            crate::glyphs::filled_dot()
         } else {
-            " "
+            "\u{25cb}"
         };
-        let style = if state.focus == Focus::Providers && state.provider_index == index {
-            selected
-        } else {
-            normal
-        };
+        let style = if is_selected { selected } else { normal };
         let models = provider.models.len();
         let line = format!(
-            "{marker} {}  {models} {}",
+            "{marker} {status_dot} {}  {models} {}",
             provider.id,
             if models == 1 { "model" } else { "models" }
         );
         buf.set_stringn(left.x, left.y + row, &line, left.width as usize, style);
+        if !is_selected
+            && is_default_provider
+            && let Some(cell) = buf.cell_mut((left.x + 2, left.y + row))
+        {
+            cell.set_style(Style::default().fg(theme.accent_success));
+        }
         row += 1;
     }
     if row < left.height {
@@ -352,13 +379,18 @@ fn model_summary(state: &ModelConfigState, index: usize) -> String {
         "tools off"
     };
     let catalog_id = format!("{}/{}", provider.id, model.id);
-    let default_mark = if state.draft.default_model == catalog_id {
-        "  default"
+    let is_default = state.draft.default_model == catalog_id;
+    let default_mark = if is_default { "  \u{2605} default" } else { "" };
+    let ctx_badge = if model.context > 0 {
+        format!(
+            "  ctx {}",
+            crate::views::context_bar::fmt_tokens(u64::from(model.context))
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
-        "{}. {}   {}   {tools}{default_mark}",
+        "{}. {}   {}   {tools}{ctx_badge}{default_mark}",
         index + 1,
         model.id,
         model.name

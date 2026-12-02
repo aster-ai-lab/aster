@@ -414,11 +414,6 @@ impl AsterCodeAgent {
                 None => break,
             }
         }
-        let plan = session
-            .plan_projection()
-            .await
-            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
-
         for entry in entries {
             for notification in transcript_replay_notifications(session_id, &entry)? {
                 match notification {
@@ -432,18 +427,47 @@ impl AsterCodeAgent {
                 }
             }
         }
-        if !plan.tasks.is_empty() {
-            let entries = plan
-                .tasks
-                .iter()
-                .map(task_to_plan_entry)
-                .collect::<Vec<_>>();
-            let mut notification = acp::SessionNotification::new(
-                session_id.clone(),
-                acp::SessionUpdate::Plan(acp::Plan::new(entries)),
+        let plan_result = self.replay_loaded_plan(session_id, session).await;
+        self.replay_terminal_subagents(session_id, session).await;
+        plan_result
+    }
+
+    async fn replay_loaded_plan(
+        &self,
+        session_id: &acp::SessionId,
+        session: &AgentSession,
+    ) -> acp::Result<()> {
+        use aster_core::goal_control::GoalState;
+
+        let definition = session
+            .goal_definition()
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        let plan = session
+            .plan_projection()
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        // A run checklist may cover a single step of an unfinished Goal.
+        let goal = definition.filter(|goal| {
+            goal.plan.is_some()
+                && (plan.tasks.is_empty()
+                    || (goal.plan_accepted
+                        && matches!(
+                            goal.state,
+                            GoalState::Active | GoalState::Waiting | GoalState::Paused
+                        )))
+        });
+        let mut meta = acp::Meta::new();
+        let entries = if let Some(goal) = goal {
+            meta.insert(
+                "entryId".into(),
+                serde_json::json!(format!("goal-plan:{}", goal.binding.goal_id)),
             );
-            let mut meta = acp::Meta::new();
-            meta.insert("isReplay".into(), serde_json::json!(true));
+            meta.insert("origin".into(), serde_json::json!("core.goal_plan"));
+            if let Some(revision) = goal.plan_revision {
+                meta.insert("planRevision".into(), serde_json::json!(revision));
+            }
+            crate::goal::goal_plan_entries(&goal, None)
+        } else if !plan.tasks.is_empty() {
             meta.insert(
                 "entryId".into(),
                 serde_json::json!(format!("plan:{}", plan.digest)),
@@ -451,10 +475,17 @@ impl AsterCodeAgent {
             meta.insert("origin".into(), serde_json::json!("core.plan_projection"));
             meta.insert("digest".into(), serde_json::json!(plan.digest));
             meta.insert("planRevision".into(), serde_json::json!(plan.revision));
-            notification.meta = Some(meta);
-            self.emit(notification).await;
-        }
-        self.replay_terminal_subagents(session_id, session).await;
+            plan.tasks.iter().map(task_to_plan_entry).collect()
+        } else {
+            return Ok(());
+        };
+        meta.insert("isReplay".into(), serde_json::json!(true));
+        let mut notification = acp::SessionNotification::new(
+            session_id.clone(),
+            acp::SessionUpdate::Plan(acp::Plan::new(entries)),
+        );
+        notification.meta = Some(meta);
+        self.emit(notification).await;
         Ok(())
     }
 

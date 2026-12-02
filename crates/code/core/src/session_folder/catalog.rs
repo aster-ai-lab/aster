@@ -20,6 +20,11 @@ const MAX_MARKER_BYTES: u64 = 16 * 1024;
 const MAX_FACTS: u64 = 100_000;
 const MAX_PROMPT_BYTES: usize = 4096;
 
+/// The contents of a readable session fact log failed validation.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid session facts")]
+pub struct InvalidSessionFacts(#[source] Box<dyn std::error::Error + Send + Sync>);
+
 /// The authoritative launch surface, never inferred from a title or history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -395,7 +400,7 @@ fn read_log(
     scan: &mut Scan,
 ) -> io::Result<SessionCatalogEntry> {
     let (raw, metadata) = read_regular(dir, name, MAX_LOG_BYTES, scan)?;
-    let raw = std::str::from_utf8(&raw).map_err(invalid_data)?;
+    let raw = std::str::from_utf8(&raw).map_err(invalid_facts)?;
     let mut keys = HashSet::new();
     let mut fact_count = 0;
     let mut num_messages = 0;
@@ -406,16 +411,16 @@ fn read_log(
         if fact_count > MAX_FACTS {
             return Err(invalid_data("too many session facts"));
         }
-        let fact = aster_effect::parse_fact_json(line).map_err(invalid_data)?;
+        let fact = aster_effect::parse_fact_json(line).map_err(invalid_facts)?;
         if fact.seq != fact_count || !keys.insert(fact.key) {
-            return Err(invalid_data("invalid session fact order or identity"));
+            return Err(invalid_facts("invalid session fact order or identity"));
         }
         if fact.kind == "user.message" {
             let text = fact
                 .payload
                 .get("text")
                 .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| invalid_data("invalid user message"))?;
+                .ok_or_else(|| invalid_facts("invalid user message"))?;
             if first_prompt.is_none() {
                 first_prompt = Some(bounded_prompt(text));
                 first_prompt_truncated = text.len() > MAX_PROMPT_BYTES;
@@ -425,7 +430,7 @@ fn read_log(
             // Use the scheduler's typed decision contract, not an inferred
             // payload shape. Tools/control facts are not user/model messages.
             let _: aster_effect::coding::ModelDecision =
-                serde_json::from_value(fact.payload).map_err(invalid_data)?;
+                serde_json::from_value(fact.payload).map_err(invalid_facts)?;
             num_messages += 1;
         }
     }
@@ -510,6 +515,13 @@ fn open_regular(dir: &Dir, name: &str, limit: u64) -> io::Result<(cap_std::fs::F
 
 fn invalid_data(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+fn invalid_facts(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        InvalidSessionFacts(error.into()),
+    )
 }
 
 #[cfg(test)]

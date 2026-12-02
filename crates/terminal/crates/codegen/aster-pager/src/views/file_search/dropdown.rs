@@ -2,9 +2,13 @@
 //!
 //! Rows highlight the selection and the fuzzy-matched characters, long paths truncate with `…`, and a scrollbar appears when results overflow.
 
+use std::io::Read;
+use std::path::Path;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 
 use aster_workspace::file_system::FuzzyMatchResult;
 
@@ -90,6 +94,143 @@ pub fn render_dropdown(buf: &mut Buffer, area: Rect, file_search: &FileSearchSta
             thumb_style,
         );
     }
+}
+
+/// Bounded byte limit when peeking a selected file for the `@` dropdown preview pane.
+const FILE_PREVIEW_MAX_BYTES: u64 = 4096;
+
+/// Minimum dropdown width to split into a file list (left) + bounded code snippet preview (right).
+const FILE_PREVIEW_MIN_WIDTH: u16 = 92;
+pub(crate) const FILE_PREVIEW_MIN_ROWS: u16 = 4;
+
+pub(crate) fn can_split_preview(width: u16, file_search: &FileSearchState) -> bool {
+    width >= FILE_PREVIEW_MIN_WIDTH && !file_search.is_dir_mode()
+}
+
+/// Like [`render_dropdown`], but on wide panels splits horizontally to show a bounded, non-binary
+/// line-numbered preview of the selected file alongside the fuzzy match list.
+pub fn render_dropdown_with_preview(
+    buf: &mut Buffer,
+    area: Rect,
+    file_search: &FileSearchState,
+    cwd: &Path,
+    theme: &Theme,
+) {
+    if area.height < FILE_PREVIEW_MIN_ROWS
+        || !can_split_preview(area.width, file_search)
+        || !file_search.is_visible()
+    {
+        render_dropdown(buf, area, file_search, theme);
+        return;
+    }
+    let Some(item) = file_search.results().topk.get(file_search.selected()) else {
+        render_dropdown(buf, area, file_search, theme);
+        return;
+    };
+    let item_path = item.path.to_string();
+    let rel = normalize_display_path(&item_path);
+    let Some(preview_lines) = read_bounded_preview_lines(cwd, rel, area.height as usize) else {
+        render_dropdown(buf, area, file_search, theme);
+        return;
+    };
+
+    let left_w = ((area.width as usize * 52) / 100)
+        .max(36)
+        .min(area.width.saturating_sub(32) as usize) as u16;
+    let left_area = Rect {
+        width: left_w,
+        ..area
+    };
+    render_dropdown(buf, left_area, file_search, theme);
+
+    let divider_x = area.x + left_w;
+    let div_style = Style::default().fg(theme.gray_dim).bg(theme.bg_light);
+    for row in area.y..area.y + area.height {
+        if let Some(cell) = buf.cell_mut((divider_x, row)) {
+            cell.set_symbol("\u{2502}");
+            cell.set_style(div_style);
+        }
+    }
+
+    let preview_x = divider_x.saturating_add(2);
+    let preview_w = area.right().saturating_sub(preview_x);
+    if preview_w < 12 {
+        return;
+    }
+
+    let header_name = Path::new(rel)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(rel);
+    let header_shown = crate::util::truncate_to_width(header_name, preview_w as usize);
+    buf.set_line(
+        preview_x,
+        area.y,
+        &Line::from(Span::styled(
+            header_shown.into_owned(),
+            Style::default()
+                .fg(theme.accent_user)
+                .bg(theme.bg_light)
+                .add_modifier(Modifier::BOLD),
+        )),
+        preview_w,
+    );
+
+    let num_style = Style::default().fg(theme.gray_dim).bg(theme.bg_light);
+    let code_style = Style::default().fg(theme.text_secondary).bg(theme.bg_light);
+    let code_budget = (preview_w as usize).saturating_sub(5);
+    for (idx, text) in preview_lines
+        .into_iter()
+        .take(area.height.saturating_sub(1) as usize)
+        .enumerate()
+    {
+        let y = area.y + 1 + idx as u16;
+        let line_no = format!("{:>3} ", idx + 1);
+        let expanded = text.replace('\t', "  ");
+        let shown = crate::util::truncate_to_width(&expanded, code_budget);
+        let line = Line::from(vec![
+            Span::styled(line_no, num_style),
+            Span::styled(shown.into_owned(), code_style),
+        ]);
+        buf.set_line(preview_x, y, &line, preview_w);
+    }
+}
+
+/// Read up to `max_lines` UTF-8 text lines from `cwd / rel` within a strict 4 KB budget.
+/// Returns `None` for directories, symlinks escaping via `..`, unreadable files, or binary content.
+fn read_bounded_preview_lines(cwd: &Path, rel: &str, max_lines: usize) -> Option<Vec<String>> {
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute()
+        || rel_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let full = cwd.join(rel_path);
+    let meta = std::fs::metadata(&full).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(&full).ok()?;
+    let mut bytes = Vec::with_capacity(FILE_PREVIEW_MAX_BYTES as usize);
+    file.take(FILE_PREVIEW_MAX_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.contains(&0) {
+        return None;
+    }
+    // Trim any incomplete trailing UTF-8 sequence caused by the byte cap.
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(valid) => valid,
+        Err(err) => std::str::from_utf8(bytes.get(..err.valid_up_to())?).ok()?,
+    };
+    let lines: Vec<String> = text
+        .lines()
+        .take(max_lines)
+        .map(ToOwned::to_owned)
+        .collect();
+    (!lines.is_empty()).then_some(lines)
 }
 
 /// Desired height for the dropdown: the separator row plus min(results, max_rows).
@@ -243,5 +384,25 @@ fn render_fuzzy_item(
         } else if is_hovered {
             buf.set_style(row_rect, theme.hover_overlay());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_preview_reads_text_and_rejects_binary_or_parent_traversal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("sample.rs");
+        std::fs::write(&file, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+        let lines = read_bounded_preview_lines(dir.path(), "sample.rs", 5).expect("preview lines");
+        assert_eq!(lines[0], "fn main() {");
+        assert_eq!(lines[1], "    println!(\"hi\");");
+
+        let bin = dir.path().join("blob.bin");
+        std::fs::write(&bin, [0u8, 1, 2, 3]).unwrap();
+        assert!(read_bounded_preview_lines(dir.path(), "blob.bin", 5).is_none());
+        assert!(read_bounded_preview_lines(dir.path(), "../etc/passwd", 5).is_none());
     }
 }

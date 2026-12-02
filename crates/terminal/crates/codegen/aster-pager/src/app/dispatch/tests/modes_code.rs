@@ -13,6 +13,9 @@ impl Drop for CodeBackendGuard {
 
 #[test]
 fn code_shift_tab_never_selects_published_plan() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     let mut app = test_app_with_agent();
     let _guard = CodeBackendGuard(crate::app::ASTER_ACTIVE.swap(true, Ordering::AcqRel));
     {
@@ -54,6 +57,9 @@ fn code_shift_tab_never_selects_published_plan() {
 
 #[test]
 fn code_plan_yolo_exit_preserves_backend_posture() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     let mut app = test_app_with_agent();
     let _guard = CodeBackendGuard(crate::app::ASTER_ACTIVE.swap(true, Ordering::AcqRel));
     app.default_yolo = true;
@@ -83,6 +89,9 @@ fn code_plan_yolo_exit_preserves_backend_posture() {
 
 #[test]
 fn code_session_creation_preserves_confirmed_auto_and_accepts_default() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
     let _guard = CodeBackendGuard(crate::app::ASTER_ACTIVE.swap(true, Ordering::AcqRel));
     for mode in ["auto", "default"] {
         let mut app = test_app_with_agent();

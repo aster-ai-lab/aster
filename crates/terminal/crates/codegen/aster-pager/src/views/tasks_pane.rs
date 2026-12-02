@@ -1244,25 +1244,84 @@ impl TasksPane {
             return;
         }
 
+        // Reserve a bottom 3-row live stdout tail preview when focused, tall enough, and the
+        // selected background task has non-empty output. Unfocused or tight panes keep the full
+        // height for the task list so layout contracts and badges stay unchanged.
+        let tail_preview = if focused && inner.height >= 6 {
+            let preview_tid = self
+                .selected_task_id()
+                .or_else(|| {
+                    self.entries.iter().find_map(|entry| match entry {
+                        TaskEntry::BgTask {
+                            task_id,
+                            running: true,
+                            ..
+                        } => Some(task_id.as_str()),
+                        _ => None,
+                    })
+                })
+                .or_else(|| {
+                    self.entries.iter().find_map(|entry| match entry {
+                        TaskEntry::BgTask { task_id, .. } => Some(task_id.as_str()),
+                        _ => None,
+                    })
+                });
+            preview_tid
+                .and_then(|tid| bg_tasks.get(tid))
+                .and_then(|task| {
+                    let plain = crate::render::terminal_output::render_terminal_plain(&task.stdout);
+                    let tail: Vec<String> = plain
+                        .lines()
+                        .map(str::trim_end)
+                        .filter(|l| !l.trim().is_empty())
+                        .rev()
+                        .take(2)
+                        .map(ToOwned::to_owned)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    if tail.is_empty() {
+                        None
+                    } else {
+                        let label = task
+                            .description
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&task.command)
+                            .replace('\n', " ");
+                        Some((label, tail))
+                    }
+                })
+        } else {
+            None
+        };
+        let preview_h = if tail_preview.is_some() { 3u16 } else { 0u16 };
+        let list_region = Rect {
+            height: inner.height.saturating_sub(preview_h),
+            ..inner
+        };
+
         // Then prepare the layout exactly once with the final viewport. The offset would then sit short of
         // the smaller viewport's bottom, so ▼ could never turn off at the end.
         let total = self.entries.len();
-        let scrollable = total > inner.height as usize && inner.height >= 3;
+        let scrollable = total > list_region.height as usize && list_region.height >= 3;
         let scroll = self.list_state.scroll_offset();
 
         // Reserve a row for a centered ▲ / ▼ indicator ONLY when that indicator is actually shown; no blank reserved rows
         // The top row appears when scrolled down; the bottom row appears when, after the top reservation, content still extends past the viewport
         let reserve_top = scrollable && scroll > 0;
         let top = u16::from(reserve_top);
-        let rows_without_bottom = inner.height.saturating_sub(top) as usize;
+        let rows_without_bottom = list_region.height.saturating_sub(top) as usize;
         let reserve_bottom = scrollable && scroll + rows_without_bottom < total;
         let bottom = u16::from(reserve_bottom);
 
         let list_area = Rect {
-            x: inner.x,
-            y: inner.y + top,
-            width: inner.width,
-            height: inner.height - top - bottom,
+            x: list_region.x,
+            y: list_region.y + top,
+            width: list_region.width,
+            height: list_region.height - top - bottom,
         };
         self.list_state
             .prepare_layout(&self.entries, list_area.width, list_area.height);
@@ -1288,13 +1347,13 @@ impl TasksPane {
         // Instead we draw the same glyphs, in the same color, centered on the reserved row(s) so they're easier to see
         let arrow_color = self.list_style.indicator_fg;
         if reserve_top {
-            draw_centered_arrow(buf, inner, inner.y, "\u{25B2}", arrow_color);
+            draw_centered_arrow(buf, list_region, list_region.y, "\u{25B2}", arrow_color);
         }
         if reserve_bottom {
             draw_centered_arrow(
                 buf,
-                inner,
-                inner.y + inner.height - 1,
+                list_region,
+                list_region.y + list_region.height - 1,
                 "\u{25BC}",
                 arrow_color,
             );
@@ -1308,6 +1367,39 @@ impl TasksPane {
             ..list_area
         };
         self.render_overlay(overlay_area, buf, bg_tasks, subagents, scheduled);
+
+        if let Some((label, tail_lines)) = tail_preview {
+            let theme = Theme::current();
+            let preview_y = list_region.y + list_region.height;
+            let header = format!(
+                "\u{2500} tail: {} ",
+                crate::util::truncate_to_width(&label, inner.width.saturating_sub(10) as usize)
+            );
+            let fill_len = (inner.width as usize).saturating_sub(header.width());
+            let divider = format!("{header}{}", "\u{2500}".repeat(fill_len));
+            buf.set_line(
+                inner.x,
+                preview_y,
+                &Line::from(Span::styled(divider, theme.dim())),
+                inner.width,
+            );
+            for (idx, row_text) in tail_lines.iter().take(2).enumerate() {
+                let y = preview_y + 1 + idx as u16;
+                if y >= inner.y + inner.height {
+                    break;
+                }
+                let shown = crate::util::truncate_to_width(
+                    row_text,
+                    inner.width.saturating_sub(2) as usize,
+                );
+                buf.set_line(
+                    inner.x,
+                    y,
+                    &Line::from(Span::styled(format!("  {shown}"), theme.muted())),
+                    inner.width,
+                );
+            }
+        }
     }
 
     fn render_overlay(
@@ -3303,5 +3395,39 @@ mod tests {
             }
             _ => panic!("expected a workflow entry"),
         }
+    }
+
+    #[test]
+    fn focused_tasks_pane_renders_live_stdout_tail_for_selected_bg_task() {
+        let mut pane = TasksPane::new();
+        pane.overlay.show();
+        let mut task = make_bg_task("bg-1", "cargo test -p aster-acp", BgTaskStatus::Running);
+        task.set_stdout("step 1\nstep 2\ntest alpha ... ok\ntest beta ... running\n".into());
+        let mut bg_tasks = std::collections::BTreeMap::new();
+        bg_tasks.insert("bg-1".into(), task);
+        pane.sync(&bg_tasks, &HashMap::new(), &HashMap::new(), &[]);
+
+        let area = Rect::new(0, 0, 80, 8);
+        let mut buf = Buffer::empty(area);
+        pane.render(
+            area,
+            &mut buf,
+            true,
+            &crate::appearance::LayoutConfig::default(),
+            &bg_tasks,
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        let rendered: String = (0..8)
+            .map(|y| {
+                (0..80)
+                    .filter_map(|x| buf.cell((x, y)).map(|c| c.symbol().to_string()))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("tail:"), "{rendered}");
+        assert!(rendered.contains("test alpha ... ok"), "{rendered}");
+        assert!(rendered.contains("test beta ... running"), "{rendered}");
     }
 }

@@ -263,6 +263,7 @@ struct ReinitOutcome {
 struct AgentLoadOutcome {
     agent_id: super::agent::AgentId,
     success: bool,
+    failure_reason: Option<String>,
     /// `aster/runningPromptId` from the reload response: the turn another client is driving mid-reconnect.
     /// Adopted at finalize (mirrors the `SessionLoaded` adoption in `dispatch.rs`).
     running_prompt_id: Option<String>,
@@ -279,6 +280,7 @@ type ReconnectLoadState = (
     bool,
     Option<String>,
     Option<aster_shell::config::MemoryMode>,
+    Option<String>,
 );
 /// Fields of the reconnect `session/load`, derived from the agent being reloaded.
 /// `None` when the agent has no session yet.
@@ -348,8 +350,7 @@ fn plan_reconnect_load(
 ///   Gating the drain on `all_restored` would let one failed background tab strand prompts queued on a healthy active tab.
 ///   The drain (`dispatch_drain_queue`) only ever touches the active agent, so a background failure has no bearing on it.
 ///
-/// `loads` maps each reloaded agent to `(success, running_prompt_id, memory_mode)`.
-/// An agent in `pending_agent_ids` but absent from `loads` is treated as failed (mirrors the `unwrap_or((false, _))` at the finalize site).
+/// An agent in `pending_agent_ids` but absent from `loads` is treated as failed.
 fn reconnect_restore_outcome(
     init_ok: bool,
     pending_agent_ids: &[super::agent::AgentId],
@@ -2870,6 +2871,7 @@ pub(crate) async fn run(
                                             loads.push(AgentLoadOutcome {
                                                 agent_id,
                                                 success: true,
+                                                failure_reason: None,
                                                 running_prompt_id:
                                                     effects::parse_session_load_running_prompt_id(
                                                         resp.meta.as_ref(),
@@ -2889,6 +2891,7 @@ pub(crate) async fn run(
                                             loads.push(AgentLoadOutcome {
                                                 agent_id,
                                                 success: false,
+                                                failure_reason: Some(effects::sanitize_user_error(&e.to_string())),
                                                 running_prompt_id: None,
                                                 memory_mode: None,
                                                 interrupted_turn_resumable: false,
@@ -2987,6 +2990,7 @@ pub(crate) async fn run(
                                 l.success,
                                 l.running_prompt_id,
                                 l.memory_mode,
+                                l.failure_reason,
                             ),
                         )
                     })
@@ -3006,8 +3010,8 @@ pub(crate) async fn run(
                 let mut auto_resume_effects: Vec<Effect> = Vec::new();
                 let mut active_auto_resumed = false;
                 for id in &pending.agent_ids {
-                    let (ok, running_prompt_id, memory_mode) =
-                        loads.remove(id).unwrap_or((false, None, None));
+                    let (ok, running_prompt_id, memory_mode, failure_reason) =
+                        loads.remove(id).unwrap_or((false, None, None, None));
                     let has_live_turn = running_prompt_id.is_some();
                     let (
                         interrupted_turn_resumable,
@@ -3018,11 +3022,16 @@ pub(crate) async fn run(
                         if ok {
                             agent.memory_mode = memory_mode;
                         }
-                        agent.finalize_reload_and_maybe_adopt(
+                        let finalized = agent.finalize_reload_and_maybe_adopt(
                             pending.generation,
                             ok,
                             running_prompt_id,
                         );
+                        if finalized && let Some(reason) = failure_reason {
+                            agent.scrollback.push_block(
+                                crate::scrollback::block::RenderBlock::system(reason),
+                            );
+                        }
                         agent.crash_interrupted_turn = false;
                         if ok && !has_live_turn {
                             if interrupted_turn_unresolved_tool {
@@ -5271,8 +5280,8 @@ mod tests {
         let active = AgentId(0);
         let background = AgentId(1);
         let mut loads = std::collections::HashMap::new();
-        loads.insert(active, (true, None, None));
-        loads.insert(background, (false, None, None));
+        loads.insert(active, (true, None, None, None));
+        loads.insert(background, (false, None, None, None));
         let pending = vec![active, background];
         let (all_restored, active_restored) =
             reconnect_restore_outcome(true, &pending, &loads, Some(active));
@@ -5292,8 +5301,8 @@ mod tests {
         let active = AgentId(0);
         let background = AgentId(1);
         let mut loads = std::collections::HashMap::new();
-        loads.insert(active, (false, None, None));
-        loads.insert(background, (true, None, None));
+        loads.insert(active, (false, None, None, None));
+        loads.insert(background, (true, None, None, None));
         let pending = vec![active, background];
         let (all_restored, active_restored) =
             reconnect_restore_outcome(true, &pending, &loads, Some(active));
@@ -5309,7 +5318,7 @@ mod tests {
         use super::super::agent::AgentId;
         let active = AgentId(0);
         let mut loads = std::collections::HashMap::new();
-        loads.insert(active, (true, None, None));
+        loads.insert(active, (true, None, None, None));
         let pending = vec![active];
         let (all_restored, active_restored) =
             reconnect_restore_outcome(true, &pending, &loads, Some(active));
@@ -5334,7 +5343,7 @@ mod tests {
         use super::super::agent::AgentId;
         let background = AgentId(1);
         let mut loads = std::collections::HashMap::new();
-        loads.insert(background, (true, None, None));
+        loads.insert(background, (true, None, None, None));
         let pending = vec![background];
         let (all_restored, active_restored) =
             reconnect_restore_outcome(true, &pending, &loads, None);

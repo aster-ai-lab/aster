@@ -31,7 +31,7 @@ fn resolves_policy_timeout() {
     policy.resources.timeout_ms = 83;
     let sandbox = NativeBashSandbox {
         inner: NativeSandbox::with_policy(workspace.path(), policy).unwrap(),
-        mediated: false,
+        ..NativeBashSandbox::new(workspace.path()).unwrap()
     };
     assert_eq!(sandbox.effective_timeout_ms(1_000).unwrap(), 83);
     assert_eq!(sandbox.effective_timeout_ms(20).unwrap(), 20);

@@ -125,6 +125,41 @@ impl UsageMeter {
         };
         format!("Σ {total} tokens · {rate} tok/s")
     }
+
+    /// Concise footer caption that omits the `· — tok/s` placeholder whenever no live or measured
+    /// throughput is available, keeping `Σ {total} tokens` uncluttered during tool waits and idle.
+    pub(crate) fn compact_caption(&self, now: Instant, running: bool) -> String {
+        let total =
+            self.total.map_or_else(
+                || "—".into(),
+                |tokens| {
+                    crate::views::agent_status::format_tokens_compact(
+                        tokens.min(i64::MAX as u64) as i64
+                    )
+                },
+            );
+        let rate = if let Some(start) = self.stream_started.filter(|_| running) {
+            let seconds = now.saturating_duration_since(start).as_secs_f64();
+            if seconds >= 0.25 {
+                Some(format!(
+                    "≈{:.1}",
+                    self.stream_bytes as f64
+                        / aster_token_estimation::BYTES_PER_TOKEN as f64
+                        / seconds
+                ))
+            } else {
+                None
+            }
+        } else if running {
+            None
+        } else {
+            self.measured_rate.map(|rate| format!("{rate:.1}"))
+        };
+        match rate {
+            Some(rate) => format!("Σ {total} tokens · {rate} tok/s"),
+            None => format!("Σ {total} tokens"),
+        }
+    }
 }
 
 #[cfg(test)]

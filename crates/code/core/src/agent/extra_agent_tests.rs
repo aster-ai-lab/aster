@@ -2206,6 +2206,85 @@ async fn test_queued_tool_command_is_cancelled_before_side_effect_completion() {
 }
 
 #[tokio::test]
+async fn cancellation_waits_for_cleanup_when_any_safe_read_capability_is_missing() {
+    use crate::tools::{Tool, ToolCapabilities, ToolOutput};
+    use tokio::sync::Notify;
+
+    struct SettlingTool {
+        capabilities: ToolCapabilities,
+        entered: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for SettlingTool {
+        fn name(&self) -> &str {
+            "settling_tool"
+        }
+
+        fn description(&self) -> &str {
+            "Return the original cleanup result after cancellation."
+        }
+
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+
+        fn capabilities(&self, _: &serde_json::Value) -> ToolCapabilities {
+            self.capabilities
+        }
+
+        async fn execute(
+            &self,
+            _: &serde_json::Value,
+            ctx: &ToolContext,
+        ) -> anyhow::Result<ToolOutput> {
+            self.entered.notify_one();
+            ctx.cancellation_token().cancelled().await;
+            tokio::task::yield_now().await;
+            Ok(ToolOutput::success("cleanup complete"))
+        }
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    let executor = ToolExecutor::new(workspace.path().display().to_string());
+    for (read_only, idempotent, cancellation_safe) in [
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let entered = Arc::new(Notify::new());
+        let capabilities = ToolCapabilities {
+            read_only,
+            idempotent,
+            cancellation_safe,
+            ..ToolCapabilities::conservative()
+        };
+        executor.register_dynamic_tool(Arc::new(SettlingTool {
+            capabilities,
+            entered: Arc::clone(&entered),
+        }));
+        let ctx = ToolContext::new(workspace.path().to_path_buf());
+        let args = serde_json::json!({});
+        let execution = super::tool_execution_runtime::execute_tool_with_deadline(
+            &executor,
+            "settling_tool",
+            &args,
+            &ctx,
+            None,
+        );
+        let (result, ()) = tokio::join!(execution, async {
+            entered.notified().await;
+            ctx.cancellation_token().cancel();
+        });
+        assert_eq!(
+            result.unwrap().output,
+            "cleanup complete",
+            "{capabilities:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_queued_tool_command_applies_execution_timeout() {
     let hermetic_root = crate::test_support::hermetic_workspace();
     struct NeverCompletes;

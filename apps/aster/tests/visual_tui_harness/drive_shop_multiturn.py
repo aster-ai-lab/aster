@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import time
 from pathlib import Path
+
+FONT_SCRIPT = Path(__file__).resolve().parents[4] / "scripts" / "terminal-fira-code.applescript"
+SET_TAB_FONT = f'osascript {shlex.quote(str(FONT_SCRIPT))} "$(tty)"'
 
 PASS_LINE = "DUAL-GATE-7K"
 FAIL_LINE = "DUAL-HOLD"
@@ -316,6 +320,7 @@ def main() -> int:
             [
                 "#!/bin/bash",
                 "set -euo pipefail",
+                SET_TAB_FONT,
                 f"export PATH='{bin_dir}':\"$PATH\"",
                 config_line,
                 f"cd '{ws}'",

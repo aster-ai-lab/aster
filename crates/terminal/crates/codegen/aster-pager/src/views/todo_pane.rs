@@ -72,7 +72,14 @@ impl TodoListEntry {
             TodoStatus::Completed => style.completed,
             TodoStatus::Cancelled => style.cancelled,
         };
-        let styled = Line::from(Span::styled(item.content.clone(), status_style.text_style));
+        let display_text = item
+            .content
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("")
+            .to_string();
+        let styled = Line::from(Span::styled(display_text, status_style.text_style));
         Self {
             id,
             item,
@@ -155,7 +162,7 @@ fn empty_placeholder_message(todos_empty: bool, counts: TodoCounts) -> String {
 const MAX_TODO_HEIGHT: u16 = 10;
 
 /// Maximum fraction of total view height the todo pane may occupy.
-const MAX_TODO_FRACTION: f32 = 0.15;
+const MAX_TODO_FRACTION: f32 = 0.20;
 
 /// Owns the raw `TodoItem` data, the filtered `TodoListEntry` cache, `ListPaneState`, and style config.
 /// `AgentView` holds a single `TodoPane` and delegates input and render to it.
@@ -175,6 +182,10 @@ pub struct TodoPane {
     show_done: bool,
     /// Shared visibility and focus state.
     pub overlay: OverlayState,
+    /// User explicitly closed the pane for the current active plan; do not re-open automatically.
+    user_dismissed: bool,
+    /// User explicitly pinned the pane open via Ctrl+T; keep visible even after all items finish.
+    user_pinned: bool,
     /// Last theme kind seen; used to detect theme switches and restyle.
     last_theme: ThemeKind,
 }
@@ -207,6 +218,8 @@ impl TodoPane {
             list_style: ListPaneStyle::default(),
             show_done: true,
             overlay: OverlayState::hidden(),
+            user_dismissed: false,
+            user_pinned: false,
             last_theme: crate::theme::Theme::current_kind(),
         }
     }
@@ -215,11 +228,59 @@ impl TodoPane {
         &self.todos
     }
 
-    /// Replace all todo items (called from ACP Plan handler).
-    ///
-    /// Does NOT auto-show the todo pane. Users toggle it with Ctrl-T.
+    /// Replace all todo items directly without changing overlay visibility.
     pub fn update_todos(&mut self, items: Vec<TodoItem>) {
         self.todos = items;
+    }
+
+    /// Apply a live or replayed ACP `Plan` update with automatic TodoList visibility.
+    ///
+    /// - Shows the pane unfocused whenever an active (`Pending`/`InProgress`) task exists, unless
+    ///   the user explicitly dismissed the current plan.
+    /// - Resets dismissal when a new active plan arrives after an empty or completed state.
+    /// - Auto-hides once every task is completed or cancelled, unless the user pinned it with Ctrl+T.
+    pub fn apply_plan_update(&mut self, items: Vec<TodoItem>) {
+        let had_active = Self::has_active(&self.todos);
+        let has_active = Self::has_active(&items);
+        if !had_active && has_active {
+            self.user_dismissed = false;
+        }
+        self.todos = items;
+        if has_active {
+            if !self.user_dismissed {
+                self.overlay.visible = true;
+            }
+        } else if !self.user_pinned {
+            self.overlay.hide();
+            self.on_state_change();
+        }
+    }
+
+    fn has_active(items: &[TodoItem]) -> bool {
+        items
+            .iter()
+            .any(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+    }
+
+    /// User toggled the pane via Ctrl+T: tracks explicit pin / dismiss preference.
+    pub fn toggle_user(&mut self) {
+        self.overlay.toggle();
+        self.on_state_change();
+        if self.overlay.visible {
+            self.user_pinned = true;
+            self.user_dismissed = false;
+        } else {
+            self.user_pinned = false;
+            self.user_dismissed = true;
+        }
+    }
+
+    /// Record an explicit user dismissal (Esc / q / close button) when the overlay hides.
+    pub fn record_user_dismissal_if_hidden(&mut self) {
+        if !self.overlay.visible {
+            self.user_pinned = false;
+            self.user_dismissed = true;
+        }
     }
 
     fn compute_counts(items: &[TodoItem]) -> TodoCounts {
@@ -264,9 +325,11 @@ impl TodoPane {
         self.show_done = !self.show_done;
     }
 
-    /// Desired height in lines for layout computation. Returns 0 when hidden (overlay not visible or no
-    /// items). When visible but empty, returns 2 (for placeholder message). Otherwise: `min(10, 15% of
-    /// view_height)` but at least 1.
+    /// Desired height in lines for layout computation. Returns 0 when hidden. On short/compact
+    /// terminals (`<= AUTO_COMPACT_MAX_ROWS`, unless explicitly pinned or focused), collapses to a
+    /// single-row summary pill (`Tasks done/total  ▶ active task  Ctrl+T`) so progress stays
+    /// visible without starving scrollback. Otherwise reserves 1 header row plus visible items,
+    /// capped at `min(MAX_TODO_HEIGHT, 20% of view_height)`.
     pub fn desired_height(&self, view_height: u16) -> u16 {
         if !self.overlay.visible {
             return 0;
@@ -275,9 +338,16 @@ impl TodoPane {
         if count == 0 {
             return 1;
         }
+        if view_height > 0
+            && view_height <= crate::views::agent::AUTO_COMPACT_MAX_ROWS
+            && !self.user_pinned
+            && !self.overlay.focused
+        {
+            return 1;
+        }
         let fraction_cap = (view_height as f32 * MAX_TODO_FRACTION).floor() as u16;
-        let max = MAX_TODO_HEIGHT.min(fraction_cap).max(1);
-        (count as u16).min(max).max(1)
+        let max = MAX_TODO_HEIGHT.min(fraction_cap).max(2);
+        (count as u16).saturating_add(1).min(max).max(1)
     }
 
     /// Number of items that pass the `show_done` filter.
@@ -347,8 +417,18 @@ impl TodoPane {
     ///
     /// Returns `true` if the event was consumed.
     pub fn handle_mouse(&mut self, kind: MouseEventKind, col: u16, row: u16, area: Rect) -> bool {
+        let list_area = if !self.entries.is_empty() && area.height >= 2 {
+            Rect {
+                x: area.x,
+                y: area.y + 1,
+                width: area.width,
+                height: area.height - 1,
+            }
+        } else {
+            area
+        };
         self.list_state
-            .handle_mouse_event(kind, col, row, area, &self.entries)
+            .handle_mouse_event(kind, col, row, list_area, &self.entries)
     }
 
     /// Compute the inner content area with horizontal padding matching the scrollback's `HorizontalLayout`.
@@ -366,8 +446,8 @@ impl TodoPane {
     }
 
     /// Render the todo pane into the given area. Rebuilds entries from `todos` each call, which is
-    /// cheap at the typical count of under 20 items. Runs layout, then renders the `ListPane` widget in
-    /// a padded inner area matching the scrollback's horizontal layout.
+    /// cheap at the typical count of under 20 items. Runs layout, then renders a compact progress
+    /// header and the `ListPane` widget in a padded inner area matching the scrollback's layout.
     pub fn render(
         &mut self,
         area: Rect,
@@ -384,11 +464,11 @@ impl TodoPane {
         }
 
         self.rebuild_entries();
+        let theme = crate::theme::Theme::current();
         let inner = Self::content_area(area, layout_cfg);
         if self.entries.is_empty() {
             if inner.height > 0 && inner.width > 0 {
                 let msg = empty_placeholder_message(self.todos.is_empty(), self.counts());
-                let theme = crate::theme::Theme::current();
                 let span = ratatui::text::Span::styled(
                     msg,
                     ratatui::style::Style::default().fg(theme.gray_bright),
@@ -397,12 +477,176 @@ impl TodoPane {
             }
             return;
         }
+        if !focused && area.width > 0 {
+            let accent_style = Style::default().fg(theme.accent_plan);
+            for y in area.y..area.y + area.height {
+                buf.set_string(area.x, y, "▎", accent_style);
+            }
+        }
+        if inner.height == 1 {
+            self.render_compact_pill(inner, buf, &theme);
+            return;
+        }
+        let list_area = if inner.height >= 2 {
+            self.render_header(
+                Rect {
+                    x: inner.x,
+                    y: inner.y,
+                    width: inner.width,
+                    height: 1,
+                },
+                buf,
+                focused,
+                &theme,
+            );
+            Rect {
+                x: inner.x,
+                y: inner.y + 1,
+                width: inner.width,
+                height: inner.height - 1,
+            }
+        } else {
+            inner
+        };
         self.list_state
-            .prepare_layout(&self.entries, inner.width, inner.height);
+            .prepare_layout(&self.entries, list_area.width, list_area.height);
         ListPane::new(&self.entries)
             .focused(focused)
             .style(self.list_style)
-            .render(inner, buf, &mut self.list_state);
+            .render(list_area, buf, &mut self.list_state);
+    }
+
+    /// Single-row compact summary pill for short/compact terminals (`height == 1`).
+    fn render_compact_pill(&self, area: Rect, buf: &mut Buffer, theme: &crate::theme::Theme) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let counts = self.counts();
+        let total = counts.total();
+        let done = counts.completed;
+        let title_style = Style::default()
+            .fg(theme.accent_plan)
+            .add_modifier(Modifier::BOLD);
+        let count_text = format!(" {done}/{total}");
+        let hint = "Ctrl+T";
+        let hint_w = hint.len();
+
+        let mut spans = vec![
+            Span::styled("Tasks", title_style),
+            Span::styled(count_text.clone(), theme.muted()),
+        ];
+        let mut left_w = 5 + count_text.len();
+
+        let active_item = self
+            .todos
+            .iter()
+            .find(|t| t.status == TodoStatus::InProgress)
+            .or_else(|| self.todos.iter().find(|t| t.status == TodoStatus::Pending));
+        if let Some(active) = active_item {
+            let label = active
+                .content
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("");
+            let avail = (area.width as usize)
+                .saturating_sub(left_w)
+                .saturating_sub(hint_w + 6);
+            if !label.is_empty() && avail >= 8 {
+                let icon = if active.status == TodoStatus::InProgress {
+                    "▶"
+                } else {
+                    "□"
+                };
+                let icon_color = if active.status == TodoStatus::InProgress {
+                    theme.warning
+                } else {
+                    theme.text_primary
+                };
+                let shown = crate::util::truncate_to_width(label, avail);
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(icon, Style::default().fg(icon_color)));
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(
+                    shown.into_owned(),
+                    Style::default().fg(theme.text_primary),
+                ));
+                left_w = area.width as usize;
+            }
+        }
+
+        let max_left = (area.width as usize).saturating_sub(hint_w + 2);
+        buf.set_line(area.x, area.y, &Line::from(spans), max_left as u16);
+        if (area.width as usize) >= 5 + count_text.len() + 2 + hint_w && left_w > 0 {
+            let hint_x = area.x + area.width - hint_w as u16;
+            buf.set_span(
+                hint_x,
+                area.y,
+                &Span::styled(hint, theme.dim()),
+                hint_w as u16,
+            );
+        }
+    }
+
+    fn render_header(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        focused: bool,
+        theme: &crate::theme::Theme,
+    ) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let counts = self.counts();
+        let total = counts.total();
+        let done = counts.completed;
+        let title_style = Style::default()
+            .fg(theme.accent_plan)
+            .add_modifier(Modifier::BOLD);
+        let muted = theme.muted();
+        let count_text = format!("  {done}/{total}");
+
+        let mut spans = vec![
+            Span::styled("Tasks", title_style),
+            Span::styled(count_text.clone(), muted),
+        ];
+        let mut left_width = 5usize + count_text.len();
+
+        let hint = if focused {
+            "Ctrl+T · h:toggle done"
+        } else {
+            "Ctrl+T"
+        };
+        let hint_width = hint.len();
+        let bar_width: usize = 10;
+        if total > 0 && (area.width as usize) >= left_width + 2 + bar_width + 2 + hint_width {
+            let filled = (done * bar_width) / total;
+            let empty = bar_width.saturating_sub(filled);
+            let fill_color = if done == total {
+                theme.accent_success
+            } else {
+                theme.accent_plan
+            };
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                "━".repeat(filled),
+                Style::default().fg(fill_color),
+            ));
+            spans.push(Span::styled("─".repeat(empty), theme.dim()));
+            left_width += 2 + bar_width;
+        }
+
+        buf.set_line(area.x, area.y, &Line::from(spans), area.width);
+        if (area.width as usize) >= left_width + 2 + hint_width {
+            let hint_x = area.x + area.width - hint_width as u16;
+            buf.set_span(
+                hint_x,
+                area.y,
+                &Span::styled(hint, theme.dim()),
+                hint_width as u16,
+            );
+        }
     }
 }
 
@@ -445,5 +689,109 @@ mod tests {
             empty_placeholder_message(false, counts(0, 2)),
             "2 cancelled."
         );
+    }
+
+    fn item(content: &str, status: TodoStatus) -> TodoItem {
+        TodoItem {
+            content: content.into(),
+            priority: aster_shell::tools::TodoPriority::default(),
+            status,
+            meta: None,
+        }
+    }
+
+    #[test]
+    fn apply_plan_update_auto_shows_active_and_auto_hides_when_done() {
+        let mut pane = TodoPane::new();
+        assert!(!pane.is_visible());
+
+        pane.apply_plan_update(vec![
+            item("step 1", TodoStatus::InProgress),
+            item("step 2", TodoStatus::Pending),
+        ]);
+        assert!(pane.is_visible());
+        assert!(!pane.overlay.focused, "auto-show must never steal focus");
+
+        pane.apply_plan_update(vec![
+            item("step 1", TodoStatus::Completed),
+            item("step 2", TodoStatus::Completed),
+        ]);
+        assert!(
+            !pane.is_visible(),
+            "completed plan auto-hides unless user pinned it"
+        );
+    }
+
+    #[test]
+    fn user_dismissal_is_respected_until_new_active_plan() {
+        let mut pane = TodoPane::new();
+        pane.apply_plan_update(vec![item("step 1", TodoStatus::InProgress)]);
+        assert!(pane.is_visible());
+
+        // User hides via Ctrl+T (focus -> hide) or escape/close.
+        pane.overlay.escape();
+        pane.on_state_change();
+        pane.record_user_dismissal_if_hidden();
+        assert!(!pane.is_visible());
+
+        // Subsequent updates to the same active plan respect dismissal.
+        pane.apply_plan_update(vec![
+            item("step 1", TodoStatus::Completed),
+            item("step 2", TodoStatus::InProgress),
+        ]);
+        assert!(!pane.is_visible());
+
+        // Once the plan finishes and a fresh active plan arrives, auto-show resets.
+        pane.apply_plan_update(vec![
+            item("step 1", TodoStatus::Completed),
+            item("step 2", TodoStatus::Completed),
+        ]);
+        pane.apply_plan_update(vec![item("new goal step 1", TodoStatus::InProgress)]);
+        assert!(pane.is_visible());
+    }
+
+    #[test]
+    fn user_pin_keeps_completed_list_visible_and_renders_header() {
+        let mut pane = TodoPane::new();
+        pane.apply_plan_update(vec![
+            item("done item", TodoStatus::Completed),
+            item("active item", TodoStatus::InProgress),
+        ]);
+        // User focuses/pins with Ctrl+T.
+        pane.toggle_user();
+        assert!(pane.is_visible());
+
+        pane.apply_plan_update(vec![
+            item("done item", TodoStatus::Completed),
+            item("active item", TodoStatus::Completed),
+        ]);
+        assert!(pane.is_visible(), "pinned pane stays open after completion");
+
+        let area = Rect::new(0, 0, 60, 4);
+        let mut buf = Buffer::empty(area);
+        pane.render(area, &mut buf, false, &LayoutConfig::default());
+        let header: String = (0..60).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(header.contains("Tasks"), "header missing Tasks: {header}");
+        assert!(header.contains("2/2"), "header missing 2/2: {header}");
+    }
+
+    #[test]
+    fn short_terminal_collapses_todo_pane_to_single_row_pill() {
+        let mut pane = TodoPane::new();
+        pane.apply_plan_update(vec![
+            item("step 1 done", TodoStatus::Completed),
+            item("verify responsive pill", TodoStatus::InProgress),
+            item("step 3 pending", TodoStatus::Pending),
+        ]);
+        assert_eq!(pane.desired_height(18), 1);
+        assert!(pane.desired_height(30) >= 3);
+
+        let area = Rect::new(0, 0, 72, 1);
+        let mut buf = Buffer::empty(area);
+        pane.render(area, &mut buf, false, &LayoutConfig::default());
+        let row: String = (0..72).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(row.contains("Tasks 1/3"), "{row}");
+        assert!(row.contains("verify responsive pill"), "{row}");
+        assert!(row.contains("Ctrl+T"), "{row}");
     }
 }

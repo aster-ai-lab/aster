@@ -238,11 +238,48 @@ fn render_simple_session_picker_modal(
     let sessions = ctx.sessions.unwrap_or(&[]);
     let filtered =
         crate::app::app_view::filter_session_entries(ctx.sessions, query, ctx.source_filter);
+    let entries_area = Rect {
+        x: content.x,
+        y: separator_y + 1,
+        width: content.width,
+        height: content
+            .height
+            .saturating_sub(separator_y.saturating_add(1).saturating_sub(content.y)),
+    };
+    let show_detail_pane =
+        entries_area.width >= 90 && entries_area.height >= 6 && !filtered.is_empty();
+    let (list_area, scrollbar_x, detail_area) = if show_detail_pane {
+        let left_w = ((entries_area.width as usize * 54) / 100)
+            .max(40)
+            .min(entries_area.width.saturating_sub(32) as usize) as u16;
+        let list_rect = Rect {
+            width: left_w,
+            ..entries_area
+        };
+        let divider_x = entries_area.x + left_w;
+        let detail_x = divider_x.saturating_add(2);
+        let detail_w = entries_area.right().saturating_sub(detail_x);
+        (
+            list_rect,
+            left_w.saturating_sub(1).saturating_add(entries_area.x),
+            Some((
+                divider_x,
+                Rect {
+                    x: detail_x,
+                    y: entries_area.y,
+                    width: detail_w,
+                    height: entries_area.height,
+                },
+            )),
+        )
+    } else {
+        (entries_area, modal.inner_x + modal.inner_width - 1, None)
+    };
     let built = crate::views::session_picker::build_session_entry_data(
         sessions,
         &filtered,
         ctx.state,
-        content.width,
+        list_area.width,
     );
     let fields: Vec<Vec<PickerField<'_>>> = built
         .iter()
@@ -263,17 +300,9 @@ fn render_simple_session_picker_modal(
         ctx.state,
         Some(current_repo.as_str()),
     );
-    let entries_area = Rect {
-        x: content.x,
-        y: separator_y + 1,
-        width: content.width,
-        height: content
-            .height
-            .saturating_sub(separator_y.saturating_add(1).saturating_sub(content.y)),
-    };
     let content_hit = picker::render_picker_content_with_scrollbar_x(
         buf,
-        entries_area,
+        list_area,
         theme,
         ctx.state,
         &entries,
@@ -282,8 +311,24 @@ fn render_simple_session_picker_modal(
         Some(theme.bg_base),
         ctx.loading,
         ctx.tick,
-        modal.inner_x + modal.inner_width - 1,
+        scrollbar_x,
     );
+    if let Some((divider_x, detail_rect)) = detail_area {
+        let div_style = ratatui::style::Style::default()
+            .fg(theme.gray_dim)
+            .bg(theme.bg_base);
+        for row in entries_area.y..entries_area.y + entries_area.height {
+            if let Some(cell) = buf.cell_mut((divider_x, row)) {
+                cell.set_symbol("\u{2502}");
+                cell.set_style(div_style);
+            }
+        }
+        if let Some(&orig_idx) = filtered.get(ctx.state.selected)
+            && let Some(selected_session) = sessions.get(orig_idx)
+        {
+            render_session_detail_pane(buf, detail_rect, selected_session, theme);
+        }
+    }
     crate::views::picker::PickerHitAreas {
         close_button: Rect::default(),
         search_bar: Rect::new(content.x, content.y, content.width, 1),
@@ -291,6 +336,127 @@ fn render_simple_session_picker_modal(
         entry_indices: content_hit.entry_indices,
         tab_rects: vec![],
         filter_rect: None,
+    }
+}
+
+/// Right-hand master-detail preview pane for the selected session in wide session-picker modals.
+fn render_session_detail_pane(
+    buf: &mut Buffer,
+    area: Rect,
+    entry: &crate::app::app_view::SessionPickerEntry,
+    theme: &Theme,
+) {
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
+
+    if area.width < 12 || area.height < 3 {
+        return;
+    }
+    let bg = Style::default().bg(theme.bg_base);
+    let title_style = bg.fg(theme.text_primary).add_modifier(Modifier::BOLD);
+    let label_style = bg.fg(theme.gray);
+    let value_style = bg.fg(theme.text_secondary);
+    let accent_style = bg.fg(theme.accent_user).add_modifier(Modifier::BOLD);
+
+    let mut y = area.y;
+    let bottom = area.y + area.height;
+    let max_w = area.width as usize;
+
+    let heading = if entry.summary.trim().is_empty() {
+        "(no prompt)"
+    } else {
+        entry.summary.trim()
+    };
+    let title_line = Line::from(Span::styled(heading.to_string(), title_style));
+    let wrapped_title = crate::render::wrapping::word_wrap_line(&title_line, max_w);
+    for line in wrapped_title.into_iter().take(2) {
+        if y >= bottom {
+            return;
+        }
+        buf.set_line(area.x, y, &line, area.width);
+        y += 1;
+    }
+    y += 1; // breathing room
+
+    let mut push_kv = |buf: &mut Buffer, y: &mut u16, key: &str, val: &str| {
+        if *y >= bottom || val.is_empty() {
+            return;
+        }
+        let prefix = format!("{key:<8} ");
+        let val_budget = max_w.saturating_sub(prefix.len());
+        let shown = crate::util::truncate_to_width(val, val_budget).into_owned();
+        let line = Line::from(vec![
+            Span::styled(prefix, label_style),
+            Span::styled(shown, value_style),
+        ]);
+        buf.set_line(area.x, *y, &line, area.width);
+        *y += 1;
+    };
+
+    push_kv(buf, &mut y, "ID", &entry.id);
+    let short_dir = crate::util::abbreviate_path(&entry.cwd);
+    push_kv(buf, &mut y, "Dir", &short_dir);
+    if let Some(ref model) = entry.model_id {
+        push_kv(buf, &mut y, "Model", model);
+    }
+    let updated = crate::views::session_picker::format_time_ago(
+        entry.last_active_at.unwrap_or(entry.updated_at),
+    );
+    let stats = if let Some(ref detail) = entry.card_detail {
+        format!(
+            "{} turns · {} tools · {updated}",
+            detail.turn_count, detail.tool_call_count
+        )
+    } else if entry.num_messages > 0 {
+        format!("{} msgs · {updated}", entry.num_messages)
+    } else {
+        updated
+    };
+    push_kv(buf, &mut y, "Activity", &stats);
+
+    let snippet = entry
+        .last_recap
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| ("Recap", s))
+        .or_else(|| {
+            entry
+                .last_turn_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| ("Last turn", s))
+        })
+        .or_else(|| {
+            entry
+                .card_detail
+                .as_ref()
+                .map(|d| d.first_prompt_preview.trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| ("Prompt", s))
+        });
+
+    if let Some((section, body)) = snippet
+        && y + 2 < bottom
+    {
+        y += 1;
+        buf.set_line(
+            area.x,
+            y,
+            &Line::from(Span::styled(section, accent_style)),
+            area.width,
+        );
+        y += 1;
+        let body_line = Line::from(Span::styled(body.replace('\n', " "), value_style));
+        let wrapped = crate::render::wrapping::word_wrap_line(&body_line, max_w);
+        for line in wrapped {
+            if y >= bottom {
+                break;
+            }
+            buf.set_line(area.x, y, &line, area.width);
+            y += 1;
+        }
     }
 }
 

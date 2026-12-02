@@ -315,3 +315,87 @@ async fn queued_bash_cancel_settles_cleanly_within_grace_without_unresolved_debt
 
 // Keep unused imports silent if TokenUsage is referenced in future fixtures.
 const _: fn() -> TokenUsage = TokenUsage::default;
+
+#[test]
+fn resuming_distinguishes_timeout_with_unknown_effects_from_a_settled_failure() {
+    use aster_effect::coding::{ModelDecision, ToolCall};
+
+    let root = tempfile::tempdir().unwrap();
+    for incomplete in [false, true] {
+        let id = if incomplete { "unresolved" } else { "settled" };
+        let prepared = preparation("verification");
+        let mut receipt = result(&prepared, ToolExecutionOutcome::Failed);
+        if incomplete {
+            receipt.effects = ToolEffectObservationV1::incomplete("verification timed out");
+            receipt.effects.unresolved_external_operations = vec![prepared.identity.key().unwrap()];
+        }
+        let mut decision = serde_json::to_value(ModelDecision::Tool {
+            call: ToolCall {
+                id: prepared.identity.tool_call_id.clone(),
+                name: prepared.tool_name.clone(),
+                args: json!({"command":"write"}),
+                needs_confirmation: false,
+                text: None,
+                reasoning: None,
+            },
+            also: Vec::new(),
+        })
+        .unwrap();
+        decision["tool_effect_protocol"] = json!(1);
+        let log = FileLog::open(crate::session_folder::effect_log_dir(root.path(), id)).unwrap();
+        let facts = [
+            fact("user.message", "u-1", json!({"text":"Verify the change."})),
+            fact("model.turn", "model:1:0", decision),
+            prepared_fact(&prepared),
+            fact(
+                "tool.result",
+                "tool-result:1:0:verification",
+                json!({
+                    "toolCallId":"verification","ok":false,"output":"","receipt":receipt
+                }),
+            ),
+            fact(
+                "model.turn",
+                "model:1:1",
+                json!({"kind":"text","text":"Verification failed."}),
+            ),
+        ]
+        .map(|fact| NewFact {
+            kind: fact.kind,
+            key: fact.key,
+            payload: fact.payload,
+        });
+        log.append(id, &facts, None).unwrap();
+        let probe = aster_effect::inspect_coding_phase(&log.read(id).unwrap()).unwrap();
+        assert!(!probe.schema_error, "{probe:?}");
+        assert_eq!(
+            crate::fact_control::inspect_interrupted_turn(root.path(), id).unwrap(),
+            if incomplete {
+                InterruptedTurnState::UnresolvedTool
+            } else {
+                InterruptedTurnState::Idle
+            }
+        );
+    }
+}
+
+#[test]
+fn resuming_rejects_a_malformed_model_decision() {
+    let root = tempfile::tempdir().unwrap();
+    let id = "malformed-decision";
+    let log = FileLog::open(crate::session_folder::effect_log_dir(root.path(), id)).unwrap();
+    let facts = [
+        NewFact {
+            kind: "user.message".into(),
+            key: "u-1".into(),
+            payload: json!({"text":"Resume this goal."}),
+        },
+        NewFact {
+            kind: "model.turn".into(),
+            key: "model:1:0".into(),
+            payload: json!({"kind":"text","text":17}),
+        },
+    ];
+    log.append(id, &facts, None).unwrap();
+    assert!(crate::fact_control::inspect_interrupted_turn(root.path(), id).is_err());
+}

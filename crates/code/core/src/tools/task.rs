@@ -923,19 +923,34 @@ impl TaskExecutor {
         let capability_runtime = capability_subtask
             .as_ref()
             .map(crate::capability::AgentCapabilitySubtask::runtime);
-        let execution = self
-            .execute_with_task_id_in_scope(
-                task_id,
-                params,
-                event_tx,
-                parent_session_id,
-                emit_start,
-                cancel_token,
-                capability_runtime,
-                parallel_lifecycle,
-                terminal_persistence,
-            )
-            .await;
+        // A foreground fan-out deadline can fire while the owning Turn remains open.
+        // Signal the admitted subtask in time for its worker to settle its own receipts.
+        let foreground_cancel =
+            parent_cancellation.filter(|_| !params.background && capability_subtask.is_some());
+        let execution = self.execute_with_task_id_in_scope(
+            task_id,
+            params,
+            event_tx,
+            parent_session_id,
+            emit_start,
+            cancel_token.clone(),
+            capability_runtime,
+            parallel_lifecycle,
+            terminal_persistence,
+        );
+        tokio::pin!(execution);
+        let execution = if let Some(parent) = foreground_cancel {
+            tokio::select! {
+                biased;
+                () = parent.cancelled() => {
+                    cancel_token.cancel();
+                    execution.await
+                }
+                result = &mut execution => result,
+            }
+        } else {
+            execution.await
+        };
         let close = close_capability_subtask(capability_subtask.as_ref()).await;
         settle_delegated_execution(execution, close)
     }

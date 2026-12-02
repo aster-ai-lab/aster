@@ -94,10 +94,45 @@ pub mod user_message_chunk_meta {
 }
 
 /// `AgentMessageChunk` / `ContentChunk._meta` keys stamped by aster-acp.
-/// The ACP crate duplicates [`agent_message_chunk_meta::GOAL_STATUS`]; it cannot depend on this crate.
+/// The ACP crate duplicates [`agent_message_chunk_meta::GOAL_STATUS`] and [`agent_message_chunk_meta::GOAL_STEPS`]; it cannot depend on this crate.
 pub mod agent_message_chunk_meta {
     /// When true, the chunk is a goal status card, not markdown prose.
     pub const GOAL_STATUS: &str = "asterGoalStatus";
+    /// Structured TodoList steps (`[{ "label": "...", "status": "..." }]`) for a Goal status card.
+    pub const GOAL_STEPS: &str = "asterGoalSteps";
+}
+
+/// Parse structured Goal TodoList steps attached to an `AgentMessageChunk`'s `_meta.asterGoalSteps`.
+pub fn parse_goal_steps(
+    chunk: &agent_client_protocol::ContentChunk,
+) -> Vec<crate::scrollback::blocks::GoalTodoStep> {
+    use crate::scrollback::blocks::{GoalStepStatus, GoalTodoStep};
+    let Some(items) = chunk
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(agent_message_chunk_meta::GOAL_STEPS))
+        .and_then(|value| value.as_array())
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let label = obj.get("label")?.as_str()?.trim();
+            if label.is_empty() {
+                return None;
+            }
+            let status = obj
+                .get("status")
+                .and_then(|value| value.as_str())
+                .and_then(GoalStepStatus::parse)?;
+            Some(GoalTodoStep {
+                label: label.to_string(),
+                status,
+            })
+        })
+        .collect()
 }
 
 /// Extract the numeric counter from an `eventId` (`"{sessionId}-{counter}"`).

@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from drive_shop_multiturn import (  # noqa: E402
+    SET_TAB_FONT,
     capture,
     find_wid,
     list_aster_terminal_windows,
@@ -134,6 +135,7 @@ def main() -> int:
             [
                 "#!/bin/bash",
                 "set -euo pipefail",
+                SET_TAB_FONT,
                 f"export PATH='{bin_dir}':\"$PATH\"",
                 f"export ASTER_CONFIG='{config}'",
                 f"cd '{ws}'",

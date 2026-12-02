@@ -1,6 +1,8 @@
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
 
 use crate::appearance::AppearanceConfig;
+use crate::render::tool_paths::truncate_media_path;
 use crate::render::wrapping::word_wrap_lines;
 use crate::scrollback::block::BlockContent;
 use crate::scrollback::types::{
@@ -141,12 +143,9 @@ impl OtherToolCallBlock {
         if !self.summary.is_empty() {
             if let Some(w) = width {
                 // Only include summary if there's room.
-                let used: usize = spans
-                    .iter()
-                    .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()))
-                    .sum();
+                let used: usize = spans.iter().map(Span::width).sum();
                 let summary = format!("  {}", self.summary);
-                if used + summary.len() <= w {
+                if used + summary.width() <= w {
                     spans.push(Span::styled(summary, theme.muted()));
                 }
             } else {
@@ -179,30 +178,7 @@ impl BlockContent for OtherToolCallBlock {
             let path_str = urlencoding::decode(&raw_path)
                 .map(|s| s.into_owned())
                 .unwrap_or(raw_path);
-            // Truncate in the middle on char boundaries (decoded paths may be multibyte)
-            let path_display = if path_str.chars().count() > max_w {
-                let keep = max_w.saturating_sub(3) / 2;
-                let end_keep = max_w.saturating_sub(3) - keep;
-                let chars: Vec<char> = path_str.chars().collect();
-                match (
-                    chars.get(..keep),
-                    chars
-                        .len()
-                        .checked_sub(end_keep)
-                        .and_then(|i| chars.get(i..)),
-                ) {
-                    (Some(head), Some(tail)) => {
-                        format!(
-                            "{}...{}",
-                            head.iter().collect::<String>(),
-                            tail.iter().collect::<String>()
-                        )
-                    }
-                    _ => path_str,
-                }
-            } else {
-                path_str
-            };
+            let path_display = truncate_media_path(&path_str, max_w);
             let path_line = Line::from(Span::styled(
                 path_display,
                 ratatui::style::Style::default().fg(theme.gray_dim),

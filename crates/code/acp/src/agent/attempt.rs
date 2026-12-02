@@ -72,6 +72,12 @@ impl AsterCodeAgent {
                         }
                         None => {
                             let events_drained = drain_started.elapsed();
+                            if state.turn_failure.is_some() {
+                                // Failed Run close deliberately keeps Core's public
+                                // guardian Pending to retain its lease. Error + EOF
+                                // is already terminal for the ACP prompt.
+                                return Some((Ok(()), events_drained));
+                            }
                             return Some(((&mut join).await, events_drained));
                         }
                     },

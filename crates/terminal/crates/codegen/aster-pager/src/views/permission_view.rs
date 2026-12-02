@@ -425,6 +425,84 @@ pub fn inline_text_width(area_width: u16) -> u16 {
     area_width.saturating_sub(LEFT_PAD + PREFIX_W)
 }
 
+/// Fail-closed visual risk tier derived from typed ACP tool metadata (never regex/word lists).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionRiskTier {
+    /// Read-only inspection tools (`Read`, `Search`, `Think`, `SwitchMode`).
+    Low,
+    /// Workspace writes, shell execution, network fetches, MCP tools, or unclassified tools.
+    Medium,
+    /// Explicit destructive deletions (`ToolKind::Delete`).
+    High,
+}
+
+/// Risk tier plus compact uppercase category tag rendered on the permission card header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermissionRiskBadge {
+    pub tier: PermissionRiskTier,
+    pub label: &'static str,
+}
+
+impl PermissionRiskTier {
+    pub fn accent_color(self, theme: &Theme) -> ratatui::style::Color {
+        match self {
+            Self::Low => theme.accent_user,
+            Self::Medium => theme.warning,
+            Self::High => theme.accent_error,
+        }
+    }
+}
+
+/// Classify a permission prompt strictly from typed ACP `ToolKind` and structured view state.
+/// Returns `None` for agent questions riding the permission channel.
+pub fn classify_permission_risk(state: &PermissionViewState) -> Option<PermissionRiskBadge> {
+    if state.question.is_some() {
+        return None;
+    }
+    let kind = state.request.request.tool_call.fields.kind;
+    if kind == Some(acp::ToolKind::Delete) {
+        return Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::High,
+            label: "DELETE",
+        });
+    }
+    if state.bash_command_raw.is_some() || kind == Some(acp::ToolKind::Execute) {
+        return Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::Medium,
+            label: "SHELL",
+        });
+    }
+    if state.mcp_scope.is_some() {
+        return Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::Medium,
+            label: "MCP",
+        });
+    }
+    match kind {
+        Some(
+            acp::ToolKind::Read
+            | acp::ToolKind::Search
+            | acp::ToolKind::Think
+            | acp::ToolKind::SwitchMode,
+        ) => Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::Low,
+            label: "READ",
+        }),
+        Some(acp::ToolKind::Edit | acp::ToolKind::Move) => Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::Medium,
+            label: "WRITE",
+        }),
+        Some(acp::ToolKind::Fetch) => Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::Medium,
+            label: "NETWORK",
+        }),
+        Some(acp::ToolKind::Other) | None | Some(_) => Some(PermissionRiskBadge {
+            tier: PermissionRiskTier::Medium,
+            label: "ACTION",
+        }),
+    }
+}
+
 pub fn render_permission_view(
     buf: &mut Buffer,
     area: Rect,
@@ -447,7 +525,9 @@ pub fn render_permission_view(
     let bg = Style::default().bg(theme.bg_light);
     buf.set_style(area, bg);
 
-    let accent_style = Style::default().fg(theme.accent_user);
+    let risk_badge = classify_permission_risk(state);
+    let accent_color = risk_badge.map_or(theme.accent_user, |badge| badge.tier.accent_color(theme));
+    let accent_style = Style::default().fg(accent_color);
     for row in area.y..area.y + area.height {
         if let Some(cell) = buf.cell_mut((area.x, row)) {
             cell.set_symbol(crate::glyphs::accent_bar());
@@ -480,12 +560,20 @@ pub fn render_permission_view(
         let title_style = Style::default()
             .fg(theme.text_primary)
             .add_modifier(Modifier::BOLD);
-        buf.set_line(
-            content_x,
-            y,
-            &Line::from(Span::styled(state.title.clone(), title_style)),
-            content_width,
-        );
+        let mut title_spans = vec![Span::styled(state.title.clone(), title_style)];
+        if let Some(badge) = risk_badge {
+            let badge_text = format!("  [{}]", badge.label);
+            let used = state.title.width();
+            if used + badge_text.width() <= content_width as usize {
+                title_spans.push(Span::styled(
+                    badge_text,
+                    Style::default()
+                        .fg(badge.tier.accent_color(theme))
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+        }
+        buf.set_line(content_x, y, &Line::from(title_spans), content_width);
     }
     y += 1;
 
@@ -3113,5 +3201,49 @@ mod tests {
                 "must not soft-break at && for display: {rows:?}"
             );
         }
+    }
+
+    #[test]
+    fn risk_classification_is_typed_and_fail_closed() {
+        let mut state = permission_state_with_title("Run command?", 3);
+        // bash_command_raw present -> SHELL (Medium).
+        assert_eq!(
+            classify_permission_risk(&state),
+            Some(PermissionRiskBadge {
+                tier: PermissionRiskTier::Medium,
+                label: "SHELL",
+            })
+        );
+
+        // Read tool with no shell/mcp -> Low.
+        state.bash_command_raw = None;
+        state.request.request.tool_call.fields.kind = Some(acp::ToolKind::Read);
+        assert_eq!(
+            classify_permission_risk(&state),
+            Some(PermissionRiskBadge {
+                tier: PermissionRiskTier::Low,
+                label: "READ",
+            })
+        );
+
+        // Delete tool -> High.
+        state.request.request.tool_call.fields.kind = Some(acp::ToolKind::Delete);
+        assert_eq!(
+            classify_permission_risk(&state),
+            Some(PermissionRiskBadge {
+                tier: PermissionRiskTier::High,
+                label: "DELETE",
+            })
+        );
+
+        // Unspecified tool kind fails closed to Medium (never Low).
+        state.request.request.tool_call.fields.kind = None;
+        assert_eq!(
+            classify_permission_risk(&state),
+            Some(PermissionRiskBadge {
+                tier: PermissionRiskTier::Medium,
+                label: "ACTION",
+            })
+        );
     }
 }

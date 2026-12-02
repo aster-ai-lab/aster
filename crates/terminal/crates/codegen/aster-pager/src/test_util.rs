@@ -5,6 +5,33 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use std::path::{Path, PathBuf};
+
+/// Run a test that changes the process-wide ACP backend in its own libtest process.
+/// The parent returns after checking the child. The child runs the original assertions,
+/// with all worker threads observing the same backend.
+#[must_use]
+pub(crate) fn backend_test_ran_in_child() -> bool {
+    const CHILD_TEST: &str = "ASTER_PAGER_BACKEND_CHILD_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().expect("named libtest thread");
+    if std::env::var_os(CHILD_TEST).as_deref() == Some(std::ffi::OsStr::new(name)) {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("pager test binary"))
+        .args(["--exact", name])
+        .env(CHILD_TEST, name)
+        .output()
+        .expect("run isolated backend test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.lines().any(|line| line == "running 1 test"),
+        "isolated {name} exited with {}\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
 /// Keep the receiver alive for as long as frames are drawn, or the writer's sends fail.
 pub fn test_terminal() -> (PagerTerminal, std::sync::mpsc::Receiver<WriterPayload>) {
     let (frame_tx, frame_rx) = std::sync::mpsc::channel();

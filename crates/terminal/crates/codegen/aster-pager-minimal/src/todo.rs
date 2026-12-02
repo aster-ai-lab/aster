@@ -128,13 +128,26 @@ pub(super) fn todo_panel_lines(
     lines
 }
 
-/// Truncate `s` to at most `max` characters, appending `…` when shortened.
-fn truncate_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
+/// Truncate `s` to at most `max_cols` terminal display columns, appending `…` when shortened.
+/// Uses display width so CJK characters do not overflow narrow terminals.
+fn truncate_chars(s: &str, max_cols: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if UnicodeWidthStr::width(s) <= max_cols {
         return s.to_string();
     }
-    let kept: String = s.chars().take(max.saturating_sub(1)).collect();
-    format!("{kept}…")
+    let budget = max_cols.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in s.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + cw > budget {
+            break;
+        }
+        out.push(ch);
+        used += cw;
+    }
+    out.push('…');
+    out
 }
 
 #[cfg(test)]
@@ -254,6 +267,20 @@ mod tests {
             line_text(overflow).contains("ctrl+t"),
             "overflow row advertises the expand chord: {:?}",
             line_text(overflow)
+        );
+    }
+
+    #[test]
+    fn cjk_titles_truncate_by_display_width() {
+        use unicode_width::UnicodeWidthStr;
+        let long_zh =
+            "保护现有未提交改动并逐项复现和修复全部问题然后跑通定向与全量验证并核验发布产物清单";
+        let truncated = truncate_chars(long_zh, 64);
+        assert!(truncated.ends_with('…'), "{truncated}");
+        assert!(
+            UnicodeWidthStr::width(truncated.as_str()) <= 64,
+            "width {} exceeded 64: {truncated}",
+            UnicodeWidthStr::width(truncated.as_str())
         );
     }
 }

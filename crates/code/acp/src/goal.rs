@@ -6,10 +6,12 @@
 
 use std::ops::AsyncFnMut;
 
+use agent_client_protocol as acp;
 use aster_core::goal_control::{
     DurableGoalDefinitionV1, GoalCommandKindV1, GoalControlCommandV1, GoalControlError,
     GoalRefusal, GoalState, GoalTickDecisionV1,
 };
+use aster_core::planning::{Task, TaskPriority, TaskStatus};
 use aster_core::PlanningMode;
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -317,6 +319,12 @@ pub(crate) struct GoalStateRequest {
 pub(crate) struct BoundGoalReply {
     pub reply: String,
     pub tick: bool,
+    pub can_advance: bool,
+}
+
+pub(crate) struct BoundGoalStatus {
+    pub text: String,
+    pub can_advance: bool,
 }
 
 fn control_command(
@@ -449,22 +457,26 @@ pub(crate) async fn apply_bound_goal_with_activity(
         }
     }
     let language = language.for_goal(session, &current);
-    let mut reply = bound_status(session, &current, language).await?;
+    let mut status = bound_status(session, &current, language).await?;
     if matches!(op, GoalOp::Clear) {
-        reply.push_str(match language {
+        status.text.push_str(match language {
             GoalLanguage::Chinese => "\n可新建会话开始其他任务。",
             GoalLanguage::English => "\nUse /new to start a different goal or ordinary work.",
         });
     }
-    Ok(Some(BoundGoalReply { reply, tick }))
+    Ok(Some(BoundGoalReply {
+        reply: status.text,
+        tick,
+        can_advance: status.can_advance,
+    }))
 }
 
 /// State, accepted plan progress and the next decision Core would take.
-pub(crate) async fn bound_status(
+async fn bound_status(
     session: &aster_core::AgentSession,
     current: &DurableGoalDefinitionV1,
     language: GoalLanguage,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<BoundGoalStatus> {
     let language = language.for_goal(session, current);
     let preview = control_command(current, GoalCommandKindV1::Tick, "acp-status".into());
     let decision = if matches!(current.state, GoalState::Completed | GoalState::Cancelled) {
@@ -570,7 +582,173 @@ pub(crate) async fn bound_status(
             .into(),
         );
     }
-    Ok(lines.join("\n"))
+    Ok(BoundGoalStatus {
+        text: lines.join("\n"),
+        can_advance: decision == Some(GoalTickDecisionV1::Advance),
+    })
+}
+
+const STEP_LABEL_CLAUSE_THRESHOLD: usize = 68;
+const STEP_LABEL_MAX_CHARS: usize = 88;
+
+/// Condense a Goal stage description into a single-line TodoList label.
+///
+/// Prefers the first non-empty line; when a model packs multiple sentences into
+/// one line, trims at the first sentence/clause boundary before falling back to
+/// a character-safe ellipsis cap.
+pub(crate) fn concise_step_label(content: &str) -> String {
+    let first_line = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if first_line.is_empty() {
+        return String::new();
+    }
+    let char_count = first_line.chars().count();
+    let candidate = if char_count > STEP_LABEL_CLAUSE_THRESHOLD {
+        first_sentence_slice(first_line).unwrap_or(first_line)
+    } else {
+        first_line
+    };
+    truncate_chars_with_ellipsis(candidate.trim(), STEP_LABEL_MAX_CHARS)
+}
+
+fn first_sentence_slice(text: &str) -> Option<&str> {
+    let mut chars = text.char_indices().peekable();
+    let mut seen_chars = 0usize;
+    while let Some((idx, ch)) = chars.next() {
+        seen_chars += 1;
+        if seen_chars < 12 {
+            continue;
+        }
+        if matches!(ch, '。' | '；' | ';') {
+            let trimmed = text[..idx].trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+        if ch == '.' {
+            if let Some(&(_, next)) = chars.peek() {
+                if next.is_whitespace() {
+                    let trimmed = text[..idx].trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = text.chars().take(keep).collect();
+    while out
+        .ends_with(|ch: char| ch.is_whitespace() || matches!(ch, '，' | ',' | '、' | ':' | '：'))
+    {
+        out.pop();
+    }
+    out.push('…');
+    out
+}
+
+/// The step currently executing or next ready to execute while the Goal is active.
+pub(crate) fn active_goal_step_id(definition: &DurableGoalDefinitionV1) -> Option<&str> {
+    if definition.state != GoalState::Active || !definition.plan_accepted {
+        return None;
+    }
+    let plan = definition.plan.as_ref()?;
+    plan.steps
+        .iter()
+        .find(|step| step.status == TaskStatus::InProgress)
+        .map(|step| step.id.as_str())
+        .or_else(|| plan.get_ready_steps().first().map(|step| step.id.as_str()))
+}
+
+fn effective_goal_step_status(
+    goal_state: GoalState,
+    step: &Task,
+    active_step_id: Option<&str>,
+) -> &'static str {
+    if goal_state == GoalState::Cancelled
+        && matches!(step.status, TaskStatus::Pending | TaskStatus::InProgress)
+    {
+        return "cancelled";
+    }
+    match step.status {
+        TaskStatus::Completed => "completed",
+        TaskStatus::Failed => "failed",
+        TaskStatus::Cancelled | TaskStatus::Skipped => "cancelled",
+        TaskStatus::InProgress => "in_progress",
+        TaskStatus::Pending => {
+            if goal_state == GoalState::Active && active_step_id == Some(step.id.as_str()) {
+                "in_progress"
+            } else {
+                "pending"
+            }
+        }
+    }
+}
+
+/// Project a durable Goal's plan steps into ACP `PlanEntry` items for live TodoList rendering.
+pub(crate) fn goal_plan_entries(
+    definition: &DurableGoalDefinitionV1,
+    active_step_id: Option<&str>,
+) -> Vec<acp::PlanEntry> {
+    let Some(plan) = definition.plan.as_ref() else {
+        return Vec::new();
+    };
+    plan.steps
+        .iter()
+        .map(|step| {
+            let priority = match step.priority {
+                TaskPriority::High => acp::PlanEntryPriority::High,
+                TaskPriority::Medium => acp::PlanEntryPriority::Medium,
+                TaskPriority::Low => acp::PlanEntryPriority::Low,
+            };
+            let effective = effective_goal_step_status(definition.state, step, active_step_id);
+            let status = match effective {
+                "pending" => acp::PlanEntryStatus::Pending,
+                "in_progress" => acp::PlanEntryStatus::InProgress,
+                _ => acp::PlanEntryStatus::Completed,
+            };
+            let mut meta = acp::Meta::new();
+            meta.insert("id".into(), serde_json::Value::String(step.id.clone()));
+            meta.insert("source".into(), serde_json::Value::String("goal".into()));
+            if matches!(effective, "failed" | "cancelled") {
+                meta.insert(
+                    "asterStatus".into(),
+                    serde_json::Value::String(effective.to_string()),
+                );
+            }
+            acp::PlanEntry::new(concise_step_label(&step.content), priority, status)
+                .meta(Some(meta))
+        })
+        .collect()
+}
+
+/// Structured TodoList payload attached as `_meta.asterGoalSteps` on Goal status cards.
+pub(crate) fn goal_status_steps_meta(
+    definition: &DurableGoalDefinitionV1,
+    active_step_id: Option<&str>,
+) -> Vec<serde_json::Value> {
+    let Some(plan) = definition.plan.as_ref() else {
+        return Vec::new();
+    };
+    plan.steps
+        .iter()
+        .map(|step| {
+            serde_json::json!({
+                "label": concise_step_label(&step.content),
+                "status": effective_goal_step_status(definition.state, step, active_step_id),
+            })
+        })
+        .collect()
 }
 
 /// What the host should do with a bound goal after a slice, or before the
@@ -737,7 +915,7 @@ pub(crate) async fn bound_slice_report(
     session: &aster_core::AgentSession,
     run_id: Option<&str>,
     language: GoalLanguage,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<BoundGoalStatus> {
     let current = session.goal_definition()?;
     let language = current
         .as_ref()
@@ -775,10 +953,16 @@ pub(crate) async fn bound_slice_report(
             lines.push(message.into());
         }
     }
+    let mut can_advance = false;
     if let Some(after) = session.goal_definition()? {
-        lines.push(bound_status(session, &after, language).await?);
+        let status = bound_status(session, &after, language).await?;
+        can_advance = status.can_advance;
+        lines.push(status.text);
     }
-    Ok(lines.join("\n\n"))
+    Ok(BoundGoalStatus {
+        text: lines.join("\n\n"),
+        can_advance,
+    })
 }
 
 /// Later user turns carry an active objective until it is paused or cleared.
@@ -946,5 +1130,100 @@ mod tests {
             assert!(applied.model_prompt.is_none());
             assert!(applied.reply.unwrap().contains("No goal is set."));
         }
+    }
+
+    #[test]
+    fn concise_step_label_extracts_first_line_or_sentence_cleanly() {
+        assert_eq!(
+            concise_step_label("保护未提交改动\n然后执行后续详细步骤"),
+            "保护未提交改动"
+        );
+        let verbose_zh = "读取 AGENTS.md 及 Issue/发布规则，在隔离分支或工作区保护现有 apps/studio、office-kernel.wasm、evidence 等未提交改动。刷新 #360、#361、#362 的评论和当前 main/0.4.7 状态并逐项复现。";
+        let label = concise_step_label(verbose_zh);
+        assert!(
+            label.contains("保护现有") && !label.contains("刷新 #360"),
+            "expected first sentence only: {label}"
+        );
+        let long_en = "Implement end-to-end streaming TodoList projection across core planning, ACP session updates, and TUI scrollback plus pinned overlay widgets without breaking contracts";
+        let shortened = concise_step_label(long_en);
+        assert!(shortened.ends_with('…'), "{shortened}");
+        assert!(shortened.chars().count() <= STEP_LABEL_MAX_CHARS);
+    }
+
+    #[test]
+    fn goal_plan_projection_marks_active_completed_pending_and_cancelled_steps() {
+        use aster_core::execution_identity::ExecutionIdentityV1;
+        use aster_core::goal_control::DurableGoalBindingV1;
+        use aster_core::planning::{AgentGoal, Complexity, ExecutionPlan};
+        use aster_core::workspace::WorkspaceRef;
+
+        let mut plan = ExecutionPlan::new("Fix issues", Complexity::Medium);
+        let mut s1 = Task::new("s1", "保护未提交改动并刷新现状");
+        s1.status = TaskStatus::Completed;
+        let s2 = Task::new("s2", "诊断根因并编写回归测试").with_dependencies(vec!["s1".into()]);
+        let s3 = Task::new("s3", "实施修复并跑通测试").with_dependencies(vec!["s2".into()]);
+        plan.add_step(s1);
+        plan.add_step(s2);
+        plan.add_step(s3);
+
+        let mut def = DurableGoalDefinitionV1 {
+            binding: DurableGoalBindingV1 {
+                goal_id: "g1".into(),
+                session_id: "sess".into(),
+                workspace: WorkspaceRef::new("ws", "/tmp/ws"),
+                work_policy_digest: None,
+                goal_revision: 1,
+                scope_fact_sequences: Vec::new(),
+                non_goals: Vec::new(),
+                authorization_source: ExecutionIdentityV1::derive("test", &"user").unwrap(),
+            },
+            goal: AgentGoal::new("Fix issues").with_criteria(vec!["All tests pass".into()]),
+            state: GoalState::Active,
+            plan: Some(plan),
+            plan_revision: Some(1),
+            plan_fact_sequence: Some(1),
+            plan_accepted: true,
+            waits: Vec::new(),
+            goal_sequence: 1,
+            import_source: None,
+        };
+
+        let active_id = active_goal_step_id(&def);
+        assert_eq!(active_id, Some("s2"));
+        let entries = goal_plan_entries(&def, active_id);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].status, acp::PlanEntryStatus::Completed);
+        assert_eq!(entries[1].status, acp::PlanEntryStatus::InProgress);
+        assert_eq!(entries[2].status, acp::PlanEntryStatus::Pending);
+
+        let steps_meta = goal_status_steps_meta(&def, active_id);
+        assert_eq!(steps_meta[0]["status"], "completed");
+        assert_eq!(steps_meta[1]["status"], "in_progress");
+        assert_eq!(steps_meta[2]["status"], "pending");
+
+        // Paused goal never advertises an in-progress active step.
+        def.state = GoalState::Paused;
+        assert_eq!(active_goal_step_id(&def), None);
+        let paused_entries = goal_plan_entries(&def, None);
+        assert_eq!(paused_entries[1].status, acp::PlanEntryStatus::Pending);
+
+        // Cancelled goal closes unfinished steps as cancelled so TodoPane auto-hides.
+        def.state = GoalState::Cancelled;
+        let cancelled_entries = goal_plan_entries(&def, None);
+        assert_eq!(cancelled_entries[0].status, acp::PlanEntryStatus::Completed);
+        assert!(cancelled_entries[0]
+            .meta
+            .as_ref()
+            .and_then(|m| m.get("asterStatus"))
+            .is_none());
+        assert_eq!(cancelled_entries[1].status, acp::PlanEntryStatus::Completed);
+        assert_eq!(
+            cancelled_entries[1]
+                .meta
+                .as_ref()
+                .and_then(|m| m.get("asterStatus"))
+                .and_then(|v| v.as_str()),
+            Some("cancelled")
+        );
     }
 }

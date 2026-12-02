@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from drive_shop_multiturn import (  # noqa: E402
     answer_dialogs,
+    SET_TAB_FONT,
     capture,
     find_wid,
     keystroke_raw,
@@ -207,6 +208,7 @@ def main() -> int:
             [
                 "#!/bin/bash",
                 "set -euo pipefail",
+                SET_TAB_FONT,
                 f"export PATH='{bin_dir}':\"$PATH\"",
                 config_line,
                 f"cd '{ws}'",
@@ -358,6 +360,7 @@ def main() -> int:
             [
                 "#!/bin/bash",
                 "set -euo pipefail",
+                SET_TAB_FONT,
                 f"export PATH='{bin_dir}':\"$PATH\"",
                 config_line,
                 f"cd '{ws}'",

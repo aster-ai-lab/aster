@@ -458,7 +458,7 @@ impl AsterCodeAgent {
         self.emit_goal_setup_activity(session_id, None).await;
         let bound = match outcome {
             SetupRace::Cancelled => {
-                return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))
+                return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
             }
             SetupRace::TimedOut(stage) => {
                 tracing::warn!(session_id = %key, ?stage, elapsed_ms = started.elapsed().as_millis(), "Goal setup timed out");
@@ -481,7 +481,11 @@ impl AsterCodeAgent {
         };
         if let Some(bound) = bound {
             self.goals.lock().await.remove(&key);
-            self.emit_goal_status(session_id, &bound.reply).await;
+            let initial_active = bound.tick && bound.can_advance;
+            self.emit_goal_plan(session_id, session, initial_active)
+                .await;
+            self.emit_goal_status_for_session(session_id, session, &bound.reply, initial_active)
+                .await;
             if !bound.tick {
                 drop(turn_permit);
                 return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
@@ -498,11 +502,18 @@ impl AsterCodeAgent {
                     crate::goal::BoundGoalStep::Finished
                     | crate::goal::BoundGoalStep::Stopped(_) => {
                         drop(turn_permit.take());
+                        self.emit_goal_plan(session_id, session, false).await;
                         let report = crate::goal::bound_slice_report(session, None, language)
                             .await
                             .map_err(goal_error)?;
-                        self.emit_goal_report(session_id, report, &mut last_report)
-                            .await;
+                        self.emit_goal_report(
+                            session_id,
+                            session,
+                            report.text,
+                            false,
+                            &mut last_report,
+                        )
+                        .await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                 };
@@ -521,20 +532,29 @@ impl AsterCodeAgent {
                 {
                     aster_core::GoalTickStream::Decided(decision) => {
                         drop(permit);
-                        self.emit_goal_status(session_id, language.decision(decision))
-                            .await;
+                        self.emit_goal_plan(session_id, session, false).await;
+                        self.emit_goal_status_for_session(
+                            session_id,
+                            session,
+                            language.decision(decision),
+                            false,
+                        )
+                        .await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Replayed(snapshot) => {
                         drop(permit);
+                        self.emit_goal_plan(session_id, session, false).await;
                         let report =
                             crate::goal::bound_slice_report(session, Some(&snapshot.id), language)
                                 .await
                                 .map_err(goal_error)?;
-                        self.emit_goal_status(session_id, report).await;
+                        self.emit_goal_status_for_session(session_id, session, report.text, false)
+                            .await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Started(stream) => {
+                        self.emit_goal_plan(session_id, session, true).await;
                         self.emit_text(session_id, "\n\n", false).await;
                         let run_id = stream.run.as_ref().map(|run| run.id().to_string());
                         let (response, returned_permit) = self
@@ -570,8 +590,22 @@ impl AsterCodeAgent {
                 let report = crate::goal::bound_slice_report(session, run_id.as_deref(), language)
                     .await
                     .map_err(goal_error)?;
-                self.emit_goal_report(session_id, report, &mut last_report)
+                let will_continue = response.is_ok()
+                    && response
+                        .as_ref()
+                        .is_ok_and(|r| r.stop_reason != acp::StopReason::Cancelled)
+                    && returned_permit.is_some()
+                    && report.can_advance;
+                self.emit_goal_plan(session_id, session, will_continue)
                     .await;
+                self.emit_goal_report(
+                    session_id,
+                    session,
+                    report.text,
+                    will_continue,
+                    &mut last_report,
+                )
+                .await;
                 let response = response?;
                 if response.stop_reason == acp::StopReason::Cancelled {
                     return Ok(response);
@@ -628,11 +662,19 @@ impl AsterCodeAgent {
     async fn emit_goal_report(
         &self,
         session_id: &acp::SessionId,
+        session: &AgentSession,
         report: String,
+        mark_active_in_progress: bool,
         previous: &mut String,
     ) {
         if report != *previous {
-            self.emit_goal_status(session_id, &report).await;
+            self.emit_goal_status_for_session(
+                session_id,
+                session,
+                &report,
+                mark_active_in_progress,
+            )
+            .await;
             *previous = report;
         }
     }
@@ -745,6 +787,8 @@ impl AsterCodeAgent {
         }?;
         if writes {
             self.goals.lock().await.remove(&session_id);
+            let acp_session_id = acp::SessionId::new(session_id);
+            self.emit_goal_plan(&acp_session_id, &session, false).await;
         }
         Ok(acp::ExtResponse::new(raw.into()))
     }

@@ -131,6 +131,7 @@ async fn explicit_new_goals_use_default_bounds_and_trusted_disable_wins() {
         .unwrap()
         .unwrap();
         assert!(reply.tick);
+        assert_eq!(reply.can_advance, !disabled);
         provider.await.unwrap();
         let view = session.goal_definition().unwrap().unwrap();
         assert_eq!(view.goal.description, "Explicit user outcome");
@@ -202,6 +203,7 @@ async fn chinese_goal_status_is_concise_and_does_not_claim_completion_when_pause
         "目标已暂停\n已完成 0/1 项。\n发送 /goal resume 可继续执行。"
     );
     assert!(!paused.tick);
+    assert!(!paused.can_advance);
     let cleared = apply_bound_goal(&session, &GoalOp::Clear, language, async |_| {})
         .await
         .unwrap()
@@ -1728,6 +1730,7 @@ async fn goal_resume_reconciles_clean_orphan_slice_and_fails_closed_on_unsettled
     .await
     .unwrap()
     .unwrap();
+    assert!(!refused.can_advance);
     assert!(
         !refused.tick,
         "unsettled NeverReplay tool.prepared must fail closed and refuse resume ticking"
@@ -1973,6 +1976,191 @@ async fn goal_verify_step_events_emit_verifying_setup_activity_without_affecting
             assert_eq!(second.0, "aster/goal/setup_activity");
             assert!(second.1["stage"].is_null());
             assert!(rx.try_recv().is_err());
+
+            session.close().await;
+            agent_task.abort();
+            client_task.abort();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn goal_status_and_typed_plan_emit_todolist_plan_and_structured_steps() {
+    use std::rc::Rc;
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+    struct CaptureSessionClient(tokio::sync::mpsc::UnboundedSender<acp::SessionUpdate>);
+
+    #[async_trait::async_trait(?Send)]
+    impl acp::Client for CaptureSessionClient {
+        async fn request_permission(
+            &self,
+            _args: acp::RequestPermissionRequest,
+        ) -> acp::Result<acp::RequestPermissionResponse> {
+            Err(acp::Error::method_not_found())
+        }
+        async fn session_notification(&self, args: acp::SessionNotification) -> acp::Result<()> {
+            let _ = self.0.send(args.update);
+            Ok(())
+        }
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut launch = test_launch(Some(root.path().join("sessions")));
+            launch.workspace = root.path().into();
+            let mut policy = crate::goal::default_continuation_policy(
+                crate::goal::host_clock_ms().unwrap(),
+            )
+            .unwrap();
+            policy.automatic_enabled = false;
+            launch.config.goal_control = Some(policy);
+            let host = Rc::new(AsterCodeAgent::new(launch));
+            let (agent_duplex, client_duplex) = tokio::io::duplex(64 * 1024);
+            let (agent_read, agent_write) = tokio::io::split(agent_duplex);
+            let (client_read, client_write) = tokio::io::split(client_duplex);
+            let (agent_conn, agent_io) = acp::AgentSideConnection::new(
+                Rc::clone(&host),
+                agent_write.compat_write(),
+                agent_read.compat(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+            );
+            host.set_client(Rc::new(agent_conn));
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let (_client_conn, client_io) = acp::ClientSideConnection::new(
+                CaptureSessionClient(tx),
+                client_write.compat_write(),
+                client_read.compat(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+            );
+            let agent_task = tokio::task::spawn_local(async move {
+                let _ = agent_io.await;
+            });
+            let client_task = tokio::task::spawn_local(async move {
+                let _ = client_io.await;
+            });
+
+            let id = host
+                .new_session(
+                    acp::NewSessionRequest::new(root.path()).meta(
+                        serde_json::json!({"asterEngineering":{"policy":"none"}})
+                            .as_object()
+                            .cloned(),
+                    ),
+                )
+                .await
+                .unwrap()
+                .session_id;
+            let session = host
+                .sessions
+                .lock()
+                .await
+                .get(id.0.as_ref())
+                .unwrap()
+                .session
+                .clone();
+            let workspace = WorkspaceServices::local(session.workspace())
+                .workspace_ref()
+                .clone();
+            let create = serde_json::json!({
+                "kind": "create", "operation_id": "op-create",
+                "goal_id": "g-todo", "session_id": id.0.as_ref(),
+                "workspace": workspace,
+                "goal": {
+                    "description": "Ship todo list", "success_criteria": ["All 2 steps pass"],
+                    "progress": 0.0, "achieved": false, "created_at": 1, "achieved_at": null,
+                },
+                "non_goals": [], "scope_fact_sequences": [], "work_policy_digest": null,
+                "expected_goal_revision": null, "expected_plan_revision": null,
+                "expected_goal_sequence": null,
+            });
+            let created = ext(&host, "aster/goal/definition", create).await.unwrap();
+            let mut propose = goal_ref("propose_plan", "op-propose", &created);
+            propose["proposal_sequence"] = serde_json::Value::Null;
+            propose["plan"] = serde_json::json!({
+                "goal": "Ship todo list", "complexity": "Medium", "required_tools": [],
+                "estimated_steps": 2,
+                "steps": [
+                    {"id": "s1", "content": "保护未提交改动并刷新现状\n附带详细说明", "status": "pending", "priority": "high", "success_criteria": "step 1 verified"},
+                    {"id": "s2", "content": "修复缺陷并跑通定向测试", "status": "pending", "priority": "medium", "dependencies": ["s1"], "success_criteria": "step 2 verified"},
+                ],
+            });
+            let proposed = ext(&host, "aster/goal/plan", propose).await.unwrap();
+            let mut accept = goal_ref("accept_plan", "op-accept", &proposed);
+            accept["plan"] = serde_json::Value::Null;
+            accept["proposal_sequence"] = proposed["plan_fact_sequence"].clone();
+            ext(&host, "aster/goal/plan", accept).await.unwrap();
+
+            // Drain earlier updates then invoke `/goal status`.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            while rx.try_recv().is_ok() {}
+            let _ = prompt(&host, &id, "/goal status").await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+            let mut saw_plan = None;
+            let mut saw_steps = None;
+            while let Ok(update) = rx.try_recv() {
+                match update {
+                    acp::SessionUpdate::Plan(plan) => saw_plan = Some(plan),
+                    acp::SessionUpdate::AgentMessageChunk(chunk)
+                        if chunk
+                            .meta
+                            .as_ref()
+                            .and_then(|m| m.get("asterGoalStatus"))
+                            .and_then(|v| v.as_bool())
+                            == Some(true) =>
+                    {
+                        saw_steps = chunk
+                            .meta
+                            .as_ref()
+                            .and_then(|m| m.get("asterGoalSteps"))
+                            .cloned();
+                    }
+                    _ => {}
+                }
+            }
+            let plan = saw_plan.expect("/goal status must emit SessionUpdate::Plan");
+            assert_eq!(plan.entries.len(), 2);
+            assert_eq!(plan.entries[0].content, "保护未提交改动并刷新现状");
+            assert_eq!(plan.entries[0].status, acp::PlanEntryStatus::Pending);
+            assert_eq!(plan.entries[1].content, "修复缺陷并跑通定向测试");
+            assert_eq!(plan.entries[1].status, acp::PlanEntryStatus::Pending);
+
+            let steps = saw_steps
+                .expect("/goal status must attach asterGoalSteps")
+                .as_array()
+                .unwrap()
+                .clone();
+            assert_eq!(steps.len(), 2);
+            assert_eq!(steps[0]["label"], "保护未提交改动并刷新现状");
+            assert_eq!(steps[0]["status"], "pending");
+            assert_eq!(steps[1]["label"], "修复缺陷并跑通定向测试");
+            assert_eq!(steps[1]["status"], "pending");
+
+            // `/goal clear` transitions unfinished steps to cancelled so TodoPane auto-hides.
+            let _ = prompt(&host, &id, "/goal clear").await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let mut cleared_plan = None;
+            while let Ok(update) = rx.try_recv() {
+                if let acp::SessionUpdate::Plan(plan) = update {
+                    cleared_plan = Some(plan);
+                }
+            }
+            let cleared_plan = cleared_plan.expect("/goal clear must emit updated SessionUpdate::Plan");
+            assert_eq!(cleared_plan.entries[0].status, acp::PlanEntryStatus::Completed);
+            assert_eq!(
+                cleared_plan.entries[0]
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.get("asterStatus"))
+                    .and_then(|v| v.as_str()),
+                Some("cancelled")
+            );
 
             session.close().await;
             agent_task.abort();

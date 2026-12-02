@@ -17,7 +17,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::subagent::format_subagent_meta;
 use crate::appearance::AppearanceConfig;
-use crate::render::line_utils::truncate_str;
+use crate::render::line_utils::{truncate_line, truncate_str};
 use crate::scrollback::block::BlockContent;
 use crate::scrollback::types::{AccentStyle, BlockContext, BlockOutput, DisplayMode};
 use crate::theme::Theme;
@@ -173,7 +173,7 @@ impl BlockContent for SubagentBlock {
             theme.muted().add_modifier(Modifier::BOLD)
         };
         let muted = theme.muted();
-        let w = ctx.width as usize;
+        let w = ctx.content_width();
 
         let line = match (&self.kind, self.is_background) {
             (SubagentBlockKind::Started, bg) => {
@@ -189,63 +189,82 @@ impl BlockContent for SubagentBlock {
                     self.role.as_deref(),
                     self.model.as_deref(),
                 );
-                // "Subagent running: " / "Subagent started: " = 18 chars
-                let overhead = 18 + meta.width() + activity_suffix.width();
-                let desc = quoted_desc(&self.description, w.saturating_sub(overhead));
+                // Keep the task identifiable even when its activity or model name is long.
+                let available = w.saturating_sub("Subagent ".len() + verb.len());
+                let reserved = (meta.width() + activity_suffix.width()).min(available / 2);
+                let desc = quoted_desc(&self.description, available - reserved);
                 let mut spans = vec![
                     Span::styled("Subagent ", bold),
                     Span::styled(verb, muted),
                     Span::styled(desc, muted),
                 ];
                 if !activity_suffix.is_empty() {
-                    spans.push(Span::styled(activity_suffix, muted));
+                    spans.push(Span::styled(
+                        activity_suffix,
+                        ratatui::style::Style::default().fg(theme.accent_running),
+                    ));
                 }
                 spans.push(Span::styled(meta, muted));
                 Line::from(spans)
             }
-            // Completed: Subagent completed in Xs: "description"
+            // Completed: ✓ Subagent completed in Xs: "description"
             (SubagentBlockKind::Completed { elapsed }, _) => {
                 let time_str = format_duration(*elapsed);
-                // "Subagent completed in Xs: " = 26 + time_str.len()
-                let prefix_len = 26 + time_str.len();
+                let check = format!("{} ", crate::glyphs::check_mark());
+                let status = format!("completed in {time_str}: ");
+                let prefix_len = check.width() + "Subagent ".len() + status.width();
                 let desc = quoted_desc(&self.description, w.saturating_sub(prefix_len));
                 Line::from(vec![
+                    Span::styled(
+                        check,
+                        ratatui::style::Style::default().fg(theme.accent_success),
+                    ),
                     Span::styled("Subagent ", bold),
-                    Span::styled(format!("completed in {time_str}: "), muted),
+                    Span::styled(status, muted),
                     Span::styled(desc, muted),
                 ])
             }
-            // Failed: Subagent failed in Xs: "description"
+            // Failed: ✗ Subagent failed in Xs (err): "description"
             (SubagentBlockKind::Failed { elapsed, error }, _) => {
                 let time_str = format_duration(*elapsed);
+                let cross = format!("{} ", crate::glyphs::ballot_x());
+                let status = format!("failed in {time_str}");
+                let available =
+                    w.saturating_sub(cross.width() + "Subagent ".len() + status.width() + 2);
+                let name_reserve = (self.description.width() + 2).min(available.div_ceil(2));
+                let error_room = (available - name_reserve).saturating_sub(" ()".len());
                 let detail = error
                     .as_deref()
-                    .map(|e| format!(" ({e})"))
+                    .and_then(|e| e.lines().next())
+                    .filter(|e| !e.is_empty() && error_room > 0)
+                    .map(|e| format!(" ({})", truncate_str(e, error_room)))
                     .unwrap_or_default();
-                let prefix_len = 21 + time_str.len() + detail.len();
-                let desc = quoted_desc(&self.description, w.saturating_sub(prefix_len));
+                let desc = quoted_desc(&self.description, available.saturating_sub(detail.width()));
+                let err_style = ratatui::style::Style::default().fg(theme.accent_error);
                 Line::from(vec![
+                    Span::styled(cross, err_style),
                     Span::styled("Subagent ", bold),
-                    Span::styled(format!("failed in {time_str}{detail}: "), muted),
+                    Span::styled(status, err_style),
+                    Span::styled(format!("{detail}: "), err_style),
                     Span::styled(desc, muted),
                 ])
             }
             // Cancelled: Subagent cancelled in Xs: "description"
             (SubagentBlockKind::Cancelled { elapsed }, _) => {
                 let time_str = format_duration(*elapsed);
-                // "Subagent cancelled in Xs: " = 26 + time_str.len()
-                let prefix_len = 26 + time_str.len();
+                let status = format!("cancelled in {time_str}: ");
+                let prefix_len = "Subagent ".len() + status.width();
                 let desc = quoted_desc(&self.description, w.saturating_sub(prefix_len));
                 Line::from(vec![
                     Span::styled("Subagent ", bold),
-                    Span::styled(format!("cancelled in {time_str}: "), muted),
+                    Span::styled(status, muted),
                     Span::styled(desc, muted),
                 ])
             }
         };
 
         BlockOutput {
-            lines: vec![line.into()],
+            lines: vec![truncate_line(line, w).into()],
         }
     }
 
@@ -306,5 +325,52 @@ impl BlockContent for SubagentBlock {
     fn is_groupable(&self) -> bool {
         // Background terminal rows are notifications independent of the parent's turn.
         !self.is_background || matches!(self.kind, SubagentBlockKind::Started)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> BlockContext {
+        BlockContext {
+            mode: DisplayMode::Collapsed,
+            is_running: false,
+            width: 100,
+            raw: false,
+            max_lines: None,
+            appearance: std::sync::Arc::new(AppearanceConfig::default()),
+            is_selected: false,
+            cwd: None,
+        }
+    }
+
+    #[test]
+    fn subagent_completed_and_failed_carry_status_glyphs() {
+        let ok = SubagentBlock::completed("Audit D2/D3", "child-1", Duration::from_secs(11));
+        let ok_out = ok.output(&ctx());
+        let ok_text = crate::scrollback::types::line_plain_text(&ok_out.lines[0].content);
+        assert!(
+            ok_text.starts_with(crate::glyphs::check_mark()),
+            "{ok_text:?}"
+        );
+        assert!(ok_text.contains("Subagent completed in 11s"), "{ok_text:?}");
+
+        let fail = SubagentBlock::failed(
+            "Run e2e",
+            "child-2",
+            Duration::from_secs(5),
+            Some("timeout".into()),
+        );
+        let fail_out = fail.output(&ctx());
+        let fail_text = crate::scrollback::types::line_plain_text(&fail_out.lines[0].content);
+        assert!(
+            fail_text.starts_with(crate::glyphs::ballot_x()),
+            "{fail_text:?}"
+        );
+        assert!(
+            fail_text.contains("failed in 5.0s (timeout)"),
+            "{fail_text:?}"
+        );
     }
 }

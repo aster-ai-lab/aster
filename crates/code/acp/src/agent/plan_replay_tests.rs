@@ -99,8 +99,69 @@ impl acp::Client for Host {
     }
 }
 
+fn accept_replay_goal(session: &AgentSession) {
+    use aster_core::goal_control::{GoalCommandKindV1, GoalDefinitionCommandV1, GoalPlanCommandV1};
+    use aster_core::planning::{AgentGoal, Complexity, ExecutionPlan, Task};
+
+    let goal = session
+        .apply_goal_definition(GoalDefinitionCommandV1 {
+            kind: GoalCommandKindV1::Create,
+            operation_id: "create".into(),
+            goal_id: "ship".into(),
+            session_id: session.session_id().into(),
+            workspace: aster_core::workspace::WorkspaceServices::local(session.workspace())
+                .workspace_ref()
+                .clone(),
+            goal: AgentGoal::new("Ship").with_criteria(vec!["Verified".into()]),
+            non_goals: vec![],
+            scope_fact_sequences: session.goal_scope_sequences().unwrap(),
+            work_policy_digest: session.work_policy_digest().unwrap(),
+            expected_goal_revision: None,
+            expected_plan_revision: None,
+            expected_goal_sequence: None,
+            import_source: None,
+        })
+        .unwrap();
+    let mut plan = ExecutionPlan::new("Ship", Complexity::Simple);
+    plan.add_step(Task::new("verify", "Verify release").with_success_criteria("Verified"));
+    let proposal = GoalPlanCommandV1 {
+        kind: GoalCommandKindV1::ProposePlan,
+        operation_id: "propose".into(),
+        goal_id: goal.binding.goal_id,
+        session_id: goal.binding.session_id,
+        workspace: goal.binding.workspace,
+        work_policy_digest: goal.binding.work_policy_digest,
+        expected_goal_revision: goal.binding.goal_revision,
+        expected_plan_revision: None,
+        expected_goal_sequence: goal.goal_sequence,
+        plan: Some(plan),
+        proposal_sequence: None,
+    };
+    let proposed = session.apply_goal_plan(proposal.clone()).unwrap();
+    session
+        .apply_goal_plan(GoalPlanCommandV1 {
+            kind: GoalCommandKindV1::AcceptPlan,
+            operation_id: "accept".into(),
+            expected_plan_revision: proposed.plan_revision,
+            expected_goal_sequence: proposed.goal_sequence,
+            plan: None,
+            proposal_sequence: proposed.plan_fact_sequence,
+            ..proposal
+        })
+        .unwrap();
+}
+
 #[tokio::test]
 async fn load_replay_publishes_the_resumed_typed_plan() {
+    exercise_plan_replay(false).await;
+}
+
+#[tokio::test]
+async fn load_replay_prefers_an_unfinished_accepted_goal_over_the_run_checklist() {
+    exercise_plan_replay(true).await;
+}
+
+async fn exercise_plan_replay(with_bound_goal: bool) {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -259,6 +320,9 @@ async fn load_replay_publishes_the_resumed_typed_plan() {
                         .await;
                 }
             }
+            if with_bound_goal {
+                accept_replay_goal(&current_session);
+            }
             current_session.save().await.unwrap();
             let saved = timeout(Duration::from_secs(5), async {
                 loop {
@@ -332,26 +396,17 @@ async fn load_replay_publishes_the_resumed_typed_plan() {
             let notification = replayed.last().unwrap();
             assert_eq!(notification["update"]["sessionUpdate"], "plan");
             assert_eq!(notification["_meta"]["isReplay"], true);
-            assert_eq!(notification["_meta"]["origin"], "core.plan_projection");
-            assert!(notification["_meta"]["entryId"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("plan:")));
-            assert!(notification["_meta"]["digest"].as_str().is_some());
-            let entries = notification["update"]["entries"].as_array().unwrap();
-            assert_eq!(entries.len(), 6);
-            for (entry, (id, status)) in entries.iter().zip([
-                ("pending", "pending"),
-                ("active", "in_progress"),
-                ("done", "completed"),
-                ("failed", "failed"),
-                ("skipped", "skipped"),
-                ("cancelled", "cancelled"),
-            ]) {
-                assert_eq!(entry["_meta"]["id"], id);
-                let actual = entry["_meta"]["asterStatus"]
-                    .as_str()
-                    .unwrap_or_else(|| entry["status"].as_str().unwrap());
-                assert_eq!(actual, status);
+            if with_bound_goal {
+                assert_eq!(notification["_meta"]["origin"], "core.goal_plan");
+                assert_eq!(notification["_meta"]["entryId"], "goal-plan:ship");
+                assert_eq!(notification["_meta"]["planRevision"], 1);
+                let entries = notification["update"]["entries"].as_array().unwrap();
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0]["_meta"]["id"], "verify");
+                assert_eq!(entries[0]["_meta"]["source"], "goal");
+                assert_eq!(entries[0]["status"], "pending");
+            } else {
+                assert_ordinary_plan(notification);
             }
             // Terminal children plus a checkpoint-running child that resume
             // fail-closes to stopped (no live canceller restored).
@@ -379,12 +434,52 @@ async fn load_replay_publishes_the_resumed_typed_plan() {
                 .await
                 .is_err());
 
+            if with_bound_goal {
+                let mut clear = crate::goal::bound_tick_command(&resumed).unwrap().unwrap();
+                clear.kind = aster_core::goal_control::GoalCommandKindV1::Cancel;
+                clear.operation_id = "clear".into();
+                resumed.apply_goal_control(clear).unwrap();
+                agent
+                    .replay_loaded_plan(&session_id, &resumed)
+                    .await
+                    .unwrap();
+                let cleared = timeout(Duration::from_secs(5), packets.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_ordinary_plan(&cleared);
+            }
             resumed.close().await;
             for task in io {
                 task.abort();
             }
         })
         .await;
+}
+
+fn assert_ordinary_plan(notification: &Value) {
+    assert_eq!(notification["_meta"]["isReplay"], true);
+    assert_eq!(notification["_meta"]["origin"], "core.plan_projection");
+    assert!(notification["_meta"]["entryId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("plan:")));
+    assert!(notification["_meta"]["digest"].as_str().is_some());
+    let entries = notification["update"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 6);
+    for (entry, (id, status)) in entries.iter().zip([
+        ("pending", "pending"),
+        ("active", "in_progress"),
+        ("done", "completed"),
+        ("failed", "failed"),
+        ("skipped", "skipped"),
+        ("cancelled", "cancelled"),
+    ]) {
+        assert_eq!(entry["_meta"]["id"], id);
+        let actual = entry["_meta"]["asterStatus"]
+            .as_str()
+            .unwrap_or_else(|| entry["status"].as_str().unwrap());
+        assert_eq!(actual, status);
+    }
 }
 
 fn replay_entry(

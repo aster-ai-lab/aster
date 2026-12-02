@@ -74,7 +74,7 @@ $env:Path = "$bin;$env:Path"
 aster --version
 ```
 
-安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`（当前稳定发布：`aster-cli v0.4.7` / Core & ACP `9.3.7`）。
+安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`（此源码版本为 `aster-cli v0.4.8` / Core & ACP `9.3.8`）。
 两个可执行文件需要保持配套。另指定 ACP 路径时使用 `ASTER_ACP_AGENT_BIN`。
 Linux 归档分 x86_64 与 arm64，安装器优先选择不依赖宿主机 glibc 的静态 musl 配对包（`linux-musl` / `linux-musl-arm64`）；glibc 兼容归档基线为 2.31（`linux` / `linux-arm64`，另有与 `linux` 字节一致的 `kylin-x86_64` 具名通道）。独立发布的 `aster-acp` 同样提供 `linux-musl` / `linux-musl-arm64` 静态包。解压后将两个程序与 `embedding/` 保留在同一目录。
 
@@ -122,6 +122,16 @@ $env:OPENAI_API_KEY = '你的 API 密钥'
 cd /path/to/your/project
 aster
 ```
+
+终端负责绘制 Aster 的文字。先在运行终端的机器上安装 [Fira Code](https://github.com/tonsky/FiraCode)，再为运行 Aster 的窗口选择字体。
+
+| 终端 | Fira Code 设置 |
+| --- | --- |
+| macOS 终端、iTerm2 | 在「设置 → 描述文件（Profiles）→ 文本」中，将该配置的字体设为 `Fira Code`。 |
+| Windows Terminal | 在当前配置文件的「外观 → 字体」中选择 `Fira Code`，也可在该配置的 JSON 中设置 `"font": { "face": "Fira Code" }`。 |
+| kitty | 运行 `kitty -o 'font_family=Fira Code' aster`，为本次启动的窗口指定字体。 |
+
+在本仓库的 macOS 终端标签页中，也可运行 `osascript scripts/terminal-fira-code.applescript "$(tty)"`。脚本只为当前标签页设置字体，成功时输出 `FiraCode-Regular`。
 
 指定工作区、模型或初始任务：
 

@@ -1012,8 +1012,7 @@ impl AgentView {
             && key.kind != KeyEventKind::Release
             && key!('t', CONTROL).matches(key)
         {
-            self.todo.overlay.toggle();
-            self.todo.on_state_change();
+            self.todo.toggle_user();
             if self.todo.overlay.focused {
                 self.set_active_pane(AgentPane::Todo, false);
             } else if self.active_pane == AgentPane::Todo {

@@ -172,18 +172,18 @@ async fn a_legacy_record_without_a_snapshot_refuses_instead_of_creating_an_empty
 }
 
 #[tokio::test]
-async fn a_foreign_existing_record_and_corrupt_local_record_share_not_found() {
+async fn foreign_and_missing_records_share_not_found_and_corrupt_local_facts_report_why() {
     let root = tempfile::tempdir().expect("workspace");
     let foreign = tempfile::tempdir().expect("foreign");
     record(foreign.path(), "existing");
     let bad = record(root.path(), "bad");
-    std::fs::write(bad, b"corrupt").expect("corrupt");
+    let mut corrupted = std::fs::read(&bad).unwrap();
+    let fact = json!({"seq":2,"type":"model.turn","key":"model:1:0",
+                      "payload":{"kind":"text","text":17}});
+    corrupted.extend_from_slice(format!("{fact}\n").as_bytes());
+    std::fs::write(&bad, &corrupted).unwrap();
     let agent = agent_without_model(root.path());
-    for (id, cwd) in [
-        ("existing", foreign.path()),
-        ("bad", root.path()),
-        ("missing", root.path()),
-    ] {
+    for (id, cwd) in [("existing", foreign.path()), ("missing", root.path())] {
         let error = agent
             .load_session(acp::LoadSessionRequest::new(id, cwd.to_owned()))
             .await
@@ -193,6 +193,19 @@ async fn a_foreign_existing_record_and_corrupt_local_record_share_not_found() {
             serde_json::to_value(acp::Error::resource_not_found(None)).expect("not found")
         );
     }
+    let error = agent
+        .load_session(acp::LoadSessionRequest::new("bad", root.path().to_owned()))
+        .await
+        .expect_err("corrupt facts must stop recovery");
+    assert_eq!(
+        error,
+        acp::Error::new(
+            acp::ErrorCode::InvalidParams.into(),
+            "Session fact record is invalid. Automatic recovery stopped."
+        )
+    );
+    assert_eq!(std::fs::read(&bad).unwrap(), corrupted);
+    assert!(agent.sessions.lock().await.is_empty());
     assert!(agent.core_agent.lock().await.is_none());
     assert!(agent.config_mcp.lock().await.is_none());
 }
