@@ -2154,6 +2154,16 @@ mod tests {
 
     #[test]
     fn drain_scroll_honors_page_flip_setting() {
+        fn assert_prompt_selected(scrollback: &ScrollbackState) {
+            let selected = scrollback
+                .selected()
+                .and_then(|index| scrollback.entry(index));
+            assert!(matches!(
+                selected.map(|entry| &entry.block),
+                Some(RenderBlock::UserPrompt(prompt)) if prompt.text == "go"
+            ));
+        }
+
         fn app_at_bottom() -> AppView {
             let mut app = test_app_with_agent();
             let agent = app.agents.get_mut(&AgentId(0)).unwrap();
@@ -2167,6 +2177,7 @@ mod tests {
             app
         }
 
+        crate::appearance::cache::set_show_thinking_blocks(true);
         crate::appearance::cache::set_page_flip_on_send(false);
         let mut app = app_at_bottom();
         let bottom = test_agent(&app, AgentId(0)).scrollback.scroll_offset();
@@ -2175,7 +2186,7 @@ mod tests {
         assert!(sb.is_follow_mode());
         assert!(!sb.is_follow_preserve_scroll());
         assert_eq!(sb.scroll_offset(), bottom);
-        assert_eq!(sb.selected(), Some(sb.len() - 1));
+        assert_prompt_selected(sb);
 
         let mut app = app_at_bottom();
         let agent = app.agents.get_mut(&AgentId(0)).unwrap();
@@ -2185,7 +2196,7 @@ mod tests {
         let sb = &test_agent(&app, AgentId(0)).scrollback;
         assert!(!sb.is_follow_mode());
         assert_eq!(sb.scroll_offset(), reading);
-        assert_eq!(sb.selected(), Some(sb.len() - 1));
+        assert_prompt_selected(sb);
 
         crate::appearance::cache::set_page_flip_on_send(true);
         let mut app = app_at_bottom();
@@ -2193,7 +2204,7 @@ mod tests {
         let sb = &test_agent(&app, AgentId(0)).scrollback;
         assert!(sb.is_follow_mode());
         assert!(sb.is_follow_preserve_scroll());
-        assert_eq!(sb.selected(), Some(sb.len() - 1));
+        assert_prompt_selected(sb);
 
         crate::appearance::cache::set_page_flip_on_send(
             aster_shell::agent::config::UiConfig::PAGE_FLIP_ON_SEND_DEFAULT,

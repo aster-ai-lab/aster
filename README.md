@@ -74,7 +74,7 @@ $env:Path = "$bin;$env:Path"
 aster --version
 ```
 
-本版 CLI 为 `0.4.9`，内含 Core／ACP `9.3.9`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.4.9](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.4.9) · [Core／ACP 9.3.9](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.9) · [发布说明](crates/code/manual/RELEASE_9.3.9.md)
+本版 CLI 为 `0.4.10`，内含 Core／ACP `9.3.9`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.4.10](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.4.10) · [Core／ACP 9.3.9](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.9) · [发布说明](crates/code/manual/RELEASE_9.3.9.md)
 
 安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`。手动解压 CLI 归档时，将两个程序和 `embedding/` 保留在同一目录。用 `ASTER_ACP_AGENT_BIN` 指定 ACP 路径时，分别对 `aster` 和指定的 ACP 可执行文件运行 `--build-id`，核对结果一致。
 

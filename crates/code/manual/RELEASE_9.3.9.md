@@ -1,4 +1,4 @@
-# Core and ACP 9.3.9 and Aster CLI 0.4.9
+# Core and ACP 9.3.9 and Aster CLI 0.4.10
 
 ## Terminal rendering
 
@@ -11,4 +11,4 @@
 
 ## Distribution
 
-Core and ACP share `aster-acp-v9.3.9`. Core is available as a Rust library in the tagged source. The versioned `aster-cli-v0.4.9` archives ship a matching `aster` and `aster-acp` pair with offline embedding assets. The repository [release governance](../../../docs/release-governance.md) defines the packaging and channel rules.
+Core and ACP share `aster-acp-v9.3.9`. Core is available as a Rust library in the tagged source. The versioned `aster-cli-v0.4.10` archives ship a matching `aster` and `aster-acp` pair with offline embedding assets. The repository [release governance](../../../docs/release-governance.md) defines the packaging and channel rules.

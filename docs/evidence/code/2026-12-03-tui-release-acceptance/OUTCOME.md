@@ -15,6 +15,12 @@ The host was macOS arm64 with `rustc 1.97.1`. The native fixtures used a loopbac
 | Paired macOS Terminal with Fira Code before the final Bash bridge adjustment | 10 passed. Included Chinese draft, 96-column and 68-column frames, resize, active Tasks and child state, and the full Goal snapshot on request. |
 | Paired recovery fixtures before the final Bash bridge adjustment | 10 passed. Included known and unknown side effects, cold Goal recovery, cancellation and reopening, and the cause shown for a corrupt fact record. |
 
+The next paired run passed 48 shipped PTY scenarios with two existing ignores, plus 12 hermetic scenarios. Core completed 6,144 tests successfully and reproduced the same 22 failed test names as 9.3.8, with 35 ignored. The serial ACP run passed 579 tests with 10 ignored.
+
+The Pager suite exposed a test that selected by the old trailing entry ordinal after the thought placeholder moved. The scroll and follow-mode assertions stayed in place. Selection now checks the visible user entry with thinking explicitly enabled. The new-worktree cursor test also reproduced on the prior release's test binary. Its render and cursor assertion now use the same explicit theme, with RGB and terminal-native cursor checks.
+
+The repeat `cargo test --locked --no-fail-fast -p aster-pager -p aster-pager-render -p aster-pager-minimal -p aster-pager-diff -p aster-ratatui-inline -p aster-ratatui-textarea --lib` passed 12,269 tests with four existing ignores. CLI 0.4.10 is the release version after that qualification correction. The 0.4.9 candidate tag has no published package.
+
 ## Explicitly not claimed
 
 The local checkout contained other pre-existing changes. Published artifact qualification and local native fixtures have independently recorded identities. The visual observations cover the recorded macOS Terminal font and dimensions. Live streaming was exercised for built-in Bash in the supervised invocation path. The run-owned background-task fixture reached its running state, and the HTTP 429/503 fixtures entered their retry paths. Their terminal UI states were outside the observed runs.

@@ -19,8 +19,10 @@ const LABEL_PREFIX: &str = "Name (optional): ";
 ///
 /// The dialog grows with the typed label up to the available width, then scrolls the input viewport to keep the live cursor visible.
 pub fn render_new_worktree_dialog(area: Rect, buf: &mut Buffer, state: &NewWorktreeDialogState) {
-    let theme = Theme::current();
+    render_with_theme(area, buf, state, &Theme::current());
+}
 
+fn render_with_theme(area: Rect, buf: &mut Buffer, state: &NewWorktreeDialogState, theme: &Theme) {
     let dialog_width = dialog_width_for(area.width, state.label());
 
     if area.height < DIALOG_HEIGHT || area.width < 20 {
@@ -255,21 +257,27 @@ mod tests {
         state.set_label(&label);
         let cursor_byte = "xxxxxxxxxxxx中e\u{301}".len();
         let _ = state.set_cursor_byte(cursor_byte);
-        let mut buffer = Buffer::empty(area);
-        render_new_worktree_dialog(area, &mut buffer, &state);
-
-        // Cursor cell: `bg == text_primary` on RGB themes, SGR REVERSED
-        // where text_primary is Reset (which would match every untinted cell).
-        let theme = Theme::current();
-        let is_cursor = |cell: &ratatui::buffer::Cell| {
-            cell.modifier.contains(ratatui::style::Modifier::REVERSED)
-                || (theme.text_primary != ratatui::style::Color::Reset
-                    && cell.bg == theme.text_primary)
-        };
-        assert!(
-            (0..area.height)
-                .any(|y| { (0..area.width).any(|x| buffer.cell((x, y)).is_some_and(&is_cursor)) }),
-            "live cursor cell must remain visible",
-        );
+        for (theme, reverse) in [
+            (Theme::groknight(), false),
+            (Theme::terminal_default(), true),
+        ] {
+            let mut buffer = Buffer::empty(area);
+            render_with_theme(area, &mut buffer, &state, &theme);
+            let mut cursor_cells = buffer.content().iter().filter(|cell| {
+                if reverse {
+                    cell.modifier.contains(Modifier::REVERSED)
+                } else {
+                    cell.bg == theme.text_primary && cell.fg == theme.bg_dark
+                }
+            });
+            assert!(
+                cursor_cells.next().is_some(),
+                "live cursor must remain visible"
+            );
+            assert!(
+                cursor_cells.next().is_none(),
+                "only the cursor cell uses this style"
+            );
+        }
     }
 }
