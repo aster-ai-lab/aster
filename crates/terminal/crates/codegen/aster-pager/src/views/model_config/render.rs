@@ -4,10 +4,15 @@ use super::AccountImport;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use unicode_width::UnicodeWidthStr;
 
 use super::state::{DetailField, Focus, ModelConfigState};
 use crate::theme::Theme;
 use crate::views::modal_window::{self, ModalSizing, ModalWindowConfig, Shortcut};
+
+#[cfg(test)]
+#[path = "render_tests.rs"]
+mod tests;
 
 pub(crate) const MODAL_TITLE: &str = "Models";
 
@@ -258,7 +263,12 @@ fn paint(buf: &mut Buffer, area: Rect, state: &ModelConfigState) {
         }
         let focused = state.focus == Focus::Detail && state.detail_index == index;
         let style = if focused { selected } else { normal };
-        let text = field_line(state, *field, focused);
+        let text = field_line(
+            state,
+            *field,
+            focused,
+            right.width.saturating_sub(2) as usize,
+        );
         let shown = if focused {
             format!("> {text}")
         } else {
@@ -283,7 +293,7 @@ fn is_session(field: DetailField) -> bool {
     )
 }
 
-fn field_line(state: &ModelConfigState, field: DetailField, focused: bool) -> String {
+fn field_line(state: &ModelConfigState, field: DetailField, focused: bool, width: usize) -> String {
     let edited = focused
         .then(|| state.editing_text())
         .flatten()
@@ -318,7 +328,7 @@ fn field_line(state: &ModelConfigState, field: DetailField, focused: bool) -> St
             };
             format!("API key    {masked}")
         }
-        DetailField::ModelSummary(index) => model_summary(state, index),
+        DetailField::ModelSummary(index) => model_summary(state, index, width),
         DetailField::ModelId(_) => format!("    id       {}", shown(value(field))),
         DetailField::ModelName(_) => format!("    name     {}", shown(value(field))),
         DetailField::ModelBaseUrl(_) => {
@@ -366,7 +376,7 @@ fn connection_line(label: &str, value: &str, visible: bool, secret: bool) -> Str
     format!("    {label:<8} {value}")
 }
 
-fn model_summary(state: &ModelConfigState, index: usize) -> String {
+fn model_summary(state: &ModelConfigState, index: usize, width: usize) -> String {
     let Some(provider) = state.selected_provider() else {
         return "model".to_string();
     };
@@ -389,12 +399,27 @@ fn model_summary(state: &ModelConfigState, index: usize) -> String {
     } else {
         String::new()
     };
-    format!(
+    let full = format!(
         "{}. {}   {}   {tools}{ctx_badge}{default_mark}",
         index + 1,
         model.id,
         model.name
-    )
+    );
+    if full.width() <= width {
+        return full;
+    }
+
+    let star = if is_default { "\u{2605} " } else { "" };
+    let prefix = format!("{}. {star}", index + 1);
+    let badges = format!("{ctx_badge}  {tools}");
+    let suffix = if prefix.width() + model.id.width() + badges.width() <= width {
+        badges
+    } else {
+        ctx_badge
+    };
+    let id_width = width.saturating_sub(prefix.width() + suffix.width());
+    let id = crate::util::truncate_to_width(&model.id, id_width);
+    format!("{prefix}{id}{suffix}")
 }
 
 fn blank(value: &str, fallback: &str) -> String {

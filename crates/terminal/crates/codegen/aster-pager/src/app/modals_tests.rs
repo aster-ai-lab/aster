@@ -8,6 +8,66 @@ use crate::app::agent_view::AgentPane;
 use crate::app::agent_view::test_fixtures::make_agent;
 use crate::views::modal::ActiveModal;
 
+#[test]
+fn resume_preview_tracks_the_grouped_selection_and_folds_on_resize() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    use crate::app::app_view::SessionPickerEntry;
+    use crate::theme::Theme;
+
+    let entry = |id: &str, summary: &str, repo: &str| SessionPickerEntry {
+        id: id.into(),
+        summary: summary.into(),
+        updated_at: chrono::DateTime::UNIX_EPOCH,
+        created_at: chrono::DateTime::UNIX_EPOCH,
+        cwd: format!("/{repo}"),
+        hostname: None,
+        source: "local".into(),
+        model_id: Some("fixture/gpt".into()),
+        num_messages: 1,
+        last_active_at: None,
+        branch: None,
+        repo_name: repo.into(),
+        worktree_label: None,
+        last_turn_summary: None,
+        last_recap: None,
+        session_kind: None,
+        card_detail: None,
+    };
+
+    let mut agent = make_agent();
+    agent.session.cwd = "/fixture".into();
+    let mut modal = crate::views::modal::session_picker_modal(None);
+    let ActiveModal::SessionPicker { entries, state, .. } = &mut modal else {
+        panic!("expected a session picker");
+    };
+    // In modal order, the input's second entry comes first after its repo header.
+    *entries = Some(vec![
+        entry("other-session-id", "其他会话", "elsewhere"),
+        entry("fixture-session-id", "当前会话", "fixture"),
+    ]);
+    state.selected = 1;
+    agent.active_modal = Some(modal);
+
+    for (width, height, detail) in [(140, 40, true), (68, 18, false)] {
+        let area = Rect::new(0, 0, width, height);
+        let mut buffer = Buffer::empty(area);
+        agent.draw_active_modal(area, &mut buffer, Theme::default(), false);
+        let rows: Vec<String> = buffer
+            .content()
+            .chunks(width as usize)
+            .map(|cells| cells.iter().map(|cell| cell.symbol()).collect())
+            .collect();
+        assert!(rows.iter().any(|line| line.contains("Resume session")));
+        assert_eq!(
+            rows.iter().any(|line| line.contains("fixture-session-id")),
+            detail
+        );
+        assert!(!rows.iter().any(|line| line.contains("other-session-id")));
+    }
+}
+
 /// Ctrl+M, then Enter on a reasoning model: the effort sub-menu opens on the model's default effort row.
 #[test]
 fn arg_picker_effort_phase_opens_on_default_row() {

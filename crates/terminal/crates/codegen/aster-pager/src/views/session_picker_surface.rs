@@ -246,35 +246,8 @@ fn render_simple_session_picker_modal(
             .height
             .saturating_sub(separator_y.saturating_add(1).saturating_sub(content.y)),
     };
-    let show_detail_pane =
-        entries_area.width >= 90 && entries_area.height >= 6 && !filtered.is_empty();
-    let (list_area, scrollbar_x, detail_area) = if show_detail_pane {
-        let left_w = ((entries_area.width as usize * 54) / 100)
-            .max(40)
-            .min(entries_area.width.saturating_sub(32) as usize) as u16;
-        let list_rect = Rect {
-            width: left_w,
-            ..entries_area
-        };
-        let divider_x = entries_area.x + left_w;
-        let detail_x = divider_x.saturating_add(2);
-        let detail_w = entries_area.right().saturating_sub(detail_x);
-        (
-            list_rect,
-            left_w.saturating_sub(1).saturating_add(entries_area.x),
-            Some((
-                divider_x,
-                Rect {
-                    x: detail_x,
-                    y: entries_area.y,
-                    width: detail_w,
-                    height: entries_area.height,
-                },
-            )),
-        )
-    } else {
-        (entries_area, modal.inner_x + modal.inner_width - 1, None)
-    };
+    let (list_area, detail_area) =
+        session_picker_columns(entries_area, !ctx.loading && !filtered.is_empty());
     let built = crate::views::session_picker::build_session_entry_data(
         sessions,
         &filtered,
@@ -292,6 +265,18 @@ fn render_simple_session_picker_modal(
         })
         .collect();
     let current_repo = crate::views::session_picker::repo_name_from_cwd(&ctx.cwd.to_string_lossy());
+    let detail = detail_area.map(|area| {
+        let map = crate::views::session_picker::build_entry_map(
+            ctx.sessions,
+            None,
+            query,
+            true,
+            false,
+            ctx.source_filter,
+            Some(current_repo.as_str()),
+        );
+        (area, map)
+    });
     let (entries, non_selectable) = crate::views::session_picker::build_grouped_picker_entries(
         sessions,
         &filtered,
@@ -311,23 +296,15 @@ fn render_simple_session_picker_modal(
         Some(theme.bg_base),
         ctx.loading,
         ctx.tick,
-        scrollbar_x,
+        if detail.is_some() {
+            list_area.right() - 1
+        } else {
+            modal.inner_x + modal.inner_width - 1
+        },
     );
-    if let Some((divider_x, detail_rect)) = detail_area {
-        let div_style = ratatui::style::Style::default()
-            .fg(theme.gray_dim)
-            .bg(theme.bg_base);
-        for row in entries_area.y..entries_area.y + entries_area.height {
-            if let Some(cell) = buf.cell_mut((divider_x, row)) {
-                cell.set_symbol("\u{2502}");
-                cell.set_style(div_style);
-            }
-        }
-        if let Some(&orig_idx) = filtered.get(ctx.state.selected)
-            && let Some(selected_session) = sessions.get(orig_idx)
-        {
-            render_session_detail_pane(buf, detail_rect, selected_session, theme);
-        }
+    if let Some((detail_rect, map)) = detail {
+        let selected = selected_session(&map, ctx.state.selected, sessions, None);
+        render_session_detail_area(buf, detail_rect, selected, theme);
     }
     crate::views::picker::PickerHitAreas {
         close_button: Rect::default(),
@@ -336,6 +313,66 @@ fn render_simple_session_picker_modal(
         entry_indices: content_hit.entry_indices,
         tab_rects: vec![],
         filter_rect: None,
+    }
+}
+
+/// Split only when the result list and preview both have room to be useful.
+pub(crate) fn session_picker_columns(area: Rect, has_entries: bool) -> (Rect, Option<Rect>) {
+    if area.width < 84 || area.height < 6 || !has_entries {
+        return (area, None);
+    }
+    let left_width = (u32::from(area.width) * 54 / 100) as u16;
+    let detail_x = area.x + left_width + 2;
+    (
+        Rect {
+            width: left_width,
+            ..area
+        },
+        Some(Rect {
+            x: detail_x,
+            width: area.right() - detail_x,
+            ..area
+        }),
+    )
+}
+
+pub(crate) fn selected_session<'a>(
+    map: &[Option<crate::views::session_picker::PickerItem>],
+    selected: usize,
+    sessions: &'a [SessionPickerEntry],
+    hits: Option<&[aster_shell::extensions::session_search::SearchSessionHit]>,
+) -> Option<&'a SessionPickerEntry> {
+    use crate::views::session_picker::PickerItem;
+
+    match map.get(selected)?.as_ref()? {
+        PickerItem::Fuzzy { original_index } => sessions.get(*original_index),
+        PickerItem::Content { hit_index } => {
+            let session_id = &hits?.get(*hit_index)?.session_id;
+            sessions.iter().find(|entry| {
+                &entry.id == session_id && !crate::app::is_foreign_picker_source(&entry.source)
+            })
+        }
+    }
+    .filter(|entry| !crate::app::is_foreign_picker_source(&entry.source))
+}
+
+pub(crate) fn render_session_detail_area(
+    buf: &mut Buffer,
+    area: Rect,
+    entry: Option<&SessionPickerEntry>,
+    theme: &Theme,
+) {
+    let div_style = ratatui::style::Style::default()
+        .fg(theme.gray_dim)
+        .bg(theme.bg_base);
+    for row in area.y..area.bottom() {
+        if let Some(cell) = buf.cell_mut((area.x.saturating_sub(2), row)) {
+            cell.set_symbol("\u{2502}");
+            cell.set_style(div_style);
+        }
+    }
+    if let Some(entry) = entry {
+        render_session_detail_pane(buf, area, entry, theme);
     }
 }
 

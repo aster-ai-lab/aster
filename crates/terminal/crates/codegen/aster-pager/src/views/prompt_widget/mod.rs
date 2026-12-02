@@ -13,19 +13,9 @@
 //!  ╰─ model · yolo ───────────────────╯
 //! ```
 //!
-//! Borderless / Cursor-like (`!show_borders`): elevated fill only (no box
-//! outline), inner pad, and a left horizontal `→` lead arrow. Model · flags
-//! sit on the page canvas below the bar — never on a bottom border.
-//!
-//! Vertical pad rows use a half-block halo (`▀`, same trick as the dashboard)
-//! so one cell of vpad reads closer to one column of `chrome_pad` — terminal
-//! cells are taller than wide, and a full empty elevated row looks too thick.
-//! ```text
-//!  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ← half-cell top pad
-//!  │  → type here, text wraps         │  ← full elevated draft
-//!  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ← half-cell bottom pad
-//!                    model · yolo         ← page bg, right-aligned
-//! ```
+//! Borderless (`!show_borders`): a continuous elevated fill covers the
+//! draft and its padding. A `→` leads the draft. Model and mode information
+//! sit on the page canvas below the fill.
 //!
 //! The accent line (┃) and selection box are rendered by the caller.
 
@@ -3169,73 +3159,22 @@ impl PromptWidget {
         } else {
             area.height
         };
-        // Borderless: paint vpad rows as ▀ halos (half elevated) so 1-cell vpad
-        // matches the visual weight of 1-col chrome_pad. Legacy ConHost has no
-        // half block — fall back to a full elevated pad row.
-        let half_vpad = borderless
-            && (pad_top > 0 || pad_bottom > 0)
-            && crate::glyphs::upper_half_block().is_some()
-            && !matches!(bg, ratatui::style::Color::Reset)
-            && !matches!(theme.bg_base, ratatui::style::Color::Reset);
-
         // Page-canvas the whole prompt slot first so slack below a short borderless
         // bar never inherits a stale elevated fill from a previous taller frame.
+        let text_style = Style::default().fg(theme.text_primary);
+        buf.set_style(area, text_style.bg(theme.bg_base));
+        // A cell background fills the row even when the terminal adds line spacing.
         buf.set_style(
-            area,
-            Style::default().fg(theme.text_primary).bg(theme.bg_base),
+            Rect {
+                height: fill_height,
+                ..area
+            },
+            text_style.bg(bg),
         );
-        if fill_height > 0 {
-            if half_vpad {
-                // Full elevated band only behind the draft rows.
-                if text_h > 0 {
-                    buf.set_style(
-                        Rect {
-                            x: area.x,
-                            y: area.y + pad_top,
-                            width: area.width,
-                            height: text_h,
-                        },
-                        Style::default().fg(theme.text_primary).bg(bg),
-                    );
-                }
-                let halo = crate::glyphs::upper_half_block().expect("half_vpad gated on glyph");
-                let halo_line = halo.repeat(area.width as usize);
-                // Top pad: page above, elevated below (flush to the draft).
-                for dy in 0..pad_top {
-                    buf.set_string(
-                        area.x,
-                        area.y + dy,
-                        &halo_line,
-                        Style::default().fg(theme.bg_base).bg(bg),
-                    );
-                }
-                // Bottom pad: elevated above, page below (flush to the draft).
-                for dy in 0..pad_bottom {
-                    buf.set_string(
-                        area.x,
-                        area.y + pad_top + text_h + dy,
-                        &halo_line,
-                        Style::default().fg(bg).bg(theme.bg_base),
-                    );
-                }
-            } else {
-                buf.set_style(
-                    Rect {
-                        x: area.x,
-                        y: area.y,
-                        width: area.width,
-                        height: fill_height,
-                    },
-                    Style::default().fg(theme.text_primary).bg(bg),
-                );
-            }
-        }
 
         if style.chrome && style.show_accent_line {
             let accent_color = style.accent_color(&theme);
-            let accent_top = if half_vpad { area.y + pad_top } else { area.y };
-            let accent_h = if half_vpad { text_h } else { fill_height };
-            for y in accent_top..accent_top + accent_h {
+            for y in area.y..area.y + fill_height {
                 if let Some(cell) = buf.cell_mut((area.x, y)) {
                     cell.set_symbol(crate::glyphs::accent_bar());
                     cell.set_style(Style::default().fg(accent_color).bg(bg));
@@ -3775,8 +3714,7 @@ impl PromptWidget {
         let sep_style = Style::default().fg(sep_fg).bg(bg);
         let flag_style = theme.muted().bg(bg);
 
-        // Leading/trailing spaces clear ─ under bordered corners only.
-        // Borderless Cursor footer is flush with the card edge — no extra inset.
+        // Keep right-aligned captions one column inside the edge.
         let pad_style = Style::default().bg(bg);
         let mut left_spans = Vec::new();
         if right_align {
@@ -3792,7 +3730,7 @@ impl PromptWidget {
             left_spans.push(Span::styled(warning.to_owned(), warning_style));
             left_spans.push(Span::styled(" · ", sep_style));
         }
-        left_spans.push(Span::styled(info.model_name, model_style));
+        let model_index = left_spans.len();
         for flag in info.flags {
             left_spans.push(Span::styled(" · ", sep_style));
             let mut style = if let Some(color) = flag.color {
@@ -3827,54 +3765,52 @@ impl PromptWidget {
             left_spans.push(Span::styled(" ", pad_style));
         }
 
-        // Build right-side spans: "multiline" indicator.
-        let mut right_spans: Vec<Span<'static>> = Vec::new();
-        if info.multiline {
-            right_spans.push(Span::styled("multiline", flag_style));
-        }
-
-        let telemetry_room = area
+        let multiline = info.multiline.then(|| {
+            Line::from(vec![
+                Span::styled("multiline", flag_style),
+                Span::styled(" ", pad_style),
+            ])
+        });
+        let right_w = multiline
+            .as_ref()
+            .map_or(0, |line| line.width().min(area.width as usize) as u16);
+        let caption_w = area
             .width
-            .saturating_sub(
-                left_spans
-                    .iter()
-                    .chain(&right_spans)
-                    .map(Span::width)
-                    .sum::<usize>() as u16,
-            )
-            .saturating_sub(2);
-        if right_align
-            && let Some(label) = info.telemetry
-            && unicode_width::UnicodeWidthStr::width(label) <= telemetry_room as usize
-        {
-            buf.set_stringn(area.x, area.y, label, telemetry_room as usize, model_style);
+            .saturating_sub(right_w + u16::from(info.multiline));
+
+        // Shorten the model label before letting it crowd out usage or the mode flags.
+        let model_w = unicode_width::UnicodeWidthStr::width(info.model_name);
+        let fixed_w = left_spans.iter().map(Span::width).sum::<usize>();
+        let min_model_w = model_w.min(8);
+        let telemetry_gap = 2;
+        let telemetry = info.telemetry.and_then(|label| {
+            let width = unicode_width::UnicodeWidthStr::width(label);
+            (right_align && width + telemetry_gap + fixed_w + min_model_w <= caption_w as usize)
+                .then_some((label, width))
+        });
+        let reserved = telemetry.map_or(0, |(_, width)| width + telemetry_gap);
+        let model_room = (caption_w as usize).saturating_sub(fixed_w + reserved);
+        let model = if model_w > model_room && model_room > 0 {
+            let label = crate::render::line_utils::truncate_str(info.model_name, model_room);
+            Span::styled(label, model_style)
+        } else {
+            Span::styled(info.model_name, model_style)
+        };
+        left_spans.insert(model_index, model);
+        if let Some((label, width)) = telemetry {
+            buf.set_stringn(area.x, area.y, label, width, model_style);
         }
 
-        if !right_spans.is_empty() {
-            // Pad the right side so it doesn't sit flush against the ╯ corner.
-            right_spans.push(Span::styled(" ", pad_style));
-            let right_line = Line::from(right_spans);
-            let right_w = right_line.width() as u16;
-            let left_line = Line::from(left_spans);
-            let left_w = (left_line.width() as u16).min(area.width.saturating_sub(right_w + 1));
-            if right_align {
-                let total_w = left_w + 1 + right_w;
-                let x = area.x + area.width.saturating_sub(total_w);
-                buf.set_line_safe(x, area.y, &left_line, left_w);
-            } else {
-                buf.set_line_safe(area.x, area.y, &left_line, left_w);
-            }
-            let rx = area.x + area.width.saturating_sub(right_w);
-            buf.set_line_safe(rx, area.y, &right_line, right_w);
+        let caption = Line::from(left_spans);
+        let left_w = caption.width().min(caption_w as usize) as u16;
+        let x = if right_align {
+            area.x + caption_w - left_w
         } else {
-            let line = Line::from(left_spans);
-            let text_w = (line.width() as u16).min(area.width);
-            let x = if right_align {
-                area.x + area.width.saturating_sub(text_w)
-            } else {
-                area.x
-            };
-            buf.set_line_safe(x, area.y, &line, text_w);
+            area.x
+        };
+        buf.set_line_safe(x, area.y, &caption, left_w);
+        if let Some(line) = multiline {
+            buf.set_line_safe(area.right() - right_w, area.y, &line, right_w);
         }
     }
 }

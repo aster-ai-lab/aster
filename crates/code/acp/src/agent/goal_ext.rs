@@ -1,6 +1,6 @@
 //! Host goal commands: `/goal`, its extension method, and resume.
 
-use super::*;
+use super::{emit::GoalStatusPresentation, *};
 use crate::goal::{GoalLanguage, GoalSetupPhase};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -484,8 +484,19 @@ impl AsterCodeAgent {
             let initial_active = bound.tick && bound.can_advance;
             self.emit_goal_plan(session_id, session, initial_active)
                 .await;
-            self.emit_goal_status_for_session(session_id, session, &bound.reply, initial_active)
-                .await;
+            let presentation = if matches!(op, crate::goal::GoalOp::Status) {
+                GoalStatusPresentation::Checklist
+            } else {
+                GoalStatusPresentation::Summary
+            };
+            self.emit_goal_status_for_session(
+                session_id,
+                session,
+                &bound.reply,
+                initial_active,
+                presentation,
+            )
+            .await;
             if !bound.tick {
                 drop(turn_permit);
                 return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
@@ -538,6 +549,7 @@ impl AsterCodeAgent {
                             session,
                             language.decision(decision),
                             false,
+                            GoalStatusPresentation::Summary,
                         )
                         .await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
@@ -549,8 +561,14 @@ impl AsterCodeAgent {
                             crate::goal::bound_slice_report(session, Some(&snapshot.id), language)
                                 .await
                                 .map_err(goal_error)?;
-                        self.emit_goal_status_for_session(session_id, session, report.text, false)
-                            .await;
+                        self.emit_goal_status_for_session(
+                            session_id,
+                            session,
+                            report.text,
+                            false,
+                            GoalStatusPresentation::Summary,
+                        )
+                        .await;
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Started(stream) => {
@@ -673,6 +691,7 @@ impl AsterCodeAgent {
                 session,
                 &report,
                 mark_active_in_progress,
+                GoalStatusPresentation::Summary,
             )
             .await;
             *previous = report;

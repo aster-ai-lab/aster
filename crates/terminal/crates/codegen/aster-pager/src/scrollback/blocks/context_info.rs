@@ -470,7 +470,8 @@ impl ContextInfoBlock {
         // The tip about approaching auto-compact only shows in the gap between the "getting close" mark (80%) and the
         // actual auto-compact threshold. A second warning-styled tip suggesting a manual `/compact` would just stack
         // visually and contradict itself.
-        if breakdown && (80..snapshot.auto_compact_threshold_percent).contains(&usage_pct) {
+        let nudge_pct = crate::views::context_bar::COMPACT_NUDGE_PCT;
+        if breakdown && (nudge_pct..snapshot.auto_compact_threshold_percent).contains(&usage_pct) {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 "Tip: run /compact to free up context space.".to_string(),

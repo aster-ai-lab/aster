@@ -6,6 +6,7 @@ use crate::scrollback::render::ScratchBuffer;
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthChar;
 
 fn draw(agent: &mut AgentView, width: u16, height: u16) -> (Buffer, Option<(u16, u16)>) {
     let area = Rect::new(0, 0, width, height);
@@ -50,7 +51,9 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
         "composer textarea must be laid out, got {ta:?}"
     );
 
+    let prompt = agent.pane_areas.prompt;
     let draft_y = ta.y;
+    assert_eq!(draft_y, prompt.y + 1, "one blank row above the draft");
     let draft = row_text(&buf, draft_y);
     let lead = crate::glyphs::composer_lead_arrow()
         .chars()
@@ -83,7 +86,15 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
         Some(theme.bg_light),
         "draft row must be elevated fill"
     );
-    let status_y = draft_y + ta.height;
+    let bottom_pad_y = draft_y + ta.height;
+    for y in [prompt.y, bottom_pad_y] {
+        for x in prompt.x..prompt.right() {
+            let cell = buf.cell((x, y)).expect("padding cell");
+            assert_eq!(cell.symbol(), " ", "padding at ({x}, {y})");
+            assert_eq!(cell.bg, theme.bg_light, "padding fill at ({x}, {y})");
+        }
+    }
+    let status_y = bottom_pad_y + 1;
     let status = row_text(&buf, status_y);
     assert!(
         status.contains("kimi") || status.contains("K3.1") || status.contains("yolo"),
@@ -100,14 +111,6 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
             && !status.contains('\u{2570}'),
         "no box border glyphs around the Cursor-like composer, got {status:?}"
     );
-    assert!(draft_y > 0);
-    let above_draft = row_text(&buf, draft_y - 1);
-    assert!(
-        [&above_draft, &draft, &status]
-            .iter()
-            .all(|row| !row.contains('▀')),
-        "the draft and neighboring rows must not contain a half-block halo"
-    );
     let last_row = row_text(&buf, buf.area.height - 1);
     assert!(
         last_row.contains("Shift+Tab") && last_row.contains("shortcuts"),
@@ -123,12 +126,13 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
     agent.session.session_id = Some(agent_client_protocol::SessionId::new("running-composer"));
     agent.session.state = AgentState::TurnRunning;
 
-    let sizes = [(96, 24), (68, 18), (96, 24)];
-    for (width, height) in sizes {
+    let sizes = [(96, 24, 1), (68, 18, 1), (68, 16, 0), (96, 24, 1)];
+    for (width, height, pad) in sizes {
         agent.note_terminal_resize();
         let (buf, cursor) = draw(&mut agent, width, height);
         let (x, y) = cursor.expect("focused composer caret");
         assert!(y > 0 && y + 1 < height, "{width}: caret at row {y}");
+        assert_eq!(y, agent.pane_areas.prompt.y + pad, "{width}×{height}");
         let draft = row_text(&buf, y);
         assert!(draft.contains("Queue a follow-up"), "{width}: {draft:?}");
         let caret = buf.cell((x, y)).expect("caret cell");
@@ -143,7 +147,7 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
         }
     }
 
-    let draft = "继续验收中文";
+    let draft = "/goal 繼續完成";
     agent.prompt.set_text(draft);
     agent.prompt.set_cursor(draft.len());
     let registry = ActionRegistry::defaults();
@@ -159,13 +163,14 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
         1,
         "the running composer should advertise send-now once"
     );
-    for (width, height) in sizes {
+    for (width, height, pad) in sizes {
         agent.note_terminal_resize();
         let (buf, cursor) = draw(&mut agent, width, height);
         let ta = agent.prompt.textarea_area();
         assert_eq!(agent.prompt.text(), draft);
-        for (index, character) in draft.chars().enumerate() {
-            let col = ta.x + index as u16 * 2;
+        assert_eq!(ta.y, agent.pane_areas.prompt.y + pad, "{width}×{height}");
+        let mut col = ta.x;
+        for character in draft.chars() {
             let cell = buf.cell((col, ta.y)).expect("draft cell");
             assert_eq!(
                 cell.symbol(),
@@ -173,7 +178,8 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
                 "{width}: column {col}"
             );
             assert_eq!(cell.bg, theme.bg_light, "{width}: draft fill at {col}");
+            col += character.width().expect("printable draft text") as u16;
         }
-        assert_eq!(cursor, Some((ta.x + 12, ta.y)), "{width}: draft caret");
+        assert_eq!(cursor, Some((col, ta.y)), "{width}×{height}: draft caret");
     }
 }

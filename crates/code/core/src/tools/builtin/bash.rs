@@ -163,7 +163,7 @@ async fn wait_for_progress<F: Future>(
 /// Chatty commands used to emit one ACP ToolCallUpdate per OS read chunk.
 /// Coalesce by byte/time so hosts and the pager spend less on per-chunk JSON.
 const OUTPUT_DELTA_COALESCE_BYTES: usize = 4 * 1024;
-const OUTPUT_DELTA_COALESCE_MS: u128 = 50;
+const OUTPUT_DELTA_COALESCE_WINDOW: Duration = Duration::from_millis(50);
 
 struct DeltaCoalesce {
     buf: String,
@@ -179,33 +179,58 @@ impl Default for DeltaCoalesce {
     }
 }
 
+impl DeltaCoalesce {
+    fn ready(&self, force: bool) -> bool {
+        !self.buf.is_empty()
+            && (force
+                || self.buf.len() >= OUTPUT_DELTA_COALESCE_BYTES
+                || self.last_flush.elapsed() >= OUTPUT_DELTA_COALESCE_WINDOW)
+    }
+}
+
 struct ToolEventObserver {
     tx: Option<ToolEventSender>,
     summary: Mutex<Option<CommandOutputSummary>>,
     progress: CommandProgress,
     coalesce: Mutex<DeltaCoalesce>,
+    pending_output: tokio::sync::Notify,
 }
 
 impl ToolEventObserver {
-    fn take_flush_chunk(&self, force: bool) -> Option<String> {
-        let mut coalesce = self.coalesce.lock().unwrap();
-        if coalesce.buf.is_empty() {
-            return None;
-        }
-        let aged = coalesce.last_flush.elapsed().as_millis() >= OUTPUT_DELTA_COALESCE_MS;
-        if force || coalesce.buf.len() >= OUTPUT_DELTA_COALESCE_BYTES || aged {
-            coalesce.last_flush = Instant::now();
-            return Some(std::mem::take(&mut coalesce.buf));
-        }
-        None
-    }
-
     async fn flush_output_delta(&self, force: bool) {
-        let Some(chunk) = self.take_flush_chunk(force) else {
+        let Some(tx) = &self.tx else {
             return;
         };
-        if let Some(tx) = &self.tx {
-            tx.send(ToolStreamEvent::OutputDelta(chunk)).await.ok();
+        if !self.coalesce.lock().unwrap().ready(force) {
+            return;
+        }
+        let Ok(permit) = tx.reserve().await else {
+            self.coalesce.lock().unwrap().buf.clear();
+            return;
+        };
+        let mut coalesce = self.coalesce.lock().unwrap();
+        if coalesce.ready(force) {
+            coalesce.last_flush = Instant::now();
+            let chunk = std::mem::take(&mut coalesce.buf);
+            permit.send(ToolStreamEvent::OutputDelta(chunk));
+        }
+    }
+
+    async fn stream_while<F: Future>(&self, execution: F) -> F::Output {
+        if self.tx.is_none() {
+            return execution.await;
+        }
+        let mut execution = std::pin::pin!(execution);
+        loop {
+            tokio::select! {
+                result = &mut execution => return result,
+                () = async {
+                    self.pending_output.notified().await;
+                    // A short burst must become visible even if no further bytes arrive.
+                    tokio::time::sleep(OUTPUT_DELTA_COALESCE_WINDOW).await;
+                    self.flush_output_delta(true).await;
+                } => {}
+            }
         }
     }
 }
@@ -222,6 +247,7 @@ mod coalesce_tests {
             summary: Mutex::new(None),
             progress: CommandProgress::new(),
             coalesce: Mutex::new(DeltaCoalesce::default()),
+            pending_output: tokio::sync::Notify::new(),
         };
         observer.on_output_delta("abc").await;
         assert!(rx.try_recv().is_err(), "tiny delta must wait for coalesce");
@@ -249,13 +275,53 @@ mod coalesce_tests {
             other => panic!("unexpected {other:?}"),
         }
     }
+
+    #[tokio::test]
+    async fn short_output_delta_flushes_while_command_is_quiet() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let observer = ToolEventObserver {
+            tx: Some(tx),
+            summary: Mutex::new(None),
+            progress: CommandProgress::new(),
+            coalesce: Mutex::new(DeltaCoalesce::default()),
+            pending_output: tokio::sync::Notify::new(),
+        };
+        let execution = observer.stream_while(async {
+            observer.on_output_delta("quiet tail").await;
+            std::future::pending::<()>().await;
+        });
+        let delta = tokio::select! {
+            () = execution => panic!("command must still be running"),
+            delta = rx.recv() => delta,
+            () = tokio::time::sleep(Duration::from_secs(3)) => panic!("quiet output stayed buffered"),
+        };
+        assert!(matches!(delta, Some(ToolStreamEvent::OutputDelta(text)) if text == "quiet tail"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn closed_output_receiver_drops_pending_and_later_output() {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let observer = ToolEventObserver {
+            tx: Some(tx),
+            summary: Mutex::new(None),
+            progress: CommandProgress::new(),
+            coalesce: Mutex::new(DeltaCoalesce::default()),
+            pending_output: tokio::sync::Notify::new(),
+        };
+        observer.coalesce.lock().unwrap().buf.push_str("pending");
+        drop(rx);
+        observer.flush_output_delta(true).await;
+        observer.on_output_delta("later").await;
+        assert!(observer.coalesce.lock().unwrap().buf.is_empty());
+    }
 }
 
 #[async_trait]
 impl CommandOutputObserver for ToolEventObserver {
     async fn on_output_delta(&self, delta: &str) {
         self.progress.note_output();
-        if self.tx.is_none() {
+        if self.tx.as_ref().is_none_or(|tx| tx.is_closed()) {
             return;
         }
         {
@@ -263,6 +329,7 @@ impl CommandOutputObserver for ToolEventObserver {
             coalesce.buf.push_str(delta);
         }
         self.flush_output_delta(false).await;
+        self.pending_output.notify_one();
     }
 
     async fn on_output_complete(&self, summary: &CommandOutputSummary) {
@@ -942,6 +1009,7 @@ impl Tool for BashTool {
             summary: Mutex::new(None),
             progress: CommandProgress::new(),
             coalesce: Mutex::new(DeltaCoalesce::default()),
+            pending_output: tokio::sync::Notify::new(),
         });
         let output_observer = Some(Arc::clone(&event_observer) as Arc<dyn CommandOutputObserver>);
 
@@ -1054,6 +1122,7 @@ impl Tool for BashTool {
                     },
                     &command_cancellation,
                 );
+                let execution = event_observer.stream_while(execution);
                 let wall_ms = timeout_ms.saturating_add(sandbox.execution_overhead_ms());
                 let execution = if sandbox.owns_command_deadline() {
                     // The sandbox owns its deadline and cleanup; the watchdog
@@ -1233,8 +1302,8 @@ impl Tool for BashTool {
         let span = CommandSpan::begin(ctx.workspace.as_path()).await;
         let command_env = span.env(ctx.command_env.clone());
         let cancellation = ctx.cancellation_token();
-        let (result, termination) = match runner
-            .exec_cancellable(
+        let (result, termination) = match event_observer
+            .stream_while(runner.exec_cancellable(
                 CommandRequest {
                     command: command.to_string(),
                     timeout_ms,
@@ -1242,7 +1311,7 @@ impl Tool for BashTool {
                     env: command_env,
                 },
                 &cancellation,
-            )
+            ))
             .await
         {
             Ok(outcome) => outcome,

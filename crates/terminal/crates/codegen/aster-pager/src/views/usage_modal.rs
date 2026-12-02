@@ -743,9 +743,15 @@ fn context_tab_lines(state: &UsageInfoModalState, theme: &Theme, width: u16) -> 
     }
     if let Some(block) = &state.context {
         let mut lines = block.lines_for_width(theme, width);
-        if block.snapshot.has_usage() {
+        let snapshot = &block.snapshot;
+        let nudge_pct = super::context_bar::COMPACT_NUDGE_PCT;
+        // A full breakdown already explains the resolved auto-compact threshold.
+        if snapshot.has_usage()
+            && (!snapshot.breakdown_available
+                || snapshot.usage_pct < snapshot.auto_compact_threshold_percent.min(nudge_pct))
+        {
             lines.push(Line::from(""));
-            let (tip, style) = if block.snapshot.usage_pct >= 75 {
+            let (tip, style) = if snapshot.usage_pct >= nudge_pct {
                 (
                     "Tip: context is running high — run /compact to free headroom.",
                     Style::default().fg(theme.warning),
@@ -758,7 +764,11 @@ fn context_tab_lines(state: &UsageInfoModalState, theme: &Theme, width: u16) -> 
             };
             lines.push(Line::from(Span::styled(tip, style)));
         }
-        return lines;
+        use crate::render::wrapping::{RtOptions, word_wrap_lines};
+        // Keep slash commands intact when they move to the next row.
+        let wrapping =
+            RtOptions::new(width as usize).word_separator(textwrap::WordSeparator::AsciiSpace);
+        return word_wrap_lines(lines, wrapping);
     }
     if state.ctx.session_id.is_none() {
         return vec![muted_line(theme, "No active session.")];
@@ -946,6 +956,10 @@ fn copy_value_style(theme: &Theme, hovered: bool) -> Style {
     }
     style
 }
+
+#[cfg(test)]
+#[path = "usage_modal_context_tests.rs"]
+mod context_tests;
 
 #[cfg(test)]
 mod tests {

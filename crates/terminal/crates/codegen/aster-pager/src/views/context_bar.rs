@@ -221,7 +221,7 @@ fn fmt_pct_paren5(pct: f64) -> String {
 const INLINE_METER_WIDTH: u16 = 8;
 
 /// Context usage percentage at which the top bar appends a `/compact` nudge.
-const COMPACT_NUDGE_PCT: f64 = 80.0;
+pub(crate) const COMPACT_NUDGE_PCT: u8 = 80;
 
 /// Like [`context_bar_line_for_session`], but on wide bars (`show_meter == true`) renders an
 /// inline progress meter alongside the compact token usage and percentage, plus a `/compact`
@@ -280,7 +280,7 @@ pub fn context_bar_line_with_meter(
         theme.text_secondary
     };
     spans.push(Span::styled(pct_text, bg.fg(pct_fg)));
-    if pct >= COMPACT_NUDGE_PCT {
+    if pct >= f64::from(COMPACT_NUDGE_PCT) {
         let nudge_fg = if pct >= 90.0 {
             theme.accent_error
         } else {

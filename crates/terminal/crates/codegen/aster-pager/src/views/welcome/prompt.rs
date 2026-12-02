@@ -22,8 +22,7 @@ fn prompt_style(focus: WelcomePromptFocus, compact: bool) -> PromptStyle {
         focused: focus == WelcomePromptFocus::Focused,
         // Cursor-like: dim horizontal → on the left inside the bar.
         show_prefix: true,
-        // 1-cell pad on every side. Borderless draw paints vpad as half-block
-        // halos so the vertical distance matches 1-col chrome_pad visually.
+        // One cell of padding on each side.
         vpad_top: 1,
         vpad_bottom: 1,
         compact,
@@ -173,16 +172,10 @@ mod tests {
 
         let inset = prompt_area_inset(false);
         let inner_x = area.x + inset;
-        let top_cell = buf.cell((inner_x + 2, area.y)).expect("top pad");
-        if crate::glyphs::upper_half_block().is_some() {
-            assert_eq!(
-                top_cell.symbol(),
-                "\u{2580}",
-                "top pad is a half-block halo"
-            );
-            assert_eq!(top_cell.bg, theme.bg_light);
-        } else {
-            assert_eq!(top_cell.bg, theme.bg_light, "legacy full-cell top pad");
+        for y in [area.y, area.y + 2] {
+            let cell = buf.cell((inner_x + 2, y)).expect("padding cell");
+            assert_eq!(cell.symbol(), " ");
+            assert_eq!(cell.bg, theme.bg_light);
         }
         let top = (inner_x..area.x + area.width - inset)
             .filter_map(|x| buf.cell((x, area.y)).map(|c| c.symbol().to_string()))
@@ -202,7 +195,7 @@ mod tests {
             .collect::<String>();
         assert!(
             draft.contains("Type a message"),
-            "placeholder centered between half pads, got {draft:?}"
+            "placeholder centered between padding rows, got {draft:?}"
         );
         let lead = crate::glyphs::composer_lead_arrow()
             .chars()

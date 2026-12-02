@@ -541,7 +541,15 @@ impl ToolRunner for ExecutorTools {
             let invocation_context = tools.context.clone().with_cancellation(invocation_cancel.clone());
             let execution = async {
                 match &tools.agent {
-                    Some(agent) => agent.execute_tool_queued_or_direct(&tools.executor, &call.name, &args, &invocation_context).await,
+                    Some(agent) => {
+                        let stream_context = agent.streaming_tool_context(
+                            &invocation_context,
+                            &tools.events,
+                            &call.id,
+                            &call.name,
+                        );
+                        agent.execute_tool_queued_or_direct(&tools.executor, &call.name, &args, &stream_context).await
+                    }
                     None => crate::agent::execute_tool_with_deadline(&tools.executor, &call.name, &args, &invocation_context, None).await,
                 }
             };

@@ -2115,6 +2115,11 @@ async fn goal_status_and_typed_plan_emit_todolist_plan_and_structured_steps() {
                             .and_then(|v| v.as_bool())
                             == Some(true) =>
                     {
+                        assert_eq!(
+                            chunk.meta.as_ref().unwrap().get("asterGoalStatusSummary"),
+                            None,
+                            "an explicit /goal status keeps the checklist visible",
+                        );
                         saw_steps = chunk
                             .meta
                             .as_ref()
@@ -2142,15 +2147,70 @@ async fn goal_status_and_typed_plan_emit_todolist_plan_and_structured_steps() {
             assert_eq!(steps[1]["label"], "修复缺陷并跑通定向测试");
             assert_eq!(steps[1]["status"], "pending");
 
+            let resumed = prompt(&host, &id, "/goal resume").await.unwrap();
+            assert_eq!(resumed.stop_reason, acp::StopReason::EndTurn);
+            let mut saw_resume_plan = false;
+            let resume_card = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    match rx.recv().await.unwrap() {
+                        acp::SessionUpdate::Plan(plan) => {
+                            assert_eq!(plan.entries.len(), 2);
+                            saw_resume_plan = true;
+                        }
+                        acp::SessionUpdate::AgentMessageChunk(chunk)
+                            if chunk.meta.as_ref().is_some_and(|meta| {
+                                meta.get("asterGoalStatus").and_then(serde_json::Value::as_bool)
+                                    == Some(true)
+                            }) =>
+                        {
+                            break chunk;
+                        }
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .expect("a stopped automatic resume must report its status");
+            assert!(saw_resume_plan, "the live Tasks plan remains available");
+            let resume_meta = resume_card.meta.unwrap();
+            assert_eq!(
+                resume_meta.get("asterGoalStatusSummary"),
+                Some(&serde_json::Value::Bool(true)),
+                "an automatic Goal report must not render a second checklist",
+            );
+            assert_eq!(resume_meta["asterGoalSteps"], serde_json::Value::Array(steps));
+            let acp::ContentBlock::Text(content) = resume_card.content else {
+                panic!("expected the original Goal status text");
+            };
+            assert!(
+                content.text.contains("The execution limit has been reached."),
+                "the automatic report keeps the stopping reason: {}",
+                content.text,
+            );
+
             // `/goal clear` transitions unfinished steps to cancelled so TodoPane auto-hides.
             let _ = prompt(&host, &id, "/goal clear").await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             let mut cleared_plan = None;
+            let mut cleared_steps = None;
             while let Ok(update) = rx.try_recv() {
-                if let acp::SessionUpdate::Plan(plan) = update {
-                    cleared_plan = Some(plan);
+                match update {
+                    acp::SessionUpdate::Plan(plan) => cleared_plan = Some(plan),
+                    acp::SessionUpdate::AgentMessageChunk(chunk) => {
+                        if let Some(meta) = chunk.meta.filter(|meta| {
+                            meta.get("asterGoalStatus").and_then(serde_json::Value::as_bool)
+                                == Some(true)
+                        }) {
+                            assert_eq!(meta.get("asterGoalStatusSummary"), None);
+                            cleared_steps = meta.get("asterGoalSteps").cloned();
+                        }
+                    }
+                    _ => {}
                 }
             }
+            let cleared_steps = cleared_steps.expect("retained cancelled checklist");
+            assert_eq!(cleared_steps[0]["status"], "cancelled");
+            assert_eq!(cleared_steps[1]["status"], "cancelled");
             let cleared_plan = cleared_plan.expect("/goal clear must emit updated SessionUpdate::Plan");
             assert_eq!(cleared_plan.entries[0].status, acp::PlanEntryStatus::Completed);
             assert_eq!(

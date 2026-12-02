@@ -8,7 +8,6 @@ use crate::acp::meta::{
 };
 use crate::acp::subagent_label_registry::SubagentLabelRegistry;
 use crate::scrollback::block::RenderBlock;
-use crate::scrollback::blocks::SessionEvent;
 use crate::scrollback::blocks::tool::list_dir::ListDirToolCallBlock;
 use crate::scrollback::blocks::tool::search::{
     SearchFileMatch, SearchInputMeta, SearchLineMatch, SearchOutputMode, SearchToolCallBlock,
@@ -19,6 +18,7 @@ use crate::scrollback::blocks::tool::{
     ReadMediaKind, ReadToolCallBlock, ToolCallBlock, UseToolCallBlock, WebFetchToolCallBlock,
     WebSearchToolCallBlock,
 };
+use crate::scrollback::blocks::{GoalStatusBlock, SessionEvent};
 use crate::scrollback::entry::{EntryId, ScrollbackEntry};
 use crate::scrollback::state::ScrollbackState;
 use crate::scrollback::state::verb_group::verb_group_kind_changed;
@@ -1183,7 +1183,12 @@ impl AcpUpdateTracker {
             if let Some(id) = self.current_agent_msg.take() {
                 scrollback.finish_running(id);
             }
-            scrollback.push_block(RenderBlock::goal_status_with_steps(text, steps));
+            let block = if chunk_meta_flag(&chunk, agent_message_chunk_meta::GOAL_STATUS_SUMMARY) {
+                RenderBlock::GoalStatus(GoalStatusBlock::summary(text, steps))
+            } else {
+                RenderBlock::goal_status_with_steps(text, steps)
+            };
+            scrollback.push_block(block);
             return true;
         }
         if self.current_agent_msg.is_none() && text.trim().is_empty() {

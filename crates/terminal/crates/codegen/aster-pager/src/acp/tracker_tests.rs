@@ -221,6 +221,85 @@ fn goal_status_chunk_parses_structured_steps() {
         crate::scrollback::blocks::GoalStepStatus::InProgress
     );
 }
+
+#[test]
+fn automatic_goal_status_keeps_evidence_without_repeating_the_tasks_checklist() {
+    use crate::scrollback::block::BlockContent;
+    use crate::scrollback::types::{BlockContext, DisplayMode, line_plain_text};
+
+    let report = "本次执行未完成。\n\n目标进行中\n已完成 0/2 项。\n下一步：确认父任务继续\n仍需验证：\n- 核对执行记录";
+    let active = "确认父任务继续";
+    let pending = "复核发布证据";
+    for (marker, summary_only) in [
+        (Some(serde_json::Value::Bool(true)), true),
+        (Some(serde_json::Value::String("true".into())), false),
+        (None, false),
+    ] {
+        let acp::SessionUpdate::AgentMessageChunk(mut chunk) = goal_status_chunk(report) else {
+            unreachable!();
+        };
+        let metadata = chunk.meta.as_mut().unwrap();
+        if let Some(marker) = marker {
+            metadata.insert(agent_message_chunk_meta::GOAL_STATUS_SUMMARY.into(), marker);
+        }
+        metadata.insert(
+            agent_message_chunk_meta::GOAL_STEPS.into(),
+            serde_json::json!([
+                {"label":active,"status":"in_progress"},
+                {"label":pending,"status":"pending"},
+            ]),
+        );
+        let mut scrollback = ScrollbackState::new();
+        assert!(AcpUpdateTracker::new().handle_update(
+            acp::SessionUpdate::AgentMessageChunk(chunk),
+            &meta(),
+            &mut scrollback,
+        ));
+        let block = &scrollback.entry(0).unwrap().block;
+        let ctx = BlockContext {
+            width: 68,
+            mode: DisplayMode::Expanded,
+            is_running: false,
+            raw: false,
+            max_lines: None,
+            appearance: Default::default(),
+            is_selected: false,
+            cwd: None,
+        };
+        let render_text = |ctx: &BlockContext| {
+            block
+                .output(ctx)
+                .lines
+                .iter()
+                .map(|row| line_plain_text(&row.content))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let expanded = render_text(&ctx);
+        assert!(
+            expanded.contains("目标进行中") && expanded.contains("已完成 0/2 项。"),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains("本次执行未完成。") && expanded.contains("核对执行记录"),
+            "{expanded}"
+        );
+        assert_eq!(expanded.contains(active), !summary_only, "{expanded}");
+        assert_eq!(expanded.contains(pending), !summary_only, "{expanded}");
+        let folded = render_text(&BlockContext {
+            mode: DisplayMode::Collapsed,
+            ..ctx.clone()
+        });
+        assert!(folded.contains("本次执行未完成。"), "{folded}");
+        assert_eq!(folded.contains(active), !summary_only, "{folded}");
+        let raw = render_text(&BlockContext { raw: true, ..ctx });
+        assert!(raw.contains(active), "{raw}");
+        assert_eq!(block.copy_text(false).as_deref(), Some(report));
+        assert!(block.searchable_text().unwrap().contains(pending));
+        assert!(crate::scrollback::export::render_blocks_to_markdown([block]).contains(report));
+    }
+}
+
 #[test]
 fn agent_output_epoch_tracks_visible_live_output() {
     crate::appearance::cache::set_show_thinking_blocks(true);

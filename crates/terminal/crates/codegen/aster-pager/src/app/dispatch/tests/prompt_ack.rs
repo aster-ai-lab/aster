@@ -81,6 +81,25 @@ fn local_drain_arms_the_watch_for_prompts_but_not_commands() {
 }
 
 #[test]
+fn local_drain_keeps_thinking_inside_its_user_turn() {
+    crate::appearance::cache::set_show_thinking_blocks(true);
+    let mut app = test_app_with_agent();
+    send_and_arm(&mut app, "show reasoning");
+
+    let scrollback = &agent_ref(&app, AgentId(0)).scrollback;
+    let prompt_index = (0..scrollback.len())
+        .find(|&idx| {
+            matches!(scrollback.entry(idx).map(|entry| &entry.block),
+                Some(RenderBlock::UserPrompt(prompt)) if prompt.text == "show reasoning")
+        })
+        .expect("local user prompt");
+    let thought = scrollback
+        .entry(prompt_index + 1)
+        .expect("thinking after prompt");
+    assert!(thought.block.is_thinking() && thought.is_running);
+}
+
+#[test]
 fn expired_watch_restores_the_prompt_and_sends_a_rewind_cancel() {
     let mut app = test_app_with_agent();
     let id = AgentId(0);

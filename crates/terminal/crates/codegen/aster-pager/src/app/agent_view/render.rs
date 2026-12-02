@@ -786,13 +786,14 @@ impl AgentView {
         } else {
             None
         };
+        // Keep the draft and status visible in the short-terminal layout.
+        let prompt_padding = u16::from(area.height > agent::SHORT_TERMINAL_ROWS);
         let prompt_style = PromptStyle {
             focused: prompt_focused,
             // Cursor-like: dim horizontal → on the left (mode prefixes still win).
             show_prefix: true,
-            // Use a continuous fill. Terminal line spacing can separate half-block padding from the draft.
-            vpad_top: 0,
-            vpad_bottom: 0,
+            vpad_top: prompt_padding,
+            vpad_bottom: prompt_padding,
             compact: appearance.prompt.compact,
             chrome: true,
             chrome_pad_left: 1,

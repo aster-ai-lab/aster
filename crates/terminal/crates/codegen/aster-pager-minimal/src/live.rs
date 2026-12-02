@@ -9,6 +9,7 @@ use aster_pager::app::PagerTerminal;
 use aster_pager::app::app_view::{ActiveView, AppView};
 use aster_pager::minimal_api;
 use aster_pager::render::Renderable;
+use aster_pager::render::line_utils::truncate_str;
 use aster_pager::scrollback::state::ScrollbackState;
 use aster_pager::scrollback::wrappers::EntryRenderer;
 use aster_pager::terminal::TerminalContext;
@@ -20,6 +21,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
+use unicode_width::UnicodeWidthStr;
 /// Left inset (columns) for every auxiliary live-region row and the prompt's `chrome_pad_left`. Minimal is
 /// flush-left. Content glyphs (`◆` / `$` / message text) thus start at column 0, matching the welcome card's outer
 /// edge.
@@ -662,16 +664,15 @@ fn render_prompt_info(
     let base = theme.primary().bg(Color::Reset);
     let sep = theme.dim().bg(Color::Reset);
     let mut segs: Vec<(String, Style)> = Vec::new();
-    if let Some(label) = agent.prompt_input_mode.prompt_info_override() {
-        segs.push((label.to_string(), base));
+    let leading_label = if let Some(label) = agent.prompt_input_mode.prompt_info_override() {
+        Some(label.to_string())
     } else {
-        if let Some(model) = agent.session.models.current_model_name() {
-            let label = match agent.session.models.effective_reasoning_effort() {
+        let model = agent.session.models.current_model_name().map(|model| {
+            match agent.session.models.effective_reasoning_effort() {
                 Some(eff) => format!("{model} ({eff})"),
                 None => model,
-            };
-            segs.push((label, base));
-        }
+            }
+        });
         let effective_plan =
             minimal_api::plan_mode_pending(agent).unwrap_or(minimal_api::plan_mode_active(agent));
         for flag in aster_pager::views::prompt_widget::mode_flags(
@@ -716,20 +717,27 @@ fn render_prompt_info(
         } else if let Some(total) = total.filter(|&total| total > 0) {
             segs.push((format!("— / {}", fmt_tokens(total)), base));
         }
-    }
+        model
+    };
     if queued > 0 {
         segs.push((format!("{queued} queued"), base));
         segs.push(("/queue".to_string(), base));
     }
     segs.push((transcript_hint.to_string(), base));
-    if segs.is_empty() {
-        return;
-    }
+    let divider = Span::styled(" · ", sep);
+    let status_width =
+        segs.iter().map(|(text, _)| text.width()).sum::<usize>() + segs.len() * divider.width();
+    let label_budget = usize::from(area.width).saturating_sub(status_width);
     buf.set_style(area, base);
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    for (i, (text, style)) in segs.into_iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(" · ", sep));
+    let mut spans = Vec::new();
+    if let Some(label) = leading_label
+        && label_budget > 0
+    {
+        spans.push(Span::styled(truncate_str(&label, label_budget), base));
+    }
+    for (text, style) in segs {
+        if !spans.is_empty() {
+            spans.push(divider.clone());
         }
         spans.push(Span::styled(text, style));
     }

@@ -94,12 +94,14 @@ pub mod user_message_chunk_meta {
 }
 
 /// `AgentMessageChunk` / `ContentChunk._meta` keys stamped by aster-acp.
-/// The ACP crate duplicates [`agent_message_chunk_meta::GOAL_STATUS`] and [`agent_message_chunk_meta::GOAL_STEPS`]; it cannot depend on this crate.
+/// The ACP crate duplicates these keys because it cannot depend on the pager.
 pub mod agent_message_chunk_meta {
     /// When true, the chunk is a goal status card, not markdown prose.
     pub const GOAL_STATUS: &str = "asterGoalStatus";
     /// Structured TodoList steps (`[{ "label": "...", "status": "..." }]`) for a Goal status card.
     pub const GOAL_STEPS: &str = "asterGoalSteps";
+    /// When true, Tasks shows the live checklist and the timeline shows the Goal summary.
+    pub const GOAL_STATUS_SUMMARY: &str = "asterGoalStatusSummary";
 }
 
 /// Parse structured Goal TodoList steps attached to an `AgentMessageChunk`'s `_meta.asterGoalSteps`.

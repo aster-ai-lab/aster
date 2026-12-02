@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GoalStatusPresentation {
+    Checklist,
+    Summary,
+}
+
 impl AsterCodeAgent {
     pub(super) fn announce_session_usage(&self, session_id: &str, session: &AgentSession) {
         let Some(client) = self.client.borrow().as_ref().map(Rc::downgrade) else {
@@ -213,14 +219,14 @@ impl AsterCodeAgent {
     }
 
     /// Goal status is a pager card, not markdown. The meta keys match
-    /// `aster_pager::acp::meta::agent_message_chunk_meta::{GOAL_STATUS, GOAL_STEPS}`.
+    /// `aster_pager::acp::meta::agent_message_chunk_meta`.
     /// This crate cannot depend on the pager.
     pub(super) async fn emit_goal_status(
         &self,
         session_id: &acp::SessionId,
         text: impl Into<String>,
     ) {
-        self.emit_goal_status_with_steps(session_id, text, Vec::new())
+        self.emit_goal_status_with_steps(session_id, text, Vec::new(), false)
             .await;
     }
 
@@ -230,21 +236,30 @@ impl AsterCodeAgent {
         session: &AgentSession,
         text: impl Into<String>,
         mark_active_in_progress: bool,
+        presentation: GoalStatusPresentation,
     ) {
-        let steps = session
-            .goal_definition()
-            .ok()
-            .flatten()
+        let definition = session.goal_definition().ok().flatten();
+        let summary = presentation == GoalStatusPresentation::Summary
+            && definition.as_ref().is_some_and(|definition| {
+                use aster_core::goal_control::GoalState;
+
+                !matches!(
+                    definition.state,
+                    GoalState::Completed | GoalState::Cancelled
+                )
+            });
+        let steps = definition
+            .as_ref()
             .map(|definition| {
                 let active_id = if mark_active_in_progress {
-                    crate::goal::active_goal_step_id(&definition)
+                    crate::goal::active_goal_step_id(definition)
                 } else {
                     None
                 };
-                crate::goal::goal_status_steps_meta(&definition, active_id)
+                crate::goal::goal_status_steps_meta(definition, active_id)
             })
             .unwrap_or_default();
-        self.emit_goal_status_with_steps(session_id, text, steps)
+        self.emit_goal_status_with_steps(session_id, text, steps, summary)
             .await;
     }
 
@@ -253,6 +268,7 @@ impl AsterCodeAgent {
         session_id: &acp::SessionId,
         text: impl Into<String>,
         steps: Vec<serde_json::Value>,
+        summary: bool,
     ) {
         let text = text.into();
         if text.trim().is_empty() {
@@ -261,6 +277,9 @@ impl AsterCodeAgent {
         let mut meta = acp::Meta::new();
         meta.insert("asterGenerationDelta".into(), false.into());
         meta.insert("asterGoalStatus".into(), true.into());
+        if summary {
+            meta.insert("asterGoalStatusSummary".into(), true.into());
+        }
         if !steps.is_empty() {
             meta.insert("asterGoalSteps".into(), serde_json::Value::Array(steps));
         }

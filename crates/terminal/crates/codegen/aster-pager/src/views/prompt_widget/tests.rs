@@ -5047,7 +5047,7 @@
         }
     }
 
-    /// Agent-view follow-up: Cursor-like elevated bar with 1-cell pad + half-block vpad.
+    /// Agent-view follow-up with one cell of padding on each side.
     fn followup_composer_style() -> PromptStyle {
         PromptStyle {
             focused: true,
@@ -5077,7 +5077,7 @@
         assert_eq!(
             pw.desired_height(40, &style, false, 20),
             3,
-            "half-pad + draft + half-pad without status"
+            "top pad + draft + bottom pad without status"
         );
 
         let area = Rect::new(0, 0, 40, 3);
@@ -5096,13 +5096,8 @@
             "placeholder must not sit on the top pad row, got {top:?}"
         );
         let top_cell = buf.cell((2, 0)).expect("top pad cell");
-        if crate::glyphs::upper_half_block().is_some() {
-            assert_eq!(top_cell.symbol(), "\u{2580}", "top pad is a half-block halo");
-            assert_eq!(top_cell.fg, theme.bg_base);
-            assert_eq!(top_cell.bg, theme.bg_light);
-        } else {
-            assert_eq!(top_cell.bg, theme.bg_light, "legacy full-cell top pad");
-        }
+        assert_eq!(top_cell.symbol(), " ");
+        assert_eq!(top_cell.bg, theme.bg_light);
 
         let draft = buf_text_at(&buf, 0, 40, 1);
         let lead = crate::glyphs::composer_lead_arrow()
@@ -5134,17 +5129,8 @@
         assert_eq!(buf.cell((2, 1)).map(|c| c.bg), Some(theme.bg_light));
 
         let bottom_cell = buf.cell((2, 2)).expect("bottom pad cell");
-        if crate::glyphs::upper_half_block().is_some() {
-            assert_eq!(
-                bottom_cell.symbol(),
-                "\u{2580}",
-                "bottom pad is a half-block halo"
-            );
-            assert_eq!(bottom_cell.fg, theme.bg_light);
-            assert_eq!(bottom_cell.bg, theme.bg_base);
-        } else {
-            assert_eq!(bottom_cell.bg, theme.bg_light, "legacy full-cell bottom pad");
-        }
+        assert_eq!(bottom_cell.symbol(), " ");
+        assert_eq!(bottom_cell.bg, theme.bg_light);
     }
 
     #[test]
@@ -5157,7 +5143,7 @@
         assert_eq!(
             pw.desired_height(40, &style, true, 20),
             4,
-            "half-pad + draft + half-pad + status"
+            "top pad + draft + bottom pad + status"
         );
 
         let area = Rect::new(0, 0, 40, 4);
@@ -5517,4 +5503,30 @@
                 assert!(!row.contains("Σ"), "narrow footer keeps the existing model caption: {row}");
             }
         }
+    }
+
+    #[test]
+    fn narrow_footer_keeps_usage_and_modes_beside_a_long_model_label() {
+        let _guard = crate::theme::cache::pin_theme();
+        let theme = Theme::current();
+        let prompt = PromptWidget::new();
+        let area = Rect::new(0, 0, 68, 1);
+        let mut buf = Buffer::empty(area);
+        let info = PromptInfo {
+            telemetry: Some("Σ 84k tokens"),
+            model_name: "mock/中文-長模型-team-reasoning-review-release-coverage-large-instruct",
+            flags: &[PromptFlag {
+                text: "yolo",
+                color: None,
+                bold: false,
+            }],
+            multiline: true,
+            ..Default::default()
+        };
+        prompt.render_info_line(&mut buf, area, &info, theme.bg_base, &theme, true, true);
+        let row = buf_text_at(&buf, 0, area.width, 0);
+        assert!(row.starts_with("Σ 84k tokens"), "{row}");
+        assert!(row.contains("mock/中") && row.contains('文') && row.contains('…'), "{row}");
+        assert!(row.contains(" · yolo "), "{row}");
+        assert!(row.trim_end().ends_with("multiline"), "{row}");
     }

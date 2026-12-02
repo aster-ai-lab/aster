@@ -59,6 +59,7 @@ pub struct GoalTodoStep {
 pub struct GoalStatusBlock {
     text: String,
     steps: Vec<GoalTodoStep>,
+    summary_only: bool,
 }
 
 struct StatusParts {
@@ -74,16 +75,22 @@ struct StatusParts {
 
 impl GoalStatusBlock {
     pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            steps: Vec::new(),
-        }
+        Self::with_steps(text, Vec::new())
     }
 
     pub fn with_steps(text: impl Into<String>, steps: Vec<GoalTodoStep>) -> Self {
         Self {
             text: text.into(),
             steps,
+            summary_only: false,
+        }
+    }
+
+    pub(crate) fn summary(text: impl Into<String>, steps: Vec<GoalTodoStep>) -> Self {
+        Self {
+            text: text.into(),
+            steps,
+            summary_only: true,
         }
     }
 
@@ -123,7 +130,10 @@ impl BlockContent for GoalStatusBlock {
         // No bullet is drawn, so the card uses the full row. `content_width` would reserve a tool bullet that is not there.
         let width = ctx.width as usize;
         let summary = matches!(ctx.mode, DisplayMode::Collapsed | DisplayMode::Truncated);
-        let parts = self.parts();
+        let mut parts = self.parts();
+        if self.summary_only {
+            parts.next_label = None;
+        }
 
         let mut lines = Vec::new();
         if summary {
@@ -135,16 +145,17 @@ impl BlockContent for GoalStatusBlock {
             if let Some(progress) = &parts.progress {
                 push_plain(&mut lines, progress, width, muted);
             }
-            if let Some(active) = self
-                .steps
-                .iter()
-                .find(|step| step.status == GoalStepStatus::InProgress)
+            if !self.summary_only
+                && let Some(active) = self
+                    .steps
+                    .iter()
+                    .find(|step| step.status == GoalStepStatus::InProgress)
             {
                 push_todo_step(&mut lines, active, width, &theme);
             }
         } else if ctx.raw {
             push_raw(&mut lines, &self.text, width, body_style);
-        } else if !self.steps.is_empty() {
+        } else if !self.summary_only && !self.steps.is_empty() {
             push_checklist_card(
                 &mut lines,
                 &parts,
@@ -175,13 +186,13 @@ impl BlockContent for GoalStatusBlock {
     }
 
     fn is_foldable(&self) -> bool {
-        if !self.steps.is_empty() {
+        if !self.summary_only && !self.steps.is_empty() {
             return true;
         }
         let parts = self.parts();
         !parts.notes_before.is_empty()
             || !parts.notes.is_empty()
-            || parts.next_label.is_some()
+            || (!self.summary_only && parts.next_label.is_some())
             || parts.criteria_header.is_some()
     }
 }

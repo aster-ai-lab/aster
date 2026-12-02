@@ -451,7 +451,7 @@ impl crate::agent::TurnEngine {
     ///
     /// Returns the augmented `ToolContext`. The forwarder task runs until
     /// the tool-side sender is dropped (i.e., tool execution finishes).
-    pub(super) fn streaming_tool_context(
+    pub(crate) fn streaming_tool_context(
         &self,
         base_ctx: &ToolContext,
         event_tx: &Option<mpsc::Sender<AgentEvent>>,

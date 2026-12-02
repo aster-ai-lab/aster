@@ -2107,7 +2107,11 @@ impl AgentView {
                 use crate::app::app_view::filter_session_entries;
                 use crate::views::picker::PickerField;
                 use crate::views::session_picker::{
-                    build_content_entry_data, build_content_header_label,
+                    build_content_entry_data, build_content_header_label, build_entry_map,
+                    loading_spinner_active,
+                };
+                use crate::views::session_picker_surface::{
+                    render_session_detail_area, selected_session, session_picker_columns,
                 };
                 // While a delete confirmation is armed, the footer swaps to a "y confirm / n cancel" prompt
                 // Otherwise show the normal hints plus the `d delete` action
@@ -2368,24 +2372,46 @@ impl AgentView {
                         entries_area.y += 1;
                         entries_area.height -= 1;
                     }
+                    let loading =
+                        loading_spinner_active(entries.as_deref(), *source_filter, *loading, lanes);
+                    let (list_area, detail_area) = session_picker_columns(
+                        entries_area,
+                        !loading && (!filtered_indices.is_empty() || has_content_rows),
+                    );
+                    let hits = content_results.as_deref();
+                    let detail = detail_area.map(|area| {
+                        let map = build_entry_map(
+                            entries.as_deref(),
+                            hits,
+                            filter_query,
+                            true,
+                            *content_loading,
+                            *source_filter,
+                            Some(current_repo.as_str()),
+                        );
+                        (area, map)
+                    });
                     let content_hit = picker::render_picker_content_with_scrollbar_x(
                         buf,
-                        entries_area,
+                        list_area,
                         &theme,
                         state,
                         &picker_entries,
                         &non_sel_flags,
                         &[],
                         Some(theme.bg_base),
-                        crate::views::session_picker::loading_spinner_active(
-                            entries.as_deref(),
-                            *source_filter,
-                            *loading,
-                            lanes,
-                        ),
+                        loading,
                         self.scrollback.tick_count(),
-                        mca.inner_x + mca.inner_width - 1,
+                        if detail.is_some() {
+                            list_area.right() - 1
+                        } else {
+                            mca.inner_x + mca.inner_width - 1
+                        },
                     );
+                    if let Some((detail_area, map)) = detail {
+                        let selected = selected_session(&map, state.selected, entries_data, hits);
+                        render_session_detail_area(buf, detail_area, selected, &theme);
+                    }
                     state.hit_areas = Some(picker::PickerHitAreas {
                         close_button: Rect::default(),
                         search_bar: search_bar_rect,

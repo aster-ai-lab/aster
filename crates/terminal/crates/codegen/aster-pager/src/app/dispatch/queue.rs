@@ -475,13 +475,19 @@ pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>
     match queued.kind {
         QueueEntryKind::Prompt => {
             agent.begin_local_turn(&prompt_id);
+            // A fullscreen turn follows its first prompt. Keep the running thought inside that turn.
+            let thinking = agent
+                .scrollback
+                .last()
+                .filter(|entry| entry.is_running && entry.block.is_thinking())
+                .map(|entry| entry.id);
             // Scrollback shows display text (never raw skill XML)
             // Combined drains paint one bubble per original follow-up
             let is_skill = queued.display_as_skill;
             let multi = aster_prompt_queue::is_combined(&queued.combined_texts);
             let (prompt_idx, prompt_entry_id, combined_entries) = if multi {
                 let (first_idx, _, last_id, all_ids) =
-                    paint_or_reuse_combined_user_bubbles(agent, &queued.combined_texts);
+                    paint_or_reuse_combined_user_bubbles(agent, &queued.combined_texts, thinking);
                 (first_idx, last_id, all_ids)
             } else {
                 let block = if is_skill {
@@ -494,8 +500,8 @@ pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>
                 } else {
                     RenderBlock::user_prompt(&queued.text)
                 };
-                let id = agent.scrollback.push_block(block);
-                (agent.scrollback.len().saturating_sub(1), id, vec![id])
+                let (idx, id) = paint_user_bubble(&mut agent.scrollback, block, thinking);
+                (idx, id, vec![id])
             };
             // Stash for cancel-with-restore
             // Only plain (non-skill) prompts can be reversed back into the input box
@@ -770,6 +776,7 @@ fn trailing_user_prompts(
 fn paint_or_reuse_combined_user_bubbles(
     agent: &mut AgentView,
     segments: &[String],
+    before: Option<EntryId>,
 ) -> (
     usize,
     crate::scrollback::EntryId,
@@ -797,12 +804,14 @@ fn paint_or_reuse_combined_user_bubbles(
     let mut last_id = None;
     let mut all_ids = Vec::with_capacity(segments.len());
     for seg in segments {
-        let id = agent
-            .scrollback
-            .push_block(RenderBlock::user_prompt(seg.clone()));
+        let (idx, id) = paint_user_bubble(
+            &mut agent.scrollback,
+            RenderBlock::user_prompt(seg.clone()),
+            before,
+        );
         all_ids.push(id);
         if first_idx.is_none() {
-            first_idx = Some(agent.scrollback.len().saturating_sub(1));
+            first_idx = Some(idx);
             first_id = Some(id);
         }
         last_id = Some(id);
@@ -813,6 +822,20 @@ fn paint_or_reuse_combined_user_bubbles(
         last_id.expect("segments non-empty"),
         all_ids,
     )
+}
+
+fn paint_user_bubble(
+    scrollback: &mut ScrollbackState,
+    block: RenderBlock,
+    before: Option<EntryId>,
+) -> (usize, EntryId) {
+    if let Some(anchor) = before
+        && let Some(index) = scrollback.index_of_id(anchor)
+    {
+        (index, scrollback.insert_block_before(anchor, block))
+    } else {
+        (scrollback.len(), scrollback.push_block(block))
+    }
 }
 
 /// Paint the user block for a send-now'd prompt at dispatch.
@@ -986,7 +1009,7 @@ pub(crate) fn apply_turn_start_shim(
 
     let page_flip_entry = if let Some(segments) = multi_segments {
         let (prompt_idx, first_id, last_id, all_ids) =
-            paint_or_reuse_combined_user_bubbles(agent, &segments);
+            paint_or_reuse_combined_user_bubbles(agent, &segments, None);
         if rewindable {
             let restore = text.clone().unwrap_or_else(|| {
                 aster_prompt_queue::join_texts(segments.iter().map(String::as_str))
