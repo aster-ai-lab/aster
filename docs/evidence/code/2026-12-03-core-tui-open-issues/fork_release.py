@@ -52,7 +52,7 @@ async def turn(wire, session, prompt):
 
 
 async def verify(pair, compact):
-    with tempfile.TemporaryDirectory(prefix="aster-fork-release-", dir="/private/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="aster-fork-release-") as tmp:
         with Fixture(Path(tmp), pair / "aster", pair / "aster-acp", "fork") as fixture:
             async with replay.Wire(fixture, "fork") as wire:
                 source = await wire.create(policy=False)

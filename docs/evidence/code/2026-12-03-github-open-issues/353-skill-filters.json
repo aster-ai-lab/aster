@@ -1,0 +1,59 @@
+{
+  "skill_filters": [
+    {
+      "category": "精选",
+      "visible_headings": [
+        "还没有精选"
+      ]
+    },
+    {
+      "category": "代码",
+      "visible_headings": []
+    },
+    {
+      "category": "创作",
+      "visible_headings": []
+    },
+    {
+      "category": "商业",
+      "visible_headings": []
+    },
+    {
+      "category": "效率",
+      "visible_headings": []
+    },
+    {
+      "category": "其他",
+      "visible_headings": []
+    },
+    {
+      "category": "全部",
+      "visible_headings": [
+        "iic/fun-denoise",
+        "skill-creator",
+        "self-improvement",
+        "魔搭创空间部署Skill",
+        "百度网盘官方skill (baidu-drive)",
+        "summarize",
+        "高德地图综合服务Skill",
+        "github",
+        "芝麻先享 Skills",
+        "OneSkills",
+        "ontology",
+        "proactive-agent",
+        "weather天气查询",
+        "Skill Vetter 安全扫描",
+        "Self-Improving + Proactive Agent",
+        "find-skills",
+        "frontend-design",
+        "web-search 网页搜索",
+        "@Work-Fisher/storyboard-storytelling-pipeline",
+        "Gog 谷歌全家桶CLI工具",
+        "vercel-react-best-practices",
+        "openclaw-1panel",
+        "vercel-composition-patterns",
+        "web-design-guidelines"
+      ]
+    }
+  ]
+}

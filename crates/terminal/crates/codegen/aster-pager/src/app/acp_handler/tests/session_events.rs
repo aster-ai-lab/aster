@@ -1669,6 +1669,38 @@
     }
 
     #[test]
+    fn aster_auto_title_waits_for_compatibility_projection_and_keeps_pin() {
+        use crate::app::actions::{Action, Effect, TaskResult};
+
+        let mut app = make_app_with_agent("sess-1");
+        app.is_aster = true;
+        app.agents.get_mut(&AgentId(0)).unwrap().display_name = Some("Pinned".into());
+        assert!(handle_session_notification(
+            &summary_generated_ext("sess-1", "Audit &amp; verify recovery", false),
+            &mut app,
+        ));
+        assert!(app.agents[&AgentId(0)].generated_session_title.is_none());
+
+        let (agent_id, session_id, title) = std::mem::take(&mut app.pending_effects)
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::ProjectGeneratedSessionTitle { agent_id, session_id, title, .. } => {
+                    Some((agent_id, session_id, title))
+                }
+                _ => None,
+            })
+            .expect("generated title must be projected into the startup summary");
+        assert_eq!(session_id.0.as_ref(), "sess-1");
+        assert_eq!(title, "Audit & verify recovery");
+        crate::app::dispatch::dispatch(
+            Action::TaskComplete(TaskResult::GeneratedSessionTitleProjected { agent_id, session_id, title }),
+            &mut app,
+        );
+        assert_eq!(app.agents[&agent_id].generated_session_title.as_deref(), Some("Audit & verify recovery"));
+        assert_eq!(app.agents[&agent_id].display_name.as_deref(), Some("Pinned"));
+    }
+
+    #[test]
     fn manual_meta_false_clears_display_name() {
         let mut app = make_app_with_agent("sess-1");
         app.agents.get_mut(&AgentId(0)).unwrap().display_name = Some("Pinned".into());

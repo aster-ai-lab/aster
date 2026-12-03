@@ -1,0 +1,29 @@
+96x28 cursor 24 6
+
+  Verify queue recovery │ ● chrome-main /V/G/.a/metadata-fullscreen-sjii_l2f/workspa… — / 100K
+
+
+     ❯ Check retry settlement and verification.                                      9:51 AM
+
+
+     CHROME-COMPLETE 中文 English                                                    9:51 AM
+
+
+
+
+
+
+
+
+
+
+
+
+   Tight on space? Try /compact-mode
+
+
+   →  Add a follow-up
+
+  Σ 84.1k tokens      mock/team-reasoning-multilingual-review-release-coverage-large-instruct
+
+  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

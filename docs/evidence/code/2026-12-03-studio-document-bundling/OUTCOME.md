@@ -37,6 +37,14 @@ In a separate clean profile before the change, the setup window downloaded the d
 
 The production `LocalDocuments::extract` path used the new app's bundled PDFium on the two-page fixture and reported a text layer for both pages using an empty profile without an OCR plugin. The actual bundled native library separately returned 29 text characters from each page. The four focused Rust manifest, resource and install checks and the 20 dependency settings renderer tests also passed. [Extraction test](native-pdf-extract.log) [Native component checks](native-component-checks.log) [PDFium results](native-pdfium.json)
 
+## Notarized Desktop 0.2.5 candidate
+
+Built the matching Rust host and production renderer from clean parent commit `bedbeb9e42654cf555d83411e05fcdc06457c8c9` and Studio commit `db3ab59f662375e0feccf800d5c5fadfa282dfd1`. From that checkout's `apps/studio`, ran `pnpm package:host` with `ASTER_TENANT_SLUG=aster`, `ASTER_DEFER_RUNTIME_COMPONENTS=1` and the local `towork-notary` profile. The package run performed the fresh anonymous installs of the pinned Office and OCR components. Then ran `pnpm package:dmg <signed Aster.app>` with the same signing identity and profile. Apple accepted the app under submission `28c68afa-8526-4503-99c9-dade6021bdb6` and its DMG under submission `80027b8a-f131-4726-ad1e-e3bcb3e4cd54`.
+
+The app and DMG passed stapler and Gatekeeper. The updater ZIP passed `studio_delivery.py verify-archive <ZIP> 0.2.5 aster`. The DMG mounted read-only with `diskutil image attach`, its enclosed app passed `codesign --verify --deep --strict`, and the expected PDFium, CJK font, asset manifest and licenses were present. [Archive checks and SHA-256](sealed-artifacts.log) · [Mounted package members](sealed-dmg-members.log)
+
+Launched `<signed bundle>/Contents/MacOS/Studio` with a new external-disk `HOME` and `ASTER_HOME` and instance `sealed-025-acceptance`. Its process opened the Aster workbench using the embedded renderer. The startup window displayed no component installer, and the clean profile contained no AIX file. [Native cold start](sealed-cold-start.png) · [Accessibility tree](sealed-cold-start.ax.json)
+
 ## Explicitly not claimed
 
-The macOS GUI check covers the fresh development bundle. Native Windows/Linux packaging, a signed and notarized release installer, and actual anonymous Office/OCR installation require separate evidence. The earlier native helper was used only for the legacy AIX build and pin-reuse fixtures.
+The earlier native helper was used only for the legacy AIX build and pin-reuse fixtures. The notarized Mac package is a local candidate. Public Desktop distribution and native Linux package validation remain open.

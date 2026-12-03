@@ -1,0 +1,23 @@
+96x28 cursor 21 3
+╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                              │
+│                                              +#+ ...++o                                      │
+│                                            +*###*+  :::                                      │
+│                                        ..+*##* *##*+:                                        │
+│                                      ...  ::*#*#+                                            │
+│                                      .:::::   #                                              │
+│                                                                                              │
+│ Aster  0.4.11 (3ea07858d111)                                                                 │
+│ /Volumes/GXF-Q-8T/.aster-tui-tmp/metadata-minimal-ihn76hnf/workspace                         │
+│ Model · mock/team-reasoning-multilingual-review-release-coverage-large-instruct              │
+│ /help for commands                                                                           │
+│                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+
+❯ Check retry settlement and verification.
+
+CHROME-COMPLETE 中文 English
+Worked for 1.2s
+minimal · /help
+→ Validate the focused recovery test?
+mock/team-reasoning-multilingual-review-release… · 84K / 100K (84%) /compact · ctrl+o transcript

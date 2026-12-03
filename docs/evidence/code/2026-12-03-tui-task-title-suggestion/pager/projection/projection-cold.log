@@ -1,0 +1,4 @@
+aster aster-cli-pair-v1:fac6f67efd31893b59348f95c2612ad7edf62235:aarch64-apple-darwin
+aster-acp aster-cli-pair-v1:fac6f67efd31893b59348f95c2612ad7edf62235:aarch64-apple-darwin
+fullscreen (96, 28) {'running_header': True, 'running_osc': True, 'idle_title': True, 'idle_osc': True, 'suggestion': True, 'accept_hint': True} calls=['title', 'ordinary', 'suggestion']
+fullscreen cold --resume by generated title retained the prior answer and opened no new request

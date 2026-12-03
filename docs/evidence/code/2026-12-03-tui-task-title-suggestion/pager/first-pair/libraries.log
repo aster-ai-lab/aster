@@ -1,0 +1,3 @@
+target/issue-scratch/session-metadata-pager/minimal-tests.log:test result: ok. 103 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+target/issue-scratch/session-metadata-pager/header-tests.log:test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 10459 filtered out; finished in 0.24s
+target/issue-scratch/session-metadata-pager/suggestion-tests.log:test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 10427 filtered out; finished in 0.15s

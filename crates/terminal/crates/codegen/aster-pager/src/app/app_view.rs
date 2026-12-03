@@ -735,7 +735,7 @@ pub struct AppView {
     /// The status row follows whichever agent is on screen, so the app owns it.
     pub(crate) status_line: crate::app::status_line::StatusLineState,
     /// Escape sequences (title, progress bar) accumulated by the last `update_notifications()` tick.
-    /// Consumed by `draw()` and appended to the frame's `post_flush_escapes` so they are written inside the synchronized output block.
+    /// Consumed by `draw()` in frame order via post-flush output or the Minimal writer queue.
     pub(crate) pending_notification_escapes: Option<String>,
     /// Queue handle for out-of-band escapes — event-loop-thread code must use this instead of `with_locked_stderr` (see [`EscapeWriter`]). The TUI injects the live writer; the headless leader and tests pass a detached one.
     pub(crate) escape_writer: crate::render::draw::EscapeWriter,
@@ -4667,6 +4667,9 @@ impl AppView {
         if self.screen_mode.is_minimal() {
             if let Some(hooks) = crate::minimal_hook::hooks() {
                 (hooks.draw)(self, terminal);
+                if let Some(escapes) = self.pending_notification_escapes.take() {
+                    self.escape_writer.emit(escapes);
+                }
             }
             return;
         }

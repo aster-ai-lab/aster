@@ -1,0 +1,5 @@
+aster aster-cli-pair-v1:076ece1d8800ce93c016e91c1d9a99f55d35a450:aarch64-apple-darwin
+aster-acp aster-cli-pair-v1:076ece1d8800ce93c016e91c1d9a99f55d35a450:aarch64-apple-darwin
+fullscreen (96, 28) {'running_header': True, 'running_osc': True, 'idle_title': True, 'idle_osc': True, 'suggestion': True, 'accept_hint': True} calls=['title', 'ordinary', 'suggestion']
+inline (96, 28) {'running_header': True, 'running_osc': True, 'idle_title': True, 'idle_osc': True, 'suggestion': True, 'accept_hint': True} calls=['title', 'ordinary', 'suggestion']
+minimal (96, 28) {'running_header': False, 'running_osc': True, 'idle_title': True, 'idle_osc': True, 'suggestion': True, 'accept_hint': True} calls=['title', 'ordinary', 'suggestion']

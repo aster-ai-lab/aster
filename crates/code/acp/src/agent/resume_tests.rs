@@ -29,7 +29,7 @@ async fn registered_secondary_workspace_resume_is_bound_to_its_original_core_roo
     let sid = opened.session_id.0.as_ref();
     assert_eq!(
         agent.admit_resume(sid, secondary.path()).await.unwrap(),
-        secondary.path().canonicalize().unwrap()
+        (secondary.path().canonicalize().unwrap(), None)
     );
     assert!(agent.admit_resume(sid, root.path()).await.is_err());
     assert!(agent
@@ -133,11 +133,12 @@ async fn existing_fact_record_is_admitted_without_activating_any_surface() {
     let path = record(root.path(), "existing");
     let before = std::fs::read(&path).expect("before");
     let agent = agent_without_model(root.path());
-    let workspace = agent
+    let (workspace, automatic_title) = agent
         .admit_resume("existing", root.path())
         .await
         .expect("existing record");
     assert_eq!(workspace, root.path().canonicalize().expect("canonical"));
+    assert_eq!(automatic_title, None);
     assert_eq!(std::fs::read(path).expect("after"), before);
     assert!(!root.path().join("must-not-create-store").exists());
     assert!(!root.path().join(".aster/sessions").exists());

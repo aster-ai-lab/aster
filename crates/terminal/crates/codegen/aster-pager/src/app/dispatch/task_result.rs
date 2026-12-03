@@ -674,6 +674,21 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             }
             vec![]
         }
+        TaskResult::GeneratedSessionTitleProjected {
+            agent_id,
+            session_id,
+            title,
+        } => {
+            if let Some(agent) = app.agents.get_mut(&agent_id)
+                && agent.session.session_id.as_ref() == Some(&session_id)
+            {
+                agent.generated_session_title = Some(title);
+                if app.active_view == ActiveView::Agent(agent_id) {
+                    app.update_notifications();
+                }
+            }
+            vec![]
+        }
         TaskResult::SessionLoadFailed {
             agent_id,
             session_id,

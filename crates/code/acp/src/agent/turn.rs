@@ -742,6 +742,20 @@ impl AsterCodeAgent {
         }
         let mut response =
             acp::PromptResponse::new(state.stop_reason.unwrap_or(acp::StopReason::EndTurn));
+        if response.stop_reason == acp::StopReason::EndTurn {
+            let text = state.end_text.as_deref().unwrap_or(&state.delta_text);
+            if let Some(context) = self
+                .turn_generation
+                .lock()
+                .await
+                .get_mut(session_id.0.as_ref())
+                .filter(|turn| turn.number == generation)
+                .and_then(|turn| turn.follow_up.as_mut())
+            {
+                context.response =
+                    (!text.trim().is_empty()).then(|| text.chars().take(6_000).collect());
+            }
+        }
         if let Some(usage) = &state.end_usage {
             let mut meta = acp::Meta::new();
             meta.insert(
@@ -971,6 +985,17 @@ impl AsterCodeAgent {
         } else {
             response
         };
+        if !matches!(&response, Ok(reply) if reply.stop_reason == acp::StopReason::EndTurn) {
+            if let Some(turn) = self
+                .turn_generation
+                .lock()
+                .await
+                .get_mut(session_key)
+                .filter(|turn| turn.number == generation)
+            {
+                turn.follow_up = None;
+            }
+        }
         if let (Ok(reply), Some(prompt_id)) = (&mut response, prompt_id) {
             reply
                 .meta

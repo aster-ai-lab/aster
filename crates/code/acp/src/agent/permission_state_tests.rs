@@ -269,6 +269,7 @@ async fn stale_prompt_cleanup_cannot_clear_a_newer_prompts_identity() {
         TurnGeneration {
             number: 2,
             prompt_id: Some("new-prompt".into()),
+            ..Default::default()
         },
     );
     {

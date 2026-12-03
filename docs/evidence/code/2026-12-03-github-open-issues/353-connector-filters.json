@@ -1,0 +1,117 @@
+{
+  "connector_filters": [
+    {
+      "category": "全部",
+      "visible_headings": [
+        "Fetch网页内容抓取",
+        "百炼AutoMCP",
+        "XSCT 模型选型 MCP",
+        "高德地图",
+        "同花顺法律ai助手",
+        "AI订阅付费组件",
+        "同花顺快查企业数据",
+        "天眼查MCP",
+        "@supabase-community/supabase-mcp",
+        "RollingGo酒店MCP",
+        "抖音小助手（by 云中江树）",
+        "麦当劳MCP Server",
+        "12306-MCP车票查询工具",
+        "Jina-AI-MCP-Tools",
+        "Chrome开发者工具MCP",
+        "MemOS 记忆操作系统",
+        "钉钉MCP",
+        "银联MCP支付服务",
+        "歌者PPT"
+      ]
+    },
+    {
+      "category": "精选",
+      "visible_headings": []
+    },
+    {
+      "category": "代码",
+      "visible_headings": [
+        "百炼AutoMCP",
+        "XSCT 模型选型 MCP",
+        "天眼查MCP",
+        "@supabase-community/supabase-mcp",
+        "RollingGo酒店MCP",
+        "智谱联网搜索",
+        "飞常准-Aviation",
+        "mobvoi-mcp",
+        "EdgeOne Pages",
+        "MasterGo设计协作工具",
+        "Blender",
+        "Redis数据库",
+        "智能组件生成器",
+        "Cloudflare Workers MCP连接器",
+        "MCP官方示例",
+        "微软Playwright",
+        "图片视频生成MCP(即梦AI)",
+        "MCP-MIRO连接器"
+      ]
+    },
+    {
+      "category": "创作",
+      "visible_headings": []
+    },
+    {
+      "category": "商业",
+      "visible_headings": []
+    },
+    {
+      "category": "效率",
+      "visible_headings": []
+    },
+    {
+      "category": "其他",
+      "visible_headings": [
+        "天眼查MCP",
+        "飞常准-Aviation",
+        "Blender",
+        "微软Playwright",
+        "图片视频生成MCP(即梦AI)"
+      ]
+    },
+    {
+      "category": "办公",
+      "visible_headings": []
+    },
+    {
+      "category": "搜索",
+      "visible_headings": [
+        "百炼AutoMCP",
+        "RollingGo酒店MCP",
+        "智谱联网搜索"
+      ]
+    },
+    {
+      "category": "数据",
+      "visible_headings": []
+    },
+    {
+      "category": "科学与医疗",
+      "visible_headings": []
+    },
+    {
+      "category": "教育",
+      "visible_headings": []
+    }
+  ],
+  "skill_initial_buttons": [
+    "工作",
+    "设置",
+    "新建任务",
+    "搜索任务",
+    "连接器",
+    "技能",
+    "自动化",
+    "新建项目",
+    "刷新",
+    "全部",
+    "精选",
+    "Close",
+    "Full Screen",
+    "Minimize"
+  ]
+}

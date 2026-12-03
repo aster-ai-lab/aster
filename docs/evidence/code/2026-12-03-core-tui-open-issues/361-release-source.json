@@ -1,0 +1,104 @@
+{
+  "build_ids": [
+    "aster-cli-pair-v1:b45daba45ded5795dbb7af565cebd71bac8c49d4:aarch64-apple-darwin",
+    "aster-cli-pair-v1:b45daba45ded5795dbb7af565cebd71bac8c49d4:aarch64-apple-darwin"
+  ],
+  "session": "2e54a063-0bed-4365-a3e7-1b92ce365e02",
+  "scan_turn": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "stopReason": "end_turn",
+      "_meta": {
+        "usage": {
+          "inputTokens": 26,
+          "outputTokens": 10,
+          "totalTokens": 36,
+          "cachedReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "modelCalls": 2,
+          "costIsPartial": true,
+          "numTurns": 2,
+          "usageIsIncomplete": true
+        }
+      }
+    }
+  },
+  "scan_receipt": {
+    "schema": "aster.code.tool-result.v1",
+    "identity": {
+      "turn": 1,
+      "cycle": 0,
+      "tool_call_id": "call_216c9521f63f4262aeeebd665937c073",
+      "batch_index": 0,
+      "admission": {
+        "run_id": "run-e58b85ac-770e-4ba2-a80f-af47fdc169b4",
+        "thread_id": "2e54a063-0bed-4365-a3e7-1b92ce365e02",
+        "capability_binding_digest": "sha256:10e1b2104eca78a6b4b4da972599cbf2faf63d595c02f844f9b6fdff22500393"
+      }
+    },
+    "prepared_digest": "sha256:7e38da54ab11db693ff38b61af99a4ae89ebc1ab97f9cee3e5df02f318bf5d72",
+    "outcome": "failed",
+    "exit_code": null,
+    "output": "{\"kind\":\"aster.fact_tool_result\",\"text\":\"failed to scan native sandbox workspace /Volumes/GXF-Q-8T/.aster-tui-tmp/aster-bash-scan-focdo7e8/workspace/.fixture-trash: Permission denied (os error 13)\",\"is_error\":true,\"images\":[],\"exit_code\":null,\"outcome\":\"failed\",\"workspace_child\":null,\"observation_incomplete\":false,\"metadata\":{\"exit_code\":null,\"sandboxed\":true,\"sandbox_available\":true,\"command_started\":false,\"aster_tool_result_evidence\":{\"schema\":\"aster.code.tool-result-evidence.v1\",\"original_bytes\":155,\"projected_bytes\":155,\"original_estimated_tokens\":39,\"projected_estimated_tokens\":39,\"token_estimator\":\"utf8-bytes-ceil-div-4/v1\",\"transform_algorithm\":\"aster.code.tool-result-transform.v1\",\"content_digest\":\"sha256:2a22b6291a0d168b9e863c2f8dc9d72d545706c44f73563911f7c2a9c770af7c\",\"projected_digest\":\"sha256:2a22b6291a0d168b9e863c2f8dc9d72d545706c44f73563911f7c2a9c770af7c\",\"repeat_key\":\"sha256:2a22b6291a0d168b9e863c2f8dc9d72d545706c44f73563911f7c2a9c770af7c\",\"content_ref\":\"inline:sha256:2a22b6291a0d168b9e863c2f8dc9d72d545706c44f73563911f7c2a9c770af7c\",\"loss_mode\":\"none\",\"byte_delta\":0,\"estimated_token_delta\":0},\"aster_tool_result_transform_binding\":{\"schema\":\"aster.code.tool-result-transform-binding.v1\",\"transform_algorithm\":\"aster.code.tool-result-transform.v1\",\"policy_digest\":\"sha256:6cdc525d1568113372fbc65320f3e579277d657074c17feb8ebe0fa6ae7fa927\",\"binding_digest\":\"sha256:d898500821c796d0054fb2fcf44c15ef219fbf56edabf800270f391a8b2f23b3\"}},\"observation_digest\":\"sha256:b44a468f226549d36303ee1db5603a78d0be5ebf39ce42e1c775a3771ccfbc3a\"}",
+    "effects": {
+      "changes": [],
+      "completeness": "complete"
+    }
+  },
+  "next_turn": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "stopReason": "end_turn",
+      "_meta": {
+        "usage": {
+          "inputTokens": 26,
+          "outputTokens": 10,
+          "totalTokens": 36,
+          "cachedReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "modelCalls": 2,
+          "costIsPartial": true,
+          "numTurns": 2,
+          "usageIsIncomplete": true
+        }
+      }
+    }
+  },
+  "next_receipt": {
+    "schema": "aster.code.tool-result.v1",
+    "identity": {
+      "turn": 2,
+      "cycle": 0,
+      "tool_call_id": "call_5d11e21408c84047b051273195c49cd9",
+      "batch_index": 0,
+      "admission": {
+        "run_id": "run-aea622fd-b67d-423d-a9f1-c3e547bf8b2e",
+        "thread_id": "2e54a063-0bed-4365-a3e7-1b92ce365e02",
+        "capability_binding_digest": "sha256:10e1b2104eca78a6b4b4da972599cbf2faf63d595c02f844f9b6fdff22500393"
+      }
+    },
+    "prepared_digest": "sha256:b72f7911d318b306f33195e6352d1ff2613307c2fee34a213331ab76a67f97bd",
+    "outcome": "succeeded",
+    "exit_code": 0,
+    "output": "{\"kind\":\"aster.fact_tool_result\",\"text\":\"[mutation observation] path=follow-up.txt status=persisted\",\"is_error\":false,\"images\":[],\"exit_code\":0,\"outcome\":\"succeeded\",\"observation_incomplete\":false,\"metadata\":{\"exit_code\":0,\"sandboxed\":true,\"output\":{\"total_bytes\":0,\"captured_bytes\":0,\"truncated\":false,\"timed_out\":false,\"discarded_bytes\":0},\"shell_output_streams\":{\"schema\":\"aster.code.shell-output-streams.v1\",\"stdout\":{\"text_bytes\":0,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"},\"stderr\":{\"text_bytes\":0,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}},\"changed_paths\":[\"follow-up.txt\"],\"verification_shell_command\":\"printf recovered >> follow-up.txt\",\"aster_tool_result_evidence\":{\"schema\":\"aster.code.tool-result-evidence.v1\",\"original_bytes\":0,\"projected_bytes\":0,\"original_estimated_tokens\":0,\"projected_estimated_tokens\":0,\"token_estimator\":\"utf8-bytes-ceil-div-4/v1\",\"transform_algorithm\":\"aster.code.tool-result-transform.v1\",\"content_digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"projected_digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"repeat_key\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"content_ref\":\"inline:sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"loss_mode\":\"none\",\"byte_delta\":0,\"estimated_token_delta\":0},\"aster_tool_result_transform_binding\":{\"schema\":\"aster.code.tool-result-transform-binding.v1\",\"transform_algorithm\":\"aster.code.tool-result-transform.v1\",\"policy_digest\":\"sha256:6cdc525d1568113372fbc65320f3e579277d657074c17feb8ebe0fa6ae7fa927\",\"binding_digest\":\"sha256:d898500821c796d0054fb2fcf44c15ef219fbf56edabf800270f391a8b2f23b3\"},\"mutation_observation\":{\"schema\":\"aster.code.mutation-observation.v1\",\"path\":\"follow-up.txt\",\"status\":\"persisted\"}},\"observation_digest\":\"sha256:eb04ca0139a7bb9c0b768ead75a48a7ddbb623f5291f6ee9cf49ac238ad6ef0d\"}",
+    "effects": {
+      "changes": [
+        {
+          "path": "follow-up.txt",
+          "before": {
+            "kind": "missing"
+          },
+          "after": {
+            "kind": "file",
+            "content_digest": "sha256:f6e09cc89f85dcd21d987a4c4af142fe5bbb741de93d375af548f1d4f1d2063b",
+            "mode": 33188
+          }
+        }
+      ],
+      "completeness": "complete"
+    }
+  },
+  "marker": "recovered"
+}

@@ -74,6 +74,52 @@ fn dated_and_legacy_facts_share_a_catalog_without_a_snapshot_store() {
 }
 
 #[test]
+fn automatic_title_is_searchable_and_preserves_session_facts_and_activity() {
+    let root = workspace();
+    let path = folder(root.path(), "turn", 11, "初始化任务\n第二行");
+    let before = resolve_workspace_session(root.path(), "turn")
+        .unwrap()
+        .unwrap();
+    let marker_before = std::fs::read(path.join("session.json")).unwrap();
+    let facts_before = std::fs::read(path.join("turn.jsonl")).unwrap();
+    assert_eq!(read_automatic_title(root.path(), "turn").unwrap(), None);
+    assert_eq!(
+        save_automatic_title(root.path(), "turn", "bad\x1btitle").unwrap(),
+        None
+    );
+    let title = Some("检查恢复链路".to_owned());
+    assert_eq!(
+        save_automatic_title(root.path(), "turn", "检查恢复链路").unwrap(),
+        title
+    );
+    assert_eq!(
+        save_automatic_title(root.path(), "turn", "Replacement title").unwrap(),
+        title
+    );
+    assert_eq!(read_automatic_title(root.path(), "turn").unwrap(), title);
+    let page = list_workspace_sessions(root.path(), 10, Some("恢复链路")).unwrap();
+    assert_eq!(page.sessions.len(), 1);
+    let hit = &page.sessions[0];
+    assert_eq!(hit.summary, "检查恢复链路");
+    assert_eq!(hit.first_prompt, before.first_prompt);
+    assert_eq!(hit.updated_at, before.updated_at);
+    assert_eq!(
+        std::fs::read(path.join("session.json")).unwrap(),
+        marker_before
+    );
+    assert_eq!(
+        std::fs::read(path.join("turn.jsonl")).unwrap(),
+        facts_before
+    );
+    std::fs::write(path.join(AUTOMATIC_TITLE_FILE), b"invalid metadata").unwrap();
+    let restored = resolve_workspace_session(root.path(), "turn")
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.summary, before.summary);
+    assert_eq!(restored.fact_count, before.fact_count);
+}
+
+#[test]
 fn exact_original_unicode_id_comes_from_marker() {
     let root = workspace();
     folder(root.path(), "我的会话/🔬", 11, "原文");

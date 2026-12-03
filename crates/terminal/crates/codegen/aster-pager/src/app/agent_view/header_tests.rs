@@ -1,5 +1,5 @@
 //! The session header row: `branch worktree path` on the left, `◆ N │ 421K / 1.0M │ ‹ i/n › │ [Dashboard]` on the right.
-//! Inside the dashboard overlay the agent's title leads the row (`title │ branch …`); there is no separate title band.
+//! The task title leads the same row when available (`title │ branch …`). The dashboard overlay also supports a prompt-derived title.
 use super::{AgentView, AppRenderParams, BannerSlotParams, OverlayHeader, test_fixtures};
 use crate::actions::ActionRegistry;
 use crate::app::actions::Action;
@@ -101,6 +101,28 @@ fn worktree_session_header_keeps_badge_and_omits_main_repo_suffix() {
         !row.contains("(worktree of"),
         "no leftover main-repo suffix, row = {row:?}"
     );
+}
+
+#[test]
+fn renders_real_task_title_in_plain_session_header() {
+    let _theme = crate::theme::cache::pin_theme();
+    let registry = ActionRegistry::defaults();
+    let mut agent = agent_at(68);
+    agent.session.state = crate::app::agent::AgentState::TurnRunning;
+    agent.generated_session_title = Some("Audit the recovery queue".into());
+
+    let buf = draw(&mut agent, &registry, false, OverlayHeader::default());
+    let row = header_row(&agent, &buf);
+    assert!(row.contains("Audit the recovery queue"), "row = {row:?}");
+    assert!(row.contains("[Dashboard]"), "row = {row:?}");
+    assert_eq!(text_at(&buf, agent.hit_cwd.rect.unwrap()), PATH);
+
+    agent.session.state = crate::app::agent::AgentState::Idle;
+    agent.display_name = Some("My recovery check".into());
+    let buf = draw(&mut agent, &registry, false, OverlayHeader::default());
+    let row = header_row(&agent, &buf);
+    assert!(row.contains("My recovery check"), "row = {row:?}");
+    assert!(!row.contains("Audit the recovery queue"), "row = {row:?}");
 }
 /// Deep cwds are always middle-shortened (last two components stay full), not only when the row is tight.
 #[test]

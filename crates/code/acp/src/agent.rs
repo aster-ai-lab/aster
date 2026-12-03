@@ -40,6 +40,7 @@ mod resume;
 mod sampling;
 mod session_catalog;
 mod session_open;
+mod session_title;
 mod tool_render;
 mod turn;
 mod unattended_turn;
@@ -302,6 +303,7 @@ struct LiveSession {
 struct TurnGeneration {
     number: u64,
     prompt_id: Option<String>,
+    follow_up: Option<follow_up::TurnFollowUp>,
 }
 
 /// Inputs shared by session creation and in-place replacement. Keeping one

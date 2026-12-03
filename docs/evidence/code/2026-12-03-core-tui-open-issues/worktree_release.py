@@ -64,7 +64,7 @@ class Fixture(replay.Fixture):
 
 
 async def verify(pair, mode, path_kind):
-    with tempfile.TemporaryDirectory(prefix="aster-worktree-release-", dir="/private/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="aster-worktree-release-") as tmp:
         with Fixture(Path(tmp), pair, mode, path_kind) as fixture:
             async with replay.Wire(fixture, "worktree") as wire:
                 opened, _ = await wire.require(

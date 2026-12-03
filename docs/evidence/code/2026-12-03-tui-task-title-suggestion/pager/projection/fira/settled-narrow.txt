@@ -1,0 +1,19 @@
+FiraCode-Regular|68|18
+Verify queue recovery │ ● chrome-main /V/G/.a/metadata… 84K / 100K
+
+    Check retry settlement and verification.              9:52 AM
+
+
+    CHROME-COMPLETE 中文 English                          9:52 AM
+
+    Worked for 0.9s
+
+
+
+
+  Tight on space? Try /compact-mode
+
+  → Validate the focused recovery test?
+
+ Σ 84.1k tokens   mock/team-reasoning-multilingual-review-release…
+ Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

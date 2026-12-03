@@ -2187,6 +2187,13 @@ pub enum Effect {
         /// The disk result applies only when this still matches on completion.
         last_turn_summary_gen: u64,
     },
+    /// Save a title from the companion in the local summary used for startup resolution.
+    ProjectGeneratedSessionTitle {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        cwd: std::path::PathBuf,
+        title: String,
+    },
     FetchRewindPoints {
         agent_id: AgentId,
         session_id: acp::SessionId,
@@ -2488,6 +2495,12 @@ pub enum TaskResult {
         last_turn_summary: Option<String>,
         /// Generation captured when the hydrate effect was enqueued.
         last_turn_summary_gen: u64,
+    },
+    /// The local projection was attempted before the title is published in the Pager.
+    GeneratedSessionTitleProjected {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        title: String,
     },
     /// Session list fetched for the welcome screen picker.
     SessionListLoaded {

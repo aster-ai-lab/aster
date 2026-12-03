@@ -85,8 +85,8 @@ pub(crate) async fn discover_mcp_servers(
 ///
 /// `aster-acp` keeps the live session in its own store. The pager lookup
 /// only sees shell summaries, and an untitled zero-message summary is skipped
-/// as an unused husk. The model id is the generated title so the bound session
-/// stays selectable without pretending the user renamed it.
+/// as an unused husk. The model id keeps the bound session selectable until
+/// the backend sends a generated title.
 ///
 /// The gate is the `meta.asterCode` handshake, which is set for the shipped
 /// agent whether it was found via `ASTER_ACP_AGENT_BIN` or beside the pager.
@@ -5041,6 +5041,18 @@ pub(crate) fn execute(
                         last_turn_summary_gen,
                     }
                 });
+        }
+        Effect::ProjectGeneratedSessionTitle { agent_id, session_id, cwd, title } => {
+            tasks.spawn(async move {
+                use aster_shell::session::{info::Info, storage::{JsonlStorageAdapter, StorageAdapter}};
+                let info = Info { id: session_id.clone(), cwd: cwd.to_string_lossy().into_owned() };
+                let storage = JsonlStorageAdapter::with_root(aster_shell::util::grok_home::grok_home());
+                // Title matching runs before the CLI connects to ACP on a later launch.
+                if let Err(error) = storage.regenerate_generated_title(&info, title.clone()).await {
+                    tracing::warn!(%error, "aster session title was not recorded");
+                }
+                TaskResult::GeneratedSessionTitleProjected { agent_id, session_id, title }
+            });
         }
         Effect::FetchBilling { agent_id, silent, nonce } => {
             let tx = acp_tx.clone();

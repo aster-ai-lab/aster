@@ -258,6 +258,7 @@ pub(super) fn handle_session_notification_with_origin(
     };
     let parent_id = matched.agent_id();
     let is_active = is_matched_agent_active(app, parent_id);
+    let is_aster = app.is_aster;
     let agent = app
         .agents
         .get_mut(&parent_id)
@@ -1076,7 +1077,19 @@ pub(super) fn handle_session_notification_with_origin(
                     if let Some(clean) =
                         aster_shell::session::persistence::sanitize_and_cap_title(&decoded)
                     {
-                        agent.generated_session_title = Some(clean);
+                        if is_aster && other.is_none() && !meta.is_replay {
+                            if agent.generated_session_title.as_ref() != Some(&clean) {
+                                app.pending_effects
+                                    .push(Effect::ProjectGeneratedSessionTitle {
+                                        agent_id: parent_id,
+                                        session_id: session_notif.session_id.clone(),
+                                        cwd: agent.session.cwd.clone(),
+                                        title: clean,
+                                    });
+                            }
+                        } else {
+                            agent.generated_session_title = Some(clean);
+                        }
                     } else if other == Some(false)
                         && agent.generated_session_title.as_deref() == pin.as_deref()
                     {

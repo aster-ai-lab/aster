@@ -121,7 +121,7 @@ def inspect_cards(term, label):
 
 
 def verify(pair, decoder, out, mode):
-    with tempfile.TemporaryDirectory(prefix="aster-fork-pty-", dir="/private/tmp") as folder:
+    with tempfile.TemporaryDirectory(prefix="aster-fork-pty-") as folder:
         with Fixture(Path(folder), pair / "aster", pair / "aster-acp", "fork") as fixture:
             with Terminal(fixture, decoder, out / "fork") as term:
                 source = prepare(term, mode)

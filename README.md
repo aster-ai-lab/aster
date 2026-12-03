@@ -74,7 +74,7 @@ $env:Path = "$bin;$env:Path"
 aster --version
 ```
 
-本版 CLI 为 `0.4.11`，内含 Core／ACP `9.3.10`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.4.11](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.4.11) · [Core／ACP 9.3.10](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.10) · [发布说明](crates/code/manual/RELEASE_9.3.10.md)
+本版 CLI 为 `0.5.0`，配套 Core／ACP `9.4.0`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.5.0](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.5.0) · [Core／ACP 9.4.0](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.4.0) · [发布说明](crates/code/manual/RELEASE_9.4.0.md)
 
 安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`。手动解压 CLI 归档时，将两个程序和 `embedding/` 保留在同一目录。用 `ASTER_ACP_AGENT_BIN` 指定 ACP 路径时，分别对 `aster` 和指定的 ACP 可执行文件运行 `--build-id`，核对结果一致。
 
@@ -136,6 +136,8 @@ aster
 在本仓库的 macOS 终端标签页中，也可运行 `osascript scripts/terminal-fira-code.applescript "$(tty)"`。脚本只为当前标签页设置字体，成功时输出 `FiraCode-Regular`。
 
 调整全屏终端尺寸时，输入框保留草稿。窄屏上仍可查看子任务名称与状态。
+
+终端会用首项任务生成会话标题，并更新终端标签和会话列表。回合完成后，输入框空闲时可能显示一条下一步建议。按 Tab 或右方向键将建议放入草稿，编辑后按 Enter 发送。按 Esc 忽略建议。
 
 指定工作区、模型或初始任务：
 

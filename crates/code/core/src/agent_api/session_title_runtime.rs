@@ -37,10 +37,10 @@ impl AgentSession {
         save_after: bool,
         cancellation: tokio_util::sync::CancellationToken,
     ) -> Option<String> {
-        let user_count = self
-            .history()
+        let user_count = crate::error::read_or_recover(&self.history)
             .iter()
             .filter(|message| message.role == "user")
+            .take(2)
             .count();
         let eligible = if allow_empty_history {
             user_count <= 1

@@ -6,6 +6,7 @@
     "names": [
       "aster/models/list",
       "aster/followup/generate",
+      "aster/suggestPrompt",
       "aster/goal/import",
       "aster/goal/import/preview",
       "aster/goal/definition",

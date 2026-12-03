@@ -1,0 +1,18 @@
+running 1 test
+test app::agent_view::header_tests::renders_real_task_title_in_plain_session_header ... FAILED
+
+failures:
+
+---- app::agent_view::header_tests::renders_real_task_title_in_plain_session_header stdout ----
+
+thread 'app::agent_view::header_tests::renders_real_task_title_in_plain_session_header' (4935503) panicked at crates/terminal/crates/codegen/aster-pager/src/app/agent_view/header_tests.rs:116:5:
+row = "  /grok-header-marker                                  [Dashboard]  "
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    app::agent_view::header_tests::renders_real_task_title_in_plain_session_header
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10472 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p aster-pager --lib`

@@ -575,7 +575,8 @@ fn render_minimal_status(
         watchers,
         parked,
     ) {
-        render_idle_hint(buf, area, theme);
+        let title = aster_pager::views::session_title::rename_source_title(agent);
+        render_idle_hint(buf, area, title.as_deref(), theme);
         return;
     }
     let is_pending_user_input =
@@ -640,7 +641,7 @@ fn render_config_status_line(
     }
 }
 /// Idle status: `minimal · [/fullscreen to go back ·] /help`, plus the auto-set note.
-fn render_idle_hint(buf: &mut Buffer, area: Rect, theme: &Theme) {
+fn render_idle_hint(buf: &mut Buffer, area: Rect, title: Option<&str>, theme: &Theme) {
     let style = theme.dim().bg(Color::Reset);
     buf.set_style(area, style);
     let auto = aster_pager::app::minimal_auto_set_for_mouse_leak();
@@ -656,7 +657,21 @@ fn render_idle_hint(buf: &mut Buffer, area: Rect, theme: &Theme) {
         (false, true) => "minimal · /fullscreen to go back · /help",
         (false, false) => "minimal · /help",
     };
-    buf.set_span(area.x, area.y, &Span::styled(hint, style), area.width);
+    let divider = " · ";
+    let title_budget = usize::from(area.width).saturating_sub(divider.width() + hint.width());
+    if let Some(title) = title.filter(|_| title_budget >= 8) {
+        let line = Line::from(vec![
+            Span::styled(
+                truncate_str(title, title_budget),
+                theme.primary().bg(Color::Reset),
+            ),
+            Span::styled(divider, style),
+            Span::styled(hint, style),
+        ]);
+        buf.set_line(area.x, area.y, &line, area.width);
+    } else {
+        buf.set_span(area.x, area.y, &Span::styled(hint, style), area.width);
+    }
 }
 /// Without it the folded conversation has no visible way back to the full view. The mode flag keeps its accent
 /// color so the Shift+Tab cycle, otherwise invisible in minimal mode, stays visible. Drawn only when no
@@ -731,6 +746,9 @@ fn render_prompt_info(
     if queued > 0 {
         segs.push((format!("{queued} queued"), base));
         segs.push(("/queue".to_string(), base));
+    }
+    if agent.prompt.prompt_suggestion_visible() {
+        segs.push(("tab accept".to_string(), base));
     }
     segs.push((transcript_hint.to_string(), base));
     let divider = Span::styled(" · ", sep);
@@ -958,6 +976,22 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn renders_real_task_title_beside_minimal_idle_hint() {
+        let theme = Theme::current();
+        let area = Rect::new(0, 0, 68, 1);
+        let mut a = agent();
+        a.generated_session_title = Some("Audit the recovery queue".into());
+        let mut buf = Buffer::empty(area);
+        render_minimal_status(&mut buf, area, &a, &None, None, &theme);
+
+        let row: String = (0..area.width)
+            .filter_map(|x| buf.cell((x, 0)).map(|c| c.symbol().to_string()))
+            .collect();
+        assert!(row.contains("Audit the recovery queue"), "row = {row:?}");
+        assert!(row.contains("/help"), "row = {row:?}");
+    }
+
     #[test]
     fn minimal_status_shows_rich_activity_and_idle_hint() {
         use aster_pager::acp::tracker::TurnActivity;

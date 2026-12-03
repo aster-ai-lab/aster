@@ -1,0 +1,29 @@
+96x28 cursor 24 6
+
+  Verify queue recovery │ ● chrome-main /V/G/.a/metadata-fullscreen-7zrjpyb1/works… 84K / 100K
+
+
+     ❯ Check retry settlement and verification.                                      9:51 AM
+
+
+     CHROME-COMPLETE 中文 English                                                    9:51 AM
+
+     Worked for 1.4s
+
+
+
+
+
+
+
+
+
+
+   Tight on space? Try /compact-mode
+
+
+   → Validate the focused recovery test?
+
+  Σ 84.1k tokens      mock/team-reasoning-multilingual-review-release-coverage-large-instruct
+
+  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

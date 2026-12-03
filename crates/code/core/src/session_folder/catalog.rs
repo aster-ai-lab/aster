@@ -17,6 +17,8 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_SCAN_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MARKER_BYTES: u64 = 16 * 1024;
+const AUTOMATIC_TITLE_FILE: &str = "automatic-title.json";
+const MAX_TITLE_BYTES: u64 = 2 * 1024;
 const MAX_FACTS: u64 = 100_000;
 const MAX_PROMPT_BYTES: usize = 4096;
 
@@ -109,9 +111,8 @@ impl Scan {
     }
 }
 
-/// List one host-selected workspace. Matching uses literal stored strings;
-/// it searches the id and the displayed first-prompt prefix (up to 4 KiB),
-/// and does not infer a title, entity, model, or session kind.
+/// List one host-selected workspace. Matching uses the literal stored id,
+/// automatic title, and first-prompt prefix (up to 4 KiB).
 ///
 /// Reads are limited to 4,096 directory entries, 16 MiB per log and 64 MiB
 /// total. Oversized, changing, corrupt, ambiguous or unreadable sessions are
@@ -141,6 +142,7 @@ pub fn list_workspace_sessions(
         .filter(|entry| {
             query.is_none_or(|query| {
                 entry.id.contains(query)
+                    || entry.summary.contains(query)
                     || entry
                         .first_prompt
                         .as_deref()
@@ -388,7 +390,68 @@ fn read_folder(
         scan,
     )?;
     entry.session_kind = session_kind;
+    if let Ok(Some(title)) = read_title(dir, scan) {
+        entry.summary = title;
+    }
     Ok(entry)
+}
+
+/// Read the stored automatic title of an existing session without opening its fact log.
+pub fn read_automatic_title(workspace: &Path, session_id: &str) -> anyhow::Result<Option<String>> {
+    let Some(path) = super::find_session_dir(workspace, session_id)? else {
+        return Ok(None);
+    };
+    let dir = Dir::open_ambient_dir(path, cap_std::ambient_authority())?;
+    Ok(read_title(&dir, &mut Scan::new())?)
+}
+
+/// Save the first automatic title beside a prepared session marker. The title
+/// is display metadata and never changes the marker, fact log, or activity time.
+pub fn save_automatic_title(
+    workspace: &Path,
+    session_id: &str,
+    title: &str,
+) -> anyhow::Result<Option<String>> {
+    use std::io::Write as _;
+
+    let Some(title) = valid_title(title) else {
+        return Ok(None);
+    };
+    let Some(path) = super::find_session_dir(workspace, session_id)? else {
+        return Ok(None);
+    };
+    let dir = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
+    let (raw, _) = read_regular(&dir, "session.json", MAX_MARKER_BYTES, &mut Scan::new())?;
+    let marker: Marker = serde_json::from_slice(&raw)?;
+    anyhow::ensure!(
+        marker.schema == super::SESSION_FOLDER_SCHEMA && marker.id == session_id,
+        "session marker identity does not match"
+    );
+    let mut temporary = tempfile::NamedTempFile::new_in(&path)?;
+    temporary.write_all(&serde_json::to_vec(title)?)?;
+    match temporary.persist_noclobber(path.join(AUTOMATIC_TITLE_FILE)) {
+        Ok(_) => Ok(Some(title.to_owned())),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            Ok(read_title(&dir, &mut Scan::new())?)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn read_title(dir: &Dir, scan: &mut Scan) -> io::Result<Option<String>> {
+    let (raw, _) = match read_regular(dir, AUTOMATIC_TITLE_FILE, MAX_TITLE_BYTES, scan) {
+        Ok(data) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let title: String = serde_json::from_slice(&raw).map_err(invalid_data)?;
+    Ok(valid_title(&title).map(str::to_owned))
+}
+
+fn valid_title(title: &str) -> Option<&str> {
+    let title = title.trim();
+    (!title.is_empty() && title.chars().count() <= 128 && !title.chars().any(char::is_control))
+        .then_some(title)
 }
 
 fn read_log(

@@ -789,7 +789,7 @@ pub(super) fn provider_retry_update(notice: aster_core::llm::RetryNotice) -> ser
     })
 }
 
-async fn send_session_update(
+pub(super) async fn send_session_update(
     client: &acp::AgentSideConnection,
     session_id: &acp::SessionId,
     meta: acp::Meta,

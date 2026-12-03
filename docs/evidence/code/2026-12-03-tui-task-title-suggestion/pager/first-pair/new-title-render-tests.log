@@ -1,0 +1,11 @@
+running 1 test
+test app::agent_view::header_tests::renders_real_task_title_in_plain_session_header ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10472 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/tui-verify-20261203/debug/deps/aster_pager_minimal-c640df715d813eea)
+
+running 1 test
+test live::tests::renders_real_task_title_beside_minimal_idle_hint ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 102 filtered out; finished in 0.05s

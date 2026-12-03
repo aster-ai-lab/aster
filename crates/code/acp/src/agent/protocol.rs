@@ -347,7 +347,7 @@ impl acp::Agent for AsterCodeAgent {
             .session_loads
             .begin(&session_id)
             .map_err(|_| acp::Error::invalid_params().data("session load already in progress"))?;
-        let workspace = self.admit_resume(&session_id, &args.cwd).await?;
+        let (workspace, automatic_title) = self.admit_resume(&session_id, &args.cwd).await?;
         let queue = self
             .sessions
             .lock()
@@ -504,6 +504,9 @@ impl acp::Agent for AsterCodeAgent {
             .await
         {
             tracing::warn!(%session_id, %error, "session committed but transcript replay delivery failed");
+        }
+        if let (true, Some(title)) = (self.client_terminal_markdown.get(), automatic_title) {
+            self.emit_automatic_title(&args.session_id, &title).await;
         }
         let config_options = Self::model_config_options(&models);
         self.announce_commands(&session_id, available_commands);
@@ -713,6 +716,8 @@ impl acp::Agent for AsterCodeAgent {
             .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
 
         let (prompt, attachments) = Self::prompt_content(&args.prompt)?;
+        let goal_op = crate::goal::parse_goal_command(&prompt);
+        let inspection = inspection_commands::parse(&prompt);
         if !attachments.is_empty() {
             let sessions = self.sessions.lock().await;
             let live = sessions
@@ -734,9 +739,7 @@ impl acp::Agent for AsterCodeAgent {
             }
         }
         if !attachments.is_empty()
-            && (self.unattended.is_some()
-                || crate::goal::parse_goal_command(&prompt).is_some()
-                || inspection_commands::parse(&prompt).is_some())
+            && (self.unattended.is_some() || goal_op.is_some() || inspection.is_some())
         {
             return Err(acp::Error::invalid_params()
                 .data("image attachments are supported for ordinary model turns"));
@@ -762,9 +765,7 @@ impl acp::Agent for AsterCodeAgent {
             None => None,
         };
         if output_schema.is_some()
-            && (self.unattended.is_some()
-                || crate::goal::parse_goal_command(&prompt).is_some()
-                || inspection_commands::parse(&prompt).is_some())
+            && (self.unattended.is_some() || goal_op.is_some() || inspection.is_some())
         {
             return Err(acp::Error::invalid_params()
                 .data("outputSchema is supported only for ordinary model turns"));
@@ -808,11 +809,30 @@ impl acp::Agent for AsterCodeAgent {
             .and_then(|meta| meta.get("promptId"))
             .and_then(|v| v.as_str())
             .map(str::to_string);
+        let terminal_user_text = if self.client_terminal_markdown.get()
+            && self.unattended.is_none()
+            && !resume_interrupted
+            && output_schema.is_none()
+            && inspection.is_none()
+        {
+            match &goal_op {
+                Some(crate::goal::GoalOp::Set(objective)) => Some(objective.as_str()),
+                None => Some(prompt.as_str()),
+                _ => None,
+            }
+            .filter(|text| !text.trim().is_empty())
+        } else {
+            None
+        };
         let generation = {
             let mut generations = self.turn_generation.lock().await;
             let slot = generations.entry(session_key.clone()).or_default();
             slot.number = slot.number.saturating_add(1);
             slot.prompt_id = client_prompt_id.clone();
+            slot.follow_up = terminal_user_text.map(|prompt| follow_up::TurnFollowUp {
+                prompt: prompt.chars().take(4_000).collect(),
+                response: None,
+            });
             slot.number
         };
         if let Some(live) = self.sessions.lock().await.get(&session_key) {
@@ -866,6 +886,11 @@ impl acp::Agent for AsterCodeAgent {
             self.emit_permission_mode(args.session_id.clone(), posture)
                 .await;
         }
+        if let Some(user_text) =
+            terminal_user_text.filter(|_| !generate_title && !session.has_history())
+        {
+            self.start_automatic_title(&session, user_text);
+        }
         if let Some(unattended) = &self.unattended {
             // A task that starts with `/goal` is task text, not a goal command.
             let response = self
@@ -918,7 +943,7 @@ impl acp::Agent for AsterCodeAgent {
             .await;
             let _ = retry_forwarder.await;
             (response, returned_permit)
-        } else if let Some(op) = crate::goal::parse_goal_command(&prompt) {
+        } else if let Some(op) = goal_op {
             tracing::info!(target: "perf_probe", "goal_command_branch");
             (
                 self.handle_goal(
@@ -932,7 +957,7 @@ impl acp::Agent for AsterCodeAgent {
                 .await,
                 None,
             )
-        } else if let Some(command) = inspection_commands::parse(&prompt) {
+        } else if let Some(command) = inspection {
             let result = self.handle_inspection_command(&session, command).await;
             let response = match result {
                 Ok(text) => {
@@ -988,8 +1013,7 @@ impl acp::Agent for AsterCodeAgent {
                 .await;
                 match prepared {
                     Ok((prepared_prompt, gate)) => {
-                        if generate_title && output_schema.is_none() && session.history().is_empty()
-                        {
+                        if generate_title && output_schema.is_none() && !session.has_history() {
                             let title_session = Arc::clone(&session);
                             let title_prompt = prompt.clone();
                             let cancel = title_cancel.clone();

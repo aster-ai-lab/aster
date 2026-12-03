@@ -50,7 +50,11 @@ impl AsterCodeAgent {
         Ok(store)
     }
 
-    pub(super) async fn admit_resume(&self, session_id: &str, cwd: &Path) -> acp::Result<PathBuf> {
+    pub(super) async fn admit_resume(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+    ) -> acp::Result<(PathBuf, Option<String>)> {
         if session_id.is_empty() || session_id.len() > 4096 {
             return Err(acp::Error::invalid_params().data("invalid session identity"));
         }
@@ -84,7 +88,18 @@ impl AsterCodeAgent {
                 canonical_workspace(&launch, Some(&cwd))?
             };
             match resolve_workspace_session(&workspace, &session_id) {
-                Ok(Some(_)) => Ok(workspace),
+                Ok(Some(_)) => {
+                    let title = aster_core::session_folder::read_automatic_title(
+                        &workspace,
+                        &session_id,
+                    )
+                    .inspect_err(
+                        |error| tracing::debug!(%error, "could not read automatic session title"),
+                    )
+                    .ok()
+                    .flatten();
+                    Ok((workspace, title))
+                }
                 Err(CodeError::Io(error))
                     if error
                         .get_ref()

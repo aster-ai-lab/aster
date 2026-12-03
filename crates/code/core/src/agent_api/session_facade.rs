@@ -527,6 +527,11 @@ impl AgentSession {
         SessionView::from_session(self).history()
     }
 
+    /// Return whether this session has any messages in its live history.
+    pub fn has_history(&self) -> bool {
+        !crate::error::read_or_recover(&self.history).is_empty()
+    }
+
     /// Return the current typed plan from the same state saved with the session.
     ///
     /// The owned snapshot is read-only to callers and reflects a resumed session

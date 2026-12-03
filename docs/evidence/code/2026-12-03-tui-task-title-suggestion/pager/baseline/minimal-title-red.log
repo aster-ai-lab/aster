@@ -1,0 +1,14 @@
+
+running 1 test
+
+thread 'live::tests::renders_real_task_title_beside_minimal_idle_hint' (4936814) panicked at crates/terminal/crates/codegen/aster-pager-minimal/src/live.rs:973:9:
+row = "minimal · /help                                                     "
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test live::tests::renders_real_task_title_beside_minimal_idle_hint ... FAILED
+
+failures:
+
+failures:
+    live::tests::renders_real_task_title_beside_minimal_idle_hint
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 102 filtered out; finished in 0.04s

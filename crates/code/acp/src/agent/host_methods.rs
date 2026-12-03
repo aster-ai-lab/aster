@@ -12,6 +12,7 @@ use tracing::Instrument as _;
 pub(super) enum HostMethod {
     ModelsList,
     FollowUp,
+    SuggestPrompt,
     GoalImport,
     GoalImportPreview,
     GoalCommand,
@@ -44,9 +45,10 @@ pub(super) enum HostMethod {
 
 impl HostMethod {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 30] = [
+    pub(super) const ALL: [Self; 31] = [
         Self::ModelsList,
         Self::FollowUp,
+        Self::SuggestPrompt,
         Self::GoalImport,
         Self::GoalImportPreview,
         Self::GoalCommand,
@@ -83,6 +85,7 @@ impl HostMethod {
         Some(match method {
             "aster/models/list" => Self::ModelsList,
             "aster/followup/generate" => Self::FollowUp,
+            "aster/suggestPrompt" => Self::SuggestPrompt,
             "aster/goal/import" => Self::GoalImport,
             "aster/goal/import/preview" => Self::GoalImportPreview,
             "aster/goal/definition"
@@ -124,6 +127,7 @@ impl HostMethod {
         match self {
             Self::ModelsList => "aster/models/list",
             Self::FollowUp => "aster/followup/generate",
+            Self::SuggestPrompt => "aster/suggestPrompt",
             Self::GoalImport => "aster/goal/import",
             Self::GoalImportPreview => "aster/goal/import/preview",
             Self::GoalCommand => "aster/goal/",
@@ -399,6 +403,7 @@ impl AsterCodeAgent {
                 }))
             }
             HostMethod::FollowUp => self.handle_follow_up(args).await,
+            HostMethod::SuggestPrompt => self.handle_prompt_suggestion(args).await,
             HostMethod::GoalImport => self.import_goal(args).await,
             HostMethod::GoalImportPreview => self.preview_goal_import(args).await,
             HostMethod::GoalCommand => self.handle_goal_command(args).await,

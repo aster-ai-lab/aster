@@ -1564,14 +1564,19 @@ impl AgentView {
         }
         let prefix_width: u16 = location.iter().map(|s| s.width() as u16).sum();
         let path_width = short.width() as u16;
-        let title = overlay_header.title.and_then(|title| {
-            const PATH_MIN: u16 = 12;
-            let sep_width = crate::views::agent_status::separator(&theme).width() as u16;
-            let location_min = prefix_width + path_width.min(PATH_MIN) + sep_width;
-            let title_cap = (location_budget / 2).min(location_budget.saturating_sub(location_min));
-            let title = crate::util::truncate_to_width(title, title_cap as usize);
-            (!title.is_empty()).then(|| title.into_owned())
-        });
+        let session_title = crate::views::session_title::rename_source_title(self);
+        let title = overlay_header
+            .title
+            .or(session_title.as_deref())
+            .and_then(|title| {
+                const PATH_MIN: u16 = 12;
+                let sep_width = crate::views::agent_status::separator(&theme).width() as u16;
+                let location_min = prefix_width + path_width.min(PATH_MIN) + sep_width;
+                let title_cap =
+                    (location_budget / 2).min(location_budget.saturating_sub(location_min));
+                let title = crate::util::truncate_to_width(title, title_cap as usize);
+                (!title.is_empty()).then(|| title.into_owned())
+            });
         let path_style = hover_or(
             self.hit_cwd.hovered,
             if title.is_some() {

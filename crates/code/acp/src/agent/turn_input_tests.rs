@@ -13,6 +13,7 @@ async fn cancel_wakes_the_turn_before_registry_cleanup() {
             TurnGeneration {
                 number: 1,
                 prompt_id: Some("active".into()),
+                ..Default::default()
             },
         );
         let registry = agent.sessions.lock().await;
@@ -49,6 +50,7 @@ async fn stale_cancel_cannot_mark_the_next_generation() {
         TurnGeneration {
             number: 2,
             prompt_id: Some("next".into()),
+            ..Default::default()
         },
     );
     let cancel = |prompt: &str| {
