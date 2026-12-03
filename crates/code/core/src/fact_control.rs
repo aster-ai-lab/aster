@@ -43,7 +43,9 @@ mod tool_batch;
 mod tool_results;
 mod turn_facts;
 
-pub(crate) use checkpoints::original_public_transcript_from_facts;
+pub(crate) use checkpoints::{
+    checkpoint_messages_from_facts, original_public_transcript_from_facts,
+};
 #[cfg(test)]
 use compaction::compact_handoff;
 use compaction::{bounded_summary, SessionCompact, UsageStamp};
@@ -52,7 +54,8 @@ use executor_tools::{batch_can_run_in_parallel, is_parallel_safe_write};
 use executor_tools::{is_parallel_safe_read, CheckpointState, ExecutorTools, NoopCompact};
 pub(crate) use fact_reads::{
     append_compaction_done, compaction_transcript, compaction_transcript_from_facts,
-    goal_scope_sequences_from_facts, retained_transcript, tool_result_weights, ToolResultWeight,
+    goal_scope_sequences_from_facts, retained_transcript, tool_result_fact_output,
+    tool_result_weights, ToolResultWeight,
 };
 use fact_reads::{exit_to_error, message_from_fact};
 pub use fact_reads::{
@@ -64,7 +67,6 @@ pub(crate) use goal_evidence::{
     assess_goal_step, commit_goal_step, evaluate_goal_step_evidence, evidence_for_goal_step,
     goal_slice_workspace_evidence, settle_goal_slice, GoalEvidenceRejection,
 };
-pub(crate) use history_seed::seed_history;
 use history_seed::{
     attachments_from_user_payload, emit_tool_request_bound, folded_message_with_images,
     images_for_user_line, project_repeated_tool_results, recorded_call_from,
@@ -74,6 +76,7 @@ use history_seed::{
 };
 #[cfg(test)]
 use history_seed::{recorded_tool_calls, PlannedUserImages};
+pub(crate) use history_seed::{seed_history, seed_prefix_history};
 pub(crate) use model_call::model_error;
 #[cfg(test)]
 use model_call::project_model_frame;

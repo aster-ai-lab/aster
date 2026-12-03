@@ -89,6 +89,77 @@ async fn a_shell_that_never_starts_does_not_block_a_later_tool() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn native_workspace_scan_refusal_settles_receipt_and_allows_later_execution() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let denied = root.path().join("denied-scan-entry");
+    std::fs::create_dir(&denied).unwrap();
+    let sandbox = crate::sandbox::native::NativeBashSandbox::new(root.path()).unwrap();
+    let (tools, _) = executor_tools_with(root.path(), Some(Arc::new(sandbox)));
+    let original = std::fs::metadata(&denied).unwrap().permissions();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o0)).unwrap();
+    let restore = RestorePermissions(denied.clone(), original);
+    assert_eq!(
+        std::fs::read_dir(&denied).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+
+    let mut refused = request(
+        "native-scan-refusal",
+        json!({"command": "printf must-not-run > scan-refusal-sentinel"}),
+    );
+    refused.call.name = "bash".into();
+    let prepared = prepare_tools(
+        Arc::clone(&tools),
+        refused,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let result = execute_prepared(Arc::clone(&tools), prepared).await;
+    assert_eq!(result.outcome, ToolExecutionOutcome::Failed);
+    assert_eq!(result.exit_code, None);
+    assert_eq!(
+        result.effects,
+        ToolEffectObservationV1::complete(Vec::new())
+    );
+    assert!(!root.path().join("scan-refusal-sentinel").exists());
+    assert!(!tools
+        .ledger
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .has_uncertain_tool_invocations());
+
+    drop(restore);
+    let mut next = request(
+        "native-after-scan-refusal",
+        json!({"command": "printf next-turn-ok"}),
+    );
+    next.call.name = "bash".into();
+    let prepared = prepare_tools(
+        Arc::clone(&tools),
+        next,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let result = execute_prepared(tools, prepared).await;
+    assert_eq!(result.outcome, ToolExecutionOutcome::Succeeded);
+    assert!(result.output.as_str().unwrap().contains("next-turn-ok"));
+}
+
 #[tokio::test]
 async fn a_capture_failure_after_the_child_starts_stays_unknown() {
     let root = tempfile::tempdir().unwrap();

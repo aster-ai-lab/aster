@@ -583,6 +583,220 @@ async fn prefix_fork_is_non_destructive_and_reopens_only_the_completed_prefix() 
 }
 
 #[tokio::test]
+async fn prefix_fork_preserves_structured_tool_history_with_and_without_compaction() {
+    for (compaction_before, compaction_after) in [(false, false), (true, false), (false, true)] {
+        let fixture = fixture(&format!(
+            "fork-tools-{compaction_before}-{compaction_after}"
+        ))
+        .await;
+        if compaction_before {
+            append(
+                &fixture,
+                "compaction.done",
+                "compact-tools",
+                serde_json::json!({"summary":"earlier context", "kept":[]}),
+            );
+        }
+        append(
+            &fixture,
+            "user.message",
+            "tool-request",
+            serde_json::json!({"text":"run the two tools"}),
+        );
+        append(
+            &fixture,
+            "model.turn",
+            "model:1:0",
+            serde_json::json!({"kind":"tool", "call":{
+                "id":"read-success", "name":"read", "args":{"file_path":"a.txt"},
+                "needs_confirmation":false, "text":"reading", "reasoning":null
+            }, "also":[{
+                "id":"bash-failure", "name":"bash", "args":{"command":"false"},
+                "needs_confirmation":false, "text":null, "reasoning":null
+            }]}),
+        );
+        for (offset, (id, ok, output)) in [
+            ("read-success", true, "read receipt output"),
+            ("bash-failure", false, "bash receipt failure"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            append(
+                &fixture,
+                "tool.result",
+                &format!("tool-result:1:{offset}:{id}"),
+                serde_json::json!({"toolCallId":id, "ok":ok, "output":output}),
+            );
+        }
+        append_complete(&fixture, "complete-tools");
+        if compaction_after {
+            append(
+                &fixture,
+                "compaction.done",
+                "compact-after-tools",
+                serde_json::json!({"summary":"prior tool findings", "kept":[]}),
+            );
+            append(
+                &fixture,
+                "user.message",
+                "continue-without-tools",
+                serde_json::json!({"text":"continue from retained context"}),
+            );
+            append_complete(&fixture, "complete-continuation");
+        }
+        let boundary = page(&fixture)
+            .entries
+            .into_iter()
+            .rev()
+            .find(|entry| entry.kind == TranscriptEntryKind::TurnComplete)
+            .unwrap()
+            .entry_id;
+        let source_facts = crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(fixture.session.id()),
+        )
+        .unwrap();
+        let child = fixture
+            .agent
+            .fork_session_prefix_async(
+                &fixture.session,
+                fork_request(&fixture, boundary, "fork-tools-child"),
+                options(
+                    "fork-tools-child",
+                    fixture.store.clone(),
+                    fixture.client.clone(),
+                ),
+            )
+            .await
+            .unwrap();
+
+        let assert_tools = |session: &AgentSession| {
+            let page = session
+                .transcript_page(TranscriptPageRequest::default())
+                .unwrap();
+            let tools = page
+                .entries
+                .iter()
+                .filter(|entry| entry.kind == TranscriptEntryKind::Tool)
+                .collect::<Vec<_>>();
+            assert_eq!(tools.len(), 1, "{page:?}");
+            assert_eq!(
+                page.entries
+                    .iter()
+                    .filter(|entry| entry.kind == TranscriptEntryKind::Compaction)
+                    .count(),
+                usize::from(compaction_before || compaction_after),
+            );
+            let TranscriptEntryPayload::Tool {
+                calls,
+                results,
+                complete,
+            } = &tools[0].payload
+            else {
+                unreachable!()
+            };
+            assert!(*complete);
+            assert_eq!(calls[0].id, "read-success");
+            assert_eq!(calls[0].name, "read");
+            assert_eq!(calls[0].args, serde_json::json!({"file_path":"a.txt"}));
+            assert_eq!(calls[1].id, "bash-failure");
+            assert_eq!(calls[1].name, "bash");
+            assert_eq!(calls[1].args, serde_json::json!({"command":"false"}));
+            assert_eq!(results[0].output, "read receipt output");
+            assert!(results[0].ok);
+            assert_eq!(results[1].output, "bash receipt failure");
+            assert!(!results[1].ok);
+        };
+        assert_tools(&child);
+        let child_facts = crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(child.id()),
+        )
+        .unwrap();
+        assert!(!crate::fact_control::has_unsettled_effects(&child_facts));
+        assert!(!child_facts
+            .iter()
+            .any(|fact| { fact.kind == "tool.prepared" || fact.payload.get("receipt").is_some() }));
+        let (marker, prefix) = child_facts.split_last().unwrap();
+        assert_eq!(marker.kind, crate::fact_control::TURN_COMPLETE_FACT_KIND);
+        assert_eq!(marker.payload["terminal"], "narrative");
+        assert_eq!(marker.payload["receipt_keys"], serde_json::json!([]));
+        assert_eq!(
+            marker.payload["log_cut"],
+            serde_json::to_value(TranscriptSourceCut::from(aster_effect::cut_log(prefix))).unwrap()
+        );
+        let mut receipt_only = source_facts.clone();
+        for fact in receipt_only
+            .iter_mut()
+            .filter(|fact| fact.kind == "tool.result")
+        {
+            let output = fact.payload["output"].as_str().unwrap().to_owned();
+            fact.payload["output"] = "".into();
+            fact.payload["receipt"] = serde_json::json!({"output":output});
+        }
+        let projected = messages_for_prefix(&receipt_only).unwrap();
+        let results = projected
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|block| match block {
+                crate::llm::ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                    ..
+                } => Some((tool_use_id.as_str(), content.as_text(), *is_error)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if compaction_after {
+            assert!(
+                results.is_empty(),
+                "the provider's retained context excluded the old tool cells"
+            );
+        } else {
+            assert_eq!(
+                results,
+                vec![
+                    ("read-success", "read receipt output".into(), Some(false)),
+                    ("bash-failure", "bash receipt failure".into(), Some(true)),
+                ]
+            );
+        }
+        assert_eq!(fixture.client.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            crate::fact_control::read_workspace_facts(
+                fixture.root.path(),
+                &crate::fact_control::thread_for_session(fixture.session.id()),
+            )
+            .unwrap(),
+            source_facts
+        );
+        child.close().await;
+        drop(child);
+        fixture.session.close().await;
+        drop(fixture.session);
+        let reopened = fixture
+            .agent
+            .resume_session_async(
+                "fork-tools-child",
+                options(
+                    "fork-tools-child",
+                    fixture.store.clone(),
+                    fixture.client.clone(),
+                ),
+            )
+            .await
+            .unwrap();
+        assert_tools(&reopened);
+        assert!(reopened.runs().await.is_empty());
+        assert_eq!(fixture.client.calls.load(Ordering::SeqCst), 0);
+        reopened.close().await;
+        fixture.agent.close().await;
+    }
+}
+
+#[tokio::test]
 async fn prefix_fork_rejects_the_closed_refusal_set_without_source_changes() {
     let fixture = two_turn_fixture("fork-refusals").await;
     let boundary = page(&fixture)

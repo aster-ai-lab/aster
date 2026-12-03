@@ -13,8 +13,8 @@ use crate::tools::OwnedProcessTermination;
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use ksandbox::{
-    CommandRequest, NativeSandbox, NetworkAllowRule, OutputObserver, OutputSummary, PathRule,
-    ResolvedResourceBudget, SandboxPolicy,
+    AccessDecision, AuditSurface, CommandRequest, NativeSandbox, NetworkAllowRule, OutputObserver,
+    OutputSummary, PathRule, ReasonCode, ResolvedResourceBudget, SandboxPolicy,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +32,7 @@ pub const NATIVE_SANDBOX_BACKEND: &str = ksandbox::NATIVE_SANDBOX_BACKEND;
 pub struct NativeBashSandbox {
     inner: NativeSandbox,
     mediated: bool,
+    policy_compile: tokio::sync::Mutex<()>,
 }
 
 impl NativeBashSandbox {
@@ -41,6 +42,7 @@ impl NativeBashSandbox {
         Ok(Self {
             inner: NativeSandbox::with_policy(workspace, policy)?,
             mediated: false,
+            policy_compile: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -67,6 +69,7 @@ impl NativeBashSandbox {
                 Ok(Self {
                     inner: NativeSandbox::with_policy(workspace, policy)?,
                     mediated: true,
+                    policy_compile: tokio::sync::Mutex::new(()),
                 })
             }
         }
@@ -86,6 +89,59 @@ impl NativeBashSandbox {
 
     pub async fn probe(&self) -> Result<()> {
         self.inner.probe().await
+    }
+
+    fn new_compile_decision(&self, cursor: (usize, u64)) -> Option<AccessDecision> {
+        let audit = self.inner.audit_log();
+        if audit.dropped() != cursor.1 {
+            return None;
+        }
+        let events = audit.snapshot();
+        let added = events.get(cursor.0..)?;
+        added.iter().rev().find_map(|event| {
+            match (event.surface, event.decision, event.reason_code) {
+                (AuditSurface::PolicyCompile, AccessDecision::Allow, ReasonCode::PolicyAllow) => {
+                    Some(AccessDecision::Allow)
+                }
+                (
+                    AuditSurface::PolicyCompile,
+                    AccessDecision::Deny,
+                    ReasonCode::CompileOverlayRejected,
+                ) => Some(AccessDecision::Deny),
+                _ => None,
+            }
+        })
+    }
+
+    async fn execute_native<T>(
+        &self,
+        execution: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        // Only policy compilation is serialized. Once ksandbox records Allow,
+        // the command continues concurrently with later commands.
+        let mut compile_guard = Some(self.policy_compile.lock().await);
+        let audit = self.inner.audit_log();
+        let cursor = (audit.snapshot().len(), audit.dropped());
+        tokio::pin!(execution);
+        loop {
+            if compile_guard.is_some()
+                && self.new_compile_decision(cursor) == Some(AccessDecision::Allow)
+            {
+                compile_guard = None;
+            }
+            if compile_guard.is_none() {
+                return execution.await;
+            }
+            tokio::select! {
+                result = &mut execution => {
+                    if self.new_compile_decision(cursor) == Some(AccessDecision::Deny) {
+                        return result.map_err(|source| NativePreSpawnRefused { source }.into());
+                    }
+                    return result;
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(10)) => {}
+            }
+        }
     }
 }
 
@@ -118,6 +174,30 @@ pub(crate) fn is_native_process_lifetime_unqualified(error: &anyhow::Error) -> b
         || error
             .chain()
             .any(|cause| cause.is::<NativeProcessLifetimeUnqualified>())
+}
+
+#[derive(Debug)]
+pub(crate) struct NativePreSpawnRefused {
+    source: anyhow::Error,
+}
+
+impl std::fmt::Display for NativePreSpawnRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:#}", self.source)
+    }
+}
+
+impl std::error::Error for NativePreSpawnRefused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+pub(crate) fn is_native_pre_spawn_refused(error: &anyhow::Error) -> bool {
+    error.is::<NativePreSpawnRefused>()
+        || error
+            .chain()
+            .any(|cause| cause.is::<NativePreSpawnRefused>())
 }
 
 struct BridgedOutputObserver {
@@ -197,7 +277,9 @@ impl BashSandbox for NativeBashSandbox {
     }
 
     async fn exec_command(&self, command: &str, _guest_workspace: &str) -> Result<SandboxOutput> {
-        let output = self.inner.exec_command(command).await?;
+        let output = self
+            .execute_native(self.inner.exec_command(command))
+            .await?;
         Ok(SandboxOutput {
             stdout: output.stdout,
             stderr: output.stderr,
@@ -210,13 +292,12 @@ impl BashSandbox for NativeBashSandbox {
             Arc::new(BridgedOutputObserver { inner: observer }) as Arc<dyn OutputObserver>
         });
         let output = self
-            .inner
-            .execute(CommandRequest {
+            .execute_native(self.inner.execute(CommandRequest {
                 command: request.command,
                 timeout_ms: request.timeout_ms,
                 output_observer,
                 env: request.env,
-            })
+            }))
             .await?;
         Ok(SandboxExecutionOutput {
             stdout: output.stdout,
@@ -235,8 +316,7 @@ impl BashSandbox for NativeBashSandbox {
             Arc::new(BridgedOutputObserver { inner: observer }) as Arc<dyn OutputObserver>
         });
         let (output, termination) = self
-            .inner
-            .execute_cancellable(
+            .execute_native(self.inner.execute_cancellable(
                 CommandRequest {
                     command: request.command,
                     timeout_ms: request.timeout_ms,
@@ -244,7 +324,7 @@ impl BashSandbox for NativeBashSandbox {
                     env: request.env,
                 },
                 cancellation.cancelled(),
-            )
+            ))
             .await?;
         let termination = match termination {
             ksandbox::CommandTermination::Completed => OwnedProcessTermination::Completed,
@@ -500,6 +580,68 @@ mod tests {
             format!("{refusal:#}").contains("allow"),
             "refusal names the allowlist: {refusal:#}"
         );
+    }
+
+    fn record_compile(sandbox: &NativeBashSandbox, decision: AccessDecision) {
+        let reason_code = match decision {
+            AccessDecision::Allow => ReasonCode::PolicyAllow,
+            AccessDecision::Deny => ReasonCode::CompileOverlayRejected,
+        };
+        sandbox
+            .inner
+            .audit_log()
+            .record(ksandbox::AuditEvent::from_parts(
+                ksandbox::AuditEventParts {
+                    session_id: sandbox.inner.session_id().into(),
+                    command_id: "test-command".into(),
+                    policy_digest: sandbox.inner.policy_digest(),
+                    backend: sandbox.inner.backend().into(),
+                    surface: AuditSurface::PolicyCompile,
+                    decision,
+                    reason_code,
+                    target_redacted: "test".into(),
+                },
+            ));
+    }
+
+    #[tokio::test]
+    async fn native_compile_gate_releases_after_allow_and_requires_a_new_denial() {
+        let workspace = tempfile::tempdir().unwrap();
+        let sandbox = NativeBashSandbox::new(workspace.path()).unwrap();
+        let error = sandbox
+            .execute_native(async { Err::<(), _>(anyhow::anyhow!("post-spawn capture failed")) })
+            .await
+            .unwrap_err();
+        assert!(!is_native_pre_spawn_refused(&error));
+
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let running_sandbox = &sandbox;
+        let running = sandbox.execute_native(async move {
+            record_compile(running_sandbox, AccessDecision::Allow);
+            release_rx.await.unwrap();
+            Ok::<(), anyhow::Error>(())
+        });
+        tokio::pin!(running);
+        let denied = sandbox.execute_native(async {
+            record_compile(&sandbox, AccessDecision::Deny);
+            Err::<(), _>(anyhow::anyhow!("failed to scan native sandbox workspace"))
+        });
+        let error = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::select! {
+                result = &mut running => panic!("the running command finished before release: {result:?}"),
+                result = denied => result,
+            }
+        })
+        .await
+        .expect("a running post-compile command must not hold the compile gate")
+        .unwrap_err();
+        assert!(is_native_pre_spawn_refused(&error));
+        assert!(error.to_string().contains("failed to scan"));
+        release_tx.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), &mut running)
+            .await
+            .expect("released command must finish")
+            .unwrap();
     }
 
     #[test]

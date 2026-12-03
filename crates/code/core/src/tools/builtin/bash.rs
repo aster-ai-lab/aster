@@ -1152,9 +1152,11 @@ impl Tool for BashTool {
                     Ok(Err(error))
                         if crate::sandbox::native::is_native_process_lifetime_unqualified(
                             &error,
-                        ) || crate::sandbox::process_host::is_process_host_spawn_refused(
-                            &error,
-                        ) || is_host_shell_spawn_refused(&error)
+                        ) || crate::sandbox::native::is_native_pre_spawn_refused(&error)
+                            || crate::sandbox::process_host::is_process_host_spawn_refused(
+                                &error,
+                            )
+                            || is_host_shell_spawn_refused(&error)
                             || crate::sandbox::violation_code_of(&error).is_some() =>
                     {
                         // The process does not exist. A later string wrap would

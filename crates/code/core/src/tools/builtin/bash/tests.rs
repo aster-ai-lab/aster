@@ -2107,6 +2107,62 @@ async fn macos_native_ksandbox_executes_workspace_writes() {
 }
 
 #[tokio::test]
+#[cfg(target_os = "macos")]
+async fn macos_native_workspace_scan_refusal_settles_without_starting_command() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let denied = temp.path().join("denied-scan-entry");
+    std::fs::create_dir(&denied).unwrap();
+    let sandbox = crate::sandbox::native::NativeBashSandbox::new(temp.path()).unwrap();
+    let ctx = ToolContext::new(temp.path().to_path_buf()).with_sandbox(Arc::new(sandbox));
+    let original = std::fs::metadata(&denied).unwrap().permissions();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let _restore = RestorePermissions(denied.clone(), original);
+    let error = std::fs::read_dir(&denied).expect_err("fixture must deny the workspace scan");
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+
+    let sentinel = temp.path().join("scan-refusal-sentinel");
+    let result = BashTool
+        .execute(
+            &serde_json::json!({"command": "printf started > scan-refusal-sentinel"}),
+            &ctx,
+        )
+        .await
+        .expect("a policy-compile scan refusal is a settled non-execution");
+    assert!(!result.success);
+    assert!(
+        result
+            .content
+            .contains("failed to scan native sandbox workspace"),
+        "{}",
+        result.content
+    );
+    let metadata = result.metadata.expect("scan refusal metadata");
+    assert_eq!(metadata["command_started"], false);
+    assert!(metadata.get("observation_incomplete").is_none());
+    assert!(!sentinel.exists());
+
+    drop(_restore);
+    let recovered = BashTool
+        .execute(
+            &serde_json::json!({"command": "printf recovered > scan-refusal-sentinel"}),
+            &ctx,
+        )
+        .await
+        .expect("the same sandbox remains usable after a scan refusal");
+    assert!(recovered.success, "{}", recovered.content);
+    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "recovered");
+}
+
+#[tokio::test]
 async fn sandbox_backend_failure_is_surfaced_as_tool_error() {
     let tool = BashTool;
     let temp = tempfile::tempdir().unwrap();

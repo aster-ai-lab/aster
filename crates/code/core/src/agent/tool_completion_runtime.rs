@@ -467,7 +467,14 @@ impl crate::agent::TurnEngine {
                 &self.tool_context.workspace,
                 command,
                 &state.mutations,
-            ) {
+            )
+            .or_else(|| {
+                crate::verification::host_report_for_verified_git_directories(
+                    &self.tool_context.workspace,
+                    command,
+                    &state.mutations,
+                )
+            }) {
                 state.verification_reports.push(report);
                 return;
             }

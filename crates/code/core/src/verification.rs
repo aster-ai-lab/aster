@@ -1324,6 +1324,54 @@ pub(crate) fn host_report_for_verified_deletions(
     )
 }
 
+/// A successful Bash directory check may bind complete Git directory receipts.
+pub(crate) fn host_report_for_verified_git_directories(
+    workspace: &Path,
+    command: &str,
+    ledger: &crate::harness_loop::MutationLedger,
+) -> Option<VerificationReport> {
+    if ledger.is_empty()
+        || ledger.observation_incomplete()
+        || ledger.has_open_children()
+        || ledger.has_failed_effects()
+        || ledger.has_unresolved_effects()
+        || !ledger.observed_records().iter().all(|record| {
+            crate::tool_name::canonical_tool_name(&record.tool).eq_ignore_ascii_case("git")
+                && record
+                    .after_identity
+                    .as_ref()
+                    .is_some_and(|identity| identity.kind == aster_effect::ToolFileKind::Directory)
+        })
+    {
+        return None;
+    }
+    let checks = shell_segments(command)
+        .into_iter()
+        .filter_map(|segment| unquote_shell_token(segment.strip_prefix("test -d ")?))
+        .map(|path| crate::harness_loop::workspace_relative_path(workspace, &path))
+        .collect::<Vec<_>>();
+    if !ledger.paths().all(|path| {
+        checks
+            .iter()
+            .any(|checked| Path::new(checked) == Path::new(path))
+    }) || !ledger.observes_current_workspace(workspace)
+    {
+        return None;
+    }
+    let checks = ledger.paths().map(|path| {
+        VerificationCheck::required(
+            format!("directory:{path}"),
+            "directory_exists",
+            format!("Host re-observed Git directory: {path}"),
+        )
+        .with_status(VerificationStatus::Passed)
+    });
+    Some(
+        VerificationReport::new("shell:git_directories", checks.collect())
+            .with_effect_digest(ledger.digest()),
+    )
+}
+
 /// Host-declared verification contract: one shell command that counts as the
 /// workspace's project-suite verification, plus the paths a passing run
 /// covers.

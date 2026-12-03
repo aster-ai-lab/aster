@@ -815,7 +815,7 @@ impl MutationLedger {
             .any(|key| !key.starts_with("workspace-child:"))
     }
 
-    fn has_unresolved_effects(&self) -> bool {
+    pub(crate) fn has_unresolved_effects(&self) -> bool {
         !self.unresolved_tool_effects.is_empty() || !self.recorded_uncertainties.is_empty()
     }
 

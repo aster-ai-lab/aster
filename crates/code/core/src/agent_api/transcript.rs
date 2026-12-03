@@ -106,7 +106,7 @@ struct ToolEnvelope {
 }
 
 fn tool_output(fact: &Fact) -> Result<(String, bool)> {
-    let output = required_string(fact, "output")?;
+    let output = crate::fact_control::tool_result_fact_output(&fact.payload);
     let Ok(value) = serde_json::from_str::<serde_json::Value>(output) else {
         return Ok((output.to_string(), false));
     };
@@ -445,55 +445,11 @@ fn messages_for_prefix(facts: &[Fact]) -> Result<Vec<Message>> {
             "prefix fork refuses history that requires legacy_history",
         ));
     }
-    if facts.iter().any(|fact| fact.kind == "compaction.done") {
-        return Ok(crate::fact_control::compaction_transcript_from_facts(facts));
-    }
-    let mut messages = Vec::new();
-    for item in entries {
-        match item.payload {
-            TranscriptEntryPayload::User { text } => messages.push(Message::user(&text)),
-            TranscriptEntryPayload::Assistant { text } => {
-                messages.push(Message::assistant(&text));
-            }
-            TranscriptEntryPayload::Tool {
-                calls,
-                results,
-                complete,
-            } => {
-                if !complete {
-                    return Err(transcript_error(
-                        "prefix fork refuses an incomplete tool entry",
-                    ));
-                }
-                let mut content = Vec::new();
-                if let Some(text) = calls[0].text.as_ref().filter(|text| !text.is_empty()) {
-                    content.push(crate::llm::ContentBlock::Text { text: text.clone() });
-                }
-                content.extend(calls.iter().map(|call| crate::llm::ContentBlock::ToolUse {
-                    id: call.id.clone(),
-                    name: call.name.clone(),
-                    input: call.args.clone(),
-                }));
-                messages.push(Message {
-                    role: "assistant".into(),
-                    content,
-                    reasoning_content: calls[0].reasoning.clone(),
-                    transcript_text: None,
-                    transcript_visibility: crate::llm::TranscriptVisibility::Wire,
-                });
-                messages.extend(results.into_iter().map(|result| {
-                    Message::tool_result(&result.tool_call_id, &result.output, !result.ok)
-                }));
-            }
-            TranscriptEntryPayload::TurnComplete { .. }
-            | TranscriptEntryPayload::LegacyHistory {
-                display: Some(_), ..
-            } => {}
-            TranscriptEntryPayload::Compaction { .. }
-            | TranscriptEntryPayload::LegacyHistory { display: None, .. } => unreachable!(),
-        }
-    }
-    Ok(messages)
+    // Fork needs the original structured tool wire history, not the text-only
+    // display transcript used for compaction prompts.
+    Ok(crate::fact_control::checkpoint_messages_from_facts(
+        facts, None,
+    ))
 }
 
 fn pending_interaction(facts: &[Fact]) -> Result<bool> {

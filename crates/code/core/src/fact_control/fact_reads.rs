@@ -204,7 +204,7 @@ pub(super) fn message_from_kept_line(line: &serde_json::Value) -> Option<Message
 
 /// Resolve tool-result text from either the legacy top-level `output` copy or
 /// the typed receipt (preferred after dual-write removal).
-pub(super) fn tool_result_fact_output(payload: &serde_json::Value) -> &str {
+pub(crate) fn tool_result_fact_output(payload: &serde_json::Value) -> &str {
     let top = payload
         .get("output")
         .and_then(serde_json::Value::as_str)

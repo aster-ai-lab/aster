@@ -166,6 +166,69 @@ async fn worktree_removal_binds_a_directory_path_with_a_trailing_separator() {
 }
 
 #[tokio::test]
+async fn worktree_creation_check_verifies_only_the_exact_live_git_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let path = "temporary-aster-worktree/";
+    for directory in [path, "other/temporary-aster-worktree"] {
+        std::fs::create_dir_all(root.path().join(directory)).unwrap();
+    }
+    let result = ToolExecutionResultV1 {
+        schema: aster_effect::TOOL_RESULT_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle: 0,
+            tool_call_id: "create-worktree".into(),
+            batch_index: 0,
+            admission: None,
+        },
+        prepared_digest: format!("sha256:{}", "a".repeat(64)),
+        outcome: ToolExecutionOutcome::Succeeded,
+        exit_code: Some(0),
+        output: json!(null),
+        effects: crate::porcelain::observe_path_effects(
+            root.path(),
+            crate::porcelain::PathDelta {
+                paths: vec![path.into()],
+                incomplete: false,
+                budget_exceeded: false,
+                status_budget: false,
+            },
+        ),
+    };
+    result.validate().unwrap();
+    let mut ledger = MutationLedger::default();
+    ledger.observe_tool_receipt("git", &result);
+    let wrong = check(
+        root.path(),
+        &mut ledger,
+        "test -d other/temporary-aster-worktree",
+        false,
+        Vec::new(),
+    )
+    .await;
+    assert!(wrong.is_empty());
+    let reports = check(
+        root.path(),
+        &mut ledger,
+        "test -d temporary-aster-worktree && printf branch",
+        false,
+        Vec::new(),
+    )
+    .await;
+    assert!(matches!(
+        crate::harness_loop::decide_completion(&ledger, &reports, &[], false),
+        CompletionGate::Allow(CompletionTerminal::Verified { .. })
+    ));
+    ledger.set_unresolved_tool_effects(["unresolved-other-call".into()].into());
+    assert!(host_report_for_verified_git_directories(
+        root.path(),
+        "test -d temporary-aster-worktree",
+        &ledger
+    )
+    .is_none());
+}
+
+#[tokio::test]
 async fn deletion_check_refuses_partial_stale_mixed_and_declared_suite_cases() {
     for mode in ["partial", "stale", "mixed", "contract"] {
         let root = tempfile::tempdir().unwrap();

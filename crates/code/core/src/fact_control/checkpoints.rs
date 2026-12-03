@@ -125,7 +125,7 @@ pub(super) async fn save_committed(
 /// Export the provider wire shape, with identities and attachments from the
 /// same original prefix as the ledger. The compaction display transcript is
 /// intentionally text-only and cannot substitute for a tool checkpoint.
-pub(super) fn checkpoint_messages_from_facts(
+pub(crate) fn checkpoint_messages_from_facts(
     facts: &[aster_effect::Fact],
     effect_dir: Option<&Path>,
 ) -> Vec<Message> {
@@ -133,18 +133,25 @@ pub(super) fn checkpoint_messages_from_facts(
         .iter()
         .rposition(|fact| fact.kind == "compaction.done")
         .map_or(0, |index| index + 1);
-    transcript_messages_from(facts, start, effect_dir)
+    transcript_messages_from(facts, start, effect_dir, false)
 }
 
 /// Original observations only; compaction summaries are derived views.
 pub(crate) fn original_public_transcript_from_facts(facts: &[aster_effect::Fact]) -> String {
-    crate::compaction::public_compaction_transcript(&transcript_messages_from(facts, 0, None))
+    crate::compaction::public_compaction_transcript(&transcript_messages_from(
+        facts, 0, None, false,
+    ))
+}
+
+pub(super) fn fork_history_segment(facts: &[aster_effect::Fact]) -> Vec<Message> {
+    transcript_messages_from(facts, 0, None, true)
 }
 
 fn transcript_messages_from(
     facts: &[aster_effect::Fact],
     start: usize,
     effect_dir: Option<&Path>,
+    preserve_result_bytes: bool,
 ) -> Vec<Message> {
     let mut messages = compaction_transcript_from_facts(&facts[..start]);
     for (index, fact) in facts.iter().enumerate().skip(start) {
@@ -209,13 +216,13 @@ fn transcript_messages_from(
                 .and_then(serde_json::Value::as_str)
                 .map(|id| {
                     let output = super::fact_reads::tool_result_fact_output(&fact.payload);
-                    message_from_folded_tool(
-                        id,
-                        output,
-                        fact.payload.get("ok").and_then(serde_json::Value::as_bool) == Some(false),
-                        effect_dir,
-                        true,
-                    )
+                    let is_error =
+                        fact.payload.get("ok").and_then(serde_json::Value::as_bool) == Some(false);
+                    if preserve_result_bytes {
+                        Message::tool_result(id, output, is_error)
+                    } else {
+                        message_from_folded_tool(id, output, is_error, effect_dir, true)
+                    }
                 }),
             _ => message_from_fact(fact),
         };

@@ -7,6 +7,7 @@ use crate::tools::builtin::read::{
 };
 use crate::tools::builtin::{project_grep_display, GREP_DISPLAY_LAYOUT_KEY};
 use serde::Deserialize;
+use std::borrow::Cow;
 
 #[derive(Clone)]
 pub(super) struct RecordedCall {
@@ -79,9 +80,6 @@ pub(super) fn seeded_tool(message: &Message) -> Option<SeededTool> {
                 (text, images)
             }
         };
-        if images.is_empty() && !is_error {
-            continue;
-        }
         return Some(SeededTool {
             id: tool_use_id.clone(),
             text,
@@ -99,6 +97,73 @@ pub(crate) fn seed_history(
     history: &[Message],
     effect_dir: Option<&Path>,
 ) -> Result<()> {
+    seed_history_entries(
+        log,
+        thread,
+        history
+            .iter()
+            .map(|message| HistorySeedEntry::Message(Cow::Borrowed(message))),
+        effect_dir,
+        false,
+    )
+}
+
+/// Keep the original display history while retaining the provider's compaction boundary.
+pub(crate) fn seed_prefix_history(
+    log: &FileLog,
+    thread: &str,
+    facts: &[aster_effect::Fact],
+    source_cut: &crate::store::TranscriptSourceCut,
+) -> Result<()> {
+    let entries = facts
+        .split_inclusive(|fact| fact.kind == "compaction.done")
+        .flat_map(|segment| {
+            let (messages, compaction) = match segment.split_last() {
+                Some((last, messages)) if last.kind == "compaction.done" => (messages, Some(last)),
+                _ => (segment, None),
+            };
+            super::checkpoints::fork_history_segment(messages)
+                .into_iter()
+                .map(|message| HistorySeedEntry::Message(Cow::Owned(message)))
+                .chain(compaction.map(HistorySeedEntry::Compaction))
+        });
+    seed_history_entries(log, thread, entries, None, true)?;
+    if facts.iter().any(|fact| fact.kind == "tool.result") {
+        // The source turn's verified cut admitted these display records only.
+        // Bind the target's new cut without importing execution or effect receipts.
+        let (_, freeze) = log.read_freeze(thread)?;
+        log.append(
+            thread,
+            &[NewFact {
+                kind: super::turn_facts::TURN_COMPLETE_FACT_KIND.into(),
+                key: format!("turn-complete:{}:{}", freeze.cut.seq, freeze.cut.digest),
+                payload: serde_json::json!({
+                    "terminal": "narrative",
+                    "receipt_keys": [],
+                    "background_receipt_keys": [],
+                    "log_cut": {"seq": freeze.cut.seq, "digest": freeze.cut.digest},
+                    "log_byte_len": freeze.byte_len,
+                    "inherited_source_cut": source_cut,
+                }),
+            }],
+            None,
+        )?;
+    }
+    Ok(())
+}
+
+enum HistorySeedEntry<'a> {
+    Message(Cow<'a, Message>),
+    Compaction(&'a aster_effect::Fact),
+}
+
+fn seed_history_entries<'a>(
+    log: &FileLog,
+    thread: &str,
+    history: impl Iterator<Item = HistorySeedEntry<'a>>,
+    effect_dir: Option<&Path>,
+    preserve_result_bytes: bool,
+) -> Result<()> {
     let existing = log.read(thread).map_err(|error| anyhow::anyhow!(error))?;
     if existing.iter().any(|fact| {
         fact.kind != crate::standing_context::STANDING_CONTEXT_FACT_KIND
@@ -108,51 +173,135 @@ pub(crate) fn seed_history(
     }
     let mut turn = 0u64;
     let mut cycle = 0u64;
-    for message in history {
-        match message.role.as_str() {
-            "user" => {
-                turn += 1;
-                cycle = 0;
-                if let Some(seeded) = seeded_tool(message) {
-                    // The tool turn consumes `infer:{turn}:0`. The new
-                    // prompt is the next user message and gets its own infer.
-                    log.append(
-                        thread,
-                        &[message_fact(
-                            format!("m-hist-{turn}"),
-                            seeded_user_text(message),
-                        )],
-                        None,
-                    )
-                    .map_err(|error| anyhow::anyhow!(error))?;
-                    append_seeded_tool(log, thread, turn, &seeded, effect_dir)?;
-                } else {
-                    log.append(
-                        thread,
-                        &[message_fact(
-                            format!("m-hist-{turn}"),
-                            seeded_user_text(message),
-                        )],
-                        None,
-                    )
-                    .map_err(|error| anyhow::anyhow!(error))?;
+    let mut pending_tool_results = std::collections::VecDeque::new();
+    for entry in history {
+        let message = match entry {
+            HistorySeedEntry::Message(message) => message,
+            HistorySeedEntry::Compaction(fact) => {
+                anyhow::ensure!(
+                    pending_tool_results.is_empty(),
+                    "compaction interrupted a seeded tool batch"
+                );
+                let mut payload = serde_json::json!({"summary": fact.payload["summary"]});
+                if let Some(kept) = fact.payload.get("kept") {
+                    payload["kept"] = kept.clone();
                 }
-            }
-            "assistant" => {
-                let payload = serde_json::to_value(ModelDecision::Text {
-                    text: message.text(),
-                })
-                .map_err(|error| anyhow::anyhow!(error))?;
                 log.append(
                     thread,
                     &[NewFact {
-                        kind: "model.turn".into(),
-                        key: format!("model:{turn}:{cycle}"),
+                        kind: "compaction.done".into(),
+                        key: format!("m-hist-compaction-{}", fact.seq),
                         payload,
                     }],
-                    Some(&format!("infer:{turn}:{cycle}")),
+                    None,
                 )
                 .map_err(|error| anyhow::anyhow!(error))?;
+                continue;
+            }
+        };
+        match message.role.as_str() {
+            "user" => {
+                if let Some(seeded) = seeded_tool(&message) {
+                    let key = match pending_tool_results.pop_front() {
+                        Some(key) => key,
+                        None if !preserve_result_bytes => {
+                            turn += 1;
+                            cycle = 0;
+                            let text = if seeded.text.is_empty() {
+                                message.text()
+                            } else {
+                                seeded.text.clone()
+                            };
+                            log.append(
+                                thread,
+                                &[message_fact(format!("m-hist-{turn}"), text)],
+                                None,
+                            )?;
+                            // The general import accepts display-only tool history from SDK callers.
+                            if seeded.images.is_empty() && !seeded.is_error {
+                                continue;
+                            }
+                            let call = ToolCall {
+                                id: seeded.id.clone(),
+                                name: "tool".into(),
+                                args: serde_json::json!({}),
+                                needs_confirmation: false,
+                                text: None,
+                                reasoning: None,
+                            };
+                            append_seeded_decision(
+                                log,
+                                thread,
+                                turn,
+                                cycle,
+                                ModelDecision::Tool {
+                                    call,
+                                    also: Vec::new(),
+                                },
+                            )?;
+                            cycle += 1;
+                            format!("tool-result:{turn}:0:{}", seeded.id)
+                        }
+                        None => anyhow::bail!("seeded tool result has no matching tool call"),
+                    };
+                    append_seeded_tool_result(
+                        log,
+                        thread,
+                        key,
+                        &seeded,
+                        effect_dir,
+                        preserve_result_bytes,
+                    )?;
+                    continue;
+                }
+                anyhow::ensure!(
+                    pending_tool_results.is_empty(),
+                    "seeded user prompt arrived before its pending tool results"
+                );
+                turn += 1;
+                cycle = 0;
+                log.append(
+                    thread,
+                    &[message_fact(format!("m-hist-{turn}"), message.text())],
+                    None,
+                )
+                .map_err(|error| anyhow::anyhow!(error))?;
+            }
+            "assistant" => {
+                let mut calls = message.tool_calls().into_iter().map(|call| ToolCall {
+                    id: call.id,
+                    name: call.name,
+                    args: call.args,
+                    needs_confirmation: false,
+                    text: None,
+                    reasoning: None,
+                });
+                let decision = match calls.next() {
+                    Some(mut call) => {
+                        anyhow::ensure!(
+                            pending_tool_results.is_empty(),
+                            "seeded tool batch has unconsumed results"
+                        );
+                        let text = message.text();
+                        call.text = (!text.is_empty()).then_some(text);
+                        call.reasoning = message.reasoning_content.clone();
+                        let also = calls.collect::<Vec<_>>();
+                        for (offset, id) in std::iter::once(&call.id)
+                            .chain(also.iter().map(|call| &call.id))
+                            .enumerate()
+                        {
+                            pending_tool_results.push_back(format!(
+                                "tool-result:{turn}:{}:{id}",
+                                cycle.saturating_add(offset as u64)
+                            ));
+                        }
+                        ModelDecision::Tool { call, also }
+                    }
+                    None => ModelDecision::Text {
+                        text: message.text(),
+                    },
+                };
+                append_seeded_decision(log, thread, turn, cycle, decision)?;
                 cycle += 1;
             }
             _ => {}
@@ -161,45 +310,46 @@ pub(crate) fn seed_history(
     Ok(())
 }
 
-pub(super) fn append_seeded_tool(
+fn append_seeded_decision(
     log: &FileLog,
     thread: &str,
     turn: u64,
-    seeded: &SeededTool,
-    effect_dir: Option<&Path>,
+    cycle: u64,
+    decision: ModelDecision,
 ) -> Result<()> {
-    let output =
-        match fact_tool_runner_value(&seeded.text, seeded.is_error, &seeded.images, effect_dir) {
-            serde_json::Value::String(text) => text,
-            other => other.to_string(),
-        };
-    let decision = ModelDecision::Tool {
-        call: ToolCall {
-            id: seeded.id.clone(),
-            name: "tool".into(),
-            args: serde_json::json!({}),
-            needs_confirmation: false,
-            text: None,
-            reasoning: None,
-        },
-        also: Vec::new(),
-    };
-    let payload = serde_json::to_value(decision).map_err(|error| anyhow::anyhow!(error))?;
     log.append(
         thread,
         &[NewFact {
             kind: "model.turn".into(),
-            key: format!("model:{turn}:0"),
-            payload,
+            key: format!("model:{turn}:{cycle}"),
+            payload: serde_json::to_value(decision)?,
         }],
-        Some(&format!("infer:{turn}:0")),
-    )
-    .map_err(|error| anyhow::anyhow!(error))?;
+        Some(&format!("infer:{turn}:{cycle}")),
+    )?;
+    Ok(())
+}
+
+pub(super) fn append_seeded_tool_result(
+    log: &FileLog,
+    thread: &str,
+    key: String,
+    seeded: &SeededTool,
+    effect_dir: Option<&Path>,
+    preserve_result_bytes: bool,
+) -> Result<()> {
+    let output = if preserve_result_bytes {
+        seeded.text.clone()
+    } else {
+        match fact_tool_runner_value(&seeded.text, seeded.is_error, &seeded.images, effect_dir) {
+            serde_json::Value::String(text) => text,
+            other => other.to_string(),
+        }
+    };
     log.append(
         thread,
         &[NewFact {
             kind: "tool.result".into(),
-            key: format!("tool-result:{turn}:0:{}", seeded.id),
+            key,
             payload: serde_json::json!({
                 "toolCallId": seeded.id,
                 "ok": !seeded.is_error,
@@ -210,25 +360,6 @@ pub(super) fn append_seeded_tool(
     )
     .map_err(|error| anyhow::anyhow!(error))?;
     Ok(())
-}
-
-pub(super) fn seeded_user_text(message: &Message) -> String {
-    let tool_text = message
-        .content
-        .iter()
-        .filter_map(|block| {
-            if let crate::llm::ContentBlock::ToolResult { content, .. } = block {
-                Some(content.as_text())
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("");
-    if !tool_text.is_empty() {
-        return tool_text;
-    }
-    message.text()
 }
 
 pub(super) fn assistant_tool_call(call: &RecordedCall) -> Message {
