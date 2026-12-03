@@ -8,6 +8,8 @@ fn parse(payload: Value) -> Vec<SessionPickerEntry> {
 }
 #[test]
 fn picker_accepts_code_catalog_id() {
+    use crate::views::session_picker::{SourceFilter, filter_session_entries};
+
     let payload = serde_json::json!({
         "sessions": [{
             "id": "code-session",
@@ -15,7 +17,7 @@ fn picker_accepts_code_catalog_id() {
             "createdAt": chrono::Utc::now().to_rfc3339(),
             "updatedAt": chrono::Utc::now().to_rfc3339(),
             "firstPrompt": "Do not call tools. Reply only HOME-ORIGINAL-OK.",
-            "summary": "Do not call tools. Reply only HOME-ORIGINAL-OK.",
+            "summary": "Review workspace startup",
             "numMessages": 2,
             "factCount": 7,
             "sessionKind": "interactive",
@@ -27,6 +29,14 @@ fn picker_accepts_code_catalog_id() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].id, "code-session");
     assert_eq!(entries[0].session_kind.as_deref(), Some("interactive"));
+    assert_eq!(entries[0].summary, "Review workspace startup");
+    for query in ["home-original-ok", "workspace startup", "code-session"] {
+        assert_eq!(
+            filter_session_entries(Some(&entries), query, SourceFilter::Local),
+            vec![0]
+        );
+    }
+    assert!(filter_session_entries(Some(&entries), "unrelated", SourceFilter::Local).is_empty());
 }
 
 fn row(id: &str, source: &str) -> Value {
@@ -428,6 +438,7 @@ fn session_picker_entry_maps_to_dormant_roster_row() {
     let entry = SessionPickerEntry {
         id: "sess-1".to_string(),
         summary: "Wire up dashboard".to_string(),
+        first_prompt: None,
         updated_at: updated,
         created_at: updated,
         cwd: "/repo/app".to_string(),

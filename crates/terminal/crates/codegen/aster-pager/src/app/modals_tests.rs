@@ -19,6 +19,7 @@ fn resume_preview_tracks_the_grouped_selection_and_folds_on_resize() {
     let entry = |id: &str, summary: &str, repo: &str| SessionPickerEntry {
         id: id.into(),
         summary: summary.into(),
+        first_prompt: None,
         updated_at: chrono::DateTime::UNIX_EPOCH,
         created_at: chrono::DateTime::UNIX_EPOCH,
         cwd: format!("/{repo}"),

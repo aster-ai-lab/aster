@@ -1,6 +1,6 @@
 # Core and ACP 9.4.0 and Aster CLI 0.5.0
 
-- The first task can generate a short session title while the turn runs. The terminal tab and session list use the title, and the terminal restores it when you reopen the session.
+- The first task can generate a short session title while the turn runs. The terminal tab and session list use the title, and the terminal restores it when you reopen the session. The recent-session picker searches titles and original prompts.
 - After a completed model turn, the empty composer can suggest one follow-up in the conversation's language. Tab or Right Arrow puts it in the editable draft. Enter sends the draft and Esc dismisses the suggestion.
 - Fullscreen, inline, and Minimal share the existing title and composer controls. A suggestion from an older turn expires when a new turn starts.
 - Goal progress shares the terminal status bar with Tasks, with the full checklist available through `/goal status`. The terminal keeps its interface copy in English and shows prompts, replies, and filenames in their original language.

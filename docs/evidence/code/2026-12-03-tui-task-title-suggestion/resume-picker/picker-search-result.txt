@@ -1,0 +1,27 @@
+96x28 cursor 19 77
+
+  ● chrome-main /V/G/.a/resume-generated-title-aycr3b2n/workspace                     — / 100K
+
+
+                 ┌─ Resume session ───────────────────────────────────── [✗] ─┐
+                 │                                                            │
+                 │   search: CHECK RETRY SETTLEMENT           Aster Code f    │
+                 │────────────────────────────────────────────────────────────│
+                 │   resume-generated-title-aycr3b2n-workspace ─────────────  │
+                 │    ◆ Verify queue recovery                      just now   │
+                 │      ID           01a239af-af78-74fe-b139-0f7ea9849cad     │
+                 │      CWD          /Volumes/GXF-Q-8T/.aster-tui-tmp/resume  │
+                 │                   -generated-title-aycr3b2n/workspace      │
+                 │      Created      Dec 03, 10:15am                          │
+                 │      Updated      Dec 03, 10:15am                          │
+                 │      Source       local                                    │
+                 │      Messages     2                                        │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │       ↑↓ nav  |  e expand  |  / search  |  f filter        │
+                 │                          d delete                          │
+   →  Add a follo└────────────────────────────────────────────────────────────┘
+
+  Σ 0 tokens          mock/team-reasoning-multilingual-review-release-coverage-large-instruct

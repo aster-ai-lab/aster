@@ -508,6 +508,7 @@ fn dashboard_session_picker_renders_simple_open_surface() {
     surface.entries = Some(vec![crate::app::app_view::SessionPickerEntry {
         id: "local-session".to_owned(),
         summary: "Resume this local session".to_owned(),
+        first_prompt: None,
         updated_at: chrono::Utc::now(),
         created_at: chrono::Utc::now(),
         cwd: "/repo".to_owned(),
@@ -590,6 +591,7 @@ fn dashboard_session_picker_search_focus_keeps_the_selected_row() {
     surface.entries = Some(vec![crate::app::app_view::SessionPickerEntry {
         id: "local-session".to_owned(),
         summary: "Resume this local session".to_owned(),
+        first_prompt: None,
         updated_at: chrono::Utc::now(),
         created_at: chrono::Utc::now(),
         cwd: "/repo".to_owned(),

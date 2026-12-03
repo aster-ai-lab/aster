@@ -2835,6 +2835,7 @@ mod tests {
         SessionPickerEntry {
             id: id.into(),
             summary: summary.into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: format!("/home/user/{repo_name}"),

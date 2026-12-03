@@ -828,6 +828,7 @@ fn tick_demand_fast_while_modal_session_picker_loads() {
     let foreign_entry = SessionPickerEntry {
         id: "claude-1".into(),
         summary: "claude".into(),
+        first_prompt: None,
         updated_at: chrono::Utc::now(),
         created_at: chrono::Utc::now(),
         cwd: String::new(),
@@ -3016,6 +3017,7 @@ fn welcome_session_entry(id: &str) -> SessionPickerEntry {
     SessionPickerEntry {
         id: id.into(),
         summary: id.into(),
+        first_prompt: None,
         updated_at: chrono::Utc::now(),
         created_at: chrono::Utc::now(),
         cwd: "/tmp/repo".into(),
@@ -8155,6 +8157,7 @@ fn welcome_picker_f_cycle_disabled_under_chat_mode() {
     let conversation_entry = SessionPickerEntry {
         id: "conv-welcome-f".into(),
         summary: "chat".into(),
+        first_prompt: None,
         updated_at: chrono::Utc::now(),
         created_at: chrono::Utc::now(),
         cwd: String::new(),

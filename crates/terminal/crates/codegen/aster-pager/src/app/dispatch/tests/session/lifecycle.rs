@@ -3657,6 +3657,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "conv-1".into(),
             summary: "hello".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: String::new(),
@@ -3705,6 +3706,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "build-1".into(),
             summary: "local work".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: tmp.path().display().to_string(),
@@ -3767,6 +3769,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "build-wt".into(),
             summary: "local work".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: tmp.path().display().to_string(),
@@ -3807,6 +3810,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "build-wt".into(),
             summary: "local work".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: tmp.path().display().to_string(),
@@ -3854,6 +3858,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "build-wt".into(),
             summary: "local work".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: tmp.path().display().to_string(),
@@ -3900,6 +3905,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "build-lock".into(),
             summary: "local work".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: tmp.path().display().to_string(),
@@ -3949,6 +3955,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "missing-build".into(),
             summary: "gone".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: String::new(),
@@ -4025,6 +4032,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "conv-lock".into(),
             summary: "hello".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: String::new(),
@@ -4101,6 +4109,7 @@ mod welcome_workspace_mode {
         app.session_picker_entries = Some(vec![crate::app::app_view::SessionPickerEntry {
             id: "remote-1".into(),
             summary: "remote row".into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: "/other".into(),

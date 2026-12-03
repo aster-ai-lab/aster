@@ -213,6 +213,11 @@ fn spawn_mock_with_catalog(
                 }
                 let response = {
                     let mut guard = shared.lock().expect("mock");
+                    if let Some(response) = auxiliary_response(&body, &mut guard) {
+                        drop(guard);
+                        let _ = write_http(&mut stream, &response);
+                        continue;
+                    }
                     guard.bodies.push(body.clone());
                     if body.contains("You plan a durable Goal.") {
                         if let Some(held) = guard.held_goal_plan.take() {
@@ -350,6 +355,39 @@ fn spawn_mock_with_catalog(
         }
     });
     (addr, state)
+}
+
+fn auxiliary_response(raw: &str, state: &mut MockState) -> Option<String> {
+    let request: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let streaming = request["stream"].as_bool().unwrap_or(false);
+    const FOLLOW_UP: &str = r#"{"primary":"Can you verify the result?","alternatives":[]}"#;
+    match request["tool_choice"]["function"]["name"].as_str() {
+        Some("session_title") => Some(reply_tool(
+            "session_title",
+            r#"{"session_title":"Check the fixture task"}"#,
+            state,
+            streaming,
+        )),
+        Some("emit_task_follow_up_suggestions") => Some(reply_tool(
+            "emit_task_follow_up_suggestions",
+            FOLLOW_UP,
+            state,
+            streaming,
+        )),
+        _ if request["response_format"]["json_schema"]["name"] == "task_follow_up_suggestions"
+            || request["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["role"] == "system"
+                        && message["content"].as_str().is_some_and(|content| {
+                            content.starts_with("You suggest optional next questions after a coding assistant has finished a task.")
+                        })
+                })
+            }) =>
+        {
+            Some(reply_text(FOLLOW_UP, streaming))
+        }
+        _ => None,
+    }
 }
 
 fn read_http_body(stream: &mut TcpStream) -> Option<String> {

@@ -421,7 +421,10 @@ pub(crate) fn filter_session_entries(
             source_filter.matches(&e.source, e.session_kind.as_deref())
                 && (query.is_empty()
                     || fuzzy_matches_session(&e.id, &q)
-                    || fuzzy_matches_session(&e.summary, &q))
+                    || fuzzy_matches_session(&e.summary, &q)
+                    || e.first_prompt
+                        .as_deref()
+                        .is_some_and(|prompt| fuzzy_matches_session(prompt, &q)))
         })
         .map(|(i, _)| i)
         .collect()
@@ -1006,6 +1009,7 @@ mod tests {
         SessionPickerEntry {
             id: id.into(),
             summary: id.into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: format!("/{repo}"),

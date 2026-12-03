@@ -18,6 +18,12 @@ The focused Core catalog suite passed 27 tests. The ACP follow-up suite passed t
 
 The committed plain-text frames omit end-of-line padding and trailing blank rows. The original bytes are in `target/issue-scratch/raw-evidence/task-title-suggestion`. Screenshots and paired build hashes are unchanged.
 
+## Shipped PTY and resume picker
+
+The first full CLI 0.5.0 suite passed 41 cases, failed seven, and ignored two. The loopback fixture was selecting ordinary tool replies from the text inside title and suggestion requests. It now returns the declared structured reply for auxiliary requests before the ordinary tool oracles. The following run passed 47 cases. Its one failure exposed a separate product regression. The `/resume` picker had dropped `firstPrompt` while keeping the generated title, so the original prompt no longer matched a recent entry.
+
+The corrected picker keeps the bounded `firstPrompt` and searches it alongside the title and ID. On paired build `65d979fc` the unchanged shipped test selected the original UUID. An independent native PTY search by uppercase original prompt found the generated title and restored the prior answer with no model request. [Original search](resume-picker/picker-resume-popup.txt) · [Corrected search](resume-picker/picker-search-result.txt) · [Prior answer](resume-picker/picker-prior-answer.txt) · [Shipped test](resume-picker/isolated-green.log)
+
 ## Explicitly not claimed
 
 These development-pair receipts use a deterministic loopback model. They do not establish suggestion quality across providers, native Windows/Linux terminal rendering or publication of the `0.5.0` and `9.4.0` release artifacts.

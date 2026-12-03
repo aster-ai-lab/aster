@@ -2673,6 +2673,7 @@ mod session_picker_delete_tests {
         SessionPickerEntry {
             id: id.into(),
             summary: id.into(),
+            first_prompt: None,
             updated_at: chrono::Utc::now(),
             created_at: chrono::Utc::now(),
             cwd: "/repo".into(),

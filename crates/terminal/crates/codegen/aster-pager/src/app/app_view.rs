@@ -333,6 +333,8 @@ impl VoiceState {
 pub struct SessionPickerEntry {
     pub id: String,
     pub summary: String,
+    /// Original prompt from the session list, searchable independently of the displayed title.
+    pub first_prompt: Option<String>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub cwd: String,

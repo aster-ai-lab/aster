@@ -852,6 +852,7 @@ fn make_picker_entry(id: &str, cwd: &str) -> crate::app::app_view::SessionPicker
     crate::app::app_view::SessionPickerEntry {
         id: id.into(),
         summary: id.into(),
+        first_prompt: None,
         updated_at: chrono::Utc::now(),
         created_at: chrono::Utc::now(),
         cwd: cwd.into(),

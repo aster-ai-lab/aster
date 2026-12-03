@@ -388,6 +388,7 @@ pub(crate) fn map_summary(summary: ForeignSessionSummary) -> SessionPickerEntry 
     SessionPickerEntry {
         id: summary.native_id,
         summary: summary.title,
+        first_prompt: None,
         updated_at,
         created_at: updated_at,
         cwd: cwd.clone(),
@@ -488,6 +489,7 @@ mod tests {
         SessionPickerEntry {
             id: id.into(),
             summary: id.into(),
+            first_prompt: None,
             updated_at: timestamp,
             created_at: timestamp,
             cwd: "/repo".into(),

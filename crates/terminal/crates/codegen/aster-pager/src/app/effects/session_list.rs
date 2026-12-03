@@ -231,6 +231,7 @@ fn parse_session_picker_entries_with(
             Some(SessionPickerEntry {
                 id,
                 summary: display,
+                first_prompt,
                 updated_at,
                 created_at,
                 cwd: cwd_str,

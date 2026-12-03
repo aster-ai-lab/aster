@@ -1,0 +1,27 @@
+96x28 cursor 15 54
+
+  ● chrome-main /V/G/.a/resume-generated-title-a2j5dybg/workspace                     — / 100K
+
+
+                 ┌─ Resume session ───────────────────────────────────── [✗] ─┐
+                 │                                                            │
+                 │   / to search                              Aster Code f    │
+                 │────────────────────────────────────────────────────────────│
+                 │   resume-generated-title-a2j5dybg-workspace ─────────────  │
+                 │    › 01a239ae-d319-760a-b132-09fc8c8316d8       just now   │
+                 │    › Verify queue recovery                      just now   │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │                                                            │
+                 │       ↑↓ nav  |  e expand  |  / search  |  f filter        │
+                 │                          d delete                          │
+   →  Add a follo└────────────────────────────────────────────────────────────┘
+
+  Σ 0 tokens          mock/team-reasoning-multilingual-review-release-coverage-large-instruct
