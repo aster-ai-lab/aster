@@ -1926,7 +1926,8 @@ fn collapsed_command_links_follow_the_visible_preview() {
         .iter()
         .filter_map(|link| resolve_link_target(&link.target).and_then(|resolved| resolved.osc8_url))
         .collect();
-    assert_eq!(urls, ["https://example.com/visible"]);
+    let visible: Vec<&str> = urls.iter().map(|url| url.as_ref()).collect();
+    assert_eq!(visible, ["https://example.com/visible"]);
 
     let narrow = render_with_scratch(&entries, Rect::new(0, 0, 68, 10), 0, None);
     assert!(
