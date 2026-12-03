@@ -1,0 +1,53 @@
+December 2 macOS ARM64 native test executables. Build directories omitted.
+
+$ aster_core-7d5dd2624b58e270 --exact agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states --test-threads=1 --show-output
+
+running 1 test
+test agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states stdout ----
+BOUNDED_UPDATE_OBSERVATION advance=false threshold=8 updates=12 result=Err(Elapsed(()))
+
+thread 'agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states' (398317) panicked at crates/code/core/src/agent_api/goal_facade/tests/execution/refusal/mutation.rs:256:16:
+called `Result::unwrap()` on an `Err` value: Elapsed(())
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6198 filtered out; finished in 5.73s
+
+exit=101
+
+$ aster_core-ffcb09a28678e32b --exact agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states --test-threads=1 --show-output
+
+running 1 test
+test agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states stdout ----
+BOUNDED_UPDATE_OBSERVATION advance=false threshold=8 updates=12 result=Err(Elapsed(()))
+
+thread 'agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states' (405416) panicked at crates/code/core/src/agent_api/goal_facade/tests/execution/refusal/mutation.rs:256:16:
+called `Result::unwrap()` on an `Err` value: Elapsed(())
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    agent_api::goal_facade::tests::execution::refusal::mutation::a_larger_existing_duplicate_allowance_permits_bounded_repeated_states
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6196 filtered out; finished in 6.00s
+
+exit=101

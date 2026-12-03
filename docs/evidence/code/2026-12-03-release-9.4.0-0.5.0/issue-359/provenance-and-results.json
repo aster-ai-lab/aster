@@ -1,0 +1,116 @@
+{
+  "release_tag": "aster-cli-v0.5.0",
+  "source_commit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+  "actions_run_id": 47034229829,
+  "actions_job": {
+    "name": "macos-bins",
+    "id": 144006416274,
+    "conclusion": "success"
+  },
+  "actions_build_wrapper": {
+    "name": "aster-cli-macos-bins",
+    "id": 15687591161,
+    "zip_bytes": 55557684,
+    "sha256": "fbd8766ee18be6432c6044bc16fbb51c33545b0ab9dac98441a7991c60d4c952",
+    "members": [
+      "aster",
+      "aster-acp"
+    ]
+  },
+  "macos_arm64_binaries": {
+    "aster": {
+      "sha256": "b19fad2ba939eb771c1f426cec9214db97be3e824f44b0fa305afef97a213290",
+      "bytes": 90209952,
+      "--version": "aster 0.5.0 (522ae9c01f7f)",
+      "--build-id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin"
+    },
+    "aster-acp": {
+      "sha256": "f7a6bcb8dcd3ce8944a1a30f1a50424c743e7546891dda8a27d670c9771f4bf1",
+      "bytes": 34600208,
+      "--version": "9.4.0",
+      "--build-id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin"
+    }
+  },
+  "frozen_sources": {
+    "probe.py": "60f0b4de85250abbf3b8b444873d0a1a0857521ff1332f561d7ef0859b1b29af",
+    "replay.py": "1537b8912205b3069340a1aca359a8d9d244c15c9e33f2c74c45d064734de19d",
+    "vt": "21bf173bc90f76920a511eb8867ae98ed7bc6a8e3c0ff919f294e1e2ee891bcd"
+  },
+  "scenarios": [
+    {
+      "case": "failed",
+      "exit_code": 0,
+      "native_child_status": "error",
+      "child_log_terminal": "interrupted",
+      "parent_session_retained": true,
+      "parent_prompt_stops": [
+        "end_turn",
+        "end_turn"
+      ],
+      "subagent_settled_count": 1,
+      "settled_effect_completeness": "complete",
+      "settled_changes": [
+        {
+          "path": "issue359-failed.txt",
+          "before": "missing",
+          "after": "file",
+          "content_sha256": "sha256:0a1af2770fc932a1e589051669ebfb78ac9102cafef08de9a3f29f22f3ed5b2e"
+        }
+      ],
+      "tool_effect_unresolved_on_pty_or_wire": false,
+      "exact_file_bytes_seen_by_parent_read": true,
+      "followup_terminal": "unverified",
+      "followup_includes_original_background_receipt": true,
+      "control": "provider HTTP 400 after write completed"
+    },
+    {
+      "case": "cancelled",
+      "exit_code": 0,
+      "native_child_status": "stopped",
+      "child_log_terminal": "complete",
+      "parent_session_retained": true,
+      "parent_prompt_stops": [
+        "end_turn",
+        "end_turn"
+      ],
+      "subagent_settled_count": 1,
+      "settled_effect_completeness": "complete",
+      "settled_changes": [
+        {
+          "path": "issue359-cancelled.txt",
+          "before": "missing",
+          "after": "file",
+          "content_sha256": "sha256:b7891518f0bcbe669757551c9d51222eaa39b3e7fbb30ed3b08cbbe5c3db1abc"
+        }
+      ],
+      "tool_effect_unresolved_on_pty_or_wire": false,
+      "exact_file_bytes_seen_by_parent_read": true,
+      "followup_terminal": "unverified",
+      "followup_includes_original_background_receipt": true,
+      "control": "native Tasks Stop control after write completed, while model response was held"
+    }
+  ],
+  "canonical_macos_archive": {
+    "canonical_actions_artifact_id": 15686804935,
+    "canonical_archive": {
+      "name": "aster-cli-v0.5.0-macos.tar.gz",
+      "bytes": 84617888,
+      "sha256": "5691c7694f0cf742a81f52c9b642e657d41c4b196c53561f65a1d3792da6ff72"
+    },
+    "cmp_executable_bytes": "equal",
+    "both_native_build_ids_match": true,
+    "executables": {
+      "aster": {
+        "bytes": 90209952,
+        "sha256": "b19fad2ba939eb771c1f426cec9214db97be3e824f44b0fa305afef97a213290",
+        "build_id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin"
+      },
+      "aster-acp": {
+        "bytes": 34600208,
+        "sha256": "f7a6bcb8dcd3ce8944a1a30f1a50424c743e7546891dda8a27d670c9771f4bf1",
+        "build_id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin"
+      }
+    },
+    "frozen_pty_results_transfer_to_archive": true
+  }
+}

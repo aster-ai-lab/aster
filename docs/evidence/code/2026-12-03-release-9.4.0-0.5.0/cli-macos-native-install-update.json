@@ -1,0 +1,63 @@
+{
+  "commit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+  "actions_run_id": 47034229829,
+  "archive": {
+    "filename": "aster-cli-v0.5.0-macos.tar.gz",
+    "bytes": 84617888,
+    "sha256": "5691c7694f0cf742a81f52c9b642e657d41c4b196c53561f65a1d3792da6ff72",
+    "actions_artifact_id": 15686804935,
+    "actions_artifact_name": "aster-cli-macos",
+    "actions_zip_bytes": 84540291,
+    "actions_zip_sha256": "14527c5343dd0c0704549ea269df33d3d9cbd16decb5d335d6d4becbcc015a00"
+  },
+  "transport": "ASTER_RELEASE_BASE local channel fixture backed by verified Actions bytes",
+  "expected_channel_fixture": {
+    "version": "0.5.0",
+    "tag": "aster-cli-v0.5.0",
+    "assets": {
+      "macos": {
+        "name": "aster-cli-v0.5.0-macos.tar.gz",
+        "sha256": "5691c7694f0cf742a81f52c9b642e657d41c4b196c53561f65a1d3792da6ff72"
+      }
+    }
+  },
+  "previous_cli_version": "aster 0.4.10 (ea450c930d99)",
+  "fresh_install": true,
+  "update_check_available": true,
+  "update": true,
+  "executables": {
+    "aster": {
+      "size": 90209952,
+      "sha256": "b19fad2ba939eb771c1f426cec9214db97be3e824f44b0fa305afef97a213290",
+      "version": "aster 0.5.0 (522ae9c01f7f)",
+      "build_id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin",
+      "fresh_byte_equal": true,
+      "update_byte_equal": true
+    },
+    "aster-acp": {
+      "size": 34600208,
+      "sha256": "f7a6bcb8dcd3ce8944a1a30f1a50424c743e7546891dda8a27d670c9771f4bf1",
+      "version": "9.4.0",
+      "build_id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin",
+      "fresh_byte_equal": true,
+      "update_byte_equal": true
+    }
+  },
+  "embedding": {
+    "potion-code-16M-v2.config.json": {
+      "sha256": "148e5691a6fcc553437156859701fba017a1ba5d340b170f17e0f3668fb861a7",
+      "fresh_byte_equal": true,
+      "update_byte_equal": true
+    },
+    "potion-code-16M-v2.safetensors": {
+      "sha256": "75cf7a6c2171b230ad19b1e7d8e0b1aee86da5a02af8e7cacedd9921d227623c",
+      "fresh_byte_equal": true,
+      "update_byte_equal": true
+    },
+    "potion-code-16M-v2.tokenizer.json": {
+      "sha256": "107bbdcbad4bff1d299b7a4c3a2fb17c52890688b7dd0e4c9deab79d3c4f3d45",
+      "fresh_byte_equal": true,
+      "update_byte_equal": true
+    }
+  }
+}

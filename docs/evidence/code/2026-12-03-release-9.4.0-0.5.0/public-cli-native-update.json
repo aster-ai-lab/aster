@@ -1,0 +1,29 @@
+{
+  "previous_before_stable_switch": {
+    "currentVersion": "0.4.10 (ea450c930d99)",
+    "latestVersion": "0.4.10",
+    "updateAvailable": false,
+    "installer": "aster-cli",
+    "channel": "unknown",
+    "autoUpdate": false,
+    "error": null
+  },
+  "previous_after_stable_switch": {
+    "currentVersion": "0.4.10 (ea450c930d99)",
+    "latestVersion": "0.5.0",
+    "updateAvailable": true,
+    "installer": "aster-cli",
+    "channel": "unknown",
+    "autoUpdate": false,
+    "error": null
+  },
+  "current_after_stable_switch": {
+    "currentVersion": "0.5.0 (522ae9c01f7f)",
+    "latestVersion": "0.5.0",
+    "updateAvailable": false,
+    "installer": "aster-cli",
+    "channel": "unknown",
+    "autoUpdate": false,
+    "error": null
+  }
+}

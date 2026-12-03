@@ -1,0 +1,84 @@
+{
+  "tag": "aster-cli-v0.5.0",
+  "commit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+  "actions_run_id": 47034229829,
+  "actions_run_attempt": 1,
+  "actions_run_url": "https://github.com/aster-ai-lab/aster/actions/runs/47034229829",
+  "jobs": {
+    "Check release governance": "success",
+    "linux-arm64": "success",
+    "windows": "success",
+    "macos-bins": "success",
+    "Verify pre-merge qualification": "success",
+    "linux-musl-arm64": "success",
+    "linux-musl": "success",
+    "linux": "success",
+    "macos": "success",
+    "publish": "skipped"
+  },
+  "archives": [
+    {
+      "filename": "aster-cli-v0.5.0-macos.tar.gz",
+      "bytes": 84617888,
+      "sha256": "5691c7694f0cf742a81f52c9b642e657d41c4b196c53561f65a1d3792da6ff72",
+      "actions_artifact_id": 15686804935,
+      "actions_artifact_name": "aster-cli-macos",
+      "actions_zip_bytes": 84540291,
+      "actions_zip_sha256": "14527c5343dd0c0704549ea269df33d3d9cbd16decb5d335d6d4becbcc015a00"
+    },
+    {
+      "filename": "aster-cli-v0.5.0-windows.zip",
+      "bytes": 74633561,
+      "sha256": "0df57dc542d840b8ddcc044583dbe5c1d3e786ed1d7d4180b5242ecfdbe0f297",
+      "actions_artifact_id": 15687051412,
+      "actions_artifact_name": "aster-cli-windows",
+      "actions_zip_bytes": 74556873,
+      "actions_zip_sha256": "c47499a591d179779bdba511ea1e3938b626caf7864dfe31f1802f47e55f4594"
+    },
+    {
+      "filename": "aster-cli-v0.5.0-linux.tar.gz",
+      "bytes": 85741729,
+      "sha256": "ee718b9422072facf2440726f17823fd03c8d1aefe9446682a6678c0499f7e10",
+      "actions_artifact_id": 15686238275,
+      "actions_artifact_name": "aster-cli-linux",
+      "actions_zip_bytes": 85438753,
+      "actions_zip_sha256": "2f339461fb25bba2bfe0d8d1a643abb4db093f5c5b5ef851efe42924060f020f"
+    },
+    {
+      "filename": "aster-cli-v0.5.0-linux-arm64.tar.gz",
+      "bytes": 84474119,
+      "sha256": "759b95ce8b9e27ac38c925ae7ad081dce2596321f08b3e78533a0a1123c2e3a5",
+      "actions_artifact_id": 15685609466,
+      "actions_artifact_name": "aster-cli-linux-arm64",
+      "actions_zip_bytes": 84072982,
+      "actions_zip_sha256": "1def7c1e62818ac335294f81b201274979269436b8f62c27b2345cdf8bc6b641"
+    },
+    {
+      "filename": "aster-cli-v0.5.0-linux-musl.tar.gz",
+      "bytes": 95155744,
+      "sha256": "e79927d114373a815dbde4c710748f1696c323d1fc84809e006305445ecb432f",
+      "actions_artifact_id": 15686866143,
+      "actions_artifact_name": "aster-cli-linux-musl",
+      "actions_zip_bytes": 94831391,
+      "actions_zip_sha256": "63f31d9ef2e5cb6f16f463873862b88d647725826241021c4ee800ce70faccc8"
+    },
+    {
+      "filename": "aster-cli-v0.5.0-linux-musl-arm64.tar.gz",
+      "bytes": 96302635,
+      "sha256": "7e3cf34ea7920590037b86e6ae57566ca2ef66e34cff64d448c9a915024bcc64",
+      "actions_artifact_id": 15687185954,
+      "actions_artifact_name": "aster-cli-linux-musl-arm64",
+      "actions_zip_bytes": 95866439,
+      "actions_zip_sha256": "501793a6f24a40f33f7a6e9067f8a337f924f32a19adb2abf786d16d88bb5663"
+    },
+    {
+      "filename": "aster-cli-v0.5.0-kylin-x86_64.tar.gz",
+      "bytes": 85741729,
+      "sha256": "ee718b9422072facf2440726f17823fd03c8d1aefe9446682a6678c0499f7e10",
+      "actions_artifact_id": 15686327920,
+      "actions_artifact_name": "aster-cli-kylin-x86_64",
+      "actions_zip_bytes": 85438767,
+      "actions_zip_sha256": "bd14fbf5a9047dc44eaa2da6fb5ceac344f2f4d37c992e581edec9e3c1325b1f"
+    }
+  ]
+}

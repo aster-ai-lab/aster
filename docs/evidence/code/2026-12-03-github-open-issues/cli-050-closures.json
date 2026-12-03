@@ -1,0 +1,30 @@
+[
+  {
+    "closed_at": "2026-12-03T05:34:58Z",
+    "number": 344,
+    "state": "closed",
+    "state_reason": "completed",
+    "url": "https://github.com/aster-ai-lab/aster/issues/344"
+  },
+  {
+    "closed_at": "2026-12-03T05:36:01Z",
+    "number": 359,
+    "state": "closed",
+    "state_reason": "completed",
+    "url": "https://github.com/aster-ai-lab/aster/issues/359"
+  },
+  {
+    "closed_at": "2026-12-03T05:36:05Z",
+    "number": 361,
+    "state": "closed",
+    "state_reason": "completed",
+    "url": "https://github.com/aster-ai-lab/aster/issues/361"
+  },
+  {
+    "closed_at": "2026-12-03T05:36:09Z",
+    "number": 362,
+    "state": "closed",
+    "state_reason": "completed",
+    "url": "https://github.com/aster-ai-lab/aster/issues/362"
+  }
+]

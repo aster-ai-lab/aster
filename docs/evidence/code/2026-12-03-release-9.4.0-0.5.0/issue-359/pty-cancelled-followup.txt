@@ -1,0 +1,4 @@
+     ❯ ISSUE359-FOLLOWUP read the file left by the child in this same session.                                                   1:08 PM
+     ◈ Read 1 file
+     ISSUE359-SAME-SESSION-READ-OK                                                                                               1:08 PM
+     unverified                                                                                                                            █

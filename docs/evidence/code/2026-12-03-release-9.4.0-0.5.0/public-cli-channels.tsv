@@ -1,0 +1,4 @@
+channel	tag	sha256	bytes	url
+versioned	aster-cli-v0.5.0	104dd728288d8e5102d0f4d214f3bcd27110708fd42cde07a92399932023e331	990	https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.5.0
+stable	aster-cli-stable	104dd728288d8e5102d0f4d214f3bcd27110708fd42cde07a92399932023e331	990	https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-stable
+legacy	v0.2.4	a64d9cabb74f93c3a40b44fced8cced377a095e04f0605d3ad6fa02308816899	852	https://github.com/aster-ai-lab/aster/releases/tag/v0.2.4

@@ -1,0 +1,6 @@
+version	9.4.0
+build-id	aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin
+host	macOS 27.2.1 arm64
+manifest-sha256	72433f000edf2b32dae0d3b4c598a93859749acb8654cf230d09950648c88fea
+executable-sha256	1b8726fcede2fe51a9fab5acc9acac4a3adbd3a96d3e561d5fb4782c20595435
+initialize	protocolVersion=1	exit=0
