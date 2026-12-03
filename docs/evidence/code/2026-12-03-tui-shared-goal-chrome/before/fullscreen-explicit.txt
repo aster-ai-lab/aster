@@ -1,0 +1,43 @@
+140x42 cursor 38 6
+
+  ● chrome-main /V/G/a/t/i/g/t/goal-baseline-status-c9zfqh2j/workspace                                Goal active │          13/100K ( 0%)
+
+  ▎  Tasks  0/2  ──────────                                                                                                       Ctrl+T
+  ▎  □ 核对恢复回执
+  ▎  □ 确认父任务继续
+
+
+     ❯ /goal status                                                                                                              9:11 AM
+
+
+  ┃
+  ┃  Goal not complete yet.
+  ┃  Completed 0 of 2 steps.  ────────── 0%
+  ┃  Your input is needed to continue.
+  ┃
+  ┃    □ 核对恢复回执
+  ┃    □ 确认父任务继续
+  ┃
+  ┃  Still to verify:
+  ┃    - No settled tool receipts were recorded in this slice. Run the admitted verification command or independent verification           █
+  ┃    subagent for the current deliverable; a text-only claim cannot accept the stage, and this feedback grants no execution              █
+  ┃    permission or waiver.                                                                                                               █
+  ┃                                                                                                                                        █
+                                                                                                                                           █
+     Worked for 0.1s                                                                                                                       █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+                                                                                                                                           █
+
+
+   →  Add a follow-up
+
+  Σ 198 tokens                                                    mock/team-reasoning-multilingual-review-release-coverage-large-instruct
+
+  Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

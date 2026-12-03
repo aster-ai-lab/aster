@@ -1,0 +1,27 @@
+issue	title	url
+362	[macOS][TUI] /fork 后继承的工具调用与结果变成聊天正文或消失	https://github.com/aster-ai-lab/aster/issues/362
+361	[macOS][TUI] Bash 启动前的沙箱扫描失败导致同一会话反复报 tool_effect_unresolved	https://github.com/aster-ai-lab/aster/issues/361
+360	[TUI] /goal resume 的 Run 收尾失败后，回合持续显示 Responding	https://github.com/aster-ai-lab/aster/issues/360
+359	[TUI] 后台子 Agent 失败或取消后，同一会话反复报 `tool_effect_unresolved`	https://github.com/aster-ai-lab/aster/issues/359
+358	[macOS] 自动化：成功运行的会话首次打开时误提示「先恢复可用模型」	https://github.com/aster-ai-lab/aster/issues/358
+357	[macOS] 自动化：暂停后的任务详情仍显示旧的下次运行时间	https://github.com/aster-ai-lab/aster/issues/357
+356	[macOS] 自动化：首次提交 Agent 创建确认后，回合结束且没有保存结果	https://github.com/aster-ai-lab/aster/issues/356
+355	[macOS] 自动化：Agent 将每年匹配的 Cron 预览为一次性任务	https://github.com/aster-ai-lab/aster/issues/355
+354	[macOS] 自动化：Agent 确认 20:39 JST，任务却排到次日 05:39 JST	https://github.com/aster-ai-lab/aster/issues/354
+353	[macOS][Desktop] 连接器和技能页面的部分分类无法点击	https://github.com/aster-ai-lab/aster/issues/353
+350	[macOS] 项目管理：点击指定项目的“在项目中新建任务”按钮，新建任务默认绑定的当前项目错误	https://github.com/aster-ai-lab/aster/issues/350
+348	[macOS] 项目管理：新建项目后其他项目的对话被错误划分到新项目下	https://github.com/aster-ai-lab/aster/issues/348
+347	[macOS] 文件预览窗格：打开 docx 文件加载缓慢且打开后导致客户端严重卡顿	https://github.com/aster-ai-lab/aster/issues/347
+344	[TUI] 工作区内的 Git worktree 创建和删除成功后，ACP 仍拒绝结束回合	https://github.com/aster-ai-lab/aster/issues/344
+343	[TUI] `mcp doctor` 对 `--transport sse` 项使用 Streamable HTTP 握手	https://github.com/aster-ai-lab/aster/issues/343
+340	[macOS][Desktop] 基础对话与编程任务等待时间偏长，待分段测量	https://github.com/aster-ai-lab/aster/issues/340
+339	[macOS][Desktop] 会话显示「完全访问」，Aster 仍报告无权读取文件	https://github.com/aster-ai-lab/aster/issues/339
+338	[macOS][Desktop] 从新建任务首次发送时短暂出现白屏	https://github.com/aster-ai-lab/aster/issues/338
+337	[macOS][Desktop] 在新建任务与已有会话之间切换后丢失未发送草稿	https://github.com/aster-ai-lab/aster/issues/337
+336	[macOS][Desktop] 对话回复中的数学公式未正常渲染	https://github.com/aster-ai-lab/aster/issues/336
+335	[macOS] 主窗口/拖拽交互：从 Finder 拖入文件至非输入框区域会直接覆盖整个应用 UI，导致客户端无法使用	https://github.com/aster-ai-lab/aster/issues/335
+327	[macOS] 模型服务：第三方同步模型默认未勾选工具导致新建任务报错 422，且缺少思考强度档位配置	https://github.com/aster-ai-lab/aster/issues/327
+326	[macOS] 模型服务：添加自定义提供商失败且错误提示缺乏具体信息	https://github.com/aster-ai-lab/aster/issues/326
+325	[macOS] 设置-模型服务：预设服务商名称存在文案错误与非正式直译（xAI 误写为“外部对话”、ModelScope 误译为“模型社区”）	https://github.com/aster-ai-lab/aster/issues/325
+324	[macOS] 首次启动权限引导：建议改为按需请求系统权限，降低初次使用门槛	https://github.com/aster-ai-lab/aster/issues/324
+311	Windows: Studio 0.2.4 exits immediately on launch — just studio: tenant directory for aster was not found	https://github.com/aster-ai-lab/aster/issues/311

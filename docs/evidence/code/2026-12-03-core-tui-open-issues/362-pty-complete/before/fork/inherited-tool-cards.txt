@@ -1,0 +1,56 @@
+140×55 cursor 51 6
+
+  /p/t/aster-fork-pty-iltx0g6k/workspace
+
+
+     ❯ Initial note                                                                                                              8:34 AM
+
+
+     FORK-FIXTURE-SUMMARY-OR-REPLY                                                                                               8:34 AM
+
+
+     ❯ Another note                                                                                                              8:34 AM
+
+
+     FORK-FIXTURE-SUMMARY-OR-REPLY                                                                                               8:34 AM
+
+
+     ❯ FORK TOOL HISTORY                                                                                                         8:34 AM
+
+
+     ◈ Read 1 file
+     ◆ Run printf 'typed failure'; exit 7  ✗
+       Command failed
+
+     FORK-SEED-ANSWER                                                                                                            8:34 AM
+
+
+     ❯ Keep the earlier tools                                                                                                    8:34 AM
+
+
+     FORK-FIXTURE-SUMMARY-OR-REPLY                                                                                               8:34 AM
+
+     Session 9c6fbb34-3c8b-4196-a803-dcf06dcfae0a (forked from 01a23953-315f-7307-a118-ad31076e3f63), use /resume to switch between
+     sessions
+       (both agents share cwd)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   →  Add a follow-up
+
+  Σ 0 tokens                                                                                                              mock/gpt · YOLO
+
+  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

@@ -1,0 +1,402 @@
+{
+  "build_id": "aster-cli-pair-v1:03d348f6e7da7d9e84a1e9c3e405ccc28112dd2f:aarch64-apple-darwin",
+  "compact": true,
+  "frames": {
+    "empty-0-140x42": {
+      "cursor": "140x42 cursor 39 5",
+      "bubble": {
+        "row": 6,
+        "neighbors": [
+          {
+            "row": 4,
+            "text": " ▎  □ 核对恢复回执",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 5,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "    /goal 复核中文窄屏与验证子任务                                                                                                8:35 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 8,
+            "text": " ┃",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 38,
+        "neighbors": [
+          {
+            "row": 36,
+            "text": "   ⠸ Subagent: 独立检查回执… 1.8s                                                                                          turn 2.1s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 37,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 38,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 39,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 40,
+            "text": " Σ 36 tokens                                                       mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+            "probe": "Rgb(17, 17, 18) \"k\""
+          }
+        ]
+      }
+    },
+    "empty-1-68x18": {
+      "cursor": "68x18 cursor 15 5",
+      "bubble": {
+        "rows_found": []
+      },
+      "composer": {
+        "row": 14,
+        "neighbors": [
+          {
+            "row": 12,
+            "text": "   ⠋ Subagent: 独立检查回执… 2.5s                  turn 2.7s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 13,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 14,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \"u\""
+          },
+          {
+            "row": 15,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 16,
+            "text": " Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…",
+            "probe": "Rgb(17, 17, 18) \"-\""
+          }
+        ]
+      }
+    },
+    "empty-2-68x16": {
+      "cursor": "68x16 cursor 14 5",
+      "bubble": {
+        "rows_found": []
+      },
+      "composer": {
+        "row": 13,
+        "neighbors": [
+          {
+            "row": 11,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 12,
+            "text": "   ⠼ Subagent: 独立检查回执… 3.1s                  turn 3.4s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 13,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \"u\""
+          },
+          {
+            "row": 14,
+            "text": " Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…",
+            "probe": "Rgb(17, 17, 18) \"-\""
+          },
+          {
+            "row": 15,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-3-68x14": {
+      "cursor": "68x14 cursor 12 5",
+      "bubble": {
+        "rows_found": []
+      },
+      "composer": {
+        "row": 11,
+        "neighbors": [
+          {
+            "row": 9,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 10,
+            "text": "   ⠙ Subagent: 独立检查回执… 3.8s                  turn 4.0s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 11,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \"u\""
+          },
+          {
+            "row": 12,
+            "text": " Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…",
+            "probe": "Rgb(17, 17, 18) \"-\""
+          },
+          {
+            "row": 13,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-4-140x42": {
+      "cursor": "140x42 cursor 39 5",
+      "bubble": {
+        "row": 6,
+        "neighbors": [
+          {
+            "row": 4,
+            "text": " ▎  □ 核对恢复回执",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 5,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "    /goal 复核中文窄屏与验证子任务                                                                                                8:35 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 8,
+            "text": " ┃",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 38,
+        "neighbors": [
+          {
+            "row": 36,
+            "text": "   ⠦ Subagent: 独立检查回执… 4.5s                                                                                          turn 4.7s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 37,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 38,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 39,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 40,
+            "text": " Σ 36 tokens                                                       mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+            "probe": "Rgb(17, 17, 18) \"k\""
+          }
+        ]
+      }
+    },
+    "empty-scrollback-wide": {
+      "cursor": "140x42 cursor 37 132",
+      "bubble": {
+        "row": 6,
+        "neighbors": [
+          {
+            "row": 4,
+            "text": " ▎  □ 核对恢复回执",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 5,
+            "text": "┌▎  □ 确认父任务继续                                                                                                                       ┐",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "│   /goal 复核中文窄屏与验证子任务                                                                                                8:35 AM  │",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "└                                                                                                                                          ┘",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 8,
+            "text": " ┃",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 38,
+        "neighbors": [
+          {
+            "row": 36,
+            "text": "   ⠹ Subagent: 独立检查回执… 5.1s                                                                                          turn 5.3s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 37,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 38,
+            "text": "  → Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 39,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 40,
+            "text": " Σ 36 tokens                                                       mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+            "probe": "Rgb(17, 17, 18) \"k\""
+          }
+        ]
+      }
+    },
+    "draft-wide": {
+      "cursor": "140x42 cursor 39 15",
+      "bubble": {
+        "row": 6,
+        "neighbors": [
+          {
+            "row": 4,
+            "text": " ▎  □ 核对恢复回执",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 5,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "    /goal 复核中文窄屏与验证子任务                                                                                                8:35 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 8,
+            "text": " ┃",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 37,
+        "neighbors": [
+          {
+            "row": 35,
+            "text": "   ⠦ Subagent: 独立检查回执… 5.7s                                                                                          turn 5.9s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 36,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 37,
+            "text": "  →  多行输入",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 38,
+            "text": "    保留第二行",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 39,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          }
+        ]
+      }
+    },
+    "draft-narrow": {
+      "cursor": "68x18 cursor 15 15",
+      "bubble": {
+        "rows_found": []
+      },
+      "composer": {
+        "row": 13,
+        "neighbors": [
+          {
+            "row": 11,
+            "text": "   ⠸ Subagent: 独立检查回执… 6.3s                  turn 6.5s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 12,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 13,
+            "text": "  →  多行输入",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 14,
+            "text": "    保留第二行",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 15,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+96×28 cursor 24 6
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/a/t/t/aster-hierarchy-stream-z3_6oz0n/workspace   8 / ?
+
+
+     ❯ Observe live output before the command finishes.                              9:05 AM
+
+
+     ◆ Run printf 'LIVE-ONE\nLIVE-TWO\nLIVE-THREE\nLIVE-FOUR\n'; while [ ! -f ../.fix…  1.0s
+       LIVE-ONE
+       … 4 more lines
+
+     FIXTURE-DONE-stdout                                                             9:05 AM
+
+     Worked for 1.4s
+
+
+
+
+
+
+
+
+
+   →  Add a follow-up
+
+  Σ 26 tokens · 5000.0 tok/s                                           mock/UX fixture · YOLO
+
+  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

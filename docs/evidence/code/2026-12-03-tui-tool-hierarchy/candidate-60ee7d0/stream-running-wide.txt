@@ -1,0 +1,41 @@
+140×40 cursor 37 6
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/a/t/t/aster-hierarchy-stream-z3_6oz0n/workspace                                               8 / ?
+
+
+     ❯ Observe live output before the command finishes.                                                                          9:05 AM
+
+
+     ◆ Run printf 'LIVE-ONE\nLIVE-TWO\nLIVE-THREE\nLIVE-FOUR\n'; while [ ! -f ../.fixture-release ]; do sleep 0.2; done; printf 'LIVE-E…
+       LIVE-TWO
+       LIVE-THREE
+       LIVE-FOUR
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ⠴ Run printf 'LIVE-ONE\nLIVE-TWO\nLIVE-THREE\nLIVE-FOUR\n'; while [ ! -f ../.fixture-release ]; do sleep 0.2;… 0.3s   turn 0.5s [stop]
+
+   →  Queue a follow-up (Enter: queue · Ctrl+O: send now)
+  Σ 13 tokens                                                                                                      mock/UX fixture · YOLO
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

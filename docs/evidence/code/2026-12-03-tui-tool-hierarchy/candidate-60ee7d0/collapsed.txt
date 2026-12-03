@@ -1,0 +1,41 @@
+140×40 cursor 37 6
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/a/t/t/aster-hierarchy-zorh41tb/workspace
+
+
+     ❯ Inspect the test inputs and run the supplied check.                                                                       9:05 AM
+
+
+     ◈ Read 2 files
+     ◆ Run ./sample.sh  498ms
+       PROOF-FIRST
+       PROOF-SECOND
+       … 3 more lines
+
+     TOOL-HIERARCHY-SETTLED                                                                                                      9:05 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ⠙ Responding… 0.0s                                                                                                    turn 1.0s [stop]
+
+   →  Queue a follow-up (Enter: queue · Ctrl+O: send now)
+  Σ 0 tokens                                                                                                       mock/UX fixture · YOLO
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

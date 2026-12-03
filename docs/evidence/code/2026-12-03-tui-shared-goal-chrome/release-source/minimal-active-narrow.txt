@@ -1,0 +1,19 @@
+68x18 cursor 17 3
+│                              +*###*+.....                        │
+│                        ....+*##* **#*+:::                        │
+│                        .::::::*#oo+                              │
+│                                 #                                │
+│                                                                  │
+│ Aster  0.4.11 (3ea07858d111)                                     │
+│ /Volumes/GXF-Q-8T/aster/target/issue-scratch/goal-ui-pty/tmp/ast │
+│ Model · mock/team-reasoning-multilingual-review-release-coverage │
+│ /help for commands                                               │
+│                                                                  │
+╰──────────────────────────────────────────────────────────────────╯
+/goal 复核中文窄屏与验证子任务
+◆ Subagent running: “独立检查回执”
+□ 核对恢复回执
+□ 确认父任务继续
+⠦ Subagent: 独立检查回执…                 1.8s ⇣13 [Goal active 0/2]
+→
+mock/team-reasoning-multilingu… · 13 / 100K (0%) · ctrl+o transcript

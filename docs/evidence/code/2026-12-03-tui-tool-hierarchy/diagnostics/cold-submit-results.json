@@ -1,0 +1,86 @@
+[
+  {
+    "pair": "published",
+    "try": 1,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "published",
+    "try": 2,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "published",
+    "try": 3,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "published",
+    "try": 4,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "published",
+    "try": 5,
+    "input": "split",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "published",
+    "try": 6,
+    "input": "split",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "candidate",
+    "try": 1,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "candidate",
+    "try": 2,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "candidate",
+    "try": 3,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "candidate",
+    "try": 4,
+    "input": "burst",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "candidate",
+    "try": 5,
+    "input": "split",
+    "result": "first-enter",
+    "provider_calls": 1
+  },
+  {
+    "pair": "candidate",
+    "try": 6,
+    "input": "split",
+    "result": "first-enter",
+    "provider_calls": 1
+  }
+]

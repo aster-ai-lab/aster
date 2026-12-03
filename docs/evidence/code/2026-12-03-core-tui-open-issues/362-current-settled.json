@@ -1,0 +1,4893 @@
+{
+  "build_id": "aster-cli-pair-v1:d0ec72b17ebc3e2cca78a90fa8abbb6053836e5f:aarch64-apple-darwin",
+  "cases": [
+    {
+      "compact": "none",
+      "before": {
+        "session_id": "ba208d60-cc30-4ab4-bf7c-274213269d1c",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:db6cb2f85069b799d08e6a498ef05a9f370205d7e8522710fddc19384bb3ff43",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:db6cb2f85069b799d08e6a498ef05a9f370205d7e8522710fddc19384bb3ff43",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:253fa3c4faec22efcc2b062de9c04757a6ab639e326c15f322de99227b383c91",
+            "kind": "tool",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 6
+            },
+            "digest": "sha256:253fa3c4faec22efcc2b062de9c04757a6ab639e326c15f322de99227b383c91",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:00db8fa2fff468e766b4306e95d1a6ae4dbced83bbb9acca464c24e0dbe8117a",
+            "kind": "tool",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 10
+            },
+            "digest": "sha256:00db8fa2fff468e766b4306e95d1a6ae4dbced83bbb9acca464c24e0dbe8117a",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "kind": "assistant",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:a8581d94da59acdcb63e4c25b05961c37957c2faebdcd28e25683decf401a835",
+            "kind": "turn_complete",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:a8581d94da59acdcb63e4c25b05961c37957c2faebdcd28e25683decf401a835",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 11,
+                "digest": "faa90bed72a2e78d5f637edddf75991e2f94ee5c90141f5e28a69ae9fa2298ab"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:6167783a7855de4fb113317459a29f803a02e65fafde33dfd93564fd600e957c",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:6167783a7855de4fb113317459a29f803a02e65fafde33dfd93564fd600e957c",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "kind": "assistant",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9",
+            "kind": "turn_complete",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 16
+            },
+            "digest": "sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 15,
+                "digest": "aec945ee0b70bd393f23373b2f3eedaa77f51db7005b19787da094e15cc8759a"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 16,
+          "digest": "f67c5802df9aea83d170036b09eec8e6bfef081a6f55195acb982ec0535124c3"
+        }
+      },
+      "child": {
+        "session_id": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+            "kind": "tool",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 4
+            },
+            "digest": "sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+            "kind": "tool",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 6
+            },
+            "digest": "sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "kind": "assistant",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "kind": "user",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "kind": "assistant",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+            "kind": "turn_complete",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 9,
+                "digest": "e82fc26a308d5661570d3ddc0baffe8fb02b9cd0909eeef69d820d99c9bd949c"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 10,
+          "digest": "52b204ebecfd7f2f6387e65b33c3d0824c5fc08bc1f4a4400029a938f0e9db47"
+        }
+      },
+      "source_after": {
+        "session_id": "ba208d60-cc30-4ab4-bf7c-274213269d1c",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:db6cb2f85069b799d08e6a498ef05a9f370205d7e8522710fddc19384bb3ff43",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:db6cb2f85069b799d08e6a498ef05a9f370205d7e8522710fddc19384bb3ff43",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:253fa3c4faec22efcc2b062de9c04757a6ab639e326c15f322de99227b383c91",
+            "kind": "tool",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 6
+            },
+            "digest": "sha256:253fa3c4faec22efcc2b062de9c04757a6ab639e326c15f322de99227b383c91",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:00db8fa2fff468e766b4306e95d1a6ae4dbced83bbb9acca464c24e0dbe8117a",
+            "kind": "tool",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 10
+            },
+            "digest": "sha256:00db8fa2fff468e766b4306e95d1a6ae4dbced83bbb9acca464c24e0dbe8117a",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "kind": "assistant",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:a8581d94da59acdcb63e4c25b05961c37957c2faebdcd28e25683decf401a835",
+            "kind": "turn_complete",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:a8581d94da59acdcb63e4c25b05961c37957c2faebdcd28e25683decf401a835",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 11,
+                "digest": "faa90bed72a2e78d5f637edddf75991e2f94ee5c90141f5e28a69ae9fa2298ab"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:6167783a7855de4fb113317459a29f803a02e65fafde33dfd93564fd600e957c",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:6167783a7855de4fb113317459a29f803a02e65fafde33dfd93564fd600e957c",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "kind": "assistant",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9",
+            "kind": "turn_complete",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 16
+            },
+            "digest": "sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 15,
+                "digest": "aec945ee0b70bd393f23373b2f3eedaa77f51db7005b19787da094e15cc8759a"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 16,
+          "digest": "f67c5802df9aea83d170036b09eec8e6bfef081a6f55195acb982ec0535124c3"
+        }
+      },
+      "reopened": {
+        "session_id": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+            "kind": "tool",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 4
+            },
+            "digest": "sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+            "kind": "tool",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 6
+            },
+            "digest": "sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "kind": "assistant",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "kind": "user",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "kind": "assistant",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+            "kind": "turn_complete",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 9,
+                "digest": "e82fc26a308d5661570d3ddc0baffe8fb02b9cd0909eeef69d820d99c9bd949c"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 10,
+          "digest": "52b204ebecfd7f2f6387e65b33c3d0824c5fc08bc1f4a4400029a938f0e9db47"
+        }
+      },
+      "fork_result": {
+        "schema": "aster.acp.session-prefix-fork.v1",
+        "operationId": "e345a582-3e90-4a4d-adea-4316f50ad408",
+        "childId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+        "lineage": {
+          "sourceSessionId": "ba208d60-cc30-4ab4-bf7c-274213269d1c",
+          "childSessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+          "boundaryEntryId": "fact:16:sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9"
+        },
+        "sourceCut": {
+          "seq": 16,
+          "digest": "f67c5802df9aea83d170036b09eec8e6bfef081a6f55195acb982ec0535124c3"
+        },
+        "prefixCut": {
+          "seq": 10,
+          "digest": "52b204ebecfd7f2f6387e65b33c3d0824c5fc08bc1f4a4400029a938f0e9db47"
+        }
+      },
+      "replay_packets": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK TOOL HISTORY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+              "factSeq": 2,
+              "origin": "core.transcript_page",
+              "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+              "title": "read",
+              "kind": "read",
+              "status": "completed",
+              "rawInput": {
+                "file_path": "source.txt"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:3:sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+              "factSeq": 3,
+              "origin": "core.transcript_page",
+              "digest": "sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+              "kind": "read",
+              "status": "completed",
+              "title": "read",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "     1\tinput\n[End of file: no final newline.]\n"
+                  }
+                }
+              ],
+              "rawOutput": "     1\tinput\n[End of file: no final newline.]\n"
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:3:sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+              "factSeq": 3,
+              "origin": "core.transcript_page",
+              "digest": "sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_d28c5734b5f748d6a283851e6be0757f",
+              "title": "bash",
+              "kind": "execute",
+              "status": "failed",
+              "rawInput": {
+                "command": "printf 'typed failure'; exit 7"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:5:sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+              "factSeq": 5,
+              "origin": "core.transcript_page",
+              "digest": "sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_d28c5734b5f748d6a283851e6be0757f",
+              "kind": "execute",
+              "status": "failed",
+              "title": "bash",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "typed failure"
+                  }
+                }
+              ],
+              "rawOutput": "typed failure"
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:5:sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+              "factSeq": 5,
+              "origin": "core.transcript_page",
+              "digest": "sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-SEED-ANSWER"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+              "factSeq": 7,
+              "origin": "core.transcript_page",
+              "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Continue without tools"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+              "factSeq": 8,
+              "origin": "core.transcript_page",
+              "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+              "factSeq": 9,
+              "origin": "core.transcript_page",
+              "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_aster/session/transcript/update",
+          "params": {
+            "schema": "aster.acp.session-transcript-update.v1",
+            "sessionId": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+            "update": {
+              "sessionUpdate": "turn_complete",
+              "terminal": "narrative",
+              "effectDigest": null,
+              "forcedStop": null,
+              "logCut": {
+                "seq": 9,
+                "digest": "e82fc26a308d5661570d3ddc0baffe8fb02b9cd0909eeef69d820d99c9bd949c"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:10:sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+              "factSeq": 10,
+              "origin": "core.transcript_page",
+              "digest": "sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35"
+            }
+          }
+        }
+      ],
+      "after_new_tool": {
+        "session_id": "42ea8b63-d0f3-4ac2-a024-f658b37b92ff",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+            "kind": "tool",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 4
+            },
+            "digest": "sha256:2d5ad3ddb439f811b304ecd861e680f8264f8f1d3aaa33abdae7a90cce95bd81",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+            "kind": "tool",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 6
+            },
+            "digest": "sha256:27ace24fe478e3481ce8f2f29e47abcddec9fd77471293e724c87273db21da53",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "kind": "assistant",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "kind": "user",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "kind": "assistant",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+            "kind": "turn_complete",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:92d85b072be26f58e718cc1db4f5e80d15a4aa42500882ef47cbb9389c60ff35",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 9,
+                "digest": "e82fc26a308d5661570d3ddc0baffe8fb02b9cd0909eeef69d820d99c9bd949c"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:3791e88e0dcf54fe34ad3ced10432f6a612c459eb945c02f2ee05a4de7b19850",
+            "kind": "user",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:3791e88e0dcf54fe34ad3ced10432f6a612c459eb945c02f2ee05a4de7b19850",
+            "payload": {
+              "kind": "user",
+              "text": "VERIFY NEW TOOL"
+            }
+          },
+          {
+            "entry_id": "fact:14:sha256:21f37d4441cda1a3e02c64d21841a650989c1bd4e7a4b7f050849a9fd8e48079",
+            "kind": "tool",
+            "fact_seq": 14,
+            "source_span": {
+              "first_seq": 14,
+              "last_seq": 17
+            },
+            "digest": "sha256:21f37d4441cda1a3e02c64d21841a650989c1bd4e7a4b7f050849a9fd8e48079",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_6927db42e9324a848f4806c5fbf0cf7a",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'child tool output'"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_6927db42e9324a848f4806c5fbf0cf7a",
+                  "ok": true,
+                  "output": "child tool output"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:18:sha256:12dc292a298146d663b4eece88987a7ab3030acb4aab59f35ee98bfafc2fb91d",
+            "kind": "assistant",
+            "fact_seq": 18,
+            "source_span": {
+              "first_seq": 18,
+              "last_seq": 18
+            },
+            "digest": "sha256:12dc292a298146d663b4eece88987a7ab3030acb4aab59f35ee98bfafc2fb91d",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-CHILD-COMPLETED"
+            }
+          },
+          {
+            "entry_id": "fact:19:sha256:fc4f516d45ce857e969e68f595dea9890f3a289bd65d975243a25a04b9eb1596",
+            "kind": "turn_complete",
+            "fact_seq": 19,
+            "source_span": {
+              "first_seq": 19,
+              "last_seq": 19
+            },
+            "digest": "sha256:fc4f516d45ce857e969e68f595dea9890f3a289bd65d975243a25a04b9eb1596",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 18,
+                "digest": "5275314066f2cea8fd993d1141cf8f24e2802f1cfb8b5d8e74d76e1b88e0f588"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 19,
+          "digest": "6786f5cab23286c89058a5a62edf73387477f79667b8d3c939c21423e66e37fd"
+        }
+      },
+      "source_after_child_run": {
+        "session_id": "ba208d60-cc30-4ab4-bf7c-274213269d1c",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:db6cb2f85069b799d08e6a498ef05a9f370205d7e8522710fddc19384bb3ff43",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:db6cb2f85069b799d08e6a498ef05a9f370205d7e8522710fddc19384bb3ff43",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:253fa3c4faec22efcc2b062de9c04757a6ab639e326c15f322de99227b383c91",
+            "kind": "tool",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 6
+            },
+            "digest": "sha256:253fa3c4faec22efcc2b062de9c04757a6ab639e326c15f322de99227b383c91",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d1265dcf1c1b4cc28bfa3f7b0ca501ca",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:00db8fa2fff468e766b4306e95d1a6ae4dbced83bbb9acca464c24e0dbe8117a",
+            "kind": "tool",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 10
+            },
+            "digest": "sha256:00db8fa2fff468e766b4306e95d1a6ae4dbced83bbb9acca464c24e0dbe8117a",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_d28c5734b5f748d6a283851e6be0757f",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "kind": "assistant",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:a8581d94da59acdcb63e4c25b05961c37957c2faebdcd28e25683decf401a835",
+            "kind": "turn_complete",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:a8581d94da59acdcb63e4c25b05961c37957c2faebdcd28e25683decf401a835",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 11,
+                "digest": "faa90bed72a2e78d5f637edddf75991e2f94ee5c90141f5e28a69ae9fa2298ab"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:6167783a7855de4fb113317459a29f803a02e65fafde33dfd93564fd600e957c",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:6167783a7855de4fb113317459a29f803a02e65fafde33dfd93564fd600e957c",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "kind": "assistant",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9",
+            "kind": "turn_complete",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 16
+            },
+            "digest": "sha256:f60dd05068df08bc84710fecd6004ba6afcdf3c8c94a10170be4f984cf6b0dd9",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 15,
+                "digest": "aec945ee0b70bd393f23373b2f3eedaa77f51db7005b19787da094e15cc8759a"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 16,
+          "digest": "f67c5802df9aea83d170036b09eec8e6bfef081a6f55195acb982ec0535124c3"
+        }
+      },
+      "requests_before_fork": 4,
+      "requests_after_reopen": 4,
+      "fixture_errors": [],
+      "observed": true
+    },
+    {
+      "compact": "before",
+      "before": {
+        "session_id": "112946cc-1c05-4d66-869d-ddca606cdd1c",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:b88f323916d795ab829b5488d1f52dfc82584480a176ab644ce17719895ec36e",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:b88f323916d795ab829b5488d1f52dfc82584480a176ab644ce17719895ec36e",
+            "payload": {
+              "kind": "user",
+              "text": "Initial note"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:437cd82f2ce29fb371bbe728997b1c3a322329fac8f1584dfe0dad8a10d0caa7",
+            "kind": "assistant",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 4
+            },
+            "digest": "sha256:437cd82f2ce29fb371bbe728997b1c3a322329fac8f1584dfe0dad8a10d0caa7",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:95aaaabd5182538fb21324d6340d08a2ae22f35de2b3d2928edd8a187334f7f4",
+            "kind": "turn_complete",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 5
+            },
+            "digest": "sha256:95aaaabd5182538fb21324d6340d08a2ae22f35de2b3d2928edd8a187334f7f4",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 4,
+                "digest": "7a4e35636a6cd23fc4e99b5f3ed08e4710e65c5eb6a76a0c99ba8053381d439f"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:6:sha256:15a0bec5076c6ea152dc1a64ba508133f4d70d58bf15b97ff5b49efb9ca93154",
+            "kind": "user",
+            "fact_seq": 6,
+            "source_span": {
+              "first_seq": 6,
+              "last_seq": 6
+            },
+            "digest": "sha256:15a0bec5076c6ea152dc1a64ba508133f4d70d58bf15b97ff5b49efb9ca93154",
+            "payload": {
+              "kind": "user",
+              "text": "Another note"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:e7c61b75d7b469423194a59be0b36c083f4c36c00592d28daab0468eb40574be",
+            "kind": "assistant",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:e7c61b75d7b469423194a59be0b36c083f4c36c00592d28daab0468eb40574be",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:49fcb9920fe4da77e5d5947c8461fa5911f079573183f1e3dabc4456791f003d",
+            "kind": "turn_complete",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:49fcb9920fe4da77e5d5947c8461fa5911f079573183f1e3dabc4456791f003d",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 8,
+                "digest": "9b346649bac158b8d60c626209834e8d6a6f1c861984489d8a847b6d9bcb0c7e"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:635d37920dd1c515a3810d8135fbc9d6d11dd5694a4774fc731672616bcd212a",
+            "kind": "compaction",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:635d37920dd1c515a3810d8135fbc9d6d11dd5694a4774fc731672616bcd212a",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:8f759d64713ba9b640f9a21c9ed7aa4e94c3c5687bf40b44859a8357e1b4b065",
+            "kind": "user",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:8f759d64713ba9b640f9a21c9ed7aa4e94c3c5687bf40b44859a8357e1b4b065",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:42ca55eddda24ccf32de0c393cb658a28e07c3987f684bff3e9ad7d10b6f39cd",
+            "kind": "tool",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 15
+            },
+            "digest": "sha256:42ca55eddda24ccf32de0c393cb658a28e07c3987f684bff3e9ad7d10b6f39cd",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:a0ab59498eca408db3b53088655c9392201268c490e9c1c30c58d01d249779ed",
+            "kind": "tool",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 19
+            },
+            "digest": "sha256:a0ab59498eca408db3b53088655c9392201268c490e9c1c30c58d01d249779ed",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:20:sha256:aa7771bb4f360c1810e222c82bb7c94f963da93d48f7cff411f6d8c6dd8ce684",
+            "kind": "assistant",
+            "fact_seq": 20,
+            "source_span": {
+              "first_seq": 20,
+              "last_seq": 20
+            },
+            "digest": "sha256:aa7771bb4f360c1810e222c82bb7c94f963da93d48f7cff411f6d8c6dd8ce684",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:7fa8c3d05f33114869731edb31df5006a0358c3ece407a2e3d47c82175c63a42",
+            "kind": "turn_complete",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:7fa8c3d05f33114869731edb31df5006a0358c3ece407a2e3d47c82175c63a42",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 20,
+                "digest": "1adf9dbedb08fe3a0653ca54b40a31c68c472ae93f9793898fddf438172f9368"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:22:sha256:a0a5425d49053d13b902c09d49f8e679c2baafd39fb11e5669376e25c2e47747",
+            "kind": "user",
+            "fact_seq": 22,
+            "source_span": {
+              "first_seq": 22,
+              "last_seq": 22
+            },
+            "digest": "sha256:a0a5425d49053d13b902c09d49f8e679c2baafd39fb11e5669376e25c2e47747",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:24:sha256:ee7c66f96d6320d9861d7eddec769cc3030ca8ac053bd4f17c6e613158840f21",
+            "kind": "assistant",
+            "fact_seq": 24,
+            "source_span": {
+              "first_seq": 24,
+              "last_seq": 24
+            },
+            "digest": "sha256:ee7c66f96d6320d9861d7eddec769cc3030ca8ac053bd4f17c6e613158840f21",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:25:sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922",
+            "kind": "turn_complete",
+            "fact_seq": 25,
+            "source_span": {
+              "first_seq": 25,
+              "last_seq": 25
+            },
+            "digest": "sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 24,
+                "digest": "b226fc9f918f9a2655ae242c4a7ef40314531b701e6d50f67d87f955cb571eb6"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 25,
+          "digest": "431e6f288d7f7aa8a9408a38115827d570f58d95cb443464769b00f4a339ab3d"
+        }
+      },
+      "child": {
+        "session_id": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+            "payload": {
+              "kind": "user",
+              "text": "Initial note"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+            "kind": "assistant",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 3
+            },
+            "digest": "sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+            "kind": "user",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 4
+            },
+            "digest": "sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+            "payload": {
+              "kind": "user",
+              "text": "Another note"
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+            "kind": "assistant",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 5
+            },
+            "digest": "sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:6:sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+            "kind": "compaction",
+            "fact_seq": 6,
+            "source_span": {
+              "first_seq": 6,
+              "last_seq": 6
+            },
+            "digest": "sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+            "kind": "user",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+            "kind": "tool",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 9
+            },
+            "digest": "sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+            "kind": "tool",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 11
+            },
+            "digest": "sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+            "kind": "assistant",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:14:sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+            "kind": "assistant",
+            "fact_seq": 14,
+            "source_span": {
+              "first_seq": 14,
+              "last_seq": 14
+            },
+            "digest": "sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+            "kind": "turn_complete",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 14,
+                "digest": "dfc79b8742ac9c49793c96143304071646ac86d4fe9affddeab2735f625cbef2"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 15,
+          "digest": "1aaea4dcbced326ba3ca8e8e5045380bcfa1f06b93bf2c4baea6542a829ca238"
+        }
+      },
+      "source_after": {
+        "session_id": "112946cc-1c05-4d66-869d-ddca606cdd1c",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:b88f323916d795ab829b5488d1f52dfc82584480a176ab644ce17719895ec36e",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:b88f323916d795ab829b5488d1f52dfc82584480a176ab644ce17719895ec36e",
+            "payload": {
+              "kind": "user",
+              "text": "Initial note"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:437cd82f2ce29fb371bbe728997b1c3a322329fac8f1584dfe0dad8a10d0caa7",
+            "kind": "assistant",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 4
+            },
+            "digest": "sha256:437cd82f2ce29fb371bbe728997b1c3a322329fac8f1584dfe0dad8a10d0caa7",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:95aaaabd5182538fb21324d6340d08a2ae22f35de2b3d2928edd8a187334f7f4",
+            "kind": "turn_complete",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 5
+            },
+            "digest": "sha256:95aaaabd5182538fb21324d6340d08a2ae22f35de2b3d2928edd8a187334f7f4",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 4,
+                "digest": "7a4e35636a6cd23fc4e99b5f3ed08e4710e65c5eb6a76a0c99ba8053381d439f"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:6:sha256:15a0bec5076c6ea152dc1a64ba508133f4d70d58bf15b97ff5b49efb9ca93154",
+            "kind": "user",
+            "fact_seq": 6,
+            "source_span": {
+              "first_seq": 6,
+              "last_seq": 6
+            },
+            "digest": "sha256:15a0bec5076c6ea152dc1a64ba508133f4d70d58bf15b97ff5b49efb9ca93154",
+            "payload": {
+              "kind": "user",
+              "text": "Another note"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:e7c61b75d7b469423194a59be0b36c083f4c36c00592d28daab0468eb40574be",
+            "kind": "assistant",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:e7c61b75d7b469423194a59be0b36c083f4c36c00592d28daab0468eb40574be",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:49fcb9920fe4da77e5d5947c8461fa5911f079573183f1e3dabc4456791f003d",
+            "kind": "turn_complete",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:49fcb9920fe4da77e5d5947c8461fa5911f079573183f1e3dabc4456791f003d",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 8,
+                "digest": "9b346649bac158b8d60c626209834e8d6a6f1c861984489d8a847b6d9bcb0c7e"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:635d37920dd1c515a3810d8135fbc9d6d11dd5694a4774fc731672616bcd212a",
+            "kind": "compaction",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:635d37920dd1c515a3810d8135fbc9d6d11dd5694a4774fc731672616bcd212a",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:8f759d64713ba9b640f9a21c9ed7aa4e94c3c5687bf40b44859a8357e1b4b065",
+            "kind": "user",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:8f759d64713ba9b640f9a21c9ed7aa4e94c3c5687bf40b44859a8357e1b4b065",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:42ca55eddda24ccf32de0c393cb658a28e07c3987f684bff3e9ad7d10b6f39cd",
+            "kind": "tool",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 15
+            },
+            "digest": "sha256:42ca55eddda24ccf32de0c393cb658a28e07c3987f684bff3e9ad7d10b6f39cd",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:a0ab59498eca408db3b53088655c9392201268c490e9c1c30c58d01d249779ed",
+            "kind": "tool",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 19
+            },
+            "digest": "sha256:a0ab59498eca408db3b53088655c9392201268c490e9c1c30c58d01d249779ed",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:20:sha256:aa7771bb4f360c1810e222c82bb7c94f963da93d48f7cff411f6d8c6dd8ce684",
+            "kind": "assistant",
+            "fact_seq": 20,
+            "source_span": {
+              "first_seq": 20,
+              "last_seq": 20
+            },
+            "digest": "sha256:aa7771bb4f360c1810e222c82bb7c94f963da93d48f7cff411f6d8c6dd8ce684",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:7fa8c3d05f33114869731edb31df5006a0358c3ece407a2e3d47c82175c63a42",
+            "kind": "turn_complete",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:7fa8c3d05f33114869731edb31df5006a0358c3ece407a2e3d47c82175c63a42",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 20,
+                "digest": "1adf9dbedb08fe3a0653ca54b40a31c68c472ae93f9793898fddf438172f9368"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:22:sha256:a0a5425d49053d13b902c09d49f8e679c2baafd39fb11e5669376e25c2e47747",
+            "kind": "user",
+            "fact_seq": 22,
+            "source_span": {
+              "first_seq": 22,
+              "last_seq": 22
+            },
+            "digest": "sha256:a0a5425d49053d13b902c09d49f8e679c2baafd39fb11e5669376e25c2e47747",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:24:sha256:ee7c66f96d6320d9861d7eddec769cc3030ca8ac053bd4f17c6e613158840f21",
+            "kind": "assistant",
+            "fact_seq": 24,
+            "source_span": {
+              "first_seq": 24,
+              "last_seq": 24
+            },
+            "digest": "sha256:ee7c66f96d6320d9861d7eddec769cc3030ca8ac053bd4f17c6e613158840f21",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:25:sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922",
+            "kind": "turn_complete",
+            "fact_seq": 25,
+            "source_span": {
+              "first_seq": 25,
+              "last_seq": 25
+            },
+            "digest": "sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 24,
+                "digest": "b226fc9f918f9a2655ae242c4a7ef40314531b701e6d50f67d87f955cb571eb6"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 25,
+          "digest": "431e6f288d7f7aa8a9408a38115827d570f58d95cb443464769b00f4a339ab3d"
+        }
+      },
+      "reopened": {
+        "session_id": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+            "payload": {
+              "kind": "user",
+              "text": "Initial note"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+            "kind": "assistant",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 3
+            },
+            "digest": "sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+            "kind": "user",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 4
+            },
+            "digest": "sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+            "payload": {
+              "kind": "user",
+              "text": "Another note"
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+            "kind": "assistant",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 5
+            },
+            "digest": "sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:6:sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+            "kind": "compaction",
+            "fact_seq": 6,
+            "source_span": {
+              "first_seq": 6,
+              "last_seq": 6
+            },
+            "digest": "sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+            "kind": "user",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+            "kind": "tool",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 9
+            },
+            "digest": "sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+            "kind": "tool",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 11
+            },
+            "digest": "sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+            "kind": "assistant",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:14:sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+            "kind": "assistant",
+            "fact_seq": 14,
+            "source_span": {
+              "first_seq": 14,
+              "last_seq": 14
+            },
+            "digest": "sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+            "kind": "turn_complete",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 14,
+                "digest": "dfc79b8742ac9c49793c96143304071646ac86d4fe9affddeab2735f625cbef2"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 15,
+          "digest": "1aaea4dcbced326ba3ca8e8e5045380bcfa1f06b93bf2c4baea6542a829ca238"
+        }
+      },
+      "fork_result": {
+        "schema": "aster.acp.session-prefix-fork.v1",
+        "operationId": "8807382d-e26e-4c91-817c-f340d039541b",
+        "childId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+        "lineage": {
+          "sourceSessionId": "112946cc-1c05-4d66-869d-ddca606cdd1c",
+          "childSessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+          "boundaryEntryId": "fact:25:sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922"
+        },
+        "sourceCut": {
+          "seq": 25,
+          "digest": "431e6f288d7f7aa8a9408a38115827d570f58d95cb443464769b00f4a339ab3d"
+        },
+        "prefixCut": {
+          "seq": 15,
+          "digest": "1aaea4dcbced326ba3ca8e8e5045380bcfa1f06b93bf2c4baea6542a829ca238"
+        }
+      },
+      "replay_packets": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Initial note"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:2:sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+              "factSeq": 2,
+              "origin": "core.transcript_page",
+              "digest": "sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:3:sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+              "factSeq": 3,
+              "origin": "core.transcript_page",
+              "digest": "sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Another note"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:4:sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+              "factSeq": 4,
+              "origin": "core.transcript_page",
+              "digest": "sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:5:sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+              "factSeq": 5,
+              "origin": "core.transcript_page",
+              "digest": "sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_aster/session/transcript/update",
+          "params": {
+            "schema": "aster.acp.session-transcript-update.v1",
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "keptLines": 0
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:6:sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+              "factSeq": 6,
+              "origin": "core.transcript_page",
+              "digest": "sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK TOOL HISTORY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:7:sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+              "factSeq": 7,
+              "origin": "core.transcript_page",
+              "digest": "sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+              "title": "read",
+              "kind": "read",
+              "status": "completed",
+              "rawInput": {
+                "file_path": "source.txt"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:8:sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+              "factSeq": 8,
+              "origin": "core.transcript_page",
+              "digest": "sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+              "kind": "read",
+              "status": "completed",
+              "title": "read",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "     1\tinput\n[End of file: no final newline.]\n"
+                  }
+                }
+              ],
+              "rawOutput": "     1\tinput\n[End of file: no final newline.]\n"
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:8:sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+              "factSeq": 8,
+              "origin": "core.transcript_page",
+              "digest": "sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+              "title": "bash",
+              "kind": "execute",
+              "status": "failed",
+              "rawInput": {
+                "command": "printf 'typed failure'; exit 7"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:10:sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+              "factSeq": 10,
+              "origin": "core.transcript_page",
+              "digest": "sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+              "kind": "execute",
+              "status": "failed",
+              "title": "bash",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "typed failure"
+                  }
+                }
+              ],
+              "rawOutput": "typed failure"
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:10:sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+              "factSeq": 10,
+              "origin": "core.transcript_page",
+              "digest": "sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-SEED-ANSWER"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:12:sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+              "factSeq": 12,
+              "origin": "core.transcript_page",
+              "digest": "sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Continue without tools"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:13:sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+              "factSeq": 13,
+              "origin": "core.transcript_page",
+              "digest": "sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:14:sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+              "factSeq": 14,
+              "origin": "core.transcript_page",
+              "digest": "sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_aster/session/transcript/update",
+          "params": {
+            "schema": "aster.acp.session-transcript-update.v1",
+            "sessionId": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+            "update": {
+              "sessionUpdate": "turn_complete",
+              "terminal": "narrative",
+              "effectDigest": null,
+              "forcedStop": null,
+              "logCut": {
+                "seq": 14,
+                "digest": "dfc79b8742ac9c49793c96143304071646ac86d4fe9affddeab2735f625cbef2"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:15:sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+              "factSeq": 15,
+              "origin": "core.transcript_page",
+              "digest": "sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff"
+            }
+          }
+        }
+      ],
+      "after_new_tool": {
+        "session_id": "195592bb-8af9-40ad-9752-0ab48c9232d5",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cf3adf28974d8d558a004bd781a0caeb5cc1be3a24723ca0b9a8f12f6ceaa059",
+            "payload": {
+              "kind": "user",
+              "text": "Initial note"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+            "kind": "assistant",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 3
+            },
+            "digest": "sha256:aa12442b86afdab7adf55110de48d643322affd5d3261400634678e73185f6ff",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+            "kind": "user",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 4
+            },
+            "digest": "sha256:ad70d048d70e3dad799c0e316dd4c7f54ab42f4a348ccaa9f9dd04a0f23dee0b",
+            "payload": {
+              "kind": "user",
+              "text": "Another note"
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+            "kind": "assistant",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 5
+            },
+            "digest": "sha256:2a3a07f7eafb8dd386608231807eefe4bb847473cd87e79854c400cfd9036ded",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:6:sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+            "kind": "compaction",
+            "fact_seq": 6,
+            "source_span": {
+              "first_seq": 6,
+              "last_seq": 6
+            },
+            "digest": "sha256:aa5080b977c291a6f7192176865612e23bc8eca09867527d3d0e7d9bbe3ee88b",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+            "kind": "user",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:15b6f91b51ecd436ccdb70327c22b3902b58fb5969db9b263b10582376c0b57d",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+            "kind": "tool",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 9
+            },
+            "digest": "sha256:41d047c6cff3cf4b5112347a8301522a32fa52dffa17ad2b3fbe8434250dfae9",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+            "kind": "tool",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 11
+            },
+            "digest": "sha256:0d8abb7d06dc2bac5994804e8a95d35f29efbff8be3ffe8d0affe92540cb587c",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+            "kind": "assistant",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:61e0421342fc367067ceba8186ee837bb242a1d59d18a27d1439b05a745953f1",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:cf349825504c671069ac20e6360ac03f1a861bfe94a1c23a7109c7b6b4cc802f",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:14:sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+            "kind": "assistant",
+            "fact_seq": 14,
+            "source_span": {
+              "first_seq": 14,
+              "last_seq": 14
+            },
+            "digest": "sha256:6a0ae675baad9910cdacc369b9ec3532892c7ad6521a09c210f30d172609c73b",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+            "kind": "turn_complete",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:2be15241ec9a07e6cf9ec6f87f073fa96bb243f743f3f5fb09a2a252a3d6a4ff",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 14,
+                "digest": "dfc79b8742ac9c49793c96143304071646ac86d4fe9affddeab2735f625cbef2"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:17:sha256:3d3dd16c49bf34fc8c5c41d0d09f15b812555ab33b1e317edbf5d180a2e1a20a",
+            "kind": "user",
+            "fact_seq": 17,
+            "source_span": {
+              "first_seq": 17,
+              "last_seq": 17
+            },
+            "digest": "sha256:3d3dd16c49bf34fc8c5c41d0d09f15b812555ab33b1e317edbf5d180a2e1a20a",
+            "payload": {
+              "kind": "user",
+              "text": "VERIFY NEW TOOL"
+            }
+          },
+          {
+            "entry_id": "fact:19:sha256:dca4bf8feb34d1364948458fdd223e9681ba53c052edbec0a1f7760054383752",
+            "kind": "tool",
+            "fact_seq": 19,
+            "source_span": {
+              "first_seq": 19,
+              "last_seq": 22
+            },
+            "digest": "sha256:dca4bf8feb34d1364948458fdd223e9681ba53c052edbec0a1f7760054383752",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0a7f3fbc6fd14024ae6ab45e48268941",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'child tool output'"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0a7f3fbc6fd14024ae6ab45e48268941",
+                  "ok": true,
+                  "output": "child tool output"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:23:sha256:3f6544651817d2bb39042f443fec8e5b68498ded14573177fc2af4c9a7083990",
+            "kind": "assistant",
+            "fact_seq": 23,
+            "source_span": {
+              "first_seq": 23,
+              "last_seq": 23
+            },
+            "digest": "sha256:3f6544651817d2bb39042f443fec8e5b68498ded14573177fc2af4c9a7083990",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-CHILD-COMPLETED"
+            }
+          },
+          {
+            "entry_id": "fact:24:sha256:03fa5ac16e7160b27854d24bdbdc261f1d3f4cd9c18111a6f1ef32f751caac15",
+            "kind": "turn_complete",
+            "fact_seq": 24,
+            "source_span": {
+              "first_seq": 24,
+              "last_seq": 24
+            },
+            "digest": "sha256:03fa5ac16e7160b27854d24bdbdc261f1d3f4cd9c18111a6f1ef32f751caac15",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 23,
+                "digest": "03bda128590684be0e28a01d015061389faf45c51977b679628fd80abc99b6cf"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 24,
+          "digest": "7faf816249d12ed2779114a7020ea8b6f0070d4443d6b6d22737d6eb4acd454d"
+        }
+      },
+      "source_after_child_run": {
+        "session_id": "112946cc-1c05-4d66-869d-ddca606cdd1c",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:b88f323916d795ab829b5488d1f52dfc82584480a176ab644ce17719895ec36e",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:b88f323916d795ab829b5488d1f52dfc82584480a176ab644ce17719895ec36e",
+            "payload": {
+              "kind": "user",
+              "text": "Initial note"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:437cd82f2ce29fb371bbe728997b1c3a322329fac8f1584dfe0dad8a10d0caa7",
+            "kind": "assistant",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 4
+            },
+            "digest": "sha256:437cd82f2ce29fb371bbe728997b1c3a322329fac8f1584dfe0dad8a10d0caa7",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:95aaaabd5182538fb21324d6340d08a2ae22f35de2b3d2928edd8a187334f7f4",
+            "kind": "turn_complete",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 5
+            },
+            "digest": "sha256:95aaaabd5182538fb21324d6340d08a2ae22f35de2b3d2928edd8a187334f7f4",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 4,
+                "digest": "7a4e35636a6cd23fc4e99b5f3ed08e4710e65c5eb6a76a0c99ba8053381d439f"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:6:sha256:15a0bec5076c6ea152dc1a64ba508133f4d70d58bf15b97ff5b49efb9ca93154",
+            "kind": "user",
+            "fact_seq": 6,
+            "source_span": {
+              "first_seq": 6,
+              "last_seq": 6
+            },
+            "digest": "sha256:15a0bec5076c6ea152dc1a64ba508133f4d70d58bf15b97ff5b49efb9ca93154",
+            "payload": {
+              "kind": "user",
+              "text": "Another note"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:e7c61b75d7b469423194a59be0b36c083f4c36c00592d28daab0468eb40574be",
+            "kind": "assistant",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:e7c61b75d7b469423194a59be0b36c083f4c36c00592d28daab0468eb40574be",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:49fcb9920fe4da77e5d5947c8461fa5911f079573183f1e3dabc4456791f003d",
+            "kind": "turn_complete",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:49fcb9920fe4da77e5d5947c8461fa5911f079573183f1e3dabc4456791f003d",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 8,
+                "digest": "9b346649bac158b8d60c626209834e8d6a6f1c861984489d8a847b6d9bcb0c7e"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:635d37920dd1c515a3810d8135fbc9d6d11dd5694a4774fc731672616bcd212a",
+            "kind": "compaction",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:635d37920dd1c515a3810d8135fbc9d6d11dd5694a4774fc731672616bcd212a",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nInitial note\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/abed387eae6e55999825d94032019ce2623a143729cf4b4afa75348be5e881f9 — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:8f759d64713ba9b640f9a21c9ed7aa4e94c3c5687bf40b44859a8357e1b4b065",
+            "kind": "user",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:8f759d64713ba9b640f9a21c9ed7aa4e94c3c5687bf40b44859a8357e1b4b065",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:42ca55eddda24ccf32de0c393cb658a28e07c3987f684bff3e9ad7d10b6f39cd",
+            "kind": "tool",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 15
+            },
+            "digest": "sha256:42ca55eddda24ccf32de0c393cb658a28e07c3987f684bff3e9ad7d10b6f39cd",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_bce5a90509aa44fca5e72b5fb0f3c67d",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:a0ab59498eca408db3b53088655c9392201268c490e9c1c30c58d01d249779ed",
+            "kind": "tool",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 19
+            },
+            "digest": "sha256:a0ab59498eca408db3b53088655c9392201268c490e9c1c30c58d01d249779ed",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_967395a9c4fe4b7788a72d5cfc16cbba",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:20:sha256:aa7771bb4f360c1810e222c82bb7c94f963da93d48f7cff411f6d8c6dd8ce684",
+            "kind": "assistant",
+            "fact_seq": 20,
+            "source_span": {
+              "first_seq": 20,
+              "last_seq": 20
+            },
+            "digest": "sha256:aa7771bb4f360c1810e222c82bb7c94f963da93d48f7cff411f6d8c6dd8ce684",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:7fa8c3d05f33114869731edb31df5006a0358c3ece407a2e3d47c82175c63a42",
+            "kind": "turn_complete",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:7fa8c3d05f33114869731edb31df5006a0358c3ece407a2e3d47c82175c63a42",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 20,
+                "digest": "1adf9dbedb08fe3a0653ca54b40a31c68c472ae93f9793898fddf438172f9368"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:22:sha256:a0a5425d49053d13b902c09d49f8e679c2baafd39fb11e5669376e25c2e47747",
+            "kind": "user",
+            "fact_seq": 22,
+            "source_span": {
+              "first_seq": 22,
+              "last_seq": 22
+            },
+            "digest": "sha256:a0a5425d49053d13b902c09d49f8e679c2baafd39fb11e5669376e25c2e47747",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:24:sha256:ee7c66f96d6320d9861d7eddec769cc3030ca8ac053bd4f17c6e613158840f21",
+            "kind": "assistant",
+            "fact_seq": 24,
+            "source_span": {
+              "first_seq": 24,
+              "last_seq": 24
+            },
+            "digest": "sha256:ee7c66f96d6320d9861d7eddec769cc3030ca8ac053bd4f17c6e613158840f21",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:25:sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922",
+            "kind": "turn_complete",
+            "fact_seq": 25,
+            "source_span": {
+              "first_seq": 25,
+              "last_seq": 25
+            },
+            "digest": "sha256:bcbbe9c168c7b84dda9083b5328e6fba4b3e4ab6a4c643271fe6de2fba79a922",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 24,
+                "digest": "b226fc9f918f9a2655ae242c4a7ef40314531b701e6d50f67d87f955cb571eb6"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 25,
+          "digest": "431e6f288d7f7aa8a9408a38115827d570f58d95cb443464769b00f4a339ab3d"
+        }
+      },
+      "requests_before_fork": 6,
+      "requests_after_reopen": 6,
+      "fixture_errors": [],
+      "observed": true
+    },
+    {
+      "compact": "after",
+      "before": {
+        "session_id": "27c68462-a2ee-44eb-a1ba-c8dcfa604bc7",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:132ab7c6ccccc47c4658ae68ef14e727ffcfb223d44d7680f1f25c15ea4a0794",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:132ab7c6ccccc47c4658ae68ef14e727ffcfb223d44d7680f1f25c15ea4a0794",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:063db03e0468a25f62207353980d2e2336703c0997941376cc67fb7527b2743c",
+            "kind": "tool",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 6
+            },
+            "digest": "sha256:063db03e0468a25f62207353980d2e2336703c0997941376cc67fb7527b2743c",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_7820a146a61742c290a12024a4b44a58",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_7820a146a61742c290a12024a4b44a58",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:b6e004e36d9c57c10b3b3ca271fc3ecf736f71cfc0cf185a191b760577554f49",
+            "kind": "tool",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 10
+            },
+            "digest": "sha256:b6e004e36d9c57c10b3b3ca271fc3ecf736f71cfc0cf185a191b760577554f49",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "kind": "assistant",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:79a8657fe20118cd3577becb08baa3cd1c203ba17d40f0b7460754bd325df5c6",
+            "kind": "turn_complete",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:79a8657fe20118cd3577becb08baa3cd1c203ba17d40f0b7460754bd325df5c6",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 11,
+                "digest": "69714d6d85631c8bea7ff6ca3f94bd098c65b695139ff9d52fc4310fa515dbac"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:110a8ae55b68b71c1bee20343d360ea6f3041f89ed2a7cf0df8448acb78caa96",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:110a8ae55b68b71c1bee20343d360ea6f3041f89ed2a7cf0df8448acb78caa96",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "kind": "assistant",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:8c107c7fd6fa65d878670bde26597ef33f646b255fc5e7ab40cdb67b95f558af",
+            "kind": "turn_complete",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 16
+            },
+            "digest": "sha256:8c107c7fd6fa65d878670bde26597ef33f646b255fc5e7ab40cdb67b95f558af",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 15,
+                "digest": "29cb520a4a75045604c0c78b018c0fcd02bbf35a020ff00ba18f74b217465d59"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:17:sha256:a6ac949df1e6c33ddab8160b780663a8219453e29275fc6924cca4d122851262",
+            "kind": "compaction",
+            "fact_seq": 17,
+            "source_span": {
+              "first_seq": 17,
+              "last_seq": 17
+            },
+            "digest": "sha256:a6ac949df1e6c33ddab8160b780663a8219453e29275fc6924cca4d122851262",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:18:sha256:2ee0aade2f51cecbf52d612bb071927f0158ecf5f7efa5f010a1af22c61c46d3",
+            "kind": "user",
+            "fact_seq": 18,
+            "source_span": {
+              "first_seq": 18,
+              "last_seq": 18
+            },
+            "digest": "sha256:2ee0aade2f51cecbf52d612bb071927f0158ecf5f7efa5f010a1af22c61c46d3",
+            "payload": {
+              "kind": "user",
+              "text": "Continue after compact without tools"
+            }
+          },
+          {
+            "entry_id": "fact:20:sha256:87563d505737dc669c1f6c3197b6234677d17c57f67d1e0bfe73429012770e4c",
+            "kind": "assistant",
+            "fact_seq": 20,
+            "source_span": {
+              "first_seq": 20,
+              "last_seq": 20
+            },
+            "digest": "sha256:87563d505737dc669c1f6c3197b6234677d17c57f67d1e0bfe73429012770e4c",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613",
+            "kind": "turn_complete",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 20,
+                "digest": "8e7ad7f2265ab9135a5ba3a5709395dd8f662054b372856cf42e3bd071487e5a"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 21,
+          "digest": "b5a2e875a4c6121735712fcdc663d73054b007ff7ea2749e23a50d52d630e070"
+        }
+      },
+      "child": {
+        "session_id": "db44d750-1164-4538-a739-9c2224518753",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+            "kind": "tool",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 4
+            },
+            "digest": "sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_7820a146a61742c290a12024a4b44a58",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_7820a146a61742c290a12024a4b44a58",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+            "kind": "tool",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 6
+            },
+            "digest": "sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "kind": "assistant",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "kind": "user",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "kind": "assistant",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+            "kind": "compaction",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+            "kind": "user",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+            "payload": {
+              "kind": "user",
+              "text": "Continue after compact without tools"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+            "kind": "assistant",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+            "kind": "turn_complete",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 12,
+                "digest": "029aad32bafec54f16e9a7f1725466960be506436ba4694432aac1c6786e7515"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 13,
+          "digest": "a5554bd023ccfe3a266e2ca207708399135964e81c0a4e40a591b5b6af83abd7"
+        }
+      },
+      "source_after": {
+        "session_id": "27c68462-a2ee-44eb-a1ba-c8dcfa604bc7",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:132ab7c6ccccc47c4658ae68ef14e727ffcfb223d44d7680f1f25c15ea4a0794",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:132ab7c6ccccc47c4658ae68ef14e727ffcfb223d44d7680f1f25c15ea4a0794",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:063db03e0468a25f62207353980d2e2336703c0997941376cc67fb7527b2743c",
+            "kind": "tool",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 6
+            },
+            "digest": "sha256:063db03e0468a25f62207353980d2e2336703c0997941376cc67fb7527b2743c",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_7820a146a61742c290a12024a4b44a58",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_7820a146a61742c290a12024a4b44a58",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:b6e004e36d9c57c10b3b3ca271fc3ecf736f71cfc0cf185a191b760577554f49",
+            "kind": "tool",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 10
+            },
+            "digest": "sha256:b6e004e36d9c57c10b3b3ca271fc3ecf736f71cfc0cf185a191b760577554f49",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "kind": "assistant",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:79a8657fe20118cd3577becb08baa3cd1c203ba17d40f0b7460754bd325df5c6",
+            "kind": "turn_complete",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:79a8657fe20118cd3577becb08baa3cd1c203ba17d40f0b7460754bd325df5c6",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 11,
+                "digest": "69714d6d85631c8bea7ff6ca3f94bd098c65b695139ff9d52fc4310fa515dbac"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:110a8ae55b68b71c1bee20343d360ea6f3041f89ed2a7cf0df8448acb78caa96",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:110a8ae55b68b71c1bee20343d360ea6f3041f89ed2a7cf0df8448acb78caa96",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "kind": "assistant",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:8c107c7fd6fa65d878670bde26597ef33f646b255fc5e7ab40cdb67b95f558af",
+            "kind": "turn_complete",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 16
+            },
+            "digest": "sha256:8c107c7fd6fa65d878670bde26597ef33f646b255fc5e7ab40cdb67b95f558af",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 15,
+                "digest": "29cb520a4a75045604c0c78b018c0fcd02bbf35a020ff00ba18f74b217465d59"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:17:sha256:a6ac949df1e6c33ddab8160b780663a8219453e29275fc6924cca4d122851262",
+            "kind": "compaction",
+            "fact_seq": 17,
+            "source_span": {
+              "first_seq": 17,
+              "last_seq": 17
+            },
+            "digest": "sha256:a6ac949df1e6c33ddab8160b780663a8219453e29275fc6924cca4d122851262",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:18:sha256:2ee0aade2f51cecbf52d612bb071927f0158ecf5f7efa5f010a1af22c61c46d3",
+            "kind": "user",
+            "fact_seq": 18,
+            "source_span": {
+              "first_seq": 18,
+              "last_seq": 18
+            },
+            "digest": "sha256:2ee0aade2f51cecbf52d612bb071927f0158ecf5f7efa5f010a1af22c61c46d3",
+            "payload": {
+              "kind": "user",
+              "text": "Continue after compact without tools"
+            }
+          },
+          {
+            "entry_id": "fact:20:sha256:87563d505737dc669c1f6c3197b6234677d17c57f67d1e0bfe73429012770e4c",
+            "kind": "assistant",
+            "fact_seq": 20,
+            "source_span": {
+              "first_seq": 20,
+              "last_seq": 20
+            },
+            "digest": "sha256:87563d505737dc669c1f6c3197b6234677d17c57f67d1e0bfe73429012770e4c",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613",
+            "kind": "turn_complete",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 20,
+                "digest": "8e7ad7f2265ab9135a5ba3a5709395dd8f662054b372856cf42e3bd071487e5a"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 21,
+          "digest": "b5a2e875a4c6121735712fcdc663d73054b007ff7ea2749e23a50d52d630e070"
+        }
+      },
+      "reopened": {
+        "session_id": "db44d750-1164-4538-a739-9c2224518753",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+            "kind": "tool",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 4
+            },
+            "digest": "sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_7820a146a61742c290a12024a4b44a58",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_7820a146a61742c290a12024a4b44a58",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+            "kind": "tool",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 6
+            },
+            "digest": "sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "kind": "assistant",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "kind": "user",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "kind": "assistant",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+            "kind": "compaction",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+            "kind": "user",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+            "payload": {
+              "kind": "user",
+              "text": "Continue after compact without tools"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+            "kind": "assistant",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+            "kind": "turn_complete",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 12,
+                "digest": "029aad32bafec54f16e9a7f1725466960be506436ba4694432aac1c6786e7515"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 13,
+          "digest": "a5554bd023ccfe3a266e2ca207708399135964e81c0a4e40a591b5b6af83abd7"
+        }
+      },
+      "fork_result": {
+        "schema": "aster.acp.session-prefix-fork.v1",
+        "operationId": "f5331917-abef-4cf0-8655-95fe9aae46f8",
+        "childId": "db44d750-1164-4538-a739-9c2224518753",
+        "lineage": {
+          "sourceSessionId": "27c68462-a2ee-44eb-a1ba-c8dcfa604bc7",
+          "childSessionId": "db44d750-1164-4538-a739-9c2224518753",
+          "boundaryEntryId": "fact:21:sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613"
+        },
+        "sourceCut": {
+          "seq": 21,
+          "digest": "b5a2e875a4c6121735712fcdc663d73054b007ff7ea2749e23a50d52d630e070"
+        },
+        "prefixCut": {
+          "seq": 13,
+          "digest": "a5554bd023ccfe3a266e2ca207708399135964e81c0a4e40a591b5b6af83abd7"
+        }
+      },
+      "replay_packets": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK TOOL HISTORY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+              "factSeq": 2,
+              "origin": "core.transcript_page",
+              "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_7820a146a61742c290a12024a4b44a58",
+              "title": "read",
+              "kind": "read",
+              "status": "completed",
+              "rawInput": {
+                "file_path": "source.txt"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:3:sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+              "factSeq": 3,
+              "origin": "core.transcript_page",
+              "digest": "sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_7820a146a61742c290a12024a4b44a58",
+              "kind": "read",
+              "status": "completed",
+              "title": "read",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "     1\tinput\n[End of file: no final newline.]\n"
+                  }
+                }
+              ],
+              "rawOutput": "     1\tinput\n[End of file: no final newline.]\n"
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:3:sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+              "factSeq": 3,
+              "origin": "core.transcript_page",
+              "digest": "sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_0d37cb761d2d4d298e4103a06b43be11",
+              "title": "bash",
+              "kind": "execute",
+              "status": "failed",
+              "rawInput": {
+                "command": "printf 'typed failure'; exit 7"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:5:sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+              "factSeq": 5,
+              "origin": "core.transcript_page",
+              "digest": "sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_0d37cb761d2d4d298e4103a06b43be11",
+              "kind": "execute",
+              "status": "failed",
+              "title": "bash",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "typed failure"
+                  }
+                }
+              ],
+              "rawOutput": "typed failure"
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:5:sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+              "factSeq": 5,
+              "origin": "core.transcript_page",
+              "digest": "sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-SEED-ANSWER"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+              "factSeq": 7,
+              "origin": "core.transcript_page",
+              "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Continue without tools"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+              "factSeq": 8,
+              "origin": "core.transcript_page",
+              "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+              "factSeq": 9,
+              "origin": "core.transcript_page",
+              "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_aster/session/transcript/update",
+          "params": {
+            "schema": "aster.acp.session-transcript-update.v1",
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "keptLines": 0
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:10:sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+              "factSeq": 10,
+              "origin": "core.transcript_page",
+              "digest": "sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "user_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Continue after compact without tools"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:11:sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+              "factSeq": 11,
+              "origin": "core.transcript_page",
+              "digest": "sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:12:sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+              "factSeq": 12,
+              "origin": "core.transcript_page",
+              "digest": "sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_aster/session/transcript/update",
+          "params": {
+            "schema": "aster.acp.session-transcript-update.v1",
+            "sessionId": "db44d750-1164-4538-a739-9c2224518753",
+            "update": {
+              "sessionUpdate": "turn_complete",
+              "terminal": "narrative",
+              "effectDigest": null,
+              "forcedStop": null,
+              "logCut": {
+                "seq": 12,
+                "digest": "029aad32bafec54f16e9a7f1725466960be506436ba4694432aac1c6786e7515"
+              }
+            },
+            "_meta": {
+              "isReplay": true,
+              "entryId": "fact:13:sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+              "factSeq": 13,
+              "origin": "core.transcript_page",
+              "digest": "sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126"
+            }
+          }
+        }
+      ],
+      "after_new_tool": {
+        "session_id": "db44d750-1164-4538-a739-9c2224518753",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:cdcece65f340f30728ef79f78b96830762128df5066bc61324e7164409b42ef4",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:3:sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+            "kind": "tool",
+            "fact_seq": 3,
+            "source_span": {
+              "first_seq": 3,
+              "last_seq": 4
+            },
+            "digest": "sha256:46efb6f39f73300373855f438cf04225e85d4e2d4d27f672c2a3ffae8f590805",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_7820a146a61742c290a12024a4b44a58",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_7820a146a61742c290a12024a4b44a58",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:5:sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+            "kind": "tool",
+            "fact_seq": 5,
+            "source_span": {
+              "first_seq": 5,
+              "last_seq": 6
+            },
+            "digest": "sha256:b021e7a7a74b21bd27a060fc7bd0216dec406f31629c8a566b1a22f5368a2d1a",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "kind": "assistant",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 7
+            },
+            "digest": "sha256:bd095fa9bd8bd47d0f26011a64d5fa47dc5f37b209345381c23b3c9c4ba6b9dc",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:8:sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "kind": "user",
+            "fact_seq": 8,
+            "source_span": {
+              "first_seq": 8,
+              "last_seq": 8
+            },
+            "digest": "sha256:9b299ddbdb7c3962a3f53018cffdc1f747f26408b7fd8ff882c4e50db8921c73",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:9:sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "kind": "assistant",
+            "fact_seq": 9,
+            "source_span": {
+              "first_seq": 9,
+              "last_seq": 9
+            },
+            "digest": "sha256:db58faef132fb53d48292a9c4e601eda8e2a938d12eeeffe46e0b03c9b414cb6",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:10:sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+            "kind": "compaction",
+            "fact_seq": 10,
+            "source_span": {
+              "first_seq": 10,
+              "last_seq": 10
+            },
+            "digest": "sha256:f49cc3104445a2d36a478ac2e8675986f14f34bdab6e601b8d03485bcff43495",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+            "kind": "user",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:f08ad3c8054e66ad1494513ccc6775c3e189c6219bcc748d217a654488bc9418",
+            "payload": {
+              "kind": "user",
+              "text": "Continue after compact without tools"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+            "kind": "assistant",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:5e9874d762b43d74534834038656938231a9ea4e2bea22ecc2a15830128a1d71",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+            "kind": "turn_complete",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:44c4cf2f5cb310264e388668151686c151c31674228611d4583b913f1916b126",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 12,
+                "digest": "029aad32bafec54f16e9a7f1725466960be506436ba4694432aac1c6786e7515"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:e04464ff5b8bd9905035d902d7c0543721f19453b7ad6ed557f8dca16903ed46",
+            "kind": "user",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:e04464ff5b8bd9905035d902d7c0543721f19453b7ad6ed557f8dca16903ed46",
+            "payload": {
+              "kind": "user",
+              "text": "VERIFY NEW TOOL"
+            }
+          },
+          {
+            "entry_id": "fact:17:sha256:1d5987bc3f1c50d914124801e4b482ec74a295968702fee0c7101abda65e32ef",
+            "kind": "tool",
+            "fact_seq": 17,
+            "source_span": {
+              "first_seq": 17,
+              "last_seq": 20
+            },
+            "digest": "sha256:1d5987bc3f1c50d914124801e4b482ec74a295968702fee0c7101abda65e32ef",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_b38266f9773d42199725f01ff6734ef3",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'child tool output'"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_b38266f9773d42199725f01ff6734ef3",
+                  "ok": true,
+                  "output": "child tool output"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:1f17dd5464d7ec23f835b77a4daae8d1e9485d4f1b475431f4cdd37ba72ba60f",
+            "kind": "assistant",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:1f17dd5464d7ec23f835b77a4daae8d1e9485d4f1b475431f4cdd37ba72ba60f",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-CHILD-COMPLETED"
+            }
+          },
+          {
+            "entry_id": "fact:22:sha256:749969f855fd70eb4ba8c995c6b0655456748746314519e7f5940382726c706b",
+            "kind": "turn_complete",
+            "fact_seq": 22,
+            "source_span": {
+              "first_seq": 22,
+              "last_seq": 22
+            },
+            "digest": "sha256:749969f855fd70eb4ba8c995c6b0655456748746314519e7f5940382726c706b",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 21,
+                "digest": "4139ad12d7d01e52b0ca683b5badf4c0a097fd370c4df8155f81f2efde7b9132"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 22,
+          "digest": "03ca871b69c8e807762b6ff49463ad8d14a3fb28367720ead2704ac0f94fd062"
+        }
+      },
+      "source_after_child_run": {
+        "session_id": "27c68462-a2ee-44eb-a1ba-c8dcfa604bc7",
+        "entries": [
+          {
+            "entry_id": "fact:2:sha256:132ab7c6ccccc47c4658ae68ef14e727ffcfb223d44d7680f1f25c15ea4a0794",
+            "kind": "user",
+            "fact_seq": 2,
+            "source_span": {
+              "first_seq": 2,
+              "last_seq": 2
+            },
+            "digest": "sha256:132ab7c6ccccc47c4658ae68ef14e727ffcfb223d44d7680f1f25c15ea4a0794",
+            "payload": {
+              "kind": "user",
+              "text": "FORK TOOL HISTORY"
+            }
+          },
+          {
+            "entry_id": "fact:4:sha256:063db03e0468a25f62207353980d2e2336703c0997941376cc67fb7527b2743c",
+            "kind": "tool",
+            "fact_seq": 4,
+            "source_span": {
+              "first_seq": 4,
+              "last_seq": 6
+            },
+            "digest": "sha256:063db03e0468a25f62207353980d2e2336703c0997941376cc67fb7527b2743c",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_7820a146a61742c290a12024a4b44a58",
+                  "name": "read",
+                  "args": {
+                    "file_path": "source.txt"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_7820a146a61742c290a12024a4b44a58",
+                  "ok": true,
+                  "output": "     1\tinput\n[End of file: no final newline.]\n"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:7:sha256:b6e004e36d9c57c10b3b3ca271fc3ecf736f71cfc0cf185a191b760577554f49",
+            "kind": "tool",
+            "fact_seq": 7,
+            "source_span": {
+              "first_seq": 7,
+              "last_seq": 10
+            },
+            "digest": "sha256:b6e004e36d9c57c10b3b3ca271fc3ecf736f71cfc0cf185a191b760577554f49",
+            "payload": {
+              "kind": "tool",
+              "calls": [
+                {
+                  "id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "name": "bash",
+                  "args": {
+                    "command": "printf 'typed failure'; exit 7"
+                  },
+                  "text": null,
+                  "reasoning": null
+                }
+              ],
+              "results": [
+                {
+                  "tool_call_id": "call_0d37cb761d2d4d298e4103a06b43be11",
+                  "ok": false,
+                  "output": "typed failure"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "entry_id": "fact:11:sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "kind": "assistant",
+            "fact_seq": 11,
+            "source_span": {
+              "first_seq": 11,
+              "last_seq": 11
+            },
+            "digest": "sha256:2ced367e7f21f643cddc0f2d464794d773af0205c2e09d7f0cb7d0a2665765ca",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-SEED-ANSWER"
+            }
+          },
+          {
+            "entry_id": "fact:12:sha256:79a8657fe20118cd3577becb08baa3cd1c203ba17d40f0b7460754bd325df5c6",
+            "kind": "turn_complete",
+            "fact_seq": 12,
+            "source_span": {
+              "first_seq": 12,
+              "last_seq": 12
+            },
+            "digest": "sha256:79a8657fe20118cd3577becb08baa3cd1c203ba17d40f0b7460754bd325df5c6",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 11,
+                "digest": "69714d6d85631c8bea7ff6ca3f94bd098c65b695139ff9d52fc4310fa515dbac"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:13:sha256:110a8ae55b68b71c1bee20343d360ea6f3041f89ed2a7cf0df8448acb78caa96",
+            "kind": "user",
+            "fact_seq": 13,
+            "source_span": {
+              "first_seq": 13,
+              "last_seq": 13
+            },
+            "digest": "sha256:110a8ae55b68b71c1bee20343d360ea6f3041f89ed2a7cf0df8448acb78caa96",
+            "payload": {
+              "kind": "user",
+              "text": "Continue without tools"
+            }
+          },
+          {
+            "entry_id": "fact:15:sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "kind": "assistant",
+            "fact_seq": 15,
+            "source_span": {
+              "first_seq": 15,
+              "last_seq": 15
+            },
+            "digest": "sha256:ea2a34009f35763706e0fd18ad0c15f7466f8947d59288f5ce7ea63e17d5b44e",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:16:sha256:8c107c7fd6fa65d878670bde26597ef33f646b255fc5e7ab40cdb67b95f558af",
+            "kind": "turn_complete",
+            "fact_seq": 16,
+            "source_span": {
+              "first_seq": 16,
+              "last_seq": 16
+            },
+            "digest": "sha256:8c107c7fd6fa65d878670bde26597ef33f646b255fc5e7ab40cdb67b95f558af",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 15,
+                "digest": "29cb520a4a75045604c0c78b018c0fcd02bbf35a020ff00ba18f74b217465d59"
+              }
+            }
+          },
+          {
+            "entry_id": "fact:17:sha256:a6ac949df1e6c33ddab8160b780663a8219453e29275fc6924cca4d122851262",
+            "kind": "compaction",
+            "fact_seq": 17,
+            "source_span": {
+              "first_seq": 17,
+              "last_seq": 17
+            },
+            "digest": "sha256:a6ac949df1e6c33ddab8160b780663a8219453e29275fc6924cca4d122851262",
+            "payload": {
+              "kind": "compaction",
+              "summary": "## Goal\nFORK TOOL HISTORY\n\n## Summary\nFORK-FIXTURE-SUMMARY-OR-REPLY\n\n## Compaction source\n[Full output artifact: aster://tool-output/compaction/46ca6b4fc0c4a42c877e1f26f20bdf9e472900316d975bc15e8e2133b82c207a — historical public context, not new observations. Continue the original task from retained context. Only if a prior observation is missing, search (mode=grep, path=this URI) for that exact observation, then read matching line ranges.]",
+              "kept_lines": 0
+            }
+          },
+          {
+            "entry_id": "fact:18:sha256:2ee0aade2f51cecbf52d612bb071927f0158ecf5f7efa5f010a1af22c61c46d3",
+            "kind": "user",
+            "fact_seq": 18,
+            "source_span": {
+              "first_seq": 18,
+              "last_seq": 18
+            },
+            "digest": "sha256:2ee0aade2f51cecbf52d612bb071927f0158ecf5f7efa5f010a1af22c61c46d3",
+            "payload": {
+              "kind": "user",
+              "text": "Continue after compact without tools"
+            }
+          },
+          {
+            "entry_id": "fact:20:sha256:87563d505737dc669c1f6c3197b6234677d17c57f67d1e0bfe73429012770e4c",
+            "kind": "assistant",
+            "fact_seq": 20,
+            "source_span": {
+              "first_seq": 20,
+              "last_seq": 20
+            },
+            "digest": "sha256:87563d505737dc669c1f6c3197b6234677d17c57f67d1e0bfe73429012770e4c",
+            "payload": {
+              "kind": "assistant",
+              "text": "FORK-FIXTURE-SUMMARY-OR-REPLY"
+            }
+          },
+          {
+            "entry_id": "fact:21:sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613",
+            "kind": "turn_complete",
+            "fact_seq": 21,
+            "source_span": {
+              "first_seq": 21,
+              "last_seq": 21
+            },
+            "digest": "sha256:e7ac63ee43124bc99062bb4ece5c2933f126a95dd898852dd8a31b1b09a95613",
+            "payload": {
+              "kind": "turn_complete",
+              "terminal": "narrative",
+              "effect_digest": null,
+              "forced_stop": null,
+              "log_cut": {
+                "seq": 20,
+                "digest": "8e7ad7f2265ab9135a5ba3a5709395dd8f662054b372856cf42e3bd071487e5a"
+              }
+            }
+          }
+        ],
+        "next_cursor": null,
+        "source_cut": {
+          "seq": 21,
+          "digest": "b5a2e875a4c6121735712fcdc663d73054b007ff7ea2749e23a50d52d630e070"
+        }
+      },
+      "requests_before_fork": 5,
+      "requests_after_reopen": 5,
+      "fixture_errors": [],
+      "observed": true
+    }
+  ]
+}

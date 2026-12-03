@@ -1,0 +1,41 @@
+140×40 cursor 36 6
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/a/t/t/aster-hierarchy-bo5hmike/workspace
+
+
+     ❯ Inspect the test inputs and run the supplied check.                                                                       8:53 AM
+
+
+     ◈ Read 2 files
+     ◆ Run ./sample.sh  511ms
+
+     TOOL-HIERARCHY-SETTLED                                                                                                      8:53 AM
+
+     Worked for 0.9s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   →  Add a follow-up
+
+  Σ 0 tokens                                                                                                       mock/UX fixture · YOLO
+
+  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

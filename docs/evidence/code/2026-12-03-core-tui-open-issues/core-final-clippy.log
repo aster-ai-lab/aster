@@ -1,0 +1,737 @@
+    Blocking waiting for file lock on build directory
+    Checking aster-core v9.3.9 (/Volumes/GXF-Q-8T/aster/crates/code/core)
+warning: unused import: `SearchConfig`
+ --> crates/code/core/src/tools/builtin/web_search.rs:8:21
+  |
+8 | use crate::config::{SearchConfig, SearchEngineConfig};
+  |                     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/code/core/src/tools/builtin/web_search.rs:661:13
+    |
+661 |         let mut engine_selection_source = if requested.is_some() {
+    |             ----^^^^^^^^^^^^^^^^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/code/core/src/tools/builtin/web_search.rs:745:13
+    |
+745 |         let mut plan = match EngineTierPlan::new(
+    |             ----^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: associated function `observed_mutations` is never used
+  --> crates/code/core/src/goal_control/facts/run/continuation.rs:26:19
+   |
+25 | impl ContinuationSource {
+   | ----------------------- associated function in this implementation
+26 |     pub(crate) fn observed_mutations(
+   |                   ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `with_scheduler_quota_from` is never used
+   --> crates/code/core/src/llm/admission.rs:338:19
+    |
+257 | impl ModelGenerationAdmission {
+    | ----------------------------- method in this implementation
+...
+338 |     pub(crate) fn with_scheduler_quota_from(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `uses_anthropic_messages_api` is never used
+   --> crates/code/core/src/llm/factory.rs:258:15
+    |
+258 | pub(crate) fn uses_anthropic_messages_api(provider: &str, base_url: Option<&str>) -> bool {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lines` is never used
+   --> crates/code/core/src/porcelain.rs:499:21
+    |
+499 | pub(crate) async fn lines(root: &Path) -> Option<Vec<String>> {
+    |                     ^^^^^
+
+warning: associated function `new` is never used
+   --> crates/code/core/src/tools/types.rs:332:8
+    |
+330 | impl ModelGenerationPermitReservation {
+    | ------------------------------------- associated function in this implementation
+331 |     /// Called from the `dynamic-workflow` surface.
+332 |     fn new(permit: Arc<crate::llm::ModelGenerationPermit>) -> Self {
+    |        ^^^
+
+warning: method `with_model_generation_permit` is never used
+   --> crates/code/core/src/tools/types.rs:907:19
+    |
+420 | impl ToolContext {
+    | ---------------- method in this implementation
+...
+907 |     pub(crate) fn with_model_generation_permit(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated functions `default_catalog` and `default_catalog_with_engine` are never used
+   --> crates/code/core/src/workspace/retrieval/catalog.rs:324:19
+    |
+190 | impl WorkspaceChunkCatalog {
+    | -------------------------- associated functions in this implementation
+...
+324 |     pub(crate) fn default_catalog() -> Arc<Self> {
+    |                   ^^^^^^^^^^^^^^^
+...
+332 |     pub(crate) fn default_catalog_with_engine(engine: WorkspaceLexicalEngine) -> Arc<Self> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: this function has too many arguments (8/7)
+   --> crates/code/core/src/agent/tool_completion_runtime.rs:351:5
+    |
+351 | /     pub(crate) fn record_native_artifact_verification(
+352 | |         &self,
+353 | |         call: &ToolCall,
+354 | |         result: &aster_effect::ToolExecutionResultV1,
+...   |
+359 | |         nested: Option<&crate::harness_loop::MutationLedger>,
+360 | |     ) {
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#too_many_arguments
+    = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: this function has too many arguments (8/7)
+   --> crates/code/core/src/agent_api/conversation_runtime/host_events.rs:194:1
+    |
+194 | / pub(super) async fn emit_gated(
+195 | |     tx: &mpsc::Sender<AgentEvent>,
+196 | |     settled: &anyhow::Result<aster_effect::Settlement<aster_effect::CodingView>>,
+197 | |     mapped: &std::result::Result<AgentResult, anyhow::Error>,
+...   |
+202 | |     response_meta: Option<crate::llm::LlmResponseMeta>,
+203 | | ) {
+    | |_^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#too_many_arguments
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+  --> crates/code/core/src/agent_api/hook_control.rs:45:10
+   |
+45 |       ) -> Option<(
+   |  __________^
+46 | |         Option<Arc<crate::hooks::Hook>>,
+47 | |         Option<Arc<dyn crate::hooks::HookHandler>>,
+48 | |     )> {
+   | |______^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#type_complexity
+   = note: `#[warn(clippy::type_complexity)]` on by default
+
+warning: using `contains()` instead of `iter().any()` is more efficient
+  --> crates/code/core/src/capability/feature_stage.rs:84:41
+   |
+84 |         .find(|spec| spec.id == name || spec.legacy_aliases.iter().any(|alias| *alias == name))
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `spec.legacy_aliases.contains(&name)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_contains
+   = note: `#[warn(clippy::manual_contains)]` on by default
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> crates/code/core/src/core_event_log.rs:127:9
+    |
+127 | /         Ok(digest_json(CORE_LOG_ENTRY_DIGEST_DOMAIN_V1, &identity)
+128 | |             .map_err(|error| CoreEventLogError::Serialization(error.to_string()))?)
+    | |___________________________________________________________________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#needless_question_mark
+    = note: `#[warn(clippy::needless_question_mark)]` on by default
+help: remove the enclosing `Ok` and `?` operator
+    |
+127 ~         digest_json(CORE_LOG_ENTRY_DIGEST_DOMAIN_V1, &identity)
+128 ~             .map_err(|error| CoreEventLogError::Serialization(error.to_string()))
+    |
+
+warning: this `impl` can be derived
+  --> crates/code/core/src/durable_memory_vec/management.rs:27:1
+   |
+27 | / impl Default for MemoryInspectionLayer {
+28 | |     fn default() -> Self {
+29 | |         Self::Durable
+30 | |     }
+31 | | }
+   | |_^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#derivable_impls
+   = note: `#[warn(clippy::derivable_impls)]` on by default
+help: replace the manual implementation with a derive attribute and mark the default variant
+   |
+16 ~         #[derive(Default)]
+17 ~ pub enum $name { $(#[serde(rename = $wire)] #[default]
+18 | $variant),+ }
+   |
+
+warning: this function has too many arguments (8/7)
+   --> crates/code/core/src/goal_control/facts/settle.rs:119:1
+    |
+119 | / pub(crate) fn prepare_settlement(
+120 | |     facts: &[Fact],
+121 | |     session_id: &str,
+122 | |     workspace: &WorkspaceRef,
+...   |
+127 | |     feedback: Option<GoalStepFeedback>,
+128 | | ) -> Result<Option<NewFact>, GoalControlError> {
+    | |______________________________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#too_many_arguments
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+   --> crates/code/core/src/hooks/engine.rs:155:10
+    |
+155 |     ) -> Option<(Option<Arc<Hook>>, Option<Arc<dyn HookHandler>>)> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#type_complexity
+
+warning: this `impl` can be derived
+  --> crates/code/core/src/hooks/policy.rs:35:1
+   |
+35 | / impl Default for HookAdmissionPolicy {
+36 | |     fn default() -> Self {
+37 | |         Self {
+38 | |             managed_only: false,
+...  |
+41 | | }
+   | |_^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#derivable_impls
+help: replace the manual implementation with a derive attribute
+   |
+30 + #[derive(Default)]
+31 | pub struct HookAdmissionPolicy {
+   |
+
+warning: `format!` in `format!` args
+    --> crates/code/core/src/llm/structured.rs:1165:13
+     |
+1165 | /             format!(
+1166 | |                 "{}{}Call `{}` once with schema-valid arguments; no extra text.{}{}",
+1167 | |                 base,
+1168 | |                 if base.is_empty() { "" } else { "\n\n" },
+...    |
+1175 | |                 envelope_instruction
+1176 | |             )
+     | |_____________^
+     |
+     = help: combine the `format!(..)` arguments with the outer `format!(..)` call
+     = help: or consider changing `format!` to `format_args!`
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#format_in_format_args
+     = note: `#[warn(clippy::format_in_format_args)]` on by default
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+   --> crates/code/core/src/porcelain/identity.rs:490:6
+    |
+490 | ) -> Option<(Vec<(std::ffi::OsString, libc::stat)>, bool, bool)> {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#type_complexity
+
+warning: manual implementation of `.is_multiple_of()`
+  --> crates/code/core/src/schedule/cron.rs:44:61
+   |
+44 |                 value >= span.start && value <= span.end && (value - span.start) % span.step == 0
+   |                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace with: `(value - span.start).is_multiple_of(span.step)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_is_multiple_of
+   = note: `#[warn(clippy::manual_is_multiple_of)]` on by default
+
+warning: file opened with `create`, but `truncate` behavior not defined
+   --> crates/code/core/src/schedule/store.rs:115:14
+    |
+115 |             .create(true)
+    |              ^^^^^^^^^^^^- help: add: `.truncate(true)`
+    |
+    = help: if you intend to overwrite an existing file entirely, call `.truncate(true)`
+    = help: if you instead know that you may want to keep some parts of the old file, call `.truncate(false)`
+    = help: alternatively, use `.append(true)` to append to the file instead of overwriting it
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#suspicious_open_options
+    = note: `#[warn(clippy::suspicious_open_options)]` on by default
+
+warning: this function has too many arguments (10/7)
+   --> crates/code/core/src/tools/builtin/background.rs:164:5
+    |
+164 | /     fn new(
+165 | |         name: String,
+166 | |         task_id: String,
+167 | |         source_run: String,
+...   |
+174 | |         tracker: Option<Arc<crate::subagent_task_tracker::InMemorySubagentTaskTracker>>,
+175 | |     ) -> Self {
+    | |_____________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#too_many_arguments
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> crates/code/core/src/tools/builtin/bm25/mod.rs:849:39
+    |
+849 |     (escape_control_chars_for_display(&truncated), discarded)
+    |                                       ^^^^^^^^^^ help: change this to: `truncated`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#needless_borrow
+    = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: this call to `as_ref` does nothing
+   --> crates/code/core/src/tools/builtin/safe_http.rs:503:43
+    |
+503 |         match query_doh_endpoint(&client, endpoint.as_ref(), host, port).await {
+    |                                           ^^^^^^^^^^^^^^^^^ help: try: `endpoint`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#useless_asref
+    = note: `#[warn(clippy::useless_asref)]` on by default
+
+warning: this `if` statement can be collapsed
+   --> crates/code/core/src/workspace/manifest/scanner.rs:328:5
+    |
+328 | /     if !sources_only {
+329 | |         if append_personal_kb_files(root, &mut files, is_cancelled).is_none() {
+330 | |             return Ok(None);
+331 | |         }
+332 | |     }
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_if
+    = note: `#[warn(clippy::collapsible_if)]` on by default
+help: collapse nested if block
+    |
+328 ~     if !sources_only
+329 ~         && append_personal_kb_files(root, &mut files, is_cancelled).is_none() {
+330 |             return Ok(None);
+331 ~         }
+    |
+
+warning: this function has too many arguments (8/7)
+  --> crates/code/core/src/workspace/retrieval/hybrid_query.rs:51:1
+   |
+51 | / pub(crate) async fn hybrid_search(
+52 | |     catalog: Arc<WorkspaceChunkCatalog>,
+53 | |     runtime: Option<&WorkspaceRetrievalRuntime>,
+54 | |     persistent: Option<Arc<super::WorkspacePersistentIndex>>,
+...  |
+65 | |     WorkspaceRetrievalError,
+66 | | > {
+   | |_^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#too_many_arguments
+
+warning: stripping a prefix manually
+   --> crates/code/core/src/workspace/retrieval/rerank.rs:632:33
+    |
+632 |                     let after = &rest[identifier.len()..];
+    |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: the prefix was tested here
+   --> crates/code/core/src/workspace/retrieval/rerank.rs:631:17
+    |
+631 |                 if rest.starts_with(identifier) {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_strip
+    = note: `#[warn(clippy::manual_strip)]` on by default
+help: try using the `strip_prefix` method
+    |
+631 ~                 if let Some(after) = rest.strip_prefix(identifier) {
+632 ~                     if after.is_empty()
+    |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> crates/code/core/src/workspace/source_snapshot.rs:166:9
+    |
+166 | /         Ok(
+167 | |             digest_json(WORKSPACE_SOURCE_SNAPSHOT_DIGEST_DOMAIN_V1, &identity)
+168 | |                 .map_err(|error| WorkspaceSourceSnapshotError::Serialization(error.to_string()))?,
+169 | |         )
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#needless_question_mark
+help: remove the enclosing `Ok` and `?` operator
+    |
+166 ~         digest_json(WORKSPACE_SOURCE_SNAPSHOT_DIGEST_DOMAIN_V1, &identity)
+167 ~                 .map_err(|error| WorkspaceSourceSnapshotError::Serialization(error.to_string()))
+    |
+
+warning: unreachable pattern
+   --> crates/code/core/src/tools/builtin/bash.rs:262:13
+    |
+258 |             ToolStreamEvent::OutputDelta(delta) => {
+    |             ----------------------------------- matches all the relevant values
+...
+262 |             other => panic!("unexpected {other:?}"),
+    |             ^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> crates/code/core/src/tools/builtin/bash.rs:275:13
+    |
+274 |             ToolStreamEvent::OutputDelta(delta) => assert_eq!(delta, "tail"),
+    |             ----------------------------------- matches all the relevant values
+275 |             other => panic!("unexpected {other:?}"),
+    |             ^^^^^ no value can reach this
+
+warning: `aster-core` (lib) generated 30 warnings (run `cargo clippy --fix --lib -p aster-core -- --no-deps` to apply 13 suggestions)
+warning: unused variable: `rerank_mode`
+   --> crates/code/core/examples/workspace_retrieval_benchmark.rs:220:9
+    |
+220 |     let rerank_mode = rerank.mode;
+    |         ^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rerank_mode`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `aster-core` (example "workspace_retrieval_benchmark") generated 1 warning (run `cargo clippy --fix --example "workspace_retrieval_benchmark" -p aster-core -- --no-deps` to apply 1 suggestion)
+warning: struct `CountingScopedWorkflowTool` is never constructed
+  --> crates/code/core/src/agent_api/tests/fixtures.rs:17:19
+   |
+17 | pub(crate) struct CountingScopedWorkflowTool {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: this manual char comparison can be written more succinctly
+   --> crates/code/core/examples/terminal_bench_runner.rs:247:15
+    |
+247 |     raw.split(|ch| ch == ':' || ch == '\n')
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using an array of `char`: `[':', '\n']`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_pattern_char_comparison
+    = note: `#[warn(clippy::manual_pattern_char_comparison)]` on by default
+
+warning: writing `&PathBuf` instead of `&Path` involves a new object where a slice will do
+   --> crates/code/core/examples/terminal_bench_runner.rs:313:38
+    |
+313 | fn resolve_required_paths(workspace: &PathBuf, paths: &[PathBuf]) -> Vec<PathBuf> {
+    |                                      ^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#ptr_arg
+    = note: `#[warn(clippy::ptr_arg)]` on by default
+help: change this to
+    |
+313 - fn resolve_required_paths(workspace: &PathBuf, paths: &[PathBuf]) -> Vec<PathBuf> {
+313 + fn resolve_required_paths(workspace: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+    |
+
+warning: this function has too many arguments (9/7)
+   --> crates/code/core/examples/terminal_bench_runner.rs:431:1
+    |
+431 | / fn host_admission_step(
+432 | |     bound_digests: &mut HashSet<String>,
+433 | |     budget: &mut HostAdmissionBudget,
+434 | |     gate_digest: Option<&str>,
+...   |
+440 | |     require_privacy_isolation: bool,
+441 | | ) -> HostAdmissionStep {
+    | |______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#too_many_arguments
+    = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: `aster-core` (example "terminal_bench_runner") generated 3 warnings (run `cargo clippy --fix --example "terminal_bench_runner" -p aster-core -- --no-deps` to apply 1 suggestion)
+warning: called `.err().expect()` on a `Result` value
+   --> crates/code/core/tests/transcript_concurrent_reads.rs:107:10
+    |
+107 |           .err()
+    |  __________^
+108 | |         .expect("a foreign writer must refuse the read");
+    | |_______________^ help: try: `expect_err`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#err_expect
+    = note: `#[warn(clippy::err_expect)]` on by default
+
+warning: `aster-core` (test "transcript_concurrent_reads") generated 1 warning (run `cargo clippy --fix --test "transcript_concurrent_reads" -p aster-core -- --no-deps` to apply 1 suggestion)
+warning: this `MutexGuard` is held across an await point
+  --> crates/code/core/src/agent_api/goal_facade/tests/execution/language.rs:58:9
+   |
+58 |     let systems = client.systems.lock().unwrap();
+   |         ^^^^^^^
+   |
+   = help: consider using an async-aware `Mutex` type or ensuring the `MutexGuard` is dropped before calling `await`
+note: these are all the await points this lock is held through
+  --> crates/code/core/src/agent_api/goal_facade/tests/execution/language.rs:64:21
+   |
+64 |     session.close().await;
+   |                     ^^^^^
+65 |     agent.close().await;
+   |                   ^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#await_holding_lock
+   = note: `#[warn(clippy::await_holding_lock)]` on by default
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+  --> crates/code/core/tests/support/provider_usage.rs:63:6
+   |
+63 |   ) -> (
+   |  ______^
+64 | |     Vec<Value>,
+65 | |     Option<u64>,
+66 | |     Option<u64>,
+67 | |     Option<u64>,
+68 | |     Option<u64>,
+69 | | ) {
+   | |_^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#type_complexity
+   = note: `#[warn(clippy::type_complexity)]` on by default
+
+warning: `aster-core` (test "test_model_usage_accounting") generated 1 warning
+warning: using `clone` on type `TaskStatus` which implements the `Copy` trait
+   --> crates/code/core/tests/test_control_loop_deepseek_e2e.rs:414:5
+    |
+414 | /     goal.plan
+415 | |         .as_ref()
+416 | |         .unwrap()
+417 | |         .steps
+...   |
+421 | |         .status
+422 | |         .clone()
+    | |________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#clone_on_copy
+    = note: `#[warn(clippy::clone_on_copy)]` on by default
+help: try removing the `clone` call
+    |
+414 ~     goal.plan
+415 +         .as_ref()
+416 +         .unwrap()
+417 +         .steps
+418 +         .iter()
+419 +         .find(|task| task.id == step)
+420 +         .unwrap()
+421 +         .status
+    |
+
+warning: `aster-core` (test "test_control_loop_deepseek_e2e") generated 1 warning (run `cargo clippy --fix --test "test_control_loop_deepseek_e2e" -p aster-core -- --no-deps` to apply 1 suggestion)
+warning: this `MutexGuard` is held across an await point
+    --> crates/code/core/src/agent_api/tests/fact_log/convergence.rs:1616:9
+     |
+1616 |     let requests = seen.lock().unwrap();
+     |         ^^^^^^^^
+     |
+     = help: consider using an async-aware `Mutex` type or ensuring the `MutexGuard` is dropped before calling `await`
+note: these are all the await points this lock is held through
+    --> crates/code/core/src/agent_api/tests/fact_log/convergence.rs:1653:21
+     |
+1653 |     session.close().await;
+     |                     ^^^^^
+1654 |     agent.close().await;
+     |                   ^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#await_holding_lock
+
+warning: this `MutexGuard` is held across an await point
+   --> crates/code/core/src/agent_api/tests/fact_log/execution_target.rs:252:13
+    |
+252 |         let requests = client.requests.lock().unwrap();
+    |             ^^^^^^^^
+    |
+    = help: consider using an async-aware `Mutex` type or ensuring the `MutexGuard` is dropped before calling `await`
+note: these are all the await points this lock is held through
+   --> crates/code/core/src/agent_api/tests/fact_log/execution_target.rs:293:25
+    |
+293 |         session.close().await;
+    |                         ^^^^^
+294 |         agent.close().await;
+    |                       ^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#await_holding_lock
+
+warning: this `MutexGuard` is held across an await point
+   --> crates/code/core/src/agent_api/tests/read_only_delivery.rs:225:9
+    |
+225 |     let requests = client.requests.lock().unwrap();
+    |         ^^^^^^^^
+    |
+    = help: consider using an async-aware `Mutex` type or ensuring the `MutexGuard` is dropped before calling `await`
+note: these are all the await points this lock is held through
+   --> crates/code/core/src/agent_api/tests/read_only_delivery.rs:243:21
+    |
+243 |     session.close().await;
+    |                     ^^^^^
+244 |     agent.close().await;
+    |                   ^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#await_holding_lock
+
+warning: this `MutexGuard` is held across an await point
+   --> crates/code/core/src/agent_api/tests/read_only_delivery.rs:294:13
+    |
+294 |         let requests = client.requests.lock().unwrap();
+    |             ^^^^^^^^
+    |
+    = help: consider using an async-aware `Mutex` type or ensuring the `MutexGuard` is dropped before calling `await`
+note: these are all the await points this lock is held through
+   --> crates/code/core/src/agent_api/tests/read_only_delivery.rs:301:25
+    |
+301 |         session.close().await;
+    |                         ^^^^^
+302 |         agent.close().await;
+    |                       ^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#await_holding_lock
+
+warning: useless conversion to the same type: `std::pin::Pin<std::boxed::Box<futures::stream::Iter<std::vec::IntoIter<std::result::Result<bytes::Bytes, anyhow::Error>>>>>`
+  --> crates/code/core/tests/codex_login_roundtrip.rs:65:26
+   |
+65 |               byte_stream: Pin::from(Box::pin(futures::stream::iter(vec![Ok(
+   |  __________________________^
+66 | |                 bytes::Bytes::from(self.reply.clone()),
+67 | |             )]))),
+   | |_________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#useless_conversion
+   = note: `#[warn(clippy::useless_conversion)]` on by default
+help: consider removing `Pin::from()`
+   |
+65 ~             byte_stream: Box::pin(futures::stream::iter(vec![Ok(
+66 +                 bytes::Bytes::from(self.reply.clone()),
+67 ~             )])),
+   |
+
+warning: `aster-core` (test "codex_login_roundtrip") generated 1 warning (run `cargo clippy --fix --test "codex_login_roundtrip" -p aster-core -- --no-deps` to apply 1 suggestion)
+warning: using `contains()` instead of `iter().any()` is more efficient
+  --> crates/code/core/src/config/forced_layer.rs:94:13
+   |
+94 | /             first
+95 | |                 .withheld_host_blocks
+96 | |                 .iter()
+97 | |                 .any(|name| *name == "sandbox"),
+   | |_______________________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_contains
+help: try
+   |
+94 ~             first
+95 ~                 .withheld_host_blocks.contains(&"sandbox"),
+   |
+
+warning: items after a test module
+    --> crates/code/core/src/durable_memory_vec.rs:1113:1
+     |
+1113 |   mod multi_session_lock_tests {
+     |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+1171 | / fn rrf_merge(
+1172 | |     fts: Vec<(String, f32)>,
+1173 | |     semantic: Vec<(String, f32)>,
+1174 | |     limit: usize,
+1175 | | ) -> Vec<(String, f32)> {
+     | |_______________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#items_after_test_module
+     = note: `#[warn(clippy::items_after_test_module)]` on by default
+     = help: move the items to before the test module was defined
+
+warning: unnecessary use of `clone` to create a slice from a reference
+    --> crates/code/core/src/fact_control/tool_history_tests.rs:1791:21
+     |
+1791 |                     &[contract.clone()],
+     |                     ^^^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&contract)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#cloned_ref_to_slice_refs
+     = note: `#[warn(clippy::cloned_ref_to_slice_refs)]` on by default
+
+warning: field assignment outside of initializer for an instance created with Default::default()
+   --> crates/code/core/src/llm/codex_login/account.rs:685:9
+    |
+685 |         config.default_model = Some("mock/m".to_string());
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `config::CodeConfig { default_model: Some("mock/m".to_string()), ..Default::default() }` and removing relevant reassignments
+   --> crates/code/core/src/llm/codex_login/account.rs:684:9
+    |
+684 |         let mut config = crate::CodeConfig::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#field_reassign_with_default
+    = note: `#[warn(clippy::field_reassign_with_default)]` on by default
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+ --> crates/code/core/src/llm/model_discovery_tests.rs:9:12
+  |
+9 |     calls: Mutex<Vec<(String, Vec<(String, String)>)>>,
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#type_complexity
+
+warning: field assignment outside of initializer for an instance created with Default::default()
+   --> crates/code/core/src/llm/quark_account.rs:264:9
+    |
+264 |         config.default_model = Some("other/model".to_string());
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `config::CodeConfig { default_model: Some("other/model".to_string()), ..Default::default() }` and removing relevant reassignments
+   --> crates/code/core/src/llm/quark_account.rs:263:9
+    |
+263 |         let mut config = CodeConfig::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#field_reassign_with_default
+
+warning: field assignment outside of initializer for an instance created with Default::default()
+  --> crates/code/core/src/permissions/posture_tests.rs:57:9
+   |
+57 |         config.permission_checker = Some(Arc::new(policy_for_posture(posture)));
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `agent::AgentConfig { permission_checker: Some(Arc::new(policy_for_posture(posture))), confirmation_manager: Some(Arc::new(ConfirmationManager::new(
+                  ConfirmationPolicy::enabled(),
+                  tokio::sync::broadcast::channel(8).0,
+              ))), ..Default::default() }` and removing relevant reassignments
+  --> crates/code/core/src/permissions/posture_tests.rs:56:9
+   |
+56 |         let mut config = crate::agent::AgentConfig::default();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#field_reassign_with_default
+
+warning: the following explicit lifetimes could be elided: 'a
+  --> crates/code/core/src/tools/builtin/bash/windows_shell.rs:54:44
+   |
+54 | pub(crate) fn first_usable_host_powershell<'a>(
+   |                                            ^^
+55 |     candidates: &'a [std::path::PathBuf],
+   |                  ^^
+56 |     usable: impl Fn(&std::path::Path) -> bool,
+57 | ) -> Option<&'a std::path::PathBuf> {
+   |              ^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#needless_lifetimes
+   = note: `#[warn(clippy::needless_lifetimes)]` on by default
+help: elide the lifetimes
+   |
+54 ~ pub(crate) fn first_usable_host_powershell(
+55 ~     candidates: &[std::path::PathBuf],
+56 |     usable: impl Fn(&std::path::Path) -> bool,
+57 ~ ) -> Option<&std::path::PathBuf> {
+   |
+
+warning: this manual char comparison can be written more succinctly
+  --> crates/code/core/src/tools/builtin/bash/windows_shell.rs:71:17
+   |
+71 |         .rsplit(|character| character == '\\' || character == '/')
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using an array of `char`: `['\\', '/']`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_pattern_char_comparison
+   = note: `#[warn(clippy::manual_pattern_char_comparison)]` on by default
+
+warning: this assertion has a constant value
+    --> crates/code/core/src/tools/builtin/bash/tests.rs:3238:5
+     |
+3238 |     assert!(DEFAULT_TIMEOUT_MS >= 600_000);
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: consider moving this into a const block: `const { assert!(..) }`
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#assertions_on_constants
+     = note: `#[warn(clippy::assertions_on_constants)]` on by default
+
+warning: this assertion has a constant value
+    --> crates/code/core/src/tools/builtin/bash/tests.rs:3240:5
+     |
+3240 |     assert!(PROGRESS_HARD_CEILING_MS > IDLE_TIMEOUT_MS);
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: consider moving this into a const block: `const { assert!(..) }`
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#assertions_on_constants
+
+warning: `aster-core` (lib test) generated 42 warnings (23 duplicates) (run `cargo clippy --fix --lib -p aster-core --tests -- --no-deps` to apply 5 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 1m 03s

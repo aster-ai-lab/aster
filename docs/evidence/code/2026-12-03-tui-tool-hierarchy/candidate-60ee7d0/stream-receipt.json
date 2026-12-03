@@ -1,0 +1,19 @@
+{
+  "toolCallId": "call_2d93e6ba3eae4e61be8bd86b27fbedc9",
+  "status": "completed",
+  "rawOutput": {
+    "type": "Bash",
+    "output": "LIVE-ONE\nLIVE-TWO\nLIVE-THREE\nLIVE-FOUR\nLIVE-END\n",
+    "output_for_prompt": "LIVE-ONE\nLIVE-TWO\nLIVE-THREE\nLIVE-FOUR\nLIVE-END\n",
+    "exit_code": 0,
+    "command": "printf 'LIVE-ONE\\nLIVE-TWO\\nLIVE-THREE\\nLIVE-FOUR\\n'; while [ ! -f ../.fixture-release ]; do sleep 0.2; done; printf 'LIVE-END\\n'",
+    "truncated": false,
+    "signal": null,
+    "timed_out": false,
+    "description": null,
+    "current_dir": "",
+    "output_file": "",
+    "total_bytes": 48,
+    "discarded_bytes": 0
+  }
+}

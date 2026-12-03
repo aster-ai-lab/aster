@@ -1,0 +1,3 @@
+compacted none passed False AssertionError({'jsonrpc': '2.0', 'id': 6, 'error': {'code': -32602, 'message': 'Invalid params', 'data': 'Session error: session fork: fact key model:3:0 was reused with a different payload'}})
+compacted before passed False
+compacted after passed False

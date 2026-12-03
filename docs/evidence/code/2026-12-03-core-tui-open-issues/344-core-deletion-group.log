@@ -1,0 +1,8 @@
+
+running 4 tests
+test verification::deletion_tests::deletion_check_binds_host_report_and_completes ... ok
+test verification::deletion_tests::deletion_check_refuses_partial_stale_mixed_and_declared_suite_cases ... ok
+test verification::deletion_tests::worktree_creation_check_verifies_only_the_exact_live_git_directory ... ok
+test verification::deletion_tests::worktree_removal_binds_a_directory_path_with_a_trailing_separator ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6202 filtered out; finished in 0.43s

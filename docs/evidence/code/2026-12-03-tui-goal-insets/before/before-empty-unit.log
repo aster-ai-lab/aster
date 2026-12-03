@@ -1,0 +1,19 @@
+
+running 1 test
+test app::agent_view::composer_layout_tests::running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize ... FAILED
+
+failures:
+
+---- app::agent_view::composer_layout_tests::running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize stdout ----
+
+thread 'app::agent_view::composer_layout_tests::running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize' (3924236) panicked at crates/terminal/crates/codegen/aster-pager/src/app/agent_view/composer_layout_tests.rs:141:9:
+assertion `left == right` failed: 140×42
+  left: 37
+ right: 36
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    app::agent_view::composer_layout_tests::running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10469 filtered out; finished in 0.12s

@@ -1,0 +1,133 @@
+{
+  "build_id": "aster-cli-pair-v1:8170ead15edd9eee1324dbdef72d73bc0fcec36a:aarch64-apple-darwin",
+  "acp_version": "9.3.10",
+  "cli_version": "aster 0.4.11 (bedbeb9e4265)",
+  "checks": [
+    {
+      "profile": "terminal-opt-in",
+      "initialize_count": 1,
+      "initialize_meta": {
+        "aster/englishUi": true
+      },
+      "ordinary": {
+        "user_text": "请只回复这行中文确认文字，不要调用工具。",
+        "loopback_saw_original_text": true,
+        "assistant_text": "已确认，原始中文回复保持完整。",
+        "output_language": "zh-CN"
+      },
+      "durable_goal": {
+        "description": "用中文复核子任务超时后的续写和回执",
+        "step": "先复核冷恢复前写入记录",
+        "criterion": "核对完整的写入回执"
+      },
+      "active_status": {
+        "text": "Goal in progress.\nCompleted 0 of 1 steps.\nNext: 先复核冷恢复前写入记录",
+        "steps": [
+          {
+            "label": "先复核冷恢复前写入记录",
+            "status": "pending"
+          }
+        ],
+        "output_language": "zh-CN"
+      },
+      "blocked_status": {
+        "text": "Goal not complete yet.\nCompleted 0 of 1 steps.\nExecution records need review before work can continue.",
+        "steps": [
+          {
+            "label": "先复核冷恢复前写入记录",
+            "status": "pending"
+          }
+        ],
+        "output_language": "zh-CN"
+      },
+      "cancelled_status": {
+        "text": "Goal cancelled.\nCompleted 0 of 1 steps.\nUse /new to start a different goal or ordinary work.",
+        "steps": [
+          {
+            "label": "先复核冷恢复前写入记录",
+            "status": "cancelled"
+          }
+        ],
+        "output_language": "zh-CN"
+      },
+      "blocked_effect": {
+        "kind": "tool_effect_unresolved",
+        "same_session": true,
+        "automatic_recovery": false,
+        "original_child_write_preserved": true,
+        "later_write_denied": true
+      },
+      "cancelled_durable_state": "cancelled",
+      "model_requests": [
+        "ordinary-chinese",
+        "parent",
+        "child",
+        "child",
+        "parent",
+        "parent"
+      ]
+    },
+    {
+      "profile": "generic-host",
+      "initialize_count": 1,
+      "initialize_meta": null,
+      "ordinary": {
+        "user_text": "请只回复这行中文确认文字，不要调用工具。",
+        "loopback_saw_original_text": true,
+        "assistant_text": "已确认，原始中文回复保持完整。",
+        "output_language": "zh-CN"
+      },
+      "durable_goal": {
+        "description": "用中文复核子任务超时后的续写和回执",
+        "step": "先复核冷恢复前写入记录",
+        "criterion": "核对完整的写入回执"
+      },
+      "active_status": {
+        "text": "目标进行中\n已完成 0/1 项。\n下一步：先复核冷恢复前写入记录",
+        "steps": [
+          {
+            "label": "先复核冷恢复前写入记录",
+            "status": "pending"
+          }
+        ],
+        "output_language": "zh-CN"
+      },
+      "blocked_status": {
+        "text": "目标尚未完成\n已完成 0/1 项。\n需要核对执行记录后继续。",
+        "steps": [
+          {
+            "label": "先复核冷恢复前写入记录",
+            "status": "pending"
+          }
+        ],
+        "output_language": "zh-CN"
+      },
+      "cancelled_status": {
+        "text": "目标已取消\n已完成 0/1 项。\n可新建会话开始其他任务。",
+        "steps": [
+          {
+            "label": "先复核冷恢复前写入记录",
+            "status": "cancelled"
+          }
+        ],
+        "output_language": "zh-CN"
+      },
+      "blocked_effect": {
+        "kind": "tool_effect_unresolved",
+        "same_session": true,
+        "automatic_recovery": false,
+        "original_child_write_preserved": true,
+        "later_write_denied": true
+      },
+      "cancelled_durable_state": "cancelled",
+      "model_requests": [
+        "ordinary-chinese",
+        "parent",
+        "child",
+        "child",
+        "parent",
+        "parent"
+      ]
+    }
+  ]
+}

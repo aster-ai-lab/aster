@@ -1,0 +1,1 @@
+做一个离线点歌网页，仅在当前空工作区创建 index.html、styles.css、app.js、demo.wav。不要联网或安装依赖。首页列出“示例曲”，用 audio 控件播放自行生成的 1 秒 440 Hz PCM WAV；显示两行时间码歌词并随播放高亮。允许用户分别选择本地 WAV 和 UTF-8 LRC，音频用对象 URL，歌词按 timeupdate 高亮当前行。为音频、音频上传、歌词上传、歌词容器分别使用 id="player"、id="audio-upload"、id="lyrics-upload"、id="lyrics"，当前歌词行标记 aria-current="true"。直接打开 index.html 即可使用。完成后检查 WAV 与 JavaScript 并简述产物。

@@ -1,0 +1,2 @@
+{"type": "metadata", "build_id": "aster-cli-pair-v1:c11bd556f067fdfcd4561bf93deea296f424839f:aarch64-apple-darwin", "acp_version": "9.3.9", "prompt": "帮我计算(1+1+4)/2*23等于多少", "deadline_seconds": 55, "model_ids": ["glm-02/glm-5.3"]}
+{"model": "glm-02/glm-5.3", "sample": 1, "outcome": "provider_error", "initialize_acp_ms": 91.0, "acp_session_created_ms": 430.2, "failure": "rate_or_quota", "elapsed_from_submit_ms": 676.8, "tool_steps": [], "permission_requests_rejected": 0, "acp_reported_generation_ms": null}

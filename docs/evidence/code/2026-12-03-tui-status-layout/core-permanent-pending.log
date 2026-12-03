@@ -1,0 +1,6 @@
+
+running 2 tests
+test agent::extra_agent_tests::cancellation_waits_for_cleanup_when_any_safe_read_capability_is_missing ... ok
+test agent_api::goal_facade::tests::execution::deadline::tool::automatic_deadline_retires_a_stalled_tool_and_keeps_the_session_available ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6204 filtered out; finished in 3.09s

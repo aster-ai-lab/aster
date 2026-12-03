@@ -1,0 +1,56 @@
+140×55 cursor 51 7
+
+  /p/t/aster-fork-pty-ohhr15vo/workspace
+
+
+     ❯ FORK TOOL HISTORY                                                                                                         8:35 AM
+
+
+     ◈ Read 1 file
+     ◆ Run printf 'typed failure'; exit 7  ✗
+       Command failed
+
+     FORK-SEED-ANSWER                                                                                                            8:35 AM
+
+
+     ❯ Keep the earlier tools                                                                                                    8:35 AM
+
+
+     FORK-FIXTURE-SUMMARY-OR-REPLY                                                                                               8:35 AM
+
+
+     ❯ Retain the compacted prefix                                                                                               8:35 AM
+
+
+     FORK-FIXTURE-SUMMARY-OR-REPLY                                                                                               8:35 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   → g
+
+  Σ 0 tokens                                                                                                              mock/gpt · YOLO
+
+  Enter:send  │  Shift+Enter/Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

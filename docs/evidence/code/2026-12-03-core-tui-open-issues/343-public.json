@@ -1,0 +1,254 @@
+{
+  "build_id": "aster-cli-pair-v1:03d348f6e7da7d9e84a1e9c3e405ccc28112dd2f:aarch64-apple-darwin",
+  "cases": [
+    {
+      "scope": "user",
+      "transport": "sse",
+      "requests": [
+        {
+          "http": "GET",
+          "target": "/legacy/events?exact=1",
+          "header": "legacy-header",
+          "rpc": null
+        },
+        {
+          "http": "POST",
+          "target": "/legacy/messages?sessionId=fixture",
+          "header": "legacy-header",
+          "rpc": "initialize"
+        },
+        {
+          "http": "POST",
+          "target": "/legacy/messages?sessionId=fixture",
+          "header": "legacy-header",
+          "rpc": "notifications/initialized"
+        },
+        {
+          "http": "POST",
+          "target": "/legacy/messages?sessionId=fixture",
+          "header": "legacy-header",
+          "rpc": "tools/list"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "add",
+            "--transport",
+            "sse",
+            "--scope",
+            "user",
+            "sample",
+            "http://127.0.0.1:50911/legacy/events?exact=1",
+            "--header",
+            "X-Fixture: legacy-header"
+          ],
+          "exit_code": 0,
+          "out": "Added SSE MCP server 'sample' with URL: http://127.0.0.1:50911/legacy/events?exact=1 to user config\nFile modified: ~/.aster/config.toml\n",
+          "err": ""
+        },
+        {
+          "args": [
+            "list",
+            "--json"
+          ],
+          "exit_code": 0,
+          "out": "[\n  {\n    \"url\": \"http://127.0.0.1:50911/legacy/events?exact=1\",\n    \"type\": \"sse\",\n    \"headers\": {\n      \"X-Fixture\": \"legacy-header\"\n    },\n    \"enabled\": true,\n    \"name\": \"sample\",\n    \"scope\": \"user\"\n  }\n]\n",
+          "err": ""
+        },
+        {
+          "args": [
+            "doctor",
+            "sample",
+            "--json"
+          ],
+          "exit_code": 0,
+          "out": "{\n  \"sources\": [\n    {\n      \"path\": \"~/.aster/config.toml\",\n      \"status\": {\n        \"status\": \"found\",\n        \"server_count\": 1\n      }\n    },\n    {\n      \"path\": \"~/.claude.json\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    },\n    {\n      \"path\": \".mcp.json\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    }\n  ],\n  \"servers\": [\n    {\n      \"name\": \"sample\",\n      \"transport\": \"sse\",\n      \"target\": \"http://127.0.0.1:50911/legacy/events?exact=1\",\n      \"source\": \"config\",\n      \"checks\": [\n        {\n          \"label\": \"server started\",\n          \"passed\": true,\n          \"detail\": \"0.0s\"\n        },\n        {\n          \"label\": \"handshake OK\",\n          \"passed\": true,\n          \"detail\": \"protocol 2025-11-25\"\n        },\n        {\n          \"label\": \"1 tools discovered\",\n          \"passed\": true,\n          \"detail\": \"\"\n        }\n      ],\n      \"healthy\": true\n    }\n  ],\n  \"healthy_count\": 1,\n  \"failing_count\": 0\n}\n",
+          "err": ""
+        }
+      ]
+    },
+    {
+      "scope": "project",
+      "transport": "sse",
+      "requests": [
+        {
+          "http": "GET",
+          "target": "/legacy/events?exact=1",
+          "header": "legacy-header",
+          "rpc": null
+        },
+        {
+          "http": "POST",
+          "target": "/legacy/messages?sessionId=fixture",
+          "header": "legacy-header",
+          "rpc": "initialize"
+        },
+        {
+          "http": "POST",
+          "target": "/legacy/messages?sessionId=fixture",
+          "header": "legacy-header",
+          "rpc": "notifications/initialized"
+        },
+        {
+          "http": "POST",
+          "target": "/legacy/messages?sessionId=fixture",
+          "header": "legacy-header",
+          "rpc": "tools/list"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "add",
+            "--transport",
+            "sse",
+            "--scope",
+            "project",
+            "sample",
+            "http://127.0.0.1:50934/legacy/events?exact=1",
+            "--header",
+            "X-Fixture: legacy-header"
+          ],
+          "exit_code": 0,
+          "out": "Added SSE MCP server 'sample' with URL: http://127.0.0.1:50934/legacy/events?exact=1 to project config\nFile modified: /private/tmp/aster-mcp-doctor-e75tr194/project 空格/.aster/config.toml\n",
+          "err": ""
+        },
+        {
+          "args": [
+            "list",
+            "--json"
+          ],
+          "exit_code": 0,
+          "out": "[\n  {\n    \"url\": \"http://127.0.0.1:50934/legacy/events?exact=1\",\n    \"type\": \"sse\",\n    \"headers\": {\n      \"X-Fixture\": \"legacy-header\"\n    },\n    \"enabled\": true,\n    \"name\": \"sample\",\n    \"scope\": \"project\"\n  }\n]\n",
+          "err": ""
+        },
+        {
+          "args": [
+            "doctor",
+            "sample",
+            "--json"
+          ],
+          "exit_code": 0,
+          "out": "{\n  \"sources\": [\n    {\n      \"path\": \"~/.aster/config.toml\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    },\n    {\n      \"path\": \"/private/tmp/aster-mcp-doctor-e75tr194/project 空格/.aster/config.toml\",\n      \"status\": {\n        \"status\": \"found\",\n        \"server_count\": 1\n      }\n    },\n    {\n      \"path\": \"~/.claude.json\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    },\n    {\n      \"path\": \".mcp.json\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    }\n  ],\n  \"servers\": [\n    {\n      \"name\": \"sample\",\n      \"transport\": \"sse\",\n      \"target\": \"http://127.0.0.1:50934/legacy/events?exact=1\",\n      \"source\": \"config\",\n      \"checks\": [\n        {\n          \"label\": \"server started\",\n          \"passed\": true,\n          \"detail\": \"0.0s\"\n        },\n        {\n          \"label\": \"handshake OK\",\n          \"passed\": true,\n          \"detail\": \"protocol 2025-11-25\"\n        },\n        {\n          \"label\": \"1 tools discovered\",\n          \"passed\": true,\n          \"detail\": \"\"\n        }\n      ],\n      \"healthy\": true\n    }\n  ],\n  \"healthy_count\": 1,\n  \"failing_count\": 0\n}\n",
+          "err": ""
+        }
+      ]
+    },
+    {
+      "scope": "user",
+      "transport": "http",
+      "requests": [
+        {
+          "http": "GET",
+          "target": "/streamable/mcp?exact=1",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/.well-known/oauth-protected-resource/streamable/mcp",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/streamable/mcp/.well-known/oauth-protected-resource",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/.well-known/oauth-protected-resource",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/.well-known/oauth-authorization-server/streamable/mcp",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/.well-known/openid-configuration/streamable/mcp",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/streamable/mcp/.well-known/openid-configuration",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "GET",
+          "target": "/.well-known/oauth-authorization-server",
+          "header": null,
+          "rpc": null
+        },
+        {
+          "http": "POST",
+          "target": "/streamable/mcp?exact=1",
+          "header": "legacy-header",
+          "rpc": "server/discover"
+        },
+        {
+          "http": "POST",
+          "target": "/streamable/mcp?exact=1",
+          "header": "legacy-header",
+          "rpc": "initialize"
+        },
+        {
+          "http": "POST",
+          "target": "/streamable/mcp?exact=1",
+          "header": "legacy-header",
+          "rpc": "notifications/initialized"
+        },
+        {
+          "http": "POST",
+          "target": "/streamable/mcp?exact=1",
+          "header": "legacy-header",
+          "rpc": "tools/list"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "add",
+            "--transport",
+            "http",
+            "--scope",
+            "user",
+            "sample",
+            "http://127.0.0.1:50942/streamable/mcp?exact=1",
+            "--header",
+            "X-Fixture: legacy-header"
+          ],
+          "exit_code": 0,
+          "out": "Added HTTP MCP server 'sample' with URL: http://127.0.0.1:50942/streamable/mcp?exact=1 to user config\nFile modified: ~/.aster/config.toml\n",
+          "err": ""
+        },
+        {
+          "args": [
+            "list",
+            "--json"
+          ],
+          "exit_code": 0,
+          "out": "[\n  {\n    \"url\": \"http://127.0.0.1:50942/streamable/mcp?exact=1\",\n    \"headers\": {\n      \"X-Fixture\": \"legacy-header\"\n    },\n    \"enabled\": true,\n    \"name\": \"sample\",\n    \"scope\": \"user\"\n  }\n]\n",
+          "err": ""
+        },
+        {
+          "args": [
+            "doctor",
+            "sample",
+            "--json"
+          ],
+          "exit_code": 0,
+          "out": "{\n  \"sources\": [\n    {\n      \"path\": \"~/.aster/config.toml\",\n      \"status\": {\n        \"status\": \"found\",\n        \"server_count\": 1\n      }\n    },\n    {\n      \"path\": \"~/.claude.json\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    },\n    {\n      \"path\": \".mcp.json\",\n      \"status\": {\n        \"status\": \"not_found\"\n      }\n    }\n  ],\n  \"servers\": [\n    {\n      \"name\": \"sample\",\n      \"transport\": \"http\",\n      \"target\": \"http://127.0.0.1:50942/streamable/mcp?exact=1\",\n      \"source\": \"config\",\n      \"checks\": [\n        {\n          \"label\": \"server started\",\n          \"passed\": true,\n          \"detail\": \"0.0s\"\n        },\n        {\n          \"label\": \"handshake OK\",\n          \"passed\": true,\n          \"detail\": \"protocol 2025-11-25\"\n        },\n        {\n          \"label\": \"1 tools discovered\",\n          \"passed\": true,\n          \"detail\": \"\"\n        }\n      ],\n      \"healthy\": true\n    }\n  ],\n  \"healthy_count\": 1,\n  \"failing_count\": 0\n}\n",
+          "err": ""
+        }
+      ]
+    }
+  ]
+}

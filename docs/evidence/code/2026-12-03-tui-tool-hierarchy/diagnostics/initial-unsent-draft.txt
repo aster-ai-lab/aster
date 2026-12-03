@@ -1,0 +1,41 @@
+140×40 cursor 36 6
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/a/t/t/aster-hierarchy-fq05k1wa/workspace
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   → Inspect the test inputs and run the supplied check.
+
+
+  Σ 0 tokens                                                                                                       mock/UX fixture · YOLO
+
+  Enter:send  │  Shift+Enter/Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

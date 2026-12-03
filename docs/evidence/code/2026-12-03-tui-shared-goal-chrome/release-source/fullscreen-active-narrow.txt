@@ -1,0 +1,19 @@
+68x18 cursor 15 33
+ ● chrome-main /V/G/a/t/i/g/t/… [Goal active 0/2] │ ◆ 1 │ 13 / 100K
+    ▾ Subagents 1
+┌   : Subagent 独立检查回执                           2.4s [↗][✗]  ┐
+│                                                                  │
+│   /goal 复核中文窄屏与验证子任务                        9:23 AM  │
+│                                                                  │
+└                                                                  ┘
+    ◈ Running 1 subagent
+
+
+
+
+
+
+   ⠴ Subagent: 独立检查回执… 2.4s                  turn 3.0s [stop]
+  → Queue a follow-up (Enter: queue · Ctrl+O: send now)
+ Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…
+ Ctrl+e:collapse thinking  │  Space:prompt  │  Ctrl+x:shortcuts

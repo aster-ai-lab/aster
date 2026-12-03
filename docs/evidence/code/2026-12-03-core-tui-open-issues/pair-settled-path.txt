@@ -1,0 +1,2 @@
+/private/tmp/aster-core-issue-settled-pair-9txo5v5m
+aster-cli-pair-v1:d0ec72b17ebc3e2cca78a90fa8abbb6053836e5f:aarch64-apple-darwin

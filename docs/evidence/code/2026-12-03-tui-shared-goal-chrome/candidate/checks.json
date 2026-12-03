@@ -1,0 +1,221 @@
+{
+  "build_id": "aster-cli-pair-v1:3e0e0363897a6c4b0936bb3b6ec2f9fd7dea0215:aarch64-apple-darwin",
+  "versions": {
+    "aster": "aster 0.4.11 (d8acffccac8d)",
+    "aster-acp": "9.3.10"
+  },
+  "checks": [
+    {
+      "mode": "fullscreen",
+      "flag": "--fullscreen",
+      "checks": {
+        "wide_active": {
+          "chip": "[Goal active]",
+          "activity_line": "⠋ Subagent: 独立检查回执… 0.5s                                                                                        turn 1.2s [stop]"
+        },
+        "mouse_focus": {
+          "column": 96,
+          "row": 2,
+          "cell": "Rgb(17, 17, 18) \"G\""
+        },
+        "keyboard_collapsed": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠙ Subagent: 独立检查回执… 1.7s                                                                                        turn 2.4s [stop]"
+        },
+        "narrow_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠴ Subagent: 独立检查回执… 2.3s                  turn 3.1s [stop]"
+        },
+        "restored_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠹ Subagent: 独立检查回执… 3.0s                                                                                        turn 3.7s [stop]"
+        },
+        "mouse_reopens": {
+          "column": 92,
+          "row": 2,
+          "cell": "Rgb(17, 17, 18) \"G\""
+        },
+        "explicit_status_wide": [
+          "Goal not complete yet.",
+          "Completed 0 of 2 steps.",
+          "Your input is needed to continue.",
+          "□ 核对恢复回执",
+          "□ 确认父任务继续",
+          "Still to verify:",
+          "- No settled tool receipts were recorded in this slice. Run the admitted verification command or independent verification",
+          "subagent for the current deliverable; a text-only claim cannot accept the stage, and this feedback grants no execution              █",
+          "permission or waiver.                                                                                                               █",
+          "█",
+          "█",
+          "Worked for 0.0s                                                                                                                       █",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "→  Add a follow-up",
+          "Σ 198 tokens                                                    mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+          "Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts"
+        ],
+        "explicit_status_narrow": [
+          "Goal not complete yet.",
+          "Completed 0 of 2 steps.",
+          "Your input is needed to continue.                             █",
+          "█",
+          "□ 核对恢复回执                                              █",
+          "□ 确认父任务继续                                            █",
+          "█",
+          "Still to verify:",
+          "- No settled tool receipts were recorded in this slice.",
+          "→  Add a follow-up",
+          "Σ 198 tokens   mock/team-reasoning-multilingual-review-release…",
+          "Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+x:shortcuts"
+        ],
+        "alt_screen_escape": true,
+        "original_chinese_rendered": true
+      }
+    },
+    {
+      "mode": "inline",
+      "flag": "--no-alt-screen",
+      "checks": {
+        "wide_active": {
+          "chip": "[Goal active]",
+          "activity_line": "⠋ Subagent: 独立检查回执… 0.5s                                                                                        turn 1.2s [stop]"
+        },
+        "mouse_focus": {
+          "column": 96,
+          "row": 2,
+          "cell": "Rgb(17, 17, 18) \"G\""
+        },
+        "keyboard_collapsed": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠙ Subagent: 独立检查回执… 1.7s                                                                                        turn 2.4s [stop]"
+        },
+        "narrow_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠴ Subagent: 独立检查回执… 2.4s                  turn 3.1s [stop]"
+        },
+        "restored_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠹ Subagent: 独立检查回执… 3.0s                                                                                        turn 3.7s [stop]"
+        },
+        "mouse_reopens": {
+          "column": 92,
+          "row": 2,
+          "cell": "Rgb(17, 17, 18) \"G\""
+        },
+        "explicit_status_wide": [
+          "Goal not complete yet.",
+          "Completed 0 of 2 steps.",
+          "Your input is needed to continue.",
+          "□ 核对恢复回执",
+          "□ 确认父任务继续",
+          "Still to verify:",
+          "- No settled tool receipts were recorded in this slice. Run the admitted verification command or independent verification",
+          "subagent for the current deliverable; a text-only claim cannot accept the stage, and this feedback grants no execution              █",
+          "permission or waiver.                                                                                                               █",
+          "█",
+          "█",
+          "Worked for 0.0s                                                                                                                       █",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "█",
+          "→  Add a follow-up",
+          "Σ 198 tokens                                                    mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+          "Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts"
+        ],
+        "explicit_status_narrow": [
+          "Goal not complete yet.",
+          "Completed 0 of 2 steps.",
+          "Your input is needed to continue.                             █",
+          "█",
+          "□ 核对恢复回执                                              █",
+          "□ 确认父任务继续                                            █",
+          "█",
+          "Still to verify:",
+          "- No settled tool receipts were recorded in this slice.",
+          "→  Add a follow-up",
+          "Σ 198 tokens   mock/team-reasoning-multilingual-review-release…",
+          "Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+x:shortcuts"
+        ],
+        "alt_screen_escape": false,
+        "original_chinese_rendered": true
+      }
+    },
+    {
+      "mode": "minimal",
+      "flag": "--minimal",
+      "checks": {
+        "wide_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠹ Subagent: 独立检查回执… 0.5s                                                                               turn 1.2s ⇣13 [Goal active 0/2]"
+        },
+        "narrow_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠧ Subagent: 独立检查回执…                 1.8s ⇣13 [Goal active 0/2]"
+        },
+        "restored_active": {
+          "chip": "[Goal active 0/2]",
+          "activity_line": "⠸ Subagent: 独立检查回执… 1.8s                                                                               turn 2.5s ⇣13 [Goal active 0/2]"
+        },
+        "explicit_status_wide": [
+          "Goal not complete yet.",
+          "Completed 0 of 2 steps.",
+          "Your input is needed to continue.",
+          "□ 核对恢复回执",
+          "□ 确认父任务继续",
+          "Still to verify:",
+          "- No settled tool receipts were recorded in this slice. Run the admitted verification command or independent verification subagent for",
+          "the current deliverable; a text-only claim cannot accept the stage, and this feedback grants no execution permission or waiver.",
+          "Worked for 0.0s",
+          "□ 核对恢复回执",
+          "□ 确认父任务继续",
+          "minimal · /help                                                                                                            [Goal active 0/2]",
+          "→",
+          "mock/team-reasoning-multilingual-review-release-coverage-large-instruct · 13 / 100K (0%) · ctrl+o transcript"
+        ],
+        "explicit_status_narrow": [
+          "Goal not complete yet.",
+          "Completed 0 of 2 steps.",
+          "Your input is needed to continue.",
+          "□ 核对恢复回执",
+          "□ 确认父任务继续",
+          "Still to verify:",
+          "- No settled tool receipts were recorded in this slice. Run the",
+          "admitted verification command or independent verification",
+          "subagent for the current deliverable; a text-only claim cannot",
+          "accept the stage, and this feedback grants no execution",
+          "permission or waiver.",
+          "Worked for 0.0s",
+          "□ 核对恢复回执",
+          "□ 确认父任务继续",
+          "minimal · /help                                    [Goal active 0/2]",
+          "→",
+          "mock/team-reasoning-multilingu… · 13 / 100K (0%) · ctrl+o transcript"
+        ],
+        "alt_screen_escape": false,
+        "original_chinese_rendered": true
+      }
+    }
+  ],
+  "failures": []
+}

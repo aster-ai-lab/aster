@@ -1,0 +1,82 @@
+   Compiling aster-core v9.3.9 (/Volumes/GXF-Q-8T/aster/crates/code/core)
+warning: unused import: `SearchConfig`
+ --> crates/code/core/src/tools/builtin/web_search.rs:8:21
+  |
+8 | use crate::config::{SearchConfig, SearchEngineConfig};
+  |                     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> crates/code/core/src/tools/builtin/bash.rs:262:13
+    |
+258 |             ToolStreamEvent::OutputDelta(delta) => {
+    |             ----------------------------------- matches all the relevant values
+...
+262 |             other => panic!("unexpected {other:?}"),
+    |             ^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> crates/code/core/src/tools/builtin/bash.rs:275:13
+    |
+274 |             ToolStreamEvent::OutputDelta(delta) => assert_eq!(delta, "tail"),
+    |             ----------------------------------- matches all the relevant values
+275 |             other => panic!("unexpected {other:?}"),
+    |             ^^^^^ no value can reach this
+
+warning: variable does not need to be mutable
+   --> crates/code/core/src/tools/builtin/web_search.rs:661:13
+    |
+661 |         let mut engine_selection_source = if requested.is_some() {
+    |             ----^^^^^^^^^^^^^^^^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/code/core/src/tools/builtin/web_search.rs:745:13
+    |
+745 |         let mut plan = match EngineTierPlan::new(
+    |             ----^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: struct `CountingScopedWorkflowTool` is never constructed
+  --> crates/code/core/src/agent_api/tests/fixtures.rs:17:19
+   |
+17 | pub(crate) struct CountingScopedWorkflowTool {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated functions `default_catalog` and `default_catalog_with_engine` are never used
+   --> crates/code/core/src/workspace/retrieval/catalog.rs:324:19
+    |
+190 | impl WorkspaceChunkCatalog {
+    | -------------------------- associated functions in this implementation
+...
+324 |     pub(crate) fn default_catalog() -> Arc<Self> {
+    |                   ^^^^^^^^^^^^^^^
+...
+332 |     pub(crate) fn default_catalog_with_engine(engine: WorkspaceLexicalEngine) -> Arc<Self> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `aster-core` (lib test) generated 8 warnings (run `cargo fix --lib -p aster-core --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 27.61s
+     Running unittests src/lib.rs (/private/tmp/aster-recovery-20261202-target/debug/deps/aster_core-f20dccfa37df8677)
+
+running 5 tests
+test agent_api::transcript::tests::prefix_fork_is_non_destructive_and_reopens_only_the_completed_prefix ... ok
+test agent_api::transcript::tests::prefix_fork_preserves_structured_tool_history_with_and_without_compaction ... ok
+test agent_api::transcript::tests::prefix_fork_rejects_pending_confirmation_and_unsettled_effects ... ok
+test agent_api::transcript::tests::prefix_fork_rejects_the_closed_refusal_set_without_source_changes ... ok
+test agent_api::transcript::tests::prefix_fork_rejects_unverified_assistant_boundary ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 6201 filtered out; finished in 0.32s

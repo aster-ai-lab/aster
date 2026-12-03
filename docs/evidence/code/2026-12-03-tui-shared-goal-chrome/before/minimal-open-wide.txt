@@ -1,0 +1,24 @@
+140x42 cursor 22 3
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                          │
+│                                                                    +#+ ...++o                                                            │
+│                                                                  +*###*+  :::                                                            │
+│                                                              ..+*##* *##*+:                                                              │
+│                                                            ...  ::*#*#+                                                                  │
+│                                                            .:::::   #                                                                    │
+│                                                                                                                                          │
+│ Aster  0.4.11 (60ee7d0bd7ef)                                                                                                             │
+│ /Volumes/GXF-Q-8T/aster/target/issue-scratch/goal-ui-pty/tmp/aster-goal-shared-minimal-278mjvea/workspace                                │
+│ Model · mock/team-reasoning-multilingual-review-release-coverage-large-instruct                                                          │
+│ /help for commands                                                                                                                       │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+❯ /goal 复核中文窄屏与验证子任务
+
+◆ Subagent running: “独立检查回执”
+□ 核对恢复回执
+□ 确认父任务继续
+⠧ Subagent: 独立检查回执… 0.4s                                                                                                 turn 2.0s ⇣13
+→
+mock/team-reasoning-multilingual-review-release-coverage-large-instruct · 13 / 100K (0%) · ctrl+o transcript

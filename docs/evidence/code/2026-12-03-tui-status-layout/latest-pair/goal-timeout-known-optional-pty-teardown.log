@@ -1,0 +1,16 @@
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/docs/evidence/code/2026-12-02-tui-recovery-acceptance/replay.py", line 832, in <module>
+    asyncio.run(main())
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/asyncio/runners.py", line 44, in run
+    return loop.run_until_complete(main)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/asyncio/base_events.py", line 642, in run_until_complete
+    return future.result()
+  File "/Volumes/GXF-Q-8T/aster/docs/evidence/code/2026-12-02-tui-recovery-acceptance/replay.py", line 802, in main
+    report["native_pty"] = await asyncio.to_thread(
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/asyncio/threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/concurrent/futures/thread.py", line 52, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/Volumes/GXF-Q-8T/aster/docs/evidence/code/2026-12-02-tui-recovery-acceptance/replay.py", line 754, in native_cold_render
+    os.killpg(pid, signal.SIGTERM)
+PermissionError: [Errno 1] Operation not permitted

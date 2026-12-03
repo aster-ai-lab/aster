@@ -1,0 +1,25 @@
+68x24 cursor 23 3
+
+❯ /goal status
+
+
+Goal not complete yet.
+Completed 0 of 2 steps.
+Your input is needed to continue.
+
+  □ 核对恢复回执
+  □ 确认父任务继续
+
+Still to verify:
+  - No settled tool receipts were recorded in this slice. Run the
+  admitted verification command or independent verification
+  subagent for the current deliverable; a text-only claim cannot
+  accept the stage, and this feedback grants no execution
+  permission or waiver.
+
+Worked for 0.0s
+□ 核对恢复回执
+□ 确认父任务继续
+minimal · /help                                    [Goal active 0/2]
+→
+mock/team-reasoning-multilingu… · 13 / 100K (0%) · ctrl+o transcript

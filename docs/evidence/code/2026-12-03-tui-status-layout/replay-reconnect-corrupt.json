@@ -1,0 +1,25 @@
+{
+  "session": "95db63b4-897d-49f3-a968-e9944d1c73d7",
+  "workspace": "/private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/aster-replay-gcyzfher/workspace",
+  "env": {
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
+    "HOME": "/private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/aster-replay-gcyzfher/home",
+    "ASTER_HOME": "/private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/aster-replay-gcyzfher/home/.aster",
+    "GROK_HOME": "/private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/aster-replay-gcyzfher/home/grok",
+    "ASTER_CONFIG": "/private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/aster-replay-gcyzfher/fixture.acl",
+    "ASTER_ACP_AGENT_BIN": "/private/tmp/aster-status-padding-pair.yLhWXhvF/aster-acp",
+    "ASTER_DISABLE_CURSOR_ACCOUNT": "1",
+    "ASTER_DISABLE_GROK_ACCOUNT": "1",
+    "TERM": "dumb",
+    "LANG": "en_US.UTF-8"
+  },
+  "native_pty": {
+    "initial": "96x28; cursor 24 6\n\n  /p/v/f/t/c/T/aster-replay-gcyzfher/workspace                                      目标进行中\n\n  ▎  Tasks  0/1  ──────────                                                           Ctrl+T\n  ▎  □ 复核冷恢复 Verify release\n\n\n     ❯ Seed native recovery fixture.                                                 8:38 AM\n\n\n     Fixture reply.                                                                  8:38 AM\n\n\n\n\n\n\n\n\n\n   Tight on space? Try /compact-mode\n\n\n   →  Add a follow-up\n\n  Σ 36 tokens                                                                        mock/gpt\n\n  Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts\n",
+    "reconnect": "96x28; cursor 24 6\n\n  /p/v/f/t/c/T/aster-replay-gcyzfher/workspace                                      目标进行中\n\n  ▎  Tasks  0/1  ──────────                                                           Ctrl+T\n  ▎  □ 复核冷恢复 Verify release\n\n\n     ❯ Seed native recovery fixture.                                                 8:38 AM\n\n\n     Fixture reply.                                                                  8:38 AM\n\n     Session fact record is invalid. Automatic recovery stopped.\n\n\n\n\n\n                                       Session restore failed. Kept the existing transcript.\n\n   Tight on space? Try /compact-mode\n\n\n   →  Add a follow-up\n\n  Σ 36 tokens                                                                        mock/gpt\n\n  Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts\n",
+    "first_sidecar": "4613",
+    "respawned_sidecar": "4631"
+  },
+  "pty_added_model_requests": 0,
+  "cli_build_id": "aster-cli-pair-v1:d261fc05e4c33c34036fba9437b2b5b42e89aef4:aarch64-apple-darwin",
+  "acp_build_id": "aster-cli-pair-v1:d261fc05e4c33c34036fba9437b2b5b42e89aef4:aarch64-apple-darwin"
+}

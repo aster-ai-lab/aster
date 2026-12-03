@@ -1,0 +1,11 @@
+PASS group/ready
+PASS group/collapsed
+PASS group/expanded
+PASS group/expanded-narrow
+PASS group/command-open
+PASS aster-cli-pair-v1:03d348f6e7da7d9e84a1e9c3e405ccc28112dd2f:aarch64-apple-darwin expanded child hierarchy, narrow width, completed command and hidden output
+PASS stdout/ready
+PASS stdout/running-wide
+PASS stdout/running-medium
+PASS stdout/completed
+PASS live tail, completed preview and exact terminal output

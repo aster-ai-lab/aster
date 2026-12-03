@@ -1,0 +1,22 @@
+{
+  "initial_workspace": "empty",
+  "deliverables": [
+    "index.html",
+    "styles.css",
+    "app.js",
+    "demo.wav"
+  ],
+  "checks": [
+    "all files local",
+    "JS syntax valid",
+    "demo is one-second 440 Hz PCM with nonzero waveform",
+    "audio controls present and default source demo.wav",
+    "first/second LRC line selected at 0.1/0.75 s via timeupdate",
+    "selecting upload.wav assigns a blob URL"
+  ],
+  "sha256": {
+    "prompt.txt": "651ab2a03cb28d2eb69aa49c4976029ce952575e21a30a60adc775c78ebc813c",
+    "upload.wav": "975c07dc15e2ff1a55c2c4deba2bd20d2fbca3772630b1fbedd73f311f8fe38b",
+    "upload.lrc": "3b5ad501ea0e43bfeabd46a95120141d29dedb29ce8a650dcad2097f5341f4ee"
+  }
+}

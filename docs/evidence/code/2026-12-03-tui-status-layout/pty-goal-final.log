@@ -1,0 +1,5 @@
+provider goal-plan stream
+provider parent-dispatch stream
+PASS Ctrl+T Goal progress moves to the status bar across resize and back
+PASS aster-cli-pair-v1:8170ead15edd9eee1324dbdef72d73bc0fcec36a:aarch64-apple-darwin compact True frames 8
+provider child stream

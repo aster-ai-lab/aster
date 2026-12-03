@@ -1,0 +1,43 @@
+140x42 cursor 15 8
+
+  ● chrome-main /V/G/a/t/i/g/t/aster-goal-shared-inline-g432tiw0/workspace                    [Goal active] │ ◆ 1 │          13/100K ( 0%)
+
+     ▾ Subagents 1
+     ⸬ Subagent 独立检查回执                                                                                                 3.6s [↗][✗]
+ ┌                                                                                                                                        ✗
+ │   Tasks  0/2  ──────────                                                                                      Ctrl+T · h:toggle done   │
+ │   □ 核对恢复回执                                                                                                                       │
+ │   □ 确认父任务继续                                                                                                                     │
+ └                                                                                                                                        ┘
+
+     ❯ /goal 复核中文窄屏与验证子任务                                                                                            9:14 AM
+
+
+     ◈ Running 1 subagent
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ⠦ Subagent: 独立检查回执… 3.6s                                                                                        turn 4.3s [stop]
+
+   → Queue a follow-up (Enter: queue · Ctrl+O: send now)
+  Σ 36 tokens                                                     mock/team-reasoning-multilingual-review-release-coverage-large-instruct
+
+  h:hide done  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts

@@ -1,0 +1,7 @@
+PASS group/ready
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/docs/evidence/code/2026-12-03-tui-tool-hierarchy/replay.py", line 99, in <module>
+    settled = tui.wait("collapsed", has_all("TOOL-HIERARCHY-SETTLED", "Read 2 files"))
+  File "/Volumes/GXF-Q-8T/aster/docs/evidence/code/2026-12-03-tui-composer-padding/execution/replay.py", line 265, in wait
+    raise AssertionError(f"{self.out.name}/{label}")
+AssertionError: group/collapsed

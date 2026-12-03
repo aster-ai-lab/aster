@@ -1,0 +1,87 @@
+{
+  "session": "a85ddf0a-081d-4d6a-8f9a-aa1a0ec44f29",
+  "typed_create_preview": "advance",
+  "cold_load": {
+    "flags": {
+      "interruptedTurnResumable": false,
+      "interruptedTurnUnresolvedTool": false,
+      "activeGoalResumable": true
+    },
+    "plan": [
+      {
+        "origin": "core.goal_plan",
+        "entries": [
+          [
+            "verify",
+            "pending"
+          ]
+        ]
+      }
+    ]
+  },
+  "first_active_prompt": {
+    "request": 3,
+    "model_seen": true,
+    "process_killed": true
+  },
+  "orphan_load": {
+    "flags": {
+      "interruptedTurnResumable": true,
+      "interruptedTurnUnresolvedTool": false,
+      "activeGoalResumable": true
+    },
+    "plan": [
+      {
+        "origin": "core.goal_plan",
+        "entries": [
+          [
+            "verify",
+            "pending"
+          ]
+        ]
+      }
+    ],
+    "tick": "reconcile",
+    "status": "目标尚未完成\n已完成 0/1 项。\n需要核对执行记录后继续。",
+    "prior_fact_bytes_preserved": true
+  },
+  "cancelled": {
+    "prompt_result": {
+      "stopReason": "cancelled"
+    },
+    "durable_state": "cancelled",
+    "retained_settlement": "interrupted",
+    "plan": [
+      {
+        "origin": null,
+        "entries": [
+          [
+            "verify",
+            "cancelled"
+          ]
+        ]
+      }
+    ]
+  },
+  "reopened_cancelled": {
+    "flags": {
+      "interruptedTurnResumable": false,
+      "interruptedTurnUnresolvedTool": false,
+      "activeGoalResumable": false
+    },
+    "plan": [
+      {
+        "origin": "core.plan_projection",
+        "entries": [
+          [
+            "ordinary",
+            "in_progress"
+          ]
+        ]
+      }
+    ],
+    "status": "目标已取消\n已完成 0/1 项。"
+  },
+  "cli_build_id": "aster-cli-pair-v1:d261fc05e4c33c34036fba9437b2b5b42e89aef4:aarch64-apple-darwin",
+  "acp_build_id": "aster-cli-pair-v1:d261fc05e4c33c34036fba9437b2b5b42e89aef4:aarch64-apple-darwin"
+}

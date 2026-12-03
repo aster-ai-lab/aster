@@ -1,0 +1,19 @@
+68x18 cursor 15 15
+ ● chrome-main /V/G/a/t/a/t/t/aster-… Goal active │ ◆ 1 │ 13 / 100K
+    ▾ Subagents 1                                                █
+ ▎  Tasks  0/2  ──────────                                 Ctrl+T
+ ▎  □ 核对恢复回执
+ ▎  □ 确认父任务继续
+    /goal 复核中文窄屏与验证子任务                        8:55 AM  █
+                                                                   █
+                                                                   █
+    ◈ Running 1 subagent                                           █
+                                                                   █
+
+   ⠹ Subagent: 独立检查回执… 9.4s                   turn 10s [stop]
+
+  →  多行输入
+    保留第二行
+
+ Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…
+ Enter:queue  │  Ctrl+o:send now  │  Ctrl+x:shortcuts

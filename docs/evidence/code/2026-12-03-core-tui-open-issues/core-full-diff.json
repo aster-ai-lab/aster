@@ -1,0 +1,92 @@
+{
+  "baseline": {
+    "summary": "test result: FAILED. 6144 passed; 22 failed; 35 ignored; 0 measured; 0 filtered out; finished in 242.02s",
+    "failures": [
+      "agent::extra_agent_tests::auto_delegation_mutation_is_not_a_parent_narrative_success",
+      "agent::extra_agent_tests::test_queued_tool_command_is_cancelled_before_side_effect_completion",
+      "agent_api::direct_tools::tests::session_cancellation_interrupts_host_direct_tool_execution",
+      "agent_api::goal_facade::tests::execution::completion::an_earlier_unclosed_slice_holds_completion_until_reconcile",
+      "agent_api::goal_facade::tests::execution::settlement::a_stopped_owner_at_each_barrier_reconciles_without_replay_or_new_usage",
+      "agent_api::goal_facade::tests::execution::tick::goal_tick_preview_reads_original_debt_without_starting_recovery",
+      "agent_api::tests::checkpoint_capability_recovery::cutover_after_exact_preparation_cannot_change_the_pinned_recovery_generation",
+      "agent_api::tests::durable_engineering::combined_unknown_receipt_stays_unknown_without_effect",
+      "agent_api::tests::fact_log::no_count_limit::explicit_positive_tool_count_still_refuses_the_next_call",
+      "agent_api::tests::fact_log::tool_call_fidelity::diagnostic_calls_keep_literal_arguments_and_runtime_refusals_in_model_history",
+      "agent_api::tests::long_horizon_capabilities::budget_denial_names_the_forced_stop",
+      "agent_api::tests::long_horizon_capabilities::failed_read_calls_still_exhaust_the_total_tool_budget",
+      "fact_control::tests::fact_log_model_stream_timeout_stops_at_the_provider_deadline",
+      "fact_control::tests::fact_log_silent_non_streaming_fallback_still_times_out",
+      "fact_control::tests::fact_log_stream_silence_after_a_delta_still_times_out",
+      "tools::builtin::bash::tests::macos_native_workspace_scan_refusal_settles_without_starting_command",
+      "tools::process::owned_tests::input_failure_still_stops_the_process",
+      "tools::task::tests::failed_background_task_does_not_persist_source_anchors",
+      "tools::task::tests::parallel_task_does_not_replay_a_read_only_branch_from_error_prose",
+      "tools::task::tests::parallel_task_does_not_retry_a_mutating_branch",
+      "tools::task::tests::parallel_task_preserves_successful_siblings_without_prose_driven_replay",
+      "tools::task::tests::task_child_run_step_budget_enforced"
+    ]
+  },
+  "pre_sdk_import_compatibility_fix": {
+    "summary": "test result: FAILED. 6149 passed; 22 failed; 35 ignored; 0 measured; 0 filtered out; finished in 245.65s",
+    "failures": [
+      "agent::extra_agent_tests::auto_delegation_mutation_is_not_a_parent_narrative_success",
+      "agent::extra_agent_tests::test_queued_tool_command_is_cancelled_before_side_effect_completion",
+      "agent_api::direct_tools::tests::session_cancellation_interrupts_host_direct_tool_execution",
+      "agent_api::goal_facade::tests::execution::completion::an_earlier_unclosed_slice_holds_completion_until_reconcile",
+      "agent_api::goal_facade::tests::execution::settlement::a_stopped_owner_at_each_barrier_reconciles_without_replay_or_new_usage",
+      "agent_api::goal_facade::tests::execution::tick::goal_tick_preview_reads_original_debt_without_starting_recovery",
+      "agent_api::tests::checkpoint_capability_recovery::cutover_after_exact_preparation_cannot_change_the_pinned_recovery_generation",
+      "agent_api::tests::durable_engineering::combined_unknown_receipt_stays_unknown_without_effect",
+      "agent_api::tests::fact_log::fact_log_read_image_bytes_reach_the_next_request_and_restored_history",
+      "agent_api::tests::fact_log::no_count_limit::explicit_positive_tool_count_still_refuses_the_next_call",
+      "agent_api::tests::fact_log::tool_call_fidelity::diagnostic_calls_keep_literal_arguments_and_runtime_refusals_in_model_history",
+      "agent_api::tests::long_horizon_capabilities::budget_denial_names_the_forced_stop",
+      "agent_api::tests::long_horizon_capabilities::failed_read_calls_still_exhaust_the_total_tool_budget",
+      "fact_control::tests::fact_log_model_stream_timeout_stops_at_the_provider_deadline",
+      "fact_control::tests::fact_log_silent_non_streaming_fallback_still_times_out",
+      "fact_control::tests::fact_log_stream_silence_after_a_delta_still_times_out",
+      "tools::process::owned_tests::input_failure_still_stops_the_process",
+      "tools::task::tests::failed_background_task_does_not_persist_source_anchors",
+      "tools::task::tests::parallel_task_does_not_replay_a_read_only_branch_from_error_prose",
+      "tools::task::tests::parallel_task_does_not_retry_a_mutating_branch",
+      "tools::task::tests::parallel_task_preserves_successful_siblings_without_prose_driven_replay",
+      "tools::task::tests::task_child_run_step_budget_enforced"
+    ]
+  },
+  "new": [
+    "agent_api::tests::fact_log::fact_log_read_image_bytes_reach_the_next_request_and_restored_history"
+  ],
+  "not_reproduced": [
+    "tools::builtin::bash::tests::macos_native_workspace_scan_refusal_settles_without_starting_command"
+  ],
+  "final": {
+    "summary": "test result: FAILED. 6150 passed; 21 failed; 35 ignored; 0 measured; 0 filtered out; finished in 270.36s",
+    "failures": [
+      "agent::extra_agent_tests::auto_delegation_mutation_is_not_a_parent_narrative_success",
+      "agent::extra_agent_tests::test_queued_tool_command_is_cancelled_before_side_effect_completion",
+      "agent_api::direct_tools::tests::session_cancellation_interrupts_host_direct_tool_execution",
+      "agent_api::goal_facade::tests::execution::completion::an_earlier_unclosed_slice_holds_completion_until_reconcile",
+      "agent_api::goal_facade::tests::execution::settlement::a_stopped_owner_at_each_barrier_reconciles_without_replay_or_new_usage",
+      "agent_api::goal_facade::tests::execution::tick::goal_tick_preview_reads_original_debt_without_starting_recovery",
+      "agent_api::tests::checkpoint_capability_recovery::cutover_after_exact_preparation_cannot_change_the_pinned_recovery_generation",
+      "agent_api::tests::durable_engineering::combined_unknown_receipt_stays_unknown_without_effect",
+      "agent_api::tests::fact_log::no_count_limit::explicit_positive_tool_count_still_refuses_the_next_call",
+      "agent_api::tests::fact_log::tool_call_fidelity::diagnostic_calls_keep_literal_arguments_and_runtime_refusals_in_model_history",
+      "agent_api::tests::long_horizon_capabilities::budget_denial_names_the_forced_stop",
+      "agent_api::tests::long_horizon_capabilities::failed_read_calls_still_exhaust_the_total_tool_budget",
+      "fact_control::tests::fact_log_model_stream_timeout_stops_at_the_provider_deadline",
+      "fact_control::tests::fact_log_silent_non_streaming_fallback_still_times_out",
+      "fact_control::tests::fact_log_stream_silence_after_a_delta_still_times_out",
+      "tools::process::owned_tests::input_failure_still_stops_the_process",
+      "tools::task::tests::failed_background_task_does_not_persist_source_anchors",
+      "tools::task::tests::parallel_task_does_not_replay_a_read_only_branch_from_error_prose",
+      "tools::task::tests::parallel_task_does_not_retry_a_mutating_branch",
+      "tools::task::tests::parallel_task_preserves_successful_siblings_without_prose_driven_replay",
+      "tools::task::tests::task_child_run_step_budget_enforced"
+    ]
+  },
+  "final_new": [],
+  "final_not_reproduced": [
+    "tools::builtin::bash::tests::macos_native_workspace_scan_refusal_settles_without_starting_command"
+  ]
+}

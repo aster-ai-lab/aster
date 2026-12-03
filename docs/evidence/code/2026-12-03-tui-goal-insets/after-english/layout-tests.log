@@ -1,0 +1,4 @@
+test app::agent_view::composer_layout_tests::followup_composer_pads_arrow_inside_fill_with_status_on_page ... ok
+test app::agent_view::composer_layout_tests::running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize ... ok
+test app::agent_view::render::status_line_draw_tests::short_terminal_keeps_script_usage_prompt_and_shortcuts ... ok
+test app::dispatch::tests::settings::compact_fullscreen_keeps_sent_prompt_insets_when_rows_allow ... ok

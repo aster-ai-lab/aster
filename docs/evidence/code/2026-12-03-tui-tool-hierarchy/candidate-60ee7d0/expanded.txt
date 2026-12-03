@@ -1,0 +1,41 @@
+140×40 cursor 40 129
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/a/t/t/aster-hierarchy-zorh41tb/workspace
+
+
+     ❯ Inspect the test inputs and run the supplied check.                                                                       9:05 AM
+
+ ┌                                                                                                                                        ┐
+ │   ◈ Read 2 files                                                                                                                       │
+ │├  › Read alpha-fixture.txt                                                                                                             │
+ │└  ◆ Read beta-报告.txt                                                                                                                 │
+ └   ◆ Run ./sample.sh  498ms                                                                                                             ┘
+       PROOF-FIRST
+       PROOF-SECOND
+       … 3 more lines
+
+     TOOL-HIERARCHY-SETTLED                                                                                                      9:05 AM
+
+     Worked for 1.0s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   → Add a follow-up
+
+  Σ 0 tokens                                                                                                       mock/UX fixture · YOLO
+
+  e:expand  │  Enter:open  │  j/k:nav  │  Shift+l/h:turn  │  Ctrl+e:collapse thinking  │  g/Shift+g:top/btm  │  Ctrl+x:shortcuts

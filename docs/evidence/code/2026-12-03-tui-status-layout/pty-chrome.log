@@ -1,0 +1,4 @@
+fullscreen aster-cli-pair-v1:8170ead15edd9eee1324dbdef72d73bc0fcec36a:aarch64-apple-darwin
+fullscreen context hover changed precision without moving adjacent cells
+minimal aster-cli-pair-v1:8170ead15edd9eee1324dbdef72d73bc0fcec36a:aarch64-apple-darwin
+PASS chrome assertions for all selected states and widths

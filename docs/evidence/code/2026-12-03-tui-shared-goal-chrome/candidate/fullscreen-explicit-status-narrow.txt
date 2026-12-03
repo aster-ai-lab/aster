@@ -1,0 +1,25 @@
+68x24 cursor 20 6
+
+  ● chrome-main /V/G/a/t/i/g/t/aste… [Goal active 0/2] │ 13 / 100K
+
+
+     ❯ /goal status                                      9:14 AM
+
+
+
+     Goal not complete yet.
+     Completed 0 of 2 steps.
+     Your input is needed to continue.                             █
+                                                                   █
+       □ 核对恢复回执                                              █
+       □ 确认父任务继续                                            █
+                                                                   █
+     Still to verify:
+       - No settled tool receipts were recorded in this slice.
+
+
+   →  Add a follow-up
+
+  Σ 198 tokens   mock/team-reasoning-multilingual-review-release…
+
+  Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+x:shortcuts

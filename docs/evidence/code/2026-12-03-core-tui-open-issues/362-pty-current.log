@@ -1,0 +1,6 @@
+
+running 1 test
+ORACLE test=shipped_tui_prefix_fork_inherits_history_and_resumes_the_child name=history-and-restart result=pass detail=source=01a23942-1002-7306-ab10-130b99eadf5e child=a40e1c59-1696-44ee-abdf-939918b17ac6 startup=768e42b2-5c1b-42cd-9f31-f77c0bd263bf
+test shipped_tui_prefix_fork_inherits_history_and_resumes_the_child ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 22.01s

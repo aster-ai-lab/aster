@@ -1,0 +1,510 @@
+{
+  "build_id": "aster-cli-pair-v1:8170ead15edd9eee1324dbdef72d73bc0fcec36a:aarch64-apple-darwin",
+  "compact": true,
+  "frames": {
+    "empty-0-140x42": {
+      "cursor": "140x42 cursor 40 5",
+      "bubble": {
+        "row": 7,
+        "neighbors": [
+          {
+            "row": 5,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "    /goal 复核中文窄屏与验证子任务                                                                                                8:55 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 8,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 9,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 39,
+        "neighbors": [
+          {
+            "row": 37,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 38,
+            "text": "   ⠸ Subagent: 独立检查回执… 1.2s                                                                                          turn 2.2s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 39,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 40,
+            "text": " Σ 36 tokens                                                       mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+            "probe": "Rgb(17, 17, 18) \"k\""
+          },
+          {
+            "row": 41,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-1-68x18": {
+      "cursor": "68x18 cursor 16 5",
+      "bubble": {
+        "row": 5,
+        "neighbors": [
+          {
+            "row": 3,
+            "text": " ▎  Tasks 0/2  □ 核对恢复回执                              Ctrl+T",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 4,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 5,
+            "text": "    /goal 复核中文窄屏与验证子任务                        8:55 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 6,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 15,
+        "neighbors": [
+          {
+            "row": 13,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 14,
+            "text": "   ⠧ Subagent: 独立检查回执… 1.9s                  turn 2.8s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 15,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \"u\""
+          },
+          {
+            "row": 16,
+            "text": " Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…",
+            "probe": "Rgb(17, 17, 18) \"-\""
+          },
+          {
+            "row": 17,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-2-68x16": {
+      "cursor": "68x16 cursor 14 5",
+      "bubble": {
+        "row": 4,
+        "neighbors": [
+          {
+            "row": 2,
+            "text": "    ⋅ Subagent 独立检查回执                           2.5s [↗][✗]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 3,
+            "text": " ▎  Tasks 0/2  □ 核对恢复回执                              Ctrl+T",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 4,
+            "text": "    /goal 复核中文窄屏与验证子任务                        8:55 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 5,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "    ◈ Running 1 subagent",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 13,
+        "neighbors": [
+          {
+            "row": 11,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 12,
+            "text": "   ⠼ Subagent: 独立检查回执… 2.5s                  turn 3.5s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 13,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \"u\""
+          },
+          {
+            "row": 14,
+            "text": " Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…",
+            "probe": "Rgb(17, 17, 18) \"-\""
+          },
+          {
+            "row": 15,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-3-68x14": {
+      "cursor": "68x14 cursor 12 5",
+      "bubble": {
+        "row": 4,
+        "neighbors": [
+          {
+            "row": 2,
+            "text": "    ⋅ Subagent 独立检查回执                           3.2s [↗][✗]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 3,
+            "text": " ▎  Tasks 0/2  □ 核对恢复回执                              Ctrl+T",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 4,
+            "text": "    /goal 复核中文窄屏与验证子任务                        8:55 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 5,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "    ◈ Running 1 subagent",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 11,
+        "neighbors": [
+          {
+            "row": 9,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 10,
+            "text": "   ⠋ Subagent: 独立检查回执… 3.2s                  turn 4.2s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 11,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \"u\""
+          },
+          {
+            "row": 12,
+            "text": " Σ 36 tokens   mock/team-reasoning-multilingual-review-release-co…",
+            "probe": "Rgb(17, 17, 18) \"-\""
+          },
+          {
+            "row": 13,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-4-140x42": {
+      "cursor": "140x42 cursor 40 5",
+      "bubble": {
+        "row": 7,
+        "neighbors": [
+          {
+            "row": 5,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "    /goal 复核中文窄屏与验证子任务                                                                                                8:55 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 8,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 9,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 39,
+        "neighbors": [
+          {
+            "row": 37,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 38,
+            "text": "   ⠴ Subagent: 独立检查回执… 3.8s                                                                                          turn 4.8s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 39,
+            "text": "  →  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 40,
+            "text": " Σ 36 tokens                                                       mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+            "probe": "Rgb(17, 17, 18) \"k\""
+          },
+          {
+            "row": 41,
+            "text": " Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      }
+    },
+    "empty-scrollback-wide": {
+      "cursor": "140x42 cursor 39 132",
+      "bubble": {
+        "row": 7,
+        "neighbors": [
+          {
+            "row": 5,
+            "text": "┌▎  □ 确认父任务继续                                                                                                                       ┐",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "│                                                                                                                                          │",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "│   /goal 复核中文窄屏与验证子任务                                                                                                8:55 AM  │",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 8,
+            "text": "│                                                                                                                                          │",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 9,
+            "text": "└                                                                                                                                          ┘",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 39,
+        "neighbors": [
+          {
+            "row": 37,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 38,
+            "text": "   ⠹ Subagent: 独立检查回执… 8.1s                                                                                          turn 9.1s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 39,
+            "text": "  → Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 40,
+            "text": " Σ 36 tokens                                                       mock/team-reasoning-multilingual-review-release-coverage-large-instruct",
+            "probe": "Rgb(17, 17, 18) \"k\""
+          },
+          {
+            "row": 41,
+            "text": " Ctrl+e:collapse thinking  │  Space:prompt  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts",
+            "probe": "Rgb(17, 17, 18) \"x\""
+          }
+        ]
+      }
+    },
+    "draft-wide": {
+      "cursor": "140x42 cursor 39 15",
+      "bubble": {
+        "row": 7,
+        "neighbors": [
+          {
+            "row": 5,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 6,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "    /goal 复核中文窄屏与验证子任务                                                                                                8:55 AM",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 8,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 9,
+            "text": "",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 37,
+        "neighbors": [
+          {
+            "row": 35,
+            "text": "   ⠦ Subagent: 独立检查回执… 8.7s                                                                                          turn 9.7s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 36,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 37,
+            "text": "  →  多行输入",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 38,
+            "text": "    保留第二行",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 39,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          }
+        ]
+      }
+    },
+    "draft-narrow": {
+      "cursor": "68x18 cursor 15 15",
+      "bubble": {
+        "row": 5,
+        "neighbors": [
+          {
+            "row": 3,
+            "text": " ▎  □ 核对恢复回执",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 4,
+            "text": " ▎  □ 确认父任务继续",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 5,
+            "text": "    /goal 复核中文窄屏与验证子任务                        8:55 AM  █",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 6,
+            "text": "                                                                   █",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 7,
+            "text": "                                                                   █",
+            "probe": "Rgb(17, 17, 18) \" \""
+          }
+        ]
+      },
+      "composer": {
+        "row": 13,
+        "neighbors": [
+          {
+            "row": 11,
+            "text": "   ⠹ Subagent: 独立检查回执… 9.4s                   turn 10s [stop]",
+            "probe": "Rgb(17, 17, 18) \" \""
+          },
+          {
+            "row": 12,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 13,
+            "text": "  →  多行输入",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 14,
+            "text": "    保留第二行",
+            "probe": "Rgb(36, 36, 36) \" \""
+          },
+          {
+            "row": 15,
+            "text": "",
+            "probe": "Rgb(36, 36, 36) \" \""
+          }
+        ]
+      }
+    }
+  }
+}

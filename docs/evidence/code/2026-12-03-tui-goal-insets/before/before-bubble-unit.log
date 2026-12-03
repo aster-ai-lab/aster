@@ -1,0 +1,19 @@
+
+running 1 test
+test app::dispatch::tests::settings::compact_fullscreen_keeps_sent_prompt_insets_when_rows_allow ... FAILED
+
+failures:
+
+---- app::dispatch::tests::settings::compact_fullscreen_keeps_sent_prompt_insets_when_rows_allow stdout ----
+
+thread 'app::dispatch::tests::settings::compact_fullscreen_keeps_sent_prompt_insets_when_rows_allow' (3924247) panicked at crates/terminal/crates/codegen/aster-pager/src/app/dispatch/tests/settings.rs:493:9:
+assertion `left == right` failed: bubble at 140×42
+  left: 1
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    app::dispatch::tests::settings::compact_fullscreen_keeps_sent_prompt_insets_when_rows_allow
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10469 filtered out; finished in 0.05s

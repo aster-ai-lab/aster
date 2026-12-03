@@ -1,0 +1,21 @@
+warning: `crossterm` (lib) generated 6 warnings (run `cargo clippy --fix --lib -p crossterm -- --no-deps` to apply 1 suggestion)
+warning: `aster-tools` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p aster-tools -- --no-deps` to apply 2 suggestions)
+warning: `aster-core` (lib) generated 10 warnings (run `cargo clippy --fix --lib -p aster-core -- --no-deps` to apply 3 suggestions)
+warning: `aster-embedding` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p aster-embedding -- --no-deps` to apply 1 suggestion)
+warning: `aster-acp` (lib) generated 11 warnings (run `cargo clippy --fix --lib -p aster-acp -- --no-deps` to apply 5 suggestions)
+warning: `aster-acp` (test "unattended_e2e") generated 7 warnings
+warning: `aster-acp` (test "deloop_real_llm") generated 7 warnings (run `cargo clippy --fix --test "deloop_real_llm" -p aster-acp -- --no-deps` to apply 1 suggestion)
+warning: `aster-acp` (test "long_horizon_contracts") generated 10 warnings (3 duplicates) (run `cargo clippy --fix --test "long_horizon_contracts" -p aster-acp -- --no-deps` to apply 1 suggestion)
+warning: `aster-acp` (test "long_horizon_preflight") generated 2 warnings
+warning: `aster-acp` (test "long_horizon_fresh_goal_real_llm") generated 6 warnings (4 duplicates)
+warning: `aster-acp` (test "deloop_generalization_real_llm") generated 7 warnings (5 duplicates)
+warning: `aster-acp` (test "long_horizon_real_llm") generated 7 warnings (3 duplicates)
+warning: `aster-acp` (test "acp_conformance_stdio") generated 7 warnings (7 duplicates)
+warning: `aster-acp` (test "aster_tui_live_e2e") generated 2 warnings (run `cargo clippy --fix --test "aster_tui_live_e2e" -p aster-acp -- --no-deps` to apply 2 suggestions)
+warning: `aster-acp` (test "tui_913_hermetic") generated 2 warnings
+warning: `aster-acp` (test "long_horizon_rust_stdio") generated 12 warnings (4 duplicates) (run `cargo clippy --fix --test "long_horizon_rust_stdio" -p aster-acp -- --no-deps` to apply 1 suggestion)
+warning: `aster-acp` (lib test) generated 21 warnings (8 duplicates) (run `cargo clippy --fix --lib -p aster-acp --tests -- --no-deps` to apply 4 suggestions)
+warning: `aster-pager` (lib) generated 41 warnings (run `cargo clippy --fix --lib -p aster-pager -- --no-deps` to apply 26 suggestions)
+warning: `aster` (test "tui_913_real_llm") generated 2 warnings (run `cargo clippy --fix --test "tui_913_real_llm" -p aster -- --no-deps` to apply 2 suggestions)
+warning: `aster-pager` (lib test) generated 51 warnings (41 duplicates) (run `cargo clippy --fix --lib -p aster-pager --tests -- --no-deps` to apply 6 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 3m 09s

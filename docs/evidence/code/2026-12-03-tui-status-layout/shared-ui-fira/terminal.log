@@ -1,0 +1,28 @@
+PASS startup
+provider plain-reply stream
+provider memory nonstream
+PASS chinese-reply
+PASS chinese-wide
+chinese-wide FiraCode-Regular|96|24 stty 24 96
+PASS chinese-narrow
+chinese-narrow FiraCode-Regular|68|24 stty 24 68
+provider goal-plan stream
+provider parent-dispatch stream
+PASS goal-start
+PASS subagent-start
+PASS goal-child-wide
+goal-child-wide FiraCode-Regular|96|28 stty 28 96
+PASS goal-child-narrow
+goal-child-narrow FiraCode-Regular|68|18 stty 18 68
+provider child stream
+provider plain-reply stream
+provider memory nonstream
+provider plain-reply stream
+provider memory nonstream
+provider plain-reply stream
+provider memory nonstream
+provider plain-reply stream
+provider memory nonstream
+PASS goal-settled
+PASS goal-status-after-resize
+goal-status-after-resize FiraCode-Regular|96|36 stty 36 96
