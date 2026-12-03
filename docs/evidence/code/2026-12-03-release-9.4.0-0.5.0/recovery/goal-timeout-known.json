@@ -1,0 +1,119 @@
+{
+  "session": "0a47c206-ca49-44f5-b3d5-27766efda1d2",
+  "reply": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32603,
+      "message": "Internal error",
+      "data": {
+        "error_kind": "completion_gate",
+        "kind": "completion_gate",
+        "code": "completion_gate",
+        "message": "completion gate: workspace mutation 153fe6d96bba05eeb59b1da4f934bf87ac9097c2581e5a592c52c59f35a899d8 (child-effect.txt, next.txt) has no bound Passed verification and no host waiver. Assistant text does not count. Bind a verification_report.effect_digest to this digest with required checks Passed, or obtain a host waiver for this digest. Next step: run one `bash` command that exits 0 and includes `test -f child-effect.txt` with the check that proves the change, for example `test -f child-effect.txt && <test command>`.",
+        "retryable": false
+      }
+    }
+  },
+  "status": [
+    "目标进行中",
+    "已完成 0/1 项。",
+    "下一步：复核冷恢复 Verify release",
+    "Finished.本次执行未完成。",
+    "目标进行中",
+    "已完成 0/1 项。",
+    "下一步：复核冷恢复 Verify release"
+  ],
+  "plan": [
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "in_progress"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "in_progress"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "pending"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "pending"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "pending"
+        ]
+      ]
+    }
+  ],
+  "next_action": "printf continued >> next.txt",
+  "model_requests": [
+    "parent",
+    "child",
+    "child",
+    "parent",
+    "parent"
+  ],
+  "goal_tick": "advance",
+  "goal_state": "active",
+  "parent_receipts": [
+    {
+      "seq": 13,
+      "id": "call_93943609de5147f9b30e2f1d8b315cd8",
+      "tool": "task",
+      "outcome": "failed",
+      "completeness": "complete",
+      "unresolved": [],
+      "changes": [
+        "child-effect.txt"
+      ],
+      "output": "Executed 1 tasks concurrently:\n\n--- Task 1 (verification) [ERR] ---\nTask failed: task-d31891ba-d742-44da-ae49-06d4e415e2b1\nAgent: verification\nSession: task-run-task-d31891ba-d742-44da-ae49-06d4e415e2b1\nTask ID: task-d31891ba-d742-44da-ae49-06d4e415e2b1\nArtifact ID: task-output:task-d31891ba-d742-44da-ae49-06d4e415e2b1\nArtifact URI: aster://tasks/task-run-task-d31891ba-d742-44da-ae49-06d4e415e2b1/runs/task-d31891ba-d742-44da-ae49-06d4e415e2b1/output\nOutput:\nTask timed out before parallel_task finished collecting child results after 2000 ms.\n\nTask fan-out timed out after 2000 ms; returned completed child results and marked unfinished children failed.\n",
+      "duration_ms": 2021
+    },
+    {
+      "seq": 17,
+      "id": "call_4041364f59d547d1bb06612fec14276e",
+      "tool": "bash",
+      "outcome": "succeeded",
+      "completeness": "complete",
+      "unresolved": [],
+      "changes": [
+        "next.txt"
+      ],
+      "output": "[mutation observation] path=next.txt status=persisted",
+      "duration_ms": null
+    }
+  ],
+  "nonempty_goal_settlements": [
+    "interrupted"
+  ],
+  "next_file": "continued",
+  "child_effect_bytes": "branch-only",
+  "cli_build_id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin",
+  "acp_build_id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin"
+}

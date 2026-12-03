@@ -1,0 +1,11 @@
+{
+  "pair": "/Volumes/GXF-Q-8T/aster/target/issue-scratch/pairs/de402d-050.GwwaLynR",
+  "aster": {
+    "--build-id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin",
+    "--version": "aster 0.5.0 (de402d9e518b)"
+  },
+  "aster-acp": {
+    "--build-id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin",
+    "--version": "9.4.0"
+  }
+}

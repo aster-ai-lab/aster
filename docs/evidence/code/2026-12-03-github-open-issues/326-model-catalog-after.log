@@ -1,0 +1,9 @@
+GET /v1/models 422
+Native dialog: 拉取模型失败。 HTTP 422: ASTER_326_UPSTREAM_REJECTED [redacted]
+Raw synthetic credential absent from final accessibility tree.
+Verified current native process and matching preview renderer.
+033DA085-4086-3BF4-A7C2-AD1B7C1990F4
+48f09ada38a3a4d62e2723fef97e17d435e014a15845732ccd02a523637af726  -
+033DA085-4086-3BF4-A7C2-AD1B7C1990F4
+48f09ada38a3a4d62e2723fef97e17d435e014a15845732ccd02a523637af726  -
+e2e-fresh-build: verified de402d9e5/db3ab59f6 native=2d83897a59f5 renderer=366b9d6371a4

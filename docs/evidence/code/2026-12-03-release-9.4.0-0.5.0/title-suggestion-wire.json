@@ -1,0 +1,29 @@
+{
+  "build_ids": {
+    "aster": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin",
+    "aster-acp": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin"
+  },
+  "automatic_title_before_first_prompt_return": "检查会话冷恢复",
+  "automatic_title_after_cold_load": "检查会话冷恢复",
+  "catalog_first_prompt": "请检查会话冷恢复的路径。",
+  "generated_suggestion": {
+    "generation": 1,
+    "suggestion": "要验证取消后重新打开吗？"
+  },
+  "idle_without_turn": {
+    "generation": 2,
+    "suggestion": null
+  },
+  "stale_after_new_turn": {
+    "generation": 3,
+    "suggestion": null
+  },
+  "local_only_turn": {
+    "generation": 4,
+    "suggestion": null
+  },
+  "previous_read_existing_session": true,
+  "ordinary_model_turns": 3,
+  "title_model_calls": 1,
+  "suggestion_model_calls": 2
+}

@@ -1,0 +1,6 @@
+{
+  "step": "startup",
+  "reason": "The LaunchServices request exited 1; see launch.log.",
+  "pid": null,
+  "window_id": null
+}

@@ -1,0 +1,7 @@
+case	exit	seconds
+goal-timeout-unknown	0	3.55
+goal-timeout-known	0	3.67
+corrupt	0	3.11
+goal	0	1.20
+reconnect-corrupt	0	4.29
+unknown	1	12.80

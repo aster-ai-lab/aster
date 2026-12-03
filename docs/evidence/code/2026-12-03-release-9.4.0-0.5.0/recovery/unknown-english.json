@@ -1,0 +1,81 @@
+{
+  "exit": 1,
+  "model_requests": [
+    "parent",
+    "child",
+    "child",
+    "parent",
+    "parent"
+  ],
+  "stdout": "Finished.",
+  "stderr": "Internal error: {\n  \"kind\": \"tool_effect_unresolved\",\n  \"code\": \"tool_effect_unresolved\",\n  \"message\": \"tool_effect_unresolved: 2 invocation obligation(s) require identity-bound reconciliation; local scans, final text, and ordinary waivers cannot discharge them.\",\n  \"retryable\": false,\n  \"recovery\": {\n    \"action\": \"manual_review\",\n    \"sameSession\": true,\n    \"automaticRecovery\": false,\n    \"obligationIds\": [\n      \"sha256:15a429f580b013e13ee81fa0784ad0783f2a4aaf7f603a98b7423017215200d5\",\n      \"sha256:3e4cefb0af0ec66944aa4475a8f15a64aae1cef5a60f3be991c7c094f9d43399\"\n    ],\n    \"instructions\": \"There is no reconcile_tool_effects RPC. In this session, use the read tool on paths affected by the original call and compare their bytes with its arguments. Reading alone does not clear an obligation when completion evidence is missing; after review, start a new session instead of retrying an unchanged prompt.\"\n  }\n}\nError: Internal error: {\n  \"kind\": \"tool_effect_unresolved\",\n  \"code\": \"tool_effect_unresolved\",\n  \"message\": \"tool_effect_unresolved: 2 invocation obligation(s) require identity-bound reconciliation; local scans, final text, and ordinary waivers cannot discharge them.\",\n  \"retryable\": false,\n  \"recovery\": {\n    \"action\": \"manual_review\",\n    \"sameSession\": true,\n    \"automaticRecovery\": false,\n    \"obligationIds\": [\n      \"sha256:15a429f580b013e13ee81fa0784ad0783f2a4aaf7f603a98b7423017215200d5\",\n      \"sha256:3e4cefb0af0ec66944aa4475a8f15a64aae1cef5a60f3be991c7c094f9d43399\"\n    ],\n    \"instructions\": \"There is no reconcile_tool_effects RPC. In this session, use the read tool on paths affected by the original call and compare their bytes with its arguments. Reading alone does not clear an obligation when completion evidence is missing; after review, start a new session instead of retrying an unchanged prompt.\"\n  }\n}\n",
+  "next_file": null,
+  "turn_complete": false,
+  "parent_receipts": [
+    {
+      "seq": 8,
+      "id": "call_30c4bcec671f4b41a532ba3af947b643",
+      "tool": "task",
+      "outcome": "failed",
+      "completeness": "incomplete",
+      "unresolved": [
+        "sha256:3e4cefb0af0ec66944aa4475a8f15a64aae1cef5a60f3be991c7c094f9d43399",
+        "sha256:15a429f580b013e13ee81fa0784ad0783f2a4aaf7f603a98b7423017215200d5"
+      ],
+      "changes": [],
+      "output": "Executed 1 tasks concurrently:\n\n--- Task 1 (verification) [ERR] ---\nTask failed: task-95aef242-b83c-4ac1-8625-dab2bdc7f09f\nAgent: verification\nSession: task-run-task-95aef242-b83c-4ac1-8625-dab2bdc7f09f\nTask ID: task-95aef242-b83c-4ac1-8625-dab2bdc7f09f\nArtifact ID: task-output:task-95aef242-b83c-4ac1-8625-dab2bdc7f09f\nArtifact URI: aster://tasks/task-run-task-95aef242-b83c-4ac1-8625-dab2bdc7f09f/runs/task-95aef242-b83c-4ac1-8625-dab2bdc7f09f/output\nOutput:\nTask timed out before parallel_task finished collecting child results after 2000 ms.\n\nTask fan-out timed out after 2000 ms; returned completed child results and marked unfinished children failed.\n",
+      "duration_ms": 2011
+    },
+    {
+      "seq": 11,
+      "id": "call_32423885960a489b8a1ccf4edf884d94",
+      "tool": "write",
+      "outcome": "denied",
+      "completeness": "complete",
+      "unresolved": [],
+      "changes": [],
+      "output": "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations; all non-read-only tools are locked for this session. Do not retry writes or workarounds; report the current workspace status and instruct the user to review changes and start a fresh session with /new.",
+      "duration_ms": null
+    }
+  ],
+  "child_receipts": [
+    []
+  ],
+  "reopened": {
+    "flags": {
+      "interruptedTurnResumable": false,
+      "interruptedTurnUnresolvedTool": true,
+      "activeGoalResumable": false
+    },
+    "plan": [],
+    "prefix_preserved": true
+  },
+  "post_crash_child_bytes": "branch-only",
+  "reopened_with_goal": {
+    "flags": {
+      "interruptedTurnResumable": false,
+      "interruptedTurnUnresolvedTool": true,
+      "activeGoalResumable": false
+    },
+    "plan": [
+      {
+        "origin": "core.goal_plan",
+        "entries": [
+          [
+            "verify",
+            "pending"
+          ]
+        ]
+      }
+    ],
+    "status": "目标尚未完成\n已完成 0/1 项。\n需要核对执行记录后继续。",
+    "prefix_preserved": true
+  },
+  "native_pty": {
+    "initial": "96x28; cursor 24 6\n\n  mock/gpt │ /V/G/.a/unknown-goal-english-8dgck7tq/workspace                     [Goal active]\n\n  ▎  Tasks  0/1  ──────────                                                           Ctrl+T\n  ▎  □ 复核冷恢复 Verify release\n\n\n     ❯ PARENT_VERIFY_FIXTURE inspect via verification child then write the next     11:22 AM\n       file.\n\n\n     ◆ task\n     ◆ Creating next.txt\n\n     Finished.                                                                      11:22 AM\n\n     ◈ Ran 1 subagent\n\n\n\n   Tight on space? Try /compact-mode\n\n\n   →  Add a follow-up\n\n  Σ 108 tokens                                                                       mock/gpt\n\n  Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts\n",
+    "explicit_status": "96x28; cursor 24 6\n\n  mock/gpt │ /V/G/.a/unknown-goal-english-8dgck7tq/workspace                     [Goal active]\n\n  ▎  Tasks  0/1  ──────────                                                           Ctrl+T\n  ▎  □ 复核冷恢复 Verify release\n\n\n     ❯ /goal status                                                                 11:22 AM\n\n\n\n     Goal not complete yet.\n     Completed 0 of 1 steps.                                                                   █\n     Execution records need review before work can continue.                                   █\n                                                                                               █\n       □ 复核冷恢复 Verify release                                                             █\n                                                                                               █\n                                                                                               █\n     Worked for 0.0s                                                                           █\n                                                                                               █\n                                                                                               █\n\n\n   →  Add a follow-up\n\n  Σ 108 tokens                                                                       mock/gpt\n\n  Shift+Tab:mode  │  Ctrl+t:tasks  │  Ctrl+p:commands  │  Ctrl+x:shortcuts\n"
+  },
+  "pty_added_model_requests": 0,
+  "session": "27829842-5525-445f-b765-9342c3915140",
+  "pair_build_id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin"
+}

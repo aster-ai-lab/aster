@@ -1,0 +1,144 @@
+{
+  "session": "7a810399-0ba5-4821-babc-a29dedee3dc2",
+  "reply": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32603,
+      "message": "Internal error",
+      "data": {
+        "kind": "tool_effect_unresolved",
+        "code": "tool_effect_unresolved",
+        "message": "tool_effect_unresolved: 2 invocation obligation(s) require identity-bound reconciliation; local scans, final text, and ordinary waivers cannot discharge them.",
+        "retryable": false,
+        "recovery": {
+          "action": "manual_review",
+          "sameSession": true,
+          "automaticRecovery": false,
+          "obligationIds": [
+            "sha256:4ece22a0e7825039218c98cc717dcad882d2a506643ffcbb586a98e9a5b3fd7d",
+            "sha256:b5f5fac07b3d8ff166f1d4b33fa881227a363842044369990adf8162a0a39261"
+          ],
+          "instructions": "There is no reconcile_tool_effects RPC. In this session, use the read tool on paths affected by the original call and compare their bytes with its arguments. Reading alone does not clear an obligation when completion evidence is missing; after review, start a new session instead of retrying an unchanged prompt."
+        }
+      }
+    }
+  },
+  "status": [
+    "目标进行中",
+    "已完成 0/1 项。",
+    "下一步：复核冷恢复 Verify release",
+    "Finished.本次执行未完成。",
+    "目标尚未完成",
+    "已完成 0/1 项。",
+    "需要核对执行记录后继续。"
+  ],
+  "plan": [
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "in_progress"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "in_progress"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "pending"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "pending"
+        ]
+      ]
+    },
+    {
+      "origin": null,
+      "entries": [
+        [
+          "verify",
+          "pending"
+        ]
+      ]
+    }
+  ],
+  "next_action": "printf continued >> next.txt",
+  "model_requests": [
+    "parent",
+    "child",
+    "child",
+    "parent",
+    "parent"
+  ],
+  "goal_tick": "reconcile",
+  "goal_state": "active",
+  "parent_receipts": [
+    {
+      "seq": 13,
+      "id": "call_4e9e14c704df4dcead47015be062c4a7",
+      "tool": "task",
+      "outcome": "failed",
+      "completeness": "incomplete",
+      "unresolved": [
+        "sha256:b5f5fac07b3d8ff166f1d4b33fa881227a363842044369990adf8162a0a39261",
+        "sha256:4ece22a0e7825039218c98cc717dcad882d2a506643ffcbb586a98e9a5b3fd7d"
+      ],
+      "changes": [],
+      "output": "Executed 1 tasks concurrently:\n\n--- Task 1 (verification) [ERR] ---\nTask failed: task-c03697b5-1221-4d20-9427-9d2614edaf71\nAgent: verification\nSession: task-run-task-c03697b5-1221-4d20-9427-9d2614edaf71\nTask ID: task-c03697b5-1221-4d20-9427-9d2614edaf71\nArtifact ID: task-output:task-c03697b5-1221-4d20-9427-9d2614edaf71\nArtifact URI: aster://tasks/task-run-task-c03697b5-1221-4d20-9427-9d2614edaf71/runs/task-c03697b5-1221-4d20-9427-9d2614edaf71/output\nOutput:\nTask timed out before parallel_task finished collecting child results after 2000 ms.\n\nTask fan-out timed out after 2000 ms; returned completed child results and marked unfinished children failed.\n",
+      "duration_ms": 2017
+    },
+    {
+      "seq": 16,
+      "id": "call_699d40fb1ac8499189f00fba2b1850ef",
+      "tool": "bash",
+      "outcome": "denied",
+      "completeness": "complete",
+      "unresolved": [],
+      "changes": [],
+      "output": "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations; all non-read-only tools are locked for this session. Do not retry writes or workarounds; report the current workspace status and instruct the user to review changes and start a fresh session with /new.",
+      "duration_ms": null
+    }
+  ],
+  "nonempty_goal_settlements": [],
+  "removed_child_receipt_seq": 8,
+  "reopened": {
+    "flags": {
+      "interruptedTurnResumable": false,
+      "interruptedTurnUnresolvedTool": true,
+      "activeGoalResumable": false
+    },
+    "plan": [
+      {
+        "origin": "core.goal_plan",
+        "entries": [
+          [
+            "verify",
+            "pending"
+          ]
+        ]
+      }
+    ]
+  },
+  "next_file": null,
+  "child_effect_bytes": "branch-only",
+  "cli_build_id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin",
+  "acp_build_id": "aster-cli-pair-v1:e8214a78333d61c7c0f44b1fb9f3eb60558f5007:aarch64-apple-darwin"
+}

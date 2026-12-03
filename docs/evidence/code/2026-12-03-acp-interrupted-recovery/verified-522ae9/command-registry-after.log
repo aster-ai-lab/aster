@@ -1,0 +1,2 @@
+2247:test app::app_view::tests::apply_aster_slash_gate_hides_unsupported_builtins ... ok
+7459:test slash::commands::tests::pager_builtin_triggers_are_reserved_in_shell ... ok

@@ -1,0 +1,14 @@
+Terminal libraries
+test result: ok. 10475 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 53.26s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 103 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 1223 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 382 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+Release governance
+Ran 105 tests in 73.983s
+OK
+Owning crates and supported default features
+final_clippy	0
+Packaged-pair PTY suite
+test result: ok. 48 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 233.45s

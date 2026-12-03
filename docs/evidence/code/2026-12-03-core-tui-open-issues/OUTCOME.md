@@ -34,6 +34,10 @@ The direct Core and ACP runs selected the fully qualified names printed in their
 
 Workspace format and `git diff --check` were clean. `cargo clippy --locked -p aster-core --all-targets --no-deps` completed with the existing warnings. [Format receipt](fmt-final-workspace.log) · [Core Clippy log](core-final-clippy.log)
 
+## Windows #311
+
+The supplied Windows x64 machine built exact local 0.2.4 and 0.2.5 NSIS packages. The 0.2.4 installer replaced a residual install and opened a responsive Aster workbench from its installed desktop shortcut. The 0.2.5 interactive overwrite hit a native file lock while the original idle test application remained alive. After ending only the reverified test process under the scoped authorization, the stock `/S /UPDATE` overwrite from the full 0.2.4 install exited 0. All seven installed files matched 0.2.5 archive bytes. The installer-created shortcut opened a fresh responsive Chinese workbench in physical console session 1, and the same installed window opened General settings and returned to the workbench. The desktop settings file remained byte-identical. [0.2.4 acceptance](311-native-acceptance-024.json) · [0.2.5 acceptance](311-native-acceptance-025.json) · [Workbench](311-stock-installed-workbench-025.png) · [Settings](311-settings-025-settings.png)
+
 ## Explicitly not claimed
 
 - #343 covers the exact controlled legacy SSE handshake in both scopes and the existing Streamable HTTP route. No external authenticated or OAuth MCP service was used.
@@ -42,4 +46,4 @@ Workspace format and `git diff --check` were clean. `cargo clippy --locked -p as
 - #360 does not reproduce the original macOS home-directory `/goal resume` or identify its failing inner resource. The current Core aggregate still exposes counts for a nested close failure. The ACP late-task tests start from controlled terminal events or task-state records, which do not establish that every late exit made it into the Core Run log.
 - #361 used a disposable inaccessible directory. The user's macOS `.Trash` and the old session were untouched. Earlier persisted unknown receipts retain their original recovery rules.
 - #362 covers same-workspace prefix forks with real simple Bash/read results. Rich legacy tool images, historical display with an external artifact dependency, and very large transcripts were outside the tested conditions.
-- The local Core changes were not published. The native artifacts listed are qualification builds for this checkout. The separate [#311 Windows survey](311-WINDOWS-ENV.md) did not install Studio or open its GUI.
+- The Core logs above are local qualification artifacts. The two Windows overwrites used an existing profile. A clean-profile install, an overwrite while the old app keeps its executable open, and native verification of a publicly delivered 0.2.5+ NSIS remain open.

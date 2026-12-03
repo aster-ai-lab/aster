@@ -1,0 +1,7 @@
+b38d7ccbc1691d478e61564101bf3a39528ffc2afb80177dcbe025bc380f56bc  aster-cli-v0.5.0-kylin-x86_64.tar.gz
+124d58016a1c8941cf40f55cbeaf42fe2423bf701a79ed8141696e13b67bfed3  aster-cli-v0.5.0-linux-arm64.tar.gz
+694d6f03fa4dbb65d430fd2bd0f2db24a7aba60ee9e73eb1695c18245dadcd1c  aster-cli-v0.5.0-linux-musl-arm64.tar.gz
+87b121717f06b796de5b4dd9ea0ed50f90db5dbbe88a54888c1a39b35e2e5f50  aster-cli-v0.5.0-linux-musl.tar.gz
+b38d7ccbc1691d478e61564101bf3a39528ffc2afb80177dcbe025bc380f56bc  aster-cli-v0.5.0-linux.tar.gz
+4ab4c0e2ae54e1bed84ba2deaea1759286270774d0aecf2bf8c73fcc65129609  aster-cli-v0.5.0-macos.tar.gz
+ed379c2803932d75332763014c7d6a55577d852aced40107ae48f4ad8de0d543  aster-cli-v0.5.0-windows.zip

@@ -1,0 +1,11 @@
+$ /private/tmp/aster-recovery-20261202-target/debug/deps/aster_pager-102129b07a35fa36 --test-threads=1 --exact app::dispatch::tests::prompt::aster_pager_shift_tab_never_selects_plan app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse views::shortcuts_help::tests::build_entries_includes_paste
+
+running 4 tests
+test app::dispatch::tests::prompt::aster_pager_shift_tab_never_selects_plan ... ok
+test app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode ... ok
+test views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse ... ok
+test views::shortcuts_help::tests::build_entries_includes_paste ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 10459 filtered out; finished in 0.53s
+
+Exit 0

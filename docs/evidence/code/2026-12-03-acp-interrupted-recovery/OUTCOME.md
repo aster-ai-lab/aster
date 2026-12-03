@@ -16,6 +16,10 @@ Actual macOS Terminal used FiraCode-Regular at 96×28 during execution and 68×1
 
 The first full Pager library run exposed two command registry omissions. `/recover` now appears in the Aster effective command list and is reserved in the shell so a skill cannot shadow it. The original run stopped at 10,473 passed, two failed and four ignored before the other libraries ran. [Registry failure summary](command-registry-before.log)
 
+The rebuilt `522ae9c01f7f` pair repeated both native recovery paths, plus three FiraCode-Regular captures. Fullscreen, Inline, and Minimal each opened the unsent recovery draft. Inline and Minimal kept the draft over 96×28 → 68×18 → 96×28 in real PTYs, with no model calls or changes to the source ledger. [Pair identity](verified-522ae9/paired-identity.log) · [Watchdog](verified-522ae9/native-watchdog.json) · [Fullscreen](verified-522ae9/recovery-draft.json) · [Inline](verified-522ae9/recovery-inline.json) · [Minimal](verified-522ae9/recovery-minimal.json) · [Fira Code](verified-522ae9/fira/settled-narrow.png)
+
+Six terminal libraries passed 12,280 tests with four existing ignores. The real shipped PTY suite passed 48 with two existing ignores. Default-feature Clippy for Pager and Shell passed with existing warnings, and 105 release and workspace policy checks passed. The separate optional `local-workspace` Clippy attempt failed in unchanged Shell gateway code. [Registry checks](verified-522ae9/command-registry-after.log) · [Final counts](verified-522ae9/local-checks.log)
+
 ```sh
 export TMPDIR=/Volumes/GXF-Q-8T/.aster-tui-tmp
 export CARGO_TARGET_DIR=/Volumes/GXF-Q-8T/aster/target/tui-verify-20261203

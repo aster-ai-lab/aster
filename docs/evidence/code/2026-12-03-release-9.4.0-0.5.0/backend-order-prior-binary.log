@@ -1,0 +1,65 @@
+Prior artifact: target/debug/deps/aster_pager-3944c9d7f40d2546 modified 2026-12-02T18:55:53.599064
+Native executable copied unchanged to /private/tmp/aster-pager-native.f8wHPiT9/pager-before
+d3e40ca56ec2f3b26b323dbe11c1f30a50f97a57cf068e9e2d642c8614a611d5 target/debug/deps/aster_pager-3944c9d7f40d2546
+d3e40ca56ec2f3b26b323dbe11c1f30a50f97a57cf068e9e2d642c8614a611d5 /private/tmp/aster-pager-native.f8wHPiT9/pager-before
+$ /private/tmp/aster-pager-native.f8wHPiT9/pager-before --test-threads=1 --exact app::dispatch::tests::prompt::aster_pager_shift_tab_never_selects_plan app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse views::shortcuts_help::tests::build_entries_includes_paste
+
+running 4 tests
+test app::dispatch::tests::prompt::aster_pager_shift_tab_never_selects_plan ... ok
+test app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode ... FAILED
+test views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse ... FAILED
+test views::shortcuts_help::tests::build_entries_includes_paste ... FAILED
+
+failures:
+
+---- app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode stdout ----
+
+thread 'app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode' (56755) panicked at crates/terminal/crates/codegen/aster-pager/src/app/dispatch/tests/session/lifecycle.rs:3170:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse stdout ----
+
+thread 'views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse' (56756) panicked at crates/terminal/crates/codegen/aster-pager/src/views/settings_modal/tests.rs:2539:5:
+assertion failed: s.focus_key("coding_data_sharing")
+
+---- views::shortcuts_help::tests::build_entries_includes_paste stdout ----
+
+thread 'views::shortcuts_help::tests::build_entries_includes_paste' (56757) panicked at crates/terminal/crates/codegen/aster-pager/src/views/shortcuts_help_tests.rs:564:5:
+description should mention image for search
+
+
+failures:
+    app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode
+    views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse
+    views::shortcuts_help::tests::build_entries_includes_paste
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 10456 filtered out; finished in 0.08s
+
+exit 101 0.124 s
+$ /private/tmp/aster-pager-native.f8wHPiT9/pager-before --test-threads=1 --exact app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode
+
+running 1 test
+test app::dispatch::tests::session::lifecycle::set_plan_mode_on_from_off_emits_set_session_mode ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10459 filtered out; finished in 0.00s
+
+exit 0 0.018 s
+$ /private/tmp/aster-pager-native.f8wHPiT9/pager-before --test-threads=1 --exact views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse
+
+running 1 test
+test views::settings_modal::tests::browse_enter_picker_esc_returns_to_browse ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10459 filtered out; finished in 0.00s
+
+exit 0 0.015 s
+$ /private/tmp/aster-pager-native.f8wHPiT9/pager-before --test-threads=1 --exact views::shortcuts_help::tests::build_entries_includes_paste
+
+running 1 test
+test views::shortcuts_help::tests::build_entries_includes_paste ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10459 filtered out; finished in 0.00s
+
+exit 0 0.013 s

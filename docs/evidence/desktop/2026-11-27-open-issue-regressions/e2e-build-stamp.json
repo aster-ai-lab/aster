@@ -1,0 +1,12 @@
+{
+  "rootCommit": "1be48a0e2115e8809f7526b56303afd2a9c2e482",
+  "studioCommit": "a1a8d5d10f6f5b6c89616f609dc36cbdd5d6ae12",
+  "nativeBinarySha256": "f2184f23344e5181cf14e2e300d0c258bcc4389c893cae7b06610a4a7db669cb",
+  "rendererEntrySha256": "949162ce1b2ac49eadb4d3032b86513996d86c2f91f9531feee842bb44ed27ce",
+  "rendererDist": ".studio/dist/e2e-latest",
+  "commands": [
+    "<repo> just build-studio aster",
+    "<studio> <studio>/node_modules/.bin/rsbuild build"
+  ],
+  "builtAt": "2026-11-27T13:44:21.845Z"
+}

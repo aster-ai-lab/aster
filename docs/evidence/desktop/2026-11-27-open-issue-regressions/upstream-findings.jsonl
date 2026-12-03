@@ -1,0 +1,5 @@
+{"path":"/anthropic/v1/messages","model":"synthetic-chat","stream":false,"reasoningEffort":null,"toolsCount":0,"hasOfficeFile":false,"arrayTypePaths":[]}
+{"path":"/anthropic/v1/messages","model":"synthetic-chat","stream":false,"reasoningEffort":null,"toolsCount":0,"hasOfficeFile":false,"arrayTypePaths":[]}
+{"path":"/v1/chat/completions","model":"synthetic-chat","stream":true,"reasoningEffort":"max","toolsCount":37,"hasOfficeFile":true,"arrayTypePaths":[]}
+{"path":"/v1/chat/completions","model":"synthetic-chat","stream":false,"reasoningEffort":"low","toolsCount":0,"hasOfficeFile":false,"arrayTypePaths":[]}
+{"path":"/v1/chat/completions","model":"synthetic-chat","stream":false,"reasoningEffort":"low","toolsCount":0,"hasOfficeFile":false,"arrayTypePaths":[]}

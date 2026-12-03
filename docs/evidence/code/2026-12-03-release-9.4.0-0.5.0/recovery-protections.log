@@ -1,0 +1,17 @@
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+rustc 1.97.1 (8bab26f4f 2026-07-14)
+binary: rustc
+commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
+commit-date: 2026-07-14
+host: aarch64-apple-darwin
+release: 1.97.1
+LLVM version: 22.1.6
+73:     Running unittests src/lib.rs (target/tui-verify-20261203/debug/deps/aster_core-a7c125ba37dd6081)
+144:test agent::extra_agent_tests::cancellation_waits_for_cleanup_when_any_safe_read_capability_is_missing ... ok
+851:test agent_api::goal_facade::tests::execution::deadline::tool::automatic_deadline_retires_a_stalled_tool_and_keeps_the_session_available ... ok
+2622:test fact_control::receipts::tests::resilience::resuming_rejects_a_malformed_model_decision ... ok
+631:test office_file::tests::nested_verification::native_png_proofs_survive_program_batch_and_parallel_nested_calls ... ok
+632:test office_file::tests::nested_verification::native_png_proofs_survive_program_boundaries_in_the_real_harness ... ok
+633:test office_file::tests::nested_verification::nested_native_proofs_never_cover_unverified_failed_or_changed_writes ... ok

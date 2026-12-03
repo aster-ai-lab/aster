@@ -1,0 +1,42 @@
+{
+  "source_session": "01a23a18-02f7-748e-981b-25a91a72567c",
+  "original_receipt": {
+    "schema": "aster.code.tool-result.v1",
+    "identity": {
+      "turn": 1,
+      "cycle": 0,
+      "tool_call_id": "call_357b5a14b2ab42ef8065b9cd910de867",
+      "batch_index": 0,
+      "admission": {
+        "run_id": "run-6834e33e-b8c4-4303-831c-4705767fa86b",
+        "thread_id": "01a23a18-02f7-748e-981b-25a91a72567c",
+        "capability_binding_digest": "sha256:10e1b2104eca78a6b4b4da972599cbf2faf63d595c02f844f9b6fdff22500393"
+      }
+    },
+    "prepared_digest": "sha256:a7a71f4b13d10f5833e77d7415be34e57088c78f92e262bee74dd471c2992e5f",
+    "outcome": "cancelled",
+    "exit_code": 137,
+    "output": "{\"kind\":\"aster.fact_tool_result\",\"text\":\"\\n\\n[Command cancelled]\",\"is_error\":true,\"images\":[],\"exit_code\":137,\"outcome\":\"cancelled\",\"observation_incomplete\":false,\"metadata\":{\"sandboxed\":false,\"output\":{\"total_bytes\":0,\"captured_bytes\":0,\"truncated\":false,\"timed_out\":false,\"discarded_bytes\":0},\"shell_output_streams\":{\"schema\":\"aster.code.shell-output-streams.v1\",\"stdout\":{\"text_bytes\":0,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"},\"stderr\":{\"text_bytes\":0,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}},\"exit_code\":137,\"command_cancelled\":true,\"output_complete\":false,\"changed_paths\":[\"began.txt\"],\"aster_tool_result_evidence\":{\"schema\":\"aster.code.tool-result-evidence.v1\",\"original_bytes\":21,\"projected_bytes\":21,\"original_estimated_tokens\":6,\"projected_estimated_tokens\":6,\"token_estimator\":\"utf8-bytes-ceil-div-4/v1\",\"transform_algorithm\":\"aster.code.tool-result-transform.v1\",\"content_digest\":\"sha256:269e41531ea86afe9dd0f22856c22352195817177be8248ac47437edceaae429\",\"projected_digest\":\"sha256:269e41531ea86afe9dd0f22856c22352195817177be8248ac47437edceaae429\",\"repeat_key\":\"sha256:269e41531ea86afe9dd0f22856c22352195817177be8248ac47437edceaae429\",\"content_ref\":\"inline:sha256:269e41531ea86afe9dd0f22856c22352195817177be8248ac47437edceaae429\",\"loss_mode\":\"none\",\"byte_delta\":0,\"estimated_token_delta\":0},\"aster_tool_result_transform_binding\":{\"schema\":\"aster.code.tool-result-transform-binding.v1\",\"transform_algorithm\":\"aster.code.tool-result-transform.v1\",\"policy_digest\":\"sha256:6cdc525d1568113372fbc65320f3e579277d657074c17feb8ebe0fa6ae7fa927\",\"binding_digest\":\"sha256:d898500821c796d0054fb2fcf44c15ef219fbf56edabf800270f391a8b2f23b3\"}},\"observation_digest\":\"sha256:7b73d4d16e091f22e3ac6d2ddee583ca79b1cf21735905a7111c1fc948c393a3\"}",
+    "effects": {
+      "changes": [
+        {
+          "path": "began.txt",
+          "before": {
+            "kind": "missing"
+          },
+          "after": {
+            "kind": "file",
+            "content_digest": "sha256:b3cebf40b6c091af81c9751816cfe974debf2a19974cfb6ce3adf3019300031d",
+            "mode": 33188
+          }
+        }
+      ],
+      "completeness": "complete"
+    }
+  },
+  "followup_writes": 1,
+  "initial_writes": 1,
+  "late_write": false,
+  "closed_previous_generation": true,
+  "same_session": true
+}

@@ -1,0 +1,15 @@
+{
+  "pair": "/Volumes/GXF-Q-8T/aster/target/issue-scratch/pairs/interrupted-final-050.cic3f7J4",
+  "source_session": "4bf533f7-961a-4bef-8672-c6db0ced9b01",
+  "recovery_session": "01a23a18-11a0-700e-a25c-d4504abbe3b5",
+  "source_sha256": "7b7cc9add6cbb62568fccc43945d040132b2083d9ea2d4832ff71cd6e32b0d35",
+  "source_unchanged": true,
+  "draft_is_visible": true,
+  "provider_requests_at_recover": 0,
+  "original_child_write_count": 1,
+  "blocked_write_absent": true,
+  "viewport": [
+    118,
+    30
+  ]
+}

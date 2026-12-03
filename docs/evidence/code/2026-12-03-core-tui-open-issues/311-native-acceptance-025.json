@@ -1,0 +1,135 @@
+{
+  "status": "Passed",
+  "scope": "local Windows x64 exact 0.2.4 to 0.2.5 in-place NSIS /S /UPDATE",
+  "candidate": {
+    "buildCommit": "bedbeb9e42654cf555d83411e05fcdc06457c8c9",
+    "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+    "pluginsCommit": "a9a9e4498ff47fdf885f24fe49a582f5218acdec",
+    "installer": "Aster_0.2.5_x64-setup.exe",
+    "sha256": "c6250c754aeb5ed8ffc7c28b1c056554318a86875351693b0a48b9a6e871f42a",
+    "tenantInfoSha256": "af65e5794a1d720ab7bf15e2ee3fb5ae7c08de2cc941cffc59876300b836e050"
+  },
+  "installerBytes": 134724610,
+  "installerExitCode": 0,
+  "interactiveFileLockExitCode": 2,
+  "previousProcess": {
+    "session": 1,
+    "pid": 42604,
+    "path": "C:\\Users\\admin\\AppData\\Local\\Aster\\Studio.exe",
+    "startUtcTicks": 639318590100005840,
+    "imageSha256": "066fbb2a778fc4c9dc49b9548c3cbcc6f2e01f45544d7317bad7649bbb2b352b",
+    "reviewedFrameSha256": "e6a3621c9b5387dd4c1e46222c1d7de7f1f6832949dcd0a9eb393c3a782f223c",
+    "confirmedProgramFiles": 8,
+    "confirmedShortcuts": 2,
+    "abortedInstallerExitCode": 2,
+    "profileSettingsSha256": "06fc41acf3fe9d7781ca2594994377a6a243b764aa7b52fc0cff7c7204ec8c78",
+    "activeCompanionCount": 0,
+    "unknownChildCount": 0,
+    "method": "Process.Kill on one exact previously test-launched idle PID",
+    "terminated": true,
+    "observedAtUtc": "2026-12-03T02:42:26.4807965Z"
+  },
+  "installedShortcutProof": {
+    "status": "Passed",
+    "session": 1,
+    "installerSha256": "c6250c754aeb5ed8ffc7c28b1c056554318a86875351693b0a48b9a6e871f42a",
+    "priorPid": 42604,
+    "priorInstalledSha256": "066fbb2a778fc4c9dc49b9548c3cbcc6f2e01f45544d7317bad7649bbb2b352b",
+    "profileSettingsPreserved": true,
+    "installedExe": "C:\\Users\\admin\\AppData\\Local\\Aster\\Studio.exe",
+    "installedVersion": "0.2.5",
+    "members": [
+      {
+        "path": "Studio.exe",
+        "sha256": "675920c02a88147316568339b730b495d2adde3fc3f621b8e230098ab1237960",
+        "bytes": 107261952
+      },
+      {
+        "path": "tenant\\aster\\INFO.md",
+        "sha256": "af65e5794a1d720ab7bf15e2ee3fb5ae7c08de2cc941cffc59876300b836e050",
+        "bytes": 453
+      },
+      {
+        "path": "agent\\aster-acp.exe",
+        "sha256": "1c15d9090416235fa882f370cbb55f5b13da1fb2a8ee72014c1bf8f3a8d87e74",
+        "bytes": 88435712
+      },
+      {
+        "path": "agent\\aster-office.exe",
+        "sha256": "19583b95a771dc9641c59af414aabbd274fabbee7a8ce400ea891e2971c94f8a",
+        "bytes": 22177280
+      },
+      {
+        "path": "document\\manifest.json",
+        "sha256": "774bd11b4a9b2c431c5ecd1366b75ca4f7263a3b8b27b294fdf596d5594f73cf",
+        "bytes": 2242
+      },
+      {
+        "path": "document\\pdfium.dll",
+        "sha256": "79d4676b656cfb1abcea88f9ade3b4b0826c5200382db5f4ec72a636c598c118",
+        "bytes": 7211520
+      },
+      {
+        "path": "document\\NotoSansHans-Regular.otf",
+        "sha256": "7db3c634bbd0301b3082a80ffcac2f422e8ef9ce0730f8b279c3e8f756598f68",
+        "bytes": 8364644
+      }
+    ],
+    "shortcut": "C:\\Users\\admin\\Desktop\\Aster.lnk",
+    "pid": 61220,
+    "startUtcTicks": 639318625955209221,
+    "window": {
+      "accessible": true,
+      "app_name": "Studio.exe",
+      "bounds": {
+        "height": 959.0,
+        "width": 1456.0,
+        "x": 104.0,
+        "y": 104.0
+      },
+      "id": "w-3020576",
+      "is_focused": true,
+      "minimized": false,
+      "pid": 61220,
+      "process_instance": "windows-proc-v1:13440739395:5209221",
+      "title": "Aster",
+      "visible": true
+    },
+    "responding": true,
+    "startedAtUtc": "2026-12-03T02:43:13.3133024Z",
+    "finishedAtUtc": "2026-12-03T02:43:34.1448942Z",
+    "screenshot": {
+      "name": "311-stock-installed-workbench-025.png",
+      "width": 1442,
+      "height": 952,
+      "sha256": "d23d24e667e64cc9bbbbba09ff7bdf0ad7b2580ac555abab848b46ef5c6f8359"
+    },
+    "error": null
+  },
+  "settingsRoundTrip": [
+    {
+      "step": "observe",
+      "screenshot": "311-settings-025-observe.png",
+      "sha256": "775695a22c27dd681ffcdda4907e7e5fa0f5431b7167f0929777d2299f96ba93",
+      "visuallyObserved": "Chinese workbench"
+    },
+    {
+      "step": "settings",
+      "screenshot": "311-settings-025-settings.png",
+      "sha256": "7b0775b815fd66ad8788d53ffd9518800a0f01ae4560547ec1acafbb777960f8",
+      "visuallyObserved": "General settings and Return to app"
+    },
+    {
+      "step": "return",
+      "screenshot": "311-settings-025-return.png",
+      "sha256": "3e2068f1b5fd95cf9b661596c254f0c04b55cca9fb75dc0def50aba961f1ef9d",
+      "visuallyObserved": "Chinese workbench after Return to app"
+    }
+  ],
+  "desktopSettingsSha256": "06fc41acf3fe9d7781ca2594994377a6a243b764aa7b52fc0cff7c7204ec8c78",
+  "limits": [
+    "existing desktop profile",
+    "locally built Windows NSIS package",
+    "interactive overwrite with the previous app still running failed on a locked executable"
+  ]
+}
