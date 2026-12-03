@@ -519,6 +519,7 @@ pub const PAGER_COMMAND_KEYS: &[&str] = &[
     "queue",
     "quit",
     "recap",
+    "recover",
     "release-notes",
     "reload-plugins",
     "remember",

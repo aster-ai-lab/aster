@@ -1,0 +1,3 @@
+5:     Session 01a23a0e-50bf-754f-ad93-cf8682a02681, use /resume to switch between sessions
+26:   → Perform a read-only review of workspace changes from session 750b05d1-b109-4a9c-8d8e-7e2fc2ee6ad0. Report what
+27:     is confirmed and wait for approval before repeating the interrupted operation or changing files.

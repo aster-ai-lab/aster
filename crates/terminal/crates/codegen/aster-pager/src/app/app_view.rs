@@ -580,6 +580,7 @@ pub(crate) const ASTER_EFFECTIVE_COMMANDS: &[&str] = &[
     "settings",
     "config",
     "new",
+    "recover",
     "resume",
     "fork",
     "effort",

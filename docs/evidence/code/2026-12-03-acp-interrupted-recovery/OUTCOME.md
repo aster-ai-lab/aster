@@ -8,6 +8,14 @@ A separate real ACP probe closed stdin while a local command was active. ACP exi
 
 When the original outcome still needs review, `/recover` opens a new session in the same workspace with an editable read-only review draft. The draft names the original session and waits for explicit submission. The original ledger retains its unconfirmed effect. Five focused tests covered the live and cold-restore notices, the three terminal display modes, inherited permission settings, a busy source and an empty source.
 
+The exact `2e578bf98703` native pair passed a fullscreen PTY watchdog replay with the real ACP and a loopback model. The fixture withheld one heartbeat; the old ACP received EOF, returned a complete cancellation receipt, and exited before the replacement loaded the session. The first write and the follow-up write each happened once. The interrupted command's last write never occurred. [Paired identity](pair-identity.log) · [Watchdog receipt](native-watchdog.json)
+
+A separate native PTY loaded an unresolved Goal with a previously denied write. `/recover` opened a different session in the same workspace, rendered its unsent draft, and started no model requests. The original fact bytes and first tool's write were preserved. [Cold frame](recovery-source-frame.txt) · [Draft frame](recovery-draft-frame.txt) · [Recovery receipt](recovery-draft.json)
+
+Actual macOS Terminal used FiraCode-Regular at 96×28 during execution and 68×18 after resize. The generated title and suggestion were visible at the recorded sizes. [Terminal receipt](fira/terminal.log) · [Running title](fira/running-title.png) · [Settled narrow](fira/settled-narrow.png)
+
+The first full Pager library run exposed two command registry omissions. `/recover` now appears in the Aster effective command list and is reserved in the shell so a skill cannot shadow it. The original run stopped at 10,473 passed, two failed and four ignored before the other libraries ran. [Registry failure summary](command-registry-before.log)
+
 ```sh
 export TMPDIR=/Volumes/GXF-Q-8T/.aster-tui-tmp
 export CARGO_TARGET_DIR=/Volumes/GXF-Q-8T/aster/target/tui-verify-20261203

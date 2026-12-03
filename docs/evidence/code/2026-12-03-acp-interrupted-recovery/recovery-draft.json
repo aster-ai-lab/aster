@@ -1,0 +1,15 @@
+{
+  "pair": "/Volumes/GXF-Q-8T/aster/target/issue-scratch/pairs/interrupted-recovery-050.Zx7aDTnw",
+  "source_session": "750b05d1-b109-4a9c-8d8e-7e2fc2ee6ad0",
+  "recovery_session": "01a23a0e-50bf-754f-ad93-cf8682a02681",
+  "source_sha256": "7a7fd1dfc8ed8543228182674961703e7586baa27a9e78c5babe5ba357b55127",
+  "source_unchanged": true,
+  "draft_is_visible": true,
+  "provider_requests_at_recover": 0,
+  "original_child_write_count": 1,
+  "blocked_write_absent": true,
+  "viewport": [
+    118,
+    30
+  ]
+}

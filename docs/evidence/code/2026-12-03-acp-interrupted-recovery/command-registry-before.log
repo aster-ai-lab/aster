@@ -1,0 +1,3 @@
+10807:/recover is visible under asterCode but not on ASTER_EFFECTIVE_COMMANDS
+10823:pager builtin trigger keys missing from the shell's PAGER_COMMAND_KEYS (aster-shell/src/session/slash_commands.rs); a skill with one of these names would shadow or be shadowed by the pager builtin: ["recover"]
+10830:test result: FAILED. 10473 passed; 2 failed; 4 ignored; 0 measured; 0 filtered out; finished in 57.05s
