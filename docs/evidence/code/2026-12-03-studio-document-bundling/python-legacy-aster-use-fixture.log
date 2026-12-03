@@ -1,0 +1,21 @@
+Using existing helper: /Volumes/GXF-Q-8T/aster/target/release/aster-use
+aster-use 0.3.4
+test_archive_does_not_mutate_sealed_document_tree (apps.studio.scripts.test_runtime_components_defer.DeferredRuntimeComponents) ... runtime AIX plugins /private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/runtime-keep-6oxru4j9/out
+ok
+test_base_only_upgrades_reuse_released_pins_without_invoking_a_builder (apps.studio.scripts.test_runtime_components_defer.DeferredRuntimeComponents) ... runtime AIX plugins /private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmpo4cn_qd9/out
+runtime AIX pins reused from /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmpo4cn_qd9/out/runtime-components.json
+runtime AIX pins reused from /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmpo4cn_qd9/out/runtime-components.json
+ok
+test_defer_reuses_pins_and_strips_only_remote_runtime_payloads (apps.studio.scripts.test_runtime_components_defer.DeferredRuntimeComponents) ... runtime AIX plugins /private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/runtime-defer-r_4ttxyq/out
+runtime AIX pins reused from /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/runtime-defer-r_4ttxyq/out/runtime-components.json
+ok
+test_delivery_pin_honours_defer_env (apps.studio.scripts.test_runtime_components_defer.DeferredRuntimeComponents) ... ok
+test_host_only_upgrade_preserves_component_content_versions_and_native_modes (apps.studio.scripts.test_runtime_components_defer.DeferredRuntimeComponents) ... runtime AIX plugins /private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/runtime 组件-6t93vgq9/out
+runtime AIX plugins /private/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/runtime 组件-6t93vgq9/out
+ok
+test_missing_source_member_refuses_packaging (apps.studio.scripts.test_runtime_components_defer.DeferredRuntimeComponents) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.009s
+
+OK

@@ -1,0 +1,29 @@
+{
+  "artifact": "aster-cli-pair-v1:03d348f6e7da7d9e84a1e9c3e405ccc28112dd2f:aarch64-apple-darwin",
+  "session_mode_updates": [
+    {
+      "sessionUpdate": "current_mode_update",
+      "currentModeId": "yolo"
+    }
+  ],
+  "tool_proof": [
+    "Tool exit code: 0\n1\tin-workspace-read-proof-339\n[End of file: no final newline.]\n"
+  ],
+  "turn_result": {
+    "stopReason": "end_turn",
+    "_meta": {
+      "usage": {
+        "inputTokens": 26,
+        "outputTokens": 10,
+        "totalTokens": 36,
+        "cachedReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "modelCalls": 2,
+        "costIsPartial": true,
+        "numTurns": 2,
+        "usageIsIncomplete": true
+      }
+    }
+  },
+  "permission_requests": 0
+}

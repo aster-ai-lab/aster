@@ -1,0 +1,64 @@
+run	test_path	test_status_or_failure
+draft-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > keeps the home and existing session drafts when returning to either surface
+draft-baseline		1 failed | 167 skipped (168)
+project-baseline	src/renderer/pages/agents/__tests__/WorkbenchHome.test.tsx	WorkbenchHome > returns from a session without clearing the unfinished home draft
+project-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > keeps a picked home project pending without changing the loaded session workspace
+project-baseline		2 failed | 274 skipped (276)
+draft-project-current		5 passed | 271 skipped (276)
+routing-current		18 passed | 385 skipped (403)
+math-baseline	src/renderer/pages/agents/taskConversation/__tests__/TaskConversationMessage.test.tsx	task conversation turn > renders the reported LaTeX display formula in a completed task reply
+math-baseline	src/renderer/pages/agents/taskConversation/__tests__/TaskConversationMessage.test.tsx	task conversation turn > keeps multiline LaTeX display and surrounding prose intact while streaming
+math-baseline	src/renderer/pages/agents/taskConversation/__tests__/TaskConversationMessage.test.tsx	task conversation turn > honors the single-dollar math preference (true) in task replies
+math-baseline		3 failed | 1 passed | 144 skipped (148)
+math-current		4 passed | 144 skipped (148)
+composer-broad-baseline	src/renderer/pages/agents/__tests__/WorkbenchProjectPicker.test.tsx	WorkbenchProjectPicker > searches actual paths and keeps one switching request pending until completion
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > renders task context usage to the left of the model picker and rejects a different model cache
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > sends a draft that only contains a skill token
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > sends workspace resource file references with their original workspace path
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > sends Windows drive-slash workspace resource file references without internalizing them
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > bridges file tokens into the existing agent session message text protocol
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > inserts quoted selected text as a quote token from the main-window quote IPC
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > opens the home draft model catalog after its native session becomes available
+composer-broad-baseline	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > keeps upload out of the cold home menu while allowing dropped attachments
+composer-broad-baseline		9 failed | 204 passed (213)
+composer-broad-current	src/renderer/pages/agents/__tests__/WorkbenchProjectPicker.test.tsx	WorkbenchProjectPicker > searches actual paths and keeps one switching request pending until completion
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > renders task context usage to the left of the model picker and rejects a different model cache
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > sends a draft that only contains a skill token
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > sends workspace resource file references with their original workspace path
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > sends Windows drive-slash workspace resource file references without internalizing them
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > bridges file tokens into the existing agent session message text protocol
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > inserts quoted selected text as a quote token from the main-window quote IPC
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > opens the home draft model catalog after its native session becomes available
+composer-broad-current	src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx	AgentComposer > keeps upload out of the cold home menu while allowing dropped attachments
+composer-broad-current		9 failed | 206 passed (215)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/TaskConversationMessage.test.tsx	task conversation turn > opens an edit as a diff and can switch to the split view
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/TaskToolActivity.test.tsx	tool payload presentation > formats a structured result as highlighted JSON
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/TaskToolActivity.test.tsx	tool payload presentation > defers output until expanded content approaches the viewport and releases it on fold
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/TurnUsageBadge.test.tsx	TurnUsageBadge > shows the measured rate when the turn settled with timing
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/TurnUsageBadge.test.tsx	TurnUsageBadge > derives a rate from the readings the runtime publishes while the turn runs
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows the tool state on a second command (done-alpha)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows the tool state on a second command (done-beta)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > copies a closed fence in its own language (ts-alpha)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > copies a closed fence in its own language (py-beta)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows hunks, both layouts, and no invented product (alpha-ts)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows hunks, both layouts, and no invented product (beta-py)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > names a path-only edit and does not invent hunks (alpha-md)
+task-broad-baseline	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > names a path-only edit and does not invent hunks (beta-txt)
+task-broad-baseline		13 failed | 484 passed | 1 skipped (498)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/TaskConversationMessage.test.tsx	task conversation turn > opens an edit as a diff and can switch to the split view
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/TaskToolActivity.test.tsx	tool payload presentation > formats a structured result as highlighted JSON
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/TaskToolActivity.test.tsx	tool payload presentation > defers output until expanded content approaches the viewport and releases it on fold
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/TurnUsageBadge.test.tsx	TurnUsageBadge > shows the measured rate when the turn settled with timing
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/TurnUsageBadge.test.tsx	TurnUsageBadge > derives a rate from the readings the runtime publishes while the turn runs
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows the tool state on a second command (done-alpha)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows the tool state on a second command (done-beta)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > copies a closed fence in its own language (ts-alpha)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > copies a closed fence in its own language (py-beta)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows hunks, both layouts, and no invented product (alpha-ts)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > shows hunks, both layouts, and no invented product (beta-py)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > names a path-only edit and does not invent hunks (alpha-md)
+task-broad-current	src/renderer/pages/agents/taskConversation/__tests__/taskConversationCases.test.tsx	task conversation cases > names a path-only edit and does not invent hunks (beta-txt)
+task-broad-current		13 failed | 488 passed | 1 skipped (502)
+existing-surfaces		84 passed (84)
+permission-renderer		33 passed (33)
+studio-land-contracts		183 passed (183)

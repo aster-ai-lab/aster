@@ -1,0 +1,67 @@
+test_deferred_archive_refuses_missing_document_member_even_with_a_shortened_seal (apps.studio.scripts.tests.test_document_assets.DeferredDocumentDeliveryTests) ... ok
+test_deferred_seal_and_zip_keep_exact_document_members_and_three_compatibility_pins (apps.studio.scripts.tests.test_document_assets.DeferredDocumentDeliveryTests) ... ok
+test_deferred_signing_and_sealing_refuse_each_missing_protected_document_member (apps.studio.scripts.tests.test_document_assets.DeferredDocumentDeliveryTests) ... ok
+test_archive_paths_cannot_escape_the_asset_directory (apps.studio.scripts.tests.test_document_assets.DocumentAssetsTests) ... ok
+test_download_refuses_changed_or_oversized_payload_and_removes_staging_file (apps.studio.scripts.tests.test_document_assets.DocumentAssetsTests) ... ok
+test_empty_inventory_and_each_missing_required_asset_refuse_even_when_resealed (apps.studio.scripts.tests.test_document_assets.DocumentAssetsTests) ... ok
+test_empty_required_file_refuses_with_a_matching_checksum (apps.studio.scripts.tests.test_document_assets.DocumentAssetsTests) ... ok
+test_staged_weights_are_rehashed_and_extra_files_refused (apps.studio.scripts.tests.test_document_assets.DocumentAssetsTests) ... ok
+test_verified_download_is_reused_without_network (apps.studio.scripts.tests.test_document_assets.DocumentAssetsTests) ... ok
+test_brand_requires_its_declared_logo_and_bounds_info_reads (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_companion_staging_preserves_unchanged_outputs_and_checks_bytes_with_identical_timestamps (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_launcher_reuses_identical_bytes_and_repairs_changed_content_or_permissions (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_missing_or_symlink_icon_refuses_tauri_generation (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_release_csp_admits_catalog_icon_origins (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_renderer_identity_refuses_oversize_input (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_renderer_requires_referenced_local_scripts_and_styles (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_sandbox_resource_declaration_matches_staging_predicate (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_skill_contract_refuses_duplicate_absolute_or_traversing_paths (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_skills_refuse_empty_extra_or_symlinked_source_inputs (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_tauri_generation_refuses_cross_product_brand_before_build (apps.studio.scripts.tests.studio_product_test.ProductIdentityTests) ... ok
+test_root_symlink_refuses_archive (apps.studio.scripts.tests.studio_delivery_test.StudioArchiveTest) ... ok
+test_symlink_refuses_archive_and_preserves_existing_output (apps.studio.scripts.tests.studio_delivery_test.StudioArchiveTest) ... ok
+test_unicode_filenames_use_the_utf8_zip_flag_and_preserve_bytes_and_modes (apps.studio.scripts.tests.studio_delivery_test.StudioArchiveTest) ... ok
+test_aster_package_uses_its_own_identity_and_brand (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_bundled_skill_references_and_licenses_are_sealed_byte_for_byte (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_complete_generation_is_sealed_with_tenant_and_renderer (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_delivery_metadata_uses_the_native_updaters_exact_types_and_fields (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_dmg_package_publishes_only_an_accepted_artifact_with_a_portable_checksum (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_each_native_required_brand_asset_refuses_sealing_when_missing (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_each_required_runtime_resource_refuses_a_resealed_incomplete_generation (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_empty_or_extra_skill_sources_refuse_sealing (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_final_archive_is_verified_after_sealing_and_refuses_changed_resources (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_final_archive_refuses_escaping_linked_and_duplicate_members (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_hardened_host_signature_carries_the_audio_input_entitlement (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_host_package_keeps_build_only_dependencies_out_of_the_worktree (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_host_package_reports_release_eligibility_instead_of_a_bare_success_line (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_input_symlink_and_marker_symlink_cannot_copy_or_overwrite_external_bytes (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_known_bundle_cannot_be_sealed_under_unknown_product (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_missing_builtin_reference_refuses_sealing (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_missing_companion_or_symlink_refuses_sealing (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_missing_microphone_usage_refuses_sealing (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_missing_recording_helper_refuses_sealing (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_native_signing_seals_final_resource_bytes (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmp1b_i1c7v/Aster.app/Contents/MacOS/capture-helper: replacing existing signature
+/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmp1b_i1c7v/Aster.app/Contents/Resources/document/libpdfium.dylib: replacing existing signature
+/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmp1b_i1c7v/Aster.app/Contents/Resources/ocr/libonnxruntime.dylib: replacing existing signature
+/var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T/tmp1b_i1c7v/Aster.app: replacing existing signature
+ok
+test_same_bundle_identifier_does_not_accept_work (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_sealed_frontend_retains_identity_without_copying_embedded_javascript (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_shared_runtime_contract_covers_the_resource_producers (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_symlink_builtin_reference_cannot_copy_external_bytes (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_tauri_bundle_configuration_includes_the_canonical_skill_tree (apps.studio.scripts.tests.studio_delivery_test.StudioDeliveryTest) ... ok
+test_plan_must_bind_the_exact_version_and_digests_and_no_extra_package (apps.studio.scripts.tests.test_runtime_registry.RuntimeRegistryTest) ... ok
+test_qualification_keeps_all_pins_but_installs_only_office_and_ocr (apps.studio.scripts.tests.test_runtime_registry.RuntimeRegistryTest) ... ok
+test_catalog_drift_refuses_slim_release (apps.studio.scripts.tests.runtime_registry_test.RuntimeRegistryTest) ... ok
+test_copies_only_the_pinned_root (apps.studio.scripts.tests.test_bundled_registry_root.BundledRegistryRootTest) ... ok
+test_refuses_a_missing_root (apps.studio.scripts.tests.test_bundled_registry_root.BundledRegistryRootTest) ... ok
+test_refuses_a_root_that_does_not_match_the_pin (apps.studio.scripts.tests.test_bundled_registry_root.BundledRegistryRootTest) ... ok
+
+----------------------------------------------------------------------
+Ran 54 tests in 1.714s
+
+OK
+runtime AIX pins reused from /Volumes/GXF-Q-8T/aster/apps/studio/resources/runtime-components.lock.json
+runtime AIX pins reused from /Volumes/GXF-Q-8T/aster/apps/studio/resources/runtime-components.lock.json
+runtime AIX pins reused from /Volumes/GXF-Q-8T/aster/apps/studio/resources/runtime-components.lock.json
+verified fresh anonymous Office and OCR plugin installation

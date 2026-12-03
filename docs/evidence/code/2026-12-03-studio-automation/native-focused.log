@@ -1,0 +1,717 @@
+   Compiling tokio v1.53.3
+   Compiling derive_more-impl v2.1.1
+   Compiling bytemuck v1.25.2
+   Compiling libsqlite3-sys v0.35.0
+   Compiling ttf-parser v0.25.1
+   Compiling roaring v0.11.1
+   Compiling lopdf v0.42.0
+   Compiling derive_more v2.1.1
+   Compiling selectors v0.38.0
+   Compiling dom_query v0.28.0
+   Compiling tokio-util v0.7.19
+   Compiling tokio-rustls v0.26.6
+   Compiling tower v0.5.3
+   Compiling tauri-utils v2.10.2
+   Compiling h2 v0.4.20
+   Compiling async-compression v0.4.36
+   Compiling tower-http v0.6.11
+   Compiling tokio-tungstenite v0.26.2
+   Compiling async-tungstenite v0.27.0
+   Compiling tokio-postgres v0.7.13
+   Compiling hyper v1.12.0
+   Compiling deadpool-runtime v0.1.3
+   Compiling rusqlite v0.37.0
+   Compiling deadpool v0.12.3
+   Compiling dom_smoothie v0.18.2
+   Compiling hyper-util v0.1.19
+   Compiling aster-vec v0.1.8 (/Volumes/GXF-Q-8T/aster/crates/vec)
+   Compiling muda v0.20.0
+   Compiling hyper-rustls v0.27.2
+   Compiling reqwest v0.12.28
+   Compiling tauri-build v2.7.3
+   Compiling chromiumoxide v0.7.0
+   Compiling tauri-plugin v2.6.3
+   Compiling tauri-codegen v2.7.3
+   Compiling tauri v2.12.4
+   Compiling tauri-plugin-global-shortcut v2.3.2
+   Compiling aster-use-browser v0.3.2 (/Volumes/GXF-Q-8T/aster/crates/browser)
+   Compiling pdf-inspector v1.15.0
+   Compiling tokio-stream v0.1.19
+   Compiling schemars v1.2.3
+   Compiling tokio-postgres-rustls v0.14.0
+   Compiling aster-lane v0.5.1 (/Volumes/GXF-Q-8T/aster/crates/lane)
+   Compiling reqwest v0.13.5
+   Compiling aster-search v3.4.0 (/Volumes/GXF-Q-8T/aster/crates/search)
+   Compiling aster-effect v0.2.1 (/Volumes/GXF-Q-8T/aster/crates/effect)
+   Compiling aster-okf v0.1.0 (/Volumes/GXF-Q-8T/aster/crates/okf)
+   Compiling ksandbox v0.2.3 (https://github.com/kense-labs/ksandbox.git?rev=aa626654a9f7bcc517c0917f61456322862e6f28#aa626654)
+   Compiling tauri-macros v2.7.3
+   Compiling tray-icon v0.25.1
+   Compiling image v0.25.10
+   Compiling tokio-rusqlite v0.7.0
+   Compiling deadpool-postgres v0.14.1
+   Compiling aster-tty-utils v0.1.0 (/Volumes/GXF-Q-8T/aster/crates/terminal/crates/codegen/aster-tty-utils)
+   Compiling aster-durable-memory v0.1.5 (/Volumes/GXF-Q-8T/aster/crates/memory)
+   Compiling aster-common v0.1.1 (/Volumes/GXF-Q-8T/aster/crates/common)
+   Compiling axum v0.8.4
+   Compiling aster-core v9.3.9 (/Volumes/GXF-Q-8T/aster/crates/code/core)
+   Compiling tough v0.24.0
+   Compiling pgp v0.21.0
+warning: unused import: `registry_tool_invoker`
+  --> crates/code/core/src/tools/mod.rs:58:34
+   |
+58 |     registry_bound_tool_invoker, registry_tool_invoker, HostDirectPolicy, InvocationOrigin,
+   |                                  ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling aster-config v0.1.0 (/Volumes/GXF-Q-8T/aster/crates/terminal/crates/codegen/aster-config)
+   Compiling pdfium-render v0.9.3
+   Compiling aster-orm v0.3.1 (/Volumes/GXF-Q-8T/aster/crates/orm)
+   Compiling agent-client-protocol-schema v0.11.4
+   Compiling aster-studio v0.2.4 (/Volumes/GXF-Q-8T/aster/apps/studio/src-tauri)
+   Compiling capture v0.3.13 (/Volumes/GXF-Q-8T/aster/crates/capture)
+   Compiling aster-office v0.45.0 (/Volumes/GXF-Q-8T/aster/crates/office/crates/core)
+   Compiling agent-client-protocol v0.10.4
+warning: function `config_from_value` is never used
+   --> crates/capture/src/handoff.rs:667:4
+    |
+667 | fn config_from_value(value: serde_json::Value) -> Config {
+    |    ^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `hex_status` is never used
+   --> crates/capture/src/main.rs:156:4
+    |
+156 | fn hex_status() {
+    |    ^^^^^^^^^^
+
+warning: function `mic_list` is never used
+   --> crates/capture/src/main.rs:213:4
+    |
+213 | fn mic_list() {
+    |    ^^^^^^^^
+
+warning: constant `SKILL` is never used
+   --> crates/capture/src/main.rs:666:7
+    |
+666 | const SKILL: &str = include_str!("../skills/capture/SKILL.md");
+    |       ^^^^^
+
+   Compiling aster-boot v0.2.0 (/Volumes/GXF-Q-8T/aster/crates/boot)
+warning: function `upsert_instance_map` is never used
+   --> crates/boot/src/service_discovery/mod.rs:203:15
+    |
+203 | pub(crate) fn upsert_instance_map(
+    |               ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `remove_instance_map` is never used
+   --> crates/boot/src/service_discovery/mod.rs:215:15
+    |
+215 | pub(crate) fn remove_instance_map(
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: `aster-boot` (lib) generated 2 warnings
+   Compiling aster-use-tool-acquire v0.2.4 (/Volumes/GXF-Q-8T/aster/crates/use/tool-acquire)
+warning: `capture` (lib) generated 4 warnings
+   Compiling aster-studio-data-sqlite v0.1.0 (/Volumes/GXF-Q-8T/aster/apps/studio/native/data-sqlite)
+   Compiling aster-use-extension v0.3.4 (/Volumes/GXF-Q-8T/aster/crates/use/extension)
+   Compiling aster-use-ocr v0.3.2 (/Volumes/GXF-Q-8T/aster/crates/ocr)
+   Compiling aster-sag v0.1.0 (/Volumes/GXF-Q-8T/aster/crates/sag)
+   Compiling aster-flow v2.0.0 (/Volumes/GXF-Q-8T/aster/crates/flow)
+   Compiling aster-use-reconcile v0.2.10 (/Volumes/GXF-Q-8T/aster/crates/use/reconcile)
+warning: associated function `observed_mutations` is never used
+  --> crates/code/core/src/goal_control/facts/run/continuation.rs:26:19
+   |
+25 | impl ContinuationSource {
+   | ----------------------- associated function in this implementation
+26 |     pub(crate) fn observed_mutations(
+   |                   ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `with_scheduler_quota_from` is never used
+   --> crates/code/core/src/llm/admission.rs:338:19
+    |
+257 | impl ModelGenerationAdmission {
+    | ----------------------------- method in this implementation
+...
+338 |     pub(crate) fn with_scheduler_quota_from(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `account_text_prompt` is never used
+  --> crates/code/core/src/llm/cursor_account.rs:69:15
+   |
+69 | pub(super) fn account_text_prompt(
+   |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `account_text_response` is never used
+  --> crates/code/core/src/llm/cursor_account.rs:77:15
+   |
+77 | pub(super) fn account_text_response(text: &str, tools: &[ToolDefinition]) -> Result<Message> {
+   |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `uses_anthropic_messages_api` is never used
+   --> crates/code/core/src/llm/factory.rs:258:15
+    |
+258 | pub(crate) fn uses_anthropic_messages_api(provider: &str, base_url: Option<&str>) -> bool {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lines` is never used
+   --> crates/code/core/src/porcelain.rs:499:21
+    |
+499 | pub(crate) async fn lines(root: &Path) -> Option<Vec<String>> {
+    |                     ^^^^^
+
+warning: variant `Standalone` is never constructed
+   --> crates/code/core/src/tools/invocation.rs:294:5
+    |
+293 | enum RegistryOwnership {
+    |      ----------------- variant in this enum
+294 |     Standalone(Arc<ToolRegistry>),
+    |     ^^^^^^^^^^
+
+warning: function `registry_tool_invoker` is never used
+   --> crates/code/core/src/tools/invocation.rs:342:15
+    |
+342 | pub(crate) fn registry_tool_invoker(registry: Arc<ToolRegistry>) -> Arc<dyn ToolInvoker> {
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `new` is never used
+   --> crates/code/core/src/tools/types.rs:332:8
+    |
+330 | impl ModelGenerationPermitReservation {
+    | ------------------------------------- associated function in this implementation
+331 |     /// Called from the `dynamic-workflow` surface.
+332 |     fn new(permit: Arc<crate::llm::ModelGenerationPermit>) -> Self {
+    |        ^^^
+
+warning: method `with_model_generation_permit` is never used
+   --> crates/code/core/src/tools/types.rs:907:19
+    |
+420 | impl ToolContext {
+    | ---------------- method in this implementation
+...
+907 |     pub(crate) fn with_model_generation_permit(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated functions `default_catalog` and `default_catalog_with_engine` are never used
+   --> crates/code/core/src/workspace/retrieval/catalog.rs:324:19
+    |
+190 | impl WorkspaceChunkCatalog {
+    | -------------------------- associated functions in this implementation
+...
+324 |     pub(crate) fn default_catalog() -> Arc<Self> {
+    |                   ^^^^^^^^^^^^^^^
+...
+332 |     pub(crate) fn default_catalog_with_engine(engine: WorkspaceLexicalEngine) -> Arc<Self> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+   Compiling aster-embedding v0.1.0 (/Volumes/GXF-Q-8T/aster/crates/embedding)
+warning: unused import: `sha2::Digest`
+  --> crates/embedding/src/hygiene.rs:10:5
+   |
+10 | use sha2::Digest as _;
+   |     ^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+  --> crates/embedding/src/vector/hnsw.rs:41:13
+   |
+41 |         let mut index =
+   |             ----^^^^^
+   |             |
+   |             help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `dimension` is never read
+  --> crates/embedding/src/vector/hnsw.rs:21:5
+   |
+17 | pub struct HnswBackend {
+   |            ----------- field in this struct
+...
+21 |     dimension: usize,
+   |     ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `aster-embedding` (lib) generated 3 warnings (run `cargo fix --lib -p aster-embedding` to apply 1 suggestion)
+warning: `aster-core` (lib) generated 12 warnings (run `cargo fix --lib -p aster-core` to apply 1 suggestion)
+warning: unused imports: `body`, `get`, `param`, and `post`
+ --> apps/studio/src-tauri/src/agent_plane/visual_mcp.rs:4:37
+  |
+4 | use aster_boot::{BootError, Result, body, controller, get, param, post};
+  |                                     ^^^^              ^^^  ^^^^^  ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `turns::computer_use_runtime_registered`
+   --> apps/studio/src-tauri/src/agent_plane/mod.rs:110:16
+    |
+110 | pub(crate) use turns::computer_use_runtime_registered;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `std::process::Command`
+    --> apps/studio/src-tauri/src/authority.rs:3593:9
+     |
+3593 |     use std::process::Command;
+     |         ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `Ordering`
+ --> apps/studio/src-tauri/src/desktop_settings.rs:8:36
+  |
+8 | use std::sync::atomic::{AtomicU32, Ordering};
+  |                                    ^^^^^^^^
+
+warning: unused import: `isolate_child_webview`
+   --> apps/studio/src-tauri/src/tenant.rs:134:26
+    |
+134 | pub(crate) use webview::{isolate_child_webview, isolate_webview};
+    |                          ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `EMBED_LABEL` and `NOTICE_LABEL`
+    --> apps/studio/src-tauri/src/workspace_browser.rs:1444:9
+     |
+1444 |         EMBED_LABEL, EmbedAction, EmbedPlan, EmbedRequest, NOTICE_LABEL, NavAction,
+     |         ^^^^^^^^^^^                                        ^^^^^^^^^^^^
+
+warning: variable does not need to be mutable
+    --> apps/studio/src-tauri/src/agent_plane/turns.rs:4055:13
+     |
+4055 |         let mut plugin_selection = super::plugin_selection::current(&self.config, &tools).await?;
+     |             ----^^^^^^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> apps/studio/src-tauri/src/agent_plane/turns.rs:1050:16
+     |
+1050 |         let Ok(mut plugin_selection) = super::plugin_selection::current(&self.config, &tools).await
+     |                ----^^^^^^^^^^^^^^^^
+     |                |
+     |                help: remove this `mut`
+
+warning: unused variable: `x`
+   --> apps/studio/src-tauri/src/visual_feedback/tests.rs:529:49
+    |
+529 |     let source = RgbaImage::from_fn(64, 32810, |x, y| {
+    |                                                 ^ help: if this is intentional, prefix it with an underscore: `_x`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `x`
+   --> apps/studio/src-tauri/src/visual_feedback/tests.rs:544:49
+    |
+544 |     let source = RgbaImage::from_fn(64, 32810, |x, y| {
+    |                                                 ^ help: if this is intentional, prefix it with an underscore: `_x`
+
+warning: unused variable: `icon_path`
+   --> apps/studio/src-tauri/src/lib.rs:969:5
+    |
+969 |     icon_path: &Path,
+    |     ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_icon_path`
+
+warning: field `personal_wiki` is never read
+   --> apps/studio/src-tauri/src/agent_plane/mod.rs:176:9
+    |
+159 | pub struct PlaneConfig {
+    |            ----------- field in this struct
+...
+176 |     pub personal_wiki: Option<PersonalWikiLookup>,
+    |         ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `resident_wiki` is never used
+   --> apps/studio/src-tauri/src/agent_plane/mod.rs:223:12
+    |
+184 | impl PlaneConfig {
+    | ---------------- method in this implementation
+...
+223 |     pub fn resident_wiki(&self) -> Option<PathBuf> {
+    |            ^^^^^^^^^^^^^
+
+warning: function `start` is never used
+   --> apps/studio/src-tauri/src/agent_plane/mod.rs:471:8
+    |
+471 | pub fn start(
+    |        ^^^^^
+
+warning: constant `RUNTIME_TRANSCRIPT_PAGE_SCHEMA` is never used
+  --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:16:18
+   |
+16 | pub(crate) const RUNTIME_TRANSCRIPT_PAGE_SCHEMA: &str = "aster.acp.session-transcript-page.v1";
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `RUNTIME_PREFIX_FORK_SCHEMA` is never used
+  --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:17:18
+   |
+17 | pub(crate) const RUNTIME_PREFIX_FORK_SCHEMA: &str = "aster.acp.session-prefix-fork.v1";
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `RuntimeTranscriptPage` is never constructed
+  --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:91:19
+   |
+91 | pub(crate) struct RuntimeTranscriptPage {
+   |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `RuntimePrefixForkReceipt` is never constructed
+   --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:100:19
+    |
+100 | pub(crate) struct RuntimePrefixForkReceipt {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `RuntimeSessionCatalogEntry` is never constructed
+   --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:111:19
+    |
+111 | pub(crate) struct RuntimeSessionCatalogEntry {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `RuntimeSessionCatalog` is never constructed
+   --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:122:19
+    |
+122 | pub(crate) struct RuntimeSessionCatalog {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `RuntimeSessionDeleteReceipt` is never constructed
+   --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:130:19
+    |
+130 | pub(crate) struct RuntimeSessionDeleteReceipt {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `load_session`, `transcript_page`, `prefix_fork`, `session_catalog`, and `delete_session` are never used
+   --> apps/studio/src-tauri/src/agent_plane/runtime_client.rs:383:25
+    |
+303 | impl RuntimeClient {
+    | ------------------ methods in this implementation
+...
+383 |     pub(crate) async fn load_session(&self, params: Value) -> Result<NewSessionResponse, String> {
+    |                         ^^^^^^^^^^^^
+...
+388 |     pub(crate) async fn transcript_page(
+    |                         ^^^^^^^^^^^^^^^
+...
+420 |     pub(crate) async fn prefix_fork(
+    |                         ^^^^^^^^^^^
+...
+447 |     pub(crate) async fn session_catalog(
+    |                         ^^^^^^^^^^^^^^^
+...
+461 |     pub(crate) async fn delete_session(
+    |                         ^^^^^^^^^^^^^^
+
+warning: constant `POLL_LIMIT` is never used
+  --> apps/studio/src-tauri/src/agent_plane/cloud_runtime.rs:29:7
+   |
+29 | const POLL_LIMIT: usize = 100;
+   |       ^^^^^^^^^^
+
+warning: struct `SseEvent` is never constructed
+   --> apps/studio/src-tauri/src/agent_plane/cloud_runtime.rs:838:19
+    |
+838 | pub(super) struct SseEvent {
+    |                   ^^^^^^^^
+
+warning: function `stream_agent_events` is never used
+   --> apps/studio/src-tauri/src/agent_plane/cloud_runtime.rs:845:21
+    |
+845 | pub(super) async fn stream_agent_events(
+    |                     ^^^^^^^^^^^^^^^^^^^
+
+warning: field `agents` is never read
+   --> apps/studio/src-tauri/src/agent_plane/controllers.rs:977:9
+    |
+974 | pub struct SearchController {
+    |            ---------------- field in this struct
+...
+977 |     pub agents: Arc<AgentCatalog>,
+    |         ^^^^^^
+
+warning: associated items `parse` and `as_str` are never used
+  --> apps/studio/src-tauri/src/agent_plane/store.rs:32:19
+   |
+31 | impl CoreBindingStatus {
+   | ---------------------- associated items in this implementation
+32 |     pub(super) fn parse(value: &str) -> io::Result<Self> {
+   |                   ^^^^^
+...
+43 |     pub(super) fn as_str(self) -> &'static str {
+   |                   ^^^^^^
+
+warning: fields `core_sessions` and `core_binding_error` are never read
+  --> apps/studio/src-tauri/src/agent_plane/store.rs:66:5
+   |
+61 | struct State {
+   |        ----- fields in this struct
+...
+66 |     core_sessions: HashMap<String, CoreSessionBinding>,
+   |     ^^^^^^^^^^^^^
+67 |     core_binding_error: Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^
+
+warning: function `recall_note` is never used
+  --> apps/studio/src-tauri/src/agent_plane/tobot_memory.rs:20:15
+   |
+20 | pub(crate) fn recall_note(origin: &str, slug: &str, query: &str) -> Option<String> {
+   |               ^^^^^^^^^^^
+
+warning: function `retain_exchange` is never used
+  --> apps/studio/src-tauri/src/agent_plane/tobot_memory.rs:39:15
+   |
+39 | pub(crate) fn retain_exchange(origin: &str, slug: &str, key: &str, user: &str, assistant: &str) {
+   |               ^^^^^^^^^^^^^^^
+
+warning: function `computer_use_permitted` is never used
+    --> apps/studio/src-tauri/src/agent_plane/turns.rs:5019:4
+     |
+5019 | fn computer_use_permitted(config: &PlaneConfig) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `tool_call_id` is never read
+   --> apps/studio/src-tauri/src/agent_plane/local_acp_tests.rs:846:5
+    |
+844 | struct Approval {
+    |        -------- field in this struct
+845 |     id: String,
+846 |     tool_call_id: String,
+    |     ^^^^^^^^^^^^
+
+warning: variant `Gateway` is never constructed
+   --> apps/studio/src-tauri/src/app_updater.rs:500:5
+    |
+498 | enum Feed {
+    |      ---- variant in this enum
+499 |     /// The account-gated gateway AppRelease channel.
+500 |     Gateway { channel: &'static str },
+    |     ^^^^^^^
+    |
+    = note: `Feed` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: function `feed_kind` is never used
+   --> apps/studio/src-tauri/src/app_updater.rs:511:4
+    |
+511 | fn feed_kind(identity: HostIdentity) -> FeedKind {
+    |    ^^^^^^^^^
+
+warning: function `reveal_async` is never used
+   --> apps/studio/src-tauri/src/applet_window.rs:529:21
+    |
+529 | pub(crate) async fn reveal_async(
+    |                     ^^^^^^^^^^^^
+
+warning: associated items `start_with_org_origin` and `mint_applet_ticket` are never used
+   --> apps/studio/src-tauri/src/authority.rs:172:12
+    |
+161 | impl StudioAuthority {
+    | -------------------- associated items in this implementation
+...
+172 |     pub fn start_with_org_origin(origin: &str) -> io::Result<Self> {
+    |            ^^^^^^^^^^^^^^^^^^^^^
+...
+351 |     pub fn mint_applet_ticket(&self, app_id: &str, label: &str) -> Result<String, String> {
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: function `ndjson_events` is never used
+    --> apps/studio/src-tauri/src/authority.rs:4027:8
+     |
+4027 |     fn ndjson_events(body: &str) -> Vec<String> {
+     |        ^^^^^^^^^^^^^
+
+warning: function `validate_skill_md` is never used
+    --> apps/studio/src-tauri/src/capabilities.rs:3394:4
+     |
+3394 | fn validate_skill_md(path: &Path) -> io::Result<(String, String)> {
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: function `boot` is never used
+  --> apps/studio/src-tauri/src/channel_gateway.rs:22:8
+   |
+22 | pub fn boot(token: &str, plane_url: &str) {
+   |        ^^^^
+
+warning: static `SLEEP_ASSERTION` is never used
+  --> apps/studio/src-tauri/src/desktop_settings.rs:72:8
+   |
+72 | static SLEEP_ASSERTION: AtomicU32 = AtomicU32::new(0);
+   |        ^^^^^^^^^^^^^^^
+
+warning: function `boot` is never used
+   --> apps/studio/src-tauri/src/desktop_settings.rs:191:8
+    |
+191 | pub fn boot(slug: &str, product: &str, logo: &Path) {
+    |        ^^^^
+
+warning: function `open_documentation` is never used
+  --> apps/studio/src-tauri/src/external_open.rs:53:15
+   |
+53 | pub(crate) fn open_documentation(raw: &str) -> Result<(), u16> {
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: associated function `new` is never used
+  --> apps/studio/src-tauri/src/knowledge_draft.rs:21:12
+   |
+20 | impl KnowledgeDrafts {
+   | -------------------- associated function in this implementation
+21 |     pub fn new(directory: PathBuf) -> Self {
+   |            ^^^
+
+warning: function `ask` is never used
+  --> apps/studio/src-tauri/src/main_exit.rs:79:15
+   |
+79 | pub(crate) fn ask(app: &tauri::AppHandle) -> Result<(), String> {
+   |               ^^^
+
+warning: associated items `parse` and `as_str` are never used
+   --> apps/studio/src-tauri/src/local_documents/library.rs:130:12
+    |
+129 | impl Mutation {
+    | ------------- associated items in this implementation
+130 |     pub fn parse(value: &str) -> Result<Self, Failure> {
+    |            ^^^^^
+...
+138 |     pub fn as_str(self) -> &'static str {
+    |            ^^^^^^
+
+warning: variant `Unbalanced` is never constructed
+  --> apps/studio/src-tauri/src/agent_headless_config.rs:39:5
+   |
+31 | pub enum HeadlessConfigError {
+   |          ------------------- variant in this enum
+...
+39 |     Unbalanced,
+   |     ^^^^^^^^^^
+   |
+   = note: `HeadlessConfigError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: methods `refresh_token` and `replace_token` are never used
+   --> apps/studio/src-tauri/src/member_session.rs:144:12
+    |
+ 53 | impl MemberSessionStore {
+    | ----------------------- methods in this implementation
+...
+144 |     pub fn refresh_token(&self) -> Option<String> {
+    |            ^^^^^^^^^^^^^
+...
+152 |     pub fn replace_token(&self, token: &str, refresh_token: Option<&str>) -> Result<(), u16> {
+    |            ^^^^^^^^^^^^^
+
+warning: method `routing_policy` is never used
+   --> apps/studio/src-tauri/src/model_control.rs:343:19
+    |
+342 | impl ModelControl {
+    | ----------------- method in this implementation
+343 |     pub(crate) fn routing_policy(&self) -> Result<LocalModelPolicy, DispatchError> {
+    |                   ^^^^^^^^^^^^^^
+
+warning: variant `GatedJson` is never constructed
+  --> apps/studio/src-tauri/src/model_control_tests.rs:39:5
+   |
+34 | pub(crate) enum Reply {
+   |                 ----- variant in this enum
+...
+39 |     GatedJson(String, String, tokio::sync::oneshot::Receiver<()>),
+   |     ^^^^^^^^^
+
+warning: function `save_origin` is never used
+  --> apps/studio/src-tauri/src/org_login.rs:88:8
+   |
+88 | pub fn save_origin(slug: &str, value: &str) -> Option<String> {
+   |        ^^^^^^^^^^^
+
+warning: methods `commit_gateway` and `gateway_model_policy` are never used
+   --> apps/studio/src-tauri/src/preferences.rs:712:19
+    |
+592 | impl PreferenceHost {
+    | ------------------- methods in this implementation
+...
+712 |     pub(crate) fn commit_gateway(
+    |                   ^^^^^^^^^^^^^^
+...
+726 |     pub(crate) fn gateway_model_policy(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `base_url` and `api_key` are never read
+   --> apps/studio/src-tauri/src/providers.rs:268:9
+    |
+264 | pub(crate) struct GatewayModel {
+    |                   ------------ fields in this struct
+...
+268 |     pub base_url: String,
+    |         ^^^^^^^^
+269 |     pub api_key: String,
+    |         ^^^^^^^
+    |
+    = note: `GatewayModel` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: function `bounded_fixture` is never used
+ --> apps/studio/src-tauri/src/providers_local_tenant_tests.rs:6:15
+  |
+6 | pub(crate) fn bounded_fixture(base: &str, provider: &str, model: Value) -> ProviderStore {
+  |               ^^^^^^^^^^^^^^^
+
+warning: function `verified_picker` is never used
+   --> apps/studio/src-tauri/src/review_plugin.rs:479:8
+    |
+479 | pub fn verified_picker() -> Option<(PathBuf, String)> {
+    |        ^^^^^^^^^^^^^^^
+
+warning: function `isolate_child_webview` is never used
+  --> apps/studio/src-tauri/src/tenant_webview.rs:65:15
+   |
+65 | pub(crate) fn isolate_child_webview<R: Runtime>(
+   |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Flatpak` and `AppImage` are never constructed
+  --> apps/studio/src-tauri/src/update_support.rs:13:5
+   |
+11 | pub(crate) enum InstallTarget {
+   |                 ------------- variants in this enum
+12 |     MacBundle(PathBuf),
+13 |     Flatpak { app_id: String },
+   |     ^^^^^^^
+14 |     AppImage(PathBuf),
+   |     ^^^^^^^^
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `aster-studio` (lib test) generated 57 warnings (run `cargo fix --lib -p aster-studio --tests` to apply 11 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 30s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (target/studio/aster/debug/deps/aster_studio_lib-d109bce45ef2953f)
+
+running 23 tests
+test agent_plane::schedule::tests::rejects_a_blank_or_short_expression ... ok
+test agent_plane::schedule_mcp::tests::scheduled_trigger_preserves_timezone_and_native_one_shot_instants ... ok
+test agent_plane::schedule::tests::cron_uses_its_iana_timezone_instead_of_the_host_offset ... ok
+test agent_plane::schedule::tests::hourly_and_weekday_crons_land_on_the_next_minute ... ok
+test agent_plane::schedule::tests::named_weekdays_and_hour_lists_match ... ok
+test agent_plane::tasks::tests::rejects_an_unparsed_trigger ... ok
+test agent_plane::tasks::tests::ticker_stays_off_without_the_application_runtime ... ok
+test agent_plane::tasks::tests::stores_a_chosen_model_and_rejects_a_bare_name ... ok
+test agent_plane::tasks::tests::rejects_incomplete_and_unsafe_task_input ... ok
+test agent_plane::tasks::tests::creates_lists_and_pauses_without_firing ... ok
+test agent_plane::tasks::tests::isolates_pause_resume_and_history_by_owning_agent ... ok
+test agent_plane::tasks::tests::stores_skills_and_workspace_files_for_the_fired_turn ... ok
+test agent_plane::tasks::tests::keeps_omitted_model_skills_and_files_when_renaming ... ok
+test agent_plane::tasks::tests::workspace_wiki_archived_project_suspends_schedule_without_consuming_its_slot ... ok
+test agent_plane::tasks::tests::skips_a_missed_task_and_does_not_retry_a_failed_start ... ok
+test agent_plane::schedule_mcp::tests::mcp_create_persists_the_timezone_and_native_one_shot_schedule ... ok
+test agent_plane::turns::tests::messages_catalog_names_tools_and_submits_one_user_message ... ok
+test agent_plane::turns::question_recovery_tests::reattaching_a_waiting_question_keeps_its_owner_and_accepts_one_explicit_answer ... ok
+test agent_plane::turns::question_recovery_tests::an_expired_question_closes_its_persisted_card_and_refuses_a_late_answer ... ok
+test agent_plane::turns::question_recovery_tests::process_recovery_closes_only_unanswered_cards_and_preserves_their_source ... ok
+test agent_plane::tests::schedule_task_skill_lists_its_tools_and_stores_the_chosen_context ... ok
+test agent_plane::tests::schedule_task_skill_creates_a_task ... ok
+test agent_plane::tests::schedule_task_skill_rejects_bad_input_and_an_ambiguous_owner ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 1614 filtered out; finished in 1.19s

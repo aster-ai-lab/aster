@@ -1,0 +1,10 @@
+{
+  "apps/studio/tests/fixtures/paperloom/two-pages.pdf": [
+    29,
+    29
+  ],
+  "apps/studio/tests/e2e/document-tools/fixtures/filter-pages.pdf": [
+    0,
+    0
+  ]
+}

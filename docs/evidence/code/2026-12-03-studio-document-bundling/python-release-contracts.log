@@ -1,0 +1,39 @@
+test_component_sha_identities_are_identical_across_locks (tests.runtime_component_locks.RuntimeComponentLockTests)
+Both locks must describe the same published binaries, not two builds. ... ok
+test_locks_match_bundled_components (tests.runtime_component_locks.RuntimeComponentLockTests) ... ok
+test_validation_error_names_the_drift (tests.runtime_component_locks.RuntimeComponentLockTests) ... ok
+test_draft_and_prerelease_never_mutate_a_channel (tests.release_governance.CliChannelPublication) ... ok
+test_kylin_channel_key_must_match_the_linux_digest (tests.release_governance.CliChannelPublication) ... ok
+test_malformed_kylin_channel_name_is_refused (tests.release_governance.CliChannelPublication) ... ok
+test_mismatched_manifest_never_mutates_a_channel (tests.release_governance.CliChannelPublication) ... ok
+test_missing_stable_is_created_without_taking_latest (tests.release_governance.CliChannelPublication) ... ok
+test_non_desktop_latest_is_refused_before_channel_mutation (tests.release_governance.CliChannelPublication) ... ok
+test_optional_kylin_channel_key_is_accepted_when_byte_identical (tests.release_governance.CliChannelPublication) ... ok
+test_published_version_updates_stable_and_legacy_latest (tests.release_governance.CliChannelPublication) ... ok
+test_static_musl_pair_is_required_in_a_new_channel_manifest (tests.release_governance.CliChannelPublication) ... ok
+test_unknown_channel_key_is_refused (tests.release_governance.CliChannelPublication) ... ok
+test_ci_and_cli_preflight_run_release_governance (tests.release_governance.ReleaseContracts) ... ok
+test_code_release_uses_its_namespace_and_never_takes_latest (tests.release_governance.ReleaseContracts) ... ok
+test_default_cli_discovery_pins_the_stable_channel (tests.release_governance.ReleaseContracts) ... ok
+test_desktop_release_refuses_missing_notarization_credentials (tests.release_governance.ReleaseContracts) ... ok
+test_desktop_rolling_channel_never_takes_latest (tests.release_governance.ReleaseContracts) ... ok
+test_governance_documents_namespaces_retention_and_forbidden_latest_tag (tests.release_governance.ReleaseContracts) ... ok
+test_governance_documents_the_named_kylin_channel (tests.release_governance.ReleaseContracts) ... ok
+test_governance_documents_the_static_musl_pair (tests.release_governance.ReleaseContracts) ... ok
+test_complete_archive_reaches_publication (tests.desktop_channel_manifest.DesktopPublishTests) ... ok
+test_incomplete_archive_stops_before_manifest_and_publication (tests.desktop_channel_manifest.DesktopPublishTests) ... ok
+test_unreadable_published_manifest_stops_before_publication (tests.desktop_channel_manifest.DesktopPublishTests) ... ok
+test_asset_name_and_bundle_version_must_match_the_manifest_version (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_bilingual_inputs_are_paired_nonempty_and_unmarked (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_check_accepts_a_generated_manifest (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_check_names_every_refusal (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_generate_accumulates_replaces_and_migrates_release_notes (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_generate_builds_and_checks_bilingual_release_notes (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_generate_digests_the_archive_into_the_manifest (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_generate_refuses_version_regressions (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+test_non_zip_and_incomplete_archives_never_get_a_channel_manifest (tests.desktop_channel_manifest.ManifestContractTests) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 10.993s
+
+OK

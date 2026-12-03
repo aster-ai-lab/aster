@@ -1,0 +1,12 @@
+{
+  "rootCommit": "ea450c930d997a282f565be619c053f7ef79ffc5",
+  "studioCommit": "990086871364621af44ec177cb7a389711ef9ca1",
+  "nativeBinarySha256": "4304e3867b917c50652209234634f10c34070a9ee589309770c125e0ea2835ab",
+  "rendererEntrySha256": "df3cbce62abd1500459bb852b26d30e96845efcf505abe7d79e3b13851490e5f",
+  "rendererDist": ".studio/dist/issues-document-20261203",
+  "commands": [
+    "<repo> just build-studio aster",
+    "<studio> <studio>/node_modules/.bin/rsbuild build"
+  ],
+  "builtAt": "2026-12-03T00:17:58.665Z"
+}

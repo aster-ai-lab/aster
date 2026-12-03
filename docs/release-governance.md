@@ -75,13 +75,13 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 ### Aster 桌面版
 
-桌面运行组件统一使用 `.aix` 插件，发布到 `aster-ai-lab/plugins` 仓库关联的 GitHub Packages（GHCR），由受信 TUF 目录绑定 OCI manifest、AIX blob 和原生包摘要。沙箱、文档引擎（包含 ONNX Runtime）、Office 分别使用 `aster/kbox`、`aster/aster-document`、`aster/aster-office`。平台是发布变体，不进入包 ID。底座构建只消费已发布的组件锁（`ASTER_RUNTIME_COMPONENTS_LOCK`），不重建运行时插件。底座内的 `runtime-components.json` 固定兼容版本、平台、包与归档摘要；已安装且版本、摘要一致的组件不再安装。Office 首次使用时安装。
+桌面运行组件的 AIX 兼容锁包含 `aster/aster-document`、`aster/aster-office` 和 `aster/aster-ocr`。OCR 包包含 ONNX Runtime；外部进程隔离沙箱独立分发。平台是发布变体，包 ID 保持一致。AIX 组件通过 `aster-ai-lab/plugins` 关联的 GitHub Packages（GHCR）发布，由受信 TUF 目录绑定 OCI manifest、AIX blob 和原生包摘要。轻量底座使用已发布的组件锁（`ASTER_RUNTIME_COMPONENTS_LOCK`），其 `runtime-components.json` 固定三项组件的兼容版本、平台、包与归档摘要。
 
-`pnpm package:host` 构建现有 `aster-use` CLI，并通过 `registry package build/check/prepare` 生成 AIX、OCI manifest 和发布证据；这些构建产物不上传到桌面 Release。只有 `plugins` 的包发布流程与受信目录负责组件分发，桌面首次启动复用同一扩展 Registry 的安装记录和不可变版本目录。
+完整包与轻量包都内置 PDFium、`NotoSansHans-Regular.otf`、配套许可证和文档资产清单。macOS 的 `Contents/Resources/document/` 在签名、封装和更新归档验收时校验实际成员及摘要。文档处理首次使用直接读取该目录，Office 和 OCR 才走 Registry 按需安装。已经安装且版本与摘要一致的 Office、OCR 组件继续复用。
 
-首次迁移先发布完整过渡包（默认 `ASTER_DEFER_RUNTIME_COMPONENTS=0`），让客户端具备 AIX 组件与轻量更新包能力，并把随包资源通过原生 AIX 生命周期导入版本缓存。官方 GHCR 包、匿名读取、TUF 签名根与目录接入完成后，才能提供已发布组件锁和 `ASTER_PLUGIN_ROOT_SHA256`，启用 `ASTER_DEFER_RUNTIME_COMPONENTS=1` 生成并发布轻量底座；新安装必须能在没有用户预设源的机器上安装固定组件。未完成该验收时不能把候选轻量包放入稳定通道。仍被保留底座引用的 OCI digest 不得删除或替换。
+完整包构建使用现有 `aster-use` CLI，并通过 `registry package build/check/prepare` 生成 AIX、OCI manifest 和发布证据。这些组件构建产物单独由 `plugins` 的包发布流程与受信目录分发。桌面 Release 上传完整的应用安装包和更新归档。
 
-轻量构建会使用临时配置，通过原生 SDK CLI 校验受信目录与锁文件，并真实匿名安装全部三个组件；私有包、摘要漂移或安装失败均会阻断发布。组件内容版本控制在冻结的 64 字符选择器上限内，归档、原生包和 manifest 仍使用完整 SHA-256 校验。
+首次迁移先通过发行工作流发布完整过渡包（工作流默认 `ASTER_DEFER_RUNTIME_COMPONENTS=0`），让客户端具备 AIX 组件与轻量更新包能力。官方 GHCR 包、匿名读取、TUF 签名根与目录接入完成后，才能提供已发布组件锁和 `ASTER_PLUGIN_ROOT_SHA256`，启用 `ASTER_DEFER_RUNTIME_COMPONENTS=1` 生成轻量底座。轻量构建使用临时配置，通过原生 SDK CLI 校验完整组件锁与受信目录，并真实匿名安装 Office 和 OCR。私有包、摘要漂移或安装失败均阻断稳定通道发布。仍被保留底座引用的 OCI digest 不得删除或替换。组件内容版本沿用 64 字符选择器上限，归档、原生包和 manifest 使用完整 SHA-256 校验。
 
 1. 用桌面发布流程完成签名、公证和平台验证。
 2. 发布版本化 `vX.Y.Z` 安装包，并将其标记为仓库 Latest。
@@ -113,6 +113,6 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 `package_runtime_components.py` 的 `COMPONENTS` 与所有 runtime component lock 必须**同步修改**：组件从清单移除时，lock 中对应条目必须删除，不能只改名。0.2.1 发布事故即由此产生——`99aa11588f` 移除了 sandbox 组件，却只把 lock 条目从 `aster-sandbox` 改名为 `kbox`，`validate_pin` 因组件集合不符在打包最后一步拒绝所有 lock。三份 lock 需保持一致：`apps/studio/resources/runtime-components.lock.json`、`plugins/registry/locks/runtime/darwin-arm64.json`（本地 registry 镜像）与官方 `aster-ai-lab/plugins` 仓库的 `registry/locks/runtime/darwin-arm64.json`；保留组件的 SHA-256 身份不得改动。
 
-`tests/runtime_component_locks.py` 校验 lock 与 `COMPONENTS` 的组件集合、结构合法性以及各 lock 间 SHA 身份一致。任何改动组件清单的提交都必须运行该测试，并至少用 `verify_runtime_registry.py` 对官方 registry 做一次真实匿名安装复验。
+`tests/runtime_component_locks.py` 校验 lock 与 `COMPONENTS` 的组件集合、结构合法性以及各 lock 间 SHA 身份一致。调整组件清单时运行该测试，并用 `verify_runtime_registry.py` 对官方 Registry 的 Office 与 OCR 做真实匿名安装复验。轻量包仍保留内置文档组件的兼容 pin，并在成品归档中核验文档资产。
 
 本机在智能体沙箱内打包时，SwiftPM 的嵌套 `sandbox-exec` 与批量删除保护属于**会话级环境限制**，不是产品缺陷，不得为此在产品构建脚本中加入沙箱绕过逻辑。可发布版本优先由 `release-aster-desktop.yml`（`macos-14` + Node 24.12）构建；本机应急只允许使用临时 fixture（构建进程 PATH 注入 `swift build --disable-sandbox`、把构建产物目录移走备份而不是删除），且 fixture 不得进入产品源码或已发布二进制。

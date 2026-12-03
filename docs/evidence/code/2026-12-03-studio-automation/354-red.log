@@ -1,0 +1,134 @@
+$ vitest run --project renderer src/renderer/pages/settings/__tests__/TasksSettings.test.tsx -t 'labels the Cron and next-run display zones'
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  - ESM syntax in a file loaded as CommonJS (scripts/flowDesignerAlias.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  - ESM syntax in a file loaded as CommonJS (scripts/uiContract/vitePlugin.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  - ESM syntax in a file loaded as CommonJS (scripts/uiContract/transform.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  - ESM syntax in a file loaded as CommonJS (scripts/uiContract/semanticId.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+  - ESM syntax in a file loaded as CommonJS (scripts/uiContract/scan.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+(node:35763) Warning: Accessing non-existent property 'replaceRouteChunk' of module exports inside circular dependency
+(Use `node --trace-warnings ...` to show where the warning was created)
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/app/__tests__/local-build.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/app/__tests__/-local-build.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/app/__tests__/conversation-entry.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/app/__tests__/-conversation-entry.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/dependencies.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/-dependencies.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/app/__tests__/code.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/app/__tests__/-code.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/device-connections.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/-device-connections.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/about.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/-about.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/provider.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/-provider.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/search.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/Volumes/GXF-Q-8T/aster/apps/studio/src/renderer/routes/settings/__tests__/-search.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v5.0.1 /Volumes/GXF-Q-8T/aster/apps/studio
+
+ ❯ |renderer| src/renderer/pages/settings/__tests__/TasksSettings.test.tsx (106 tests | 2 failed | 104 skipped) 93ms
+   ❯ workbench scheduled task detail (16)
+     × labels the Cron and next-run display zones in detail and edit (Asia/Tokyo) 66ms
+     × labels the Cron and next-run display zones in detail and edit (undefined) 16ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |renderer| src/renderer/pages/settings/__tests__/TasksSettings.test.tsx > workbench scheduled task detail > labels the Cron and next-run display zones in detail and edit (Asia/Tokyo)
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  39 20 27 11 * (Asia/Tokyo)
+Received:
+  agent.tasks.status.active · 39 20 27 11 * · agent.tasks.nextRun 11/27, 11:39
+ ❯ src/renderer/pages/settings/__tests__/TasksSettings.test.tsx:2222:21
+    2220|
+    2221|     const summary = await screen.findByText(/agent\.tasks\.status\.act…
+    2222|     expect(summary).toHaveTextContent(`39 20 27 11 * (${scheduleZone})…
+       |                     ^
+    2223|     expect(summary).toHaveTextContent(new RegExp(`agent\\.tasks\\.next…
+    2224|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  |renderer| src/renderer/pages/settings/__tests__/TasksSettings.test.tsx > workbench scheduled task detail > labels the Cron and next-run display zones in detail and edit (undefined)
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  39 20 27 11 * (UTC)
+Received:
+  agent.tasks.status.active · 39 20 27 11 * · agent.tasks.nextRun 11/27, 11:39
+ ❯ src/renderer/pages/settings/__tests__/TasksSettings.test.tsx:2222:21
+    2220|
+    2221|     const summary = await screen.findByText(/agent\.tasks\.status\.act…
+    2222|     expect(summary).toHaveTextContent(`39 20 27 11 * (${scheduleZone})…
+       |                     ^
+    2223|     expect(summary).toHaveTextContent(new RegExp(`agent\\.tasks\\.next…
+    2224|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 104 skipped (106)
+   Start at  00:07:38
+   Duration  1.77s (transform 42%, import 28%, environment 19%, tests 5%, setup 5%)
+
+[ELIFECYCLE] Command failed with exit code 1.

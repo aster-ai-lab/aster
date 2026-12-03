@@ -1,0 +1,6 @@
+running 4 tests
+test app_updater::delivery_manifest::tests::deferred_generation_requires_valid_pins_and_every_base_resource ... ok
+test macos_app::sandbox_tests::deferred_development_bundle_preserves_document_assets_and_host_companions ... ok
+test runtime_components::tests::built_in_document_payload_requires_the_manifest_library_and_font ... ok
+test runtime_components::tests::legacy_document_pin_does_not_schedule_a_download ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1635 filtered out; finished in 0.03s
