@@ -322,6 +322,39 @@ pub fn goal_status_line(
     ])
 }
 
+pub(crate) fn durable_goal_status_line(
+    goal: aster_acp_lib::GoalPlanStatus,
+    show_counts: bool,
+    width: u16,
+    theme: &Theme,
+) -> Line<'static> {
+    use aster_acp_lib::GoalPlanState::{Active, Cancelled, Completed, Paused, Waiting};
+
+    let label = match goal.state {
+        Active => "Goal active",
+        Waiting => "Goal waiting",
+        Paused => "Goal paused",
+        Completed => "Goal complete",
+        Cancelled => "Goal cancelled",
+    };
+    let color = match goal.state {
+        Active => theme.accent_plan,
+        Waiting | Paused | Cancelled => theme.warning,
+        Completed => theme.accent_success,
+    };
+    let mut line = Line::from(Span::styled(
+        crate::util::truncate_to_width(label, usize::from(width)).into_owned(),
+        Style::default().fg(color).bg(theme.bg_base),
+    ));
+    if show_counts && goal.total > 0 {
+        let counts = format!(" {}/{}", goal.completed, goal.total);
+        if line.width() + counts.len() <= usize::from(width) {
+            line.spans.push(Span::styled(counts, theme.muted()));
+        }
+    }
+    line
+}
+
 /// The chip shows real server counts only. "Starting session…" is the turn-status row's job
 /// (see [`crate::views::turn_status`]).
 pub fn mcp_status_line(
@@ -354,6 +387,44 @@ mod task_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durable_goal_progress_fits_chrome_with_and_without_tasks() {
+        use aster_acp_lib::{GoalPlanState, GoalPlanStatus};
+
+        let theme = Theme::current();
+        let goal = GoalPlanStatus {
+            state: GoalPlanState::Active,
+            completed: 0,
+            total: 3,
+        };
+        let text = |line: Line<'_>| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        assert_eq!(
+            text(durable_goal_status_line(goal, false, 11, &theme)),
+            "Goal active"
+        );
+        assert_eq!(
+            text(durable_goal_status_line(goal, true, 15, &theme)),
+            "Goal active 0/3"
+        );
+        assert_eq!(
+            text(durable_goal_status_line(
+                GoalPlanStatus {
+                    state: GoalPlanState::Cancelled,
+                    ..goal
+                },
+                true,
+                18,
+                &theme
+            )),
+            "Goal cancelled 0/3"
+        );
+    }
 
     #[test]
     fn tokens_compact_sub_thousand() {

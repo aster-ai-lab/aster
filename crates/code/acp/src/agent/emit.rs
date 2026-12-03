@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum GoalStatusPresentation {
     Checklist,
     Summary,
+    Progress,
 }
 
 impl AsterCodeAgent {
@@ -226,8 +227,13 @@ impl AsterCodeAgent {
         session_id: &acp::SessionId,
         text: impl Into<String>,
     ) {
-        self.emit_goal_status_with_steps(session_id, text, Vec::new(), false)
-            .await;
+        self.emit_goal_status_with_steps(
+            session_id,
+            text,
+            Vec::new(),
+            GoalStatusPresentation::Checklist,
+        )
+        .await;
     }
 
     pub(super) async fn emit_goal_status_for_session(
@@ -239,15 +245,18 @@ impl AsterCodeAgent {
         presentation: GoalStatusPresentation,
     ) {
         let definition = session.goal_definition().ok().flatten();
-        let summary = presentation == GoalStatusPresentation::Summary
-            && definition.as_ref().is_some_and(|definition| {
-                use aster_core::goal_control::GoalState;
+        let presentation = if definition.as_ref().is_some_and(|definition| {
+            use aster_core::goal_control::GoalState;
 
-                !matches!(
-                    definition.state,
-                    GoalState::Completed | GoalState::Cancelled
-                )
-            });
+            !matches!(
+                definition.state,
+                GoalState::Completed | GoalState::Cancelled
+            )
+        }) {
+            presentation
+        } else {
+            GoalStatusPresentation::Checklist
+        };
         let steps = definition
             .as_ref()
             .map(|definition| {
@@ -259,7 +268,7 @@ impl AsterCodeAgent {
                 crate::goal::goal_status_steps_meta(definition, active_id)
             })
             .unwrap_or_default();
-        self.emit_goal_status_with_steps(session_id, text, steps, summary)
+        self.emit_goal_status_with_steps(session_id, text, steps, presentation)
             .await;
     }
 
@@ -268,7 +277,7 @@ impl AsterCodeAgent {
         session_id: &acp::SessionId,
         text: impl Into<String>,
         steps: Vec<serde_json::Value>,
-        summary: bool,
+        presentation: GoalStatusPresentation,
     ) {
         let text = text.into();
         if text.trim().is_empty() {
@@ -277,10 +286,16 @@ impl AsterCodeAgent {
         let mut meta = acp::Meta::new();
         meta.insert("asterGenerationDelta".into(), false.into());
         meta.insert("asterGoalStatus".into(), true.into());
-        if summary {
+        if presentation != GoalStatusPresentation::Checklist {
             meta.insert("asterGoalStatusSummary".into(), true.into());
         }
         if !steps.is_empty() {
+            if presentation == GoalStatusPresentation::Progress {
+                meta.insert(
+                    aster_acp_lib::GOAL_PROGRESS_IN_STATUS_BAR_META.into(),
+                    true.into(),
+                );
+            }
             meta.insert("asterGoalSteps".into(), serde_json::Value::Array(steps));
         }
         self.emit(acp::SessionNotification::new(
@@ -313,9 +328,10 @@ impl AsterCodeAgent {
         if entries.is_empty() {
             return;
         }
+        let meta = crate::goal::goal_plan_status(&definition);
         self.emit(acp::SessionNotification::new(
             session_id.clone(),
-            acp::SessionUpdate::Plan(acp::Plan::new(entries)),
+            acp::SessionUpdate::Plan(acp::Plan::new(entries).meta(Some(meta))),
         ))
         .await;
     }

@@ -301,6 +301,36 @@ fn automatic_goal_status_keeps_evidence_without_repeating_the_tasks_checklist() 
 }
 
 #[test]
+fn routine_goal_progress_uses_chrome_after_the_plan_has_arrived() {
+    for (in_chrome, is_replay, should_keep) in [
+        (true, false, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let acp::SessionUpdate::AgentMessageChunk(mut chunk) =
+            goal_status_chunk("目标进行中\n已完成 0/2 项。")
+        else {
+            unreachable!();
+        };
+        chunk.meta.as_mut().unwrap().insert(
+            aster_acp_lib::GOAL_PROGRESS_IN_STATUS_BAR_META.into(),
+            true.into(),
+        );
+        let mut scrollback = ScrollbackState::new();
+        AcpUpdateTracker::new().handle_update(
+            acp::SessionUpdate::AgentMessageChunk(chunk),
+            &NotificationMeta {
+                goal_status_in_chrome: in_chrome,
+                is_replay,
+                ..meta()
+            },
+            &mut scrollback,
+        );
+        assert_eq!(scrollback.entry(0).is_some(), should_keep);
+    }
+}
+
+#[test]
 fn agent_output_epoch_tracks_visible_live_output() {
     crate::appearance::cache::set_show_thinking_blocks(true);
     let mut sb = ScrollbackState::new();

@@ -2392,19 +2392,25 @@ impl AppView {
         self.welcome_prompt.sync_tab_width_from_appearance();
         self.appearance = appearance;
     }
-    /// Recompute the render-value compact flag from the user setting and terminal height (`views::agent::effective_compact`).
-    /// Propagate it to the appearance fan-out and every agent's prompt widget when it changed.
+    /// Derive compact chrome and user-message padding from the terminal size and display mode.
+    /// Propagate render changes to every view and agent prompt widget.
     /// In-memory only: never touches the user setting (`current_ui.compact_mode`), the render cache, or disk.
     pub(crate) fn apply_effective_compact(&mut self) {
         let derived = crate::views::agent::effective_compact(
             self.current_ui.compact_mode,
             self.last_known_terminal_rows,
         );
-        if self.appearance.prompt.compact == derived {
+        let keep_prompt_padding = derived
+            && self.screen_mode.is_fullscreen()
+            && self.last_known_terminal_rows > crate::views::agent::SHORT_TERMINAL_ROWS;
+        if self.appearance.prompt.compact == derived
+            && self.appearance.scrollback.keep_prompt_padding_in_compact == keep_prompt_padding
+        {
             return;
         }
         let mut config = (*self.appearance).clone();
         config.prompt.compact = derived;
+        config.scrollback.keep_prompt_padding_in_compact = keep_prompt_padding;
         self.set_appearance(config);
         for agent in self.agents.values_mut() {
             agent.prompt.set_compact(derived);

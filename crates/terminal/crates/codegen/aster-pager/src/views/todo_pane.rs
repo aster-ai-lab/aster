@@ -167,6 +167,7 @@ const MAX_TODO_FRACTION: f32 = 0.20;
 /// Owns the raw `TodoItem` data, the filtered `TodoListEntry` cache, `ListPaneState`, and style config.
 /// `AgentView` holds a single `TodoPane` and delegates input and render to it.
 pub struct TodoPane {
+    pub(crate) goal_status: Option<aster_acp_lib::GoalPlanStatus>,
     /// Raw todo items from ACP Plan updates.
     todos: Vec<TodoItem>,
     /// Filtered and styled entries for `ListPane` rendering.
@@ -211,6 +212,7 @@ impl TodoPane {
         let mut list_state = ListPaneState::new_with_config(WrapMode::NoWrap, false, config);
         list_state.set_clipboard_provider(Box::new(crate::clipboard::SystemClipboard));
         Self {
+            goal_status: None,
             todos: Vec::new(),
             entries: Vec::new(),
             list_state,

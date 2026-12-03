@@ -263,6 +263,20 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                         );
                         false
                     } else if let acp::SessionUpdate::Plan(plan) = notif.request.update {
+                        let goal_status = plan
+                            .meta
+                            .as_ref()
+                            .and_then(|meta| meta.get(aster_acp_lib::GOAL_PLAN_STATUS_META))
+                            .and_then(|status| {
+                                <aster_acp_lib::GoalPlanStatus as serde::Deserialize>::deserialize(
+                                    status,
+                                )
+                                .ok()
+                            })
+                            .filter(|status| status.completed <= status.total);
+                        if let Some(status) = goal_status {
+                            agent.todo.goal_status = Some(status);
+                        }
                         let items: Vec<_> = plan
                             .entries
                             .into_iter()
@@ -395,6 +409,7 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                         let changed = if swallow_send_now_echo {
                             false
                         } else {
+                            meta.goal_status_in_chrome = agent.todo.goal_status.is_some();
                             agent
                                 .session
                                 .handle_update(update, &meta, &mut agent.scrollback)

@@ -786,8 +786,35 @@ impl AgentView {
         } else {
             None
         };
-        // Keep the draft and status visible in the short-terminal layout.
-        let prompt_padding = u16::from(area.height > agent::SHORT_TERMINAL_ROWS);
+        let mode_placeholder = if let Some(placeholder) = self
+            .prompt_input_mode
+            .placeholder_override(self.multiline_mode)
+        {
+            Some(placeholder)
+        } else if casual_commenting
+            || self
+                .plan_approval_view
+                .as_ref()
+                .is_some_and(|pav| pav.focus == PlanApprovalFocus::Commenting)
+        {
+            Some("Type your comment...")
+        } else if self
+            .plan_approval_view
+            .as_ref()
+            .is_some_and(|pav| pav.focus == PlanApprovalFocus::Prompt)
+        {
+            Some("Type revision notes...")
+        } else {
+            None
+        };
+        let empty_follow_up = running_placeholder.is_some()
+            && mode_placeholder.is_none()
+            && prefix_override.is_none()
+            && matches!(self.prompt_mode, PromptMode::Normal)
+            && voice_interim.is_none()
+            && self.prompt.text().is_empty();
+        let prompt_padding =
+            u16::from(area.height > agent::SHORT_TERMINAL_ROWS && !empty_follow_up);
         let prompt_style = PromptStyle {
             focused: prompt_focused,
             // Cursor-like: dim horizontal → on the left (mode prefixes still win).
@@ -816,29 +843,9 @@ impl AgentView {
             prefix_override,
             // Keep the empty-state hint visible while the composer has focus.
             placeholder_when_focused: true,
-            placeholder_override: if let Some(ph) = self
-                .prompt_input_mode
-                .placeholder_override(self.multiline_mode)
-            {
-                Some(ph)
-            } else if casual_commenting
-                || self
-                    .plan_approval_view
-                    .as_ref()
-                    .is_some_and(|pav| pav.focus == PlanApprovalFocus::Commenting)
-            {
-                Some("Type your comment...")
-            } else if self
-                .plan_approval_view
-                .as_ref()
-                .is_some_and(|pav| pav.focus == PlanApprovalFocus::Prompt)
-            {
-                Some("Type revision notes...")
-            } else if let Some(ph) = running_placeholder {
-                Some(ph)
-            } else {
-                Some("Add a follow-up")
-            },
+            placeholder_override: mode_placeholder
+                .or(running_placeholder)
+                .or(Some("Add a follow-up")),
             show_accent_line: false,
             show_borders: false,
             // Title only paints on a top border; omit so it cannot leak into the fill.
@@ -1334,6 +1341,19 @@ impl AgentView {
         let dim = theme.dim().bg(theme.bg_base);
         let faint = theme.faint().bg(theme.bg_base);
         let mut status = AgentStatusBar::new(&theme);
+        let status_width = layout.status_bar.width;
+        let durable_goal = self.todo.goal_status;
+        if let Some(goal) = durable_goal {
+            status.push(
+                "durable_goal",
+                crate::views::agent_status::durable_goal_status_line(
+                    goal,
+                    layout.todo.height == 0,
+                    status_width.saturating_sub(8),
+                    &theme,
+                ),
+            );
+        }
         if !dock_on {
             let task_counts = self.tasks.status_counts(
                 &self.session.bg_tasks,
@@ -1356,7 +1376,9 @@ impl AgentView {
             }
             status.push("plan", Line::from(Span::styled("plan", plan_style)));
         }
-        if let Some(ref goal) = self.goal_state {
+        if durable_goal.is_none()
+            && let Some(ref goal) = self.goal_state
+        {
             let tick = self.tasks.tick_count() as usize;
             let active_subagent_tokens = self.live_standalone_subagent_tokens();
             status.push(
@@ -1412,7 +1434,9 @@ impl AgentView {
             area.width >= 100,
             &theme,
             self.chat_kind,
-        ) {
+        ) && (durable_goal.is_none()
+            || usize::from(status.room_for_front(status_width)) >= ctx_line.width() + 8)
+        {
             status.push("context", ctx_line);
         }
         let hover_or = |hovered: bool, resting: Style| {
@@ -1445,7 +1469,9 @@ impl AgentView {
                     .slash_controller
                     .registry()
                     .dashboard_dispatchable());
-        if dashboard_available {
+        if dashboard_available
+            && (durable_goal.is_none() || status.room_for_front(status_width) >= 19)
+        {
             status.push(
                 "dashboard",
                 Line::from(Span::styled(

@@ -478,7 +478,8 @@ impl BlockContent for UserPromptBlock {
     }
 
     fn has_vpad_for(&self, appearance: &AppearanceConfig) -> bool {
-        appearance.scrollback.blocks.prompt.vpad && !appearance.prompt.compact
+        appearance.scrollback.blocks.prompt.vpad
+            && (!appearance.prompt.compact || appearance.scrollback.keep_prompt_padding_in_compact)
     }
 
     fn has_raw_mode(&self) -> bool {

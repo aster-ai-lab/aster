@@ -655,6 +655,7 @@ pub struct AsterCodeAgent {
     workspace_admission: aster_core::config::WorkspaceLayerAdmission,
     client_reads_files: std::cell::Cell<bool>,
     client_terminal_markdown: std::cell::Cell<bool>,
+    client_english_ui: std::cell::Cell<bool>,
     /// Trusted launcher instructions from initialize, kept separate from the
     /// workspace configuration and applied whenever a session is opened.
     client_rules: RefCell<Option<String>>,
@@ -729,6 +730,7 @@ impl AsterCodeAgent {
             workspace_admission: Default::default(),
             client_reads_files: std::cell::Cell::new(false),
             client_terminal_markdown: std::cell::Cell::new(false),
+            client_english_ui: std::cell::Cell::new(false),
             client_model_discovery: std::cell::Cell::new(false),
             detected_models: std::sync::RwLock::new(HashMap::new()),
             client_rules: RefCell::new(None),

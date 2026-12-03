@@ -3,6 +3,7 @@
 mod channel;
 mod common;
 mod gateway;
+mod goal;
 mod line_reader;
 mod message;
 mod normalize;
@@ -26,6 +27,10 @@ pub use self::{
     },
 };
 
+pub use self::goal::{
+    ENGLISH_UI_META, GOAL_PLAN_STATUS_META, GOAL_PROGRESS_IN_STATUS_BAR_META, GoalPlanState,
+    GoalPlanStatus,
+};
 pub use self::line_reader::LineBufferedRead;
 pub use self::stdin_reader::spawn_stdin_line_reader;
 pub use self::transient_io::{RetryTransientRead, RetryTransientWrite, is_transient_io};

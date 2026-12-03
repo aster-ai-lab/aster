@@ -12,7 +12,7 @@ use super::layout::HorizontalLayout;
 use super::state::EntryLayoutInfo;
 use super::state::groups::{GroupKind, GroupSpan, span_containing};
 use super::state::verb_group::{
-    GroupHeaderLabel, truncation_header_label, verb_group_header_label,
+    GroupHeaderLabel, RunStep, run_step, truncation_header_label, verb_group_header_label,
 };
 use super::text_selection::{
     ResolvedSelectableLine, ResolvedSelectionBoundaries, ResolvedSelectionModel,
@@ -341,15 +341,14 @@ pub(crate) fn render_scrolled_entries_with_selection_boundaries(
 
         // Render the entry; skip_rows handles partial visibility directly
         let is_selected = selected_idx == Some(logical_idx);
+        let group = group_spans
+            .and_then(|(spans, base)| span_containing(spans, base + i).map(|span| (span, base)));
         // Both fold families feed the one label channel; a header row belongs to exactly one fold, so the branches are
         // exclusive by construction. Without spans the walk stops at its own run-breaker classification.
         let header_label = if entry_layout_info.verb_group_header {
             let show_thinking = crate::appearance::cache::load_show_thinking_blocks();
-            let end = group_spans
-                .and_then(|(spans, base)| {
-                    let span = span_containing(spans, base + i)?;
-                    Some(span.range.end.saturating_sub(base))
-                })
+            let end = group
+                .map(|(span, base)| span.range.end.saturating_sub(base))
                 .unwrap_or(entries.len());
             Some(GroupHeaderLabel::VerbRun(verb_group_header_label(
                 entries,
@@ -364,9 +363,8 @@ pub(crate) fn render_scrolled_entries_with_selection_boundaries(
             // Truncation headers get the aggregated vocabulary over the rows they hide (prefix only while collapsed; the whole
             // run when expanded). The walk declines on pure thoughts or on hidden rows it cannot name.
             let show_thinking = crate::appearance::cache::load_show_thinking_blocks();
-            group_spans
-                .and_then(|(spans, base)| {
-                    let span = span_containing(spans, base + i)?;
+            group
+                .and_then(|(span, base)| {
                     let GroupKind::Truncation { hidden, .. } = span.kind else {
                         return None;
                     };
@@ -475,6 +473,28 @@ pub(crate) fn render_scrolled_entries_with_selection_boundaries(
         } else {
             (first_visible_content_y, content_skip)
         };
+
+        // Use the reserved accent gutter so hierarchy does not alter wrapping, links or text selection.
+        if let Some((span, base)) = group
+            && span.expanded
+            && matches!(span.kind, GroupKind::VerbRun { .. })
+            && content_skip == 0
+            && first_visible_content_y < max_y
+            && !mapped_lines.is_empty()
+            && (!entry.block.is_thinking()
+                || matches!(run_step(entry, true), RunStep::ThoughtMember))
+            && let Some(cell) = buf.cell_mut((entry_row_layout.accent.x, first_visible_content_y))
+        {
+            if cell.symbol() == " " {
+                cell.set_style(theme.dim());
+            }
+            let branch = if base + i + 1 == span.range.end {
+                "└"
+            } else {
+                "├"
+            };
+            cell.set_symbol(branch);
+        }
         let mut screen_y = first_visible_content_y;
 
         // Labeled group header (either fold family): one synthetic selectable row so drag/copy on the header yields the aggregated label text

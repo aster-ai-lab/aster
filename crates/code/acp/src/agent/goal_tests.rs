@@ -2130,6 +2130,11 @@ async fn goal_status_and_typed_plan_emit_todolist_plan_and_structured_steps() {
                 }
             }
             let plan = saw_plan.expect("/goal status must emit SessionUpdate::Plan");
+            assert_eq!(
+                plan.meta.as_ref().and_then(|meta| meta.get(aster_acp_lib::GOAL_PLAN_STATUS_META))
+                    .map(|status| (&status["state"], &status["completed"], &status["total"])),
+                Some((&serde_json::json!("active"), &serde_json::json!(0), &serde_json::json!(2))),
+            );
             assert_eq!(plan.entries.len(), 2);
             assert_eq!(plan.entries[0].content, "保护未提交改动并刷新现状");
             assert_eq!(plan.entries[0].status, acp::PlanEntryStatus::Pending);
@@ -2173,6 +2178,11 @@ async fn goal_status_and_typed_plan_emit_todolist_plan_and_structured_steps() {
             .expect("a stopped automatic resume must report its status");
             assert!(saw_resume_plan, "the live Tasks plan remains available");
             let resume_meta = resume_card.meta.unwrap();
+            assert_eq!(
+                resume_meta.get(aster_acp_lib::GOAL_PROGRESS_IN_STATUS_BAR_META),
+                None,
+                "the status bar must not absorb a stopping reason",
+            );
             assert_eq!(
                 resume_meta.get("asterGoalStatusSummary"),
                 Some(&serde_json::Value::Bool(true)),

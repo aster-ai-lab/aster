@@ -1,5 +1,5 @@
 //! Frame checks for the borderless follow-up composer.
-use super::{AgentView, AppRenderParams, BannerSlotParams, test_fixtures};
+use super::{AgentPane, AgentView, AppRenderParams, BannerSlotParams, test_fixtures};
 use crate::actions::{ActionId, ActionRegistry};
 use crate::app::agent::AgentState;
 use crate::scrollback::render::ScratchBuffer;
@@ -126,13 +126,20 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
     agent.session.session_id = Some(agent_client_protocol::SessionId::new("running-composer"));
     agent.session.state = AgentState::TurnRunning;
 
-    let sizes = [(96, 24, 1), (68, 18, 1), (68, 16, 0), (96, 24, 1)];
-    for (width, height, pad) in sizes {
+    let sizes = [
+        (140, 42, 1),
+        (68, 18, 1),
+        (68, 16, 0),
+        (68, 14, 0),
+        (140, 42, 1),
+    ];
+    for (width, height, _) in sizes {
         agent.note_terminal_resize();
         let (buf, cursor) = draw(&mut agent, width, height);
         let (x, y) = cursor.expect("focused composer caret");
         assert!(y > 0 && y + 1 < height, "{width}: caret at row {y}");
-        assert_eq!(y, agent.pane_areas.prompt.y + pad, "{width}×{height}");
+        assert_eq!(y, agent.pane_areas.prompt.y, "{width}×{height}");
+        assert_eq!(agent.prompt.textarea_area().height, 1, "{width}×{height}");
         let draft = row_text(&buf, y);
         assert!(draft.contains("Queue a follow-up"), "{width}: {draft:?}");
         let caret = buf.cell((x, y)).expect("caret cell");
@@ -145,9 +152,26 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
         for row in y - 1..=y + 1 {
             assert!(!row_text(&buf, row).contains('▀'), "{width}: halo at {row}");
         }
+        assert_eq!(buf.cell((x, y + 1)).expect("status row").bg, theme.bg_base);
+
+        agent.active_pane = AgentPane::Scrollback;
+        let (buf, cursor) = draw(&mut agent, width, height);
+        assert_eq!(cursor, None, "scrollback has focus at {width}×{height}");
+        let prompt = agent.pane_areas.prompt;
+        assert_eq!(agent.prompt.textarea_area().height, 1, "{width}×{height}");
+        let row = row_text(&buf, prompt.y);
+        assert!(
+            row.contains("Queue a follow-up") && row.contains("Enter: queue"),
+            "{row}"
+        );
+        assert_eq!(
+            buf.cell((x, prompt.y + 1)).expect("status row").bg,
+            theme.bg_base
+        );
+        agent.active_pane = AgentPane::Prompt;
     }
 
-    let draft = "/goal 繼續完成";
+    let draft = "/goal 繼續完成\n保留第二行";
     agent.prompt.set_text(draft);
     agent.prompt.set_cursor(draft.len());
     let registry = ActionRegistry::defaults();
@@ -169,17 +193,30 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
         let ta = agent.prompt.textarea_area();
         assert_eq!(agent.prompt.text(), draft);
         assert_eq!(ta.y, agent.pane_areas.prompt.y + pad, "{width}×{height}");
-        let mut col = ta.x;
-        for character in draft.chars() {
-            let cell = buf.cell((col, ta.y)).expect("draft cell");
-            assert_eq!(
-                cell.symbol(),
-                character.to_string(),
-                "{width}: column {col}"
-            );
-            assert_eq!(cell.bg, theme.bg_light, "{width}: draft fill at {col}");
-            col += character.width().expect("printable draft text") as u16;
+        assert_eq!(ta.height, 2, "{width}×{height}");
+        for y in [ta.y.saturating_sub(pad), ta.bottom() + pad - 1] {
+            assert_eq!(buf.cell((ta.x, y)).expect("draft band").bg, theme.bg_light);
         }
-        assert_eq!(cursor, Some((col, ta.y)), "{width}×{height}: draft caret");
+        let mut expected_caret = (ta.x, ta.y);
+        for (index, row) in draft.lines().enumerate() {
+            let row_y = ta.y + index as u16;
+            let mut col = ta.x;
+            for character in row.chars() {
+                let cell = buf.cell((col, row_y)).expect("draft cell");
+                assert_eq!(
+                    cell.symbol(),
+                    character.to_string(),
+                    "{width}: column {col}"
+                );
+                assert_eq!(cell.bg, theme.bg_light, "{width}: draft fill at {col}");
+                col += character.width().expect("printable draft text") as u16;
+            }
+            expected_caret = (col, row_y);
+        }
+        assert_eq!(
+            cursor,
+            Some(expected_caret),
+            "{width}×{height}: draft caret"
+        );
     }
 }

@@ -98,6 +98,8 @@ pub struct ScrollbackConfig {
     pub scroll: ScrollConfig,
     pub blocks: BlocksConfig,
     pub display: ScrollbackDisplayConfig,
+    /// Keep user-message insets with compact chrome in a roomy fullscreen viewport. Runtime only.
+    pub keep_prompt_padding_in_compact: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1260,6 +1262,7 @@ impl From<RawAppearanceConfig> for AppearanceConfig {
                     group_max_visible: raw.scrollback.display.group_max_visible.unwrap_or(5),
                     rtl_bidi: raw.scrollback.display.rtl_bidi.unwrap_or(false),
                 },
+                keep_prompt_padding_in_compact: false,
             },
             turn_status: TurnStatusConfig::default(),
             show_timestamps: true, // runtime-only, loaded from config.toml via persist

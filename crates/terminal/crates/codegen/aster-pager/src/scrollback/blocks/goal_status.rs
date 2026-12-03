@@ -9,22 +9,6 @@ use crate::scrollback::block::BlockContent;
 use crate::scrollback::types::{AccentStyle, BlockContext, BlockLine, BlockOutput, DisplayMode};
 use crate::theme::Theme;
 
-/// Closed headings `bound_status` emits. Matching is exact so a longer sentence is not treated as a title.
-const HEADINGS: &[&str] = &[
-    "目标进行中",
-    "目标尚未完成",
-    "目标等待中",
-    "目标已暂停",
-    "目标已完成",
-    "目标已取消",
-    "Goal in progress.",
-    "Goal not complete yet.",
-    "Goal waiting for a result.",
-    "Goal paused.",
-    "Goal complete.",
-    "Goal cancelled.",
-];
-
 /// Execution status of one step in a Goal TodoList card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoalStepStatus {
@@ -69,7 +53,7 @@ struct StatusParts {
     notes: Vec<String>,
     next_label: Option<&'static str>,
     next_body: String,
-    criteria_header: Option<String>,
+    criteria_header: Option<&'static str>,
     criteria_items: Vec<String>,
 }
 
@@ -225,7 +209,7 @@ fn push_checklist_card(
     for step in steps {
         push_todo_step(lines, step, width, theme);
     }
-    if let Some(header) = &parts.criteria_header {
+    if let Some(header) = parts.criteria_header {
         lines.push(blank_line());
         push_plain(lines, header, width, muted);
         for item in &parts.criteria_items {
@@ -359,7 +343,7 @@ fn push_card(
         push_plain(lines, label, width, muted);
         push_body(lines, &parts.next_body, width, body_style);
     }
-    if let Some(header) = &parts.criteria_header {
+    if let Some(header) = parts.criteria_header {
         if parts.next_label.is_some() {
             lines.push(blank_line());
         }
@@ -371,7 +355,9 @@ fn push_card(
 }
 
 fn parse_status(text: &str) -> StatusParts {
-    let heading_seen = text.lines().any(|line| is_heading(line.trim()));
+    let heading_seen = text
+        .lines()
+        .any(|line| status_heading(line.trim()).is_some());
     let mut notes_before = Vec::new();
     let mut title = String::new();
     let mut title_taken = false;
@@ -390,10 +376,11 @@ fn parse_status(text: &str) -> StatusParts {
             continue;
         }
         if !title_taken {
-            if heading_seen && !is_heading(line) {
-                notes_before.push(line.to_string());
+            let heading = status_heading(line);
+            if heading_seen && heading.is_none() {
+                notes_before.push(stock_note(line).to_string());
             } else {
-                title = line.to_string();
+                title = heading.unwrap_or(line).to_string();
                 title_taken = true;
             }
             continue;
@@ -403,8 +390,8 @@ fn parse_status(text: &str) -> StatusParts {
             continue;
         }
         if taking_next {
-            if is_criteria_header(line) {
-                criteria_header = Some(line.to_string());
+            if let Some(header) = formatted_criteria_header(line) {
+                criteria_header = Some(header);
                 taking_next = false;
                 taking_criteria = true;
             } else {
@@ -412,26 +399,28 @@ fn parse_status(text: &str) -> StatusParts {
             }
             continue;
         }
-        if progress.is_none() && is_progress(line) {
-            progress = Some(line.to_string());
+        if progress.is_none()
+            && let Some(formatted) = status_progress(line)
+        {
+            progress = Some(formatted);
             continue;
         }
-        if is_criteria_header(line) {
-            criteria_header = Some(line.to_string());
+        if let Some(header) = formatted_criteria_header(line) {
+            criteria_header = Some(header);
             taking_criteria = true;
             continue;
         }
         if next_label.is_none()
-            && let Some((label, body)) = next_section(line)
+            && let Some(body) = next_section(line)
         {
-            next_label = Some(label);
+            next_label = Some("Next");
             if !body.is_empty() {
                 next_body.push(body.to_string());
             }
             taking_next = true;
             continue;
         }
-        notes.push(line.to_string());
+        notes.push(if heading_seen { stock_note(line) } else { line }.to_string());
     }
 
     StatusParts {
@@ -446,28 +435,52 @@ fn parse_status(text: &str) -> StatusParts {
     }
 }
 
-fn is_heading(line: &str) -> bool {
-    HEADINGS.contains(&line)
+/// Exact stock fields emitted by ACP's historical `bound_status` path. Raw mode uses the stored text.
+fn status_heading(line: &str) -> Option<&'static str> {
+    Some(match line {
+        "目标进行中" | "Goal in progress." => "Goal in progress.",
+        "目标尚未完成" | "Goal not complete yet." => "Goal not complete yet.",
+        "目标等待中" | "Goal waiting for a result." => "Goal waiting for a result.",
+        "目标已暂停" | "Goal paused." => "Goal paused.",
+        "目标已完成" | "Goal complete." => "Goal complete.",
+        "目标已取消" | "Goal cancelled." => "Goal cancelled.",
+        _ => return None,
+    })
 }
 
-fn is_progress(line: &str) -> bool {
-    is_zh_progress(line) || is_en_progress(line)
-}
-
-fn is_zh_progress(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("已完成 ") else {
-        return false;
-    };
-    let Some((nums, tail)) = rest.split_once(' ') else {
-        return false;
-    };
-    if tail != "项。" {
-        return false;
+fn stock_note(line: &str) -> &str {
+    match line {
+        "本次执行未完成。" => "The latest execution failed.",
+        "本次执行已取消。" => "The latest execution was cancelled.",
+        "正在验证本次结果。" => "Verifying the latest results.",
+        "正在执行当前步骤。" => "The current step is running.",
+        "请确认计划后继续。" => "Review and accept the plan to continue.",
+        "需要先制定计划后才能继续。" => "A plan is needed before work can continue.",
+        "可继续执行下一步。" => "Ready for the next step.",
+        "等待所需结果后继续。" => "Waiting for a required result.",
+        "需要你的输入后才能继续。" => "Your input is needed to continue.",
+        "发送 /goal resume 可继续执行。" => "Use /goal resume to continue.",
+        "已达到执行上限，自动执行已停止。" => {
+            "The execution limit has been reached. Automatic work has stopped."
+        }
+        "需要核对执行记录后继续。" => {
+            "Execution records need review before work can continue."
+        }
+        "目标已满足完成条件。" => "All completion criteria are satisfied.",
+        _ => line,
     }
-    let Some((done, total)) = nums.split_once('/') else {
-        return false;
-    };
-    ascii_digits(done) && ascii_digits(total)
+}
+
+fn status_progress(line: &str) -> Option<String> {
+    if is_en_progress(line) {
+        return Some(line.to_string());
+    }
+    let (done, total) = line
+        .strip_prefix("已完成 ")?
+        .strip_suffix(" 项。")?
+        .split_once('/')?;
+    (ascii_digits(done) && ascii_digits(total))
+        .then(|| format!("Completed {done} of {total} steps."))
 }
 
 fn is_en_progress(line: &str) -> bool {
@@ -487,18 +500,13 @@ fn ascii_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn is_criteria_header(line: &str) -> bool {
-    line == "仍需验证：" || line == "Still to verify:"
+fn formatted_criteria_header(line: &str) -> Option<&'static str> {
+    matches!(line, "仍需验证：" | "Still to verify:").then_some("Still to verify:")
 }
 
-fn next_section(line: &str) -> Option<(&'static str, &str)> {
-    if let Some(body) = line.strip_prefix("下一步：") {
-        Some(("下一步", body))
-    } else if let Some(body) = line.strip_prefix("Next: ") {
-        Some(("Next", body))
-    } else {
-        None
-    }
+fn next_section(line: &str) -> Option<&str> {
+    line.strip_prefix("下一步：")
+        .or_else(|| line.strip_prefix("Next: "))
 }
 
 fn push_plain(lines: &mut Vec<BlockLine>, text: &str, width: usize, style: Style) {
@@ -698,13 +706,12 @@ mod tests {
     }
 
     #[test]
-    fn chinese_status_keeps_the_progress_sentence_and_splits_groups() {
+    fn legacy_status_uses_english_chrome_and_preserves_its_next_step_groups() {
         let block = GoalStatusBlock::new(screenshot_status());
         let lines = rendered(&block, DisplayMode::Expanded, 72);
-        assert_eq!(lines.first().map(String::as_str), Some("目标进行中"));
-        assert!(lines.first().is_some_and(|line| !line.contains("下一步")));
-        assert!(lines.iter().any(|line| line == "已完成 0/5 项。"));
-        assert!(lines.iter().any(|line| line == "下一步"));
+        assert_eq!(lines.first().map(String::as_str), Some("Goal in progress."));
+        assert!(lines.iter().any(|line| line == "Completed 0 of 5 steps."));
+        assert!(lines.iter().any(|line| line == "Next"));
         let issue_line = lines
             .iter()
             .find(|line| line.contains("#359"))
@@ -726,7 +733,10 @@ mod tests {
         );
         assert_eq!(
             lines,
-            vec!["目标进行中".to_string(), "已完成 0/5 项。".to_string()]
+            vec![
+                "Goal in progress.".to_string(),
+                "Completed 0 of 5 steps.".to_string()
+            ]
         );
     }
 
@@ -748,34 +758,43 @@ mod tests {
     fn a_run_note_precedes_the_heading() {
         let text = "本次执行未完成。\n\n目标进行中\n已完成 0/1 项。";
         let lines = rendered(&GoalStatusBlock::new(text), DisplayMode::Expanded, 72);
-        assert_eq!(lines.first().map(String::as_str), Some("本次执行未完成。"));
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some("The latest execution failed.")
+        );
         assert_eq!(lines.get(1).map(String::as_str), Some(""));
-        assert_eq!(lines.get(2).map(String::as_str), Some("目标进行中"));
+        assert_eq!(lines.get(2).map(String::as_str), Some("Goal in progress."));
     }
 
     #[test]
     fn criteria_follow_the_next_step() {
-        let text =
-            "目标尚未完成\n已完成 0/1 项。\n下一步：Do the work。\n仍需验证：\n- check the result";
+        let text = "目标尚未完成\n已完成 0/1 项。\n下一步：Do the work。\n仍需验证：\n- 检查 notes/报告.docx";
         let lines = rendered(&GoalStatusBlock::new(text), DisplayMode::Expanded, 72);
-        let next = lines.iter().position(|line| line == "下一步").unwrap();
-        let header = lines.iter().position(|line| line == "仍需验证：").unwrap();
+        let next = lines.iter().position(|line| line == "Next").unwrap();
+        let header = lines
+            .iter()
+            .position(|line| line == "Still to verify:")
+            .unwrap();
         assert!(header > next);
         assert_eq!(
             lines.get(header.saturating_sub(1)).map(String::as_str),
             Some("")
         );
         assert!(lines.iter().any(|line| line == "  Do the work。"));
-        assert!(lines.iter().any(|line| line == "  - check the result"));
+        assert!(lines.iter().any(|line| line == "  - 检查 notes/报告.docx"));
     }
 
     #[test]
     fn paused_status_keeps_the_resume_note() {
         let text = "目标已暂停\n已完成 0/1 项。\n发送 /goal resume 可继续执行。";
         let lines = rendered(&GoalStatusBlock::new(text), DisplayMode::Expanded, 72);
-        assert_eq!(lines.first().map(String::as_str), Some("目标已暂停"));
-        assert!(lines.iter().any(|line| line == "已完成 0/1 项。"));
-        assert!(lines.iter().any(|line| line.contains("/goal resume")));
+        assert_eq!(lines.first().map(String::as_str), Some("Goal paused."));
+        assert!(lines.iter().any(|line| line == "Completed 0 of 1 steps."));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "Use /goal resume to continue.")
+        );
     }
 
     #[test]
@@ -827,6 +846,7 @@ mod tests {
         assert!(block.searchable_text().unwrap().contains("#359"));
         let exported = crate::scrollback::export::render_blocks_to_markdown([&block]);
         assert!(exported.contains("## Goal\n\n"));
+        assert!(exported.contains("目标进行中\n已完成 0/5 项。"));
         assert!(exported.contains("#340 #339"));
     }
 
@@ -853,15 +873,15 @@ mod tests {
         let text = "目标进行中\n已完成 1/4 项。\n下一步：一大段冗长说明不应该再平铺显示。";
         let block = GoalStatusBlock::with_steps(text, steps);
         let lines = rendered(&block, DisplayMode::Expanded, 72);
-        assert_eq!(lines.first().map(String::as_str), Some("目标进行中"));
+        assert_eq!(lines.first().map(String::as_str), Some("Goal in progress."));
         assert!(
             lines
                 .iter()
-                .any(|line| line.contains("已完成 1/4 项。") && line.contains("25%")),
+                .any(|line| line.contains("Completed 1 of 4 steps.") && line.contains("25%")),
             "{lines:?}"
         );
         assert!(
-            !lines.iter().any(|line| line == "下一步"),
+            !lines.iter().any(|line| line == "Next"),
             "checklist replaces flat next-step paragraph wall: {lines:?}"
         );
         let joined = lines.join("\n");
@@ -872,8 +892,11 @@ mod tests {
 
         // Collapsed view keeps title, progress, and active step only.
         let collapsed = rendered(&block, DisplayMode::Collapsed, 72);
-        assert_eq!(collapsed.first().map(String::as_str), Some("目标进行中"));
-        assert!(collapsed.iter().any(|l| l == "已完成 1/4 项。"));
+        assert_eq!(
+            collapsed.first().map(String::as_str),
+            Some("Goal in progress.")
+        );
+        assert!(collapsed.iter().any(|l| l == "Completed 1 of 4 steps."));
         assert!(
             collapsed
                 .iter()

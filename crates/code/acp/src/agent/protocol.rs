@@ -36,6 +36,12 @@ impl acp::Agent for AsterCodeAgent {
         let started = std::time::Instant::now();
         let rules = initialize_rules_from_meta(args.meta.as_ref())?;
         let permissions = ClientPermissionRules::from_meta(args.meta.as_ref())?;
+        let english_ui = args
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(aster_acp_lib::ENGLISH_UI_META))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
         let terminal_markdown = match args
             .meta
             .as_ref()
@@ -66,6 +72,7 @@ impl acp::Agent for AsterCodeAgent {
         *self.client_rules.borrow_mut() = rules;
         *self.client_permissions.borrow_mut() = permissions;
         self.client_terminal_markdown.set(terminal_markdown);
+        self.client_english_ui.set(english_ui);
         self.client_reads_files
             .set(args.client_capabilities.fs.read_text_file);
         let cwd = self.launch.workspace.to_string_lossy().to_string();

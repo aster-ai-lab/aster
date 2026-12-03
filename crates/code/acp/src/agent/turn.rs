@@ -699,7 +699,8 @@ impl AsterCodeAgent {
                         tracing::debug!(total_steps, duration_ms, "Goal completed");
                         let reply = match self.goal_language(session_id).await {
                             crate::goal::GoalLanguage::Chinese => "\n目标已完成。\n",
-                            crate::goal::GoalLanguage::English => "\nGoal complete.\n",
+                            crate::goal::GoalLanguage::English
+                            | crate::goal::GoalLanguage::UiEnglish => "\nGoal complete.\n",
                         };
                         self.emit_text(session_id, reply, false).await;
                     }

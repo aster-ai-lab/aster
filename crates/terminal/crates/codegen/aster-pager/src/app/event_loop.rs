@@ -2640,6 +2640,8 @@ pub(crate) async fn run(
                 // The canonical re-derive below owns any correction, so its fast path cannot skip a needed prompt-widget fan-out
                 // (`set_appearance` alone never syncs `PromptWidget.compact`.)
                 config.prompt.compact = app.appearance.prompt.compact;
+                config.scrollback.keep_prompt_padding_in_compact =
+                    app.appearance.scrollback.keep_prompt_padding_in_compact;
                 config.show_timestamps = app.appearance.show_timestamps;
                 config.show_timeline = app.appearance.show_timeline;
                 tick_interval = config.animation.tick_interval();

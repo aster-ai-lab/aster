@@ -2486,10 +2486,21 @@ fn verb_group_expanded_slot_header_and_member_select_independently() {
         0,
         0,
         &[],
-        None,
+        Some((
+            &[GroupSpan {
+                range: 0..2,
+                kind: GroupKind::VerbRun { members: 2 },
+                expanded: true,
+            }],
+            0,
+        )),
         None,
     );
     let model = &result.selection_model;
+    let gutter = HorizontalLayout::new_default(viewport).accent.x;
+    assert_eq!(buf.cell((gutter, 0)).unwrap().symbol(), " ");
+    assert_eq!(buf.cell((gutter, 1)).unwrap().symbol(), "├");
+    assert_eq!(buf.cell((gutter, 2)).unwrap().symbol(), "└");
 
     // The two rows resolve to two distinct ranges, one line each on their own screen rows
     let header = model.range(0, GROUP_HEADER_RANGE_ID).expect("header range");

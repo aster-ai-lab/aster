@@ -457,6 +457,90 @@ fn user_compact_on_survives_growing_past_threshold() {
     );
     assert!(app.current_ui.compact_mode);
 }
+
+#[test]
+fn compact_fullscreen_keeps_sent_prompt_insets_when_rows_allow() {
+    use crate::app::ScreenMode;
+    use crate::render::Renderable;
+    use crate::scrollback::ScrollbackEntry;
+    use crate::scrollback::wrappers::EntryRenderer;
+    use crossterm::event::Event;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Color;
+
+    let _guard = crate::theme::cache::pin_theme();
+    let theme = crate::theme::Theme::current();
+    let mut app = test_app_with_agent();
+    app.screen_mode = ScreenMode::Fullscreen;
+    app.current_ui.compact_mode = true;
+    let entry = ScrollbackEntry::new(RenderBlock::user_prompt("/goal 繼續完成"));
+
+    for (cols, rows, expected_height) in [
+        (140, 42, 3),
+        (68, 18, 3),
+        (68, 16, 1),
+        (68, 14, 1),
+        (140, 42, 3),
+    ] {
+        let _ = app.handle_input(&Event::Resize(cols, rows));
+        let renderer =
+            EntryRenderer::new(&entry, &theme).with_appearance((*app.appearance).clone());
+        assert!(
+            app.appearance.prompt.compact,
+            "compact chrome at {cols}×{rows}"
+        );
+        assert_eq!(
+            renderer.desired_height(cols),
+            expected_height,
+            "bubble at {cols}×{rows}"
+        );
+        let area = Rect::new(0, 0, cols, expected_height);
+        let mut buf = Buffer::empty(area);
+        renderer.render(area, &mut buf);
+        let row = |y| {
+            (0..cols)
+                .map(|x| buf.cell((x, y)).unwrap().symbol())
+                .collect::<String>()
+        };
+        assert!(
+            row(expected_height / 2)
+                .replace(' ', "")
+                .contains("/goal繼續完成")
+        );
+        let band = buf.cell((0, expected_height / 2)).unwrap().bg;
+        assert_ne!(band, Color::Reset);
+        if expected_height == 3 {
+            for y in [0, 2] {
+                assert!(row(y).trim().is_empty(), "padding row {y} at {cols}×{rows}");
+                for x in 0..cols {
+                    assert_eq!(buf.cell((x, y)).unwrap().bg, band, "shade at {x},{y}");
+                }
+            }
+        }
+    }
+
+    app.screen_mode = ScreenMode::Minimal;
+    app.apply_effective_compact();
+    let renderer = EntryRenderer::new(&entry, &theme).with_appearance((*app.appearance).clone());
+    assert_eq!(
+        renderer.desired_height(140),
+        1,
+        "compact Minimal transcript"
+    );
+
+    app.screen_mode = ScreenMode::Fullscreen;
+    app.apply_effective_compact();
+    let mut appearance = (*app.appearance).clone();
+    appearance.scrollback.blocks.prompt.vpad = false;
+    app.set_appearance(appearance);
+    let renderer = EntryRenderer::new(&entry, &theme).with_appearance((*app.appearance).clone());
+    assert_eq!(
+        renderer.desired_height(140),
+        1,
+        "explicit prompt vpad override"
+    );
+}
 /// The startup seed derives from a pre-hydration disk read.
 /// Once `current_ui` holds the hydrated layered value, the canonical re-derive hook must correct a divergent render value.
 /// The correction fans out to the prompt widgets; without the hook the wrong seed sticks until a resize or toggle.

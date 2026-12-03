@@ -1183,6 +1183,12 @@ impl AcpUpdateTracker {
             if let Some(id) = self.current_agent_msg.take() {
                 scrollback.finish_running(id);
             }
+            if meta.goal_status_in_chrome
+                && !meta.is_replay
+                && chunk_meta_flag(&chunk, aster_acp_lib::GOAL_PROGRESS_IN_STATUS_BAR_META)
+            {
+                return true;
+            }
             let block = if chunk_meta_flag(&chunk, agent_message_chunk_meta::GOAL_STATUS_SUMMARY) {
                 RenderBlock::GoalStatus(GoalStatusBlock::summary(text, steps))
             } else {

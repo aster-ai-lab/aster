@@ -508,8 +508,7 @@ impl ExecuteToolCallBlock {
         spans
     }
 
-    /// Compact non-selectable tail preview for collapsed running commands (live streaming output)
-    /// and collapsed failed commands (error lines so failures are never silently swallowed).
+    /// Preview without expanding the command: live and failed commands show their tail, completed commands show the beginning.
     fn push_collapsed_preview_lines(
         &self,
         lines: &mut Vec<BlockLine>,
@@ -527,30 +526,37 @@ impl ExecuteToolCallBlock {
         } else if self.error.is_some() {
             4
         } else {
-            return;
+            if content_width >= 100 { 2 } else { 1 }
         };
         let indent = " ".repeat(result_pad + 2);
         let avail = content_width.saturating_sub(result_pad + 2).max(16);
 
-        if ctx.is_running {
+        if ctx.is_running || self.error.is_none() {
             let Some(output) = self.output.as_deref().filter(|s| !s.trim().is_empty()) else {
                 return;
             };
             let plain = crate::render::terminal_output::render_terminal_plain(output);
-            let non_empty: Vec<&str> = plain
+            let non_empty = plain
                 .lines()
                 .map(str::trim_end)
-                .filter(|l| !l.trim().is_empty())
-                .collect();
-            if non_empty.is_empty() {
-                return;
-            }
-            let skip = non_empty.len().saturating_sub(max_lines);
-            for raw in non_empty.into_iter().skip(skip) {
+                .filter(|line| !line.trim().is_empty());
+            let hidden = non_empty.clone().count().saturating_sub(max_lines);
+            let start = if ctx.is_running { hidden } else { 0 };
+            for raw in non_empty.skip(start).take(max_lines) {
                 let display = crate::util::truncate_to_width(raw, avail);
                 lines.push(
                     BlockLine::separator(Line::from(Span::styled(
                         format!("{indent}{display}"),
+                        theme.dim(),
+                    )))
+                    .with_panel_background(theme.bg_dark),
+                );
+            }
+            if !ctx.is_running && hidden > 0 {
+                let unit = if hidden == 1 { "line" } else { "lines" };
+                lines.push(
+                    BlockLine::separator(Line::from(Span::styled(
+                        format!("{indent}… {hidden} more {unit}"),
                         theme.dim(),
                     )))
                     .with_panel_background(theme.bg_dark),
@@ -1228,7 +1234,7 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_running_execute_shows_live_three_line_tail_and_folds_on_success() {
+    fn collapsed_execute_shows_live_tail_and_bounded_success_preview() {
         let mut block = ExecuteToolCallBlock::new("cargo test --lib")
             .with_output("line 1\nline 2\nline 3\nline 4\nline 5\n");
         block.elapsed_ms = Some(2_400);
@@ -1252,20 +1258,39 @@ mod tests {
             .collect();
         assert_eq!(tail, vec!["line 3", "line 4", "line 5"]);
 
-        let done_ctx = BlockContext {
+        let mut done_ctx = BlockContext {
             is_running: false,
             ..running_ctx
         };
         let done_out = block.output(&done_ctx);
-        assert_eq!(
-            done_out.lines.len(),
-            1,
-            "completed success returns to 1 line"
-        );
         assert!(
             line_text(&done_out.lines[0].content).contains("2.4s"),
             "completed header shows elapsed time: {:?}",
             line_text(&done_out.lines[0].content)
+        );
+        let preview = |output: BlockOutput| {
+            output
+                .lines
+                .iter()
+                .skip(1)
+                .map(|line| line_text(&line.content).trim().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(preview(done_out), ["line 1", "line 2", "… 3 more lines"]);
+        done_ctx.width = 96;
+        assert_eq!(
+            preview(block.output(&done_ctx)),
+            ["line 1", "… 4 more lines"]
+        );
+        done_ctx.width = 68;
+        assert!(preview(block.output(&done_ctx)).is_empty());
+        done_ctx.mode = DisplayMode::Expanded;
+        let expanded = block.output(&done_ctx);
+        assert!(
+            expanded
+                .lines
+                .iter()
+                .any(|line| line_text(&line.content).contains("line 5"))
         );
     }
 

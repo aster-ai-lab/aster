@@ -29,6 +29,9 @@ pub struct NotificationMeta {
     pub prompt_id: Option<String>,
     /// Whether this notification is historical replay from `session/load`.
     pub is_replay: bool,
+    /// The pager already received the durable Goal status for this session.
+    #[serde(skip)]
+    pub goal_status_in_chrome: bool,
     /// Raw `eventId` string (`"{sessionId}-{counter}"`). The agent resolves it by exact string match against persisted
     /// lines, so the full id is kept.
     pub event_id: Option<String>,
@@ -163,6 +166,7 @@ impl NotificationMeta {
                 .get("outputLanguage")
                 .and_then(|v| v.as_str())
                 .map(str::to_owned),
+            goal_status_in_chrome: false,
             total_tokens: m.get("totalTokens").and_then(|v| v.as_u64()),
             agent_timestamp_ms: m.get("agentTimestampMs").and_then(|v| v.as_i64()),
             stream_start_ms: m.get("streamStartMs").and_then(|v| v.as_i64()),

@@ -30,6 +30,7 @@ pub(crate) fn reseed_screen_mode(app: &mut AppView, mode: ScreenMode) {
     }
 
     app.screen_mode = mode;
+    app.apply_effective_compact();
     app.registry = crate::actions::ActionRegistry::defaults_with_config_for(
         mode,
         super::mouse_reporting_toggle_enabled(),

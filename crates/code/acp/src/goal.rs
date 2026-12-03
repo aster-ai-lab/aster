@@ -39,6 +39,7 @@ pub(crate) use persistence::{apply_session_goal, load_goal, retire_achieved_dura
 pub(crate) enum GoalLanguage {
     #[default]
     English,
+    UiEnglish,
     Chinese,
 }
 
@@ -51,7 +52,7 @@ impl GoalLanguage {
     }
 
     pub(crate) fn decision(self, decision: GoalTickDecisionV1) -> String {
-        if matches!(self, Self::English) {
+        if !matches!(self, Self::Chinese) {
             return match decision {
                 GoalTickDecisionV1::Advance => "Ready for the next step.",
                 GoalTickDecisionV1::Wait => "Waiting for a required result.",
@@ -81,6 +82,7 @@ impl GoalLanguage {
 
     pub(crate) fn for_user_text(self, text: &str) -> Self {
         let fallback = match self {
+            Self::UiEnglish => return self,
             Self::English => "en",
             Self::Chinese => "zh-CN",
         };
@@ -89,6 +91,9 @@ impl GoalLanguage {
     }
 
     fn for_goal(self, session: &aster_core::AgentSession, goal: &DurableGoalDefinitionV1) -> Self {
+        if matches!(self, Self::UiEnglish) {
+            return self;
+        }
         session
             .reply_language()
             .map(|tag| Self::from_host(Some(&tag)))
@@ -97,7 +102,7 @@ impl GoalLanguage {
 
     pub(crate) fn legacy_reply(self, goal: Option<&DurableGoal>, fallback: &str) -> String {
         match self {
-            Self::English => fallback.into(),
+            Self::English | Self::UiEnglish => fallback.into(),
             Self::Chinese => match goal {
                 Some(goal) if goal.paused => "目标已暂停，可发送 /goal resume 继续。",
                 Some(_) => "目标进行中。",
@@ -325,6 +330,7 @@ pub(crate) struct BoundGoalReply {
 pub(crate) struct BoundGoalStatus {
     pub text: String,
     pub can_advance: bool,
+    pub routine_progress: bool,
 }
 
 fn control_command(
@@ -461,7 +467,9 @@ pub(crate) async fn apply_bound_goal_with_activity(
     if matches!(op, GoalOp::Clear) {
         status.text.push_str(match language {
             GoalLanguage::Chinese => "\n可新建会话开始其他任务。",
-            GoalLanguage::English => "\nUse /new to start a different goal or ordinary work.",
+            GoalLanguage::English | GoalLanguage::UiEnglish => {
+                "\nUse /new to start a different goal or ordinary work."
+            }
         });
     }
     Ok(Some(BoundGoalReply {
@@ -485,7 +493,7 @@ async fn bound_status(
         Some(session.preview_goal_tick(&preview).await?)
     };
     let heading = match (language, current.state) {
-        (GoalLanguage::English, GoalState::Active)
+        (GoalLanguage::English | GoalLanguage::UiEnglish, GoalState::Active)
             if matches!(
                 decision,
                 Some(
@@ -497,11 +505,15 @@ async fn bound_status(
         {
             "Goal not complete yet."
         }
-        (GoalLanguage::English, GoalState::Active) => "Goal in progress.",
-        (GoalLanguage::English, GoalState::Waiting) => "Goal waiting for a result.",
-        (GoalLanguage::English, GoalState::Paused) => "Goal paused.",
-        (GoalLanguage::English, GoalState::Completed) => "Goal complete.",
-        (GoalLanguage::English, GoalState::Cancelled) => "Goal cancelled.",
+        (GoalLanguage::English | GoalLanguage::UiEnglish, GoalState::Active) => "Goal in progress.",
+        (GoalLanguage::English | GoalLanguage::UiEnglish, GoalState::Waiting) => {
+            "Goal waiting for a result."
+        }
+        (GoalLanguage::English | GoalLanguage::UiEnglish, GoalState::Paused) => "Goal paused.",
+        (GoalLanguage::English | GoalLanguage::UiEnglish, GoalState::Completed) => "Goal complete.",
+        (GoalLanguage::English | GoalLanguage::UiEnglish, GoalState::Cancelled) => {
+            "Goal cancelled."
+        }
         (GoalLanguage::Chinese, GoalState::Active)
             if matches!(
                 decision,
@@ -529,14 +541,18 @@ async fn bound_status(
             .count();
         if current.state != GoalState::Completed {
             lines.push(match language {
-                GoalLanguage::English => format!("Completed {done} of {} steps.", plan.steps.len()),
+                GoalLanguage::English | GoalLanguage::UiEnglish => {
+                    format!("Completed {done} of {} steps.", plan.steps.len())
+                }
                 GoalLanguage::Chinese => format!("已完成 {done}/{} 项。", plan.steps.len()),
             });
         }
         if !current.plan_accepted {
             lines.push(
                 match language {
-                    GoalLanguage::English => "Review and accept the plan to continue.",
+                    GoalLanguage::English | GoalLanguage::UiEnglish => {
+                        "Review and accept the plan to continue."
+                    }
                     GoalLanguage::Chinese => "请确认计划后继续。",
                 }
                 .into(),
@@ -545,7 +561,9 @@ async fn bound_status(
         if decision == Some(GoalTickDecisionV1::Advance) && current.plan_accepted {
             if let Some(step) = plan.get_ready_steps().first() {
                 lines.push(match language {
-                    GoalLanguage::English => format!("Next: {}", step.content),
+                    GoalLanguage::English | GoalLanguage::UiEnglish => {
+                        format!("Next: {}", step.content)
+                    }
                     GoalLanguage::Chinese => format!("下一步：{}", step.content),
                 });
             }
@@ -558,7 +576,9 @@ async fn bound_status(
                     if !feedback.remaining_criteria.is_empty() {
                         lines.push(
                             match language {
-                                GoalLanguage::English => "Still to verify:",
+                                GoalLanguage::English | GoalLanguage::UiEnglish => {
+                                    "Still to verify:"
+                                }
                                 GoalLanguage::Chinese => "仍需验证：",
                             }
                             .into(),
@@ -576,7 +596,9 @@ async fn bound_status(
     } else if !matches!(current.state, GoalState::Completed | GoalState::Cancelled) {
         lines.push(
             match language {
-                GoalLanguage::English => "A plan is needed before work can continue.",
+                GoalLanguage::English | GoalLanguage::UiEnglish => {
+                    "A plan is needed before work can continue."
+                }
                 GoalLanguage::Chinese => "需要先制定计划后才能继续。",
             }
             .into(),
@@ -585,6 +607,7 @@ async fn bound_status(
     Ok(BoundGoalStatus {
         text: lines.join("\n"),
         can_advance: decision == Some(GoalTickDecisionV1::Advance),
+        routine_progress: decision == Some(GoalTickDecisionV1::Advance),
     })
 }
 
@@ -730,6 +753,32 @@ pub(crate) fn goal_plan_entries(
                 .meta(Some(meta))
         })
         .collect()
+}
+
+/// Attach the durable status independently of the plan currently shown in Tasks.
+pub(crate) fn goal_plan_status(definition: &DurableGoalDefinitionV1) -> acp::Meta {
+    use aster_acp_lib::{GoalPlanState, GoalPlanStatus, GOAL_PLAN_STATUS_META};
+
+    let state = match definition.state {
+        GoalState::Active => GoalPlanState::Active,
+        GoalState::Waiting => GoalPlanState::Waiting,
+        GoalState::Paused => GoalPlanState::Paused,
+        GoalState::Completed => GoalPlanState::Completed,
+        GoalState::Cancelled => GoalPlanState::Cancelled,
+    };
+    let steps = definition
+        .plan
+        .as_ref()
+        .map_or(&[][..], |plan| plan.steps.as_slice());
+    let status = GoalPlanStatus {
+        state,
+        completed: steps
+            .iter()
+            .filter(|step| step.status == TaskStatus::Completed)
+            .count(),
+        total: steps.len(),
+    };
+    acp::Meta::from_iter([(GOAL_PLAN_STATUS_META.into(), serde_json::json!(status))])
 }
 
 /// Structured TodoList payload attached as `_meta.asterGoalSteps` on Goal status cards.
@@ -930,29 +979,35 @@ pub(crate) async fn bound_slice_report(
         tracing::debug!(run_id = %snapshot.id, status = ?snapshot.status, "Goal execution status");
         let message = match (language, snapshot.status) {
             (_, aster_core::run::RunStatus::Completed) => None,
-            (GoalLanguage::English, aster_core::run::RunStatus::Failed) => {
-                Some("The latest execution failed.")
-            }
+            (
+                GoalLanguage::English | GoalLanguage::UiEnglish,
+                aster_core::run::RunStatus::Failed,
+            ) => Some("The latest execution failed."),
             (GoalLanguage::Chinese, aster_core::run::RunStatus::Failed) => Some("本次执行未完成。"),
-            (GoalLanguage::English, aster_core::run::RunStatus::Cancelled) => {
-                Some("The latest execution was cancelled.")
-            }
+            (
+                GoalLanguage::English | GoalLanguage::UiEnglish,
+                aster_core::run::RunStatus::Cancelled,
+            ) => Some("The latest execution was cancelled."),
             (GoalLanguage::Chinese, aster_core::run::RunStatus::Cancelled) => {
                 Some("本次执行已取消。")
             }
-            (GoalLanguage::English, aster_core::run::RunStatus::Verifying) => {
-                Some("Verifying the latest results.")
-            }
+            (
+                GoalLanguage::English | GoalLanguage::UiEnglish,
+                aster_core::run::RunStatus::Verifying,
+            ) => Some("Verifying the latest results."),
             (GoalLanguage::Chinese, aster_core::run::RunStatus::Verifying) => {
                 Some("正在验证本次结果。")
             }
-            (GoalLanguage::English, _) => Some("The current step is running."),
+            (GoalLanguage::English | GoalLanguage::UiEnglish, _) => {
+                Some("The current step is running.")
+            }
             (GoalLanguage::Chinese, _) => Some("正在执行当前步骤。"),
         };
         if let Some(message) = message {
             lines.push(message.into());
         }
     }
+    let no_run_note = lines.is_empty();
     let mut can_advance = false;
     if let Some(after) = session.goal_definition()? {
         let status = bound_status(session, &after, language).await?;
@@ -962,6 +1017,7 @@ pub(crate) async fn bound_slice_report(
     Ok(BoundGoalStatus {
         text: lines.join("\n\n"),
         can_advance,
+        routine_progress: no_run_note && can_advance,
     })
 }
 

@@ -447,7 +447,7 @@ impl AsterCodeAgent {
             .await
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         // A run checklist may cover a single step of an unfinished Goal.
-        let goal = definition.filter(|goal| {
+        let goal = definition.as_ref().filter(|goal| {
             goal.plan.is_some()
                 && (plan.tasks.is_empty()
                     || (goal.plan_accepted
@@ -466,7 +466,7 @@ impl AsterCodeAgent {
             if let Some(revision) = goal.plan_revision {
                 meta.insert("planRevision".into(), serde_json::json!(revision));
             }
-            crate::goal::goal_plan_entries(&goal, None)
+            crate::goal::goal_plan_entries(goal, None)
         } else if !plan.tasks.is_empty() {
             meta.insert(
                 "entryId".into(),
@@ -476,14 +476,18 @@ impl AsterCodeAgent {
             meta.insert("digest".into(), serde_json::json!(plan.digest));
             meta.insert("planRevision".into(), serde_json::json!(plan.revision));
             plan.tasks.iter().map(task_to_plan_entry).collect()
-        } else {
+        } else if definition.is_none() {
             return Ok(());
+        } else {
+            Vec::new()
         };
+        let mut acp_plan = acp::Plan::new(entries);
+        if let Some(definition) = definition.as_ref() {
+            acp_plan = acp_plan.meta(Some(crate::goal::goal_plan_status(definition)));
+        }
         meta.insert("isReplay".into(), serde_json::json!(true));
-        let mut notification = acp::SessionNotification::new(
-            session_id.clone(),
-            acp::SessionUpdate::Plan(acp::Plan::new(entries)),
-        );
+        let mut notification =
+            acp::SessionNotification::new(session_id.clone(), acp::SessionUpdate::Plan(acp_plan));
         notification.meta = Some(meta);
         self.emit(notification).await;
         Ok(())

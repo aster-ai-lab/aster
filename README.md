@@ -74,7 +74,7 @@ $env:Path = "$bin;$env:Path"
 aster --version
 ```
 
-本版 CLI 为 `0.4.10`，内含 Core／ACP `9.3.9`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.4.10](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.4.10) · [Core／ACP 9.3.9](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.9) · [发布说明](crates/code/manual/RELEASE_9.3.9.md)
+本版 CLI 为 `0.4.11`，内含 Core／ACP `9.3.10`。Core 随源码标签交付，独立 ACP 归档可从同一个发布页下载。[CLI 0.4.11](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.4.11) · [Core／ACP 9.3.10](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.10) · [发布说明](crates/code/manual/RELEASE_9.3.10.md)
 
 安装器校验归档成员、`BUILD_ID` 和 `SHA256SUMS`，安装配套的 `aster`、`aster-acp` 与 `embedding/`。手动解压 CLI 归档时，将两个程序和 `embedding/` 保留在同一目录。用 `ASTER_ACP_AGENT_BIN` 指定 ACP 路径时，分别对 `aster` 和指定的 ACP 可执行文件运行 `--build-id`，核对结果一致。
 
@@ -355,7 +355,7 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 - **为什么需要**：一轮回复结束不代表目标完成，重复尝试也不代表新进展。
 - **原理**：目标拆为多个 Run，tick 按计划版本、等待条件、进展、验收证据和预算决定下一步。[源码](crates/code/core/src/goal_control/continuation.rs)
 
-重开会话时，活动 Goal 恢复已接受的待办，已取消的 Goal 保留取消状态。Tasks 显示实时待办，聊天里的自动报告保留进度与阻塞原因。用 `/goal status` 查看含完整待办的状态快照。
+重开会话时，活动 Goal 恢复已接受的待办，已取消的 Goal 保留取消状态。TUI 用英文显示固定界面文案，用户内容保持原文。顶部显示 Goal 状态，收起 Tasks 后仍显示完成进度。用 `/goal status` 查看完整状态。
 
 ### 无人值守
 

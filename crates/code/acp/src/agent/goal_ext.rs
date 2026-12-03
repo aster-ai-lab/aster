@@ -85,7 +85,7 @@ pub(super) fn goal_plan_required_error(language: GoalLanguage) -> acp::Error {
         GoalLanguage::Chinese => {
             "当前会话有未确认计划的目标，无法直接执行普通对话。发送 /goal resume 生成并确认计划，或发送 /goal clear 取消目标。"
         }
-        GoalLanguage::English => {
+        GoalLanguage::English | GoalLanguage::UiEnglish => {
             "This session has a bound goal without an accepted plan. Run /goal resume to generate and accept a plan, or /goal clear to cancel it."
         }
     };
@@ -106,7 +106,7 @@ pub(super) fn goal_paused_error(language: GoalLanguage) -> acp::Error {
         GoalLanguage::Chinese => {
             "当前目标已暂停。发送 /goal resume 继续执行目标，或发送 /goal clear 取消目标。"
         }
-        GoalLanguage::English => {
+        GoalLanguage::English | GoalLanguage::UiEnglish => {
             "The bound goal is paused. Run /goal resume to continue, or /goal clear to cancel it."
         }
     };
@@ -185,13 +185,17 @@ fn planning_timeout_acp_error(
     goal_saved: bool,
 ) -> acp::Error {
     let message = match (language, stage, goal_saved) {
-        (GoalLanguage::English, Some(GoalSetupPhase::Planning), true) => {
+        (GoalLanguage::English | GoalLanguage::UiEnglish, Some(GoalSetupPhase::Planning), true) => {
             "Goal planning timed out. The goal is saved. Run /goal resume to retry."
         }
-        (GoalLanguage::English, Some(GoalSetupPhase::Planning), false) => {
-            "Goal planning timed out before saving the goal. Retry your /goal command."
+        (
+            GoalLanguage::English | GoalLanguage::UiEnglish,
+            Some(GoalSetupPhase::Planning),
+            false,
+        ) => "Goal planning timed out before saving the goal. Retry your /goal command.",
+        (GoalLanguage::English | GoalLanguage::UiEnglish, _, _) => {
+            "Goal setup timed out. Retry the goal command."
         }
-        (GoalLanguage::English, _, _) => "Goal setup timed out. Retry the goal command.",
         (GoalLanguage::Chinese, Some(GoalSetupPhase::Planning), true) => {
             "目标计划生成超时。目标已保存，发送 /goal resume 可重试。"
         }
@@ -235,7 +239,7 @@ pub(super) fn goal_anyhow_to_acp(error: &anyhow::Error, language: GoalLanguage) 
             GoalLanguage::Chinese => {
                 "当前对话历史过长，超出目标规划范围。请先执行 /compact 整理上下文，或发送 /new 新建会话后再试。"
             }
-            GoalLanguage::English => {
+            GoalLanguage::English | GoalLanguage::UiEnglish => {
                 "Conversation scope is too large for goal planning. Run /compact or start a /new session and retry."
             }
         };
@@ -313,6 +317,9 @@ impl AsterCodeAgent {
         &self,
         session_id: &acp::SessionId,
     ) -> crate::goal::GoalLanguage {
+        if self.client_english_ui.get() {
+            return GoalLanguage::UiEnglish;
+        }
         self.sessions
             .lock()
             .await
@@ -486,6 +493,8 @@ impl AsterCodeAgent {
                 .await;
             let presentation = if matches!(op, crate::goal::GoalOp::Status) {
                 GoalStatusPresentation::Checklist
+            } else if initial_active {
+                GoalStatusPresentation::Progress
             } else {
                 GoalStatusPresentation::Summary
             };
@@ -521,6 +530,7 @@ impl AsterCodeAgent {
                             session_id,
                             session,
                             report.text,
+                            false,
                             false,
                             &mut last_report,
                         )
@@ -621,6 +631,7 @@ impl AsterCodeAgent {
                     session,
                     report.text,
                     will_continue,
+                    will_continue && report.routine_progress,
                     &mut last_report,
                 )
                 .await;
@@ -683,6 +694,7 @@ impl AsterCodeAgent {
         session: &AgentSession,
         report: String,
         mark_active_in_progress: bool,
+        routine_progress: bool,
         previous: &mut String,
     ) {
         if report != *previous {
@@ -691,7 +703,11 @@ impl AsterCodeAgent {
                 session,
                 &report,
                 mark_active_in_progress,
-                GoalStatusPresentation::Summary,
+                if routine_progress {
+                    GoalStatusPresentation::Progress
+                } else {
+                    GoalStatusPresentation::Summary
+                },
             )
             .await;
             *previous = report;

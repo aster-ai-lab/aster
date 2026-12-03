@@ -3693,22 +3693,20 @@ fn shipped_tui_launch_resume_and_visible_commands() {
     pty.enter();
     let created = wait_goal_fact(&mut pty, &workspace, "aster.goal.created");
     assert!(created.to_string().contains(GOAL_OBJECTIVE));
-    let stopped = pty.wait_for("需要你的输入后才能继续。", Duration::from_secs(30));
-    assert!(stopped.contains("需要你的输入后才能继续。"), "{stopped}");
+    const INPUT_NEEDED: &str = "Your input is needed to continue.";
+    const PROGRESS: &str = "Completed 0 of 1 steps.";
+    let stopped = pty.wait_for(INPUT_NEEDED, Duration::from_secs(30));
+    assert!(stopped.contains(INPUT_NEEDED), "{stopped}");
     let first_goal_body = wait_body(&state, GOAL_OBJECTIVE, Duration::from_secs(5));
     assert!(first_goal_body.contains("Engineering discipline"));
     assert!(first_goal_body.contains("Use zh-CN only"));
-    assert!(stopped.contains("目标尚未完成"), "{stopped}");
-    assert!(stopped.contains("已完成 0/1 项。"), "{stopped}");
+    assert!(stopped.contains("Goal not complete yet."), "{stopped}");
+    assert!(stopped.contains(PROGRESS), "{stopped}");
     for internal in ["Durable goal", "acp-tick-", "Plan r1", "needs_input"] {
         assert!(!stopped.contains(internal), "{stopped}");
     }
-    assert!(!stopped.contains("目标已完成"), "{stopped}");
-    assert_eq!(
-        stopped.matches("需要你的输入后才能继续。").count(),
-        1,
-        "{stopped}"
-    );
+    assert!(!stopped.contains("Goal complete."), "{stopped}");
+    assert_eq!(stopped.matches(INPUT_NEEDED).count(), 1, "{stopped}");
     assert!(!log_text(&workspace).contains("aster.goal.completed"));
     oracle(
         PTY_TEST,
@@ -3721,8 +3719,8 @@ fn shipped_tui_launch_resume_and_visible_commands() {
     pty.type_text("/goal pause");
     pty.enter();
     wait_goal_fact(&mut pty, &workspace, "aster.goal.paused");
-    let paused = pty.wait_for("目标已暂停", Duration::from_secs(8));
-    assert!(paused.contains("已完成 0/1 项。"), "{paused}");
+    let paused = pty.wait_for("Goal paused.", Duration::from_secs(8));
+    assert!(paused.contains(PROGRESS), "{paused}");
     assert_eq!(
         state.lock().expect("mock").bodies.len(),
         bodies_before_pause
@@ -3737,8 +3735,8 @@ fn shipped_tui_launch_resume_and_visible_commands() {
     pty.type_text("/goal resume");
     pty.enter();
     wait_goal_fact(&mut pty, &workspace, "aster.goal.resumed");
-    let resumed = pty.wait_for("需要你的输入后才能继续。", Duration::from_secs(8));
-    assert!(resumed.contains("需要你的输入后才能继续。"), "{resumed}");
+    let resumed = pty.wait_for(INPUT_NEEDED, Duration::from_secs(8));
+    assert!(resumed.contains(INPUT_NEEDED), "{resumed}");
     assert_eq!(
         state.lock().expect("mock").bodies.len(),
         bodies_before_pause,
@@ -3754,8 +3752,8 @@ fn shipped_tui_launch_resume_and_visible_commands() {
     pty.type_text("/goal clear");
     pty.enter();
     wait_goal_fact(&mut pty, &workspace, "aster.goal.cancelled");
-    let cleared = pty.wait_for("目标已取消", Duration::from_secs(8));
-    assert!(cleared.contains("已完成 0/1 项。"), "{cleared}");
+    let cleared = pty.wait_for("Goal cancelled.", Duration::from_secs(8));
+    assert!(cleared.contains(PROGRESS), "{cleared}");
     assert_eq!(
         state.lock().expect("mock").bodies.len(),
         bodies_before_pause
