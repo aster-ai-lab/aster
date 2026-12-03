@@ -1,0 +1,13 @@
+298:     Running unittests src/lib.rs (target/tui-verify-20261203/debug/deps/aster_pager-c613f508d4945a19)
+301:test acp::aster_spawn::transport_tests::cancel_overlapping_client_drop_joins_ok ... ok
+302:test acp::aster_spawn::transport_tests::cancellation_joins_a_bridge_waiting_for_a_partial_frame ... ok
+303:test acp::aster_spawn::transport_tests::nonzero_exit_preserves_stderr_summary_not_cleanup_kill ... ok
+304:test acp::aster_spawn::transport_tests::oversized_stdout_without_a_newline_is_refused ... ok
+305:test acp::aster_spawn::transport_tests::prompt_response_follows_buffered_session_updates ... ok
+306:test acp::aster_spawn::transport_tests::stderr_tail_stays_bounded_and_sanitized ... ok
+307:test acp::aster_spawn::transport_tests::supervised_sidecar_fails_closed_without_restart_on_oversized_frame ... ok
+308:test acp::aster_spawn::transport_tests::supervised_sidecar_respawns_after_crash_and_restores_rpc ... ok
+309:test acp::aster_spawn::transport_tests::supervised_sidecar_restarts_hung_child_on_heartbeat_timeout ... ok
+310:test acp::aster_spawn::transport_tests::supervised_sidecar_retires_child_before_replacement ... ok
+311:test acp::aster_spawn::transport_tests::supervised_sidecar_stops_after_restart_budget_exhausted ... ok
+313:test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 10464 filtered out; finished in 13.27s

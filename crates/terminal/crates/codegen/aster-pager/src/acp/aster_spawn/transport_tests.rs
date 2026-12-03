@@ -411,10 +411,10 @@ if [ -f "$count_file" ]; then
   gen=$((prev + 1))
 fi
 printf '%s' "$gen" > "$count_file"
+if [ "$gen" -eq 1 ]; then
+  exec /bin/sleep 30
+fi
 while IFS= read -r request; do
-  if [ "$gen" -eq 1 ]; then
-    continue
-  fi
   rest=${{request#*\"id\":}}
   id=${{rest%%[!0-9]*}}
   case "$request" in
@@ -431,6 +431,7 @@ done
     );
     let bin = write_exec_script(dir.path(), "hung-sidecar-agent", &script);
     let cancel = CancellationToken::new();
+    let _cancel_on_exit = cancel.clone().drop_guard();
     let (client, channel) = acp_channels();
     let policy = SidecarRestartPolicy {
         max_restarts: 3,
@@ -440,11 +441,12 @@ done
         heartbeat_interval: Some(Duration::from_millis(120)),
         heartbeat_timeout: Duration::from_millis(500),
     };
+    let started = tokio::time::Instant::now();
     let (handle, mut status_rx) =
         spawn_supervised_bridge(bin, Vec::new(), cancel.clone(), channel, policy).unwrap();
 
-    // Wait for watchdog timeout on silent gen 1 -> kill -> respawn gen 2.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    // The first generation ignores EOF and cannot exit on its own by this deadline.
+    let deadline = started + SIDECAR_CLOSE_GRACE + Duration::from_secs(5);
     loop {
         if let ConnectionStatus::Connected { generation } = *status_rx.borrow()
             && generation >= 1
@@ -456,6 +458,10 @@ done
             .expect("timed out waiting for heartbeat-triggered respawn")
             .unwrap();
     }
+    assert!(
+        started.elapsed() >= SIDECAR_CLOSE_GRACE,
+        "the supervisor must give the first generation its shutdown grace"
+    );
 
     let response = tokio::time::timeout(
         Duration::from_secs(5),
@@ -474,4 +480,98 @@ done
         .await
         .unwrap();
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[tokio::test]
+async fn supervised_sidecar_retires_child_before_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = write_exec_script(
+        dir.path(),
+        "retiring-sidecar-agent",
+        r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+if [ ! -f started ]; then
+  : > started
+  while IFS= read -r request; do
+    case "$request" in
+      *"aster/health"*) : > heartbeat-seen ;;
+    esac
+  done
+  /bin/sleep 0.1
+  printf '%s' stdin-closed > cleanup-receipt
+  exit 0
+fi
+cleanup_at_start=$(cat cleanup-receipt 2>/dev/null)
+while IFS= read -r request; do
+  rest=${request#*\"id\":}
+  id=${rest%%[!0-9]*}
+  case "$request" in
+    *"aster/health"*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$id"
+      ;;
+    *)
+      if [ "$cleanup_at_start" = stdin-closed ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"cleanup receipt missing at replacement startup"}}\n' "$id"
+      fi
+      ;;
+  esac
+done
+"#,
+    );
+    let cancel = CancellationToken::new();
+    let _cancel_on_exit = cancel.clone().drop_guard();
+    let (client, channel) = acp_channels();
+    let policy = SidecarRestartPolicy {
+        max_restarts: 1,
+        crash_window: Duration::from_secs(30),
+        initial_backoff: Duration::from_millis(20),
+        max_backoff: Duration::from_millis(80),
+        heartbeat_interval: Some(Duration::from_millis(120)),
+        heartbeat_timeout: Duration::from_millis(500),
+    };
+    let (handle, mut status_rx) =
+        spawn_supervised_bridge(bin, Vec::new(), cancel.clone(), channel, policy).unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        *status_rx.borrow(),
+        ConnectionStatus::Connected { generation: 1 }
+    ) {
+        tokio::time::timeout_at(deadline, status_rx.changed())
+            .await
+            .expect("heartbeat timeout must trigger replacement")
+            .unwrap();
+    }
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        aster_acp_lib::acp_send(
+            acp::PromptRequest::new(acp::SessionId::new("s1"), vec![]),
+            &client.tx,
+        ),
+    )
+    .await
+    .expect("replacement must answer the prompt");
+    cancel.cancel();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::task::spawn_blocking(move || handle.join().unwrap().unwrap()),
+    )
+    .await
+    .expect("supervised bridge must exit")
+    .unwrap();
+
+    assert!(dir.path().join("heartbeat-seen").is_file());
+    assert_eq!(
+        response
+            .expect("replacement must start after the first generation's cleanup")
+            .stop_reason,
+        acp::StopReason::EndTurn
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("cleanup-receipt")).unwrap(),
+        "stdin-closed"
+    );
 }

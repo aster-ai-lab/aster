@@ -1,0 +1,3 @@
+303:replacement must start after the first generation's cleanup: Error { code: -32603: Internal error, message: "cleanup receipt missing at replacement startup", data: None }
+305:test acp::aster_spawn::transport_tests::supervised_sidecar_retires_child_before_replacement ... FAILED
+312:test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10474 filtered out; finished in 0.71s

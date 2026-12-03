@@ -48,6 +48,8 @@ pub enum Action {
     QuitConfirmed,
     /// Create a new session from the welcome screen.
     NewSession,
+    /// Start a fresh same-workspace session with a review draft.
+    RecoverSession,
     /// Leave the welcome screen for the optimistic home session, or create one if none exists.
     LeaveHome,
     /// Ask whether the new session should use a git worktree.
@@ -2469,6 +2471,8 @@ pub enum TaskResult {
         code_restored: bool,
         restore_summary: Option<String>,
         restore_degree: Option<aster_workspace::session::git::RestoreDegree>,
+        /// The ACP recorded an interrupted turn with an unresolved invocation.
+        interrupted_turn_unresolved_tool: bool,
         /// The session's in-flight running prompt id (from the load response `_meta["aster/runningPromptId"]`).
         /// Present only when the session was loaded MID-turn (another client is driving).
         /// The loader adopts it to pass the live `session/update` gate without re-rendering the user block (replay already rendered it).

@@ -1781,6 +1781,7 @@ fn session_success_arms_finish_startup_obligation() {
             code_restored: false,
             restore_summary: None,
             restore_degree: None,
+            interrupted_turn_unresolved_tool: false,
             running_prompt_id: None,
         },
         TaskResult::WorktreeSessionCreated {

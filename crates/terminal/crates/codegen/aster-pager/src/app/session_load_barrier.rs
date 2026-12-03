@@ -324,6 +324,7 @@ mod tests {
             code_restored: false,
             restore_summary: None,
             restore_degree: None,
+            interrupted_turn_unresolved_tool: false,
             running_prompt_id: None,
         }
     }

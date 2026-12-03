@@ -2,6 +2,14 @@
 //!
 //! Turns raw ACP / `RetryState` dumps (`API error (status 500): {"error":…}`) into the same kind of short warning banner used for 401 re-auth.
 
+pub(crate) const UNRESOLVED_TOOL_REVIEW_HINT: &str = "Use /recover to draft a workspace review in a new session. This session keeps the unconfirmed effects.";
+
+pub(crate) fn unresolved_tool_restore_notice() -> String {
+    format!(
+        "Interrupted turn stopped before an unresolved tool boundary. {UNRESOLVED_TOOL_REVIEW_HINT}"
+    )
+}
+
 /// Wire `RetryState::Failed.error_type` values the pager understands.
 /// The vocabulary is the shell's `SamplingErrorKind::as_str` tags plus its special-cased tags (`context_length`, `legacy_auth`, …).
 /// Unknown strings map to [`WireErrorType::Other`] rather than being matched as raw `&str` at call sites.

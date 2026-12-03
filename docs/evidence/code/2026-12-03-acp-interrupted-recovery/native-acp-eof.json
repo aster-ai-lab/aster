@@ -1,0 +1,41 @@
+{
+  "exit": 0,
+  "elapsed_ms": 131,
+  "started": true,
+  "late": false,
+  "facts": [
+    {
+      "seq": 6,
+      "type": "tool.prepared",
+      "receipt": {}
+    },
+    {
+      "seq": 7,
+      "type": "tool.result",
+      "receipt": {
+        "prepared_digest": "sha256:c30594efb43af2a784ce1e9205246282993eba24cb4befd5ae8165edddd60e85",
+        "outcome": "cancelled",
+        "effects": {
+          "changes": [
+            {
+              "path": "began.txt",
+              "before": {
+                "kind": "missing"
+              },
+              "after": {
+                "kind": "file",
+                "content_digest": "sha256:b3cebf40b6c091af81c9751816cfe974debf2a19974cfb6ce3adf3019300031d",
+                "mode": 33188
+              }
+            }
+          ],
+          "completeness": "complete"
+        }
+      }
+    }
+  ],
+  "same_session_reopened": true,
+  "after_reopen_file": "continued",
+  "new_requests_at_load": 0,
+  "followup_executions": 1
+}

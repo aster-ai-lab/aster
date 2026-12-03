@@ -627,6 +627,7 @@ fn local_workspace_row_uses_the_same_strict_load_path() {
             code_restored: false,
             restore_summary: None,
             restore_degree: None,
+            interrupted_turn_unresolved_tool: false,
             running_prompt_id: None,
         }),
         &mut app,

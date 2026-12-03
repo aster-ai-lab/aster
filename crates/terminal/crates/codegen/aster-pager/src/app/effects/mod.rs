@@ -584,6 +584,8 @@ pub(crate) fn execute(
                             let running_prompt_id = parse_session_load_running_prompt_id(
                                 resp.meta.as_ref(),
                             );
+                            let (_, interrupted_turn_unresolved_tool, _) =
+                                parse_session_load_resume_flags(resp.meta.as_ref());
                             TaskResult::WithPinnedMemoryMode {
                                 agent_id,
                                 memory_mode: parse_session_memory_mode(resp.meta.as_ref()),
@@ -595,6 +597,7 @@ pub(crate) fn execute(
                                     code_restored,
                                     restore_summary,
                                     restore_degree,
+                                    interrupted_turn_unresolved_tool,
                                     running_prompt_id,
                                 }),
                             }

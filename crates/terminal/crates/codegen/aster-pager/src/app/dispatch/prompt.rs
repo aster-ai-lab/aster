@@ -632,6 +632,12 @@ pub(super) fn dispatch_send_prompt_submission(
 
     let mut prelude = Vec::new();
     if matches!(app.active_view, ActiveView::Welcome) {
+        if !literal
+            && crate::slash::parse_invocation(text.trim())
+                .is_some_and(|command| command.token.eq_ignore_ascii_case("recover"))
+        {
+            return dispatch(Action::RecoverSession, app);
+        }
         prelude = super::session::lifecycle::leave_welcome_for_session(app);
     }
 
@@ -1760,7 +1766,7 @@ pub(super) fn handle_prompt_response(
                 == crate::app::error_display::WireErrorType::ToolEffectUnresolved
         {
             agent.scrollback.push_block(RenderBlock::system(
-                "Review the operation and workspace changes before using /new to start a new session. This session keeps the unconfirmed effects.",
+                crate::app::error_display::UNRESOLVED_TOOL_REVIEW_HINT,
             ));
         }
 

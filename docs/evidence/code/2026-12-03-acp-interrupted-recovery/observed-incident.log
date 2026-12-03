@@ -1,0 +1,8 @@
+aster 0.4.10 (ea450c930d99)
+aster-cli-pair-v1:03d348f6e7da7d9e84a1e9c3e405ccc28112dd2f:aarch64-apple-darwin
+9.3.9
+aster-cli-pair-v1:03d348f6e7da7d9e84a1e9c3e405ccc28112dd2f:aarch64-apple-darwin
+Before reconnect: native command dispatch at 10:55:37.086 CST. No command completion or ACP stdio close was present for that generation.
+Replacement ACP stdio_ready at 10:56:19.493 CST. Rolled-over process exit cause unavailable.
+Durable original: seq 2226 Bash remote path enumeration; seq 2227 NeverReplay preparation; zero exact matching terminal facts at review.
+Later: seq 2234–2236 records three denied write-capable calls. The original invocation remains intact.

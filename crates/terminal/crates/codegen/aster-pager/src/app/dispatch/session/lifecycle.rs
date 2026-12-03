@@ -5,7 +5,7 @@ use super::modal::{drop_other_agents_in_minimal, remove_agent_and_cleanup};
 use crate::acp::model_state::{EffortTokenError, ModelState};
 use crate::acp::tracker::AcpUpdateTracker;
 use crate::app::actions::{
-    Action, AfterSessionDelete, Effect, PermissionModePersist, SwitchModelError,
+    Action, AfterSessionDelete, Effect, PermissionModeKind, PermissionModePersist, SwitchModelError,
 };
 use crate::app::agent::{AgentCommand, AgentId, AgentSession, AgentState, DeferredModelSwitch};
 use crate::app::agent_view::{ActivePane, AgentView};
@@ -13,7 +13,8 @@ use crate::app::app_view::{ActiveView, AppView, TrustState};
 use crate::app::cancel_latency::TurnEnd;
 use crate::app::consent::ConsentState;
 use crate::app::dispatch::ctx::{
-    SwitchCause, get_active_agent, reseed_tip_for_new_session, show_welcome, switch_to_agent,
+    SwitchCause, get_active_agent, get_active_agent_mut, reseed_tip_for_new_session, show_welcome,
+    switch_to_agent,
 };
 use crate::app::dispatch::modes::inherit_auto_mode;
 use crate::app::dispatch::prompt::{consume_chat_kind, dispatch_initial_prompt};
@@ -215,6 +216,50 @@ pub(in crate::app::dispatch) fn dispatch_new_session(app: &mut AppView) -> Vec<E
     }
     effects
 }
+
+pub(in crate::app::dispatch) fn dispatch_recover_session(app: &mut AppView) -> Vec<Effect> {
+    const NO_SOURCE: &str = "Open an interrupted session before using /recover.";
+    let tab_busy = app
+        .active_agent()
+        .is_some_and(|agent| agent.session.state.is_busy());
+    let source = match get_active_agent(app) {
+        Some(agent)
+            if tab_busy || agent.session.state.is_busy() || agent.session.loading_replay =>
+        {
+            Err("Wait for the current session to settle before using /recover.")
+        }
+        Some(agent) if !crate::views::dashboard::row::is_empty_idle_top_level(agent) => {
+            agent.session.session_id.as_ref().ok_or(NO_SOURCE)
+        }
+        _ => Err(NO_SOURCE),
+    };
+    let source_id = match source {
+        Ok(id) => id.0.clone(),
+        Err(reason) => {
+            if let Some(agent) = get_active_agent_mut(app) {
+                agent.scrollback.push_block(RenderBlock::system(reason));
+            } else {
+                app.show_toast(reason);
+            }
+            return vec![];
+        }
+    };
+    if !app.session_startup_allowed() {
+        app.show_toast("Finish startup before using /recover.");
+        return vec![];
+    }
+    // The review must see the source workspace's current files even when /new defaults to a worktree.
+    let (id, effects) =
+        create_session_in_current_workspace(app, None, false, Some(PermissionModeKind::Ask));
+    if let Some(agent) = app.agents.get_mut(&id) {
+        let source_id = crate::views::session_title::sanitize_display_text(source_id.as_ref());
+        agent.prompt.set_text(&format!(
+            "Perform a read-only review of workspace changes from session {source_id}. Report what is confirmed and wait for approval before repeating the interrupted operation or changing files."
+        ));
+    }
+    effects
+}
+
 /// Open the local worktree question modal for `/new`.
 /// Mirrors [`open_fork_question`] but uses [`LocalQuestionKind::NewSession`].
 /// The answer routes to [`dispatch_new_session_inner`] or [`dispatch_new_worktree_session`].
@@ -391,6 +436,15 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
     model_id: Option<acp::ModelId>,
     stay_on_welcome: bool,
 ) -> (AgentId, Vec<Effect>) {
+    create_session_in_current_workspace(app, model_id, stay_on_welcome, None)
+}
+
+fn create_session_in_current_workspace(
+    app: &mut AppView,
+    model_id: Option<acp::ModelId>,
+    stay_on_welcome: bool,
+    permission_mode_override: Option<PermissionModeKind>,
+) -> (AgentId, Vec<Effect>) {
     let (previous_session_id, effective_cwd, inherit_worktree) = match get_active_agent(app) {
         Some(a) => (
             a.session.session_id.clone(),
@@ -405,6 +459,13 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
     app.next_agent_id += 1;
     let mut scrollback = ScrollbackState::new();
     scrollback.set_appearance_arc(std::sync::Arc::clone(&app.appearance));
+    let (yolo_mode, auto_mode) = match permission_mode_override {
+        Some(mode) => (
+            mode == PermissionModeKind::AlwaysApprove,
+            mode == PermissionModeKind::Auto,
+        ),
+        None => (app.default_yolo, inherit_auto_mode(app)),
+    };
     let agent = AgentView::from_app(
         app,
         AgentSession {
@@ -419,8 +480,8 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
             forked_from: None,
             pending_prompts: std::collections::VecDeque::new(),
             next_queue_id: 0,
-            yolo_mode: app.default_yolo,
-            auto_mode: inherit_auto_mode(app),
+            yolo_mode,
+            auto_mode,
             prompt_history: Vec::new(),
             prompt_history_loading: false,
             loading_replay: false,
@@ -502,7 +563,7 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
         agent_id,
         cwd: effective_cwd,
         model_id,
-        permission_mode_override: None,
+        permission_mode_override,
         preferred_session_id: Some(session_id),
         chat_kind,
     });

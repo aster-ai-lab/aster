@@ -113,7 +113,11 @@ When you launch `aster`, the welcome screen lists recent sessions for the curren
 
 ---
 
-## Forking and Renaming Sessions
+## Recovering, Forking, and Renaming Sessions
+
+### Recover
+
+If an interrupted tool has no confirmed outcome, run `/recover` from the original session. Aster opens a new session in the same workspace with an editable review draft. It waits for you to send the draft. The previous session keeps its history and outstanding receipt.
 
 ### Fork
 

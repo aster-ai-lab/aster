@@ -48,6 +48,7 @@ pub mod plugin;
 pub mod privacy;
 pub mod queue;
 pub mod recap;
+pub mod recover;
 pub mod release_notes;
 pub mod remember;
 pub mod rename;
@@ -95,6 +96,7 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(compact::CompactCommand),
         Arc::new(fork::ForkCommand),
         Arc::new(resume::ResumeCommand),
+        Arc::new(recover::RecoverCommand),
         // Steering the work in front of you.
         Arc::new(loop_cmd::LoopCommand),
         Arc::new(plan::PlanCommand),

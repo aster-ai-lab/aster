@@ -3039,7 +3039,7 @@ pub(crate) async fn run(
                             if interrupted_turn_unresolved_tool {
                                 agent.scrollback.push_block(
                                     crate::scrollback::block::RenderBlock::system(
-                                        "Interrupted turn stopped before an unresolved tool boundary; inspect workspace changes and resume or retry manually.",
+                                        super::error_display::unresolved_tool_restore_notice(),
                                     ),
                                 );
                             } else if (interrupted_turn_resumable || active_goal_resumable)

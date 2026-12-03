@@ -357,6 +357,7 @@ fn fork_initiation_supersedes_open_reload_window() {
             code_restored: false,
             restore_summary: None,
             restore_degree: None,
+            interrupted_turn_unresolved_tool: false,
             running_prompt_id: None,
         }),
         &mut app,

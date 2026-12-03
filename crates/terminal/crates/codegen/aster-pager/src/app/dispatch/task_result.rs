@@ -623,6 +623,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             code_restored,
             restore_summary,
             restore_degree,
+            interrupted_turn_unresolved_tool,
             running_prompt_id,
         } => handle_session_loaded(
             app,
@@ -633,6 +634,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             code_restored,
             restore_summary,
             restore_degree,
+            interrupted_turn_unresolved_tool,
             running_prompt_id,
         ),
         TaskResult::InputRecovered {

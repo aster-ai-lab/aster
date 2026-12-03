@@ -1226,6 +1226,7 @@ pub(in crate::app::dispatch) fn handle_session_loaded(
     code_restored: bool,
     restore_summary: Option<String>,
     restore_degree: Option<aster_workspace::session::git::RestoreDegree>,
+    interrupted_turn_unresolved_tool: bool,
     running_prompt_id: Option<String>,
 ) -> Vec<Effect> {
     tracing::info!(
@@ -1279,6 +1280,11 @@ pub(in crate::app::dispatch) fn handle_session_loaded(
                 )));
             }
             _ => {}
+        }
+        if interrupted_turn_unresolved_tool && running_prompt_id.is_none() {
+            agent.scrollback.push_block(RenderBlock::system(
+                crate::app::error_display::unresolved_tool_restore_notice(),
+            ));
         }
         if let Some(info) = agent.pending_fork_banner.take() {
             let sid = agent

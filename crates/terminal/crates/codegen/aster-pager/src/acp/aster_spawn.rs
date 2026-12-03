@@ -188,6 +188,8 @@ struct ChildGenerationOutcome {
     stderr_summary: String,
 }
 
+const SIDECAR_CLOSE_GRACE: Duration = Duration::from_secs(8);
+
 async fn run_child_generation(
     bin: &Path,
     arguments: &[std::ffi::OsString],
@@ -305,21 +307,33 @@ async fn run_child_generation(
             }
         } => BridgeStop::Failed(error),
     };
-    // Snapshot exit status before cleanup kill replaces it.
+    // Preserve the original failure status before retiring the generation.
     let observed_status = child.try_wait().ok().flatten();
-    stderr_task.abort();
-    io_task.abort();
     gateway_task.abort();
     for handle in gen_tasks.borrow_mut().drain(..) {
         handle.abort();
     }
-    let stderr_summary = stderr_summary(&stderr_tail);
-    // Cancel and unexpected-exit paths both need a reap; a gone child is fine.
-    if let Err(error) = child.kill().await {
-        tracing::debug!(%error, "ACP child already gone during bridge teardown");
+    // Dropping the transport closes stdin and releases pending RPC waiters.
+    // ACP can then cancel its owned work and persist terminal receipts before
+    // the supervisor replaces it. Keep draining diagnostics during shutdown.
+    if !io_task.is_finished() {
+        io_task.abort();
+        let _ = io_task.await;
     }
-    // Let aborted local RPC tasks drop immediately so callers receive fast disconnect errors.
     tokio::task::yield_now().await;
+    if observed_status.is_none() {
+        match tokio::time::timeout(SIDECAR_CLOSE_GRACE, child.wait()).await {
+            Ok(Ok(_)) => {}
+            result => {
+                tracing::debug!(?result, "ACP sidecar did not close after transport EOF");
+                if let Err(error) = child.kill().await {
+                    tracing::debug!(%error, "ACP child already gone during bridge teardown");
+                }
+            }
+        }
+    }
+    stderr_task.abort();
+    let stderr_summary = stderr_summary(&stderr_tail);
     Ok(ChildGenerationOutcome {
         stop,
         observed_status,

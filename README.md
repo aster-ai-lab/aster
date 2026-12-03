@@ -199,6 +199,8 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$bin\embedding"
 
 用 `aster --resume <会话 ID>` 重开指定会话。事实记录损坏时停止自动恢复，TUI 会显示原因。工具副作用待核对时保留恢复状态，并暂停进一步写入。[ACP 恢复](crates/code/acp/src/agent/resume.rs)
 
+TUI 重启无响应的 ACP 前会先关闭连接，给原进程留出结算回执的时间。回执仍缺失时，使用 `/recover` 在同一工作区打开一份可编辑的只读核对草稿。草稿会等待你发送，原会话和未确认的回执可继续查阅。
+
 ### Meta Harness
 
 - **场景**：只读问答、代码修改和长程任务使用不同执行策略。
