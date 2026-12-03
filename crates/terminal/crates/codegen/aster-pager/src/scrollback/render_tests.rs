@@ -869,7 +869,7 @@ fn folded_goal_reports_why_execution_stopped() {
         ),
         (
             "目标已暂停\n已完成 1/2 项。\n发送 /goal resume 可继续执行。",
-            "发送 /goal resume 可继续执行。",
+            "Use /goal resume to continue.",
         ),
         (
             "The latest execution was cancelled.\n\nGoal in progress.\nCompleted 0 of 3 steps.",
@@ -1910,22 +1910,28 @@ fn markdown_block_does_not_double_scan() {
 }
 
 #[test]
-fn collapsed_block_body_urls_not_visible() {
-    // URLs in the output body are not rendered when collapsed (only the header line is shown), so no link overlay entries should appear
-    let entries = vec![ScrollbackEntry::new(RenderBlock::execute_with_output(
+fn collapsed_command_links_follow_the_visible_preview() {
+    let mut entries = vec![ScrollbackEntry::new(RenderBlock::execute_with_output(
         "echo test",
-        "See https://example.com",
+        "See https://example.com/visible\nThen https://example.com/hidden",
         None::<String>,
     ))];
-    let mut entries = entries;
     at_mut(&mut entries, 0).display_mode = DisplayMode::Collapsed;
 
     let viewport = Rect::new(0, 0, 80, 10);
     let result = render_with_scratch(&entries, viewport, 0, None);
+    let urls: Vec<_> = result
+        .link_overlay
+        .links()
+        .iter()
+        .filter_map(|link| resolve_link_target(&link.target).and_then(|resolved| resolved.osc8_url))
+        .collect();
+    assert_eq!(urls, ["https://example.com/visible"]);
 
+    let narrow = render_with_scratch(&entries, Rect::new(0, 0, 68, 10), 0, None);
     assert!(
-        result.link_overlay.is_empty(),
-        "output-body URLs should not appear when block is collapsed"
+        narrow.link_overlay.is_empty(),
+        "narrow command has no visible body"
     );
 }
 

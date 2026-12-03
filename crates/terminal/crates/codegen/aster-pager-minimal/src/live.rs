@@ -556,6 +556,15 @@ fn render_minimal_status(
         );
         return;
     }
+    const ACTIVITY_MIN: u16 = 14;
+    let mut area = area;
+    if let Some(goal) =
+        minimal_api::goal_status_chip(agent, area.width.saturating_sub(ACTIVITY_MIN + 1), theme)
+    {
+        let goal_width = goal.width() as u16;
+        buf.set_line(area.right() - goal_width, area.y, &goal, goal_width);
+        area.width = area.width.saturating_sub(goal_width + 1);
+    }
     let watchers = minimal_api::watchers(agent);
     let drain_blocked = minimal_api::drain_blocked(agent);
     let parked = minimal_api::renders_parked(agent);

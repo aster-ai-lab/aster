@@ -1342,17 +1342,20 @@ impl AgentView {
         let faint = theme.faint().bg(theme.bg_base);
         let mut status = AgentStatusBar::new(&theme);
         let status_width = layout.status_bar.width;
+        const PATH_MIN: u16 = 8;
+        const DASHBOARD: &str = "[Dashboard]";
         let durable_goal = self.todo.goal_status;
         if let Some(goal) = durable_goal {
-            status.push(
-                "durable_goal",
-                crate::views::agent_status::durable_goal_status_line(
-                    goal,
-                    layout.todo.height == 0,
-                    status_width.saturating_sub(8),
-                    &theme,
-                ),
+            let line = crate::views::agent_status::durable_goal_status_line(
+                goal,
+                layout.todo.height == 0,
+                status_width.saturating_sub(PATH_MIN),
+                self.hit_goal_status.hovered && !self.todo.todos().is_empty(),
+                &theme,
             );
+            if line.width() > 0 {
+                status.push("goal", line);
+            }
         }
         if !dock_on {
             let task_counts = self.tasks.status_counts(
@@ -1435,7 +1438,8 @@ impl AgentView {
             &theme,
             self.chat_kind,
         ) && (durable_goal.is_none()
-            || usize::from(status.room_for_front(status_width)) >= ctx_line.width() + 8)
+            || usize::from(status.room_for_front(status_width).saturating_sub(PATH_MIN))
+                >= ctx_line.width())
         {
             status.push("context", ctx_line);
         }
@@ -1470,12 +1474,14 @@ impl AgentView {
                     .registry()
                     .dashboard_dispatchable());
         if dashboard_available
-            && (durable_goal.is_none() || status.room_for_front(status_width) >= 19)
+            && (durable_goal.is_none()
+                || usize::from(status.room_for_front(status_width).saturating_sub(PATH_MIN))
+                    >= DASHBOARD.len())
         {
             status.push(
                 "dashboard",
                 Line::from(Span::styled(
-                    "[Dashboard]",
+                    DASHBOARD,
                     hover_or(self.hit_dashboard.hovered, bg.fg(theme.gray)),
                 )),
             );
@@ -1494,7 +1500,10 @@ impl AgentView {
         }
         let areas = status.render(buf, layout.status_bar);
         self.hit_bg_status.rect = areas.get("bg_tasks").copied();
-        self.hit_goal_status.rect = areas.get("goal").copied();
+        self.hit_goal_status.rect = areas
+            .get("goal")
+            .copied()
+            .filter(|_| durable_goal.is_none() || !self.todo.todos().is_empty());
         self.hit_context.rect = areas.get("context").copied();
         self.hit_credits.rect = areas.get("credits").copied();
         self.hit_plan_button.rect = areas.get("plan").copied();

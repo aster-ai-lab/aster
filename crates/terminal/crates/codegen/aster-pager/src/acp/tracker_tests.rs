@@ -277,11 +277,11 @@ fn automatic_goal_status_keeps_evidence_without_repeating_the_tasks_checklist() 
         };
         let expanded = render_text(&ctx);
         assert!(
-            expanded.contains("目标进行中") && expanded.contains("已完成 0/2 项。"),
+            expanded.contains("Goal in progress.") && expanded.contains("Completed 0 of 2 steps."),
             "{expanded}"
         );
         assert!(
-            expanded.contains("本次执行未完成。") && expanded.contains("核对执行记录"),
+            expanded.contains("The latest execution failed.") && expanded.contains("核对执行记录"),
             "{expanded}"
         );
         assert_eq!(expanded.contains(active), !summary_only, "{expanded}");
@@ -290,7 +290,7 @@ fn automatic_goal_status_keeps_evidence_without_repeating_the_tasks_checklist() 
             mode: DisplayMode::Collapsed,
             ..ctx.clone()
         });
-        assert!(folded.contains("本次执行未完成。"), "{folded}");
+        assert!(folded.contains("The latest execution failed."), "{folded}");
         assert_eq!(folded.contains(active), !summary_only, "{folded}");
         let raw = render_text(&BlockContext { raw: true, ..ctx });
         assert!(raw.contains(active), "{raw}");

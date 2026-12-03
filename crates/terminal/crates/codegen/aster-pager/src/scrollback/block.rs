@@ -907,9 +907,9 @@ impl RenderBlock {
             RenderBlock::System(_)
             | RenderBlock::SessionEvent(_)
             | RenderBlock::ContextInfo(_)
-            | RenderBlock::MemoryCapture(_) => None,
+            | RenderBlock::MemoryCapture(_)
+            | RenderBlock::GoalStatus(_) => None,
             RenderBlock::Btw(_) => Some(theme.accent_plan),
-            RenderBlock::GoalStatus(_) => Some(theme.accent_plan),
             RenderBlock::Stub(block) => Some(block.accent_color),
         }
     }

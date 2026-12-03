@@ -363,6 +363,24 @@ pub fn output_language(v: &AgentView) -> Option<&str> {
     v.session.tracker.output_language.as_deref()
 }
 
+/// The same durable Goal chip used by the standard status bar, with counts because Minimal's todo list has no count header.
+pub fn goal_status_chip(
+    v: &AgentView,
+    width: u16,
+    theme: &Theme,
+) -> Option<ratatui::text::Line<'static>> {
+    let goal = v.todo.goal_status?;
+    let mut line =
+        crate::views::agent_status::durable_goal_status_line(goal, true, width, false, theme);
+    for span in &mut line.spans {
+        if span.style.bg == Some(theme.warning) {
+            span.style = span.style.fg(theme.warning);
+        }
+        span.style = span.style.bg(Color::Reset);
+    }
+    (line.width() > 0).then_some(line)
+}
+
 /// `AgentView::plan_approval_view`.
 pub fn plan_approval_view(v: &AgentView) -> Option<&PlanApprovalViewState> {
     v.plan_approval_view.as_ref()

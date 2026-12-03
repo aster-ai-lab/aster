@@ -314,18 +314,26 @@ pub fn goal_status_line(
         format!("{chip_name}: {label}")
     };
 
-    Line::from(vec![
-        Span::styled("[", dim_style),
-        Span::styled(goal_text, label_style),
-        Span::styled("]", dim_style),
-        Span::styled(format!("  {tokens_display}  {elapsed_str}"), dim_style),
-    ])
+    let mut line = goal_chip(vec![Span::styled(goal_text, label_style)], theme);
+    line.spans.push(Span::styled(
+        format!("  {tokens_display}  {elapsed_str}"),
+        dim_style,
+    ));
+    line
+}
+
+fn goal_chip(mut label: Vec<Span<'static>>, theme: &Theme) -> Line<'static> {
+    let dim = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
+    label.insert(0, Span::styled("[", dim));
+    label.push(Span::styled("]", dim));
+    Line::from(label)
 }
 
 pub(crate) fn durable_goal_status_line(
     goal: aster_acp_lib::GoalPlanStatus,
     show_counts: bool,
     width: u16,
+    hovered: bool,
     theme: &Theme,
 ) -> Line<'static> {
     use aster_acp_lib::GoalPlanState::{Active, Cancelled, Completed, Paused, Waiting};
@@ -337,22 +345,31 @@ pub(crate) fn durable_goal_status_line(
         Completed => "Goal complete",
         Cancelled => "Goal cancelled",
     };
-    let color = match goal.state {
-        Active => theme.accent_plan,
-        Waiting | Paused | Cancelled => theme.warning,
-        Completed => theme.accent_success,
+    let width = usize::from(width).saturating_sub(2);
+    if width == 0 {
+        return Line::default();
+    }
+    let dim = theme.dim().bg(theme.bg_base);
+    let mut style = match goal.state {
+        Active | Completed => Style::default().fg(theme.accent_plan).bg(theme.bg_base),
+        Waiting | Paused => Style::default().fg(theme.bg_base).bg(theme.warning),
+        Cancelled => dim,
     };
-    let mut line = Line::from(Span::styled(
-        crate::util::truncate_to_width(label, usize::from(width)).into_owned(),
-        Style::default().fg(color).bg(theme.bg_base),
-    ));
+    if hovered {
+        style = style
+            .add_modifier(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::UNDERLINED);
+    }
+    let mut spans = vec![Span::styled(
+        crate::util::truncate_to_width(label, width).into_owned(),
+        style,
+    )];
     if show_counts && goal.total > 0 {
         let counts = format!(" {}/{}", goal.completed, goal.total);
-        if line.width() + counts.len() <= usize::from(width) {
-            line.spans.push(Span::styled(counts, theme.muted()));
+        if label.len() + counts.len() <= width {
+            spans.push(Span::styled(counts, dim));
         }
     }
-    line
+    goal_chip(spans, theme)
 }
 
 /// The chip shows real server counts only. "Starting session…" is the turn-status row's job
@@ -405,12 +422,12 @@ mod tests {
                 .collect::<String>()
         };
         assert_eq!(
-            text(durable_goal_status_line(goal, false, 11, &theme)),
-            "Goal active"
+            text(durable_goal_status_line(goal, false, 13, false, &theme)),
+            "[Goal active]"
         );
         assert_eq!(
-            text(durable_goal_status_line(goal, true, 15, &theme)),
-            "Goal active 0/3"
+            text(durable_goal_status_line(goal, true, 17, false, &theme)),
+            "[Goal active 0/3]"
         );
         assert_eq!(
             text(durable_goal_status_line(
@@ -419,10 +436,11 @@ mod tests {
                     ..goal
                 },
                 true,
-                18,
+                20,
+                false,
                 &theme
             )),
-            "Goal cancelled 0/3"
+            "[Goal cancelled 0/3]"
         );
     }
 

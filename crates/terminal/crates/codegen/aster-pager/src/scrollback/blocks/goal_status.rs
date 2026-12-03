@@ -108,7 +108,7 @@ impl GoalStatusBlock {
 impl BlockContent for GoalStatusBlock {
     fn output(&self, ctx: &BlockContext) -> BlockOutput {
         let theme = Theme::current();
-        let title_style = theme.fg(theme.accent_plan).add_modifier(Modifier::BOLD);
+        let title_style = theme.primary().add_modifier(Modifier::BOLD);
         let muted = theme.muted();
         let body_style = theme.fg(theme.md_text);
         // No bullet is drawn, so the card uses the full row. `content_width` would reserve a tool bullet that is not there.
@@ -162,7 +162,7 @@ impl BlockContent for GoalStatusBlock {
     }
 
     fn accent(&self, _ctx: &BlockContext) -> Option<AccentStyle> {
-        Some(AccentStyle::static_color(Theme::current().accent_plan))
+        None
     }
 
     fn has_raw_mode(&self) -> bool {
@@ -200,7 +200,7 @@ fn push_checklist_card(
     }
     push_plain(lines, &parts.title, width, title_style);
     if let Some(progress) = &parts.progress {
-        push_progress_with_bar(lines, progress, steps, width, muted, theme);
+        push_plain(lines, progress, width, muted);
     }
     for note in &parts.notes {
         push_plain(lines, note, width, muted);
@@ -216,48 +216,6 @@ fn push_checklist_card(
             push_body(lines, item, width, body_style);
         }
     }
-}
-
-fn push_progress_with_bar(
-    lines: &mut Vec<BlockLine>,
-    progress: &str,
-    steps: &[GoalTodoStep],
-    width: usize,
-    muted: Style,
-    theme: &Theme,
-) {
-    let total = steps.len();
-    if total == 0 {
-        push_plain(lines, progress, width, muted);
-        return;
-    }
-    let done = steps
-        .iter()
-        .filter(|step| step.status == GoalStepStatus::Completed)
-        .count();
-    let bar_width: usize = 10;
-    let pct = (done * 100) / total;
-    let pct_text = format!(" {pct}%");
-    let needed = UnicodeWidthStr::width(progress) + 2 + bar_width + pct_text.len();
-    if width < needed {
-        push_plain(lines, progress, width, muted);
-        return;
-    }
-    let filled = (done * bar_width) / total;
-    let empty = bar_width.saturating_sub(filled);
-    let fill_color = if done == total {
-        theme.accent_success
-    } else {
-        theme.accent_plan
-    };
-    let spans = vec![
-        Span::styled(progress.to_string(), muted),
-        Span::raw("  "),
-        Span::styled("━".repeat(filled), Style::default().fg(fill_color)),
-        Span::styled("─".repeat(empty), theme.dim()),
-        Span::styled(pct_text, muted),
-    ];
-    lines.push(BlockLine::styled(Line::from(spans)).with_selection_range(Some(0)));
 }
 
 fn push_todo_step(lines: &mut Vec<BlockLine>, step: &GoalTodoStep, width: usize, theme: &Theme) {
@@ -851,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn checklist_card_renders_all_steps_with_status_glyphs_and_progress_bar() {
+    fn checklist_uses_status_glyphs_and_one_progress_label() {
         let steps = vec![
             GoalTodoStep {
                 label: "保护未提交改动并刷新现状".into(),
@@ -874,11 +832,9 @@ mod tests {
         let block = GoalStatusBlock::with_steps(text, steps);
         let lines = rendered(&block, DisplayMode::Expanded, 72);
         assert_eq!(lines.first().map(String::as_str), Some("Goal in progress."));
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("Completed 1 of 4 steps.") && line.contains("25%")),
-            "{lines:?}"
+        assert_eq!(
+            lines.get(1).map(String::as_str),
+            Some("Completed 1 of 4 steps.")
         );
         assert!(
             !lines.iter().any(|line| line == "Next"),

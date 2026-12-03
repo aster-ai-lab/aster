@@ -59,7 +59,14 @@ impl AgentView {
                     return InputOutcome::Changed;
                 }
                 if self.hit_goal_status.contains(mouse.column, mouse.row) {
-                    if !self.workflow_runs.is_empty() {
+                    if self.todo.goal_status.is_some() {
+                        self.todo.toggle_user();
+                        if self.todo.overlay.focused {
+                            self.set_active_pane(AgentPane::Todo, false);
+                        } else if self.active_pane == AgentPane::Todo {
+                            self.set_active_pane(AgentPane::Scrollback, false);
+                        }
+                    } else if !self.workflow_runs.is_empty() {
                         self.show_workflows = !self.show_workflows;
                         if self.show_workflows {
                             self.workflows_view.reset();
