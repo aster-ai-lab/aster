@@ -1,0 +1,32 @@
+{
+  "version": "0.2.5",
+  "architecture": "arm64",
+  "sourceIncludesWorkingTreeChanges": true,
+  "updaterArchive": {
+    "file": "Aster-0.2.5-arm64-notarized.zip",
+    "sha256": "27435e4dc5ee23fbd86e5606690740c2116addd4e2ef498f35ef346913e5fddd",
+    "bytes": 198580819,
+    "signature": "Developer ID Application",
+    "notarized": true
+  },
+  "firstSend": {
+    "release": "signed",
+    "appVersion": "0.2.5",
+    "nativeAppSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+    "embeddedRendererSha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+    "syntheticLoopbackReplyDelayMs": 900,
+    "sessionId": "01a240a0-7007-764a-bdd2-518dfd74621e",
+    "accessibilitySendReceiptMs": 77.33,
+    "userMessageSnapshotMs": 630.58,
+    "assistantMessageSnapshotMs": 1811.59,
+    "replyMathAccessibilityNodes": 2,
+    "windowFramesUntilUserSnapshot": 34,
+    "windowFramesUntilAssistantSnapshot": 100,
+    "longestIntervalBetweenUserWindowSamplesMs": 48.94,
+    "windowFramesAtLeast99Point5PercentNearWhite": 0,
+    "minimumNonWhiteSampledChatPixels": 161,
+    "interiorChatFramesWithZeroSampledInk": 0,
+    "zeroInkRuns": [],
+    "screenshotSha256": "f9dedbe8a565b9e56e15c04bd32e31cb570791175a872fc29005df9ff3afe331"
+  }
+}

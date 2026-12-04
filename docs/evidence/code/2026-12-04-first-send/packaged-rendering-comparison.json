@@ -1,0 +1,205 @@
+{
+  "issue": 338,
+  "target": "darwin-arm64",
+  "version": "0.2.5",
+  "parentHead": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+  "studioHead": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+  "includesLocalEdits": true,
+  "archiveBytes": 198460302,
+  "archiveSha256": "ab186719cf906b86c77bb3fe0217f94a0ee1c8e81102119f512150dc2542f360",
+  "signature": "ad-hoc",
+  "notarized": false,
+  "releasable": false,
+  "snapshotMethod": "WKWebView capture of the isolated application. A fixed interior chat crop excludes the side rails.",
+  "runs": {
+    "previousFullPackage": {
+      "archiveSha256": "e1f76d28f3c00c6c297d4af426b68faed752e7814382ece693e0fdfe1a63274d",
+      "sourceBuild": null,
+      "rendererProtocol": "tauri:",
+      "sessionId": "01a23de4-3afd-7543-bce0-13d0af890511",
+      "syntheticResponseDelayMs": 360,
+      "viewTransitionCallsMs": [
+        339
+      ],
+      "initialHistoryLoadingMs": 338,
+      "skeletonOnFirstLoadingState": false,
+      "skeletonLoadStateCount": 1,
+      "userMessageMs": 1048,
+      "assistantReplyMs": 2151,
+      "framesUntilUserMessage": 24,
+      "emptyChatFrames": 5,
+      "nonWhiteChatPixelMinimum": 0,
+      "emptySamples": [
+        {
+          "frame": "019-1796334697510.004-1796334697549.017.png",
+          "captureStartMs": 381.0,
+          "captureEndMs": 420.02,
+          "chatInkPixels": 0,
+          "sha256": "01ceafaeb137d9147764706b67be269bd8e856ee993fdb1164c07376b88d419d"
+        },
+        {
+          "frame": "020-1796334697586.406-1796334697621.050.png",
+          "captureStartMs": 457.41,
+          "captureEndMs": 492.05,
+          "chatInkPixels": 0,
+          "sha256": "816ec87b4d0bd0a47b3a31b4ca5a515b46ddda92cb8c72e35668749b6f7def3e"
+        },
+        {
+          "frame": "021-1796334697628.860-1796334697668.865.png",
+          "captureStartMs": 499.86,
+          "captureEndMs": 539.86,
+          "chatInkPixels": 0,
+          "sha256": "99861414911b1781e9baf8cf98c698decf129bc03633c76cf37dc319de680b01"
+        },
+        {
+          "frame": "022-1796334697700.418-1796334697720.344.png",
+          "captureStartMs": 571.42,
+          "captureEndMs": 591.34,
+          "chatInkPixels": 0,
+          "sha256": "0cd062ddc690b6ec3375a30e6d3edf0895c014a6660534193865df138c0f8788"
+        },
+        {
+          "frame": "023-1796334697738.336-1796334697757.463.png",
+          "captureStartMs": 609.34,
+          "captureEndMs": 628.46,
+          "chatInkPixels": 0,
+          "sha256": "0cd062ddc690b6ec3375a30e6d3edf0895c014a6660534193865df138c0f8788"
+        }
+      ]
+    },
+    "immediateSkeletonOnly": {
+      "archiveSha256": "e83a06566ed446d9077c061f56fe649c67750ac5efb0566a4513fc74b6e9e8b9",
+      "sourceBuild": null,
+      "rendererProtocol": "tauri:",
+      "sessionId": "01a23de6-82d2-7791-ac9e-007862c1c2ba",
+      "syntheticResponseDelayMs": 360,
+      "viewTransitionCallsMs": [
+        305
+      ],
+      "initialHistoryLoadingMs": 304,
+      "skeletonOnFirstLoadingState": true,
+      "skeletonLoadStateCount": 2,
+      "userMessageMs": 888,
+      "assistantReplyMs": 2065,
+      "framesUntilUserMessage": 21,
+      "emptyChatFrames": 4,
+      "nonWhiteChatPixelMinimum": 0,
+      "emptySamples": [
+        {
+          "frame": "016-1796334847080.267-1796334847113.815.png",
+          "captureStartMs": 467.27,
+          "captureEndMs": 500.81,
+          "chatInkPixels": 0,
+          "sha256": "63088cb1512804f281809e44ba557ae026435b67f5029815e1c3331f06881557"
+        },
+        {
+          "frame": "017-1796334847121.218-1796334847142.768.png",
+          "captureStartMs": 508.22,
+          "captureEndMs": 529.77,
+          "chatInkPixels": 0,
+          "sha256": "0cd062ddc690b6ec3375a30e6d3edf0895c014a6660534193865df138c0f8788"
+        },
+        {
+          "frame": "018-1796334847153.500-1796334847172.223.png",
+          "captureStartMs": 540.5,
+          "captureEndMs": 559.22,
+          "chatInkPixels": 0,
+          "sha256": "0cd062ddc690b6ec3375a30e6d3edf0895c014a6660534193865df138c0f8788"
+        },
+        {
+          "frame": "019-1796334847190.366-1796334847207.136.png",
+          "captureStartMs": 577.37,
+          "captureEndMs": 594.14,
+          "chatInkPixels": 0,
+          "sha256": "0cd062ddc690b6ec3375a30e6d3edf0895c014a6660534193865df138c0f8788"
+        }
+      ]
+    },
+    "bothChangesSourceBuild": {
+      "archiveSha256": null,
+      "sourceBuild": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "f925715f6804ea33d4a61ecdb13ed3408791fc6e6256d49aba27bc9089d94130",
+        "rendererEntrySha256": "62123ee8550226d53108173623548008df3fa610cdd47848270468febfe437d2",
+        "rendererDist": ".studio/dist/issue-338-live-route",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T21:50:47.047Z"
+      },
+      "rendererProtocol": "http:",
+      "sessionId": "01a23de4-9140-7736-ad95-50b2ad39cf4e",
+      "syntheticResponseDelayMs": 360,
+      "viewTransitionCallsMs": [],
+      "initialHistoryLoadingMs": 327,
+      "skeletonOnFirstLoadingState": true,
+      "skeletonLoadStateCount": 1,
+      "userMessageMs": 1944,
+      "assistantReplyMs": 4531,
+      "framesUntilUserMessage": 47,
+      "emptyChatFrames": 0,
+      "nonWhiteChatPixelMinimum": 96,
+      "emptySamples": []
+    },
+    "bothChangesFullPackageDelayed": {
+      "archiveSha256": "ab186719cf906b86c77bb3fe0217f94a0ee1c8e81102119f512150dc2542f360",
+      "sourceBuild": null,
+      "rendererProtocol": "tauri:",
+      "sessionId": "01a23dea-f8f6-73a4-a434-ba4c5839d1e8",
+      "syntheticResponseDelayMs": 360,
+      "viewTransitionCallsMs": [],
+      "initialHistoryLoadingMs": 230,
+      "skeletonOnFirstLoadingState": true,
+      "skeletonLoadStateCount": 1,
+      "userMessageMs": 814,
+      "assistantReplyMs": 1615,
+      "framesUntilUserMessage": 21,
+      "emptyChatFrames": 0,
+      "nonWhiteChatPixelMinimum": 409,
+      "emptySamples": []
+    },
+    "bothChangesFullPackageNormal": {
+      "archiveSha256": "ab186719cf906b86c77bb3fe0217f94a0ee1c8e81102119f512150dc2542f360",
+      "sourceBuild": null,
+      "rendererProtocol": "tauri:",
+      "sessionId": "01a23deb-8ec2-72e0-9dcb-ae3e48ebff21",
+      "syntheticResponseDelayMs": 0,
+      "viewTransitionCallsMs": [],
+      "initialHistoryLoadingMs": 265,
+      "skeletonOnFirstLoadingState": true,
+      "skeletonLoadStateCount": 1,
+      "userMessageMs": 723,
+      "assistantReplyMs": 1554,
+      "framesUntilUserMessage": 18,
+      "emptyChatFrames": 0,
+      "nonWhiteChatPixelMinimum": 97,
+      "emptySamples": []
+    }
+  },
+  "documentAndStartup": {
+    "workbenchMs": 532,
+    "startupPromptCount": 0,
+    "documentFiles": 19,
+    "downloadedAixArchives": 0,
+    "previewPromptCount": 0,
+    "docxEditableMs": 982,
+    "docxFirstRecognizedFrameReturnedMs": 995.76,
+    "rendererEntrySha256": "62123ee8550226d53108173623548008df3fa610cdd47848270468febfe437d2"
+  },
+  "ordinaryReplayDrafts": {
+    "home": "新建任务草稿 A",
+    "history": "历史会话草稿 B",
+    "homeEditor": "textarea",
+    "historyEditor": "textarea",
+    "bothRestored": true,
+    "savedSessions": 1,
+    "streamingRequests": 1
+  },
+  "runtimeChecks": {
+    "agentActivationRegressionPassed": 1,
+    "rendererSuitesPassed": 121,
+    "performanceLayoutPassed": 183
+  }
+}
