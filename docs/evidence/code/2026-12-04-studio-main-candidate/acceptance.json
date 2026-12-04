@@ -46,6 +46,11 @@
           "source": "release-bundle",
           "elapsedMs": 3679.1
         }
+      },
+      "macosPermissionGate": {
+        "consolidatedPromptSamples": 0,
+        "accessibilitySnapshots": 2,
+        "workbenchComposerReached": true
       }
     },
     "upgraded": {
@@ -151,8 +156,31 @@
             "path": "/v1/chat/completions",
             "model": "synthetic-effort-chat"
           }
+        },
+        {
+          "turn": 2,
+          "selected": "low",
+          "nativeReply": "ASTER-327-REPLY-2-low",
+          "loopbackRequest": {
+            "stage": 2,
+            "effort": "low",
+            "toolCount": 38,
+            "stream": true,
+            "path": "/v1/chat/completions",
+            "model": "synthetic-effort-chat"
+          }
         }
-      ]
+      ],
+      "sessionId": "01a24143-1043-769e-8e38-4136c764b741",
+      "originalMessageIds": [
+        "01a24143-11ea-7217-ab50-a33d2a128f05",
+        "01a24143-11ea-7217-ab50-a33c6b0fc6fa"
+      ],
+      "followUpMessageIds": [
+        "01a24147-b505-730a-a309-a78279ef5421",
+        "01a24147-b505-730a-a309-a783b7fb2adb"
+      ],
+      "reopenedSameSession": true
     }
   },
   "nativeProviderStore": {

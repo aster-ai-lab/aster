@@ -6,6 +6,8 @@ The ZIP contained all 19 required document files. Its PDFium read the ten expect
 
 The synthetic weekly report had readable text in the visual capture 708.49 ms after the open action. The first Accessibility snapshot containing the marker arrived at 1,543.77 ms. All eight scroll bursts yielded 1,440 window samples. The median changing samples per second before and after opening were 47.025 and 47.78 upward, and 47.155 and 46.005 downward.
 
+For #324, two Accessibility snapshots of the signed application in a fresh profile showed the workbench composer without the consolidated macOS permission dialog. Native on-demand checks are recorded with the source-built microphone, screen capture and Accessibility tests. [On-demand permission receipts](../2026-12-04-feature-permissions/OUTCOME.md)
+
 The first-send replay sampled 42 frames through the user-message snapshot. It found zero whole-window white frames and zero sampled chat frames without content. The initial attempt stopped before submitting when the Send control was absent from one snapshot after capture started. The successful retry waited for the same enabled control and sent one request through the native Agent path.
 
 The installed provider settings showed xAI and 魔搭社区. A loopback upstream returned HTTP 422. The dialog displayed the redacted reason and loaded the catalog on retry. In a separate source-built native fault-injection run, the provider ACL hash and form stayed intact when the local write failed. Retrying saved one provider and preserved both endpoints after a native reload.
@@ -18,7 +20,7 @@ For #336, the exact arithmetic reply quoted in the issue displayed one equation 
 
 For #335, native Finder drags dropped PNG, HTML and Markdown files on both the sidebar and the blank workbench. All six left the workbench and composer available and staged zero attachments. Dropping a Markdown file into the focused composer attached one item. A fresh, untouched composer also attached the file on the first drag. Both staged copies matched the fixture byte for byte. The replay checked the topmost window at the drop point before delivering each gesture. An earlier attempt produced no attachment before that ownership check was added. Its cause remains unconfirmed. [Finder drop report](https://github.com/aster-ai-lab/aster/issues/335)
 
-For #327, the actual Settings onboarding fetched and saved the loopback chat model with tool calling, reasoning, a 200,000-token context, and text and image input. The model drawer exposed the `low`, `high`, and `max` options. Toggling `high` off and on persisted each change before the application was relaunched. The first native turn delivered `max` with 38 tools and displayed its fixture reply. The follow-up replay stopped before submission when the physical pointer did not reach the picker control. [Model sync report](https://github.com/aster-ai-lab/aster/issues/327)
+For #327, the actual Settings onboarding fetched and saved the loopback chat model with tool calling, reasoning, a 200,000-token context, and text and image input. The model drawer exposed the `low`, `high`, and `max` options. Toggling `high` off and on persisted each change before the application was relaunched. The first native turn delivered `max`. Reopening the same isolated, persisted session preserved the first reply and its message ID. The model picker changed the effort to `low` and the follow-up stayed in the same session. Both streamed requests carried 38 tools and displayed their corresponding replies. The earlier follow-up attempt stopped at the picker after the test pointer missed the control. [Model sync report](https://github.com/aster-ai-lab/aster/issues/327)
 
 ## Build and replay
 
@@ -63,6 +65,13 @@ The packaged Settings replay used the native model editor and model picker with 
 ```sh
 python3.12 -B "$model_run/replay.py" "$model_run" "$candidate/from-zip/Aster.app" \
   "$candidate/completed-main-candidate-acceptance.json" "$candidate/docx-driver/guarded-input"
+```
+
+The continuation reused the first test's disposable profile and loopback endpoint. It ran from `model-followup.X1zeykgk` under `candidate` after the native rebuild and embedded renderer comparison.
+
+```sh
+python3.12 -B "$model_followup_run/resume.py" "$model_followup_run" "$candidate/from-zip/Aster.app" \
+  "$candidate/completed-main-candidate-acceptance.json" "$candidate/docx-driver/guarded-input" "$model_run"
 ```
 
 The upgrade replay compared the published 0.2.2 ZIP with the recorded stable-channel digest and verified the installed 0.2.5 bundle and the previous signed bundle. The user-facing update channel remains at 0.2.2 during the local candidate test.
