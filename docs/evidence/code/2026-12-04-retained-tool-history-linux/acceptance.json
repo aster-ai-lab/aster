@@ -1,0 +1,157 @@
+{
+  "issue": 363,
+  "platform": {
+    "os": "Ubuntu 24.04",
+    "arch": "aarch64",
+    "glibc": "2.39",
+    "rust": "1.97.1"
+  },
+  "source": {
+    "parent": "d77ec8ceb7030a1fcd7abb8bc7e21656895d2355",
+    "studio": "93fda1c8b8cb99af72f8e0c0a1073c2e609ae94c",
+    "earlierWriterParent": "cd7238f0e220a741ad807954cf27a05128108006"
+  },
+  "buildId": "aster-cli-pair-v1:c55b3e9a062cf483e7cf5558468310ace78beeda:aarch64-unknown-linux-gnu",
+  "acpVersion": "9.4.0",
+  "binarySha256": {
+    "aster": "d5f156401947dc2c8e4ac6bff2b38de9b4d1b600da9ac3fe46c02dc3f8e2f878",
+    "aster-acp": "808ffba5d1ccbacf2d8bd496b5f92d8cddeb4bc77a0e88c82fed2cbd25294392"
+  },
+  "fixedReplay": {
+    "sessionId": "e764a94e-a9c5-4d37-aeb2-858ca2f04f41",
+    "mode": "fixed",
+    "beforePressureBytes": 14704857,
+    "beforeReplayBytes": 13644253,
+    "anchorSeqs": [
+      13,
+      35
+    ],
+    "originalCallIds": [
+      "call_b153bf18c2b644cb8b6c702f20bf035c",
+      "call_256d8e3f822d4078ba3e8c0c1862ca10",
+      "call_68497538aa0a4965877425aa687caaaa"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 0,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "stopReason": "end_turn",
+        "_meta": {
+          "usage": {
+            "inputTokens": 13,
+            "outputTokens": 5,
+            "totalTokens": 18,
+            "cachedReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "modelCalls": 1,
+            "costIsPartial": true,
+            "numTurns": 1,
+            "usageIsIncomplete": true
+          }
+        }
+      }
+    },
+    "tombstoneOriginalCallIds": [
+      "call_256d8e3f822d4078ba3e8c0c1862ca10",
+      "call_68497538aa0a4965877425aa687caaaa"
+    ],
+    "providerToolHistory": [
+      {
+        "calls": [
+          "call_256d8e3f822d4078ba3e8c0c1862ca10",
+          "call_68497538aa0a4965877425aa687caaaa"
+        ],
+        "results": [
+          "call_256d8e3f822d4078ba3e8c0c1862ca10",
+          "call_68497538aa0a4965877425aa687caaaa"
+        ]
+      }
+    ],
+    "manualRecovery": null,
+    "acpBuildId": "aster-cli-pair-v1:c55b3e9a062cf483e7cf5558468310ace78beeda:aarch64-unknown-linux-gnu",
+    "originalWorkspaceBytesUnchanged": true
+  },
+  "legacyRecovery": {
+    "sessionId": "5a6abd6b-7fd2-4847-b3ad-d615f4374688",
+    "mode": "legacy",
+    "beforePressureBytes": 14704857,
+    "beforeReplayBytes": 13643637,
+    "anchorSeqs": [
+      13,
+      35
+    ],
+    "originalCallIds": [
+      "call_4bcc8432102841578e57dd91c9acd9e1",
+      "call_66a0d621ac054d7bad09730b08ea32b3",
+      "call_08869b71dca84fa6b66aac11bea89855"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 0,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "compaction 35 retained 2 tool results whose call identities were removed by an older log prune. Use /compact in the same session to summarize the surviving history before retrying"
+      }
+    },
+    "tombstoneOriginalCallIds": [],
+    "providerToolHistory": [],
+    "manualRecovery": [
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "stopReason": "end_turn",
+          "_meta": {
+            "usage": {
+              "inputTokens": 13,
+              "outputTokens": 5,
+              "totalTokens": 18,
+              "cachedReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "modelCalls": 1,
+              "costIsPartial": true,
+              "numTurns": 1,
+              "usageIsIncomplete": true
+            }
+          }
+        }
+      }
+    ],
+    "acpBuildId": "aster-cli-pair-v1:c55b3e9a062cf483e7cf5558468310ace78beeda:aarch64-unknown-linux-gnu",
+    "originalWorkspaceBytesUnchanged": true
+  }
+}

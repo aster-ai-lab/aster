@@ -4,6 +4,8 @@ The macOS ARM64 DMG and updater ZIP were built from parent commit `cd7238f0e220a
 
 The ZIP contained all 19 required document files. Its PDFium read the ten expected characters from the fixture PDF, and its Office companion read the marker in the generated weekly report. A fresh application profile reached the workbench. A separate replay ran the published 0.2.2 updater source against the candidate manifest and replaced an isolated copy. Launching that copy also reached the workbench. Both runs sampled zero installation prompts and found zero downloaded AIX archives. Office and OCR registered from signed bundle contents.
 
+The same notarized DMG was mounted read-only and its application copied into an isolated system-volume directory. Gatekeeper accepted that copy. LaunchServices opened it with a fresh application profile. The first snapshot showing the workbench composer arrived 4.73 seconds after the open request. Five startup snapshots showed zero component-install prompts and zero consolidated macOS permission prompts. The test found zero downloaded AIX archives. Office and OCR registered from the signed bundle. The copied Office and PDFium binaries read the DOCX marker and the ten expected PDF characters.
+
 The synthetic weekly report had readable text in the visual capture 708.49 ms after the open action. The first Accessibility snapshot containing the marker arrived at 1,543.77 ms. All eight scroll bursts yielded 1,440 window samples. The median changing samples per second before and after opening were 47.025 and 47.78 upward, and 47.155 and 46.005 downward.
 
 For #324, two Accessibility snapshots of the signed application in a fresh profile showed the workbench composer without the consolidated macOS permission dialog. Native on-demand checks are recorded with the source-built microphone, screen capture and Accessibility tests. [On-demand permission receipts](../2026-12-04-feature-permissions/OUTCOME.md)
@@ -72,6 +74,18 @@ The continuation reused the first test's disposable profile and loopback endpoin
 ```sh
 python3.12 -B "$model_followup_run/resume.py" "$model_followup_run" "$candidate/from-zip/Aster.app" \
   "$candidate/completed-main-candidate-acceptance.json" "$candidate/docx-driver/guarded-input" "$model_run"
+```
+
+The DMG copy used the repository packager's system-volume mount convention. The first LaunchServices attempt could not create its redirected stdout file on the external volume. The system-volume run kept the copy, profile and logs in its own test directory.
+
+```sh
+hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$system_mount" "$candidate/Aster-0.2.5-macos-arm64.dmg"
+ditto "$system_mount/Aster.app" "$dmg_run/Installed Applications/Aster.app"
+hdiutil detach "$system_mount"
+python3.12 -B apps/studio/scripts/studio_delivery.py verify-bundle "$dmg_run/Installed Applications/Aster.app" 0.2.5 aster
+xcrun stapler validate "$dmg_run/Installed Applications/Aster.app"
+spctl --assess --type execute --verbose=2 "$dmg_run/Installed Applications/Aster.app"
+python3.12 -B "$dmg_run/launch-proof.py" "$candidate" "$dmg_run"
 ```
 
 The upgrade replay compared the published 0.2.2 ZIP with the recorded stable-channel digest and verified the installed 0.2.5 bundle and the previous signed bundle. The user-facing update channel remains at 0.2.2 during the local candidate test.

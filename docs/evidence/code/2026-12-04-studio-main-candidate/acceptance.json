@@ -70,6 +70,64 @@
           "elapsedMs": 3938.3
         }
       }
+    },
+    "launchServicesFromDmg": {
+      "launch": "LaunchServices open -n -a",
+      "archiveSha256": "185e121ef2e172e726dc153b8dfec13ed399c75cff720da1333b1bf7ed01d1b3",
+      "hostSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+      "rendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+      "bundleVerified": true,
+      "profileIsolated": true,
+      "startupSamples": [
+        {
+          "atMs": 4726.12,
+          "workbenchComposer": true,
+          "installLabels": [],
+          "macosPermissionDialog": false
+        },
+        {
+          "atMs": 5527.17,
+          "workbenchComposer": true,
+          "installLabels": [],
+          "macosPermissionDialog": false
+        },
+        {
+          "atMs": 6301.02,
+          "workbenchComposer": true,
+          "installLabels": [],
+          "macosPermissionDialog": false
+        },
+        {
+          "atMs": 7086.83,
+          "workbenchComposer": true,
+          "installLabels": [],
+          "macosPermissionDialog": false
+        },
+        {
+          "atMs": 7914.92,
+          "workbenchComposer": true,
+          "installLabels": [],
+          "macosPermissionDialog": false
+        }
+      ],
+      "firstWorkbenchComposerMs": 4726.12,
+      "bundledDocumentFiles": 19,
+      "downloadedAixArchives": 0,
+      "registeredCompanions": {
+        "aster-office": {
+          "digest": "57bc3de1bca0eabaa423cbf28abeafaa93215a9c49bc029336f7056fb0821f47",
+          "source": "release-bundle"
+        },
+        "aster-ocr": {
+          "digest": "7954452327c80750e9bee9afb592bd4ea09bb411cab5b83d0c57117f039cae05",
+          "source": "release-bundle"
+        }
+      },
+      "docxSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+      "docxMarker": "合成样本 G347",
+      "pdfiumPages": 1,
+      "pdfiumTextCharacters": 10,
+      "gatekeeper": "Notarized Developer ID"
     }
   },
   "upgrade": {
