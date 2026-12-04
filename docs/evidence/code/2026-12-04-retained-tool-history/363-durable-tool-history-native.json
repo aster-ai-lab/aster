@@ -1,0 +1,220 @@
+{
+  "issue": 363,
+  "target": "aarch64-apple-darwin",
+  "acpExecutableSha256": "6d227c0e84986080267cd557eb18e42116796c49e62cb0fe6d37ee2bb3d39fe7",
+  "pressureBeforeAnchor": {
+    "records": 14,
+    "paddingBytesPerRecord": 1048576
+  },
+  "pressureAfterAnchor": {
+    "records": 13,
+    "paddingBytesPerRecord": 1048576
+  },
+  "candidatePruningAndContinuation": {
+    "sessionId": "e21c17c3-4509-43bb-a0bf-86ae9503390c",
+    "mode": "fixed",
+    "beforePressureBytes": 14705071,
+    "beforeReplayBytes": 13644467,
+    "anchorSeqs": [
+      13,
+      35
+    ],
+    "originalCallIds": [
+      "call_3917451a386b4a8cb6b31321b7965886",
+      "call_ee197938fbd8485187cc429ec225cf26",
+      "call_73aecbe465974c418c7588ce4366ed85"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 0,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "stopReason": "end_turn",
+        "_meta": {
+          "usage": {
+            "inputTokens": 13,
+            "outputTokens": 5,
+            "totalTokens": 18,
+            "cachedReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "modelCalls": 1,
+            "costIsPartial": true,
+            "numTurns": 1,
+            "usageIsIncomplete": true
+          }
+        }
+      }
+    },
+    "tombstoneOriginalCallIds": [
+      "call_ee197938fbd8485187cc429ec225cf26",
+      "call_73aecbe465974c418c7588ce4366ed85"
+    ],
+    "providerToolHistory": [
+      {
+        "calls": [
+          "call_ee197938fbd8485187cc429ec225cf26",
+          "call_73aecbe465974c418c7588ce4366ed85"
+        ],
+        "results": [
+          "call_ee197938fbd8485187cc429ec225cf26",
+          "call_73aecbe465974c418c7588ce4366ed85"
+        ]
+      }
+    ],
+    "manualRecovery": null,
+    "acpBuildId": "aster-cli-pair-v1:1354dd62b00b8024ecabea175a282431d0756497:aarch64-apple-darwin",
+    "originalWorkspaceBytesUnchanged": true
+  },
+  "legacyPruningAndManualRecovery": {
+    "sessionId": "449f2539-b47e-495f-aec2-12386df4ce86",
+    "mode": "legacy",
+    "beforePressureBytes": 14705071,
+    "beforeReplayBytes": 13643851,
+    "anchorSeqs": [
+      13,
+      35
+    ],
+    "originalCallIds": [
+      "call_542b85c7464a4095bcfb9577cac60c4f",
+      "call_09e8059a946e48a59e8885231fe7f6d1",
+      "call_45ed476100cb44dbb47a796322e04339"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 0,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "compaction 35 retained 2 tool results whose call identities were removed by an older log prune. Use /compact in the same session to summarize the surviving history before retrying"
+      }
+    },
+    "tombstoneOriginalCallIds": [],
+    "providerToolHistory": [],
+    "manualRecovery": [
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "stopReason": "end_turn",
+          "_meta": {
+            "usage": {
+              "inputTokens": 13,
+              "outputTokens": 5,
+              "totalTokens": 18,
+              "cachedReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "modelCalls": 1,
+              "costIsPartial": true,
+              "numTurns": 1,
+              "usageIsIncomplete": true
+            }
+          }
+        }
+      }
+    ],
+    "acpBuildId": "aster-cli-pair-v1:1354dd62b00b8024ecabea175a282431d0756497:aarch64-apple-darwin",
+    "originalWorkspaceBytesUnchanged": true
+  },
+  "legacyPruningAndRecoveryInSameProcess": {
+    "sessionId": "829c4036-dbc0-47fa-a369-aed2d590c7f8",
+    "mode": "legacy",
+    "beforePressureBytes": 14705071,
+    "beforeReplayBytes": 13643851,
+    "anchorSeqs": [
+      13,
+      35
+    ],
+    "originalCallIds": [
+      "call_e243dbeda7cc4c3dabf6e5f307b900f3",
+      "call_00cac5e66cb04632a46e5c93ad5ecd1e",
+      "call_4ede6b99bcd04cdcaddd8fcbff86244f"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 0,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "compaction 35 retained 2 tool results whose call identities were removed by an older log prune. Use /compact in the same session to summarize the surviving history before retrying"
+      }
+    },
+    "tombstoneOriginalCallIds": [],
+    "providerToolHistory": [],
+    "manualRecovery": [
+      {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {}
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "stopReason": "end_turn",
+          "_meta": {
+            "usage": {
+              "inputTokens": 13,
+              "outputTokens": 5,
+              "totalTokens": 18,
+              "cachedReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "modelCalls": 1,
+              "costIsPartial": true,
+              "numTurns": 1,
+              "usageIsIncomplete": true
+            }
+          }
+        }
+      }
+    ],
+    "sameProcessAsInitialFailure": true,
+    "acpBuildId": "aster-cli-pair-v1:1354dd62b00b8024ecabea175a282431d0756497:aarch64-apple-darwin",
+    "originalWorkspaceBytesUnchanged": true
+  }
+}

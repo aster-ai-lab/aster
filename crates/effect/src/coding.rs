@@ -32,6 +32,7 @@ mod convergence_tests;
 #[cfg(test)]
 mod revalidation_tests;
 mod tool_effects;
+pub(crate) mod tool_history;
 pub use tool_effects::{
     tool_args_digest, tool_information_digest, ToolAdmissionIdentityV1, ToolEffectObservationV1,
     ToolExecutionOutcome, ToolExecutionResultV1, ToolFileIdentityV1, ToolFileKind,
@@ -39,6 +40,7 @@ pub use tool_effects::{
     ToolRecoveryPolicy, MAX_TOOL_EFFECT_CANONICAL_BYTES, MAX_TOOL_EFFECT_PATHS,
     TOOL_PREPARED_SCHEMA, TOOL_RESULT_SCHEMA,
 };
+pub use tool_history::recorded_tool_calls;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 

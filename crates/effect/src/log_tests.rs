@@ -152,7 +152,7 @@ fn message_compaction_preserves_evidence_and_reopens_sequence_gaps() {
             .unwrap();
     }
     let opened = log.read_opened("thread-1", false).unwrap().unwrap();
-    let retained = compacted_prefix(&opened.facts, &[]).unwrap();
+    let retained = compacted_prefix(&opened.facts).unwrap().unwrap();
     log.rewrite_compacted("thread-1", &opened, &retained)
         .unwrap();
     drop(opened);
@@ -424,7 +424,7 @@ fn rewind_cannot_cut_into_compacted_history() {
             .unwrap();
     }
     let opened = log.read_opened("thread-1", false).unwrap().unwrap();
-    let retained = compacted_prefix(&opened.facts, &[]).unwrap();
+    let retained = compacted_prefix(&opened.facts).unwrap().unwrap();
     log.rewrite_compacted("thread-1", &opened, &retained)
         .unwrap();
     drop(opened);

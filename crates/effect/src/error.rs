@@ -15,6 +15,14 @@ pub enum ActorError {
     BadThreadId { thread_id: String },
     #[error("fact schema: {0}")]
     Schema(String),
+    /// An older file prune removed the identities needed by a retained tail.
+    #[error(
+        "compaction {compaction_seq} retained {missing_results} tool results whose call identities were removed by an older log prune. Use /compact in the same session to summarize the surviving history before retrying"
+    )]
+    RetainedToolHistoryUnavailable {
+        compaction_seq: u64,
+        missing_results: usize,
+    },
     /// The fact log cannot admit another fact without pruning a covered span.
     /// Typed so callers can stop a run instead of retrying a durable failure.
     #[error("fact schema: fact log byte limit exceeded: {detail}")]
