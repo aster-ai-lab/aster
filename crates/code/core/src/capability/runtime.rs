@@ -133,6 +133,12 @@ pub enum CapabilityRuntimeError {
     },
 }
 
+#[derive(Debug, Error)]
+#[error("Capability Run close was incomplete. The session retains the run permit. {detail}")]
+pub(crate) struct RunCloseBlocked {
+    pub(crate) detail: String,
+}
+
 /// One complete next-generation Tool/Skill/Agent/Command/Hook/MCP/Flow/
 /// Knowledge Surface/Knowledge/UI/Context projection for a Session.
 ///
@@ -473,6 +479,10 @@ impl SessionCapabilityRun {
             });
         }
         Ok(report)
+    }
+
+    pub(crate) fn close_failure(&self) -> Option<String> {
+        self.session_scope.close_failure()
     }
 }
 

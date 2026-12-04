@@ -348,7 +348,7 @@ async fn detached_run_remains_active_until_effect_cleanup_acknowledges() {
 }
 
 #[tokio::test]
-async fn failed_cleanup_refuses_success_on_send_stream_and_detached_run() {
+async fn run_close_failure_refuses_success_on_send_stream_and_detached_run() {
     for mode in ["send", "stream", "detached"] {
         let (session, resource, dropped) = setup(mode, true, true).await;
         let public_worker = match mode {
@@ -369,9 +369,15 @@ async fn failed_cleanup_refuses_success_on_send_stream_and_detached_run() {
                     while let Some(event) = events.recv().await {
                         match event {
                             crate::AgentEvent::End { .. } => panic!("failed cleanup emitted End"),
-                            crate::AgentEvent::Error { message } => {
+                            crate::AgentEvent::RunCloseBlocked { message } => {
                                 assert!(
                                     message.contains("Capability Run close was incomplete"),
+                                    "{message}"
+                                );
+                                assert!(message.contains("retains the run permit"), "{message}");
+                                assert!(message.contains("plugin.document.run"), "{message}");
+                                assert!(
+                                    message.contains("native resource close was not acknowledged"),
                                     "{message}"
                                 );
                                 failures += 1;

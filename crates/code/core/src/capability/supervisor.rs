@@ -93,6 +93,24 @@ impl ScopeCloseReport {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct ScopeCloseOutcome {
+    pub(super) report: ScopeCloseReport,
+    pub(super) failure: Option<String>,
+}
+
+impl ScopeCloseOutcome {
+    fn record_failure(
+        &mut self,
+        scope: &str,
+        resource: impl std::fmt::Display,
+        reason: impl std::fmt::Display,
+    ) {
+        self.failure
+            .get_or_insert_with(|| format!("{resource}: {reason} (scope {scope})"));
+    }
+}
+
 struct SupervisedTaskOutcome {
     name: Box<str>,
     result: Result<(), CapabilityEffectError>,
@@ -109,7 +127,7 @@ pub(super) trait SupervisedChild: Send {
 
     fn cancel(&self);
 
-    async fn close(self: Box<Self>) -> Result<ScopeCloseReport, CapabilityScopeError>;
+    async fn close(self: Box<Self>) -> Result<ScopeCloseOutcome, CapabilityScopeError>;
 }
 
 struct OpenSupervisor {
@@ -137,7 +155,7 @@ impl Default for OpenSupervisor {
 enum SupervisorState {
     Open(OpenSupervisor),
     Closing { driver: Option<JoinHandle<()>> },
-    Closed(ScopeCloseReport),
+    Closed(ScopeCloseOutcome),
 }
 
 pub(super) struct SupervisorInner {
@@ -355,6 +373,19 @@ impl EffectSupervisor {
     }
 
     pub(crate) async fn close(&self) -> Result<ScopeCloseReport, CapabilityScopeError> {
+        Ok(self.close_with_diagnostic().await?.report)
+    }
+
+    pub(super) fn close_failure(&self) -> Option<String> {
+        match &*self.inner.lock_state() {
+            SupervisorState::Closed(outcome) => outcome.failure.clone(),
+            _ => None,
+        }
+    }
+
+    pub(super) async fn close_with_diagnostic(
+        &self,
+    ) -> Result<ScopeCloseOutcome, CapabilityScopeError> {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| CapabilityScopeError::TokioRuntimeUnavailable)?;
 
@@ -366,7 +397,7 @@ impl EffectSupervisor {
             let start = {
                 let mut state = self.inner.lock_state();
                 match &*state {
-                    SupervisorState::Closed(report) => return Ok(report.clone()),
+                    SupervisorState::Closed(outcome) => return Ok(outcome.clone()),
                     SupervisorState::Closing { driver } => {
                         let _close_driver_started = driver.is_some();
                         None
@@ -469,19 +500,19 @@ pub(super) fn remove_registered_child(parent: &Weak<SupervisorInner>, id: u64) {
 async fn drive_close(inner: Arc<SupervisorInner>, mut open: OpenSupervisor) {
     inner.cancellation.cancel();
     let deadline = Instant::now() + inner.policy.timeout();
-    let mut report = ScopeCloseReport::default();
+    let mut outcome = ScopeCloseOutcome::default();
 
-    settle_tasks(&mut open.tasks, deadline, &mut report).await;
-    close_children(open.children, deadline, &mut report).await;
-    close_effects(open.effects, deadline, &mut report).await;
+    settle_tasks(&mut open.tasks, deadline, &inner.scope_id, &mut outcome).await;
+    close_children(open.children, deadline, &mut outcome).await;
+    close_effects(open.effects, deadline, &inner.scope_id, &mut outcome).await;
     while let Some(lease) = open.generation_leases.pop() {
         drop(lease);
-        report.generation_leases_released += 1;
+        outcome.report.generation_leases_released += 1;
     }
 
     {
         let mut state = inner.lock_state();
-        *state = SupervisorState::Closed(report);
+        *state = SupervisorState::Closed(outcome);
     }
     inner.closed.notify_waiters();
 }
@@ -489,18 +520,20 @@ async fn drive_close(inner: Arc<SupervisorInner>, mut open: OpenSupervisor) {
 async fn settle_tasks(
     tasks: &mut JoinSet<SupervisedTaskOutcome>,
     deadline: Instant,
-    report: &mut ScopeCloseReport,
+    scope: &str,
+    outcome: &mut ScopeCloseOutcome,
 ) {
     loop {
         if tasks.is_empty() {
             return;
         }
         match tokio::time::timeout_at(deadline, tasks.join_next()).await {
-            Ok(Some(result)) => record_task_result(result, report),
+            Ok(Some(result)) => record_task_result(result, scope, outcome),
             Ok(None) => return,
             Err(_) => {
                 let remaining = tasks.len();
-                report.tasks_timed_out += remaining;
+                outcome.report.tasks_timed_out += remaining;
+                outcome.record_failure(scope, "Supervised tasks", "close timed out");
                 tasks.abort_all();
                 let _ = tokio::time::timeout(ABORT_SETTLE_GRACE, tasks.shutdown()).await;
                 return;
@@ -511,19 +544,22 @@ async fn settle_tasks(
 
 fn record_task_result(
     result: Result<SupervisedTaskOutcome, JoinError>,
-    report: &mut ScopeCloseReport,
+    scope: &str,
+    close: &mut ScopeCloseOutcome,
 ) {
     match result {
         Ok(outcome) => match outcome.result {
-            Ok(()) => report.tasks_completed += 1,
+            Ok(()) => close.report.tasks_completed += 1,
             Err(error) => {
-                report.tasks_failed += 1;
+                close.report.tasks_failed += 1;
+                close.record_failure(scope, format_args!("Task {}", outcome.name), &error);
                 tracing::warn!(task = %outcome.name, error = %error, "Capability scope task failed");
             }
         },
-        Err(error) if error.is_cancelled() => report.tasks_cancelled += 1,
+        Err(error) if error.is_cancelled() => close.report.tasks_cancelled += 1,
         Err(error) => {
-            report.tasks_failed += 1;
+            close.report.tasks_failed += 1;
+            close.record_failure(scope, "Supervised task", "task panicked");
             tracing::warn!(error = %error, "Capability scope task panicked");
         }
     }
@@ -532,35 +568,42 @@ fn record_task_result(
 async fn close_children(
     children: BTreeMap<u64, Box<dyn SupervisedChild>>,
     deadline: Instant,
-    report: &mut ScopeCloseReport,
+    outcome: &mut ScopeCloseOutcome,
 ) {
     for (_, child) in children.into_iter().rev() {
         let name = child.name().to_owned();
         if Instant::now() >= deadline {
             drop(child);
-            report.child_scopes_timed_out += 1;
+            outcome.report.child_scopes_timed_out += 1;
+            outcome.record_failure(&name, "Child scope", "close timed out");
             continue;
         }
         let mut close = tokio::spawn(async move { child.close().await });
         match tokio::time::timeout_at(deadline, &mut close).await {
-            Ok(Ok(Ok(child_report))) => {
-                report.child_scopes_closed += 1;
-                if !child_report.is_clean() {
-                    report.child_scopes_failed += 1;
+            Ok(Ok(Ok(child))) => {
+                outcome.report.child_scopes_closed += 1;
+                if !child.report.is_clean() {
+                    outcome.report.child_scopes_failed += 1;
+                    if outcome.failure.is_none() {
+                        outcome.failure = child.failure;
+                    }
                 }
             }
             Ok(Ok(Err(error))) => {
-                report.child_scopes_failed += 1;
+                outcome.report.child_scopes_failed += 1;
+                outcome.record_failure(&name, "Child scope", &error);
                 tracing::warn!(scope = %name, error = %error, "Child capability scope close failed");
             }
             Ok(Err(error)) => {
-                report.child_scopes_failed += 1;
+                outcome.report.child_scopes_failed += 1;
+                outcome.record_failure(&name, "Child scope", "close panicked");
                 tracing::warn!(scope = %name, error = %error, "Child capability scope close panicked");
             }
             Err(_) => {
                 close.abort();
                 let _ = tokio::time::timeout(ABORT_SETTLE_GRACE, &mut close).await;
-                report.child_scopes_timed_out += 1;
+                outcome.report.child_scopes_timed_out += 1;
+                outcome.record_failure(&name, "Child scope", "close timed out");
             }
         }
     }
@@ -569,31 +612,36 @@ async fn close_children(
 async fn close_effects(
     effects: Vec<RegisteredEffect>,
     deadline: Instant,
-    report: &mut ScopeCloseReport,
+    scope: &str,
+    outcome: &mut ScopeCloseOutcome,
 ) {
     for registered in effects.into_iter().rev() {
         let name = registered.name;
         let effect = registered.effect;
         if Instant::now() >= deadline {
             drop(effect);
-            report.effects_timed_out += 1;
+            outcome.report.effects_timed_out += 1;
+            outcome.record_failure(scope, format_args!("Effect {name}"), "close timed out");
             continue;
         }
         let mut close = tokio::spawn(async move { effect.close().await });
         match tokio::time::timeout_at(deadline, &mut close).await {
-            Ok(Ok(Ok(()))) => report.effects_closed += 1,
+            Ok(Ok(Ok(()))) => outcome.report.effects_closed += 1,
             Ok(Ok(Err(error))) => {
-                report.effects_failed += 1;
+                outcome.report.effects_failed += 1;
+                outcome.record_failure(scope, format_args!("Effect {name}"), &error);
                 tracing::warn!(effect = %name, error = %error, "Capability effect close failed");
             }
             Ok(Err(error)) => {
-                report.effects_failed += 1;
+                outcome.report.effects_failed += 1;
+                outcome.record_failure(scope, format_args!("Effect {name}"), "close panicked");
                 tracing::warn!(effect = %name, error = %error, "Capability effect close panicked");
             }
             Err(_) => {
                 close.abort();
                 let _ = tokio::time::timeout(ABORT_SETTLE_GRACE, &mut close).await;
-                report.effects_timed_out += 1;
+                outcome.report.effects_timed_out += 1;
+                outcome.record_failure(scope, format_args!("Effect {name}"), "close timed out");
             }
         }
     }

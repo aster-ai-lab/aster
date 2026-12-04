@@ -642,6 +642,10 @@ pub enum AgentEvent {
     #[serde(rename = "error")]
     Error { message: String },
 
+    /// Run teardown failed and its permit remains held by the session.
+    #[serde(rename = "run_close_blocked")]
+    RunCloseBlocked { message: String },
+
     /// A read-only reply was delivered while earlier changes still need verification.
     #[serde(rename = "prior_verification_pending")]
     PriorVerificationPending { message: String },
@@ -1072,6 +1076,11 @@ pub enum AgentEvent {
 
 impl AgentEvent {
     pub(crate) fn execution_error(error: &anyhow::Error) -> Self {
+        if let Some(blocked) = error.downcast_ref::<crate::capability::RunCloseBlocked>() {
+            return Self::RunCloseBlocked {
+                message: blocked.to_string(),
+            };
+        }
         if let Some(pending) = error.downcast_ref::<crate::harness_loop::PriorVerificationPending>()
         {
             return Self::PriorVerificationPending {

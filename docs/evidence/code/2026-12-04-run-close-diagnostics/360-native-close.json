@@ -1,0 +1,34 @@
+{
+  "local_pair_build_id": "aster-cli-pair-v1:1b14e2dea68489cb07f7a7badc9048c8ae7c108c:aarch64-apple-darwin",
+  "executables": {
+    "aster": "fad6f4850ddb8199d3d7a65c0bc4df834143ffb1d24128bcba71236d24178f02",
+    "aster-acp": "c2fae646934c27c76cb0692a4e3389c65ccbce1dcd39294581eeb05d2a4365fb"
+  },
+  "signal": {
+    "elapsed_ms": 746.8,
+    "error": {
+      "error_kind": "run_close_blocked",
+      "message": "Capability Run close was incomplete. The session retains the run permit. Task background-9ebae407-a1f8-4df6-b8aa-80bae571a5f1: sandbox omitted a known background exit code (scope session/active/run/active)",
+      "retryable": false
+    },
+    "goal_tick": "reconcile",
+    "next_prompt_retained": true
+  },
+  "cancel": {
+    "elapsed_ms": 1115.3,
+    "stops": [
+      "end_turn",
+      "end_turn"
+    ]
+  },
+  "terminal": {
+    "idle_composer": true,
+    "responding": false,
+    "retry_suggestion": false,
+    "failed_subagent": true,
+    "failure_excerpt": [
+      "┃  Turn failed in 1.0s: Capability Run close was incomplete. The session retains the run permit. Task background-",
+      "┃  9991fcf0-3894-4160-9348-be7e4d37d549: sandbox omitted a known background exit code (scope…"
+    ]
+  }
+}

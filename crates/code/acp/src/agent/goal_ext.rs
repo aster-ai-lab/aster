@@ -298,6 +298,13 @@ pub(super) fn core_error_to_acp(
     language: GoalLanguage,
 ) -> acp::Error {
     use std::error::Error as _;
+    if matches!(error, aster_core::CodeError::SessionBusy { .. }) {
+        return acp::Error::internal_error().data(serde_json::json!({
+            "error_kind": "session_busy",
+            "message": error.to_string(),
+            "retryable": false,
+        }));
+    }
     let mut source = error.source();
     while let Some(cause) = source {
         if let Some(goal_error) = cause.downcast_ref::<aster_core::goal_control::GoalControlError>()

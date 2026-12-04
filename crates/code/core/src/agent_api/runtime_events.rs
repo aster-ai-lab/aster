@@ -577,7 +577,10 @@ fn should_bridge_agent_event(event: &AgentEvent) -> bool {
 fn is_terminal_runtime_event(event: &AgentEvent) -> bool {
     matches!(
         event,
-        AgentEvent::End { .. } | AgentEvent::Error { .. } | AgentEvent::ToolEffectUnresolved { .. }
+        AgentEvent::End { .. }
+            | AgentEvent::Error { .. }
+            | AgentEvent::RunCloseBlocked { .. }
+            | AgentEvent::ToolEffectUnresolved { .. }
     )
 }
 

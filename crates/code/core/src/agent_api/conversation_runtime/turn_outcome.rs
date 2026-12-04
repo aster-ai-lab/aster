@@ -33,13 +33,29 @@ pub(super) async fn settle_owned_capability_run(
         }
     }
     let closed = pinned.guard.close().await;
+    let incomplete = matches!(
+        closed,
+        Err(crate::capability::CapabilityRuntimeError::RunCloseIncomplete { .. })
+    );
     if let Err(error) = pinned
         .original
         .record_scope_close(run_admission::OriginalScopeKind::Fact, &closed)
     {
         return Err(anyhow::anyhow!("{error}; original result: {outcome:?}"));
     }
-    apply_capability_close(&pinned.parts, outcome, cancelled_before_cleanup, closed).await
+    apply_capability_close(&pinned.parts, outcome, cancelled_before_cleanup, closed)
+        .await
+        .map_err(|error| {
+            if incomplete {
+                let detail = pinned.guard.close_failure().unwrap_or_default();
+                let provider = crate::security::DefaultSecurityProvider::new();
+                error.context(crate::capability::RunCloseBlocked {
+                    detail: crate::security::sanitize_text(&provider, &detail),
+                })
+            } else {
+                error
+            }
+        })
 }
 
 pub(super) async fn apply_capability_close(
@@ -181,6 +197,9 @@ pub(super) fn combine_retention_failure(
 ) -> std::result::Result<AgentResult, anyhow::Error> {
     match outcome {
         Ok(_) => Err(anyhow::anyhow!("{stage} failed: {error}")),
+        Err(primary) if primary.is::<crate::capability::RunCloseBlocked>() => {
+            Err(primary.context(format!("{stage} also failed: {error}")))
+        }
         Err(primary) => Err(anyhow::anyhow!("{primary:#}; {stage} also failed: {error}")),
     }
 }

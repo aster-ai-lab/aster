@@ -1252,6 +1252,24 @@ fn core_error_to_acp_maps_all_goal_refusals_without_duplication() {
 }
 
 #[test]
+fn session_busy_admission_is_a_typed_refusal() {
+    let core_error = aster_core::CodeError::SessionBusy {
+        session_id: "busy-session".into(),
+    };
+    let error = super::goal_ext::core_error_to_acp(&core_error, crate::goal::GoalLanguage::English);
+
+    assert_eq!(error.code, acp::ErrorCode::InternalError);
+    assert_eq!(
+        error.data,
+        Some(serde_json::json!({
+            "error_kind": "session_busy",
+            "message": "Session 'busy-session' already has an active operation",
+            "retryable": false,
+        }))
+    );
+}
+
+#[test]
 fn turn_failure_to_acp_maps_completion_gate_and_tool_effect_unresolved_non_retryable() {
     for (msg, expected_kind, expected_code) in [
         (
