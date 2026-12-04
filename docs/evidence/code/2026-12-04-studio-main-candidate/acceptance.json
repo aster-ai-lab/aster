@@ -145,6 +145,112 @@
     "docxMarker": "合成样本 G347"
   },
   "docxPreview": {
+    "scrollComparisonControls": {
+      "workspacePaneTypes": {
+        "session": {
+          "session_id": "01a2417d-6f1a-7696-a96e-3a304f03168b",
+          "file_name": "周报.docx",
+          "fileSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+          "executableSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+          "rendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+          "appVersion": "0.2.5",
+          "syntheticConversationParagraphs": 55
+        },
+        "displayModeRefreshHz": 60.0,
+        "firstReadableFrameMs": 635.242,
+        "uniqueCompleteFrames": 2826,
+        "guardedScrollBursts": 12,
+        "wheelEventsPerBurst": 24,
+        "motionByPhase": {
+          "before-up": {
+            "medianChangedChatPerSecond": 37.52,
+            "maxMotionGapMs": 49.244,
+            "medianOfBurstMotionCadencePerSecond": 58.33
+          },
+          "before-down": {
+            "medianChangedChatPerSecond": 34.64,
+            "maxMotionGapMs": 50.306,
+            "medianOfBurstMotionCadencePerSecond": 44.93
+          },
+          "after-up": {
+            "medianChangedChatPerSecond": 34.14,
+            "maxMotionGapMs": 49.386,
+            "medianOfBurstMotionCadencePerSecond": 44.6
+          },
+          "after-down": {
+            "medianChangedChatPerSecond": 33.06,
+            "maxMotionGapMs": 34.375,
+            "medianOfBurstMotionCadencePerSecond": 44.77
+          },
+          "plain-up": {
+            "medianChangedChatPerSecond": 33.23,
+            "maxMotionGapMs": 33.98,
+            "medianOfBurstMotionCadencePerSecond": 30.36
+          },
+          "plain-down": {
+            "medianChangedChatPerSecond": 35.59,
+            "maxMotionGapMs": 50.095,
+            "medianOfBurstMotionCadencePerSecond": 59.16
+          }
+        },
+        "plainTextEditorVerifiedInAccessibility": true,
+        "plainTextScreenshotSha256": "c1ad9089e4e8a24260f6a55ecc2872a41bb441a0c41be4b43c9069eba2acbfda"
+      },
+      "inlineAndWorkspaceWord": {
+        "session": {
+          "session_id": "01a24182-432d-73e6-9ca2-0110f11c3f0f",
+          "file_name": "周报.docx",
+          "fileSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+          "executableSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+          "rendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+          "appVersion": "0.2.5",
+          "syntheticConversationParagraphs": 55,
+          "inlineWordPreview": true
+        },
+        "displayModeRefreshHz": 60.0,
+        "firstReadableFrameMs": 396.263,
+        "uniqueCompleteFrames": 1706,
+        "guardedScrollBursts": 8,
+        "wheelEventsPerBurst": 24,
+        "motionByPhase": {
+          "before-up": {
+            "medianChangedChatPerSecond": 38.02,
+            "maxMotionGapMs": 34.549,
+            "medianOfBurstMotionCadencePerSecond": 58.83
+          },
+          "before-down": {
+            "medianChangedChatPerSecond": 33.98,
+            "maxMotionGapMs": 50.264,
+            "medianOfBurstMotionCadencePerSecond": 44.91
+          },
+          "after-up": {
+            "medianChangedChatPerSecond": 36.73,
+            "maxMotionGapMs": 48.783,
+            "medianOfBurstMotionCadencePerSecond": 44.55
+          },
+          "after-down": {
+            "medianChangedChatPerSecond": 30.95,
+            "maxMotionGapMs": 50.474,
+            "medianOfBurstMotionCadencePerSecond": 44.94
+          }
+        },
+        "bothPreviewsInWindowImages": [
+          {
+            "image": "opened.png",
+            "sha256": "43336575cdc8c126be9370f055b22c71ada7e4dab593e13ad28f48418aeb1d82"
+          },
+          {
+            "image": "after-up-1.png",
+            "sha256": "aa0faa0618bd8ff66a8466bce9d2c6d58eb2ea789c995f37d07ca3497322e7d6"
+          },
+          {
+            "image": "after-up-2.png",
+            "sha256": "aa0faa0618bd8ff66a8466bce9d2c6d58eb2ea789c995f37d07ca3497322e7d6"
+          }
+        ],
+        "deepAccessibilitySnapshotsDuringPostOpenScroll": 0
+      }
+    },
     "displayTimestampComparison": {
       "published": {
         "session": {

@@ -10,6 +10,10 @@ The synthetic weekly report had readable text in the visual capture 708.49 ms af
 
 For #347, a paired native replay opened the same generated report in the public 0.2.3 app and the signed DMG copy on a 60 Hz display. The first frame with readable report text arrived 2,506.00 ms after the physical double-click in 0.2.3 and 557.81 ms in the 0.2.5 candidate. The first Accessibility marker arrived at 10,621.25 ms and 1,476.65 ms, respectively. ScreenCaptureKit reported 2,003 complete window frames for the public run and 1,452 for the candidate run. In the candidate, the median rate of chat-region changes dropped from 38.61 to 33.12 per second upward and from 38.07 to 34.36 downward after opening the preview. The longest gap between visible chat changes rose from 49.93 ms to 50.66 ms. [Word preview report](https://github.com/aster-ai-lab/aster/issues/347) · [Window-server display timestamps](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime)
 
+Two additional signed-candidate runs exercised the scroll path. The first used the same workspace pane for the file list, plain text, and Word. The maximum gaps between changes in the chat region were 50.31, 50.10, and 49.39 ms, respectively, across 12 guarded bursts. The median rates for plain text and Word were 33.23 and 34.14 changes per second upward, and 35.59 and 33.06 downward. The directional results leave the source of the remaining variation unconfirmed.
+
+The second run loaded the same DOCX inline in chat and in the workspace pane. Three window images showed the report marker and body in both panes. The workspace preview was first readable at 396.26 ms. Across eight guarded bursts, the largest chat-region update gap was 50.26 ms with the inline preview alone and 50.47 ms with both previews. The median rates declined from 38.02 to 36.73 changes per second upward and from 33.98 to 30.95 downward after opening the workspace pane. This run measured scrolling without deep Accessibility snapshots. An earlier run reached the visible Word pane but timed out while requesting the full Accessibility tree.
+
 For #324, two Accessibility snapshots of the signed application in a fresh profile showed the workbench composer without the consolidated macOS permission dialog. Native on-demand checks are recorded with the source-built microphone, screen capture and Accessibility tests. [On-demand permission receipts](../2026-12-04-feature-permissions/OUTCOME.md)
 
 The public macOS ARM64 0.2.3 DMG matched the GitHub Release digest. In a fresh profile seeded with the previously verified signed registry snapshot at timestamp version 39, the installed application showed the component preparation and completion dialogs and the consolidated permission dialog. The visible Model Services list showed `外部对话` for xAI and `模型社区` for ModelScope. Both labels appeared in the same window capture. [Public macOS release](https://github.com/aster-ai-lab/aster/releases/tag/v0.2.3) · [Permissions report](https://github.com/aster-ai-lab/aster/issues/324) · [Provider naming report](https://github.com/aster-ai-lab/aster/issues/325)
@@ -120,6 +124,18 @@ The Word replay rebuilt the native host and verified the exact renderer and pack
 zsh "$word_run/run-pair.sh" "$word_run"
 python3.12 -B "$word_run/analyze-presented.py" "$word_run/official"
 python3.12 -B "$word_run/analyze-presented.py" "$word_run/signed"
+```
+
+The plain-text control used `word-plain-text-control.vrtRHIyj`. The dual-preview run used `word-both-previews.oJL9twAT`. Both ran the same sealed DMG copy after a fresh native build on the same checkout.
+
+```sh
+CARGO_BUILD_JOBS=4 just build-studio aster
+python3.12 -B "$control_run/replay.py" "$control_run/test" \
+  "$dmg_run/Installed Applications/Aster.app" signed "$DMG" \
+  "$candidate/completed-main-candidate-acceptance.json"
+python3.12 -B "$control_run/analyze-presented.py" "$control_run/test"
+xcrun swift "$dual_run/check-visible.swift" "$dual_run/test/opened.png" \
+  "$dual_run/test/after-up-1.png" "$dual_run/test/after-up-2.png"
 ```
 
 The provider store replay used `/private/tmp/aster-installed-provider.kzOekjx6` with private directories, a disposable profile and a loopback model catalog and health endpoint. It verified the exact DMG copy, Developer ID signature and stapled ticket before launch.
