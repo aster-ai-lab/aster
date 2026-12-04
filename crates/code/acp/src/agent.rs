@@ -1092,6 +1092,7 @@ fn note_tool_row(painted: &mut HashSet<String>, id: &str) -> ToolRowPaint {
 struct TurnState {
     observer: Option<crate::run_observation::Observer>,
     turn_failure: Option<String>,
+    run_close_blocked: bool,
     prior_verification_pending: bool,
     reconciliation: Option<aster_core::harness_loop::ToolEffectUnresolved>,
     saw_text: bool,

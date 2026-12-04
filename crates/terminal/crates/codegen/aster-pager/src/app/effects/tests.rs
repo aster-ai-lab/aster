@@ -3278,6 +3278,30 @@ fn reconciliation_wire_kind_never_recommends_resend_even_with_unrecognized_text(
 }
 
 #[test]
+fn run_close_blocked_wire_error_preserves_the_reason_without_suggesting_retry() {
+    let reason = "Capability Run close was incomplete. The session retains the run permit. Effect background-process-settlement: sandbox omitted a known background exit code";
+    let error = acp::Error::internal_error().data(serde_json::json!({
+        "error_kind": "run_close_blocked",
+        "message": reason,
+        "retryable": false,
+    }));
+
+    assert_eq!(format_acp_error(&error, false), reason);
+}
+
+#[test]
+fn session_busy_wire_error_explains_admission_refusal_without_suggesting_retry() {
+    let reason = "Session 'busy-session' already has an active operation";
+    let error = acp::Error::internal_error().data(serde_json::json!({
+        "error_kind": "session_busy",
+        "message": reason,
+        "retryable": false,
+    }));
+
+    assert_eq!(format_acp_error(&error, false), reason);
+}
+
+#[test]
 fn reconciliation_wire_kind_keeps_the_kernel_sentence() {
     let raw = "tool_effect_unresolved: 1 invocation obligation(s) require identity-bound reconciliation; local scans, final text, and ordinary waivers cannot discharge them.";
     let error = acp::Error::internal_error().data(serde_json::json!({

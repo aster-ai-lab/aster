@@ -51,7 +51,7 @@ fn package_binding() -> PackageBindingV1 {
         "0.1.0",
         7,
         generation_digest,
-        "sha256:1e0f0a0162f5b290887ade8886af69fbba4548c863df026178e3550c77813455",
+        "sha256:37b528e115cde4347055b19f974c7e555bf45883ed8805e70f81b39f77296875",
         knowledge,
         PackageContextLimits::default(),
     )
@@ -327,12 +327,28 @@ fn representative_events() -> Vec<EventCase> {
             json!("failed"),
         ),
         case(
+            "run_close_blocked",
+            AgentEvent::RunCloseBlocked {
+                message: "Run cleanup failed and its permit is still held".into(),
+            },
+            "message",
+            json!("Run cleanup failed and its permit is still held"),
+        ),
+        case(
             "prior_verification_pending",
             AgentEvent::PriorVerificationPending {
                 message: "previous work awaits verification".into(),
             },
             "message",
             json!("previous work awaits verification"),
+        ),
+        case(
+            "fact_log_byte_limit",
+            AgentEvent::FactLogByteLimit {
+                message: "fact log byte limit reached".into(),
+            },
+            "message",
+            json!("fact log byte limit reached"),
         ),
         case(
             "tool_effect_unresolved",
@@ -800,6 +816,17 @@ fn pending_verification_projects_a_status_with_the_original_diagnostic() {
         AgentEventProjectionV1::from(envelope).error.as_deref(),
         Some("Earlier workspace changes await verification")
     );
+}
+
+#[test]
+fn run_close_blocked_projects_the_original_diagnostic() {
+    let message = "Run cleanup failed and its permit is still held";
+    let event = AgentEvent::RunCloseBlocked {
+        message: message.into(),
+    };
+    let projection = AgentEventProjectionV1::try_from(&event).unwrap();
+    assert_eq!(projection.event_type, "run_close_blocked");
+    assert_eq!(projection.error.as_deref(), Some(message));
 }
 
 #[test]

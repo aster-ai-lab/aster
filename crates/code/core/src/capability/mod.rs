@@ -77,6 +77,7 @@ pub use run_binding::{
     RunCapabilityBindingError, RunCapabilityBindingV1, RunUseCapabilityGenerationV1,
     CAPABILITY_CEILING_DIGEST_DOMAIN, RUN_CAPABILITY_BINDING_SCHEMA,
 };
+pub(crate) use runtime::RunCloseBlocked;
 pub use runtime::{
     CapabilityRuntimeError, SessionCapabilityBatch, SessionCapabilityRun, UseGenerationLeaseError,
     UseGenerationLeaseProvider,

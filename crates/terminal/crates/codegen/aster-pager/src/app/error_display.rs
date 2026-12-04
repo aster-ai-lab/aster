@@ -31,6 +31,8 @@ pub(crate) enum WireErrorType {
     ToolEffectUnresolved,
     ToolProgressBlocked,
     PriorVerificationPending,
+    RunCloseBlocked,
+    SessionBusy,
     GoalPlanRequired,
     GoalPaused,
     GoalRefused,
@@ -51,6 +53,8 @@ impl WireErrorType {
             "tool_effect_unresolved" => Self::ToolEffectUnresolved,
             "run.tool_refusal_cycle" | "run.tool_state_cycle" => Self::ToolProgressBlocked,
             "prior_verification_pending" => Self::PriorVerificationPending,
+            "run_close_blocked" => Self::RunCloseBlocked,
+            "session_busy" => Self::SessionBusy,
             "goal_plan_required" => Self::GoalPlanRequired,
             "goal_paused" => Self::GoalPaused,
             "goal_refused" | "goal_waiting" | "goal.evidence_stale" => Self::GoalRefused,
@@ -183,6 +187,14 @@ pub(crate) fn format_request_failure(
     error_type: Option<WireErrorType>,
     raw: &str,
 ) -> FormattedRequestFailure {
+    if let Some(wire @ (WireErrorType::RunCloseBlocked | WireErrorType::SessionBusy)) = error_type {
+        return FormattedRequestFailure {
+            status: None,
+            headline: crate::app::effects::sanitize_user_error(raw),
+            detail: String::new(),
+            wire,
+        };
+    }
     // The kernel sentence already says what happened and what would close it.
     // Truncating it, replacing it, or appending a retry hides the cause:
     // sending again does not bind a Passed verification, and it does not

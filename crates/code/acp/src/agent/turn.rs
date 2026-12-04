@@ -341,6 +341,10 @@ impl AsterCodeAgent {
             AgentEvent::Error { message } => {
                 state.turn_failure = Some(message);
             }
+            AgentEvent::RunCloseBlocked { message } => {
+                state.turn_failure = Some(message);
+                state.run_close_blocked = true;
+            }
             AgentEvent::PriorVerificationPending { message } => {
                 state.turn_failure = Some(message);
                 state.prior_verification_pending = true;
@@ -725,7 +729,13 @@ impl AsterCodeAgent {
             "stream_turn_tail"
         );
         if let Some(message) = state.turn_failure {
-            let error = if let Some(error) = state.reconciliation {
+            let error = if state.run_close_blocked {
+                acp::Error::internal_error().data(serde_json::json!({
+                    "error_kind": "run_close_blocked",
+                    "message": message,
+                    "retryable": false,
+                }))
+            } else if let Some(error) = state.reconciliation {
                 reconciliation_error(&error)
             } else if state.prior_verification_pending {
                 acp::Error::new(-32041, "Previous workspace changes await verification").data(

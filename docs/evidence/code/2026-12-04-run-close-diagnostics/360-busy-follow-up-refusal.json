@@ -1,0 +1,28 @@
+{
+  "terminalDimensions": "124x37",
+  "beforePairBuildId": "aster-cli-pair-v1:1b14e2dea68489cb07f7a7badc9048c8ae7c108c:aarch64-apple-darwin",
+  "afterBuildIds": {
+    "aster": "aster-cli-pair-v1:e5d26fe9e8cffa30f748f69636a4dafad474ceaa:aarch64-apple-darwin",
+    "aster-acp": "aster-cli-pair-v1:e5d26fe9e8cffa30f748f69636a4dafad474ceaa:aarch64-apple-darwin"
+  },
+  "terminalBefore": [
+    "Turn failed in 0.0s: Request failed: Session '01a23c8b-1bb6-75d9-bc26-d74f212cd53d' already has an active",
+    "operation. Try sending again."
+  ],
+  "terminalAfter": [
+    "Turn failed in 0.0s: Session '01a23c94-493a-7041-8568-53aa4f633fd1' already has an active operation"
+  ],
+  "afterResponding": false,
+  "afterIdleComposer": true,
+  "wireFirstFailure": {
+    "error_kind": "run_close_blocked",
+    "message": "Capability Run close was incomplete. The session retains the run permit. Task background-2c2400e8-dfe4-4deb-bf43-7d31266dc1be: sandbox omitted a known background exit code (scope session/active/run/active)",
+    "retryable": false
+  },
+  "wireFollowUpRefusal": {
+    "error_kind": "session_busy",
+    "message": "Session 'e74a4181-eb96-47e7-ba25-ff8d2f8233b9' already has an active operation",
+    "retryable": false
+  },
+  "listenerClosedBeforeFollowUp": true
+}

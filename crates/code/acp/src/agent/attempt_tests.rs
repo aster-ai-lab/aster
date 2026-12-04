@@ -209,19 +209,19 @@ async fn interactive_and_unattended_entries_fail_closed_on_eof_and_worker_failur
 }
 
 #[tokio::test]
-async fn interactive_error_eof_releases_prompt_without_waiting_for_pending_run() {
+async fn interactive_run_close_error_eof_releases_prompt_without_waiting_for_pending_run() {
     let fixture = Fixture::new().await;
     let turn_lock = Arc::new(tokio::sync::Mutex::new(()));
     let permit = Arc::clone(&turn_lock).lock_owned().await;
     let worker = tokio::spawn(std::future::pending::<()>());
-    let reason = "Capability Run close was incomplete (child scopes failed: 1)";
+    let reason = "Capability Run close was incomplete. The session retains the run permit. Effect background-process-settlement: sandbox omitted a known background exit code";
     let result = tokio::time::timeout(
         std::time::Duration::from_millis(500),
         fixture.agent.drain_turn(
             &fixture.session_id,
             &fixture.session,
             fixture.stream(
-                vec![AgentEvent::Error {
+                vec![AgentEvent::RunCloseBlocked {
                     message: reason.into(),
                 }],
                 worker,
@@ -235,7 +235,14 @@ async fn interactive_error_eof_releases_prompt_without_waiting_for_pending_run()
     .await
     .expect("an Error followed by EOF must not wait for the retained public guardian");
     let error = result.expect_err("failed Run close must fail the ACP prompt");
-    assert!(format!("{error:?}").contains(reason), "{error:?}");
+    assert_eq!(
+        error.data,
+        Some(serde_json::json!({
+            "error_kind": "run_close_blocked",
+            "message": reason,
+            "retryable": false,
+        }))
+    );
     assert!(
         turn_lock.try_lock().is_ok(),
         "the terminal error must release the ACP prompt permit"

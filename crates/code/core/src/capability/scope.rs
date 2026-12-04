@@ -183,10 +183,10 @@ impl ScopeInner {
         Ok(())
     }
 
-    async fn close(&self) -> Result<ScopeCloseReport, CapabilityScopeError> {
-        let report = self.supervisor.close().await?;
+    async fn close(&self) -> Result<super::supervisor::ScopeCloseOutcome, CapabilityScopeError> {
+        let outcome = self.supervisor.close_with_diagnostic().await?;
         self.detach_from_parent();
-        Ok(report)
+        Ok(outcome)
     }
 
     fn set_parent_registration(&self, supervisor: Weak<SupervisorInner>, id: u64) {
@@ -238,7 +238,9 @@ impl SupervisedChild for ChildScopeOwner {
         self.inner.supervisor.cancel();
     }
 
-    async fn close(self: Box<Self>) -> Result<ScopeCloseReport, CapabilityScopeError> {
+    async fn close(
+        self: Box<Self>,
+    ) -> Result<super::supervisor::ScopeCloseOutcome, CapabilityScopeError> {
         self.inner.close().await
     }
 }
@@ -770,7 +772,11 @@ impl<K: ScopeKind> CapabilityScope<K> {
     }
 
     pub async fn close(&self) -> Result<ScopeCloseReport, CapabilityScopeError> {
-        self.inner.close().await
+        Ok(self.inner.close().await?.report)
+    }
+
+    pub(super) fn close_failure(&self) -> Option<String> {
+        self.inner.supervisor.close_failure()
     }
 
     fn create_child<C: ScopeKind>(

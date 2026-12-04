@@ -240,6 +240,9 @@ pub fn sanitize_agent_event(
         AgentEvent::Error { message } => AgentEvent::Error {
             message: text(provider, message),
         },
+        AgentEvent::RunCloseBlocked { message } => AgentEvent::RunCloseBlocked {
+            message: text(provider, message),
+        },
         AgentEvent::ConfirmationRequired {
             tool_id,
             tool_name,

@@ -201,6 +201,7 @@ impl AgentEventStreamSanitizer {
                     }
                     AgentEvent::End { .. }
                     | AgentEvent::Error { .. }
+                    | AgentEvent::RunCloseBlocked { .. }
                     | AgentEvent::ToolEffectUnresolved { .. } => {
                         self.take_all(&mut ready);
                         self.active_turn = None;
