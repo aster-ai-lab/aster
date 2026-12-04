@@ -6,6 +6,12 @@ Both cases captured compaction anchors at sequences 13 and 35. Controlled input 
 
 The earlier writer left zero bindings for those retained lines. The fixed ACP named anchor 35 and the two missing identities. Explicit compaction recovered the same session, and its next turn returned `end_turn`. Both fixtures preserved the original workspace file bytes.
 
+## Published Linux controls
+
+The official Linux ARM64 CLI 0.5.0 bundle verified its GitHub asset digest, binary checksums, and shared build identity. Its ACP 9.4.0 produced `-32603` with `fact schema: retained tool results have no original calls` after a cold resume of the pruned fixture. The matching unpruned control returned `end_turn`. The pruned fixture retained the same ordered pair of line digests as the fixed replay. [CLI 0.5.0](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.5.0)
+
+The separately published ACP 9.3.0 Linux musl ARM64 binary produced the same schema error when the fixture continued in one ACP process. Its unpruned control returned `end_turn`. An interrupted cold-resume variant encountered an unknown required `compaction.pruned` fact while loading the session. The Linux ARM64 CLI 0.3.9 bundle verified as a different pair, with bundled ACP 9.2.7. Its cold-resume control passed before pruning and encountered the same load error after pruning. [Standalone ACP 9.3.0](https://github.com/aster-ai-lab/aster/releases/tag/aster-acp-v9.3.0) · [CLI 0.3.9](https://github.com/aster-ai-lab/aster/releases/tag/aster-cli-v0.3.9)
+
 ## Reproduce
 
 The Ubuntu workspace came from `git archive` for the pinned parent and Studio revisions. The isolated native test used the existing byte-limit fixture and its loopback provider. The locked pair build took 4 minutes 43 seconds. Both native replays exited zero.
@@ -22,6 +28,14 @@ python3 -B "$vm_run/probe/363-native-fixed.py" "$vm_run/probe" "$vm_run/qualifie
 # The second script builds its helper with the earlier Effect crate.
 cargo build --locked --offline -p aster-effect
 python3 -B "$vm_run/probe/363-native-fixed.py" "$vm_run/legacy-probe" "$vm_run/qualified" "$vm_run/legacy-replayed" legacy
+
+# Published Linux replays from the same Ubuntu source directory.
+python3 -B "$published_run/363-real-facts.py" "$vm_run/legacy-probe" "$released_pair" "$control_run" control
+python3 -B "$published_run/363-real-facts.py" "$vm_run/legacy-probe" "$released_pair" "$pruned_run" pruned
+python3 -B "$original_run/363-native-same-process.py" "$vm_run/legacy-probe" \
+  "$standalone_acp" "$original_control_run" control
+python3 -B "$original_run/363-native-same-process.py" "$vm_run/legacy-probe" \
+  "$standalone_acp" "$original_pruned_run" pruned
 ```
 
 ## Explicitly not claimed
