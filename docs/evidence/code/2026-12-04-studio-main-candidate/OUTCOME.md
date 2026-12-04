@@ -8,6 +8,8 @@ The same notarized DMG was mounted read-only and its application copied into an 
 
 The synthetic weekly report had readable text in the visual capture 708.49 ms after the open action. The first Accessibility snapshot containing the marker arrived at 1,543.77 ms. All eight scroll bursts yielded 1,440 window samples. The median changing samples per second before and after opening were 47.025 and 47.78 upward, and 47.155 and 46.005 downward.
 
+For #347, a paired native replay opened the same generated report in the public 0.2.3 app and the signed DMG copy on a 60 Hz display. The first frame with readable report text arrived 2,506.00 ms after the physical double-click in 0.2.3 and 557.81 ms in the 0.2.5 candidate. The first Accessibility marker arrived at 10,621.25 ms and 1,476.65 ms, respectively. ScreenCaptureKit reported 2,003 complete window frames for the public run and 1,452 for the candidate run. In the candidate, the median rate of chat-region changes dropped from 38.61 to 33.12 per second upward and from 38.07 to 34.36 downward after opening the preview. The longest gap between visible chat changes rose from 49.93 ms to 50.66 ms. [Word preview report](https://github.com/aster-ai-lab/aster/issues/347) · [Window-server display timestamps](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime)
+
 For #324, two Accessibility snapshots of the signed application in a fresh profile showed the workbench composer without the consolidated macOS permission dialog. Native on-demand checks are recorded with the source-built microphone, screen capture and Accessibility tests. [On-demand permission receipts](../2026-12-04-feature-permissions/OUTCOME.md)
 
 The public macOS ARM64 0.2.3 DMG matched the GitHub Release digest. In a fresh profile seeded with the previously verified signed registry snapshot at timestamp version 39, the installed application showed the component preparation and completion dialogs and the consolidated permission dialog. The visible Model Services list showed `外部对话` for xAI and `模型社区` for ModelScope. Both labels appeared in the same window capture. [Public macOS release](https://github.com/aster-ai-lab/aster/releases/tag/v0.2.3) · [Permissions report](https://github.com/aster-ai-lab/aster/issues/324) · [Provider naming report](https://github.com/aster-ai-lab/aster/issues/325)
@@ -19,6 +21,8 @@ The installed provider settings showed xAI and 魔搭社区. A loopback upstream
 For #326, a separate replay opened the signed DMG copy with LaunchServices. It blocked the temporary provider ACL write in an isolated profile. The form kept the provider name and both endpoints, and displayed `无法访问模型服务配置。请检查配置目录的读写权限，然后重试。` The native response was HTTP 400 with `provider_store_unavailable`. The existing ACL hash stayed the same and the fixture saw zero upstream requests. Once the obstruction was removed, the same form saved one provider. The loopback received one model-list request and one successful model health check. The selected model and both endpoints persisted through a native store reload, and the pre-existing control provider was still present. [Provider save report](https://github.com/aster-ai-lab/aster/issues/326) · [Source-built write failure](../2026-12-04-provider-store-save/OUTCOME.md)
 
 The daily scheduler confirmation saved 20:39 JST as 11:39 UTC. The task appeared in Automation without a renderer reload. The one-shot case prepared an unsent recovery draft after the initial confirmation produced no save, then saved exactly one task after a new confirmed turn. Its scheduler executed the task once, stored the expected reply and left the task disabled. A loopback ACP wire recheck with the exact image from issue #364 preserved the original bytes and sent `image/webp`.
+
+For #356, two fresh-profile replays submitted confirmation of the same 20:39 JST daily task. In each run the loopback model ended the turn before issuing a creation call. Both native task lists remained empty. The public 0.2.3 app showed the form as submitted with no recovery action in six Accessibility samples. The installed 0.2.5 candidate displayed the missing-result explanation and `核对并继续` in all seven samples. [Confirmation report](https://github.com/aster-ai-lab/aster/issues/356)
 
 The one-minute cron and interval cases each completed before pausing, then completed again on resume. The paused detail stayed paused after reopening. Detail, list and MCP records all omitted the next run while paused. Opening finished history showed zero recovery notices across 138 sampled frames with the provider enabled. The disabled-provider control showed the expected recovery notice in 57 of 69 frames and retained the earlier reply. The reused interval session retained both scheduled replies in the same session and saved a manual follow-up there. The initial reuse replay stopped at the manual follow-up because its input helper was missing from the fixture directory. With the existing helper in place, the full replay passed. [Pause details](https://github.com/aster-ai-lab/aster/issues/357) · [Scheduled history](https://github.com/aster-ai-lab/aster/issues/358)
 
@@ -99,6 +103,25 @@ CARGO_BUILD_JOBS=4 just build-studio aster
 python3.12 -B "$baseline_run/replay.py" "$baseline_run" "$published_app" "$published_dmg" "$registry_fixture"
 ```
 
+The confirmation comparison used the exact public package and signed DMG copy. The fixtures ran under `/private/tmp/aster-published-356.sP5jrc1W`.
+
+```sh
+CARGO_BUILD_JOBS=4 just build-studio aster
+python3.12 -B "$confirmation_run/confirm.py" "$confirmation_run/test" "$published_app" daily \
+  "$published_dmg" "$baseline_run"
+python3.12 -B "$confirmation_run/current-confirm.py" "$confirmation_run/current-test" \
+  "$dmg_run/Installed Applications/Aster.app" daily "$DMG" \
+  "$candidate/completed-main-candidate-acceptance.json"
+```
+
+The Word replay rebuilt the native host and verified the exact renderer and package hashes for each application. Capture ran at the display's native refresh rate and used ScreenCaptureKit display timestamps. Each run sent eight guarded 24-event scroll bursts. Each rate uses the burst duration plus 80 ms and counts reported frames whose conversation crop changed. The replay directory was `word-presented-frames.NJr4I3sq` under `candidate`.
+
+```sh
+zsh "$word_run/run-pair.sh" "$word_run"
+python3.12 -B "$word_run/analyze-presented.py" "$word_run/official"
+python3.12 -B "$word_run/analyze-presented.py" "$word_run/signed"
+```
+
 The provider store replay used `/private/tmp/aster-installed-provider.kzOekjx6` with private directories, a disposable profile and a loopback model catalog and health endpoint. It verified the exact DMG copy, Developer ID signature and stapled ticket before launch.
 
 ```sh
@@ -112,4 +135,4 @@ The upgrade replay compared the published 0.2.2 ZIP with the recorded stable-cha
 
 ## Explicitly not claimed
 
-Public-channel publication and download replay, Windows signing and native shortcut acceptance, the original #347 document, the historical #336 conversation and B13 logs, and same-input live GLM performance remain pending. The public 0.2.3 baseline used a previously verified signed registry snapshot. The provider store replay used a loopback service and an injected local write failure. Scroll measurements count sampled content changes. Display states between samples and the compositor frame rate remain unmeasured.
+Public-channel publication and download replay, Windows signing and native shortcut acceptance, the original #347 document, the historical #336 conversation and B13 logs, and same-input live GLM performance remain pending. The public 0.2.3 baseline used a previously verified signed registry snapshot. The provider store replay used a loopback service and an injected local write failure. The confirmation comparison used the same controlled loopback response and stopped at the recovery action. The Word comparison measures visible motion in the conversation region on one 60 Hz display. Physical scanout and display states between captured frames remain unmeasured.

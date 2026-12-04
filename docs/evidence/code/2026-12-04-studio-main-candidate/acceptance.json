@@ -145,6 +145,354 @@
     "docxMarker": "合成样本 G347"
   },
   "docxPreview": {
+    "displayTimestampComparison": {
+      "published": {
+        "session": {
+          "session_id": "01a24175-8a22-75cf-b1d4-66a0564941fb",
+          "file_name": "周报.docx",
+          "fileSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+          "executableSha256": "e4ac86e3a831d545223933d3f2c3d6333d663b2c7ffb84790ee216e77ac5f062",
+          "rendererSha256": "65fdf68ab9307b2520a03d07907fcd187cd1fee4c65ebaf08741f60cd369577b",
+          "appVersion": "0.2.3",
+          "syntheticConversationParagraphs": 55
+        },
+        "displayModeRefreshHz": 60.0,
+        "maximumFramesPerSecond": 60,
+        "captureMinimumFrameIntervalNs": 0,
+        "statusCounts": {
+          "0": 2003
+        },
+        "uniqueCompleteFrames": 2003,
+        "medianCaptureCallbackAfterDisplayMs": 0.327,
+        "timestampOrder": "ScreenCaptureKit display time converted to macOS host uptime",
+        "gestureOrigin": "second physical mouse-down dispatch",
+        "firstReadableFrameMs": 2506.0,
+        "firstReadableFrameFeatures": [
+          "G347",
+          "本周概况"
+        ],
+        "priorObservedFrameMs": 2489.771,
+        "firstAccessibilityMarkerMs": 10621.25,
+        "scroll": [
+          {
+            "action": "before-up-1",
+            "inputEvents": 24,
+            "inputDurationMs": 490.652,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.58,
+            "changedChatFrames": 24,
+            "changedChatPerSecond": 42.06,
+            "motionCadencePerSecond": 59.06,
+            "medianMotionGapMs": 16.931,
+            "largestMotionGapMs": 33.819,
+            "largestCompleteGapMs": 17.74,
+            "firstChangeFromInputMs": 41.409,
+            "lastChangeBeforeWindowEndMs": 46.016
+          },
+          {
+            "action": "before-down-1",
+            "inputEvents": 24,
+            "inputDurationMs": 485.032,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 60.17,
+            "changedChatFrames": 21,
+            "changedChatPerSecond": 37.17,
+            "motionCadencePerSecond": 58.91,
+            "medianMotionGapMs": 16.975,
+            "largestMotionGapMs": 33.875,
+            "largestCompleteGapMs": 17.852,
+            "firstChangeFromInputMs": 56.868,
+            "lastChangeBeforeWindowEndMs": 74.513
+          },
+          {
+            "action": "before-up-2",
+            "inputEvents": 24,
+            "inputDurationMs": 487.811,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.88,
+            "changedChatFrames": 17,
+            "changedChatPerSecond": 29.94,
+            "motionCadencePerSecond": 30.06,
+            "medianMotionGapMs": 33.268,
+            "largestMotionGapMs": 50.374,
+            "largestCompleteGapMs": 17.875,
+            "firstChangeFromInputMs": 57.261,
+            "lastChangeBeforeWindowEndMs": 60.156
+          },
+          {
+            "action": "before-down-2",
+            "inputEvents": 24,
+            "inputDurationMs": 494.548,
+            "capturedComplete": 35,
+            "capturedCompletePerSecond": 60.92,
+            "changedChatFrames": 21,
+            "changedChatPerSecond": 36.55,
+            "motionCadencePerSecond": 59.49,
+            "medianMotionGapMs": 16.811,
+            "largestMotionGapMs": 34.032,
+            "largestCompleteGapMs": 17.801,
+            "firstChangeFromInputMs": 58.137,
+            "lastChangeBeforeWindowEndMs": 50.201
+          },
+          {
+            "action": "after-up-1",
+            "inputEvents": 24,
+            "inputDurationMs": 493.145,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.32,
+            "changedChatFrames": 19,
+            "changedChatPerSecond": 33.15,
+            "motionCadencePerSecond": 30.47,
+            "medianMotionGapMs": 32.819,
+            "largestMotionGapMs": 33.705,
+            "largestCompleteGapMs": 18.068,
+            "firstChangeFromInputMs": 50.688,
+            "lastChangeBeforeWindowEndMs": 56.941
+          },
+          {
+            "action": "after-down-1",
+            "inputEvents": 24,
+            "inputDurationMs": 489.538,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.7,
+            "changedChatFrames": 21,
+            "changedChatPerSecond": 36.87,
+            "motionCadencePerSecond": 58.69,
+            "medianMotionGapMs": 17.038,
+            "largestMotionGapMs": 50.169,
+            "largestCompleteGapMs": 19.277,
+            "firstChangeFromInputMs": 40.419,
+            "lastChangeBeforeWindowEndMs": 45.542
+          },
+          {
+            "action": "after-up-2",
+            "inputEvents": 24,
+            "inputDurationMs": 486.488,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 60.02,
+            "changedChatFrames": 21,
+            "changedChatPerSecond": 37.07,
+            "motionCadencePerSecond": 59.8,
+            "medianMotionGapMs": 16.723,
+            "largestMotionGapMs": 33.826,
+            "largestCompleteGapMs": 18.735,
+            "firstChangeFromInputMs": 57.496,
+            "lastChangeBeforeWindowEndMs": 75.62
+          },
+          {
+            "action": "after-down-2",
+            "inputEvents": 24,
+            "inputDurationMs": 495.041,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.13,
+            "changedChatFrames": 17,
+            "changedChatPerSecond": 29.56,
+            "motionCadencePerSecond": 30.44,
+            "medianMotionGapMs": 32.848,
+            "largestMotionGapMs": 50.007,
+            "largestCompleteGapMs": 18.303,
+            "firstChangeFromInputMs": 58.713,
+            "lastChangeBeforeWindowEndMs": 50.161
+          }
+        ],
+        "motionByPhase": {
+          "before-up": {
+            "medianChangedChatPerSecond": 36.0,
+            "maxMotionGapMs": 50.374,
+            "medianOfBurstMotionCadencePerSecond": 44.56
+          },
+          "before-down": {
+            "medianChangedChatPerSecond": 36.86,
+            "maxMotionGapMs": 34.032,
+            "medianOfBurstMotionCadencePerSecond": 59.2
+          },
+          "after-up": {
+            "medianChangedChatPerSecond": 35.11,
+            "maxMotionGapMs": 33.826,
+            "medianOfBurstMotionCadencePerSecond": 45.13
+          },
+          "after-down": {
+            "medianChangedChatPerSecond": 33.21,
+            "maxMotionGapMs": 50.169,
+            "medianOfBurstMotionCadencePerSecond": 44.56
+          }
+        },
+        "previewScreenshotSha256": "51d9dbcd27e695888f73260fb494f4898ec32a67bca08d86554d65b761da494a"
+      },
+      "notarizedCandidate": {
+        "session": {
+          "session_id": "01a24174-ebdd-7278-9c47-c8fd1cdf6ef9",
+          "file_name": "周报.docx",
+          "fileSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+          "executableSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+          "rendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+          "appVersion": "0.2.5",
+          "syntheticConversationParagraphs": 55
+        },
+        "displayModeRefreshHz": 60.0,
+        "maximumFramesPerSecond": 60,
+        "captureMinimumFrameIntervalNs": 0,
+        "statusCounts": {
+          "0": 1452
+        },
+        "uniqueCompleteFrames": 1452,
+        "medianCaptureCallbackAfterDisplayMs": 0.317,
+        "timestampOrder": "ScreenCaptureKit display time converted to macOS host uptime",
+        "gestureOrigin": "second physical mouse-down dispatch",
+        "firstReadableFrameMs": 557.811,
+        "firstReadableFrameFeatures": [
+          "G347",
+          "本周概况"
+        ],
+        "priorObservedFrameMs": 540.692,
+        "firstAccessibilityMarkerMs": 1476.651,
+        "scroll": [
+          {
+            "action": "before-up-1",
+            "inputEvents": 24,
+            "inputDurationMs": 482.77,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 60.42,
+            "changedChatFrames": 23,
+            "changedChatPerSecond": 40.87,
+            "motionCadencePerSecond": 58.88,
+            "medianMotionGapMs": 16.985,
+            "largestMotionGapMs": 33.546,
+            "largestCompleteGapMs": 17.719,
+            "firstChangeFromInputMs": 40.904,
+            "lastChangeBeforeWindowEndMs": 55.388
+          },
+          {
+            "action": "before-down-1",
+            "inputEvents": 24,
+            "inputDurationMs": 493.402,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.3,
+            "changedChatFrames": 23,
+            "changedChatPerSecond": 40.11,
+            "motionCadencePerSecond": 59.54,
+            "medianMotionGapMs": 16.795,
+            "largestMotionGapMs": 33.995,
+            "largestCompleteGapMs": 17.506,
+            "firstChangeFromInputMs": 57.701,
+            "lastChangeBeforeWindowEndMs": 48.967
+          },
+          {
+            "action": "before-up-2",
+            "inputEvents": 24,
+            "inputDurationMs": 497.825,
+            "capturedComplete": 35,
+            "capturedCompletePerSecond": 60.57,
+            "changedChatFrames": 21,
+            "changedChatPerSecond": 36.34,
+            "motionCadencePerSecond": 59.16,
+            "medianMotionGapMs": 16.902,
+            "largestMotionGapMs": 49.357,
+            "largestCompleteGapMs": 17.361,
+            "firstChangeFromInputMs": 58.221,
+            "lastChangeBeforeWindowEndMs": 52.359
+          },
+          {
+            "action": "before-down-2",
+            "inputEvents": 24,
+            "inputDurationMs": 502.904,
+            "capturedComplete": 35,
+            "capturedCompletePerSecond": 60.04,
+            "changedChatFrames": 21,
+            "changedChatPerSecond": 36.03,
+            "motionCadencePerSecond": 58.91,
+            "medianMotionGapMs": 16.976,
+            "largestMotionGapMs": 49.929,
+            "largestCompleteGapMs": 17.706,
+            "firstChangeFromInputMs": 73.574,
+            "lastChangeBeforeWindowEndMs": 42.412
+          },
+          {
+            "action": "after-up-1",
+            "inputEvents": 24,
+            "inputDurationMs": 497.913,
+            "capturedComplete": 35,
+            "capturedCompletePerSecond": 60.56,
+            "changedChatFrames": 19,
+            "changedChatPerSecond": 32.88,
+            "motionCadencePerSecond": 30.46,
+            "medianMotionGapMs": 32.834,
+            "largestMotionGapMs": 33.941,
+            "largestCompleteGapMs": 20.762,
+            "firstChangeFromInputMs": 41.96,
+            "lastChangeBeforeWindowEndMs": 53.949
+          },
+          {
+            "action": "after-down-1",
+            "inputEvents": 24,
+            "inputDurationMs": 504.803,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 58.14,
+            "changedChatFrames": 20,
+            "changedChatPerSecond": 34.2,
+            "motionCadencePerSecond": 30.27,
+            "medianMotionGapMs": 33.033,
+            "largestMotionGapMs": 50.534,
+            "largestCompleteGapMs": 18.3,
+            "firstChangeFromInputMs": 39.699,
+            "lastChangeBeforeWindowEndMs": 44.885
+          },
+          {
+            "action": "after-up-2",
+            "inputEvents": 24,
+            "inputDurationMs": 489.578,
+            "capturedComplete": 34,
+            "capturedCompletePerSecond": 59.69,
+            "changedChatFrames": 19,
+            "changedChatPerSecond": 33.36,
+            "motionCadencePerSecond": 30.47,
+            "medianMotionGapMs": 32.823,
+            "largestMotionGapMs": 50.664,
+            "largestCompleteGapMs": 18.821,
+            "firstChangeFromInputMs": 41.311,
+            "lastChangeBeforeWindowEndMs": 46.547
+          },
+          {
+            "action": "after-down-2",
+            "inputEvents": 24,
+            "inputDurationMs": 499.331,
+            "capturedComplete": 35,
+            "capturedCompletePerSecond": 60.41,
+            "changedChatFrames": 20,
+            "changedChatPerSecond": 34.52,
+            "motionCadencePerSecond": 56.89,
+            "medianMotionGapMs": 17.579,
+            "largestMotionGapMs": 34.007,
+            "largestCompleteGapMs": 18.515,
+            "firstChangeFromInputMs": 58.567,
+            "lastChangeBeforeWindowEndMs": 53.501
+          }
+        ],
+        "motionByPhase": {
+          "before-up": {
+            "medianChangedChatPerSecond": 38.61,
+            "maxMotionGapMs": 49.357,
+            "medianOfBurstMotionCadencePerSecond": 59.02
+          },
+          "before-down": {
+            "medianChangedChatPerSecond": 38.07,
+            "maxMotionGapMs": 49.929,
+            "medianOfBurstMotionCadencePerSecond": 59.22
+          },
+          "after-up": {
+            "medianChangedChatPerSecond": 33.12,
+            "maxMotionGapMs": 50.664,
+            "medianOfBurstMotionCadencePerSecond": 30.46
+          },
+          "after-down": {
+            "medianChangedChatPerSecond": 34.36,
+            "maxMotionGapMs": 50.534,
+            "medianOfBurstMotionCadencePerSecond": 43.58
+          }
+        },
+        "previewScreenshotSha256": "3b4887079fb7d0f64bcd566059d8a63123008011313b2ab28f1ce61f7c86cee4"
+      }
+    },
     "fixtureSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
     "firstReadableFrameMs": 708.49,
     "firstAccessibilityMarkerMs": 1543.77,
@@ -327,6 +675,53 @@
     "credentialAbsentFromFailedResponseAndToast": true
   },
   "scheduler": {
+    "dailyConfirmationComparison": {
+      "issue": 356,
+      "published": {
+        "issue": 356,
+        "version": "0.2.3",
+        "artifactSha256": "1c459139244eef758c2357ff14eab3c9bf01c940af38496904c8aaa573d19ce4",
+        "hostSha256": "e4ac86e3a831d545223933d3f2c3d6333d663b2c7ffb84790ee216e77ac5f062",
+        "rendererSha256": "65fdf68ab9307b2520a03d07907fcd187cd1fee4c65ebaf08741f60cd369577b",
+        "registryTimestamp": 39,
+        "sessionId": "01a24171-4421-752b-af82-3377f90ad076",
+        "turnId": "01a24171-46db-75fd-82b9-05fafb863334",
+        "scheduleCron": "39 20 * * *",
+        "scheduleTimezone": "Asia/Tokyo",
+        "recordedPhases": [
+          "form-initial",
+          "confirmation-without-result"
+        ],
+        "storedTasks": 0,
+        "turnSettled": true,
+        "samples": 6,
+        "missingResultSamples": 0,
+        "retryControlSamples": 0,
+        "screenshotSha256": "6a1c4ff400e34ca87155084ab591518057e30cc4abdc5cc38b63081317d50aae"
+      },
+      "notarizedCandidate": {
+        "issue": 356,
+        "version": "0.2.5",
+        "artifactSha256": "185e121ef2e172e726dc153b8dfec13ed399c75cff720da1333b1bf7ed01d1b3",
+        "hostSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+        "rendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+        "registryTimestamp": null,
+        "sessionId": "01a24171-9db8-7165-8e3f-cb6b5324a594",
+        "turnId": "01a24171-a0f2-716b-a501-560bf65e63e9",
+        "scheduleCron": "39 20 * * *",
+        "scheduleTimezone": "Asia/Tokyo",
+        "recordedPhases": [
+          "form-initial",
+          "confirmation-without-result"
+        ],
+        "storedTasks": 0,
+        "turnSettled": true,
+        "samples": 7,
+        "missingResultSamples": 7,
+        "retryControlSamples": 7,
+        "screenshotSha256": "b8396000c23dae960184686d6909afa0cb9f60af9e6957378d1759e022afa364"
+      }
+    },
     "daily": {
       "trigger": {
         "kind": "cron",
