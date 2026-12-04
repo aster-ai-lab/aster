@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Rebuild office-kernel.wasm from crates/office. Skip when every copy is newer
-# than the kernel sources and Cargo.lock. Packaging sets OFFICE_KERNEL_REQUIRED=1
-# so a stale kernel cannot ship when the wasm32 target is missing.
+# Rebuild office-kernel.wasm from crates/office. Packaging sets OFFICE_KERNEL_REQUIRED=1
+# to use Cargo's source check even when checkout timestamps make the cached kernel look current.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -55,7 +54,7 @@ for wasm in "${outputs[@]}"; do
     break
   fi
 done
-if [[ "$pending" -eq 0 ]]; then
+if [[ "${OFFICE_KERNEL_REQUIRED:-}" != 1 && "$pending" -eq 0 ]]; then
   for wasm in "${outputs[@]}"; do
     sync_dist "$wasm"
   done

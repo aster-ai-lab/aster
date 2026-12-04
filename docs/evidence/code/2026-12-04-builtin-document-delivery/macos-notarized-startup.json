@@ -1,0 +1,71 @@
+{
+  "version": "0.2.5",
+  "architecture": "arm64",
+  "macosVersion": "27.2.1",
+  "sourceIncludesWorkingTreeChanges": true,
+  "notarization": {
+    "app": {
+      "id": "d48a8839-888f-40c1-a542-da7fa18c83de",
+      "status": "Accepted"
+    },
+    "dmg": {
+      "status": "Accepted",
+      "message": "Processing complete",
+      "id": "5a0d5c69-521a-428f-8794-21cf91a1698c"
+    }
+  },
+  "updaterArchive": {
+    "file": "Aster-0.2.5-arm64-notarized.zip",
+    "sha256": "27435e4dc5ee23fbd86e5606690740c2116addd4e2ef498f35ef346913e5fddd",
+    "bytes": 198580819,
+    "signature": "Developer ID Application",
+    "notarized": true
+  },
+  "diskImage": {
+    "file": "Aster-0.2.5-macos-arm64.dmg",
+    "sha256": "fc02cf5f180addb917b72a981b6adec402c7c048f9cb5b590384d10411056d94",
+    "bytes": 205910086,
+    "verifiedReadOnlyMount": true,
+    "gatekeeper": "Notarized Developer ID"
+  },
+  "fromZip": {
+    "archiveSha256": "27435e4dc5ee23fbd86e5606690740c2116addd4e2ef498f35ef346913e5fddd",
+    "qualifiedGatekeeper": "Notarized Developer ID",
+    "bundleReadback": {
+      "binarySha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+      "rendererEntrySha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+      "acpSha256": "b6170569b71672af64fba1976b6e588aaaf5eb3a19ef1f118473381ea66859ca"
+    },
+    "bundledDocumentFiles": 19,
+    "documentManifestSha256": "60f913c9e2780527966bfd665ba7d9bd4266afe49b3f391be93ef9bc5dd55ab1",
+    "pdfiumTextCharacters": 10,
+    "docxMarker": "合成样本 G347",
+    "docxSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+    "officeSha256": "e6b52fa06a1d6ce054654e831122feb6a9bfd0009076ede76a009c0b69b6ad17",
+    "ocrPayloadPresent": true,
+    "acpBuildId": "aster-cli-pair-v1:1354dd62b00b8024ecabea175a282431d0756497:aarch64-apple-darwin"
+  },
+  "isolatedColdStart": {
+    "state": "fixed",
+    "workbenchReached": true,
+    "startupAccessibilitySamples": 3,
+    "installationPromptSamples": 0,
+    "registeredCompanions": {
+      "aster-office": {
+        "digest": "ea8bbaeabd64a2d15ae8d5d40494491e959d411126393f6c82ba2d3c5f65f420",
+        "source": "release-bundle",
+        "elapsedMs": 3890.1
+      },
+      "aster-ocr": {
+        "digest": "fc38185d0f469f87afd8b6a37c7774ad368faa824e15fbeaedf1513f0988be1b",
+        "source": "release-bundle",
+        "elapsedMs": 3890.1
+      }
+    },
+    "bundledDocumentFiles": 19,
+    "officeBundleChangeDiagnosticInLogs": false,
+    "downloadedAixArchives": 0,
+    "rendererEntrySha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+    "hostSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b"
+  }
+}

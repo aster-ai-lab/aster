@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Desktop version to publish (x.y.z); assets attach to the desktop-stable channel release"
+        description: "Desktop version to publish (x.y.z) to GitHub Releases and desktop-stable"
         required: true
         type: string
       defer_runtime_components:
-        description: "Slim installer (enable after existing clients receive the component-aware bootstrap release)"
+        description: "Defer optional OCR after the bootstrap release. PDFium, fonts and Office stay bundled."
         type: boolean
         default: false
       notes_en:
@@ -31,7 +31,7 @@ concurrency:
 jobs:
   build:
     name: darwin-aarch64
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: "0"
@@ -55,34 +55,60 @@ jobs:
       - name: Require signing and notarization credentials
         shell: bash
         env:
-          SIGN_IDENTITY: ${{ secrets.ASTERSIGN_IDENTITY }}
-          NOTARY_PROFILE: ${{ secrets.ASTER_NOTARY_PROFILE }}
+          ASTER_SIGNING_P12_BASE64: ${{ secrets.ASTER_SIGNING_P12_BASE64 }}
+          ASTER_SIGNING_P12_PASSWORD: ${{ secrets.ASTER_SIGNING_P12_PASSWORD }}
+          ASTER_NOTARY_KEY_BASE64: ${{ secrets.ASTER_NOTARY_KEY_BASE64 }}
+          ASTER_NOTARY_KEY_ID: ${{ secrets.ASTER_NOTARY_KEY_ID }}
+          ASTER_NOTARY_ISSUER_ID: ${{ secrets.ASTER_NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
-          missing=""
-          [ -n "${SIGN_IDENTITY:-}" ] || missing="ASTERSIGN_IDENTITY"
-          [ -n "${NOTARY_PROFILE:-}" ] || missing="${missing:+$missing, }ASTER_NOTARY_PROFILE"
-          if [ -n "$missing" ]; then
-            echo "::error::Refusing to publish an unsigned or unnotarized desktop build. Missing secrets: $missing" >&2
-            echo "A desktop-stable release requires a Developer ID Application identity" >&2
-            echo "and a notarytool keychain profile (docs/release-governance.md L80)." >&2
-            echo "Configure both secrets on the repository before dispatching this workflow." >&2
+          for name in ASTERSIGN_IDENTITY ASTER_NOTARY_PROFILE ASTER_SIGNING_P12_BASE64 \
+            ASTER_SIGNING_P12_PASSWORD ASTER_NOTARY_KEY_BASE64 ASTER_NOTARY_KEY_ID ASTER_NOTARY_ISSUER_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Refusing to publish an unsigned or unnotarized desktop build. Missing secret: $name" >&2
+              exit 1
+            fi
+          done
+
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/aster-signing-inputs.XXXXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          cert="$work/developer-id.p12"
+          key="$work/AuthKey.p8"
+          printf '%s' "$ASTER_SIGNING_P12_BASE64" | base64 --decode > "$cert"
+          printf '%s' "$ASTER_NOTARY_KEY_BASE64" | base64 --decode > "$key"
+
+          keychain="$RUNNER_TEMP/aster-release.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$cert" -P "$ASTER_SIGNING_P12_PASSWORD" -t cert -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain"
+          if [[ "$ASTERSIGN_IDENTITY" != "Developer ID Application:"* ]] ||
+            ! security find-identity -v -p codesigning "$keychain" | grep -Fq " \"$ASTERSIGN_IDENTITY\""; then
+            echo "::error::The imported keychain has no valid configured Developer ID Application identity." >&2
             exit 1
           fi
+          security list-keychains -d user -s "$keychain"
+          xcrun notarytool store-credentials "$ASTER_NOTARY_PROFILE" --keychain "$keychain" \
+            --key "$key" --key-id "$ASTER_NOTARY_KEY_ID" --issuer "$ASTER_NOTARY_ISSUER_ID"
+          echo "ASTER_NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Release governance preflight
         shell: bash
         run: python3 tests/release_governance.py
       - name: Install macOS build tools
         run: |
           brew install protobuf just coreutils e2fsprogs llvm jq xz gnu-tar
-          rustup target add aarch64-unknown-linux-musl
       - name: Install pinned toolchain
         shell: bash
-        run: rustup show active-toolchain
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-unknown-linux-musl wasm32-unknown-unknown
       - name: Install Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          # Studio engines.node requires >=24.12.0; macos-14 defaults are older.
+          # Studio's minimum Node.js version is pinned in package.json.
           node-version: "24.12.0"
       - name: Install pnpm
         shell: bash
@@ -91,6 +117,15 @@ jobs:
         run: |
           set -euo pipefail
           npm install -g pnpm@12.6.0
+          # pnpm needs npm's bundled node-gyp when native packages have no arm64 prebuild.
+          node_prefix="$(npm prefix --global)"
+          node_gyp="$(npm root --global)/npm/node_modules/node-gyp/bin/node-gyp.js"
+          test -x "$node_gyp"
+          test -s "$node_prefix/include/node/node.h"
+          node_tools="$(mktemp -d "$RUNNER_TEMP/aster-node-tools.XXXXXXXX")"
+          ln -s "$node_gyp" "$node_tools/node-gyp"
+          printf '%s\n' "$node_tools" >> "$GITHUB_PATH"
+          printf 'npm_config_nodedir=%s\n' "$node_prefix" >> "$GITHUB_ENV"
           cd apps/studio
           pnpm --version
           node --version
@@ -107,11 +142,43 @@ jobs:
           asset="Aster-darwin-aarch64-v${DESKTOP_VERSION}.zip"
           cp "$target_dir/release/bundle/macos/Aster.zip" "../../$asset"
           echo "ASSET=$asset" >> "$GITHUB_ENV"
+          echo "ASTER_PACKAGED_APP=$target_dir/release/bundle/macos/Aster.app" >> "$GITHUB_ENV"
+      - name: Build the notarized macOS installer
+        shell: bash
+        env:
+          DESKTOP_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          export ASTER_DMG_OUT="$RUNNER_TEMP/aster-desktop-installer"
+          cd apps/studio
+          pnpm package:dmg "$ASTER_PACKAGED_APP"
+          cd "$ASTER_DMG_OUT"
+          dmg="Aster-${DESKTOP_VERSION}-macos-arm64.dmg"
+          if ! shasum -a 256 "$dmg" | cmp - "$dmg.sha256"; then
+            echo "::error::The installer does not match its named SHA-256 sidecar." >&2
+            exit 1
+          fi
+          echo "ASTER_INSTALLER=$ASTER_DMG_OUT/$dmg" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: aster-installer-macos-arm64
+          path: |
+            ${{ env.ASTER_INSTALLER }}
+            ${{ env.ASTER_INSTALLER }}.sha256
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: aster-desktop-darwin-aarch64
           path: ${{ env.ASSET }}
           if-no-files-found: error
+      - name: Remove the release keychain
+        if: always()
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/aster-release.keychain-db"
+          if [ -f "$keychain" ]; then
+            security delete-keychain "$keychain"
+          fi
 
   publish:
     name: publish
@@ -126,10 +193,12 @@ jobs:
           token: ${{ secrets.STUDIO_READ_TOKEN }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: aster-desktop-*
-          merge-multiple: true
+          name: aster-desktop-darwin-aarch64
           path: dist
-          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: aster-installer-macos-arm64
+          path: dist
       - name: Regenerate the channel manifest with regression refusal
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,21 +224,94 @@ jobs:
             --out dist/desktop-latest.json \
             "${existing_args[@]}" "${notes_args[@]}"
           python3 scripts/desktop_release_manifest.py check --manifest dist/desktop-latest.json
-      - name: Publish to the desktop-stable channel release
+      - name: Publish the versioned desktop installer and stable channel
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DESKTOP_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          tag="v${DESKTOP_VERSION}"
           asset="Aster-darwin-aarch64-v${DESKTOP_VERSION}.zip"
-          if gh release view desktop-stable >/dev/null 2>&1; then
-            gh release upload desktop-stable "dist/$asset" dist/desktop-latest.json --clobber
-          else
-            gh release create desktop-stable \
-              --title "Aster desktop stable channel" \
-              --notes "Rolling channel release. The manifest desktop-latest.json names the current version; historical archives stay attached." \
-              --latest=false \
-              "dist/$asset" dist/desktop-latest.json
+          dmg="Aster-${DESKTOP_VERSION}-macos-arm64.dmg"
+          if ! (cd dist && sha256sum "$dmg" | cmp - "$dmg.sha256"); then
+            echo "::error::The downloaded installer does not match its SHA-256 sidecar." >&2
+            exit 1
           fi
-          gh release view desktop-stable --json assets --jq '.assets[].name'
+
+          file_digest() {
+            sha256sum "$1" | awk '{print "sha256:" $1}'
+          }
+          asset_digest() {
+            jq -r --arg name "$2" '.assets[] | select(.name == $name) | .digest' <<< "$1"
+          }
+
+          stable_api="repos/${GH_REPO}/releases/tags/desktop-stable"
+          latest_api="repos/${GH_REPO}/releases/latest"
+          stable=$(gh api "$stable_api")
+          archive_digest=$(file_digest "dist/$asset")
+          manifest_digest=$(jq -er '.platforms["darwin-aarch64"].sha256' dist/desktop-latest.json)
+          test "$archive_digest" = "sha256:$manifest_digest"
+          stable_digest=$(asset_digest "$stable" "$asset")
+          if [[ -n "$stable_digest" && "$stable_digest" != "$archive_digest" ]]; then
+            echo "::error::The stable channel already contains different bytes for $asset." >&2
+            exit 1
+          fi
+
+          latest=$(gh api "$latest_api")
+          latest_tag=$(jq -er .tag_name <<< "$latest")
+          PYTHONPATH=scripts python3 - "$latest_tag" "$tag" <<'PY'
+          import sys
+          from desktop_release_manifest import parse_version
+
+          latest, requested = sys.argv[1:]
+          current = parse_version(latest[1:]) if latest.startswith("v") else None
+          version = parse_version(requested[1:])
+          if current is None or version is None or (version <= current and latest != requested):
+              raise SystemExit(f"refusing to move repository Latest from {latest} to {requested}")
+          PY
+
+          existing_tag=$(git ls-remote --refs origin "refs/tags/$tag")
+          if [[ -n "$existing_tag" ]]; then
+            commit=$(gh api "repos/${GH_REPO}/commits/$tag" --jq .sha)
+            if [[ "$commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::$tag belongs to $commit instead of $GITHUB_SHA." >&2
+              exit 1
+            fi
+          elif [[ "$latest_tag" == "$tag" ]]; then
+            echo "::error::The current Latest release has no matching tag." >&2
+            exit 1
+          fi
+
+          gh release download "$latest_tag" --pattern latest.json --output dist/latest.json
+          test "$(asset_digest "$latest" latest.json)" = "$(file_digest dist/latest.json)"
+          jq -e '
+            (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            and (.tag == "aster-cli-v" + .version)
+            and all((.assets.macos, .assets.linux, .assets.windows);
+              (.name | type == "string" and length > 0)
+              and (.sha256 | test("^[a-f0-9]{64}$")))
+          ' dist/latest.json >/dev/null
+          if [[ "$latest_tag" != "$tag" ]]; then
+            jq -r .notes dist/desktop-latest.json > desktop-release-notes.md
+            gh release create "$tag" "dist/$dmg" "dist/$dmg.sha256" "dist/$asset" dist/latest.json \
+              --target "$GITHUB_SHA" --title "Aster $tag" --notes-file desktop-release-notes.md --latest
+          fi
+
+          published=$(gh api "$latest_api")
+          test "$(jq -er .tag_name <<< "$published")" = "$tag"
+          for file in "$dmg" "$dmg.sha256" "$asset" latest.json; do
+            if [[ "$(asset_digest "$published" "$file")" != "$(file_digest "dist/$file")" ]]; then
+              echo "::error::Published $tag asset differs from the verified file $file." >&2
+              exit 1
+            fi
+          done
+
+          if [[ -z "$stable_digest" ]]; then
+            gh release upload desktop-stable "dist/$asset"
+          fi
+          stable=$(gh api "$stable_api")
+          test "$(asset_digest "$stable" "$asset")" = "$archive_digest"
+          gh release upload desktop-stable dist/desktop-latest.json --clobber
+          stable=$(gh api "$stable_api")
+          test "$(asset_digest "$stable" desktop-latest.json)" = "$(file_digest dist/desktop-latest.json)"

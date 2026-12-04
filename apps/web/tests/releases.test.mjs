@@ -48,6 +48,26 @@ test('the existing desktop-stable ZIP publisher is supported only after publicat
   assert.equal(selectDownloads([...base(), { ...stable, tag_name: 'unrelated-channel' }])[0].version, '0.9.0');
 });
 
+test('the versioned macOS installer takes precedence over the same version update ZIP', () => {
+  const stable = release('desktop-stable', ['Aster-darwin-aarch64-v0.11.0.zip']);
+  const releasePackage = release('v0.11.0', ['Aster-0.11.0-macos-arm64.dmg']);
+  for (const metadata of [[stable, releasePackage], [releasePackage, stable]]) {
+    const [macos, windows] = selectDownloads([...base(), ...metadata]);
+    assert.equal(macos.format, 'DMG');
+    assert.equal(macos.url, `${repository}/releases/download/v0.11.0/Aster-0.11.0-macos-arm64.dmg`);
+    assert.equal(windows.url, `${repository}/releases/download/v0.9.0/aster_0.9.0_x64-setup.exe`);
+  }
+  assert.equal(selectDownloads([...base(), { ...releasePackage, draft: true }, stable])[0].format, 'ZIP');
+});
+
+test('the versioned Windows setup file is selected under its exact packaged name', () => {
+  const candidate = release('v0.11.0', ['Aster_0.11.0_x64-setup.exe', 'Aster_0.11.0_x64-setup.exe.sha256']);
+  const [macos, windows] = selectDownloads([...base(), candidate]);
+  assert.equal(macos.version, '0.9.0');
+  assert.equal(windows.url, `${repository}/releases/download/v0.11.0/Aster_0.11.0_x64-setup.exe`);
+  assert.equal(selectDownloads([...base(), { ...candidate, prerelease: true }])[1].version, '0.9.0');
+});
+
 test('missing or malformed installation assets refuse rather than selecting another product', () => {
   assert.throws(() => selectDownloads(base().slice(1)), /desktop.macos/);
   const data = base();

@@ -1,4 +1,5 @@
-"""Exercise release namespace and CLI channel contracts without GitHub access."""
+"""Exercise release namespace, channel and signing contracts offline."""
+import base64
 import hashlib
 import json
 import os
@@ -213,8 +214,9 @@ class ReleaseContracts(unittest.TestCase):
 
     def test_desktop_rolling_channel_never_takes_latest(self):
         workflow = (ROOT / ".github/workflows/release-aster-desktop.yml").read_text()
-        command = workflow.split("gh release create desktop-stable", 1)[1].split("\n          fi", 1)[0]
-        self.assertIn("--latest=false", command)
+        self.assertNotIn("gh release create desktop-stable", workflow)
+        self.assertNotIn("gh release edit desktop-stable", workflow)
+        self.assertIn('gh release upload desktop-stable "dist/$asset"', workflow)
 
     def test_desktop_release_refuses_missing_notarization_credentials(self):
         workflow = (ROOT / ".github/workflows/release-aster-desktop.yml").read_text()
@@ -227,6 +229,121 @@ class ReleaseContracts(unittest.TestCase):
         self.assertIn("NOTARY_PROFILE", preflight)
         self.assertIn("Refusing to publish an unsigned", preflight)
         self.assertIn("exit 1", preflight)
+
+    def test_desktop_release_provisions_a_verified_runner_keychain(self):
+        script = workflow_script(
+            "release-aster-desktop.yml", "Require signing and notarization credentials"
+        )
+        for case in ("missing-key", "wrong-signer", "rejected-notary-key", "ready"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                security = root / "security"
+                security.write_text('''#!/bin/sh
+set -eu
+case "$1" in
+  import) test "$(cat "$2")" = certificate-fixture ;;
+  find-identity)
+    if [ "$TEST_SIGNING_CASE" = wrong-signer ]; then
+      printf '  1) abc "Developer ID Application: Other"\\n'
+    else
+      printf '  1) abc "%s"\\n' "$ASTERSIGN_IDENTITY"
+    fi ;;
+esac
+''')
+                security.chmod(0o755)
+                xcrun = root / "xcrun"
+                xcrun.write_text('''#!/bin/sh
+set -eu
+test "$1" = notarytool
+test "$2" = store-credentials
+test "$3" = "$ASTER_NOTARY_PROFILE"
+test "$4" = --keychain
+test "$5" = "$RUNNER_TEMP/aster-release.keychain-db"
+test "$6" = --key
+test "$(cat "$7")" = notary-key-fixture
+test "$8" = --key-id
+test "$9" = "$ASTER_NOTARY_KEY_ID"
+test "${10}" = --issuer
+test "${11}" = "$ASTER_NOTARY_ISSUER_ID"
+printf 'registration attempted\\n' > "$RUNNER_TEMP/notary-call"
+test "$TEST_SIGNING_CASE" != rejected-notary-key
+''')
+                xcrun.chmod(0o755)
+                environment_file = root / "github-env"
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                           RUNNER_TEMP=str(root), GITHUB_ENV=str(environment_file),
+                           ASTERSIGN_IDENTITY="Developer ID Application: Aster fixture",
+                           ASTER_NOTARY_PROFILE="aster-fixture",
+                           ASTER_SIGNING_P12_BASE64=base64.b64encode(b"certificate-fixture").decode(),
+                           ASTER_SIGNING_P12_PASSWORD="fixture-password",
+                           ASTER_NOTARY_KEY_BASE64=base64.b64encode(b"notary-key-fixture").decode(),
+                           ASTER_NOTARY_KEY_ID="fixture-id", ASTER_NOTARY_ISSUER_ID="fixture-issuer",
+                           TEST_SIGNING_CASE=case)
+                if case == "missing-key":
+                    del env["ASTER_NOTARY_KEY_BASE64"]
+                result = subprocess.run(["bash", "-c", script], cwd=root, env=env,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertEqual(list(root.glob("aster-signing-inputs.*")), [])
+                self.assertEqual((root / "notary-call").exists(), case in ("rejected-notary-key", "ready"))
+                if case == "ready":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(environment_file.read_text(),
+                                     f"ASTER_NOTARY_KEYCHAIN={root / 'aster-release.keychain-db'}\n")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(environment_file.exists())
+                    if case == "missing-key":
+                        self.assertIn("Missing secret: ASTER_NOTARY_KEY_BASE64", result.stderr)
+                    elif case == "wrong-signer":
+                        self.assertIn("no valid configured Developer ID Application identity", result.stderr)
+
+    def test_desktop_installer_artifact_requires_its_exact_checksum(self):
+        script = workflow_script(
+            "release-aster-desktop.yml", "Build the notarized macOS installer"
+        )
+        dmg_name = "Aster-0.2.5-macos-arm64.dmg"
+        payload = b"test installer bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        for sidecar in (f"{digest}  {dmg_name}\n", f"{digest}  other.dmg\n",
+                        f"{'0' * 64}  {dmg_name}\n"):
+            with self.subTest(sidecar=sidecar), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                studio = root / "apps/studio"
+                studio.mkdir(parents=True)
+                runner = root / "runner with spaces"
+                runner.mkdir()
+                app = root / "built bundle" / "Aster.app"
+                app.mkdir(parents=True)
+                environment_file = runner / "github-env"
+                fixture = root / "fixture"
+                fixture.mkdir()
+                (fixture / dmg_name).write_bytes(payload)
+                (fixture / (dmg_name + ".sha256")).write_text(sidecar, encoding="ascii")
+                pnpm = root / "pnpm"
+                pnpm.write_text('''#!/bin/sh
+set -eu
+test "$#" = 2
+test "$1" = package:dmg
+test "$2" = "$ASTER_PACKAGED_APP"
+test -d "$2"
+mkdir -p "$ASTER_DMG_OUT"
+cp "$TEST_INSTALLER_FIXTURE"/* "$ASTER_DMG_OUT/"
+''')
+                pnpm.chmod(0o755)
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                           RUNNER_TEMP=str(runner), GITHUB_ENV=str(environment_file),
+                           DESKTOP_VERSION="0.2.5", ASTER_PACKAGED_APP=str(app),
+                           TEST_INSTALLER_FIXTURE=str(fixture))
+                result = subprocess.run(["bash", "-c", script], cwd=root, env=env,
+                                        text=True, capture_output=True, timeout=10)
+                if sidecar == f"{digest}  {dmg_name}\n":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(environment_file.read_text(),
+                                     f"ASTER_INSTALLER={runner / 'aster-desktop-installer' / dmg_name}\n")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("installer does not match its named SHA-256", result.stderr)
+                    self.assertFalse(environment_file.exists())
 
     def test_governance_documents_namespaces_retention_and_forbidden_latest_tag(self):
         text = (ROOT / "docs/release-governance.md").read_text()

@@ -5,6 +5,7 @@ digests the archive, regression is refused, and `check` pins the exact
 schema the studio host updater parses.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -308,10 +309,11 @@ class ManifestContractTests(unittest.TestCase):
 
 
 class DesktopPublishTests(unittest.TestCase):
-    def publish(self, download_exit=0, incomplete=False):
+    def publish(self, case="ready"):
         lines = (REPO / ".github/workflows/release-aster-desktop.yml").read_text().splitlines()
         scripts = []
-        for label in ("Regenerate the channel manifest with regression refusal", "Publish to the desktop-stable channel release"):
+        for label in ("Regenerate the channel manifest with regression refusal",
+                      "Publish the versioned desktop installer and stable channel"):
             start = lines.index("      - name: " + label)
             start = lines.index("        run: |", start) + 1
             end = start
@@ -325,52 +327,183 @@ class DesktopPublishTests(unittest.TestCase):
             commands.mkdir()
             (root / "scripts").symlink_to(REPO / "scripts", target_is_directory=True)
             archive = ManifestContractTests().make_archive(dist)
-            if incomplete:
+            if case == "incomplete archive":
                 archive.write_bytes(b"not a desktop bundle")
+            installer = dist / "Aster-0.2.0-macos-arm64.dmg"
+            installer.write_bytes(b"fixture disk image")
+            sidecar = installer.with_suffix(".dmg.sha256")
+            checksum_name = installer if case == "absolute installer checksum path" else installer.name
+            sidecar.write_text(f"{hashlib.sha256(installer.read_bytes()).hexdigest()}  {checksum_name}\n")
+            if case == "installer checksum mismatch":
+                installer.write_bytes(b"different disk image")
+
             current = root / "existing.json"
             current.write_text(json.dumps({"product":"aster", "channel":"stable", "version":"0.1.0",
                 "published_at":"2026-10-20T00:00:00Z", "notes":"previous notes", "platforms":{"darwin-aarch64":{
                     "url":"https://github.com/aster-ai-lab/aster/releases/download/desktop-stable/previous.zip",
                     "sha256":"ab"*32, "size":4}}}))
-            gh = commands / "gh"
-            gh.write_text('''#!/bin/sh
-case "$1:$2" in
- release:download)
-  [ "$TEST_DOWNLOAD_EXIT" = 0 ] || exit "$TEST_DOWNLOAD_EXIT"
-  cp "$TEST_CURRENT" current.json ;;
- release:view) exit 0 ;;
- release:upload|release:create) printf '%s\\n' "$@" > "$TEST_RECEIPT" ;;
- *) exit 91 ;;
+            cli = root / "compatibility.json"
+            cli.write_text(json.dumps({
+                "version": "0.5.0", "tag": "aster-cli-v0.5.0",
+                "assets": {key: {"name": f"aster-cli-v0.5.0-{key}.{suffix}", "sha256": "a" * 64}
+                           for key, suffix in (("macos", "tar.gz"), ("linux", "tar.gz"), ("windows", "zip"))},
+            }))
+            if case == "invalid compatibility manifest":
+                cli.write_text("{}")
+
+            def digest(path):
+                return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+            state = {"latest": "v0.1.1", "versioned": {"latest.json": digest(cli)}, "stable": {}}
+            if case in ("resume", "different published installer"):
+                state["latest"] = "v0.2.0"
+                state["versioned"].update({path.name: digest(path) for path in (archive, installer, sidecar)})
+                state["stable"][archive.name] = digest(archive)
+            if case == "different published installer":
+                state["versioned"][installer.name] = "sha256:" + "0" * 64
+            if case == "newer latest":
+                state["latest"] = "v0.2.10"
+            if case == "different stable archive":
+                state["stable"][archive.name] = "sha256:" + "0" * 64
+            state_path = root / "state.json"
+            state_path.write_text(json.dumps(state))
+
+            git = commands / "git"
+            git.write_text(r'''#!/bin/sh
+set -eu
+test "$*" = "ls-remote --refs origin refs/tags/v0.2.0"
+case "$TEST_CASE" in
+  resume|"wrong tag source"|"different published installer")
+    printf '%s\trefs/tags/v0.2.0\n' "$GITHUB_SHA" ;;
 esac
+''')
+            git.chmod(0o755)
+            gh = commands / "gh"
+            gh.write_text(r'''#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+
+args = sys.argv[1:]
+case = os.environ["TEST_CASE"]
+path = Path(os.environ["TEST_STATE"])
+state = json.loads(path.read_text())
+
+def digest(file):
+    return "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest()
+
+def assets(entries):
+    return [{"name": name, "digest": sha} for name, sha in entries.items()]
+
+if args[0] == "api":
+    endpoint = args[1]
+    if endpoint.endswith("/commits/v0.2.0"):
+        print("0" * 40 if case == "wrong tag source" else os.environ["GITHUB_SHA"])
+    elif endpoint.endswith("/releases/latest"):
+        print(json.dumps({"tag_name": state["latest"], "assets": assets(state["versioned"])}))
+    else:
+        assert endpoint.endswith("/releases/tags/desktop-stable"), args
+        print(json.dumps({"assets": assets(state["stable"])}))
+    sys.exit(0)
+
+operation, tag = args[1:3]
+if operation == "download":
+    destination = args[args.index("--output") + 1]
+    if tag == "desktop-stable":
+        if case == "unreadable stable manifest":
+            sys.exit(47)
+        shutil.copyfile(os.environ["TEST_CURRENT"], destination)
+    else:
+        assert tag == state["latest"], args
+        shutil.copyfile(os.environ["TEST_CLI"], destination)
+    sys.exit(0)
+
+with open(os.environ["TEST_RECEIPT"], "a") as receipt:
+    receipt.write(json.dumps(args) + "\n")
+if operation == "create":
+    assert tag == "v0.2.0", args
+    assert args[args.index("--target") + 1] == os.environ["GITHUB_SHA"], args
+    assert "--latest" in args, args
+    state["latest"] = tag
+    state["versioned"] = {file.name: digest(file) for file in map(Path, args[3:7])}
+else:
+    assert operation == "upload" and tag == "desktop-stable", args
+    file = Path(args[3])
+    assert ("--clobber" in args) == (file.name == "desktop-latest.json"), args
+    state["stable"][file.name] = "sha256:" + "0" * 64 if case == "different uploaded archive" else digest(file)
+path.write_text(json.dumps(state))
 ''')
             gh.chmod(0o755)
             receipt = root / "publish.args"
             env = dict(os.environ, PATH=str(commands)+os.pathsep+os.environ["PATH"],
-                GH_REPO="fixture/aster", GH_TOKEN="synthetic", DESKTOP_VERSION="0.2.0",
+                GH_REPO="fixture/aster", GH_TOKEN="synthetic", DESKTOP_VERSION="0.2.0", GITHUB_SHA="a" * 40,
                 DESKTOP_NOTES_EN="New fixture release", DESKTOP_NOTES_ZH_CN="测试发布",
-                TEST_CURRENT=str(current), TEST_RECEIPT=str(receipt), TEST_DOWNLOAD_EXIT=str(download_exit))
+                TEST_CURRENT=str(current), TEST_CLI=str(cli), TEST_CASE=case,
+                TEST_STATE=str(state_path), TEST_RECEIPT=str(receipt))
             result = subprocess.run(["bash", "-c", "\n".join(scripts)], cwd=root, env=env,
                                     capture_output=True, text=True, timeout=30)
-            return result, receipt.read_text() if receipt.exists() else None, (dist / "desktop-latest.json").exists()
+            mutations = [json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
+            return result, mutations, (dist / "desktop-latest.json").exists()
 
-    def test_complete_archive_reaches_publication(self):
-        result, receipt, manifest = self.publish()
+    def test_verified_installer_is_released_before_the_stable_manifest(self):
+        result, mutations, manifest = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(manifest)
-        self.assertIn("upload", receipt)
+        create, archive, channel = mutations
+        self.assertEqual(create[:7], ["release", "create", "v0.2.0",
+                                      "dist/Aster-0.2.0-macos-arm64.dmg",
+                                      "dist/Aster-0.2.0-macos-arm64.dmg.sha256",
+                                      "dist/Aster-darwin-aarch64-v0.2.0.zip", "dist/latest.json"])
+        self.assertEqual(archive, ["release", "upload", "desktop-stable", "dist/Aster-darwin-aarch64-v0.2.0.zip"])
+        self.assertEqual(channel, ["release", "upload", "desktop-stable", "dist/desktop-latest.json", "--clobber"])
 
     def test_unreadable_published_manifest_stops_before_publication(self):
-        result, receipt, manifest = self.publish(download_exit=47)
+        result, mutations, manifest = self.publish("unreadable stable manifest")
         self.assertEqual(result.returncode, 47, result.stderr)
-        self.assertIsNone(receipt)
+        self.assertEqual(mutations, [])
         self.assertFalse(manifest)
 
     def test_incomplete_archive_stops_before_manifest_and_publication(self):
-        result, receipt, manifest = self.publish(incomplete=True)
+        result, mutations, manifest = self.publish("incomplete archive")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid desktop archive", result.stderr)
-        self.assertIsNone(receipt)
+        self.assertEqual(mutations, [])
         self.assertFalse(manifest)
+
+    def test_bad_assets_and_release_identity_stop_before_any_upload(self):
+        failures = {
+            "installer checksum mismatch": "installer does not match",
+            "absolute installer checksum path": "installer does not match",
+            "newer latest": "refusing to move repository Latest",
+            "wrong tag source": "belongs to",
+            "different stable archive": "already contains different bytes",
+            "different published installer": "asset differs",
+        }
+        for case, reason in failures.items():
+            with self.subTest(case=case):
+                result, mutations, _ = self.publish(case)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(mutations, [])
+
+    def test_invalid_legacy_compatibility_manifest_prevents_latest_promotion(self):
+        result, mutations, _ = self.publish("invalid compatibility manifest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(mutations, [])
+
+    def test_retry_reuses_identical_published_binaries(self):
+        result, mutations, _ = self.publish("resume")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(mutations, [["release", "upload", "desktop-stable", "dist/desktop-latest.json", "--clobber"]])
+
+    def test_stable_manifest_waits_for_the_correct_uploaded_zip(self):
+        result, mutations, _ = self.publish("different uploaded archive")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(mutations), 2, mutations)
+        self.assertEqual(mutations[-1], ["release", "upload", "desktop-stable", "dist/Aster-darwin-aarch64-v0.2.0.zip"])
 
 
 if __name__ == "__main__":

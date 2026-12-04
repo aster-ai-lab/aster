@@ -8,8 +8,18 @@ export const repository = 'https://github.com/aster-ai-lab/aster';
 // These artifact names are the existing desktop/CLI publishers' contracts.
 export const targets = [
   // Desktop Linux installers are not published yet; the site shows 敬请期待 for that platform.
-  { key: 'desktop.macos', product: 'desktop', platform: 'macos', arch: 'aarch64', formats: [['aster_', '_aarch64.dmg', 'DMG'], ['Aster-darwin-aarch64-v', '.zip', 'ZIP', 'desktop-stable']] },
-  { key: 'desktop.windows', product: 'desktop', platform: 'windows', arch: 'x64', formats: [['aster_', '_x64-setup.exe', 'EXE']] },
+  {
+    key: 'desktop.macos', product: 'desktop', platform: 'macos', arch: 'aarch64',
+    formats: [
+      ['Aster-', '-macos-arm64.dmg', 'DMG'],
+      ['aster_', '_aarch64.dmg', 'DMG'],
+      ['Aster-darwin-aarch64-v', '.zip', 'ZIP', 'desktop-stable'],
+    ],
+  },
+  {
+    key: 'desktop.windows', product: 'desktop', platform: 'windows', arch: 'x64',
+    formats: [['Aster_', '_x64-setup.exe', 'EXE'], ['aster_', '_x64-setup.exe', 'EXE']],
+  },
   { key: 'cli.macos', product: 'cli', platform: 'macos', arch: 'release archive', formats: [['aster-cli-v', '-macos.tar.gz', 'TAR.GZ']] },
   { key: 'cli.linux-musl', product: 'cli', platform: 'linux-musl', arch: 'x86_64 static musl', formats: [['aster-cli-v', '-linux-musl.tar.gz', 'TAR.GZ']] },
   { key: 'cli.linux-musl-arm64', product: 'cli', platform: 'linux-musl-arm64', arch: 'aarch64 static musl', formats: [['aster-cli-v', '-linux-musl-arm64.tar.gz', 'TAR.GZ']] },
@@ -46,7 +56,8 @@ export function selectDownloads(releases) {
           if (release.tag_name !== versionTag && (!channel || release.tag_name !== channel)) continue;
           const url = `${repository}/releases/download/${release.tag_name}/${asset.name}`;
           if (asset.state !== 'uploaded' || !(asset.size > 0) || asset.browser_download_url !== url) throw new Error(`Invalid published asset: ${target.key}: ${asset.name}`);
-          if (!selected || newer(parts, selectedVersion)) {
+          const preferInstaller = selected?.version === version && selected.format === 'ZIP' && format === 'DMG';
+          if (!selected || newer(parts, selectedVersion) || preferInstaller) {
             selectedVersion = parts;
             selected = { key: target.key, product: target.product, platform: target.platform, arch: target.arch, version, format, tag: release.tag_name, asset: asset.name, url };
           }

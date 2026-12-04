@@ -104,6 +104,30 @@ class WorkspaceDependenciesTest(unittest.TestCase):
         self.assertIn("packages/office/scripts/build-office-kernel.sh", kylin)
         self.assertIn("pnpm build:office", package_host)
 
+    @unittest.skipIf(os.name == "nt", "This probe uses POSIX shell tool shims")
+    def test_office_packaging_requires_wasm_toolchain_even_with_a_cached_kernel(self):
+        script = Path("packages/office/scripts/build-office-kernel.sh")
+        with tempfile.TemporaryDirectory(prefix="office-kernel-") as directory:
+            root = Path(directory)
+            (root / script).parent.mkdir(parents=True)
+            (root / script).write_bytes((ROOT / script).read_bytes())
+            (root / "crates/office").mkdir(parents=True)
+            kernel = root / "packages/office/generated/office-kernel.wasm"
+            kernel.parent.mkdir()
+            kernel.write_bytes(b"cached kernel fixture")
+            rustup = root / "rustup"
+            rustup.write_text("#!/bin/sh\nprintf '%s\\n' aarch64-apple-darwin\n", encoding="utf-8")
+            rustup.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(root / script)], cwd=root,
+                env={**os.environ, "PATH": str(root) + os.pathsep + os.defpath,
+                     "OFFICE_KERNEL_REQUIRED": "1"},
+                text=True, encoding="utf-8", capture_output=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Missing Rust target wasm32-unknown-unknown", result.stderr)
+            self.assertEqual(kernel.read_bytes(), b"cached kernel fixture")
+
     def test_studio_uses_one_workspace_without_external_sources(self):
         studio = ROOT / "apps/studio"
         modules = subprocess.check_output([

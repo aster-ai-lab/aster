@@ -1,0 +1,12 @@
+{
+  "installer": "Aster_0.2.5_x64-setup.exe",
+  "sha256": "c6250c754aeb5ed8ffc7c28b1c056554318a86875351693b0a48b9a6e871f42a",
+  "tenantInfoSha256": "af65e5794a1d720ab7bf15e2ee3fb5ae7c08de2cc941cffc59876300b836e050",
+  "documentManifestSha256": "774bd11b4a9b2c431c5ecd1366b75ca4f7263a3b8b27b294fdf596d5594f73cf",
+  "documentFilesVerified": 19,
+  "binaries": {
+    "Studio.exe": "675920c02a88147316568339b730b495d2adde3fc3f621b8e230098ab1237960",
+    "agent/aster-acp.exe": "1c15d9090416235fa882f370cbb55f5b13da1fb2a8ee72014c1bf8f3a8d87e74",
+    "agent/aster-office.exe": "19583b95a771dc9641c59af414aabbd274fabbee7a8ce400ea891e2971c94f8a"
+  }
+}

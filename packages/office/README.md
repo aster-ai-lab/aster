@@ -12,7 +12,7 @@ desktop host together. For Office alone, run `bun run build` from this package.
 The build and `bun run kernel:build` regenerate `generated/office-kernel.wasm`
 from the root `crates/office` workspace when its sources or `Cargo.lock` are
 newer. Install the `wasm32-unknown-unknown` target first. Packaging sets
-`OFFICE_KERNEL_REQUIRED=1` and stops when that target is missing.
+`OFFICE_KERNEL_REQUIRED=1` and checks the kernel with Cargo on every package build.
 
 Run `bun run test` from this package for its owning tests. Browser harnesses and
 Aster Test commands live in [tests/e2e/README.md](tests/e2e/README.md). Product chrome
