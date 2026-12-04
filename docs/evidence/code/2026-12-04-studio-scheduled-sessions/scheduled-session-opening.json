@@ -1,0 +1,79 @@
+{
+  "cases": {
+    "once": {
+      "mode": "once",
+      "sessionId": "01a240ac-6322-75c0-9ea1-2102cb8e73bc",
+      "taskId": "01a240ac-370e-7240-ac3f-1830019a13e3",
+      "successfulRuns": 1,
+      "persistedMessages": [
+        "01a240ac-6323-738b-b31f-37979576be95"
+      ],
+      "providerEnabledOnOpen": true,
+      "hostSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+      "embeddedRendererSha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+      "visualFrames": 71,
+      "readableVisualFrames": 65,
+      "maximumVisualSamplingGapMs": 45.1,
+      "firstLoadingFrameMs": 236.97,
+      "firstRecoveryFrameMs": null,
+      "recoveryFrameCount": 0,
+      "firstReadyModelFrameMs": 452.17,
+      "firstRecoveryAccessibilityMs": null,
+      "firstReadyAccessibilityMs": 690.8,
+      "snapshotSha256": "1fa315ad40c7a247416c7ddcdd0cedb6986a877d0fd5d354da24643097b11db2",
+      "actionsSentThroughNativeAccessibility": true
+    },
+    "disabled": {
+      "mode": "disabled",
+      "sessionId": "01a240ac-fe7b-7689-b6df-d76caa75703c",
+      "taskId": "01a240ac-d265-72b3-b69a-1c135e7014b6",
+      "successfulRuns": 1,
+      "persistedMessages": [
+        "01a240ac-fe7b-7689-b6df-d76f630a98b7"
+      ],
+      "providerEnabledOnOpen": false,
+      "hostSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+      "embeddedRendererSha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+      "visualFrames": 71,
+      "readableVisualFrames": 62,
+      "maximumVisualSamplingGapMs": 47.42,
+      "firstLoadingFrameMs": 315.64,
+      "firstRecoveryFrameMs": 363.06,
+      "recoveryFrameCount": 61,
+      "firstReadyModelFrameMs": null,
+      "firstRecoveryAccessibilityMs": 773.8,
+      "firstReadyAccessibilityMs": null,
+      "snapshotSha256": "0fd6ada6938bf2f1ab4c4055a1fefad133d5427622a9047f394e4d2672f0623d",
+      "actionsSentThroughNativeAccessibility": true
+    },
+    "reuse": {
+      "mode": "reuse",
+      "sessionId": "01a240ae-89b5-72b2-8dfd-55a5d4fab54c",
+      "taskId": "01a240ad-73d5-7172-85e5-224b715123ac",
+      "successfulRuns": 2,
+      "persistedMessages": [
+        "01a240af-7416-725a-917d-aeeeb72da7ad",
+        "01a240ae-89b5-72b2-8dfd-55a84856f8ee"
+      ],
+      "providerEnabledOnOpen": true,
+      "hostSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+      "embeddedRendererSha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+      "visualFrames": 70,
+      "readableVisualFrames": 63,
+      "maximumVisualSamplingGapMs": 49.76,
+      "firstLoadingFrameMs": 272.67,
+      "firstRecoveryFrameMs": null,
+      "recoveryFrameCount": 0,
+      "firstReadyModelFrameMs": 451.21,
+      "firstRecoveryAccessibilityMs": null,
+      "firstReadyAccessibilityMs": 702.4,
+      "snapshotSha256": "ed0a12b79beb9ab6db74fe76d08c682e1ef946fac267d1f57c9baec9e39fe45f",
+      "actionsSentThroughNativeAccessibility": true,
+      "followUp": {
+        "sameSessionId": "01a240ae-89b5-72b2-8dfd-55a5d4fab54c",
+        "messageId": "01a240af-d47e-75cf-b7e1-897beb81d1b7",
+        "priorReplyCount": 2
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "appVersion": "0.2.5",
+  "nativeSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+  "rendererSha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+  "cases": {
+    "Cron": {
+      "name": "Fixture 357 Cron",
+      "id": "01a240a8-77da-7432-8c08-b409b5add5e6",
+      "trigger": {
+        "kind": "cron",
+        "expr": "* * * * *",
+        "timezone": "Asia/Tokyo"
+      },
+      "firstRunIds": [
+        "01a240a9-605a-72b8-be74-4b15cce92fe0"
+      ],
+      "activeHeader": "活跃 · * * * * * (Asia/Tokyo) · 下次运行 18:47 (Asia/Shanghai)",
+      "pausedHeader": "已暂停 · * * * * * (Asia/Tokyo)",
+      "reopenedHeader": "已暂停 · * * * * * (Asia/Tokyo)",
+      "pausedRow": "Fixture 357 Cron * * * * * · 已暂停 上次运行成功 · 12/4 18:46",
+      "previousNextRun": "2026-12-04T10:47:00.000Z",
+      "pausedNextRun": null,
+      "pausedListNextRun": null,
+      "pausedMcpNextRun": null,
+      "pausedCheckedAtUtc": "2026-12-04T10:47:44.284575+00:00",
+      "resumedHeader": "活跃 · * * * * * (Asia/Tokyo) · 下次运行 18:48 (Asia/Shanghai)",
+      "resumedNextRun": "2026-12-04T10:48:00.000Z",
+      "resumedRunId": "01a240ab-351a-7049-9e28-ac08466625d5",
+      "resumedRunStatus": "completed"
+    },
+    "Interval": {
+      "name": "Fixture 357 Interval",
+      "id": "01a240a8-77ef-7095-862c-cdda1b53d176",
+      "trigger": {
+        "kind": "interval",
+        "ms": 60000
+      },
+      "firstRunIds": [
+        "01a240a9-9af3-72ce-8940-a96fc85ee7a6"
+      ],
+      "activeHeader": "活跃 · 每 1 分钟 · 下次运行 18:47",
+      "pausedHeader": "已暂停 · 每 1 分钟",
+      "reopenedHeader": "已暂停 · 每 1 分钟",
+      "pausedRow": "Fixture 357 Interval 每 1 分钟 · 已暂停 上次运行成功 · 12/4 18:46",
+      "previousNextRun": "2026-12-04T10:47:26.801Z",
+      "pausedNextRun": null,
+      "pausedListNextRun": null,
+      "pausedMcpNextRun": null,
+      "pausedCheckedAtUtc": "2026-12-04T10:47:46.433712+00:00",
+      "resumedHeader": "活跃 · 每 1 分钟 · 下次运行 18:48",
+      "resumedNextRun": "2026-12-04T10:48:45.380Z",
+      "resumedRunId": "01a240ab-e4e5-767b-95a2-a83ac0ceaa3c",
+      "resumedRunStatus": "completed"
+    }
+  }
+}
