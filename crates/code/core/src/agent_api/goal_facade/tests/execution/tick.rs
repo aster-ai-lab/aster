@@ -431,11 +431,18 @@ async fn goal_tick_preview_reads_original_debt_without_starting_recovery() {
         }
         let calls = client.calls.load(Ordering::SeqCst);
         let before = crate::fact_control::read_workspace_facts(root.path(), "goal-run").unwrap();
+        let decision = if mutation {
+            assert!(crate::fact_control::has_unsettled_effects(&before));
+            assert!(!crate::fact_control::has_unknown_tool_outcomes(&before));
+            GoalTickDecisionV1::BudgetExhausted
+        } else {
+            GoalTickDecisionV1::Reconcile
+        };
         let runs = serde_json::to_value(session.runs().await).unwrap();
         for _ in 0..3 {
             assert_eq!(
                 session.preview_goal_tick(&request(&session)).await.unwrap(),
-                GoalTickDecisionV1::Reconcile
+                decision
             );
         }
         assert_eq!(client.calls.load(Ordering::SeqCst), calls);

@@ -21,7 +21,10 @@ impl Tool for Counted {
         self.0.parameters()
     }
     fn capabilities(&self, args: &serde_json::Value) -> ToolCapabilities {
-        self.0.capabilities(args)
+        let mut capabilities = self.0.capabilities(args);
+        // Each invocation changes the tally and needs its original receipt.
+        capabilities.idempotent = false;
+        capabilities
     }
     async fn execute(
         &self,

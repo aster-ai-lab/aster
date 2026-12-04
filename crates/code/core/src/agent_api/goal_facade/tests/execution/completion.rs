@@ -145,10 +145,9 @@ async fn an_unmet_goal_criterion_keeps_the_last_step_open_and_the_goal_active() 
     agent.close().await;
 }
 
-/// An earlier owner stopped before its closeout; a later host still runs the
-/// last step. The goal stays open until that earlier slice is reconciled.
+/// Admission reconciles a known earlier outcome before starting the last step.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_earlier_unclosed_slice_holds_completion_until_reconcile() {
+async fn admission_reconciles_an_earlier_unclosed_slice_before_the_last_step() {
     let root = tempfile::tempdir().unwrap();
     complete_slice(root.path()).await;
     let first = seq_of(&facts(root.path()), "aster.goal.step.accepted");
@@ -161,28 +160,40 @@ async fn an_earlier_unclosed_slice_holds_completion_until_reconcile() {
         .unwrap();
     drop(log);
     let (agent, session, client) = host(root.path()).await;
+    let before = facts(root.path());
+    assert_eq!(before.last().unwrap().seq, first);
+    assert_eq!(
+        session.preview_goal_tick(&tick(&session)).await.unwrap(),
+        GoalTickDecisionV1::Reconcile
+    );
+    assert_eq!(facts(root.path()), before);
+
     script(&client, ACHIEVED);
     session
         .send("Execute the admitted current step.", None)
         .await
         .unwrap();
     let all = facts(root.path());
-    assert!(
-        !all.iter().any(|fact| fact.kind == "aster.goal.completed"),
-        "{:?}",
-        kinds(&all)
-    );
+    assert_eq!(&all[..before.len()], before.as_slice());
+    let appended = &all[before.len()..];
     assert_eq!(
-        session.preview_goal_tick(&tick(&session)).await.unwrap(),
-        GoalTickDecisionV1::Reconcile
+        kinds(appended),
+        [
+            "aster.goal.slice.settled",
+            "aster.goal.slice.admitted",
+            "aster.goal.step.accepted",
+            "aster.goal.slice.settled",
+            "aster.goal.completed",
+        ]
     );
+    let reconciled = &appended[0].payload["body"];
+    assert_eq!(reconciled["outcome"], "interrupted");
+    assert_eq!(reconciled["step_sequence"], first);
+    assert!(reconciled["usage"].is_null());
+
     let calls = client.calls.load(Ordering::SeqCst);
-    assert_eq!(session.reconcile_goal_slices().unwrap(), 2);
-    let after = facts(root.path());
-    assert_eq!(
-        &kinds(&after)[kinds(&after).len() - 2..],
-        ["aster.goal.slice.settled", "aster.goal.completed"]
-    );
+    assert_eq!(session.reconcile_goal_slices().unwrap(), 0);
+    assert_eq!(facts(root.path()), all);
     assert_eq!(
         session.goal_definition().unwrap().unwrap().state,
         GoalState::Completed
