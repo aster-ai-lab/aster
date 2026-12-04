@@ -1,0 +1,279 @@
+{
+  "manual": {
+    "build": {
+      "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+      "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+      "nativeBinarySha256": "a6183459633edc56eec1d69dfdead8c1775736bda00716efcca1fac276b21633",
+      "rendererEntrySha256": "08b017f8f552d630553e5cb1ed3b568f940e8f3c3ec43ad1a73aa5a85e1a99ac",
+      "rendererDist": ".studio/dist/issue-354-manual-cron",
+      "commands": [
+        "<repo> just build-studio aster",
+        "<studio> <studio>/node_modules/.bin/rsbuild build"
+      ],
+      "builtAt": "2026-12-04T07:02:46.725Z"
+    },
+    "nativeMachOUuidMatched": true,
+    "runningBinarySha256": "9071c23032ee23d9e9844c8e990e9d1ac8c80b11f242c3046bcdc4bdfcf422a2",
+    "rendererEntryMatched": true,
+    "rendererProtocol": "loopback Rsbuild production output",
+    "webViewVisibility": "hidden",
+    "timeZoneInput": "test-only Intl time zone override for the isolated WebView",
+    "formTimeZoneLabel": "时区 · Asia/Tokyo",
+    "savedTasks": 1,
+    "trigger": {
+      "kind": "cron",
+      "expr": "39 20 * * *",
+      "timezone": "Asia/Tokyo"
+    },
+    "nextRun": "2026-12-04T11:39:00.000Z",
+    "nativeSchedulerExpected": "2026-12-04T11:39:00+00:00"
+  },
+  "schedulerPreview": {
+    "agentConfirmation": {
+      "build": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "5f818d40d108cf53795360ef9b42a85e44248961c5f3b2149a6f9933258849d4",
+        "rendererEntrySha256": "08b017f8f552d630553e5cb1ed3b568f940e8f3c3ec43ad1a73aa5a85e1a99ac",
+        "rendererDist": ".studio/dist/issue-355-scheduler-preview",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-04T07:13:29.899Z"
+      },
+      "skillBytesMatched": true,
+      "rendererVisibility": "hidden",
+      "confirmation": "Fixture 355 one-shot scheduler preview，一次性执行 2026-12-04T16:18:32.000+09:00，确认创建吗？",
+      "writeApprovalBound": true,
+      "duplicateFormRejected": true,
+      "readApprovalPresented": true,
+      "previewMadeBeforeConfirmation": true,
+      "tasksBeforeConfirmation": 0,
+      "savedTasks": 1,
+      "schedulePreview": {
+        "trigger": {
+          "kind": "once",
+          "at": 1796368712000
+        },
+        "nextRun": "2026-12-04T07:18:32.000Z",
+        "nextRunLocal": "2026-12-04T16:18:32.000+09:00"
+      },
+      "savedNextRun": "2026-12-04T07:18:32.000Z",
+      "modelPhases": [
+        "preview",
+        "form",
+        "create",
+        "result"
+      ]
+    },
+    "annualAndInvalidInputs": {
+      "checks": {
+        "annual": {
+          "trigger": {
+            "kind": "cron",
+            "expr": "42 20 27 11 *",
+            "timezone": "Asia/Tokyo"
+          },
+          "nextRun": "2027-11-27T11:42:00.000Z",
+          "nextRunLocal": "2027-11-27T20:42:00.000+09:00"
+        },
+        "dual": "exactly one of cron or once is required",
+        "past": "once must be in the future to preview a next run"
+      },
+      "tasksBefore": 0,
+      "tasksAfter": 0
+    }
+  },
+  "savedTaskReceipt": {
+    "build": {
+      "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+      "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+      "nativeBinarySha256": "f564f32ed4812c9f0d5029b632f37cc7167febc9b35677a77d8aecfdec925b40",
+      "rendererEntrySha256": "0138f74e5637d979025edffb94c40a0dad3977ab9e3ea10fad1eb259a124c76c",
+      "rendererDist": ".studio/dist/issue-356-save-receipt",
+      "commands": [
+        "<repo> just build-studio aster",
+        "<studio> <studio>/node_modules/.bin/rsbuild build"
+      ],
+      "builtAt": "2026-12-04T07:37:24.237Z"
+    },
+    "firstConfirmation": "Fixture 356 daily receipt：每日按 JST 20:39 执行，下次为 2026-12-04T20:39:00.000+09:00。确认创建吗？",
+    "noReceiptStatus": "回合已结束，尚未返回表单的处理结果。\n\n核对并继续",
+    "actionDidNotSend": true,
+    "taskCountAfterFirstTurn": 0,
+    "writeApproved": true,
+    "duplicateFormsRejected": true,
+    "savedTaskCount": 1,
+    "taskId": "01a23ffd-2911-72a1-acef-d1f7fea0473e",
+    "savedTrigger": {
+      "kind": "cron",
+      "expr": "39 20 * * *",
+      "timezone": "Asia/Tokyo"
+    },
+    "reuseSession": true,
+    "nextRun": "2026-12-04T11:39:00.000Z",
+    "receipt": {
+      "event": "control",
+      "t": 1796369888318,
+      "id": "68f9f1c2-7714-472f-8113-5c90f5fd3497",
+      "action": "schedule-receipt",
+      "text": "Fixture 356 daily receipt\n\n下次运行 · 2026年12月4日 GMT+8 19:39:00",
+      "instant": "2026-12-04T11:39:00.000Z",
+      "visibility": "hidden"
+    },
+    "destination": {
+      "event": "control",
+      "t": 1796369892216,
+      "id": "704e28e9-ef27-405a-9cbd-20d97acfb475",
+      "action": "saved-task-detail",
+      "taskId": "01a23ffd-2911-72a1-acef-d1f7fea0473e",
+      "taskName": "Fixture 356 daily receipt",
+      "detailText": "Fixture 356 daily receipt\n\n活跃 · 每天 20:39 (Asia/Tokyo) · 下次运行 19:39 (Asia/Shanghai)\n\n编辑\n运行\n提示词\n常规设置\n运行历史\n只回复固定文本 G356。",
+      "visibility": "hidden"
+    }
+  },
+  "retryAndRuns": {
+    "baseline": {
+      "sameStoredConfigurationCreatedAnotherId": true,
+      "requestedReuseStoredFalse": true,
+      "focusedTestsFailed": 2
+    },
+    "nativeReplay": {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "build": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "f925715f6804ea33d4a61ecdb13ed3408791fc6e6256d49aba27bc9089d94130",
+        "rendererEntrySha256": "1a6a07a8cfcb7154c365a46a42548520d834634a6e0cd3dfeba0f3108d951b0b",
+        "rendererDist": ".studio/dist/issue-356-schedule-retry",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T20:26:13.193Z"
+      },
+      "fixtureMethod": "native MCP plus two Run now requests",
+      "taskId": "01a23d96-2bec-72e9-93b0-0e92cef47fef",
+      "initialReceiptDiscarded": true,
+      "retryTaskId": "01a23d96-2bec-72e9-93b0-0e92cef47fef",
+      "reuseSession": true,
+      "nextRunJst": "2026-12-04T20:39:00+09:00",
+      "runs": [
+        {
+          "id": "01a23d96-2c83-75c0-9126-c51737639094",
+          "sessionId": "01a23d96-2c80-7060-8fb6-e1ef8170d121",
+          "status": "completed"
+        },
+        {
+          "id": "01a23d96-65ac-75b3-b04b-7a600d03536a",
+          "sessionId": "01a23d96-2c80-7060-8fb6-e1ef8170d121",
+          "status": "completed"
+        }
+      ],
+      "loopbackCalls": [
+        {
+          "expectedModel": true,
+          "matchingUserMessages": 1
+        },
+        {
+          "expectedModel": true,
+          "matchingUserMessages": 2
+        }
+      ],
+      "savedReplyCount": 2,
+      "pausedAfterIdenticalRetry": true,
+      "finalTaskCount": 1,
+      "bundledSkillMatchedSource": true,
+      "bundledSkillSha256": "890464a0536bcbcfab2d85320b8103ea566d485d7698b4b029b94b7f4614497e"
+    },
+    "timerDrivenReplay": {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "build": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "f925715f6804ea33d4a61ecdb13ed3408791fc6e6256d49aba27bc9089d94130",
+        "rendererEntrySha256": "1a6a07a8cfcb7154c365a46a42548520d834634a6e0cd3dfeba0f3108d951b0b",
+        "rendererDist": ".studio/dist/issue-356-schedule-retry",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T20:26:13.193Z"
+      },
+      "fixtureMethod": "native MCP plus two timer-driven executions",
+      "taskId": "01a23d99-f1c2-745f-bd24-d47209f487b7",
+      "initialReceiptDiscarded": true,
+      "retryTaskId": "01a23d99-f1c2-745f-bd24-d47209f487b7",
+      "reuseSession": true,
+      "nextRunJst": "2026-12-04T05:31:00+09:00",
+      "timerDelaysSeconds": [
+        13.58,
+        14.874
+      ],
+      "runs": [
+        {
+          "id": "01a23d9a-a0ac-77b6-b8b8-e60aa74a4eb4",
+          "sessionId": "01a23d9a-a045-771f-9711-da63035172ed",
+          "status": "completed"
+        },
+        {
+          "id": "01a23d9b-901a-7593-96f5-47f1246aa206",
+          "sessionId": "01a23d9a-a045-771f-9711-da63035172ed",
+          "status": "completed"
+        }
+      ],
+      "loopbackCalls": [
+        {
+          "expectedModel": true,
+          "matchingUserMessages": 1
+        },
+        {
+          "expectedModel": true,
+          "matchingUserMessages": 2
+        }
+      ],
+      "savedReplyCount": 2,
+      "pausedAfterIdenticalRetry": true,
+      "finalTaskCount": 1
+    }
+  },
+  "notarizedCandidate": {
+    "version": "0.2.5",
+    "platform": "macOS 27.2.1 ARM64",
+    "artifactSha256": "888efe89d5f8ebd4f79a8fea01371f7922b7b653c6295adaee5a489c366cc189",
+    "localDeterministicProvider": "schedule-confirm-fixture",
+    "cases": {
+      "daily": {
+        "mode": "daily",
+        "confirmedPlan": "Fixture 每日 20:39 JST。每天 20:39 JST（Asia/Tokyo）。预计下次 2026-12-04T20:39:00+09:00。确认创建吗？",
+        "trigger": {
+          "kind": "cron",
+          "expr": "39 20 * * *",
+          "timezone": "Asia/Tokyo"
+        },
+        "savedNextRun": "2026-12-04T11:39:00.000Z",
+        "newTasksCreated": 1,
+        "duplicatesRejected": true,
+        "rowReturnedWithoutReload": true,
+        "toolReceiptMatchedSavedSchedule": true
+      },
+      "once": {
+        "mode": "once",
+        "confirmedPlan": "Fixture 一次性恢复。只执行一次，JST 2026-12-04T12:15:37+09:00。确认创建吗？",
+        "trigger": {
+          "kind": "once",
+          "at": 1796354137000
+        },
+        "savedNextRun": "2026-12-04T03:15:37.000Z",
+        "newTasksCreated": 1,
+        "duplicatesRejected": true,
+        "rowReturnedWithoutReload": true,
+        "toolReceiptMatchedSavedSchedule": true,
+        "completedDisabled": true,
+        "remainedOneRunAfterSeconds": 16,
+        "scheduledReplyVerified": true
+      }
+    }
+  }
+}
