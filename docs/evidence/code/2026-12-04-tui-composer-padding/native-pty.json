@@ -1,0 +1,623 @@
+{
+  "nativeTarget": "aarch64-apple-darwin",
+  "publishedAsterVersion": "0.5.0 (522ae9c01f7f)",
+  "publishedDefault": {
+    "buildId": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin",
+    "explicitCompact": false,
+    "frameCount": 8,
+    "frames": [
+      {
+        "frame": "empty-0-140x42",
+        "sizeAndCursor": "140x42 cursor 39 6",
+        "composerRow": 38,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-1-68x18",
+        "sizeAndCursor": "68x18 cursor 16 5",
+        "composerRow": 15,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-2-68x16",
+        "sizeAndCursor": "68x16 cursor 14 5",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-3-68x14",
+        "sizeAndCursor": "68x14 cursor 12 5",
+        "composerRow": 11,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-4-140x42",
+        "sizeAndCursor": "140x42 cursor 39 6",
+        "composerRow": 38,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-scrollback-wide",
+        "sizeAndCursor": "140x42 cursor 37 131",
+        "composerRow": 38,
+        "placeholderOrDraft": "→ Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "draft-wide",
+        "sizeAndCursor": "140x42 cursor 38 16",
+        "composerRow": 36,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "draft-narrow",
+        "sizeAndCursor": "68x18 cursor 15 15",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      }
+    ]
+  },
+  "publishedCompact": {
+    "buildId": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin",
+    "explicitCompact": true,
+    "frameCount": 8,
+    "frames": [
+      {
+        "frame": "empty-0-140x42",
+        "sizeAndCursor": "140x42 cursor 40 5",
+        "composerRow": 39,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-1-68x18",
+        "sizeAndCursor": "68x18 cursor 16 5",
+        "composerRow": 15,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-2-68x16",
+        "sizeAndCursor": "68x16 cursor 14 5",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-3-68x14",
+        "sizeAndCursor": "68x14 cursor 12 5",
+        "composerRow": 11,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-4-140x42",
+        "sizeAndCursor": "140x42 cursor 40 5",
+        "composerRow": 39,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-scrollback-wide",
+        "sizeAndCursor": "140x42 cursor 39 132",
+        "composerRow": 39,
+        "placeholderOrDraft": "→ Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "draft-wide",
+        "sizeAndCursor": "140x42 cursor 39 15",
+        "composerRow": 37,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "draft-narrow",
+        "sizeAndCursor": "68x18 cursor 15 15",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      }
+    ]
+  },
+  "publishedRestoredExpectationFailure": "AssertionError: ('empty-0-140x42', 'composer', {-2: 'Rgb(17, 17, 18)', -1: 'Rgb(17, 17, 18)', 0: 'Rgb(36, 36, 36)', 1: 'Rgb(17, 17, 18)', 2: 'Rgb(17, 17, 18)'})",
+  "checkoutDefault": {
+    "buildId": "aster-cli-pair-v1:30fd79e8393b06039d421e89bafebcaa162a5b79:aarch64-apple-darwin",
+    "explicitCompact": false,
+    "frameCount": 8,
+    "frames": [
+      {
+        "frame": "empty-0-140x42",
+        "sizeAndCursor": "140x42 cursor 38 6",
+        "composerRow": 37,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "empty-1-68x18",
+        "sizeAndCursor": "68x18 cursor 15 5",
+        "composerRow": 14,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "empty-2-68x16",
+        "sizeAndCursor": "68x16 cursor 14 5",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-3-68x14",
+        "sizeAndCursor": "68x14 cursor 12 5",
+        "composerRow": 11,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-4-140x42",
+        "sizeAndCursor": "140x42 cursor 38 6",
+        "composerRow": 37,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "empty-scrollback-wide",
+        "sizeAndCursor": "140x42 cursor 35 131",
+        "composerRow": 37,
+        "placeholderOrDraft": "→ Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "draft-wide",
+        "sizeAndCursor": "140x42 cursor 38 16",
+        "composerRow": 36,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "draft-narrow",
+        "sizeAndCursor": "68x18 cursor 15 15",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      }
+    ]
+  },
+  "checkoutCompact": {
+    "buildId": "aster-cli-pair-v1:30fd79e8393b06039d421e89bafebcaa162a5b79:aarch64-apple-darwin",
+    "explicitCompact": true,
+    "frameCount": 8,
+    "frames": [
+      {
+        "frame": "empty-0-140x42",
+        "sizeAndCursor": "140x42 cursor 39 5",
+        "composerRow": 38,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "empty-1-68x18",
+        "sizeAndCursor": "68x18 cursor 15 5",
+        "composerRow": 14,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "empty-2-68x16",
+        "sizeAndCursor": "68x16 cursor 14 5",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-3-68x14",
+        "sizeAndCursor": "68x14 cursor 12 5",
+        "composerRow": 11,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(17, 17, 18)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(17, 17, 18)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": false,
+        "sameFillBelow": false
+      },
+      {
+        "frame": "empty-4-140x42",
+        "sizeAndCursor": "140x42 cursor 39 5",
+        "composerRow": 38,
+        "placeholderOrDraft": "→  Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "empty-scrollback-wide",
+        "sizeAndCursor": "140x42 cursor 37 132",
+        "composerRow": 38,
+        "placeholderOrDraft": "→ Queue a follow-up (Enter: queue · Ctrl+O: send now)",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(17, 17, 18)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "draft-wide",
+        "sizeAndCursor": "140x42 cursor 39 15",
+        "composerRow": 37,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      },
+      {
+        "frame": "draft-narrow",
+        "sizeAndCursor": "68x18 cursor 15 15",
+        "composerRow": 13,
+        "placeholderOrDraft": "→  多行输入",
+        "backgrounds": {
+          "-2": "Rgb(17, 17, 18)",
+          "-1": "Rgb(36, 36, 36)",
+          "0": "Rgb(36, 36, 36)",
+          "1": "Rgb(36, 36, 36)",
+          "2": "Rgb(36, 36, 36)"
+        },
+        "sameFillAbove": true,
+        "sameFillBelow": true
+      }
+    ]
+  },
+  "checkoutPairSha256": {
+    "aster": "b092bda6d6afac85d667a90160065d2b227f6080b3f16e60438d5a0759a15f68",
+    "aster-acp": "e358e2cd4ec06d7cce267e57987d0b5128612c143bdfb2c3793286edd2bcd72a"
+  },
+  "ordinary-before": {
+    "buildId": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin",
+    "frames": [
+      {
+        "state": "empty",
+        "row": 38,
+        "cursor": "140x42 cursor 39 6",
+        "backgrounds": [
+          "Rgb(17, 17, 18)",
+          "Rgb(17, 17, 18)",
+          "Rgb(36, 36, 36)",
+          "Rgb(17, 17, 18)",
+          "Rgb(17, 17, 18)"
+        ],
+        "inputRows": 1
+      },
+      {
+        "state": "single-line-draft",
+        "row": 37,
+        "cursor": "140x42 cursor 38 12",
+        "backgrounds": [
+          "Rgb(17, 17, 18)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(17, 17, 18)"
+        ],
+        "inputRows": 3
+      },
+      {
+        "state": "cleared",
+        "row": 38,
+        "cursor": "140x42 cursor 39 6",
+        "backgrounds": [
+          "Rgb(17, 17, 18)",
+          "Rgb(17, 17, 18)",
+          "Rgb(36, 36, 36)",
+          "Rgb(17, 17, 18)",
+          "Rgb(17, 17, 18)"
+        ],
+        "inputRows": 1
+      }
+    ]
+  },
+  "ordinary-after": {
+    "buildId": "aster-cli-pair-v1:30fd79e8393b06039d421e89bafebcaa162a5b79:aarch64-apple-darwin",
+    "frames": [
+      {
+        "state": "empty",
+        "row": 37,
+        "cursor": "140x42 cursor 38 6",
+        "backgrounds": [
+          "Rgb(17, 17, 18)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(17, 17, 18)"
+        ],
+        "inputRows": 3
+      },
+      {
+        "state": "single-line-draft",
+        "row": 37,
+        "cursor": "140x42 cursor 38 12",
+        "backgrounds": [
+          "Rgb(17, 17, 18)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(17, 17, 18)"
+        ],
+        "inputRows": 3
+      },
+      {
+        "state": "cleared",
+        "row": 37,
+        "cursor": "140x42 cursor 38 6",
+        "backgrounds": [
+          "Rgb(17, 17, 18)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(36, 36, 36)",
+          "Rgb(17, 17, 18)"
+        ],
+        "inputRows": 3
+      }
+    ]
+  },
+  "draftAt17TerminalRows": {
+    "before": {
+      "sizeAndCursor": "68x17 cursor 14 15",
+      "aboveAndBelowAreBlank": true,
+      "draftRows": [
+        "→  多行输入",
+        "保留第二行"
+      ]
+    },
+    "after": {
+      "sizeAndCursor": "68x17 cursor 14 15",
+      "aboveAndBelowAreBlank": true,
+      "draftRows": [
+        "→  多行输入",
+        "保留第二行"
+      ]
+    }
+  }
+}

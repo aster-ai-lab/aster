@@ -9,6 +9,12 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthChar;
 
 fn draw(agent: &mut AgentView, width: u16, height: u16) -> (Buffer, Option<(u16, u16)>) {
+    let compact = crate::views::agent::effective_compact(false, height);
+    let mut appearance = agent.scrollback.appearance().clone();
+    appearance.prompt.compact = compact;
+    agent.scrollback.set_appearance(appearance);
+    agent.prompt.set_compact(compact);
+
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
     let mut scratch = ScratchBuffer::new();
@@ -129,17 +135,21 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
     let sizes = [
         (140, 42, 1),
         (68, 18, 1),
+        (68, 17, 1),
         (68, 16, 0),
         (68, 14, 0),
         (140, 42, 1),
     ];
-    for (width, height, _) in sizes {
+    for (width, height, pad) in sizes {
         agent.note_terminal_resize();
         let (buf, cursor) = draw(&mut agent, width, height);
+        let prompt = agent.pane_areas.prompt;
         let (x, y) = cursor.expect("focused composer caret");
         assert!(y > 0 && y + 1 < height, "{width}: caret at row {y}");
-        assert_eq!(y, agent.pane_areas.prompt.y, "{width}×{height}");
+        assert_eq!(y, prompt.y + pad, "{width}×{height}");
         assert_eq!(agent.prompt.textarea_area().height, 1, "{width}×{height}");
+        let status_y = y + 1 + pad;
+        assert_eq!(status_y + 1, prompt.bottom(), "{width}×{height}");
         let draft = row_text(&buf, y);
         assert!(draft.contains("Queue a follow-up"), "{width}: {draft:?}");
         let caret = buf.cell((x, y)).expect("caret cell");
@@ -152,20 +162,31 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
         for row in y - 1..=y + 1 {
             assert!(!row_text(&buf, row).contains('▀'), "{width}: halo at {row}");
         }
-        assert_eq!(buf.cell((x, y + 1)).expect("status row").bg, theme.bg_base);
+        for row in (prompt.y..status_y).filter(|&row| row != y) {
+            for col in prompt.x..prompt.right() {
+                let cell = buf.cell((col, row)).expect("padding cell");
+                assert_eq!(cell.symbol(), " ", "padding at ({col}, {row})");
+                assert_eq!(cell.bg, theme.bg_light, "padding fill at ({col}, {row})");
+            }
+        }
+        assert_eq!(
+            buf.cell((x, status_y)).expect("status row").bg,
+            theme.bg_base
+        );
 
         agent.active_pane = AgentPane::Scrollback;
         let (buf, cursor) = draw(&mut agent, width, height);
         assert_eq!(cursor, None, "scrollback has focus at {width}×{height}");
-        let prompt = agent.pane_areas.prompt;
-        assert_eq!(agent.prompt.textarea_area().height, 1, "{width}×{height}");
-        let row = row_text(&buf, prompt.y);
+        assert_eq!(agent.pane_areas.prompt, prompt, "{width}×{height}");
+        let ta = agent.prompt.textarea_area();
+        assert_eq!((ta.y, ta.height), (y, 1), "{width}×{height}");
+        let row = row_text(&buf, y);
         assert!(
             row.contains("Queue a follow-up") && row.contains("Enter: queue"),
             "{row}"
         );
         assert_eq!(
-            buf.cell((x, prompt.y + 1)).expect("status row").bg,
+            buf.cell((x, status_y)).expect("status row").bg,
             theme.bg_base
         );
         agent.active_pane = AgentPane::Prompt;

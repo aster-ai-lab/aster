@@ -78,6 +78,7 @@ pub(crate) use token_estimation::{
     estimate_tool_result_contents_tokens,
 };
 pub use types::*;
+pub(crate) use types::{media_type_for_attachment, media_type_from_extension};
 pub use zhipu::ZhipuClient;
 
 use anyhow::Result;

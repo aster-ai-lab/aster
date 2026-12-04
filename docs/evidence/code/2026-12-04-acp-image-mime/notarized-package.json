@@ -1,0 +1,38 @@
+{
+  "mode": "accepted",
+  "sessionId": "e16d95a3-8e3a-4d13-920f-9a96bd7c42ec",
+  "executableSha256": "b6170569b71672af64fba1976b6e588aaaf5eb3a19ef1f118473381ea66859ca",
+  "assetSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+  "assetBytes": 4440,
+  "readCalls": 1,
+  "assetUnchanged": true,
+  "transport": "native ACP stdio and local validating OpenAI-compatible endpoint",
+  "endpointObservations": [
+    {
+      "declaration": "data:image/webp;base64",
+      "decodedSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+      "bytes": 4440,
+      "httpStatus": 200
+    }
+  ],
+  "reply": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "stopReason": "end_turn",
+      "_meta": {
+        "usage": {
+          "inputTokens": 26,
+          "outputTokens": 10,
+          "totalTokens": 36,
+          "cachedReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "modelCalls": 2,
+          "costIsPartial": true,
+          "numTurns": 2,
+          "usageIsIncomplete": true
+        }
+      }
+    }
+  }
+}
