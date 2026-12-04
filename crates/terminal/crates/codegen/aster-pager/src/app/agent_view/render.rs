@@ -807,14 +807,7 @@ impl AgentView {
         } else {
             None
         };
-        let empty_follow_up = running_placeholder.is_some()
-            && mode_placeholder.is_none()
-            && prefix_override.is_none()
-            && matches!(self.prompt_mode, PromptMode::Normal)
-            && voice_interim.is_none()
-            && self.prompt.text().is_empty();
-        let prompt_padding =
-            u16::from(area.height > agent::SHORT_TERMINAL_ROWS && !empty_follow_up);
+        let prompt_padding = u16::from(area.height > agent::SHORT_TERMINAL_ROWS);
         let prompt_style = PromptStyle {
             focused: prompt_focused,
             // Cursor-like: dim horizontal → on the left (mode prefixes still win).
