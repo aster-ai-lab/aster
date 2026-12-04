@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, File, Metadata, OpenOptions};
 
+use crate::coding::tool_history::retained_result_payloads;
 use crate::error::ActorError;
 use crate::fact::{cut_log, parse_fact_json, Fact, LogCut, NewFact};
 
@@ -441,26 +442,30 @@ impl FileLog {
         rewrite
     }
 
-    /// Replace transcript facts that a compaction summary covers with
-    /// tombstones, but only when `added` then fits. A log that still cannot
-    /// take `added` stays untouched, so the caller never keeps tombstones
-    /// whose summary was not written.
+    /// Commit the compacted prefix and incoming facts in one replacement. A
+    /// crash cannot expose tombstones without the anchor that covers them.
     fn make_room(
         &self,
         thread_id: &str,
         opened: &OpenedLog,
-        added: &[Fact],
-    ) -> Result<OpenedLog, ActorError> {
+        next: &[Fact],
+    ) -> Result<Vec<Fact>, ActorError> {
+        let added = &next[opened.facts.len()..];
         let full = |reason: &str| byte_limit_diagnostic(&opened.facts, added, reason);
-        let retained = compacted_prefix(&opened.facts, added).ok_or_else(|| {
+        let retained = compacted_prefix(next)?.ok_or_else(|| {
             full("no transcript covered by a compaction summary is left to prune")
         })?;
-        let bytes = encode_facts(&retained, MAX_LOG_BYTES, false)?;
-        encode_facts(added, MAX_LOG_BYTES - bytes.len() as u64, false)
-            .map_err(|_| full("pruning every summarized fact still leaves too little room"))?;
+        let capacity_error = |error| {
+            if is_byte_limit_error(&error) {
+                full("pruning every summarized fact still leaves too little room")
+            } else {
+                error
+            }
+        };
+        encode_facts(added, MAX_LOG_BYTES, false).map_err(capacity_error)?;
+        let bytes = encode_facts(&retained, MAX_LOG_BYTES, false).map_err(capacity_error)?;
         self.replace_log(thread_id, opened, &bytes)?;
-        self.read_opened(thread_id, true)?
-            .ok_or_else(|| storage_error("fact log disappeared during compaction"))
+        Ok(retained)
     }
 }
 
@@ -490,46 +495,32 @@ impl LogStore for FileLog {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let _writer = self.prepare_writer_fence(thread_id)?;
-        let mut opened = self.read_opened(thread_id, true)?;
+        let opened = self.read_opened(thread_id, true)?;
         let current = opened
             .as_ref()
             .map(|opened| opened.facts.clone())
             .unwrap_or_default();
-        let mut next = commit(&current, facts, cause)?;
+        let next = commit(&current, facts, cause)?;
         if next.len() == current.len() {
             return Ok(next);
         }
         if next.len() > MAX_LOG_FACTS {
             return Err(storage_error("fact log fact-count limit exceeded"));
         }
-        let added = next[current.len()..].to_vec();
-        let attempt = |opened: &Option<OpenedLog>| {
-            let length = opened
-                .as_ref()
-                .map(|opened| opened.metadata.len())
-                .unwrap_or(0);
-            let needs_separator = opened.as_ref().is_some_and(|opened| opened.needs_separator);
-            encode_facts(&added, MAX_LOG_BYTES - length, needs_separator)
-        };
-        let bytes = match attempt(&opened) {
+        let length = opened.as_ref().map_or(0, |opened| opened.metadata.len());
+        let needs_separator = opened.as_ref().is_some_and(|opened| opened.needs_separator);
+        let bytes = match encode_facts(
+            &next[current.len()..],
+            MAX_LOG_BYTES - length,
+            needs_separator,
+        ) {
             Ok(bytes) => bytes,
             Err(error) if !is_byte_limit_error(&error) => return Err(error),
             Err(error) => {
                 let Some(full) = opened.as_ref() else {
                     return Err(error);
                 };
-                let compacted = self.make_room(thread_id, full, &added)?;
-                opened = Some(compacted);
-                next = opened
-                    .iter()
-                    .flat_map(|opened| opened.facts.iter())
-                    .chain(added.iter())
-                    .cloned()
-                    .collect();
-                if next.len() > MAX_LOG_FACTS {
-                    return Err(storage_error("fact log fact-count limit exceeded"));
-                }
-                attempt(&opened)?
+                return self.make_room(thread_id, full, &next);
             }
         };
         let mut file = match opened {
@@ -548,8 +539,8 @@ impl LogStore for FileLog {
     }
 }
 
-const ANCHOR_KIND: &str = "compaction.done";
-const PRUNED_KIND: &str = "compaction.pruned";
+pub(crate) const ANCHOR_KIND: &str = "compaction.done";
+pub(crate) const PRUNED_KIND: &str = "compaction.pruned";
 const BYTE_LIMIT: &str = "fact log byte limit exceeded";
 
 fn byte_limit_error(detail: impl Into<String>) -> ActorError {
@@ -580,36 +571,37 @@ pub(crate) fn fact_json_len(fact: &Fact) -> usize {
 }
 
 /// Replace the facts covered by the latest compaction summary with tombstones.
-/// The summary is the latest one in the log, or the one in `incoming`.
-/// Seq, key, cause and every other fact stay in place, so replay still sees a
-/// contiguous log with no duplicated identities. The coding fold treats the
-/// tombstoned span as opaque and restores its counters from the summary.
-fn compacted_prefix(facts: &[Fact], incoming: &[Fact]) -> Option<Vec<Fact>> {
-    let anchor = if incoming.iter().any(|fact| fact.kind == ANCHOR_KIND) {
-        facts.len()
-    } else {
-        facts.iter().rposition(|fact| fact.kind == ANCHOR_KIND)?
+/// Seq, key and cause stay in place. The coding fold restores counters from
+/// the anchor and model replay uses the bindings on retained result tombstones.
+fn compacted_prefix(facts: &[Fact]) -> Result<Option<Vec<Fact>>, ActorError> {
+    let Some(anchor) = facts.iter().rposition(|fact| fact.kind == ANCHOR_KIND) else {
+        return Ok(None);
     };
+    let mut retained_results = retained_result_payloads(&facts[..=anchor])?;
     let mut pruned = false;
     let retained = facts
         .iter()
         .enumerate()
         .map(|(index, fact)| {
-            if index < anchor && SUMMARIZED_KINDS.contains(&fact.kind.as_str()) {
-                pruned = true;
-                Fact {
-                    seq: fact.seq,
-                    kind: PRUNED_KIND.into(),
-                    key: fact.key.clone(),
-                    cause: fact.cause.clone(),
-                    payload: serde_json::json!({}),
+            if index < anchor && (is_summarized_fact_kind(&fact.kind) || fact.kind == PRUNED_KIND) {
+                let payload = retained_results
+                    .remove(&fact.seq)
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if fact.kind != PRUNED_KIND || fact.payload != payload {
+                    pruned = true;
+                    return Fact {
+                        seq: fact.seq,
+                        kind: PRUNED_KIND.into(),
+                        key: fact.key.clone(),
+                        cause: fact.cause.clone(),
+                        payload,
+                    };
                 }
-            } else {
-                fact.clone()
             }
+            fact.clone()
         })
         .collect::<Vec<_>>();
-    pruned.then_some(retained)
+    Ok(pruned.then_some(retained))
 }
 
 fn is_byte_limit_error(error: &ActorError) -> bool {

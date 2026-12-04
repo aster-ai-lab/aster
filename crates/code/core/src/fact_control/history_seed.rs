@@ -6,7 +6,6 @@ use crate::tools::builtin::read::{
     MIN_REUSABLE_BATCH_READ_SECTION_BYTES, TEXT_READ_LAYOUT_KEY,
 };
 use crate::tools::builtin::{project_grep_display, GREP_DISPLAY_LAYOUT_KEY};
-use serde::Deserialize;
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -731,106 +730,17 @@ pub(super) fn recorded_tool_calls(
 pub(super) fn recorded_tool_calls_in(
     facts: Vec<aster_effect::Fact>,
 ) -> Result<Vec<RecordedCall>, ActorError> {
-    let mut pending = std::collections::VecDeque::new();
-    let mut completed: Vec<(RecordedCall, String)> = Vec::new();
-    for fact in facts {
-        if fact.kind == "model.turn"
-            && fact.payload.get("kind").and_then(|kind| kind.as_str()) == Some("tool")
-        {
-            let ModelDecision::Tool { call, also } = ModelDecision::deserialize(&fact.payload)
-                .map_err(|error| {
-                    ActorError::Schema(format!("invalid original tool-call metadata: {error}"))
-                })?
-            else {
-                return Err(ActorError::Schema("invalid original tool decision".into()));
-            };
-            pending.clear();
-            let mut ids = std::collections::HashSet::new();
-            for call in std::iter::once(call).chain(also) {
-                if !ids.insert(call.id.clone()) {
-                    return Err(ActorError::Schema(
-                        "duplicate original tool-call identity in batch".into(),
-                    ));
-                }
-                pending.push_back(RecordedCall {
-                    response_seq: Some(fact.seq),
-                    id: call.id,
-                    name: call.name,
-                    args: call.args,
-                    text: call.text.unwrap_or_default(),
-                    reasoning: call.reasoning.filter(|text| !text.is_empty()),
-                });
-            }
-        } else if fact.kind == "tool.result" {
-            let receipt = fact
-                .payload
-                .get("receipt")
-                .map(|receipt| {
-                    aster_effect::ToolExecutionResultV1::deserialize(receipt).map_err(|error| {
-                        ActorError::Schema(format!("invalid original tool receipt: {error}"))
-                    })
-                })
-                .transpose()?;
-            if let Some(receipt) = &receipt {
-                receipt.validate()?;
-            }
-            #[derive(serde::Deserialize)]
-            struct ResultPayload {
-                #[serde(default, rename = "toolCallId")]
-                tool_call_id: Option<String>,
-                ok: bool,
-            }
-            let output = super::fact_reads::tool_result_fact_output(&fact.payload).to_owned();
-            let payload: ResultPayload =
-                ResultPayload::deserialize(&fact.payload).map_err(|error| {
-                    ActorError::Schema(format!("invalid original tool-result metadata: {error}"))
-                })?;
-            let call = pending.pop_front().ok_or_else(|| {
-                ActorError::Schema("tool result has no original pending call".into())
-            })?;
-            // Legacy results may omit the id. Explicit ids must agree with
-            // the scheduler's serial batch order, just as the Moore fold checks.
-            if payload.tool_call_id.is_some_and(|id| id != call.id)
-                || receipt.is_some_and(|receipt| receipt.identity.tool_call_id != call.id)
-            {
-                return Err(ActorError::Schema(
-                    "tool-result identity disagrees with the original pending call".into(),
-                ));
-            }
-            let role = if payload.ok { "tool" } else { "tool-error" };
-            completed.push((call, format!("{role}\n{output}")));
-        } else if fact.kind == "compaction.done" {
-            #[derive(serde::Deserialize)]
-            struct CompactionPayload {
-                #[serde(default)]
-                kept: Vec<String>,
-            }
-            let payload: CompactionPayload = CompactionPayload::deserialize(&fact.payload)
-                .map_err(|error| {
-                    ActorError::Schema(format!("invalid retained tool history: {error}"))
-                })?;
-            let retained: Vec<_> = payload
-                .kept
-                .iter()
-                .filter(|line| line.starts_with("tool\n") || line.starts_with("tool-error\n"))
-                .collect();
-            let start = completed.len().checked_sub(retained.len()).ok_or_else(|| {
-                ActorError::Schema("retained tool results have no original calls".into())
-            })?;
-            if completed[start..]
-                .iter()
-                .zip(retained)
-                .any(|((_, original), kept)| original != kept)
-            {
-                return Err(ActorError::Schema(
-                    "retained tool results disagree with the original suffix".into(),
-                ));
-            }
-            completed.drain(..start);
-            pending.clear();
-        }
-    }
-    Ok(completed.into_iter().map(|(call, _)| call).collect())
+    Ok(aster_effect::coding::recorded_tool_calls(&facts)?
+        .into_iter()
+        .map(|(response_seq, call)| RecordedCall {
+            response_seq: Some(response_seq),
+            id: call.id,
+            name: call.name,
+            args: call.args,
+            text: call.text.unwrap_or_default(),
+            reasoning: call.reasoning.filter(|text| !text.is_empty()),
+        })
+        .collect())
 }
 
 /// Restore public prose and account for retained private continuation length.

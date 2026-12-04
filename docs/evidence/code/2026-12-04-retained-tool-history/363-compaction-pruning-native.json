@@ -1,0 +1,95 @@
+{
+  "issue": 363,
+  "platform": "macOS arm64",
+  "baselineAcp": "published 9.4.0 paired with CLI 0.5.0",
+  "baselineAcpSha256": "f7a6bcb8dcd3ce8944a1a30f1a50424c743e7546891dda8a27d670c9771f4bf1",
+  "fixture": "Published ACP generates two read results in parallel and one additional read result after the first boundary. A local FileLog appends two controlled compaction anchors and uses the production byte cap.",
+  "unprunedControl": {
+    "sessionId": "7fa73caf-a471-4ec8-bc88-4441edea1e2a",
+    "mode": "control",
+    "beforePressureBytes": 23155,
+    "beforeReplayBytes": 13656349,
+    "anchorSeqs": [
+      13,
+      21
+    ],
+    "originalCallIds": [
+      "call_deabd91fcff94d5bad098b5e17845e19",
+      "call_f2dee93bffd041688cea49fdff0dc483",
+      "call_99a6db5186644fd0b26e3d52e33bddd8"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 3,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "stopReason": "end_turn",
+        "_meta": {
+          "usage": {
+            "inputTokens": 13,
+            "outputTokens": 5,
+            "totalTokens": 18,
+            "cachedReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "modelCalls": 1,
+            "costIsPartial": true,
+            "numTurns": 1,
+            "usageIsIncomplete": true
+          }
+        }
+      }
+    }
+  },
+  "prunedReplay": {
+    "sessionId": "c35f8471-907e-4c41-a32a-c66e9f353f4f",
+    "mode": "pruned",
+    "beforePressureBytes": 14705071,
+    "beforeReplayBytes": 13643851,
+    "anchorSeqs": [
+      13,
+      35
+    ],
+    "originalCallIds": [
+      "call_bb4ec33c262c4fbeb2b33c7563847c91",
+      "call_b0756962565c40a3b0dc0b23879d3f6e",
+      "call_f9a0f84ef519465294f0b7047f80bf83"
+    ],
+    "sourceResultFactSequences": [
+      9,
+      10,
+      18
+    ],
+    "retainedResultSha256": [
+      "5999a69ec8ca8db1c13518c899f4c0403f27039d821c52603e11946ef95a6d4e",
+      "67228982ac59d3d1b1d799b8168296c573f0f9a4c84f29818986a64d4a8bff16"
+    ],
+    "retainedResultRoles": [
+      "tool-error",
+      "tool"
+    ],
+    "originalResultFactsBeforeReplay": 0,
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "fact schema: retained tool results have no original calls"
+      }
+    }
+  },
+  "originalB13LogsPresent": false
+}

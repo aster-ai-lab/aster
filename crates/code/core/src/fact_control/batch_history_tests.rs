@@ -106,6 +106,149 @@ fn write_batch(log: &FileLog, count: usize) -> (Vec<String>, String, String) {
 }
 
 #[tokio::test]
+async fn byte_pruned_history_replays_retained_parallel_calls_and_exact_results() {
+    let workspace = tempfile::tempdir().unwrap();
+    let log = FileLog::open(log_dir(workspace.path())).unwrap();
+    let pressure = "x".repeat(9 * 1024 * 1024);
+    append(
+        &log,
+        "covered-input",
+        "user.message",
+        serde_json::json!({"text": pressure}),
+    );
+    let (all, public, private) = write_batch(&log, 3);
+    let kept = [&all[1..3], &all[4..]].concat();
+    for (key, tail) in [("first-cut", &all), ("second-cut", &kept)] {
+        append(
+            &log,
+            key,
+            "compaction.done",
+            serde_json::json!({"summary": "Earlier task", "kept": tail}),
+        );
+    }
+    append(
+        &log,
+        "new-input",
+        "user.message",
+        serde_json::json!({"text": pressure}),
+    );
+    let durable = log.read(THREAD).unwrap();
+    assert_eq!(
+        durable
+            .iter()
+            .find(|fact| fact.key == "original-response")
+            .unwrap()
+            .kind,
+        "compaction.pruned"
+    );
+    assert!(!durable.iter().any(|fact| fact.kind == "tool.result"));
+    let client = Arc::new(ObservedClient::default());
+    let messages = provider_request(workspace.path(), &client, "Earlier task", kept.clone())
+        .await
+        .unwrap();
+    let ids: Vec<_> = messages
+        .iter()
+        .flat_map(Message::tool_calls)
+        .map(|call| call.id)
+        .collect();
+    assert_eq!(ids, ["member-1", "member-2"]);
+    let results: Vec<_> = messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|block| match block {
+            crate::llm::ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                ..
+            } => Some((tool_use_id.as_str(), content.as_text(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [
+            ("member-1", "exact observation 1".to_string(), Some(false)),
+            ("member-2", "exact observation 2".to_string(), Some(true)),
+        ]
+    );
+    let original = messages
+        .iter()
+        .find(|message| message.reasoning_content.as_deref() == Some(private.as_str()))
+        .unwrap();
+    assert_eq!(original.text(), public);
+    assert_eq!(original.tool_calls().len(), 2);
+    let mut inconsistent = durable.clone();
+    let anchor = inconsistent
+        .iter_mut()
+        .find(|fact| fact.key == "second-cut")
+        .unwrap();
+    let compaction_seq = anchor.seq;
+    anchor.payload["kept"][2] = serde_json::json!("tool\nmodified observation");
+    assert!(matches!(
+        with_original_tool_text(&[], &kept, inconsistent),
+        Err(ActorError::Schema(_))
+    ));
+
+    let mut legacy = durable;
+    for tombstone in legacy
+        .iter_mut()
+        .filter(|fact| fact.kind == "compaction.pruned")
+    {
+        tombstone.payload = serde_json::json!({});
+    }
+    assert_eq!(
+        with_original_tool_text(&[], &kept, legacy.clone()).unwrap_err(),
+        ActorError::RetainedToolHistoryUnavailable {
+            compaction_seq,
+            missing_results: 2,
+        }
+    );
+    legacy.push(aster_effect::Fact {
+        seq: legacy.last().unwrap().seq + 1,
+        key: "manual-summary".into(),
+        kind: "compaction.done".into(),
+        cause: None,
+        payload: serde_json::json!({"summary":"Manually summarized surviving text"}),
+    });
+    assert!(super::history_seed::recorded_tool_calls_in(legacy)
+        .unwrap()
+        .is_empty());
+
+    let final_tail = vec![kept[1].clone(), kept[3].clone()];
+    let facts = [
+        NewFact {
+            key: "third-cut".into(),
+            kind: "compaction.done".into(),
+            payload: serde_json::json!({"summary":"Latest task", "kept":final_tail}),
+        },
+        NewFact {
+            key: "newest-input".into(),
+            kind: "user.message".into(),
+            payload: serde_json::json!({"text": pressure}),
+        },
+    ];
+    let twice_pruned = log.append(THREAD, &facts, None).unwrap();
+    let expired = twice_pruned
+        .iter()
+        .find(|fact| fact.key == "result-1")
+        .unwrap();
+    assert_eq!(expired.payload, serde_json::json!({}));
+    let client = Arc::new(ObservedClient::default());
+    let request = provider_request(workspace.path(), &client, "Latest task", final_tail)
+        .await
+        .unwrap();
+    assert_eq!(
+        request
+            .iter()
+            .flat_map(Message::tool_calls)
+            .map(|call| call.id)
+            .collect::<Vec<_>>(),
+        ["member-2"]
+    );
+}
+
+#[tokio::test]
 async fn original_batch_response_is_sent_once_with_every_retained_call_and_result() {
     let mut failures = Vec::new();
     for count in [1, 2, 3, 8] {
