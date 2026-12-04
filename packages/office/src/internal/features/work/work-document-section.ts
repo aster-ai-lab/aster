@@ -12,7 +12,7 @@ import { normalizeDocumentFieldsHtml } from './work-document-fields';
 import { normalizeDocumentTableOfContentsHtml } from './work-document-table-of-contents';
 import { clampDocumentMargin, documentMargins } from './work-document-layout';
 import { documentModelForHtml } from './work-document-model';
-import { normalizeDocumentNotesHtml } from './work-document-notes';
+import { normalizeDocumentNotes } from './work-document-notes';
 import {
   normalizeDocumentPageBorders,
   parseDocumentPageBorders,
@@ -121,6 +121,18 @@ export interface DocumentSectionNodeAttributes {
 }
 
 const SECTION_SELECTOR = 'section[data-document-section]';
+const DOCUMENT_SEMANTIC_SELECTOR = [
+  '[data-document-note]',
+  '[data-document-note-reference]',
+  '[data-document-caption]',
+  '[data-document-cross-reference]',
+  '[data-document-field]',
+  '[data-document-table-of-contents]',
+  '[data-document-citation]',
+  '[data-document-bibliography]',
+  '[data-document-bookmark-boundary]',
+  'a[href^="#"]',
+].join(', ');
 
 export function documentInitialSectionLayout(
   content: WorkDocumentContent,
@@ -154,8 +166,16 @@ export function documentInitialSectionLayout(
 }
 
 export function normalizeDocumentHtml(content: WorkDocumentContent): string {
+  return normalizeDocumentMarkup(content).html;
+}
+
+function normalizeDocumentMarkup(content: WorkDocumentContent): {
+  html: string;
+  body?: HTMLElement;
+} {
   const document = new DOMParser().parseFromString(content.html, 'text/html');
-  const directSections = Array.from(document.body.children).filter((element) =>
+  const body = document.body;
+  const directSections = Array.from(body.children).filter((element) =>
     element.matches(SECTION_SELECTOR),
   );
   if (!directSections.length) {
@@ -165,42 +185,40 @@ export function normalizeDocumentHtml(content: WorkDocumentContent): string {
       documentInitialSectionLayout(content),
       'document-section-1',
     );
-    while (document.body.firstChild) section.append(document.body.firstChild);
+    while (body.firstChild) section.append(body.firstChild);
     if (!section.childNodes.length) section.innerHTML = '<p></p>';
-    document.body.append(section);
-    return normalizeDocumentSemanticHtml(
-      document.body.innerHTML,
-      content.bibliography,
-    );
+    body.append(section);
+  } else {
+    let activeSection = directSections[0] as HTMLElement;
+    for (const node of Array.from(body.childNodes)) {
+      if (node instanceof HTMLElement && node.matches(SECTION_SELECTOR)) {
+        activeSection = node;
+      } else {
+        activeSection.append(node);
+      }
+    }
+    let fallback = documentInitialSectionLayout(content);
+    directSections.forEach((element, index) => {
+      const layout = documentSectionLayoutFromElement(
+        element as HTMLElement,
+        fallback,
+      );
+      applyDocumentSectionDomAttributes(
+        element as HTMLElement,
+        layout,
+        element.getAttribute('data-section-id') ||
+          `document-section-${index + 1}`,
+      );
+      if (!element.childNodes.length) element.innerHTML = '<p></p>';
+      fallback = layout;
+    });
   }
 
-  let activeSection = directSections[0] as HTMLElement;
-  for (const node of Array.from(document.body.childNodes)) {
-    if (node instanceof HTMLElement && node.matches(SECTION_SELECTOR)) {
-      activeSection = node;
-      continue;
-    }
-    activeSection.append(node);
+  const html = body.innerHTML;
+  if (body.querySelector(DOCUMENT_SEMANTIC_SELECTOR)) {
+    return { html: normalizeDocumentSemanticHtml(html, content.bibliography) };
   }
-  let fallback = documentInitialSectionLayout(content);
-  directSections.forEach((element, index) => {
-    const layout = documentSectionLayoutFromElement(
-      element as HTMLElement,
-      fallback,
-    );
-    applyDocumentSectionDomAttributes(
-      element as HTMLElement,
-      layout,
-      element.getAttribute('data-section-id') ||
-        `document-section-${index + 1}`,
-    );
-    if (!element.childNodes.length) element.innerHTML = '<p></p>';
-    fallback = layout;
-  });
-  return normalizeDocumentSemanticHtml(
-    document.body.innerHTML,
-    content.bibliography,
-  );
+  return { html, body };
 }
 
 export function documentSections(
@@ -606,30 +624,34 @@ export function syncDocumentContentFromHtml(
   content: WorkDocumentContent,
   html: string,
 ): WorkDocumentContent {
-  const normalized = normalizeDocumentHtml({ ...content, html });
-  const first =
-    documentSections({ ...content, html: normalized })[0]?.layout ??
-    documentInitialSectionLayout(content);
+  return syncDocumentContentAndBodyFromHtml(content, html).content;
+}
+
+export function syncDocumentContentAndBodyFromHtml(
+  content: WorkDocumentContent,
+  html: string,
+): { content: WorkDocumentContent; body: HTMLElement } {
+  const markup = normalizeDocumentMarkup({ ...content, html });
+  const body =
+    markup.body ?? new DOMParser().parseFromString(markup.html, 'text/html').body;
+  const firstSection = body.querySelector<HTMLElement>(
+    `:scope > ${SECTION_SELECTOR}`,
+  );
+  const initialLayout = documentInitialSectionLayout(content);
+  const first = firstSection
+    ? documentSectionLayoutFromElement(firstSection, initialLayout)
+    : initialLayout;
   const nextContent = { ...content };
-  const model = documentModelForHtml(content.model, normalized);
+  const model = documentModelForHtml(content.model, markup.html);
   if (model) nextContent.model = model;
   else delete nextContent.model;
   return {
-    ...nextContent,
-    html: normalized,
-    pageSize: first.pageSize,
-    orientation: first.orientation,
-    margins: first.margins,
-    columns: first.columns,
-    headerText: first.headerText,
-    footerText: first.footerText,
-    showPageNumbers: first.showPageNumbers,
-    pageNumberStart: first.pageNumberStart,
-    pageChrome: first.pageChrome,
-    pageBorders: first.pageBorders,
-    pageMargins: first.pageMargins,
-    pageGeometry: first.pageGeometry,
-    paperSource: first.paperSource,
+    body,
+    content: {
+      ...nextContent,
+      html: markup.html,
+      ...documentContentLayoutProperties(first),
+    },
   };
 }
 
@@ -653,16 +675,23 @@ export function documentContentLayoutProperties(
   };
 }
 
-function normalizeDocumentSemanticHtml(
+export function normalizeDocumentSemanticHtml(
   source: string,
   bibliography: WorkDocumentContent['bibliography'],
 ): string {
+  const document = new DOMParser().parseFromString(source, 'text/html');
+  // Each semantic pass reparses the body. Documents without any matching
+  // nodes only need the initial HTML parse.
+  if (!document.body.querySelector(DOCUMENT_SEMANTIC_SELECTOR)) {
+    return document.body.innerHTML;
+  }
+  normalizeDocumentNotes(document);
   return normalizeDocumentBookmarkReferencesHtml(
     normalizeDocumentBookmarksHtml(
       normalizeDocumentCitationsHtml(
         normalizeDocumentTableOfContentsHtml(
           normalizeDocumentFieldsHtml(
-            normalizeDocumentCaptionsHtml(normalizeDocumentNotesHtml(source)),
+            normalizeDocumentCaptionsHtml(document.body.innerHTML),
           ),
         ),
         bibliography,

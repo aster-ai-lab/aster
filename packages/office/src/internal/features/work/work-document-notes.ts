@@ -17,6 +17,11 @@ const NOTE_DEFINITION_SELECTOR = 'aside[data-document-note]';
 
 export function normalizeDocumentNotesHtml(source: string): string {
   const document = new DOMParser().parseFromString(source, 'text/html');
+  normalizeDocumentNotes(document);
+  return document.body.innerHTML;
+}
+
+export function normalizeDocumentNotes(document: Document): void {
   const definitions = new Map<string, HTMLElement[]>();
   const definitionTemplates = new Map<string, HTMLElement>();
   for (const element of Array.from(
@@ -122,7 +127,6 @@ export function normalizeDocumentNotesHtml(source: string): string {
           );
     (target ?? document.body).append(definition);
   }
-  return document.body.innerHTML;
 }
 
 export function collectDocumentNotes(

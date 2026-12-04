@@ -1,11 +1,5 @@
 import JSZip from 'jszip';
-import { normalizeDocumentBookmarkReferencesHtml } from './work-document-bookmark-references';
-import { normalizeDocumentBookmarksHtml } from './work-document-bookmarks';
-import { normalizeDocumentCaptionsHtml } from './work-document-captions';
-import { normalizeDocumentCitationsHtml } from './work-document-citations';
-import { normalizeDocumentFieldsHtml } from './work-document-fields';
 import { normalizeDocumentIndexesHtml } from './work-document-index';
-import { normalizeDocumentNotesHtml } from './work-document-notes';
 import {
   documentPageMarginBody,
   documentPageMarginsForLayout,
@@ -15,8 +9,8 @@ import {
   documentContentLayoutProperties,
   documentInitialSectionLayout,
   documentSectionDomAttributes,
+  normalizeDocumentSemanticHtml,
 } from './work-document-section';
-import { normalizeDocumentTableOfContentsHtml } from './work-document-table-of-contents';
 import { serializePreservableDocxSectionPropertyRevision } from './work-document-table-property-revision';
 import { readDocxBibliography } from './work-docx-bibliography';
 import {
@@ -989,20 +983,7 @@ export function applyDocxSectionsToHtml(
   }
   placeMammothDocumentNotes(document, notes);
   return normalizeDocumentIndexesHtml(
-    normalizeDocumentBookmarkReferencesHtml(
-      normalizeDocumentBookmarksHtml(
-        normalizeDocumentCitationsHtml(
-          normalizeDocumentTableOfContentsHtml(
-            normalizeDocumentFieldsHtml(
-              normalizeDocumentCaptionsHtml(
-                normalizeDocumentNotesHtml(document.body.innerHTML),
-              ),
-            ),
-          ),
-          bibliography,
-        ),
-      ),
-    ),
+    normalizeDocumentSemanticHtml(document.body.innerHTML, bibliography),
   );
 }
 

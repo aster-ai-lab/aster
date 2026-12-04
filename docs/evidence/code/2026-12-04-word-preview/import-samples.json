@@ -1,0 +1,90 @@
+[
+  {
+    "title": "周报",
+    "htmlParsesByCaller": {
+      "work-docx-import.ts:902:36)": 1,
+      "work-document-section.ts:682:36)": 1,
+      "work-document-index.ts:267:36)": 1,
+      "work-document-section.ts:176:36)": 1,
+      "parse-count.ts:28:62": 1
+    },
+    "htmlAndLayoutSha256": "ca59a046ca3826663e03f8f8fc7db90ed2e09775d1941f54e2006ea2498b6f87",
+    "modelRootSha256": "08d4e99103bd4193dd0badb548adb1637383715bfc24b63482549870816c7982",
+    "measures": {
+      "aster-office.document.import-total": 683.624125,
+      "aster-office.document.package": 0.801124999999999,
+      "aster-office.document.large-simple-inspection": 0.5297090000000111,
+      "aster-office.document.prepare": 154.562708,
+      "aster-office.document.mammoth": 48.09204199999999,
+      "aster-office.document.markers": 188.246875,
+      "aster-office.document.structured-model": 250.20941599999998,
+      "aster-office.document.compatibility": 20.54008299999998
+    }
+  },
+  {
+    "title": "周报",
+    "htmlParsesByCaller": {
+      "work-docx-import.ts:902:36)": 1,
+      "work-document-section.ts:682:36)": 1,
+      "work-document-index.ts:267:36)": 1,
+      "work-document-section.ts:176:36)": 1,
+      "parse-count.ts:28:62": 1
+    },
+    "htmlAndLayoutSha256": "ca59a046ca3826663e03f8f8fc7db90ed2e09775d1941f54e2006ea2498b6f87",
+    "modelRootSha256": "08d4e99103bd4193dd0badb548adb1637383715bfc24b63482549870816c7982",
+    "measures": {
+      "aster-office.document.import-total": 532.0883329999999,
+      "aster-office.document.package": 0.18945800000005875,
+      "aster-office.document.large-simple-inspection": 0.01720900000009351,
+      "aster-office.document.prepare": 128.33000000000004,
+      "aster-office.document.mammoth": 21.733582999999953,
+      "aster-office.document.markers": 147.046917,
+      "aster-office.document.structured-model": 220.12070799999992,
+      "aster-office.document.compatibility": 14.059834000000137
+    }
+  },
+  {
+    "title": "周报",
+    "htmlParsesByCaller": {
+      "work-docx-import.ts:902:36)": 1,
+      "work-document-section.ts:682:36)": 1,
+      "work-document-index.ts:267:36)": 1,
+      "work-document-section.ts:176:36)": 1,
+      "parse-count.ts:28:62": 1
+    },
+    "htmlAndLayoutSha256": "ca59a046ca3826663e03f8f8fc7db90ed2e09775d1941f54e2006ea2498b6f87",
+    "modelRootSha256": "08d4e99103bd4193dd0badb548adb1637383715bfc24b63482549870816c7982",
+    "measures": {
+      "aster-office.document.import-total": 511.4713750000001,
+      "aster-office.document.package": 0.18962499999997817,
+      "aster-office.document.large-simple-inspection": 0.020291999999926702,
+      "aster-office.document.prepare": 119.988292,
+      "aster-office.document.mammoth": 23.11979199999996,
+      "aster-office.document.markers": 134.5223329999999,
+      "aster-office.document.structured-model": 217.48129200000017,
+      "aster-office.document.compatibility": 14.315916000000016
+    }
+  },
+  {
+    "title": "周报",
+    "htmlParsesByCaller": {
+      "work-docx-import.ts:902:36)": 1,
+      "work-document-section.ts:682:36)": 1,
+      "work-document-index.ts:267:36)": 1,
+      "work-document-section.ts:176:36)": 1,
+      "parse-count.ts:28:62": 1
+    },
+    "htmlAndLayoutSha256": "ca59a046ca3826663e03f8f8fc7db90ed2e09775d1941f54e2006ea2498b6f87",
+    "modelRootSha256": "08d4e99103bd4193dd0badb548adb1637383715bfc24b63482549870816c7982",
+    "measures": {
+      "aster-office.document.import-total": 501.70570799999996,
+      "aster-office.document.package": 0.10733400000003712,
+      "aster-office.document.large-simple-inspection": 0.038000000000010914,
+      "aster-office.document.prepare": 120.12687500000015,
+      "aster-office.document.mammoth": 16.175250000000005,
+      "aster-office.document.markers": 135.83870800000022,
+      "aster-office.document.structured-model": 213.29683399999976,
+      "aster-office.document.compatibility": 14.936500000000251
+    }
+  }
+]

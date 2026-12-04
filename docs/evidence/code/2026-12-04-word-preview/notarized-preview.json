@@ -1,0 +1,176 @@
+{
+  "version": "0.2.5",
+  "architecture": "arm64",
+  "sourceIncludesWorkingTreeChanges": true,
+  "updaterArchive": {
+    "file": "Aster-0.2.5-arm64-notarized.zip",
+    "sha256": "27435e4dc5ee23fbd86e5606690740c2116addd4e2ef498f35ef346913e5fddd",
+    "bytes": 198580819,
+    "signature": "Developer ID Application",
+    "notarized": true
+  },
+  "wordPreview": {
+    "firstAttemptAccessibilityMarkerMs": 1509.15,
+    "firstAttemptCompletedWheelBursts": 6,
+    "firstAttemptStoppedAt": "Pointer left the target before event 16.",
+    "completeScrollComparison": true,
+    "report": {
+      "case": {
+        "session_id": "01a240a4-f338-743a-95ce-ea1bc3babcb5",
+        "file_name": "周报.docx",
+        "fileSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+        "executableSha256": "c2336e81d04ae78ab3a808eb4c69946557237cc92339cc96d4b92b34a1aaba7b",
+        "rendererSha256": "061e54113bba244ed2a3972b7fb3625ea8429bb3da7d239853a72418a2ce857e",
+        "appVersion": "0.2.5",
+        "syntheticConversationParagraphs": 55
+      },
+      "input": {
+        "action": "open-docx",
+        "events": 4,
+        "secondDownDispatchNs": 165183597774166,
+        "deliveryReturnedNs": 165183614000833
+      },
+      "completeWindowFrames": 1422,
+      "capturedPaneFramesAfterClick": 82,
+      "markerRecognizedFrames": 52,
+      "lastPrecedingFrame": {
+        "captured": 165184135007250,
+        "elapsedMs": 537.233084,
+        "rows": [
+          "互与滚动体",
+          "互与滚动体",
+          "互与滚动体",
+          "互与滚动体",
+          "丘与滚动体",
+          "三与滚动体",
+          "与滚动体",
+          "5与漆动休",
+          "1.1"
+        ]
+      },
+      "firstReadableFrame": {
+        "captured": 165184151669791,
+        "elapsedMs": 553.895625,
+        "rows": [
+          "互与滚动体",
+          "互与滚动体",
+          "丘与滚动体",
+          "互与滚动体",
+          "互与滚动体",
+          "互与滚动体",
+          "立与滚动体",
+          "5与滚动依",
+          "周报",
+          "产品研发组•2026年11 月",
+          "合成样本 G347・用于文档",
+          "本周概况",
+          "本周重点是复脸常用流程、",
+          "展、验证范围和待处理事项",
+          "维度",
+          "交付节奏"
+        ]
+      },
+      "firstAccessibilityReportMarkerMs": 1451.73,
+      "scroll": [
+        {
+          "action": "before-up-1",
+          "hidEvents": 24,
+          "completeFrames": 33,
+          "inputDurationMs": 489.32,
+          "changingFrames": 24,
+          "changingSamplesPerSecond": 49.8,
+          "maxChangingSampleGapMs": 34.51,
+          "maxCompleteSampleGapMs": 22.56
+        },
+        {
+          "action": "before-down-1",
+          "hidEvents": 24,
+          "completeFrames": 33,
+          "inputDurationMs": 491.1,
+          "changingFrames": 24,
+          "changingSamplesPerSecond": 48.65,
+          "maxChangingSampleGapMs": 39.5,
+          "maxCompleteSampleGapMs": 22.48
+        },
+        {
+          "action": "before-up-2",
+          "hidEvents": 24,
+          "completeFrames": 32,
+          "inputDurationMs": 494.24,
+          "changingFrames": 23,
+          "changingSamplesPerSecond": 46.86,
+          "maxChangingSampleGapMs": 35.3,
+          "maxCompleteSampleGapMs": 22.95
+        },
+        {
+          "action": "before-down-2",
+          "hidEvents": 24,
+          "completeFrames": 31,
+          "inputDurationMs": 478.83,
+          "changingFrames": 23,
+          "changingSamplesPerSecond": 49.89,
+          "maxChangingSampleGapMs": 39.07,
+          "maxCompleteSampleGapMs": 22.4
+        },
+        {
+          "action": "after-up-1",
+          "hidEvents": 24,
+          "completeFrames": 33,
+          "inputDurationMs": 498.91,
+          "changingFrames": 23,
+          "changingSamplesPerSecond": 46.91,
+          "maxChangingSampleGapMs": 35.4,
+          "maxCompleteSampleGapMs": 22.57
+        },
+        {
+          "action": "after-down-1",
+          "hidEvents": 24,
+          "completeFrames": 33,
+          "inputDurationMs": 489.46,
+          "changingFrames": 23,
+          "changingSamplesPerSecond": 48.74,
+          "maxChangingSampleGapMs": 35.57,
+          "maxCompleteSampleGapMs": 22.53
+        },
+        {
+          "action": "after-up-2",
+          "hidEvents": 24,
+          "completeFrames": 33,
+          "inputDurationMs": 498.95,
+          "changingFrames": 23,
+          "changingSamplesPerSecond": 46.83,
+          "maxChangingSampleGapMs": 35.05,
+          "maxCompleteSampleGapMs": 23.03
+        },
+        {
+          "action": "after-down-2",
+          "hidEvents": 24,
+          "completeFrames": 31,
+          "inputDurationMs": 480.64,
+          "changingFrames": 24,
+          "changingSamplesPerSecond": 50.16,
+          "maxChangingSampleGapMs": 34.72,
+          "maxCompleteSampleGapMs": 24.91
+        }
+      ],
+      "rates": {
+        "before-up": {
+          "medianChangingSamplesPerSecond": 48.33,
+          "largestChangingSampleGapMs": 35.3
+        },
+        "before-down": {
+          "medianChangingSamplesPerSecond": 49.269999999999996,
+          "largestChangingSampleGapMs": 39.5
+        },
+        "after-up": {
+          "medianChangingSamplesPerSecond": 46.87,
+          "largestChangingSampleGapMs": 35.4
+        },
+        "after-down": {
+          "medianChangingSamplesPerSecond": 49.45,
+          "largestChangingSampleGapMs": 35.57
+        }
+      }
+    }
+  }
+}

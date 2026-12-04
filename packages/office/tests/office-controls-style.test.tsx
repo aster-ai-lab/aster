@@ -7,6 +7,7 @@ import { OfficeSelect } from '../src/internal/features/work/editors/office-selec
 import { Dialog } from '../src/internal/design-system/primitives/dialog/dialog';
 import { Button } from '../src/internal/design-system/primitives/button/button';
 import { IconButton } from '../src/internal/design-system/primitives/button/icon-button';
+import { OfficeTooltip } from '../src/internal/design-system/primitives/button/office-tooltip';
 import { Field } from '../src/internal/design-system/primitives/form/field';
 import { OfficeTextField, OfficeTextArea } from '../src/internal/features/work/editors/office-text-field';
 import { OfficeNumberField } from '../src/internal/features/work/editors/office-number-field';
@@ -61,6 +62,34 @@ async function mountControls(content: ReactNode) {
 }
 
 describe('Office shared design roles', () => {
+  it('resolves the floating Office theme only when a tooltip opens', async () => {
+    const controls = (label: string, ink: string) => (
+      <OfficeSurface style={{ overflow: 'hidden', '--aster-ink': ink } as CSSProperties}>
+        <input aria-label="Document field" />
+        <OfficeTooltip label={label}><button type="button">Format</button></OfficeTooltip>
+      </OfficeSurface>
+    );
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(controls('', '#123456')));
+    const field = host.querySelector<HTMLInputElement>('input')!;
+    await act(async () => field.focus());
+    await act(async () => root!.render(controls('Format document', '#123456')));
+    expect(Boolean(document.querySelector('.aster-office-floating-root'))).toBe(false);
+
+    await act(async () => host.querySelector('button')!.focus());
+    const portal = document.querySelector<HTMLElement>('.aster-office-floating-root')!;
+    expect(portal.querySelector('.work-office-tooltip-bubble')!.textContent).toContain('Format document');
+    expect(portal.style.getPropertyValue('--aster-ink')).toBe('#123456');
+
+    await act(async () => field.focus());
+    await act(async () => root!.render(controls('Format document', '#234567')));
+    expect(portal.style.getPropertyValue('--aster-ink')).toBe('#123456');
+    await act(async () => host.querySelector('button')!.focus());
+    expect(portal.style.getPropertyValue('--aster-ink')).toBe('#234567');
+  });
+
   it('keeps picker corners when Office styles also apply outside the Office surface', async () => {
     const trigger = await mount();
     document.querySelector('.aster-office')!.classList.remove('aster-office');

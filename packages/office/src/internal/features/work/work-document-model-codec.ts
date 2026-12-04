@@ -11,7 +11,10 @@ import {
   documentHtmlFingerprint,
   documentModelForContent,
 } from './work-document-model';
-import { syncDocumentContentFromHtml } from './work-document-section';
+import {
+  syncDocumentContentAndBodyFromHtml,
+  syncDocumentContentFromHtml,
+} from './work-document-section';
 import {
   materializeWindowedDocumentModel,
   windowDocumentModel,
@@ -37,14 +40,13 @@ export function createWorkDocumentModelFromContent(
   content: WorkDocumentContent,
 ): WorkDocumentContent {
   const previous = content.model;
-  const synchronized = syncDocumentContentFromHtml(content, content.html);
-  const document = new DOMParser().parseFromString(
-    synchronized.html,
-    'text/html',
+  const { body, content: synchronized } = syncDocumentContentAndBodyFromHtml(
+    content,
+    content.html,
   );
   const root = windowDocumentModel(
     ProseMirrorDOMParser.fromSchema(workDocumentSchema())
-      .parse(document.body, { preserveWhitespace: 'full' })
+      .parse(body, { preserveWhitespace: 'full' })
       .toJSON() as unknown as WorkDocumentNode,
   );
   return {

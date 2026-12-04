@@ -1,0 +1,79 @@
+{
+  "fixture": {
+    "file": "周报.docx",
+    "sha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+    "macosArch": "arm64"
+  },
+  "sources": [
+    {
+      "path": "packages/office/src/internal/features/work/work-document-section.ts",
+      "beforeSha256": "96ab7f9b7a0c2011c4652e55182c9a572427ecd7a0517103f7f993c5b96bf533",
+      "afterSha256": "8bc9bedccd3ac33415b938b6050f61d83b8853f7e586ddcf6a7c62e94bdfb217"
+    },
+    {
+      "path": "packages/office/src/internal/features/work/work-document-model-codec.ts",
+      "beforeSha256": "2d89864af88434c1d2963b501a701dcd2501e8fcb6a7ad7fea5bd13574628c4a",
+      "afterSha256": "e3439195fc70ebfe681b5993fab68b6e267b3a8e962d4aa7213c2512818c3f62"
+    }
+  ],
+  "bun": {
+    "htmlParsesBefore": [
+      7,
+      7,
+      7,
+      7
+    ],
+    "htmlParsesAfter": [
+      4,
+      4,
+      4,
+      4
+    ],
+    "warmModelMedianBeforeMs": 246.44,
+    "warmModelMedianAfterMs": 194.89,
+    "unchangedHtmlAndLayoutSha256": "ca59a046ca3826663e03f8f8fc7db90ed2e09775d1941f54e2006ea2498b6f87",
+    "unchangedModelRootSha256": "08d4e99103bd4193dd0badb548adb1637383715bfc24b63482549870816c7982",
+    "corpusIdentical": [
+      {
+        "name": "empty",
+        "sha256": "42123d6b3f3bd93eb219e50119734ad6daee805782cccb793f79178963a1230e"
+      },
+      {
+        "name": "table",
+        "sha256": "ecef946174db2e5d2cede9edacbc2378d551d5310f6b91c9cb07bcd9177cbd7a"
+      },
+      {
+        "name": "orderedList",
+        "sha256": "0dd6b1f5a3c3f6880a7591715706de7b4c6899b100f9ff38a64e10807314a37d"
+      },
+      {
+        "name": "internalLink",
+        "sha256": "a1ffe28ba38d66776882455b61f623e4a7b409d3a0ee18b027262a6fbda759e5"
+      },
+      {
+        "name": "pageBreak",
+        "sha256": "69a386c39101d7421e207d0e714dddc5d4e1cc0086fe6ccb4e286ca09463ee93"
+      },
+      {
+        "name": "splitSections",
+        "sha256": "7f2b4a2cbf3eab0dd06f82e7f1ec9fde4502cde8902ad2a1cc0bc51fda480bd9"
+      },
+      {
+        "name": "exteriorLink",
+        "sha256": "214adce46e37101f1a1c67a03bb92b17178af1258e728a0d203af454789aa9e0"
+      },
+      {
+        "name": "note",
+        "sha256": "aa43596ff375d99ed943a96214e3bffc352c18bcc10e49e5a9d0c94c19d7fa15"
+      },
+      {
+        "name": "preservedSpaces",
+        "sha256": "9cfb611d8c65320648a76a3553868d3a3ea95d701fa2db63295848218ed6cfd4"
+      },
+      {
+        "name": "unicode",
+        "sha256": "b5268ae28bb5e543560277b74c9764c2e2fd80c35554841817e737cadc6a12ee"
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-import { lazy, type ReactNode, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense, useState } from 'react';
 import type { WorkOfficeCollaborationSession } from './internal/collaboration/office-collaboration';
 import type { WorkOfficeCollaborationPresence } from './internal/collaboration/office-collaboration-presence';
 import { WorkEditorLoadingState } from './internal/features/work/components/work-editor-loading-state';
@@ -101,11 +101,17 @@ import {
   type OfficeTheme,
 } from './office-surface';
 
-const loadDocumentEditor = () =>
-  import(
+let preloadedDocumentEditor:
+  | typeof import('./internal/features/work/editors/document-editor').DocumentEditor
+  | undefined;
+const loadDocumentEditor = async () => {
+  const module = await import(
     /* webpackChunkName: "document-editor" */
     './internal/features/work/editors/document-editor'
   );
+  preloadedDocumentEditor = module.DocumentEditor;
+  return module;
+};
 const loadMarkdownEditor = () =>
   import(
     /* webpackChunkName: "markdown-editor" */
@@ -377,6 +383,8 @@ export function DocumentEditor({
   theme,
   ...editorProps
 }: DocumentEditorProps) {
+  // Keep the component type stable after mount so later renders preserve editor state.
+  const [Editor] = useState(() => preloadedDocumentEditor ?? LazyDocumentEditor);
   const messages = resolveOfficeMessages({
     locale,
     messages: messagesOverride,
@@ -392,7 +400,7 @@ export function DocumentEditor({
         presence={presence}
         title={officeMessage(messages, editorLoadingMessageKey.document)}
       >
-        <LazyDocumentEditor
+        <Editor
           {...editorProps}
           kernelWasmUrl={kernelWasmUrl}
           layoutFonts={layoutFonts}
