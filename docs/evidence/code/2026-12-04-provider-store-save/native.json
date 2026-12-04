@@ -1,0 +1,60 @@
+{
+  "scratch": "target/issue-scratch/326-provider-save-native.AxiGhxvs",
+  "before": {
+    "build": {
+      "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+      "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+      "nativeBinarySha256": "bbb4663239ad7e39ef94498c22172b34e496001f2df1d6af0352d3f676805225",
+      "rendererEntrySha256": "c17140916da4fcdb41c33c9d3368c02147aec2e7dac2f674000aa7026cec3af5",
+      "rendererDist": ".studio/dist/issue-326-provider-save",
+      "commands": [
+        "<repo> just build-studio aster",
+        "<studio> <studio>/node_modules/.bin/rsbuild build"
+      ],
+      "builtAt": "2026-12-03T19:26:21.330Z"
+    },
+    "failureHttpStatus": 400,
+    "failureCode": "provider_store_unavailable",
+    "messageRenderedAsKey": "settings.provider.store.unavailable",
+    "formRetainedOnFailure": true,
+    "credentialAbsentFromFailedResponseAndToast": true
+  },
+  "after": {
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "build": {
+      "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+      "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+      "nativeBinarySha256": "ed5c97eadf145415d6f432e7b9c9a1c05e6792d6a3804e485fcc5edf6b0f49b7",
+      "rendererEntrySha256": "75d690465621a20c41dd26833a960206cd0ea24201d174c5836badf4319fdd62",
+      "rendererDist": ".studio/dist/issue-326-provider-save",
+      "commands": [
+        "<repo> just build-studio aster",
+        "<studio> <studio>/node_modules/.bin/rsbuild build"
+      ],
+      "builtAt": "2026-12-03T19:32:30.068Z"
+    },
+    "failureHttpStatus": 400,
+    "failureCode": "provider_store_unavailable",
+    "failedSavePreservedProviderAclSha256": true,
+    "failedSaveNoCatalogEntry": true,
+    "failureBeforeAnyUpstreamRequest": true,
+    "localizedActionableMessage": true,
+    "untranslatedMessage": false,
+    "formRetainedOnFailure": true,
+    "successfulRetryHttpStatus": 200,
+    "oneSavedProvider": true,
+    "openaiAndAnthropicEndpointsPersisted": true,
+    "nativeReloadVerified": true,
+    "credentialAbsentFromFailedResponseAndToast": true
+  },
+  "verification": {
+    "expectedFailuresBeforeTranslation": 2,
+    "translationEntriesChecked": 25296,
+    "providerBridgeDrawerAndErrorHelperTestsPassed": 54,
+    "providerRecoveryAndCreatePageTestsPassed": 5,
+    "broaderProviderTestsPassed": 71,
+    "broaderProviderTestsFailed": 1,
+    "existingMarketExpectationFailedWithOriginalLocales": true,
+    "scopedFormatAndLintPassed": true
+  }
+}
