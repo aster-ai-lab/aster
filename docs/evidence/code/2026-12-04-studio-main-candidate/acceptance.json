@@ -1,0 +1,348 @@
+{
+  "source": {
+    "parent": "cd7238f0e220a741ad807954cf27a05128108006",
+    "studio": "93fda1c8b8cb99af72f8e0c0a1073c2e609ae94c"
+  },
+  "version": "0.2.5",
+  "platform": "darwin-aarch64",
+  "archives": {
+    "dmgSha256": "185e121ef2e172e726dc153b8dfec13ed399c75cff720da1333b1bf7ed01d1b3",
+    "zipSha256": "8c5931eb6864b72f435ec7fed9c5fc6700e040b2b51144bbf0ff6c193d76cb42",
+    "matchingAppEntries": {
+      "Contents/MacOS/Studio": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+      "Contents/Resources/studio-frontend/windows/main/index.html": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+      "Contents/Resources/document/manifest.json": "c32c85d562ec8d8306b45b1f112d2baf35dcd25ab1479f2b24490be8961b42c8",
+      "Contents/Resources/document/libpdfium.dylib": "ce8ad9fea1c189801c18cd3d02df9e0b952d77b32f1bdfcfd710151b49b4f212",
+      "Contents/Resources/agent/aster-office": "84b61b971d0d7d29ce2c6409945dd08a4671972bc22bd26716278e8e9c52208c",
+      "Contents/Resources/agent/aster-acp": "65fd08287d3866eed1cf4719d5ef03690fad0d97b31ea72f3afc06d806fa8a48",
+      "Contents/Resources/runtime-components.json": "76b356b8f306f61127ebad8e66b0a32f3e26a969b9742e34ee61386b4ccfca70",
+      "Contents/Resources/ocr/aster-use-ocr": "26b50f6213159ac97833aa8e157a8263cccb3a98e720b11852890760845b86f9"
+    },
+    "verifiedReadOnlyMount": true
+  },
+  "document": {
+    "qualifiedGatekeeper": "Notarized Developer ID",
+    "bundledDocumentFiles": 19,
+    "documentManifestSha256": "c32c85d562ec8d8306b45b1f112d2baf35dcd25ab1479f2b24490be8961b42c8",
+    "pdfiumTextCharacters": 10,
+    "docxMarker": "合成样本 G347",
+    "docxSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+    "ocrPayloadPresent": true
+  },
+  "startup": {
+    "fresh": {
+      "workbenchReached": true,
+      "startupAccessibilitySamples": 3,
+      "installationPromptSamples": 0,
+      "downloadedAixArchives": 0,
+      "registeredCompanions": {
+        "aster-office": {
+          "digest": "57bc3de1bca0eabaa423cbf28abeafaa93215a9c49bc029336f7056fb0821f47",
+          "source": "release-bundle",
+          "elapsedMs": 3679.0
+        },
+        "aster-ocr": {
+          "digest": "7954452327c80750e9bee9afb592bd4ea09bb411cab5b83d0c57117f039cae05",
+          "source": "release-bundle",
+          "elapsedMs": 3679.1
+        }
+      }
+    },
+    "upgraded": {
+      "workbenchReached": true,
+      "startupAccessibilitySamples": 3,
+      "installationPromptSamples": 0,
+      "downloadedAixArchives": 0,
+      "registeredCompanions": {
+        "aster-office": {
+          "digest": "57bc3de1bca0eabaa423cbf28abeafaa93215a9c49bc029336f7056fb0821f47",
+          "source": "release-bundle",
+          "elapsedMs": 3938.3
+        },
+        "aster-ocr": {
+          "digest": "7954452327c80750e9bee9afb592bd4ea09bb411cab5b83d0c57117f039cae05",
+          "source": "release-bundle",
+          "elapsedMs": 3938.3
+        }
+      }
+    }
+  },
+  "upgrade": {
+    "publishedVersion": "0.2.2",
+    "publishedArchiveSha256": "8d9c9ccedc99560df500941c65a8cbd251a9535ab0835576ffff1b9797c315f0",
+    "previousExecutableSha256": "5e00afa6f57167fde862fce456c94b5990018ca005a43d1783daf70dda36a45a",
+    "candidateVersion": "0.2.5",
+    "candidateArchiveSha256": "8c5931eb6864b72f435ec7fed9c5fc6700e040b2b51144bbf0ff6c193d76cb42",
+    "installedExecutableSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+    "documentManifestSha256": "c32c85d562ec8d8306b45b1f112d2baf35dcd25ab1479f2b24490be8961b42c8",
+    "documentFilesVerified": 19,
+    "previousDocumentBundlePresent": false,
+    "pdfPages": 1,
+    "pdfTextCharacters": 10,
+    "docxMarker": "合成样本 G347"
+  },
+  "docxPreview": {
+    "fixtureSha256": "d211a51c2185fc2f24371961c3738d2856e06075f3a923149e8f48c4dbfca103",
+    "firstReadableFrameMs": 708.49,
+    "firstAccessibilityMarkerMs": 1543.77,
+    "windowFrames": 1440,
+    "scrollSampleRates": {
+      "before-up": {
+        "medianChangingSamplesPerSecond": 47.025,
+        "largestChangingSampleGapMs": 35.48
+      },
+      "before-down": {
+        "medianChangingSamplesPerSecond": 47.155,
+        "largestChangingSampleGapMs": 38.37
+      },
+      "after-up": {
+        "medianChangingSamplesPerSecond": 47.78,
+        "largestChangingSampleGapMs": 38.9
+      },
+      "after-down": {
+        "medianChangingSamplesPerSecond": 46.005,
+        "largestChangingSampleGapMs": 38.88
+      }
+    }
+  },
+  "installedSettings": {
+    "providerNames": {
+      "xAI": true,
+      "魔搭社区": true
+    },
+    "redactedUpstreamFailure": {
+      "upstreamStatus": 422,
+      "renderedReason": "HTTP 422: ASTER_326_INSTALLED_UPSTREAM_REJECTED [redacted]",
+      "credentialAbsentFromAX": true
+    },
+    "catalogRetryPassed": true
+  },
+  "nativeProviderStore": {
+    "failureHttpStatus": 400,
+    "failureCode": "provider_store_unavailable",
+    "failedSavePreservedProviderAclSha256": true,
+    "failedSaveNoCatalogEntry": true,
+    "failureBeforeAnyUpstreamRequest": true,
+    "localizedActionableMessage": true,
+    "formRetainedOnFailure": true,
+    "successfulRetryHttpStatus": 200,
+    "oneSavedProvider": true,
+    "openaiAndAnthropicEndpointsPersisted": true,
+    "nativeReloadVerified": true,
+    "credentialAbsentFromFailedResponseAndToast": true
+  },
+  "scheduler": {
+    "daily": {
+      "trigger": {
+        "kind": "cron",
+        "expr": "39 20 * * *",
+        "timezone": "Asia/Tokyo"
+      },
+      "savedNextRun": "2026-12-05T11:39:00.000Z",
+      "schedulerExpectedAt": "2026-12-05T20:39:00+09:00",
+      "duplicatesRejected": true,
+      "rowReturnedWithoutReload": true,
+      "visibleDailyDetails": "活跃 · 每天 20:39 (Asia/Tokyo) · 下次运行 19:39 (Asia/Shanghai)"
+    },
+    "oneShot": {
+      "trigger": {
+        "kind": "once",
+        "at": 1796388937000
+      },
+      "savedNextRun": "2026-12-04T12:55:37.000Z",
+      "schedulerExpectedAt": "2026-12-04T21:55:37+09:00",
+      "duplicatesRejected": true,
+      "rowReturnedWithoutReload": true,
+      "firstFormDuplicateRejected": true,
+      "unsentRecoveryDraft": true,
+      "completedDisabled": true,
+      "scheduledReplyVerified": true,
+      "remainedOneRunAfterSeconds": 16
+    },
+    "pauseAndResume": {
+      "Cron": {
+        "name": "Fixture 357 Cron",
+        "id": "01a24121-298f-72d1-8c55-b046fc0d6298",
+        "trigger": {
+          "kind": "cron",
+          "expr": "* * * * *",
+          "timezone": "Asia/Tokyo"
+        },
+        "firstRunIds": [
+          "01a24122-11e5-7767-af03-4e17ffa0ce59"
+        ],
+        "activeHeader": "活跃 · * * * * * (Asia/Tokyo) · 下次运行 20:59 (Asia/Shanghai)",
+        "pausedHeader": "已暂停 · * * * * * (Asia/Tokyo)",
+        "reopenedHeader": "已暂停 · * * * * * (Asia/Tokyo)",
+        "pausedRow": "Fixture 357 Cron * * * * * · 已暂停 上次运行成功 · 12/4 20:58",
+        "previousNextRun": "2026-12-04T12:59:00.000Z",
+        "pausedNextRun": null,
+        "pausedListNextRun": null,
+        "pausedMcpNextRun": null,
+        "pausedCheckedAtUtc": "2026-12-04T12:59:34.057228+00:00",
+        "resumedHeader": "活跃 · * * * * * (Asia/Tokyo) · 下次运行 21:00 (Asia/Shanghai)",
+        "resumedNextRun": "2026-12-04T13:00:00.000Z",
+        "resumedRunId": "01a24123-e6a5-736e-8452-6e2a5960aa46",
+        "resumedRunStatus": "completed"
+      },
+      "Interval": {
+        "name": "Fixture 357 Interval",
+        "id": "01a24121-29ae-7022-81eb-3bdeb2880fec",
+        "trigger": {
+          "kind": "interval",
+          "ms": 60000
+        },
+        "firstRunIds": [
+          "01a24122-4c7d-73b4-b0fd-fa1a176e4858"
+        ],
+        "activeHeader": "活跃 · 每 1 分钟 · 下次运行 20:59",
+        "pausedHeader": "已暂停 · 每 1 分钟",
+        "reopenedHeader": "已暂停 · 每 1 分钟",
+        "pausedRow": "Fixture 357 Interval 每 1 分钟 · 已暂停 上次运行成功 · 12/4 20:58",
+        "previousNextRun": "2026-12-04T12:59:16.572Z",
+        "pausedNextRun": null,
+        "pausedListNextRun": null,
+        "pausedMcpNextRun": null,
+        "pausedCheckedAtUtc": "2026-12-04T12:59:36.180032+00:00",
+        "resumedHeader": "活跃 · 每 1 分钟 · 下次运行 21:00",
+        "resumedNextRun": "2026-12-04T13:00:35.151Z",
+        "resumedRunId": "01a24124-966e-76b5-a0e8-f577be1ed984",
+        "resumedRunStatus": "completed"
+      }
+    },
+    "historyFirstOpen": {
+      "once": {
+        "mode": "once",
+        "sessionId": "01a24125-1261-7399-a3ca-43ef6ff20cf2",
+        "taskId": "01a24124-e632-73ec-ab2b-7a8242b2ced2",
+        "successfulRuns": 1,
+        "persistedMessages": [
+          "01a24125-1262-708c-841d-caf1210e6837"
+        ],
+        "providerEnabledOnOpen": true,
+        "hostSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+        "embeddedRendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+        "visualFrames": 69,
+        "readableVisualFrames": 60,
+        "maximumVisualSamplingGapMs": 56.58,
+        "firstLoadingFrameMs": 346.97,
+        "firstRecoveryFrameMs": null,
+        "recoveryFrameCount": 0,
+        "firstReadyModelFrameMs": 677.94,
+        "firstRecoveryAccessibilityMs": null,
+        "firstReadyAccessibilityMs": 861.8,
+        "snapshotSha256": "a7b21a412d0618c82c4dfbbd3449a1edea2f26feeddf3672472b0653a76e553a",
+        "actionsSentThroughNativeAccessibility": true
+      },
+      "disabled": {
+        "mode": "disabled",
+        "sessionId": "01a24125-b080-7401-824b-159c115978e5",
+        "taskId": "01a24125-8424-7681-9d6f-6c9cca8f5459",
+        "successfulRuns": 1,
+        "persistedMessages": [
+          "01a24125-b081-70f8-aa3e-59a49ac97f76"
+        ],
+        "providerEnabledOnOpen": false,
+        "hostSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+        "embeddedRendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+        "visualFrames": 69,
+        "readableVisualFrames": 58,
+        "maximumVisualSamplingGapMs": 56.58,
+        "firstLoadingFrameMs": 433.65,
+        "firstRecoveryFrameMs": 468.67,
+        "recoveryFrameCount": 57,
+        "firstReadyModelFrameMs": null,
+        "firstRecoveryAccessibilityMs": 1054.6,
+        "firstReadyAccessibilityMs": null,
+        "snapshotSha256": "5cd4a0eb899232ec4d982962c1a58590dde81bcc4a6a58e74c3cd13d7ba41410",
+        "actionsSentThroughNativeAccessibility": true
+      },
+      "reuse": {
+        "mode": "reuse",
+        "sessionId": "01a2412a-1a5a-77ac-a142-b65637698a1b",
+        "taskId": "01a24129-03d4-77d5-9f54-504849f4e347",
+        "successfulRuns": 2,
+        "persistedMessages": [
+          "01a2412b-04ba-7586-b3c7-4307e3c7293f",
+          "01a2412a-1a5b-7396-b939-1e9ab6d03744"
+        ],
+        "providerEnabledOnOpen": true,
+        "hostSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+        "embeddedRendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+        "visualFrames": 69,
+        "readableVisualFrames": 56,
+        "maximumVisualSamplingGapMs": 60.81,
+        "firstLoadingFrameMs": 476.55,
+        "firstRecoveryFrameMs": null,
+        "recoveryFrameCount": 0,
+        "firstReadyModelFrameMs": 728.07,
+        "firstRecoveryAccessibilityMs": null,
+        "firstReadyAccessibilityMs": 1139.8,
+        "snapshotSha256": "7335d5e3aad75ae06733854980d57f7b527cfc32b2a118992c27efd093fa02e4",
+        "actionsSentThroughNativeAccessibility": true,
+        "followUp": {
+          "sameSessionId": "01a2412a-1a5a-77ac-a142-b65637698a1b",
+          "messageId": "01a2412b-770c-73b0-b706-2a8fc9c03134",
+          "priorReplyCount": 2
+        }
+      }
+    }
+  },
+  "firstSend": {
+    "release": "signed",
+    "appVersion": "0.2.5",
+    "nativeAppSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+    "embeddedRendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+    "syntheticLoopbackReplyDelayMs": 900,
+    "sessionId": "01a24120-d762-72a6-bb0e-818e67b45cd8",
+    "accessibilitySendReceiptMs": 100.08,
+    "userMessageSnapshotMs": 758.53,
+    "assistantMessageSnapshotMs": 2569.28,
+    "replyMathAccessibilityNodes": 2,
+    "windowFramesUntilUserSnapshot": 42,
+    "windowFramesUntilAssistantSnapshot": 143,
+    "longestIntervalBetweenUserWindowSamplesMs": 28.25,
+    "windowFramesAtLeast99Point5PercentNearWhite": 0,
+    "minimumNonWhiteSampledChatPixels": 161,
+    "interiorChatFramesWithZeroSampledInk": 0,
+    "zeroInkRuns": [],
+    "screenshotSha256": "721213f7905f9ebc381c99fa20aa5584b6e92dd070c5a6e0c4f0a0738214f6b5"
+  },
+  "environment": {
+    "macos": "27.2.1",
+    "macosBuild": "26B131",
+    "rust": "1.97.1",
+    "node": "24.12.0"
+  },
+  "math": {
+    "arithmetic": {
+      "provenance": "Exact arithmetic prompt and reply text quoted in issue #336",
+      "sessionId": "01a24128-ade6-728b-82be-77fb4cfff15b",
+      "messageId": "01a24128-af76-7473-88dd-65812ff7f838",
+      "mathAccessibilityCount": 1,
+      "screenshotSha256": "f9e86a55b05b496529c8edb9fb2d1175ac7700c07804fb546aabf87070928b2c",
+      "storedReply": "\\[\n(1+1+4) \\div 2 \\times 23 = 6 \\div 2 \\times 23 = 3 \\times 23 = \\boxed{69}\n\\]"
+    },
+    "viete": {
+      "provenance": "Exact Viète prompt quoted in issue #336 with a newly written sample reply",
+      "sessionId": "01a24128-d5c5-7437-b429-ca4ca335c6e4",
+      "messageId": "01a24128-d74f-744a-b353-a427f97f133e",
+      "mathAccessibilityCount": 4,
+      "screenshotSha256": "f8f3d6a0bdfed64bfc125a78f23f8e888f600600108c343aba7a7f237ba42904",
+      "storedReply": "韦达定理把根和系数联系起来。若 \\(x_1\\) 与 \\(x_2\\) 是二次方程的根，则\n\\[\nx_1+x_2=-\\frac{b}{a},\\quad x_1x_2=\\frac{c}{a}.\n\\]\n将 \\(a(x-x_1)(x-x_2)\\) 展开并比较系数即可。"
+    }
+  },
+  "acpImage": {
+    "assetSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+    "executableSha256": "65fd08287d3866eed1cf4719d5ef03690fad0d97b31ea72f3afc06d806fa8a48",
+    "readCalls": 1,
+    "assetUnchanged": true,
+    "endpointObservation": {
+      "declaration": "data:image/webp;base64",
+      "decodedSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+      "bytes": 4440,
+      "httpStatus": 200
+    },
+    "stopReason": "end_turn"
+  }
+}
