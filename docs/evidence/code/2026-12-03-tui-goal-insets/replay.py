@@ -15,7 +15,7 @@ parser.add_argument("pair", type=Path)
 parser.add_argument("vt", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--compact", action="store_true")
-parser.add_argument("--expect", choices=("release", "updated"), required=True)
+parser.add_argument("--expect", choices=("release", "updated", "restored"), required=True)
 parser.add_argument("--check-goal-collapse", action="store_true")
 parser.add_argument("--goal-status-label", default="Goal active")
 args = parser.parse_args()
@@ -51,7 +51,7 @@ def paste(tui, text):
 def record(tui, name, frame, draft=False):
     tui.save(name, frame)
     header, *rows = frame.splitlines()
-    result = {"cursor": header}
+    result = {"cursor": header, "rows": tui.rows}
     required_markers = ["[stop]", "Σ", "Enter:queue" if draft else "shortcuts"]
     for marker in required_markers:
         assert any(marker in line for line in rows), (name, marker, frame)
@@ -150,10 +150,10 @@ with tempfile.TemporaryDirectory(prefix="aster-live-goal-insets-") as directory:
                     assert (styles[step] == color) == (step <= below), (frame, part, styles)
         for name in frames:
             if name.startswith("empty-"):
-                padding = int(args.expect == "release" and "68x16" not in name and "68x14" not in name)
+                padding = int(args.expect != "updated" and frames[name]["rows"] > 16)
                 expect_band(name, "composer", padding, padding)
         for name in ("empty-0-140x42", "empty-4-140x42", "empty-scrollback-wide"):
-            expected = int(args.expect == "updated" or not args.compact)
+            expected = int(args.expect != "release" or not args.compact)
             expect_band(name, "bubble", expected, expected)
         for name in ("draft-wide", "draft-narrow"):
             expect_band(name, "composer", 1, 2)

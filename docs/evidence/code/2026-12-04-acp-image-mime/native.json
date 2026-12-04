@@ -1,0 +1,128 @@
+{
+  "issue": 364,
+  "target": "macOS ARM64",
+  "rustToolchain": "1.97.1",
+  "publicAcpVersion": "9.4.0",
+  "asset": {
+    "source": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/v4.0.0/tasks/layout-config-recreation2/environment/data/components/component_0.png",
+    "sha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+    "name": "component_0.png",
+    "decodedFormat": "WebP",
+    "widthPx": 200,
+    "heightPx": 59
+  },
+  "publicAcpBefore": {
+    "mode": "rejected",
+    "sessionId": "52f54516-bda0-46d3-a6d3-991428222f99",
+    "executableSha256": "f7a6bcb8dcd3ce8944a1a30f1a50424c743e7546891dda8a27d670c9771f4bf1",
+    "assetSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+    "assetBytes": 4440,
+    "readCalls": 1,
+    "assetUnchanged": true,
+    "transport": "native ACP stdio and local validating OpenAI-compatible endpoint",
+    "endpointObservations": [
+      {
+        "declaration": "data:image/png;base64",
+        "decodedSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+        "bytes": 4440,
+        "httpStatus": 400
+      }
+    ],
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32603,
+        "message": "Internal error",
+        "data": "mock API returned HTTP 400: at http://127.0.0.1:54630/v1/chat/completions: {\"error\": {\"type\": \"invalid_request_error\", \"code\": \"invalid_media\", \"message\": \"inline image declared media type does not match its content\"}}"
+      }
+    }
+  },
+  "freshDebugAcpAfter": {
+    "mode": "accepted",
+    "sessionId": "dbeab27b-224a-48c7-8a7f-5f780d7f330c",
+    "executableSha256": "564599adaa040ae9f61d57c81dc43b546b281bc52f4e6e66786678dca9a2379c",
+    "assetSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+    "assetBytes": 4440,
+    "readCalls": 1,
+    "assetUnchanged": true,
+    "transport": "native ACP stdio and local validating OpenAI-compatible endpoint",
+    "endpointObservations": [
+      {
+        "declaration": "data:image/webp;base64",
+        "decodedSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+        "bytes": 4440,
+        "httpStatus": 200
+      }
+    ],
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "stopReason": "end_turn",
+        "_meta": {
+          "usage": {
+            "inputTokens": 26,
+            "outputTokens": 10,
+            "totalTokens": 36,
+            "cachedReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "modelCalls": 2,
+            "costIsPartial": true,
+            "numTurns": 2,
+            "usageIsIncomplete": true
+          }
+        }
+      }
+    }
+  },
+  "focusedTestsPassed": 55,
+  "clippyExitedZero": true,
+  "scopedRustFormattingExitedZero": true,
+  "workspaceFormattingExistingFailure": true,
+  "fixtureTestBefore": "1 failed, produced image/png for the WebP signature",
+  "packagedAcpAfter": {
+    "mode": "accepted",
+    "sessionId": "ffdb0925-d1dd-4d63-9795-61c73e8f74a0",
+    "executableSha256": "080c815faff0e783363e1857b8bc78ba4d57d3cfbd32a717a9fa09ade9873a5c",
+    "assetSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+    "assetBytes": 4440,
+    "readCalls": 1,
+    "assetUnchanged": true,
+    "transport": "native ACP stdio and local validating OpenAI-compatible endpoint",
+    "endpointObservations": [
+      {
+        "declaration": "data:image/webp;base64",
+        "decodedSha256": "1f6a8dcbfbb66606e238a1c619ff5513b919ae8587829c2c7c75c259375a5a4f",
+        "bytes": 4440,
+        "httpStatus": 200
+      }
+    ],
+    "reply": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "stopReason": "end_turn",
+        "_meta": {
+          "usage": {
+            "inputTokens": 26,
+            "outputTokens": 10,
+            "totalTokens": 36,
+            "cachedReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "modelCalls": 2,
+            "costIsPartial": true,
+            "numTurns": 2,
+            "usageIsIncomplete": true
+          }
+        }
+      }
+    }
+  },
+  "archive": {
+    "file": "Aster-0.2.5-arm64-local.zip",
+    "sha256": "b0646df76cfdb6e68139f47af70ba0ff5d612da00aa27ebcd6794dfc95bee367",
+    "bytes": 198466250,
+    "signature": "ad-hoc"
+  }
+}

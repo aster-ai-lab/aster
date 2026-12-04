@@ -1470,7 +1470,11 @@ fn timeout_run(client: Arc<dyn LlmClient>, timeout_ms: u64) -> (tempfile::TempDi
         reports: Arc::new(Mutex::new(Vec::new())),
         run_control: None,
         prompt_prefix_cache: Default::default(),
-        harness: None,
+        // These cases measure one provider attempt's quiet gap.
+        harness: Some(crate::meta_harness::HarnessComposeOptions {
+            model_attempts: Some(1),
+            ..Default::default()
+        }),
         host_harness_registry: None,
         host_harness_assembler: None,
     };
@@ -1499,7 +1503,7 @@ async fn fact_log_model_stream_timeout_stops_at_the_provider_deadline() {
     };
     let rendered = format!("{error:#}");
     assert!(
-        rendered.contains("timed out"),
+        rendered.contains("LLM call timed out after 80 ms"),
         "expected the provider deadline, got {rendered}"
     );
 }
@@ -1625,7 +1629,7 @@ async fn fact_log_stream_silence_after_a_delta_still_times_out() {
     };
     let rendered = format!("{error:#}");
     assert!(
-        rendered.contains("timed out"),
+        rendered.contains("LLM call timed out after 80 ms"),
         "expected the quiet gap, got {rendered}"
     );
 }
@@ -1665,7 +1669,7 @@ async fn fact_log_silent_non_streaming_fallback_still_times_out() {
     };
     let rendered = format!("{error:#}");
     assert!(
-        rendered.contains("timed out"),
+        rendered.contains("LLM call timed out after 80 ms"),
         "expected the quiet gap, got {rendered}"
     );
 }

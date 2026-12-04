@@ -1,6 +1,6 @@
 //! Read tool - Read file contents with line numbering
 
-use crate::llm::Attachment;
+use crate::llm::{media_type_for_attachment, media_type_from_extension, Attachment};
 use crate::text::truncate_utf8;
 use crate::tools::types::{Tool, ToolContext, ToolOutput};
 use crate::tools::{MAX_LINE_LENGTH, MAX_OUTPUT_SIZE, MAX_READ_LINES};
@@ -397,7 +397,7 @@ impl Tool for ReadTool {
             None => return Ok(ToolOutput::error("file_path parameter is required")),
         };
 
-        if image_media_type(Path::new(file_path)).is_some() {
+        if media_type_from_extension(Path::new(file_path)).is_some() {
             return Ok(read_image_file(file_path, args, ctx));
         }
 
@@ -1161,21 +1161,6 @@ fn batch_budget_too_small(budget: usize) -> ToolOutput {
     ))
 }
 
-fn image_media_type(path: &Path) -> Option<&'static str> {
-    match path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("jpg" | "jpeg") => Some("image/jpeg"),
-        Some("png") => Some("image/png"),
-        Some("gif") => Some("image/gif"),
-        Some("webp") => Some("image/webp"),
-        _ => None,
-    }
-}
-
 pub(crate) fn read_image_file(
     file_path: &str,
     args: &serde_json::Value,
@@ -1252,12 +1237,13 @@ pub(crate) fn read_image_file(
     {
         return ToolOutput::error(format!("Failed to read image {display}: {error}"));
     }
-    let Some(media_type) = image_media_type(Path::new(workspace_path.as_str())) else {
+    let Some(media_type) = media_type_for_attachment(Path::new(workspace_path.as_str()), &data)
+    else {
         return ToolOutput::error(format!(
             "Failed to read image {display}: unsupported media type"
         ));
     };
-    let attachment = Attachment::new(data, media_type.to_string());
+    let attachment = Attachment::new(data, media_type);
     let metadata = serde_json::json!({
         "source_anchors": [workspace_path.as_str()],
         "media_type": attachment.media_type,
@@ -1387,6 +1373,10 @@ mod batch_tests;
 #[cfg(test)]
 #[path = "read/line_endings_tests.rs"]
 mod line_endings_tests;
+
+#[cfg(test)]
+#[path = "read/image_tests.rs"]
+mod image_tests;
 
 #[cfg(test)]
 mod tests {

@@ -4070,6 +4070,24 @@ mod multimodal_tests {
     }
 
     #[test]
+    fn test_attachment_from_file_magic_overrides_conflicting_image_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases: &[(&str, &[u8], &str)] = &[
+            ("component_0.png", b"RIFF\0\0\0\0WEBP", "image/webp"),
+            ("截图.webp", b"\x89PNG\r\n\x1a\n", "image/png"),
+            ("photo.gif", b"\xff\xd8\xff", "image/jpeg"),
+            ("animation.jpg", b"GIF89a", "image/gif"),
+        ];
+        for &(name, bytes, media_type) in cases {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let attachment = Attachment::from_file(&path).unwrap();
+            assert_eq!(attachment.media_type, media_type, "{name}");
+            assert_eq!(attachment.data.as_ref(), bytes, "{name}");
+        }
+    }
+
+    #[test]
     fn test_attachment_from_file_unknown_ext() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.bin");

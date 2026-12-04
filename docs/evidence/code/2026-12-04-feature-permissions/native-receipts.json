@@ -1,0 +1,214 @@
+{
+  "startupAndScreenshot": {
+    "nativeFirstLaunch": {
+      "nativeBinarySha256": "cecc57d13b6f22ace26db3975cfed51c73c663d388156f9df8f8b17f55ef0d37",
+      "nativeWindowVerified": true,
+      "sessionId": "01a23bda-5125-71da-b47e-b4d31ac3b557",
+      "profileFresh": true,
+      "consolidatedPermissionDialogSeen": false,
+      "firstReply": "ASTER-324-CHAT-REPLY",
+      "macPermissionStatusesBeforeFeature": {
+        "screen": "authorized",
+        "microphone": "not-determined",
+        "accessibility": true
+      },
+      "disabledShortcutHandled": false,
+      "enablingPreferenceShowedGuidance": false,
+      "feature": {
+        "shortcutHandled": false,
+        "captureWasGuarded": true
+      }
+    },
+    "screenPermissionOnDemand": {
+      "nativeBinarySha256": "cecc57d13b6f22ace26db3975cfed51c73c663d388156f9df8f8b17f55ef0d37",
+      "nativeWindowVerified": true,
+      "sessionId": "01a23bdb-edf1-75f7-8933-b36e0f1285fb",
+      "consolidatedPermissionDialogSeen": false,
+      "firstChatReply": "ASTER-324-CHAT-REPLY",
+      "screenPermissionRequestsBeforeShortcut": 0,
+      "screenPermissionRequestsAfterShortcut": 1,
+      "disabledShortcutHandled": false,
+      "shortcutHandledAfterEnabling": true,
+      "guidanceAfterShortcut": "截图失败。请在系统设置中允许录制屏幕。",
+      "composerStillPresent": true,
+      "screenPermissionResponseWasSimulatedDenied": true,
+      "settingsRouteIssued": "system.mac.open_screen_capture_settings",
+      "settingsPaneOpenIntercepted": true
+    },
+    "rendererEntrySha256": "28d057e1e615c513fb5ef95ec010abfb31192d85c7ac2ba4b506d8ae27a82d8a",
+    "screenEventsFromVerifiedPid": [
+      "loaded",
+      "screen_permission_request"
+    ],
+    "focusedRendererTestsPassed": 9
+  },
+  "accessibility": {
+    "issue": 324,
+    "os": "27.2.1",
+    "arch": "arm64",
+    "entryPoint": "visual_capture_screen",
+    "requestObservedOnMainThread": true,
+    "userConsentDialogObserved": false,
+    "before": {
+      "nativeBinarySha256": "cecc57d13b6f22ace26db3975cfed51c73c663d388156f9df8f8b17f55ef0d37",
+      "rendererEntrySha256": "c17140916da4fcdb41c33c9d3368c02147aec2e7dac2f674000aa7026cec3af5",
+      "nativeWindowVerified": true,
+      "firstChatReply": "ASTER-324-CHAT-REPLY",
+      "consolidatedPermissionDialogSeen": false,
+      "microphoneStatusAfterStartup": "not-determined",
+      "macAccessibilityInitiallyAuthorized": false,
+      "screenPermissionSimulatedAuthorized": true,
+      "invalidRegionRequestCount": 0,
+      "axRequestsBeforeScroll": 0,
+      "axRequestsAfterScroll": 0,
+      "macAccessibilityResponseSimulatedDenied": true,
+      "scrollEventPosted": false,
+      "callerError": "visual-feedback: accessibility-permission-required; allow Aster in System Settings > Privacy & Security > Accessibility, or capture each scroll manually",
+      "appResponsiveAfterDenial": true
+    },
+    "after": {
+      "nativeBinarySha256": "e58d41ff8cf6a9c557ad8dbd3ec568c771ac0377c7cd0ca4d6eb92cdb5003673",
+      "rendererEntrySha256": "c17140916da4fcdb41c33c9d3368c02147aec2e7dac2f674000aa7026cec3af5",
+      "nativeWindowVerified": true,
+      "firstChatReply": "ASTER-324-CHAT-REPLY",
+      "consolidatedPermissionDialogSeen": false,
+      "microphoneStatusAfterStartup": "not-determined",
+      "macAccessibilityInitiallyAuthorized": false,
+      "screenPermissionSimulatedAuthorized": true,
+      "invalidRegionRequestCount": 0,
+      "axRequestsBeforeScroll": 0,
+      "axRequestsAfterScroll": 1,
+      "macAccessibilityResponseSimulatedDenied": true,
+      "scrollEventPosted": false,
+      "callerError": "visual-feedback: accessibility-permission-required; allow Aster in System Settings > Privacy & Security > Accessibility, or capture each scroll manually",
+      "appResponsiveAfterDenial": true
+    },
+    "rendererTestsPassed": 139,
+    "nativePermissionTestsPassed": 1,
+    "nativeComputerUseContractTestsPassed": 7,
+    "nativeVisualFeedbackTestsPassed": 46,
+    "nativeVisualFeedbackTestsFailed": 1,
+    "nativeVisualFeedbackFailure": "visual_commands_are_scoped_to_the_owned_editor_and_pin_windows at visual_import_image for studio-embed",
+    "sameFailureOnPreChangeTestBinaries": 2,
+    "studioClippyExitCode": 0,
+    "workspaceDependencyTestsPassed": 7
+  },
+  "recording": {
+    "issue": 324,
+    "platform": "macOS 27.2.1 (26B131) arm64",
+    "toolchain": "Rust 1.97.1",
+    "permissionCallbackFixtureDelayMilliseconds": 500,
+    "permissionDecisions": "Simulated at AVFoundation and CoreGraphics process boundaries",
+    "freshBuildStamps": {
+      "before": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "10ab6d00c435a08b70f859aac89fd3c98f5c4f7d5f3864e02bd2c161fb9467ae",
+        "rendererEntrySha256": "c17140916da4fcdb41c33c9d3368c02147aec2e7dac2f674000aa7026cec3af5",
+        "rendererDist": ".studio/dist/issue-324-recording-mic-before",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T17:47:22.132Z"
+      },
+      "after": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "a68ebd88d98373e7c8c2a543fa6733319939383164d20ef2b18fe56c6bc7c6b4",
+        "rendererEntrySha256": "c17140916da4fcdb41c33c9d3368c02147aec2e7dac2f674000aa7026cec3af5",
+        "rendererDist": ".studio/dist/issue-324-recording-mic-after",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T18:09:53.048Z"
+      }
+    },
+    "workbenchComposerAvailable": {
+      "beforeRequest": true,
+      "afterDeniedAndRetried": true
+    },
+    "cases": {
+      "before": {
+        "phase": "before",
+        "nativeSha256": "10ab6d00c435a08b70f859aac89fd3c98f5c4f7d5f3864e02bd2c161fb9467ae",
+        "startupPromptRequests": 0,
+        "promptResultWithinSeconds": false,
+        "replyTimeoutSeconds": 3,
+        "nativeEvents": [
+          "loaded",
+          "microphone-request-main"
+        ]
+      },
+      "after": {
+        "phase": "after",
+        "nativeSha256": "a68ebd88d98373e7c8c2a543fa6733319939383164d20ef2b18fe56c6bc7c6b4",
+        "startupPromptRequests": 0,
+        "usageDescription": "This app uses the microphone for voice input and to record your narration during screen recordings.",
+        "invalidArea": "invalid-target",
+        "missingWindow": "invalid-target",
+        "device": "desktop-capability-unavailable",
+        "screenDenied": "permission-denied",
+        "micDenied": "permission-denied",
+        "retryDenied": "permission-denied",
+        "nativeEvents": [
+          "loaded",
+          "screen-request",
+          "microphone-request-main",
+          "microphone-denied-callback"
+        ]
+      },
+      "accepted": {
+        "phase": "accepted",
+        "nativeSha256": "a68ebd88d98373e7c8c2a543fa6733319939383164d20ef2b18fe56c6bc7c6b4",
+        "startupPromptRequests": 0,
+        "microphoneStatus": "authorized",
+        "usageDescription": "This app uses the microphone for voice input and to record your narration during screen recordings.",
+        "nativeEvents": [
+          "loaded",
+          "microphone-request-main",
+          "microphone-authorized-callback"
+        ]
+      }
+    },
+    "unitTests": {
+      "nativeCapture": 14,
+      "microphonePermissionStatus": 1,
+      "rendererRecording": 14,
+      "workspaceDependencies": 7
+    },
+    "capturesProduced": 0,
+    "publishedBuildVerified": false
+  },
+  "realAVFoundation": {
+    "platform": {
+      "macOS": "27.2.1",
+      "arch": "arm64"
+    },
+    "bundleIdentifier": "dev.aster.studio.aster.mic-native-4590aba48f",
+    "sourceNativeBuildSha256": "f925715f6804ea33d4a61ecdb13ed3408791fc6e6256d49aba27bc9089d94130",
+    "rendererEntrySha256": "6a6963464f74bb76fa583846d18b5042a3b11759e6156aa9611a4867cacdf46e",
+    "isolatedNativePid": 57575,
+    "workbenchReached": true,
+    "consolidatedStartupPrompt": false,
+    "microphoneStatusBeforeRecording": "not-determined",
+    "nativeAVFoundationRequestCountOnStartup": 0,
+    "nativeAVFoundationRequestCountOnRecording": 1,
+    "nativeAVFoundationEvents": [
+      "loaded",
+      "microphone-request-main",
+      "microphone-authorized-callback"
+    ],
+    "screenPreflightSimulated": true,
+    "systemPromptLogCount": 1,
+    "consentSubjectFromTcc": "com.googlecode.iterm2",
+    "macOSPromptUIAddressedByAutomation": false,
+    "launchServicesTestBundleExit": "-10810",
+    "recordingDestination": "regular-file test guard",
+    "recordingResult": "destination-unavailable",
+    "captureArtifacts": 0,
+    "requestingBundleFromTcc": "dev.aster.studio.aster.mic-native-4590aba48f",
+    "focusedRendererTestsPassed": 8
+  }
+}
