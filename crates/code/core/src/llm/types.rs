@@ -294,8 +294,8 @@ impl Attachment {
         Self::new(data, "image/webp")
     }
 
-    /// Read an image file and auto-detect media type from extension
-    /// (case-insensitive) or, when the extension is unknown, from magic bytes.
+    /// Read an attachment and prefer a supported image signature to the
+    /// case-insensitive filename extension when choosing the media type.
     pub fn from_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
         let path = path.as_ref();
         let file = std::fs::File::open(path)?;
@@ -316,7 +316,8 @@ impl Attachment {
                 format!("attachment exceeds the {MAX_ATTACHMENT_BYTES}-byte limit"),
             ));
         }
-        let media_type = media_type_for_attachment(path, &data);
+        let media_type =
+            media_type_for_attachment(path, &data).unwrap_or("application/octet-stream");
         Ok(Self::new(data, media_type))
     }
 
@@ -344,14 +345,14 @@ impl Attachment {
     }
 }
 
-fn media_type_for_attachment(path: &std::path::Path, data: &[u8]) -> &'static str {
-    if let Some(media_type) = media_type_from_extension(path) {
-        return media_type;
-    }
-    media_type_from_magic(data).unwrap_or("application/octet-stream")
+pub(crate) fn media_type_for_attachment(
+    path: &std::path::Path,
+    data: &[u8],
+) -> Option<&'static str> {
+    media_type_from_magic(data).or_else(|| media_type_from_extension(path))
 }
 
-fn media_type_from_extension(path: &std::path::Path) -> Option<&'static str> {
+pub(crate) fn media_type_from_extension(path: &std::path::Path) -> Option<&'static str> {
     match path
         .extension()
         .and_then(|ext| ext.to_str())
