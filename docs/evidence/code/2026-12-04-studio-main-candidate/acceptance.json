@@ -115,7 +115,45 @@
       "renderedReason": "HTTP 422: ASTER_326_INSTALLED_UPSTREAM_REJECTED [redacted]",
       "credentialAbsentFromAX": true
     },
-    "catalogRetryPassed": true
+    "catalogRetryPassed": true,
+    "modelSyncAndReasoning": {
+      "syncedModel": {
+        "id": "synthetic-effort-chat",
+        "capabilities": [
+          "function-call",
+          "reasoning"
+        ],
+        "reasoning": {
+          "selectableEfforts": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "contextWindow": 200000,
+        "inputModalities": [
+          "text",
+          "image"
+        ],
+        "enabled": true
+      },
+      "drawerEffortEditedAndRestored": true,
+      "verifiedTurns": [
+        {
+          "turn": 1,
+          "selected": "max",
+          "nativeReply": "ASTER-327-REPLY-1-max",
+          "loopbackRequest": {
+            "stage": 1,
+            "effort": "max",
+            "toolCount": 38,
+            "stream": true,
+            "path": "/v1/chat/completions",
+            "model": "synthetic-effort-chat"
+          }
+        }
+      ]
+    }
   },
   "nativeProviderStore": {
     "failureHttpStatus": 400,
@@ -344,5 +382,133 @@
       "httpStatus": 200
     },
     "stopReason": "end_turn"
+  },
+  "finderDrop": {
+    "outsideComposer": [
+      {
+        "file": "g335-sidebar-image.png",
+        "zone": "sidebar",
+        "point": [
+          410,
+          71
+        ],
+        "physicalEvent": "succeeded",
+        "workbenchReached": true,
+        "visibleAttachmentLabels": [],
+        "stagedPayloadSha256": null,
+        "stagedFileCount": 0,
+        "sourceSha256": "970c261041b4e0e2e7702e115c32244d47272312fc6a5cce3665cac22082073b",
+        "screenshotSha256": "e14a5f21e65f89e5b96dadefed1525a1d843aa3160b359b548f0577a5a3775be"
+      },
+      {
+        "file": "g335-sidebar-page.html",
+        "zone": "sidebar",
+        "point": [
+          410,
+          71
+        ],
+        "physicalEvent": "succeeded",
+        "workbenchReached": true,
+        "visibleAttachmentLabels": [],
+        "stagedPayloadSha256": null,
+        "stagedFileCount": 0,
+        "sourceSha256": "2ee56da8b794a6335fc984b8488a30e0d72330796b261dce0ca677ffdb4ae1c9",
+        "screenshotSha256": "e14a5f21e65f89e5b96dadefed1525a1d843aa3160b359b548f0577a5a3775be"
+      },
+      {
+        "file": "g335-sidebar-text.md",
+        "zone": "sidebar",
+        "point": [
+          410,
+          71
+        ],
+        "physicalEvent": "succeeded",
+        "workbenchReached": true,
+        "visibleAttachmentLabels": [],
+        "stagedPayloadSha256": null,
+        "stagedFileCount": 0,
+        "sourceSha256": "34494508e2df2205f206c158e737a1f549791a9f1a208ba75b891e5430d6c1ff",
+        "screenshotSha256": "e14a5f21e65f89e5b96dadefed1525a1d843aa3160b359b548f0577a5a3775be"
+      },
+      {
+        "file": "g335-center-image.png",
+        "zone": "center",
+        "point": [
+          820,
+          298
+        ],
+        "physicalEvent": "succeeded",
+        "workbenchReached": true,
+        "visibleAttachmentLabels": [],
+        "stagedPayloadSha256": null,
+        "stagedFileCount": 0,
+        "sourceSha256": "970c261041b4e0e2e7702e115c32244d47272312fc6a5cce3665cac22082073b",
+        "screenshotSha256": "431834fca3d29e172725577d4b23348bf4db236cc07d0a9bd2d36edb220f8650"
+      },
+      {
+        "file": "g335-center-page.html",
+        "zone": "center",
+        "point": [
+          820,
+          298
+        ],
+        "physicalEvent": "succeeded",
+        "workbenchReached": true,
+        "visibleAttachmentLabels": [],
+        "stagedPayloadSha256": null,
+        "stagedFileCount": 0,
+        "sourceSha256": "2ee56da8b794a6335fc984b8488a30e0d72330796b261dce0ca677ffdb4ae1c9",
+        "screenshotSha256": "431834fca3d29e172725577d4b23348bf4db236cc07d0a9bd2d36edb220f8650"
+      },
+      {
+        "file": "g335-center-text.md",
+        "zone": "center",
+        "point": [
+          820,
+          298
+        ],
+        "physicalEvent": "succeeded",
+        "workbenchReached": true,
+        "visibleAttachmentLabels": [],
+        "stagedPayloadSha256": null,
+        "stagedFileCount": 0,
+        "sourceSha256": "34494508e2df2205f206c158e737a1f549791a9f1a208ba75b891e5430d6c1ff",
+        "screenshotSha256": "431834fca3d29e172725577d4b23348bf4db236cc07d0a9bd2d36edb220f8650"
+      }
+    ],
+    "insideFocusedComposer": {
+      "file": "g335-inside.md",
+      "zone": "composer",
+      "point": [
+        820,
+        512
+      ],
+      "physicalEvent": "succeeded",
+      "workbenchReached": true,
+      "visibleAttachmentLabels": [
+        "g335-inside"
+      ],
+      "stagedPayloadSha256": "435724e32a4dd393d281035987a688cc45122649c35bf969e3fb31d63ba953c2",
+      "stagedFileCount": 1,
+      "sourceSha256": "435724e32a4dd393d281035987a688cc45122649c35bf969e3fb31d63ba953c2",
+      "screenshotSha256": "c4348fb61f2c6d20a44fde057754d85f97edbae9a37820f47700312e0e0a960d"
+    },
+    "insideUntouchedComposer": {
+      "file": "g335-inside.md",
+      "zone": "composer",
+      "point": [
+        820,
+        512
+      ],
+      "physicalEvent": "succeeded",
+      "workbenchReached": true,
+      "visibleAttachmentLabels": [
+        "g335-inside"
+      ],
+      "stagedPayloadSha256": "435724e32a4dd393d281035987a688cc45122649c35bf969e3fb31d63ba953c2",
+      "stagedFileCount": 1,
+      "sourceSha256": "435724e32a4dd393d281035987a688cc45122649c35bf969e3fb31d63ba953c2",
+      "screenshotSha256": "d48b285e862fec8bd6c1a0e209949a70f7f4a382430dd73fcc742b0981d56f4c"
+    }
   }
 }

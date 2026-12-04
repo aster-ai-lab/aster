@@ -16,6 +16,10 @@ The one-minute cron and interval cases each completed before pausing, then compl
 
 For #336, the exact arithmetic reply quoted in the issue displayed one equation with the boxed result. A constructed Viète reply displayed three inline formulas and one display equation. The rendered window and native Accessibility nodes agreed. Both fixture replies were saved by the normal Agent send path. [Reported delimiters](https://github.com/aster-ai-lab/aster/issues/336)
 
+For #335, native Finder drags dropped PNG, HTML and Markdown files on both the sidebar and the blank workbench. All six left the workbench and composer available and staged zero attachments. Dropping a Markdown file into the focused composer attached one item. A fresh, untouched composer also attached the file on the first drag. Both staged copies matched the fixture byte for byte. The replay checked the topmost window at the drop point before delivering each gesture. An earlier attempt produced no attachment before that ownership check was added. Its cause remains unconfirmed. [Finder drop report](https://github.com/aster-ai-lab/aster/issues/335)
+
+For #327, the actual Settings onboarding fetched and saved the loopback chat model with tool calling, reasoning, a 200,000-token context, and text and image input. The model drawer exposed the `low`, `high`, and `max` options. Toggling `high` off and on persisted each change before the application was relaunched. The first native turn delivered `max` with 38 tools and displayed its fixture reply. The follow-up replay stopped before submission when the physical pointer did not reach the picker control. [Model sync report](https://github.com/aster-ai-lab/aster/issues/327)
+
 ## Build and replay
 
 From the root workspace with Studio initialized, `just build-studio aster` built the native development host and companions before the headed tests. The release renderer and archive were rebuilt together on Node 24.12.0 and Rust 1.97.1. The package scripts generated the installer from the sealed application and verified the native companions inside it.
@@ -43,6 +47,22 @@ bash "$candidate/verify-main-gui.sh" "$PWD" "$checkout" "$candidate" "$ui_run"
 bash "$candidate/verify-main-history.sh" "$PWD" "$checkout" "$candidate" "$history_run"
 bash "$candidate/verify-main-math.sh" "$PWD" "$checkout" "$candidate" "$math_run"
 bash "$candidate/retry-main-history-reuse.sh" "$PWD" "$checkout" "$candidate" "$reuse_run"
+```
+
+Finder acceptance rebuilt the native application with `CARGO_BUILD_JOBS=4 just build-studio aster`. The embedded renderer entry matched `.studio/dist/issue-025-main-candidate/windows/main/index.html` byte for byte. Both replays used the sealed application and fixture files. The run directories were `finder-main.gkaM5I7Q` and `finder-cold.0A7dLjpB` under `candidate`.
+
+```sh
+python3.12 -B "$finder_run/replay.py" "$finder_run" "$candidate/from-zip/Aster.app" \
+  "$candidate/completed-main-candidate-acceptance.json" "$drop_fixture_files"
+python3.12 -B "$untouched_run/replay.py" "$untouched_run" "$candidate/from-zip/Aster.app" \
+  "$candidate/completed-main-candidate-acceptance.json" "$drop_fixture_files"
+```
+
+The packaged Settings replay used the native model editor and model picker with a loopback provider. Its verified run directory was `model-main.W9YeRSV9` under `candidate`.
+
+```sh
+python3.12 -B "$model_run/replay.py" "$model_run" "$candidate/from-zip/Aster.app" \
+  "$candidate/completed-main-candidate-acceptance.json" "$candidate/docx-driver/guarded-input"
 ```
 
 The upgrade replay compared the published 0.2.2 ZIP with the recorded stable-channel digest and verified the installed 0.2.5 bundle and the previous signed bundle. The user-facing update channel remains at 0.2.2 during the local candidate test.
