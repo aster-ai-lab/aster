@@ -1,0 +1,260 @@
+{
+  "scope": "Earlier macOS ARM64 native WebView replays using deterministic OpenAI-compatible providers.",
+  "baseline": {
+    "build": {
+      "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+      "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+      "nativeBinarySha256": "7b7b50faa3dce44c9433c137069cd01b7f115d146312275d04197319b0acd415",
+      "rendererEntrySha256": "75d690465621a20c41dd26833a960206cd0ea24201d174c5836badf4319fdd62",
+      "rendererDist": ".studio/dist/issue-327-tool-capability",
+      "commands": [
+        "<repo> just build-studio aster",
+        "<studio> <studio>/node_modules/.bin/rsbuild build"
+      ],
+      "builtAt": "2026-12-03T19:36:27.429Z"
+    },
+    "status": 422,
+    "reason": "tools_unavailable",
+    "nativeSessions": 1,
+    "upstreamRequests": 0
+  },
+  "sameDraft": {
+    "build": {
+      "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+      "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+      "nativeBinarySha256": "8ca67b0f6b86c42dc40e6beda9748b5b5366086912813dc3c2f39fc289620e00",
+      "rendererEntrySha256": "6a6963464f74bb76fa583846d18b5042a3b11759e6156aa9611a4867cacdf46e",
+      "rendererDist": ".studio/dist/issue-327-catalog-effort",
+      "commands": [
+        "<repo> just build-studio aster",
+        "<studio> <studio>/node_modules/.bin/rsbuild build"
+      ],
+      "builtAt": "2026-12-03T23:21:27.958Z"
+    },
+    "readableGuard": true,
+    "keptDraft": true,
+    "chosenEffort": "max",
+    "newSessions": 1,
+    "upstreamPrompts": [
+      {
+        "prompt": true,
+        "toolCount": 37,
+        "status": 200,
+        "streaming": true,
+        "reasoningEffort": "max",
+        "selectedSupportedModel": true
+      },
+      {
+        "prompt": true,
+        "toolCount": 0,
+        "status": 200,
+        "streaming": false,
+        "reasoningEffort": "low",
+        "selectedSupportedModel": true
+      },
+      {
+        "prompt": true,
+        "toolCount": 0,
+        "status": 200,
+        "streaming": false,
+        "reasoningEffort": "low",
+        "selectedSupportedModel": true
+      }
+    ]
+  },
+  "enabledInSettings": {
+    "beforeDetailRevalidation": {
+      "build": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "acdb1e2cc22df88e4a4851725a0050fa46f33c16dfc496f024b7d224cc97b4f7",
+        "rendererEntrySha256": "c1382542abc1c856a3d675d7fd6b6f439fd72df004893752cafb2ca3e3c57623",
+        "rendererDist": ".studio/dist/issue-327-enable-tools",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T19:57:35.255Z"
+      },
+      "actions": [
+        "type",
+        "send",
+        "open-model-settings",
+        "open-editor",
+        "show-capabilities",
+        "enable-tools",
+        "close-editor",
+        "back-to-app",
+        "draft-ready",
+        "send"
+      ],
+      "savedCapabilityReachedBeforeReturn": "function-call",
+      "nativeSessionsAfterRetry": 0,
+      "upstreamRequestsAfterRetry": 0
+    },
+    "afterDetailRevalidation": {
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "build": {
+        "rootCommit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+        "studioCommit": "db3ab59f662375e0feccf800d5c5fadfa282dfd1",
+        "nativeBinarySha256": "acdb1e2cc22df88e4a4851725a0050fa46f33c16dfc496f024b7d224cc97b4f7",
+        "rendererEntrySha256": "9adbfeab2222169cbe7b81af9c5f1338ab755d59002f144e442d48987abf378c",
+        "rendererDist": ".studio/dist/issue-327-enable-tools",
+        "commands": [
+          "<repo> just build-studio aster",
+          "<studio> <studio>/node_modules/.bin/rsbuild build"
+        ],
+        "builtAt": "2026-12-03T20:00:49.250Z"
+      },
+      "capabilities": [],
+      "expectedGuard": true,
+      "upstreamPrompts": [
+        {
+          "prompt": true,
+          "toolCount": 37,
+          "status": 200,
+          "streaming": true,
+          "sameModel": true
+        },
+        {
+          "prompt": true,
+          "toolCount": 0,
+          "status": 200,
+          "streaming": false,
+          "sameModel": true
+        },
+        {
+          "prompt": true,
+          "toolCount": 0,
+          "status": 200,
+          "streaming": false,
+          "sameModel": true
+        }
+      ],
+      "readableGuard": true,
+      "keptDraft": true,
+      "nativeSessions": 1,
+      "afterCapabilities": [
+        "function-call"
+      ],
+      "routeOpenedWithAction": true,
+      "draftRestoredFromSettings": true,
+      "typedCount": 1,
+      "firstSend": {
+        "newNativeSessions": 0,
+        "upstreamRequests": 0
+      },
+      "replyVisible": true
+    }
+  },
+  "modelSettings": {
+    "importedModel": {
+      "id": "synthetic-effort-chat",
+      "capabilities": [
+        "function-call",
+        "reasoning"
+      ],
+      "reasoning": {
+        "selectableEfforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "contextWindow": 200000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "enabled": true
+    },
+    "modelEditor": {
+      "imported": [
+        "high",
+        "low",
+        "max"
+      ],
+      "afterEdit": [
+        "low",
+        "max"
+      ],
+      "afterRendererReload": [
+        "low",
+        "max"
+      ],
+      "afterRestore": [
+        "high",
+        "low",
+        "max"
+      ],
+      "nativeStoreConfirmed": true,
+      "reopenedOldDisposableProfile": true,
+      "nativeBinarySha256": "cecc57d13b6f22ace26db3975cfed51c73c663d388156f9df8f8b17f55ef0d37"
+    },
+    "sameSessionTurns": {
+      "sessionId": "01a23bd0-d5b0-7551-8152-955721a5c0d3",
+      "turns": [
+        {
+          "turn": 1,
+          "selected": "max",
+          "sliderLabel": "最大",
+          "reply": "ASTER-327-REPLY-1-max",
+          "upstream": {
+            "stage": 1,
+            "effort": "max",
+            "toolCount": 37,
+            "stream": true,
+            "path": "/v1/chat/completions",
+            "model": "synthetic-effort-chat"
+          }
+        },
+        {
+          "turn": 2,
+          "selected": "high",
+          "sliderLabel": "高",
+          "reply": "ASTER-327-REPLY-2-high",
+          "upstream": {
+            "stage": 2,
+            "effort": "high",
+            "toolCount": 37,
+            "stream": true,
+            "path": "/v1/chat/completions",
+            "model": "synthetic-effort-chat"
+          }
+        },
+        {
+          "turn": 3,
+          "selected": "low",
+          "sliderLabel": "低",
+          "reply": "ASTER-327-REPLY-3-low",
+          "upstream": {
+            "stage": 3,
+            "effort": "low",
+            "toolCount": 37,
+            "stream": true,
+            "path": "/v1/chat/completions",
+            "model": "synthetic-effort-chat"
+          }
+        },
+        {
+          "turn": 4,
+          "selected": "max",
+          "sliderLabel": "最大",
+          "reply": "ASTER-327-REPLY-4-max",
+          "upstream": {
+            "stage": 4,
+            "effort": "max",
+            "toolCount": 37,
+            "stream": true,
+            "path": "/v1/chat/completions",
+            "model": "synthetic-effort-chat"
+          }
+        }
+      ],
+      "nativeBinarySha256": "cecc57d13b6f22ace26db3975cfed51c73c663d388156f9df8f8b17f55ef0d37",
+      "rendererEntrySha256": "28d057e1e615c513fb5ef95ec010abfb31192d85c7ac2ba4b506d8ae27a82d8a",
+      "modelFromNativeSync": true,
+      "nativeWindowOwnedByFixture": true
+    }
+  }
+}
