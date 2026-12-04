@@ -10,9 +10,13 @@ The synthetic weekly report had readable text in the visual capture 708.49 ms af
 
 For #324, two Accessibility snapshots of the signed application in a fresh profile showed the workbench composer without the consolidated macOS permission dialog. Native on-demand checks are recorded with the source-built microphone, screen capture and Accessibility tests. [On-demand permission receipts](../2026-12-04-feature-permissions/OUTCOME.md)
 
+The public macOS ARM64 0.2.3 DMG matched the GitHub Release digest. In a fresh profile seeded with the previously verified signed registry snapshot at timestamp version 39, the installed application showed the component preparation and completion dialogs and the consolidated permission dialog. The visible Model Services list showed `外部对话` for xAI and `模型社区` for ModelScope. Both labels appeared in the same window capture. [Public macOS release](https://github.com/aster-ai-lab/aster/releases/tag/v0.2.3) · [Permissions report](https://github.com/aster-ai-lab/aster/issues/324) · [Provider naming report](https://github.com/aster-ai-lab/aster/issues/325)
+
 The first-send replay sampled 42 frames through the user-message snapshot. It found zero whole-window white frames and zero sampled chat frames without content. The initial attempt stopped before submitting when the Send control was absent from one snapshot after capture started. The successful retry waited for the same enabled control and sent one request through the native Agent path.
 
-The installed provider settings showed xAI and 魔搭社区. A loopback upstream returned HTTP 422. The dialog displayed the redacted reason and loaded the catalog on retry. In a separate source-built native fault-injection run, the provider ACL hash and form stayed intact when the local write failed. Retrying saved one provider and preserved both endpoints after a native reload.
+The installed provider settings showed xAI and 魔搭社区. A loopback upstream returned HTTP 422. The dialog displayed the redacted reason and loaded the catalog on retry.
+
+For #326, a separate replay opened the signed DMG copy with LaunchServices. It blocked the temporary provider ACL write in an isolated profile. The form kept the provider name and both endpoints, and displayed `无法访问模型服务配置。请检查配置目录的读写权限，然后重试。` The native response was HTTP 400 with `provider_store_unavailable`. The existing ACL hash stayed the same and the fixture saw zero upstream requests. Once the obstruction was removed, the same form saved one provider. The loopback received one model-list request and one successful model health check. The selected model and both endpoints persisted through a native store reload, and the pre-existing control provider was still present. [Provider save report](https://github.com/aster-ai-lab/aster/issues/326) · [Source-built write failure](../2026-12-04-provider-store-save/OUTCOME.md)
 
 The daily scheduler confirmation saved 20:39 JST as 11:39 UTC. The task appeared in Automation without a renderer reload. The one-shot case prepared an unsent recovery draft after the initial confirmation produced no save, then saved exactly one task after a new confirmed turn. Its scheduler executed the task once, stored the expected reply and left the task disabled. A loopback ACP wire recheck with the exact image from issue #364 preserved the original bytes and sent `image/webp`.
 
@@ -88,8 +92,24 @@ spctl --assess --type execute --verbose=2 "$dmg_run/Installed Applications/Aster
 python3.12 -B "$dmg_run/launch-proof.py" "$candidate" "$dmg_run"
 ```
 
+The 0.2.3 comparison selected the official DMG, executable and renderer by SHA-256. Its native replay opened Settings through the workbench and scrolled Model Services until both rows were visible. The run directory was `published-provider-brands.JxQYB4Hj` under `candidate`.
+
+```sh
+CARGO_BUILD_JOBS=4 just build-studio aster
+python3.12 -B "$baseline_run/replay.py" "$baseline_run" "$published_app" "$published_dmg" "$registry_fixture"
+```
+
+The provider store replay used `/private/tmp/aster-installed-provider.kzOekjx6` with private directories, a disposable profile and a loopback model catalog and health endpoint. It verified the exact DMG copy, Developer ID signature and stapled ticket before launch.
+
+```sh
+umask 077
+just build-studio aster
+TMPDIR="$provider_run" python3.12 -B "$provider_run/replay.py" "$provider_run" \
+  "$dmg_run/Installed Applications/Aster.app" "$candidate/completed-main-candidate-acceptance.json"
+```
+
 The upgrade replay compared the published 0.2.2 ZIP with the recorded stable-channel digest and verified the installed 0.2.5 bundle and the previous signed bundle. The user-facing update channel remains at 0.2.2 during the local candidate test.
 
 ## Explicitly not claimed
 
-Public-channel publication and download replay, Windows signing and native shortcut acceptance, the original #347 document, the historical #336 conversation and B13 logs, and same-input live GLM performance remain pending. Scroll measurements count sampled content changes. Display states between samples and the compositor frame rate remain unmeasured.
+Public-channel publication and download replay, Windows signing and native shortcut acceptance, the original #347 document, the historical #336 conversation and B13 logs, and same-input live GLM performance remain pending. The public 0.2.3 baseline used a previously verified signed registry snapshot. The provider store replay used a loopback service and an injected local write failure. Scroll measurements count sampled content changes. Display states between samples and the compositor frame rate remain unmeasured.

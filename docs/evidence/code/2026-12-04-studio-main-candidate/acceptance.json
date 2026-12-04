@@ -168,6 +168,36 @@
       }
     }
   },
+  "publishedComparison": {
+    "issues": [
+      324,
+      325
+    ],
+    "version": "0.2.3",
+    "artifactSha256": "1c459139244eef758c2357ff14eab3c9bf01c940af38496904c8aaa573d19ce4",
+    "nativeSha256": "e4ac86e3a831d545223933d3f2c3d6333d663b2c7ffb84790ee216e77ac5f062",
+    "rendererSha256": "65fdf68ab9307b2520a03d07907fcd187cd1fee4c65ebaf08741f60cd369577b",
+    "publishedRegistryTimestamp": 39,
+    "registryExpiresUtc": "2026-12-06T03:12:36Z",
+    "startupDialogs": [
+      [
+        "正在准备组件"
+      ],
+      [
+        "组件已就绪"
+      ],
+      [
+        "使用 Aster 前需要三项权限"
+      ]
+    ],
+    "names": {
+      "xAI": "外部对话",
+      "ModelScope": "模型社区"
+    },
+    "bothButtonsVisible": true,
+    "matchesAcceptance": false,
+    "visibleScreenshotSha256": "72123774a679748338db130429156d7c790628d68a81cc4d28892d509ff326f0"
+  },
   "installedSettings": {
     "providerNames": {
       "xAI": true,
@@ -179,6 +209,47 @@
       "credentialAbsentFromAX": true
     },
     "catalogRetryPassed": true,
+    "signedStoreSaveRetry": {
+      "issue": 326,
+      "version": "0.2.5",
+      "source": {
+        "parent": "cd7238f0e220a741ad807954cf27a05128108006",
+        "studio": "93fda1c8b8cb99af72f8e0c0a1073c2e609ae94c"
+      },
+      "appSha256": "2b5a03cd2a38ec91d621eda3fbe7338816f1b121e9f5dafb315524b73406cff1",
+      "rendererSha256": "c53707dca31a05be0d978ee494828107846afd1b1f0b651ae2f0d1563fcb3dfb",
+      "failedSave": {
+        "httpStatus": 400,
+        "wireError": "provider_store_unavailable",
+        "localizedMessage": "无法访问模型服务配置。请检查配置目录的读写权限，然后重试。",
+        "storeUnchanged": true,
+        "providerCountUnaffected": true,
+        "formRetained": true,
+        "upstreamRequests": 0,
+        "credentialAbsentFromError": true
+      },
+      "successfulRetry": {
+        "providerCount": 1,
+        "priorProviderPreserved": true,
+        "bothEndpointsPersisted": true,
+        "nativeReloadVerified": true,
+        "modelImported": "fixture-chat-326"
+      },
+      "loopbackRequestsAfterRetry": 2,
+      "errorScreenshotSha256": "50cf5cf8fbdf19a233324c18dc680a32658f0253379f0a1e38b47823653659ff",
+      "loopbackRequests": [
+        {
+          "route": "/openai/v1/models",
+          "method": "GET"
+        },
+        {
+          "route": "/openai/v1/chat/completions",
+          "method": "POST",
+          "status": 200,
+          "stream": false
+        }
+      ]
+    },
     "modelSyncAndReasoning": {
       "syncedModel": {
         "id": "synthetic-effort-chat",
