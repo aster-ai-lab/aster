@@ -89,7 +89,7 @@ def check_goal_collapse(tui):
     verify_state(expanded, False)
     tui.save("goal-tasks-expanded-wide", expanded)
     tui.keys(b'\x14')
-    tui.wait("goal-tasks-focused", lambda frame: "h:toggle done" in frame)
+    tui.wait("goal-tasks-focused", lambda frame: "h:hide done" in frame)
     tui.keys(b'\x14')
     collapsed = tui.wait("goal-tasks-collapsed-wide", lambda frame: status + " 0/2" in frame)
     verify_state(collapsed, True)

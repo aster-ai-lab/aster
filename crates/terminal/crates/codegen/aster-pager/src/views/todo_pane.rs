@@ -22,6 +22,14 @@ pub struct TodoPaneStyle {
     pub cancelled: TodoStatusStyle,
 }
 
+fn task_title(content: &str) -> &str {
+    content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+}
+
 impl Default for TodoPaneStyle {
     fn default() -> Self {
         // The theme quantizes colors for terminal compatibility
@@ -29,11 +37,11 @@ impl Default for TodoPaneStyle {
 
         Self {
             pending: TodoStatusStyle {
-                icon_fg: theme.text_primary,
+                icon_fg: theme.gray_bright,
                 text_style: Style::default().fg(theme.text_primary),
             },
             in_progress: TodoStatusStyle {
-                icon_fg: theme.warning,
+                icon_fg: theme.text_primary,
                 text_style: Style::default()
                     .fg(theme.text_primary)
                     .add_modifier(Modifier::BOLD),
@@ -72,13 +80,7 @@ impl TodoListEntry {
             TodoStatus::Completed => style.completed,
             TodoStatus::Cancelled => style.cancelled,
         };
-        let display_text = item
-            .content
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("")
-            .to_string();
+        let display_text = task_title(&item.content).to_owned();
         let styled = Line::from(Span::styled(display_text, status_style.text_style));
         Self {
             id,
@@ -149,7 +151,7 @@ impl TodoCounts {
 
 fn empty_placeholder_message(todos_empty: bool, counts: TodoCounts) -> String {
     if todos_empty {
-        return "No todo items.".into();
+        return "No tasks.".into();
     }
     match (counts.completed, counts.cancelled) {
         (_, 0) => "All done.".into(),
@@ -329,7 +331,7 @@ impl TodoPane {
 
     /// Desired height in lines for layout computation. Returns 0 when hidden. On short/compact
     /// terminals (`<= AUTO_COMPACT_MAX_ROWS`, unless explicitly pinned or focused), collapses to a
-    /// single-row summary pill (`Tasks done/total  ▶ active task  Ctrl+T`) so progress stays
+    /// single-row summary (`Tasks done/total  ▶ active task  Ctrl+T`) so progress stays
     /// visible without starving scrollback. Otherwise reserves 1 header row plus visible items,
     /// capped at `min(MAX_TODO_HEIGHT, 20% of view_height)`.
     pub fn desired_height(&self, view_height: u16) -> u16 {
@@ -468,47 +470,28 @@ impl TodoPane {
         self.rebuild_entries();
         let theme = crate::theme::Theme::current();
         let inner = Self::content_area(area, layout_cfg);
+        if inner.is_empty() {
+            return;
+        }
         if self.entries.is_empty() {
-            if inner.height > 0 && inner.width > 0 {
-                let msg = empty_placeholder_message(self.todos.is_empty(), self.counts());
-                let span = ratatui::text::Span::styled(
-                    msg,
-                    ratatui::style::Style::default().fg(theme.gray_bright),
-                );
-                buf.set_span(inner.x, inner.y, &span, inner.width);
-            }
-            return;
-        }
-        if !focused && area.width > 0 {
-            let accent_style = Style::default().fg(theme.accent_plan);
-            for y in area.y..area.y + area.height {
-                buf.set_string(area.x, y, "▎", accent_style);
-            }
-        }
-        if inner.height == 1 {
-            self.render_compact_pill(inner, buf, &theme);
-            return;
-        }
-        let list_area = if inner.height >= 2 {
-            self.render_header(
-                Rect {
-                    x: inner.x,
-                    y: inner.y,
-                    width: inner.width,
-                    height: 1,
-                },
-                buf,
-                focused,
-                &theme,
+            let msg = empty_placeholder_message(self.todos.is_empty(), self.counts());
+            buf.set_span(
+                inner.x,
+                inner.y,
+                &Span::styled(msg, theme.muted()),
+                inner.width,
             );
-            Rect {
-                x: inner.x,
-                y: inner.y + 1,
-                width: inner.width,
-                height: inner.height - 1,
-            }
-        } else {
-            inner
+            return;
+        }
+        let summary = inner.height == 1;
+        self.render_header(inner, buf, focused, summary, &theme);
+        if summary {
+            return;
+        }
+        let list_area = Rect {
+            y: inner.y + 1,
+            height: inner.height - 1,
+            ..inner
         };
         self.list_state
             .prepare_layout(&self.entries, list_area.width, list_area.height);
@@ -518,135 +501,65 @@ impl TodoPane {
             .render(list_area, buf, &mut self.list_state);
     }
 
-    /// Single-row compact summary pill for short/compact terminals (`height == 1`).
-    fn render_compact_pill(&self, area: Rect, buf: &mut Buffer, theme: &crate::theme::Theme) {
-        if area.width == 0 || area.height == 0 {
-            return;
-        }
-        let counts = self.counts();
-        let total = counts.total();
-        let done = counts.completed;
-        let title_style = Style::default()
-            .fg(theme.accent_plan)
-            .add_modifier(Modifier::BOLD);
-        let count_text = format!(" {done}/{total}");
-        let hint = "Ctrl+T";
-        let hint_w = hint.len();
-
-        let mut spans = vec![
-            Span::styled("Tasks", title_style),
-            Span::styled(count_text.clone(), theme.muted()),
-        ];
-        let mut left_w = 5 + count_text.len();
-
-        let active_item = self
-            .todos
-            .iter()
-            .find(|t| t.status == TodoStatus::InProgress)
-            .or_else(|| self.todos.iter().find(|t| t.status == TodoStatus::Pending));
-        if let Some(active) = active_item {
-            let label = active
-                .content
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .unwrap_or("");
-            let avail = (area.width as usize)
-                .saturating_sub(left_w)
-                .saturating_sub(hint_w + 6);
-            if !label.is_empty() && avail >= 8 {
-                let icon = if active.status == TodoStatus::InProgress {
-                    "▶"
-                } else {
-                    "□"
-                };
-                let icon_color = if active.status == TodoStatus::InProgress {
-                    theme.warning
-                } else {
-                    theme.text_primary
-                };
-                let shown = crate::util::truncate_to_width(label, avail);
-                spans.push(Span::raw("  "));
-                spans.push(Span::styled(icon, Style::default().fg(icon_color)));
-                spans.push(Span::raw(" "));
-                spans.push(Span::styled(
-                    shown.into_owned(),
-                    Style::default().fg(theme.text_primary),
-                ));
-                left_w = area.width as usize;
-            }
-        }
-
-        let max_left = (area.width as usize).saturating_sub(hint_w + 2);
-        buf.set_line(area.x, area.y, &Line::from(spans), max_left as u16);
-        if (area.width as usize) >= 5 + count_text.len() + 2 + hint_w && left_w > 0 {
-            let hint_x = area.x + area.width - hint_w as u16;
-            buf.set_span(
-                hint_x,
-                area.y,
-                &Span::styled(hint, theme.dim()),
-                hint_w as u16,
-            );
-        }
-    }
-
     fn render_header(
         &self,
         area: Rect,
         buf: &mut Buffer,
         focused: bool,
+        summary: bool,
         theme: &crate::theme::Theme,
     ) {
-        if area.width == 0 || area.height == 0 {
-            return;
-        }
         let counts = self.counts();
-        let total = counts.total();
-        let done = counts.completed;
         let title_style = Style::default()
-            .fg(theme.accent_plan)
+            .fg(theme.text_primary)
             .add_modifier(Modifier::BOLD);
-        let muted = theme.muted();
-        let count_text = format!("  {done}/{total}");
-
-        let mut spans = vec![
+        let mut header = Line::from(vec![
             Span::styled("Tasks", title_style),
-            Span::styled(count_text.clone(), muted),
-        ];
-        let mut left_width = 5usize + count_text.len();
+            Span::styled(
+                format!(" {}/{}", counts.completed, counts.total()),
+                theme.muted(),
+            ),
+        ]);
+        let width = usize::from(area.width);
+        let hint = (summary && !focused)
+            .then_some("Ctrl+T")
+            .filter(|hint| header.width() + 2 + hint.len() <= width);
+        let content_width = width - hint.map_or(0, |hint| hint.len() + 2);
 
-        let hint = if focused {
-            "Ctrl+T · h:toggle done"
-        } else {
-            "Ctrl+T"
-        };
-        let hint_width = hint.len();
-        let bar_width: usize = 10;
-        if total > 0 && (area.width as usize) >= left_width + 2 + bar_width + 2 + hint_width {
-            let filled = (done * bar_width) / total;
-            let empty = bar_width.saturating_sub(filled);
-            let fill_color = if done == total {
-                theme.accent_success
-            } else {
-                theme.accent_plan
-            };
-            spans.push(Span::raw("  "));
-            spans.push(Span::styled(
-                "━".repeat(filled),
-                Style::default().fg(fill_color),
-            ));
-            spans.push(Span::styled("─".repeat(empty), theme.dim()));
-            left_width += 2 + bar_width;
+        if summary {
+            let entry = self
+                .entries
+                .iter()
+                .find(|entry| entry.item.status == TodoStatus::InProgress)
+                .or_else(|| {
+                    self.entries
+                        .iter()
+                        .find(|entry| entry.item.status == TodoStatus::Pending)
+                });
+            if let Some(entry) = entry
+                && let Some(prefix) = entry.prefix()
+            {
+                let label = task_title(&entry.item.content);
+                let remaining = content_width.saturating_sub(header.width() + 2 + prefix.width());
+                if !label.is_empty() && remaining >= 2 {
+                    header.push_span("  ");
+                    header.spans.extend(prefix.spans);
+                    header.push_span(Span::styled(
+                        crate::util::truncate_to_width(label, remaining),
+                        entry.status_style.text_style,
+                    ));
+                }
+            }
         }
 
-        buf.set_line(area.x, area.y, &Line::from(spans), area.width);
-        if (area.width as usize) >= left_width + 2 + hint_width {
-            let hint_x = area.x + area.width - hint_width as u16;
+        buf.set_line(area.x, area.y, &header, content_width as u16);
+        if let Some(hint) = hint {
+            let hint_width = hint.len() as u16;
             buf.set_span(
-                hint_x,
+                area.right() - hint_width,
                 area.y,
                 &Span::styled(hint, theme.dim()),
-                hint_width as u16,
+                hint_width,
             );
         }
     }
@@ -668,7 +581,7 @@ mod tests {
     fn empty_todos_message() {
         assert_eq!(
             empty_placeholder_message(true, TodoCounts::default()),
-            "No todo items."
+            "No tasks."
         );
     }
 
@@ -773,8 +686,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         pane.render(area, &mut buf, false, &LayoutConfig::default());
         let header: String = (0..60).map(|x| buf[(x, 0)].symbol()).collect();
-        assert!(header.contains("Tasks"), "header missing Tasks: {header}");
-        assert!(header.contains("2/2"), "header missing 2/2: {header}");
+        assert_eq!(header.trim(), "Tasks 2/2");
     }
 
     #[test]
@@ -795,5 +707,29 @@ mod tests {
         assert!(row.contains("Tasks 1/3"), "{row}");
         assert!(row.contains("verify responsive pill"), "{row}");
         assert!(row.contains("Ctrl+T"), "{row}");
+    }
+
+    #[test]
+    fn task_header_keeps_controls_contextual_and_fits_cjk_in_short_view() {
+        let mut pane = TodoPane::new();
+        pane.apply_plan_update(vec![
+            item("保留等待任务", TodoStatus::Pending),
+            item("核对中文任务的标题", TodoStatus::InProgress),
+        ]);
+        let layout = LayoutConfig::default();
+
+        let area = Rect::new(0, 0, 45, 3);
+        let mut buf = Buffer::empty(area);
+        pane.render(area, &mut buf, true, &layout);
+        let header: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+        assert_eq!(header.trim(), "Tasks 0/2");
+
+        let area = Rect::new(0, 0, 33, 1);
+        let mut buf = Buffer::empty(area);
+        pane.render(area, &mut buf, false, &layout);
+        let header: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(header.starts_with("   Tasks 0/2  ▶ 核"), "{header}");
+        assert!(header.contains('…'), "{header}");
+        assert!(header.trim_end().ends_with("Ctrl+T"), "{header}");
     }
 }
