@@ -149,15 +149,13 @@ This works in terminals that support OSC 12 (most modern terminals).
 
 ## Compact Mode
 
-Toggle compact mode with the `/compact-mode` slash command. Compact mode:
+Use `/compact-mode` for denser content. The preference is saved as
+`[ui].compact_mode` in `~/.aster/config.toml` and survives restarts.
 
-- Removes outer vertical padding (top/bottom margins become 0).
-- Reduces horizontal padding to the minimum (1 column).
-- Reduces top padding in the prompt area and info blocks.
-
-The setting is persisted in `~/.aster/config.toml` under `[ui].compact_mode` and survives restarts.
-
-Use compact mode on small screens to maximize content area.
+The fullscreen view uses the outer margins from `pager.toml` in either
+display mode. At 20 terminal rows or fewer it automatically reduces the
+side margins to one column and removes the extra vertical spacing outside
+the panes.
 
 ---
 

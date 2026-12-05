@@ -854,8 +854,8 @@ impl AgentView {
                 self.prompt.refresh_slash(&self.session.models);
             }
         }
-        let compact = appearance.prompt.compact;
-        let inner_width = AgentViewLayout::inner_width(area, layout_cfg, compact);
+        let compact_viewport = agent::is_compact_viewport(area.height);
+        let inner_width = AgentViewLayout::inner_width(area, layout_cfg, compact_viewport);
         let banner_height = if banner_height > 0 {
             if let Some(tip_text) = tip {
                 if self.session_banner_active {
@@ -1148,14 +1148,12 @@ impl AgentView {
         } else {
             0
         };
-        let prompt_gap = if appearance.prompt.compact
-            || (turn_status_height > 0 && !appearance.turn_status.gap)
-            || area.height <= agent::SHORT_TERMINAL_ROWS
-        {
-            0
-        } else {
-            1
-        };
+        let prompt_gap =
+            if compact_viewport || (turn_status_height > 0 && !appearance.turn_status.gap) {
+                0
+            } else {
+                1
+            };
         let voice_recording_height = if voice_listening { 1 } else { 0 };
         let _tool_usage_height = 0u16;
         let btw_height =
@@ -1201,7 +1199,7 @@ impl AgentView {
             voice_recording_height,
             shortcuts_height: 1,
             status_line_height: status_line.height(),
-            compact,
+            compact: compact_viewport,
         };
         if question_view_h > 0 {
             layout_params.prompt_height =
@@ -1305,7 +1303,7 @@ impl AgentView {
                 layout.queue = body;
             }
         }
-        agent::fill_background(buf, area, layout_cfg, compact, &theme);
+        agent::fill_background(buf, area, layout_cfg, compact_viewport, &theme);
         let mut status_line_link_spans: Vec<aster_ratatui_inline::LinkSpan> = Vec::new();
         if let Some(padding) = status_line.padding()
             && layout.status_line.height > 0
@@ -2985,10 +2983,8 @@ impl AgentView {
                 self.prompt.file_search.ensure_visible(item_rows as usize);
                 let panel_height = item_rows + 2;
                 let top_border_y = bottom_border_y.saturating_sub(panel_height - 1);
-                let panel_x = area.x + layout_cfg.eff_hpad_left(compact);
-                let panel_width = area.width.saturating_sub(
-                    layout_cfg.eff_hpad_left(compact) + layout_cfg.eff_hpad_right(compact),
-                );
+                let panel_x = layout.prompt.x;
+                let panel_width = layout.prompt.width;
                 if top_border_y < bottom_border_y && panel_width > 4 {
                     let panel_area = Rect {
                         x: panel_x,
@@ -3071,7 +3067,7 @@ impl AgentView {
                     layout.prompt,
                     area,
                     layout_cfg,
-                    compact,
+                    compact_viewport,
                     false,
                     &theme,
                 ) {
@@ -3119,7 +3115,7 @@ impl AgentView {
                     layout.prompt,
                     area,
                     layout_cfg,
-                    compact,
+                    compact_viewport,
                     false,
                     &theme,
                 ) {
@@ -3144,10 +3140,8 @@ impl AgentView {
             let panel_height = item_rows + 2;
             let bottom_border_y = layout.prompt.y.saturating_sub(1);
             let top_border_y = bottom_border_y.saturating_sub(panel_height - 1);
-            let panel_x = area.x + layout_cfg.eff_hpad_left(compact);
-            let panel_width = area.width.saturating_sub(
-                layout_cfg.eff_hpad_left(compact) + layout_cfg.eff_hpad_right(compact),
-            );
+            let panel_x = layout.prompt.x;
+            let panel_width = layout.prompt.width;
             if panel_height >= 3 && top_border_y < bottom_border_y && panel_width > 4 {
                 let panel_area = Rect {
                     x: panel_x,
@@ -3363,7 +3357,7 @@ impl AgentView {
             self.history_dropdown_area = None;
         }
         if self.active_modal.is_some() {
-            self.draw_active_modal(area, buf, theme, compact);
+            self.draw_active_modal(area, buf, theme, appearance.prompt.compact);
             self.pane_areas = layout.pane_areas();
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }

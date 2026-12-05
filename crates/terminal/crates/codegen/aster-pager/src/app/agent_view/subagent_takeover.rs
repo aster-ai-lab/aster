@@ -110,17 +110,18 @@ impl AgentView {
         use unicode_width::UnicodeWidthStr;
         let appearance = self.scrollback.appearance().clone();
         let layout_cfg = &appearance.scrollback.layout;
-        let compact = appearance.prompt.compact;
-        agent::fill_background(buf, area, layout_cfg, compact, theme);
+        let compact_viewport = agent::is_compact_viewport(area.height);
+        agent::fill_background(buf, area, layout_cfg, compact_viewport, theme);
         let padded = Rect {
-            x: area.x + layout_cfg.eff_hpad_left(compact),
-            y: area.y + layout_cfg.eff_outer_vpad(compact),
+            x: area.x + layout_cfg.eff_hpad_left(compact_viewport),
+            y: area.y + layout_cfg.eff_outer_vpad(compact_viewport),
             width: area.width.saturating_sub(
-                layout_cfg.eff_hpad_left(compact) + layout_cfg.eff_hpad_right(compact),
+                layout_cfg.eff_hpad_left(compact_viewport)
+                    + layout_cfg.eff_hpad_right(compact_viewport),
             ),
             height: area
                 .height
-                .saturating_sub(layout_cfg.eff_outer_vpad(compact) * 2),
+                .saturating_sub(layout_cfg.eff_outer_vpad(compact_viewport) * 2),
         };
         if padded.width < 10 || padded.height < 5 {
             return (None, crate::terminal::overlay::clear().map(Into::into));

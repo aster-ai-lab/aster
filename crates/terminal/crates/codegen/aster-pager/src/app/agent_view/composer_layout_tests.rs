@@ -2,16 +2,25 @@
 use super::{AgentPane, AgentView, AppRenderParams, BannerSlotParams, test_fixtures};
 use crate::actions::{ActionId, ActionRegistry};
 use crate::app::agent::AgentState;
+use crate::scrollback::RenderBlock;
+use crate::scrollback::blocks::UserPromptBlock;
 use crate::scrollback::render::ScratchBuffer;
 use crate::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthChar;
 
-fn draw(agent: &mut AgentView, width: u16, height: u16) -> (Buffer, Option<(u16, u16)>) {
-    let compact = crate::views::agent::effective_compact(false, height);
+fn draw(
+    agent: &mut AgentView,
+    width: u16,
+    height: u16,
+    compact_preference: bool,
+) -> (Buffer, Option<(u16, u16)>) {
+    let compact = crate::views::agent::effective_compact(compact_preference, height);
     let mut appearance = agent.scrollback.appearance().clone();
     appearance.prompt.compact = compact;
+    appearance.scrollback.keep_prompt_padding_in_compact =
+        compact && height > crate::views::agent::SHORT_TERMINAL_ROWS;
     agent.scrollback.set_appearance(appearance);
     agent.prompt.set_compact(compact);
 
@@ -41,6 +50,60 @@ fn row_text(buf: &Buffer, y: u16) -> String {
 }
 
 #[test]
+fn composer_and_sent_message_use_viewport_margins_in_compact_mode() {
+    let _guard = crate::theme::cache::pin_theme();
+    let theme = Theme::current();
+    let mut agent = test_fixtures::make_agent();
+    agent.session.session_id = Some(agent_client_protocol::SessionId::new("viewport-margins"));
+    agent.session.state = AgentState::TurnRunning;
+    agent
+        .scrollback
+        .push_block(RenderBlock::UserPrompt(UserPromptBlock::new(
+            "Sent message",
+        )));
+
+    let mut appearance = agent.scrollback.appearance().clone();
+    appearance.scrollback.layout.outer_hpad_left = 4;
+    appearance.scrollback.layout.outer_hpad_right = 6;
+    agent.scrollback.set_appearance(appearance);
+
+    for (height, preference, left, right) in [
+        (42, true, 4, 6),
+        (42, false, 4, 6),
+        (18, false, 1, 1),
+        (42, true, 4, 6),
+    ] {
+        let width = 120;
+        agent.note_terminal_resize();
+        let (buf, _) = draw(&mut agent, width, height, preference);
+        let prompt = agent.pane_areas.prompt;
+        assert_eq!(
+            (prompt.x, width - prompt.right()),
+            (left, right),
+            "{height}"
+        );
+        let (message_y, _) = (0..height)
+            .map(|y| (y, row_text(&buf, y)))
+            .find(|(_, row)| row.contains("Sent message"))
+            .expect("sent message row");
+        for text_y in [agent.prompt.textarea_area().y, message_y] {
+            for y in [text_y - 1, text_y + 1] {
+                for (x, bg) in [
+                    (left - 1, theme.bg_base),
+                    (left, theme.bg_light),
+                    (width - right - 1, theme.bg_light),
+                    (width - right, theme.bg_base),
+                ] {
+                    let cell = buf.cell((x, y)).expect("message or composer edge");
+                    assert_eq!(cell.symbol(), " ", "height {height}, cell ({x}, {y})");
+                    assert_eq!(cell.bg, bg, "height {height}, cell ({x}, {y})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
     let _guard = crate::theme::cache::pin_theme();
     let theme = Theme::current();
@@ -50,7 +113,7 @@ fn followup_composer_pads_arrow_inside_fill_with_status_on_page() {
     agent.session.models.current = Some(agent_client_protocol::ModelId::new("kimi/K3.1 Pro"));
     agent.session.yolo_mode = true;
 
-    let (buf, _) = draw(&mut agent, 100, 36);
+    let (buf, _) = draw(&mut agent, 100, 36, false);
     let ta = agent.prompt.textarea_area();
     assert!(
         ta.width > 0 && ta.height >= 1,
@@ -142,7 +205,7 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
     ];
     for (width, height, pad) in sizes {
         agent.note_terminal_resize();
-        let (buf, cursor) = draw(&mut agent, width, height);
+        let (buf, cursor) = draw(&mut agent, width, height, false);
         let prompt = agent.pane_areas.prompt;
         let (x, y) = cursor.expect("focused composer caret");
         assert!(y > 0 && y + 1 < height, "{width}: caret at row {y}");
@@ -175,7 +238,7 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
         );
 
         agent.active_pane = AgentPane::Scrollback;
-        let (buf, cursor) = draw(&mut agent, width, height);
+        let (buf, cursor) = draw(&mut agent, width, height, false);
         assert_eq!(cursor, None, "scrollback has focus at {width}×{height}");
         assert_eq!(agent.pane_areas.prompt, prompt, "{width}×{height}");
         let ta = agent.prompt.textarea_area();
@@ -210,7 +273,7 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
     );
     for (width, height, pad) in sizes {
         agent.note_terminal_resize();
-        let (buf, cursor) = draw(&mut agent, width, height);
+        let (buf, cursor) = draw(&mut agent, width, height, false);
         let ta = agent.prompt.textarea_area();
         assert_eq!(agent.prompt.text(), draft);
         assert_eq!(ta.y, agent.pane_areas.prompt.y + pad, "{width}×{height}");

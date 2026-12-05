@@ -91,11 +91,16 @@ pub const SCROLLBACK_MIN_ROWS: u16 = 5;
 /// Deliberately above [`SHORT_TERMINAL_ROWS`], which still gates the harder cuts (tip-row rendering, dropping the CTA and follow-up rows).
 pub const AUTO_COMPACT_MAX_ROWS: u16 = 20;
 const _: () = assert!(SHORT_TERMINAL_ROWS < AUTO_COMPACT_MAX_ROWS);
+/// Compact the page margins only when the viewport has limited vertical space.
+pub(crate) fn is_compact_viewport(rows: u16) -> bool {
+    rows > 0 && rows <= AUTO_COMPACT_MAX_ROWS
+}
+
 /// The result is never written back to `current_ui.compact_mode`, the render cache, or disk.
 /// Growing the window therefore restores the user's choice. `terminal_rows == 0` means "not yet
 /// measured" and never forces compact.
 pub fn effective_compact(user_compact: bool, terminal_rows: u16) -> bool {
-    user_compact || (terminal_rows > 0 && terminal_rows <= AUTO_COMPACT_MAX_ROWS)
+    user_compact || is_compact_viewport(terminal_rows)
 }
 /// Every input [`AgentViewLayout::compute`] reads: the screen area, the appearance config, and the
 /// requested height of each row it stacks.
@@ -128,6 +133,7 @@ pub struct AgentViewLayoutParams {
     /// Clamped to the rows left over once every other row and the scrollback minimum are counted.
     /// A tall script loses its own rows rather than the prompt or the shortcuts bar losing theirs.
     pub status_line_height: u16,
+    /// Whether the viewport needs reduced outer margins.
     pub compact: bool,
 }
 /// Computed screen layout for the agent view. Pure data, no rendering. Computed from
