@@ -247,14 +247,58 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                         legacy(fact, "question/form history requires legacy_history"),
                     )?),
                     ModelDecision::Tool { call, also } => {
-                        let calls = std::iter::once(call)
-                            .chain(also)
-                            .map(tool_call)
+                        let calls = std::iter::once(call).chain(also).collect::<Vec<_>>();
+                        let mut denied = HashSet::new();
+                        let mut last_denial = index;
+                        for (offset, next) in
+                            facts[index + 1..]
+                                .iter()
+                                .enumerate()
+                                .take_while(|(_, next)| {
+                                    !matches!(
+                                        next.kind.as_str(),
+                                        "user.message"
+                                            | "question.answered"
+                                            | "model.turn"
+                                            | "compaction.done"
+                                            | "turn.complete"
+                                            | "turn.yielded"
+                                    )
+                                })
+                        {
+                            if next.kind != "confirmation.answered"
+                                || next
+                                    .payload
+                                    .get("approved")
+                                    .and_then(serde_json::Value::as_bool)
+                                    != Some(false)
+                            {
+                                continue;
+                            }
+                            let Some(id) = next
+                                .payload
+                                .get("tool_call_id")
+                                .and_then(serde_json::Value::as_str)
+                            else {
+                                continue;
+                            };
+                            if calls
+                                .iter()
+                                .any(|call| call.needs_confirmation && call.id == id)
+                            {
+                                denied.insert(id.to_string());
+                                last_denial = index + offset + 1;
+                            }
+                        }
+                        // Denials stay visible in the transcript but need no result for replay.
+                        let expected_calls = calls
+                            .iter()
+                            .filter(|call| !denied.contains(&call.id))
                             .collect::<Vec<_>>();
                         let mut results = Vec::new();
                         let mut last = index;
                         let mut rich = false;
-                        while results.len() < calls.len() && last + 1 < facts.len() {
+                        while results.len() < expected_calls.len() && last + 1 < facts.len() {
                             let next = &facts[last + 1];
                             if next.kind != "tool.result" {
                                 if matches!(
@@ -272,7 +316,7 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                                 continue;
                             }
                             let result = next;
-                            let expected = &calls[results.len()];
+                            let expected = expected_calls[results.len()];
                             let id = result
                                 .payload
                                 .get("toolCallId")
@@ -303,7 +347,9 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                             });
                             last += 1;
                         }
-                        let complete = results.len() == calls.len();
+                        last = last.max(last_denial);
+                        let complete = results.len() == expected_calls.len();
+                        let calls = calls.into_iter().map(tool_call).collect::<Vec<_>>();
                         entries.push(entry(
                             &facts[index..=last],
                             if rich {

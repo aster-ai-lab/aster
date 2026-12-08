@@ -582,6 +582,251 @@ async fn prefix_fork_is_non_destructive_and_reopens_only_the_completed_prefix() 
     fixture.agent.close().await;
 }
 
+fn tool_ids(messages: &[Message]) -> (Vec<&str>, Vec<&str>) {
+    let mut uses = Vec::new();
+    let mut results = Vec::new();
+    for block in messages.iter().flat_map(|message| &message.content) {
+        match block {
+            crate::llm::ContentBlock::ToolUse { id, .. } => uses.push(id.as_str()),
+            crate::llm::ContentBlock::ToolResult { tool_use_id, .. } => {
+                results.push(tool_use_id.as_str())
+            }
+            _ => {}
+        }
+    }
+    (uses, results)
+}
+
+#[tokio::test]
+async fn prefix_fork_allows_denied_tool_history_without_replay() {
+    let fixture = fixture("fork-denied-tool").await;
+    append(
+        &fixture,
+        "user.message",
+        "user-tools",
+        serde_json::json!({"text":"inspect the workspace"}),
+    );
+    append(
+        &fixture,
+        "model.turn",
+        "model-tools",
+        serde_json::json!({"kind":"tool", "call":{
+            "id":"done", "name":"ls", "args":{"path":"."}, "needs_confirmation":false
+        }, "also":[{
+            "id":"denied", "name":"bash", "args":{"command":"printf denied"},
+            "needs_confirmation":true
+        }]}),
+    );
+    append(
+        &fixture,
+        "tool.result",
+        "result-done",
+        serde_json::json!({"toolCallId":"done", "ok":true, "output":"workspace"}),
+    );
+    append(
+        &fixture,
+        "confirmation.answered",
+        "confirmation-denied",
+        serde_json::json!({"tool_call_id":"denied", "approved":false}),
+    );
+    append_complete(&fixture, "complete-tools");
+    append_text_turn(&fixture, 2);
+    fixture.session.save().await.unwrap();
+    let before = crate::fact_control::read_workspace_facts(
+        fixture.root.path(),
+        &crate::fact_control::thread_for_session(fixture.session.id()),
+    )
+    .unwrap();
+    let boundary = page(&fixture)
+        .entries
+        .into_iter()
+        .filter(|entry| entry.kind == TranscriptEntryKind::TurnComplete)
+        .last()
+        .unwrap()
+        .entry_id;
+    let child = fixture
+        .agent
+        .fork_session_prefix_async(
+            &fixture.session,
+            fork_request(&fixture, boundary, "fork-denied-child"),
+            options(
+                "fork-denied-child",
+                fixture.store.clone(),
+                fixture.client.clone(),
+            ),
+        )
+        .await
+        .unwrap();
+
+    let child_history = child.history();
+    let (uses, results) = tool_ids(&child_history);
+    assert_eq!(uses, ["done"]);
+    assert_eq!(results, ["done"]);
+    assert!(child_history
+        .iter()
+        .flat_map(|message| &message.content)
+        .any(|block| matches!(
+            block,
+            crate::llm::ContentBlock::ToolResult { content, .. }
+                if content.as_text() == "workspace"
+        )));
+    assert!(child.runs().await.is_empty());
+    assert!(child.pending_confirmations().await.is_empty());
+    assert_eq!(fixture.client.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(fixture.session.id()),
+        )
+        .unwrap(),
+        before
+    );
+    child.close().await;
+    close(fixture).await;
+}
+
+#[tokio::test]
+async fn tool_projection_distinguishes_denied_from_unfinished_calls() {
+    for scenario in ["denied-first", "denied-only", "nonconfirmable-denial"] {
+        let fixture = fixture(scenario).await;
+        append(
+            &fixture,
+            "user.message",
+            "user-tools",
+            serde_json::json!({"text":"inspect the workspace"}),
+        );
+        let also = if scenario == "denied-first" {
+            serde_json::json!([{
+                "id":"done", "name":"ls", "args":{"path":"."},
+                "needs_confirmation":false
+            }])
+        } else {
+            serde_json::json!([])
+        };
+        append(
+            &fixture,
+            "model.turn",
+            "model-tools",
+            serde_json::json!({"kind":"tool", "call":{
+                "id":"denied", "name":"bash", "args":{"command":"printf denied"},
+                "needs_confirmation":scenario != "nonconfirmable-denial"
+            }, "also":also}),
+        );
+        append(
+            &fixture,
+            "confirmation.answered",
+            "confirmation-denied",
+            serde_json::json!({"tool_call_id":"denied", "approved":false}),
+        );
+        if scenario == "denied-first" {
+            append(
+                &fixture,
+                "tool.result",
+                "result-done",
+                serde_json::json!({"toolCallId":"done", "ok":true, "output":"workspace"}),
+            );
+        }
+        append_complete(&fixture, "complete-tools");
+
+        let facts = crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(fixture.session.id()),
+        )
+        .unwrap();
+        let entries = project_entries(&facts).unwrap();
+        let tool = entries
+            .iter()
+            .find(|entry| entry.kind == TranscriptEntryKind::Tool)
+            .unwrap();
+        let TranscriptEntryPayload::Tool {
+            calls,
+            results,
+            complete,
+        } = &tool.payload
+        else {
+            panic!("expected tool entry")
+        };
+        assert_eq!(*complete, scenario != "nonconfirmable-denial");
+        assert_eq!(calls.len(), if scenario == "denied-first" { 2 } else { 1 });
+        assert_eq!(results.len(), usize::from(scenario == "denied-first"));
+
+        if scenario == "nonconfirmable-denial" {
+            close(fixture).await;
+            continue;
+        }
+        let messages = messages_for_prefix(&facts).unwrap();
+        let (uses, results) = tool_ids(&messages);
+        let expected = if scenario == "denied-first" {
+            &["done"][..]
+        } else {
+            &[][..]
+        };
+        assert_eq!(uses, expected);
+        assert_eq!(results, expected);
+        assert!(messages.iter().all(|message| !message.content.is_empty()));
+        close(fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn prefix_fork_still_refuses_genuinely_unfinished_tool_history() {
+    let fixture = two_turn_fixture("fork-unfinished-control").await;
+    append(
+        &fixture,
+        "model.turn",
+        "unfinished-tool",
+        serde_json::json!({"kind":"tool", "call":{
+            "id":"unfinished", "name":"ls", "args":{"path":"."},
+            "needs_confirmation":false
+        }, "also":[]}),
+    );
+    let boundary = page(&fixture)
+        .entries
+        .into_iter()
+        .find(|entry| entry.kind == TranscriptEntryKind::Assistant)
+        .unwrap()
+        .entry_id;
+    let before = crate::fact_control::read_workspace_facts(
+        fixture.root.path(),
+        &crate::fact_control::thread_for_session(fixture.session.id()),
+    )
+    .unwrap();
+    let error = fixture
+        .agent
+        .fork_session_prefix_async(
+            &fixture.session,
+            fork_request(&fixture, boundary, "fork-unfinished-target"),
+            options(
+                "fork-unfinished-target",
+                fixture.store.clone(),
+                fixture.client.clone(),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("prefix fork refuses unfinished tool history"),
+        "{error}"
+    );
+    assert!(!fixture
+        .store
+        .exists("fork-unfinished-target")
+        .await
+        .unwrap());
+    assert_eq!(
+        crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(fixture.session.id()),
+        )
+        .unwrap(),
+        before
+    );
+    assert_eq!(fixture.client.calls.load(Ordering::SeqCst), 0);
+    close(fixture).await;
+}
+
 #[tokio::test]
 async fn prefix_fork_preserves_structured_tool_history_with_and_without_compaction() {
     for (compaction_before, compaction_after) in [(false, false), (true, false), (false, true)] {
