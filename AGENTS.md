@@ -32,8 +32,12 @@ Aster is one Rust workspace for the terminal coding tool, harness, and shared As
 
 ## General rules
 
-- Do not create additional Git worktrees without the user's explicit permission
-  for the current task. Work in the current checkout by default.
+- **Iron rule (NON-NEGOTIABLE): Do not create any Git branch or Git worktree
+  without the user's explicit permission for the current task.** Never run
+  `git checkout -b`, `git switch -c`, `git branch <new>`, or `git worktree add`
+  on your own initiative. Work directly on the current checkout and existing
+  branch (normally local `main`) by default; if a separate branch or worktree
+  is genuinely needed, ask first and wait for explicit approval.
 - Inspect existing changes in the task's paths and preserve unrelated work.
   Do not commit unless the user asks; stage only this task's changes and inspect
   `git diff --cached --name-only` before committing.

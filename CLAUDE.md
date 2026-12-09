@@ -61,6 +61,7 @@ Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可�
 3. 改动前看该路径的 regime 与已有改动；不要顺手重构相邻代码。
 4. 按 `AGENTS.md` 的 Verification 章节跑检查；Rust 改动前初始化 `apps/studio`。
 5. 提交与推送分开，推送需单独授权。
+6. **铁律**：未经用户当前任务明确允许，禁止私自创建任何 Git 分支或 Git worktree（`git checkout -b` / `git switch -c` / `git branch <new>` / `git worktree add`）；默认直接在当前检出和已有分支（通常为本地 `main`）工作。
 
 ---
 
