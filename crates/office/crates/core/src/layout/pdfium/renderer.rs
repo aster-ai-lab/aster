@@ -37,8 +37,8 @@ const DEVICE_SCALE_FACTOR_MILLI: u32 = 1_000;
 /// Native, browser-neutral PDF page renderer backed by a host-supplied PDFium 7881 library.
 ///
 /// The provider never downloads a runtime. The first successful construction
-/// binds one content-addressed PDFium binary process-wide; later constructions
-/// must name the same binary identity.
+/// binds one content-addressed PDFium binary and its font search configuration
+/// process-wide. Later constructions must use the same configuration.
 #[derive(Clone)]
 pub struct NativeOfficePdfiumLayoutRenderer {
     engine: Arc<PdfiumEngine>,
@@ -54,14 +54,42 @@ impl NativeOfficePdfiumLayoutRenderer {
         library_path: impl AsRef<Path>,
         font_manifest_sha256: impl Into<String>,
     ) -> UseResult<Self> {
-        let font_manifest_sha256 = font_manifest_sha256.into();
+        Self::from_library_and_font_directory(
+            library_path.as_ref(),
+            font_manifest_sha256.into(),
+            None,
+        )
+        .await
+    }
+
+    /// Loads PDFium with a host-managed font directory searched before Linux defaults.
+    /// Later constructions must use the same canonical directory.
+    #[cfg(target_os = "linux")]
+    pub async fn from_library_with_font_directory(
+        library_path: impl AsRef<Path>,
+        font_manifest_sha256: impl Into<String>,
+        font_directory: impl AsRef<Path>,
+    ) -> UseResult<Self> {
+        Self::from_library_and_font_directory(
+            library_path.as_ref(),
+            font_manifest_sha256.into(),
+            Some(font_directory.as_ref()),
+        )
+        .await
+    }
+
+    async fn from_library_and_font_directory(
+        library_path: &Path,
+        font_manifest_sha256: String,
+        font_directory: Option<&Path>,
+    ) -> UseResult<Self> {
         if !is_sha256(&font_manifest_sha256) {
             return Err(layout_error(
                 "use.office.layout_renderer_invalid",
                 "The PDFium renderer requires a SHA-256 host font manifest.",
             ));
         }
-        let engine = PdfiumEngine::from_library(library_path.as_ref()).await?;
+        let engine = PdfiumEngine::from_library(library_path, font_directory).await?;
         let renderer = Self {
             engine,
             font_manifest_sha256,

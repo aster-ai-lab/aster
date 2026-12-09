@@ -1,12 +1,17 @@
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+
+#[cfg(target_os = "linux")]
+use std::{ffi::CString, os::raw::c_char, os::unix::ffi::OsStrExt};
 
 use aster_use_core::UseResult;
 use pdfium_render::prelude::{
     PdfPageBoundaryBox, PdfPageRenderRotation, PdfRenderConfig, Pdfium, PdfiumError,
     PdfiumInternalError,
 };
+#[cfg(target_os = "linux")]
+use pdfium_render::prelude::{PdfiumLibraryBindings, FPDF_LIBRARY_CONFIG};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -28,19 +33,39 @@ static PDFIUM_INIT_LOCK: Mutex<()> = Mutex::new(());
 pub(super) struct PdfiumEngine {
     pdfium: Pdfium,
     binary_sha256: String,
+    font_directory: Option<PathBuf>,
     operation_lock: Mutex<()>,
     _staged_library: tempfile::TempDir,
+    #[cfg(target_os = "linux")]
+    _font_paths: Option<LinuxFontPaths>,
 }
 
 impl PdfiumEngine {
-    pub(super) async fn from_library(path: &Path) -> UseResult<Arc<Self>> {
+    pub(super) async fn from_library(
+        path: &Path,
+        font_directory: Option<&Path>,
+    ) -> UseResult<Arc<Self>> {
         let bytes = read_library(path).await?;
         let binary_sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let font_directory = if let Some(directory) = font_directory {
+            let directory = tokio::fs::canonicalize(directory)
+                .await
+                .map_err(|_| pdfium_font_directory_invalid())?;
+            let metadata = tokio::fs::metadata(&directory)
+                .await
+                .map_err(|_| pdfium_font_directory_invalid())?;
+            if !metadata.is_dir() {
+                return Err(pdfium_font_directory_invalid());
+            }
+            Some(directory)
+        } else {
+            None
+        };
         if let Some(engine) = PDFIUM_ENGINE.get() {
-            return engine_for_identity(engine, &binary_sha256);
+            return engine_for_identity(engine, &binary_sha256, font_directory.as_deref());
         }
 
-        tokio::task::spawn_blocking(move || initialize_engine(bytes, binary_sha256))
+        tokio::task::spawn_blocking(move || initialize_engine(bytes, binary_sha256, font_directory))
             .await
             .map_err(|_| pdfium_library_invalid())?
     }
@@ -232,12 +257,16 @@ async fn read_library(path: &Path) -> UseResult<Vec<u8>> {
     Ok(bytes)
 }
 
-fn initialize_engine(bytes: Vec<u8>, binary_sha256: String) -> UseResult<Arc<PdfiumEngine>> {
+fn initialize_engine(
+    bytes: Vec<u8>,
+    binary_sha256: String,
+    font_directory: Option<PathBuf>,
+) -> UseResult<Arc<PdfiumEngine>> {
     let _guard = PDFIUM_INIT_LOCK
         .lock()
         .map_err(|_| pdfium_library_invalid())?;
     if let Some(engine) = PDFIUM_ENGINE.get() {
-        return engine_for_identity(engine, &binary_sha256);
+        return engine_for_identity(engine, &binary_sha256, font_directory.as_deref());
     }
 
     let staged_library = tempfile::Builder::new()
@@ -262,13 +291,27 @@ fn initialize_engine(bytes: Vec<u8>, binary_sha256: String) -> UseResult<Arc<Pdf
     }
 
     let bindings = Pdfium::bind_to_library(&staged_path).map_err(|_| pdfium_library_invalid())?;
-    let pdfium = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Pdfium::new(bindings)))
-        .map_err(|_| pdfium_library_invalid())?;
+    #[cfg(target_os = "linux")]
+    let font_paths = font_directory
+        .as_deref()
+        .map(LinuxFontPaths::new)
+        .transpose()?;
+    let pdfium = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(target_os = "linux")]
+        if let Some(paths) = &font_paths {
+            paths.initialize(bindings.as_ref());
+        }
+        Pdfium::new(bindings)
+    }))
+    .map_err(|_| pdfium_library_invalid())?;
     let engine = Arc::new(PdfiumEngine {
         pdfium,
         binary_sha256,
+        font_directory,
         operation_lock: Mutex::new(()),
         _staged_library: staged_library,
+        #[cfg(target_os = "linux")]
+        _font_paths: font_paths,
     });
     PDFIUM_ENGINE
         .set(Arc::clone(&engine))
@@ -279,14 +322,72 @@ fn initialize_engine(bytes: Vec<u8>, binary_sha256: String) -> UseResult<Arc<Pdf
 fn engine_for_identity(
     engine: &Arc<PdfiumEngine>,
     binary_sha256: &str,
+    font_directory: Option<&Path>,
 ) -> UseResult<Arc<PdfiumEngine>> {
-    if engine.binary_sha256 == binary_sha256 {
-        return Ok(Arc::clone(engine));
+    if engine.binary_sha256 != binary_sha256 {
+        return Err(layout_error(
+            "use.office.pdfium_library_conflict",
+            "A different PDFium binary is already bound in this process.",
+        ));
     }
-    Err(layout_error(
-        "use.office.pdfium_library_conflict",
-        "A different PDFium binary is already bound in this process.",
-    ))
+    if engine.font_directory.as_deref() != font_directory {
+        return Err(layout_error(
+            "use.office.pdfium_font_directory_conflict",
+            "A different PDFium font directory configuration is already bound in this process.",
+        ));
+    }
+    Ok(Arc::clone(engine))
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxFontPaths {
+    _bundled_directory: CString,
+    pointers: Vec<*const c_char>,
+}
+
+// SAFETY: Each pointer refers to a static C string or to the owned CString buffer.
+// The buffer and pointer array keep their addresses when the owner moves.
+#[cfg(target_os = "linux")]
+unsafe impl Send for LinuxFontPaths {}
+
+// SAFETY: The pinned PDFium implementation only reads the array and its strings.
+// Initialization is serialized, and the engine owns the paths until PDFium is dropped.
+#[cfg(target_os = "linux")]
+unsafe impl Sync for LinuxFontPaths {}
+
+#[cfg(target_os = "linux")]
+impl LinuxFontPaths {
+    fn new(directory: &Path) -> UseResult<Self> {
+        let bundled_directory = CString::new(directory.as_os_str().as_bytes())
+            .map_err(|_| pdfium_font_directory_invalid())?;
+        let pointers = vec![
+            bundled_directory.as_ptr(),
+            c"/usr/share/fonts".as_ptr(),
+            c"/usr/share/X11/fonts/Type1".as_ptr(),
+            c"/usr/share/X11/fonts/TTF".as_ptr(),
+            c"/usr/local/share/fonts".as_ptr(),
+            std::ptr::null(),
+        ];
+        Ok(Self {
+            _bundled_directory: bundled_directory,
+            pointers,
+        })
+    }
+
+    fn initialize(&self, bindings: &dyn PdfiumLibraryBindings) {
+        let config = FPDF_LIBRARY_CONFIG {
+            version: 2,
+            m_pUserFontPaths: self.pointers.as_ptr().cast_mut(),
+            m_pIsolate: std::ptr::null_mut(),
+            m_v8EmbedderSlot: 0,
+            m_pPlatform: std::ptr::null_mut(),
+            m_RendererType: 0,
+            m_FontLibraryType: 0,
+        };
+        // SAFETY: PDFium reads this version-2 config and retains the null-terminated path array.
+        // The engine owns the array, and Pdfium::new's subsequent initialization is a no-op in 7881.
+        unsafe { bindings.FPDF_InitLibraryWithConfig(&config) };
+    }
 }
 
 fn observe_page(
@@ -450,6 +551,13 @@ fn pdfium_library_invalid() -> aster_use_core::UseError {
     layout_error(
         "use.office.pdfium_library_invalid",
         "The explicit PDFium library is missing, unsafe, oversized, or incompatible with build 7881.",
+    )
+}
+
+fn pdfium_font_directory_invalid() -> aster_use_core::UseError {
+    layout_error(
+        "use.office.pdfium_font_directory_invalid",
+        "The configured PDFium font directory is unavailable or invalid.",
     )
 }
 

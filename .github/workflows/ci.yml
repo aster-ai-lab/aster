@@ -102,7 +102,7 @@ jobs:
           python3 apps/studio/scripts/kylin-flatpak/test_delivery.py
       - name: Desktop package generation contracts
         run: |
-          python3 -m unittest apps/studio/scripts/tests/studio_delivery_test.py apps/studio/scripts/tests/studio_product_test.py apps/studio/scripts/tests/test_document_assets.py
+          python3 -m unittest apps/studio/scripts/tests/studio_delivery_test.py apps/studio/scripts/tests/studio_product_test.py apps/studio/scripts/tests/test_document_assets.py apps/studio/scripts/tests/test_ocr_bootstrap_assets.py apps/studio/scripts/tests/test_windows_installer.py
           python3 tests/desktop_channel_manifest.py
       - name: Compile workspace and tests
         run: cargo check --locked --workspace --all-targets

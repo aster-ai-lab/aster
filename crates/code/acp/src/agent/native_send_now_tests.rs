@@ -3,8 +3,37 @@
 use super::*;
 use acp::Agent as _;
 use aster_core::llm::{ContentBlock, LlmClient, LlmResponse, Message, StreamEvent, ToolDefinition};
+use aster_core::sandbox::BashSandbox;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+fn native_fixture_sandbox(workspace: &Path) -> Arc<dyn BashSandbox> {
+    #[cfg(windows)]
+    {
+        Arc::new(aster_core::sandbox::native::NativeBashSandbox::new(workspace).unwrap())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Arc::new(aster_core::sandbox::ProcessHostBashSandbox::new(
+            workspace, None,
+        ))
+    }
+}
+
+fn native_fixture_permissions() -> aster_core::permissions::PermissionPolicy {
+    #[cfg(windows)]
+    {
+        aster_core::permissions::policy_for_posture("yolo")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        aster_core::permissions::PermissionPolicy {
+            default_decision: aster_core::permissions::PermissionDecision::Allow,
+            ..Default::default()
+        }
+    }
+}
 
 struct NativeCommandThenAnswer {
     calls: AtomicUsize,
@@ -93,10 +122,7 @@ async fn send_now_retires_the_real_native_worker_before_admitting_the_next_turn(
             "printf started > started.txt; sleep 8; printf late > late.txt"
         };
         let client = Arc::new(NativeCommandThenAnswer::new(command.into()));
-        let sandbox = Arc::new(aster_core::sandbox::ProcessHostBashSandbox::new(
-            workspace.clone(),
-            None,
-        ));
+        let sandbox = native_fixture_sandbox(&workspace);
         let session = Arc::new(core.session_async(workspace.display().to_string(), Some(aster_core::SessionOptions::new()
             .with_llm_client(client.clone())
             .with_sandbox_handle(sandbox)
@@ -105,9 +131,17 @@ async fn send_now_retires_the_real_native_worker_before_admitting_the_next_turn(
             .with_continuation(false)
             .with_auto_delegation_enabled(false)
             .with_prompt_slots(aster_core::SystemPromptSlots { extra: Some("HOST-GUIDANCE-KEPT".into()), ..Default::default() })
-            .with_permission_policy(aster_core::permissions::PermissionPolicy { default_decision: aster_core::permissions::PermissionDecision::Allow, ..Default::default() })
+            .with_permission_policy(native_fixture_permissions())
         )).await.unwrap());
-        host.sessions.lock().await.get_mut(id.0.as_ref()).unwrap().session = session.clone();
+        {
+            let mut sessions = host.sessions.lock().await;
+            let live = Arc::get_mut(sessions.get_mut(id.0.as_ref()).unwrap()).unwrap();
+            live.session = session.clone();
+        }
+        #[cfg(windows)]
+        host.set_session_mode(acp::SetSessionModeRequest::new(id.clone(), "yolo"))
+            .await
+            .unwrap();
         let mut first = Box::pin(host.prompt(acp::PromptRequest::new(id.clone(), vec![acp::ContentBlock::Text(acp::TextContent::new("run original command"))])));
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -124,7 +158,22 @@ async fn send_now_retires_the_real_native_worker_before_admitting_the_next_turn(
         let (original, next) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(first, next) }).await.expect("native cancellation and next admission must settle");
         assert_eq!(original.unwrap().stop_reason, acp::StopReason::Cancelled);
         let refused = next.expect_err("the previous mutation still needs real verification");
-        assert_eq!(refused.data.unwrap()["kind"], "tool_effect_unresolved");
+        let error_data = refused.data.as_ref().unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                error_data["error_kind"],
+                "prior_verification_pending",
+                "replacement prompt refusal: {refused:?}"
+            );
+            assert!(error_data["message"].as_str().unwrap().contains("started.txt"));
+        }
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            error_data["kind"],
+            "tool_effect_unresolved",
+            "replacement prompt refusal: {refused:?}"
+        );
         assert_eq!(client.calls.load(Ordering::SeqCst), 2);
         {
             let seen = client.seen.lock().unwrap();
@@ -171,12 +220,7 @@ async fn native_failed_shell_keeps_both_output_streams_in_the_model_request() {
         ..Default::default()
     });
     let core = aster_core::Agent::from_config(config).await.unwrap();
-    // Pin the process-host runner: this oracle checks stdout/stderr retention for
-    // a controlled non-zero exit, not native bubblewrap/Seatbelt admission.
-    let sandbox = Arc::new(aster_core::sandbox::ProcessHostBashSandbox::new(
-        root.path().to_path_buf(),
-        None,
-    ));
+    let sandbox = native_fixture_sandbox(root.path());
     let session = core
         .session_async(
             root.path().display().to_string(),
@@ -187,10 +231,7 @@ async fn native_failed_shell_keeps_both_output_streams_in_the_model_request() {
                     .with_continuation(false)
                     .with_auto_delegation_enabled(false)
                     .with_planning_mode(aster_core::PlanningMode::Disabled)
-                    .with_permission_policy(aster_core::permissions::PermissionPolicy {
-                        default_decision: aster_core::permissions::PermissionDecision::Allow,
-                        ..Default::default()
-                    }),
+                    .with_permission_policy(native_fixture_permissions()),
             ),
         )
         .await

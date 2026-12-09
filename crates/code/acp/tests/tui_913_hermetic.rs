@@ -9,6 +9,7 @@
 #[path = "support/binaries.rs"]
 mod binaries;
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -598,16 +599,14 @@ struct PtySession {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     raw: Vec<u8>,
     cpr_replied_through: usize,
-}
-
-fn open_pty(binary: &Path, cwd: &Path, env: &[(&str, &str)]) -> PtySession {
-    open_pty_with_args(binary, cwd, env, &[])
+    // On Windows, the master keeps the pseudoconsole alive.
+    _master: Box<dyn portable_pty::MasterPty + Send>,
 }
 
 fn open_pty_with_args(
     binary: &Path,
     cwd: &Path,
-    env: &[(&str, &str)],
+    env: &[(&str, OsString)],
     extra_args: &[&str],
 ) -> PtySession {
     let rows = 40;
@@ -656,6 +655,7 @@ fn open_pty_with_args(
         child,
         raw: Vec::new(),
         cpr_replied_through: 0,
+        _master: pair.master,
     }
 }
 
@@ -750,7 +750,7 @@ fn assert_no_secret(screen: &str) {
 struct Fixture {
     _root: tempfile::TempDir,
     workspace: PathBuf,
-    env: Vec<(String, String)>,
+    env: Vec<(&'static str, OsString)>,
 }
 
 fn write_acl(path: &Path, body: &str) {
@@ -760,22 +760,34 @@ fn write_acl(path: &Path, body: &str) {
     std::fs::write(path, body).expect("acl");
 }
 
-fn child_env(config: &Path, home: &Path) -> Vec<(String, String)> {
-    let acp = binaries::acp_binary();
-    vec![
-        ("ASTER_ACP_AGENT_BIN".into(), acp.to_string()),
-        ("ASTER_CONFIG".into(), config.display().to_string()),
-        ("ASTER_DISABLE_GROK_ACCOUNT".into(), "1".into()),
-        ("ASTER_DISABLE_CURSOR_ACCOUNT".into(), "1".into()),
-        ("HOME".into(), home.display().to_string()),
-        ("GROK_HOME".into(), home.join("grok").display().to_string()),
-        ("TMPDIR".into(), std::env::temp_dir().display().to_string()),
-        ("TERM".into(), "xterm-256color".into()),
-        (
-            "PATH".into(),
-            "/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin".into(),
-        ),
-    ]
+fn child_env(config: &Path, home: &Path) -> Vec<(&'static str, OsString)> {
+    let mut env = vec![
+        ("ASTER_ACP_AGENT_BIN", binaries::acp_binary().into()),
+        ("ASTER_CONFIG", config.as_os_str().to_owned()),
+        ("ASTER_DISABLE_GROK_ACCOUNT", "1".into()),
+        ("ASTER_DISABLE_CURSOR_ACCOUNT", "1".into()),
+        ("HOME", home.as_os_str().to_owned()),
+        ("GROK_HOME", home.join("grok").into_os_string()),
+        ("TMPDIR", std::env::temp_dir().into_os_string()),
+        ("TERM", "xterm-256color".into()),
+    ];
+    #[cfg(windows)]
+    {
+        // Winsock resolves its providers using SystemRoot.
+        for key in ["SystemRoot", "PATH"] {
+            if let Some(value) = std::env::var_os(key) {
+                env.push((key, value));
+            }
+        }
+        env.extend([
+            ("USERPROFILE", home.as_os_str().to_owned()),
+            ("APPDATA", home.join("AppData/Roaming").into_os_string()),
+            ("LOCALAPPDATA", home.join("AppData/Local").into_os_string()),
+        ]);
+    }
+    #[cfg(not(windows))]
+    env.push(("PATH", "/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin".into()));
+    env
 }
 
 fn prepare(acl_body: &str) -> Fixture {
@@ -810,20 +822,13 @@ default_model = "{ACL_MODEL}"
     )
 }
 
-fn env_refs(env: &[(String, String)]) -> Vec<(&str, &str)> {
-    env.iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect()
-}
-
 fn open_on_model(fixture: &Fixture, model: &str) -> PtySession {
     open_on_model_with_args(fixture, model, &[])
 }
 
 fn open_on_model_with_args(fixture: &Fixture, model: &str, extra_args: &[&str]) -> PtySession {
     let binary = require_tui();
-    let refs = env_refs(&fixture.env);
-    let mut pty = open_pty_with_args(&binary, &fixture.workspace, &refs, extra_args);
+    let mut pty = open_pty_with_args(&binary, &fixture.workspace, &fixture.env, extra_args);
     let screen = pty.wait_for(model, Duration::from_secs(45));
     assert_no_secret(&screen);
     pty
@@ -1003,11 +1008,10 @@ fn cli_model_override_outranks_workspace_default_model() {
         "fixture must seed workspace default_model={ACL_MODEL}"
     );
     let binary = require_tui();
-    let refs = env_refs(&fixture.env);
     let mut pty = open_pty_with_args(
         &binary,
         &fixture.workspace,
-        &refs,
+        &fixture.env,
         &["--model", ALT_MODEL, "--no-plan"],
     );
     let ready = pty.wait_for("Type a message", Duration::from_secs(45));
@@ -1290,10 +1294,7 @@ fn arm_shop(mock: &Mock, fixture: &mut Fixture) {
     // Optional legacy override. Default Bash isolation is Core's locked ksandbox;
     // companion-qualified ASTER_SANDBOX_DIR is no longer required on macOS.
     if let Some(directory) = std::env::var_os("ASTER_SANDBOX_DIR") {
-        fixture.env.push((
-            "ASTER_SANDBOX_DIR".into(),
-            directory.into_string().expect("runtime path UTF-8"),
-        ));
+        fixture.env.push(("ASTER_SANDBOX_DIR", directory));
     }
 }
 

@@ -1,0 +1,72 @@
+{
+  "version": "0.2.5",
+  "macOS": "27.2.1",
+  "arch": "arm64",
+  "archiveSha256": "141e6fb8679a997af232e801e15f5649bbe89e18bfaa930f5088dd7db9760f7b",
+  "archiveBytes": 198425470,
+  "signature": "ad-hoc",
+  "sourceHostAndRendererReusedFromFullBuild": true,
+  "documentManifestMembersVerified": 19,
+  "pdf": {
+    "sourceSha256": "e100311e96ad80c452d9953e454d203be84ab1d8d8494f501cf8b3b052460c29",
+    "pages": 1,
+    "textCharacters": 10
+  },
+  "ocr": {
+    "sourceSha256": "461894617a086e32cad68f87c254887e7f725d7eb9ec51aab169c80529e4f5a2",
+    "text": "ASTER OCR BOOTSTRAP 498",
+    "archiveAndSealMembersSha256": {
+      "ocr/ocr-models/PP-OCRv6_small/det/inference.onnx": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+      "ocr/ocr-models/PP-OCRv6_small/det/inference.yml": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516",
+      "ocr/ocr-models/PP-OCRv6_small/rec/inference.onnx": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      "ocr/ocr-models/PP-OCRv6_small/rec/inference.yml": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+      "ocr/licenses/PaddleOCR-LICENSE": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+      "ocr/licenses/onnxruntime-LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+      "ocr/licenses/onnxruntime-ThirdPartyNotices.txt": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
+      "ocr/licenses/ocr-NOTICES.md": "5d3726362b3d95404cb2d6322ecd0356a2ffc2e3cf9358231455ad9de41613de",
+      "ocr/aster-use-ocr": "c6ff04568dea84567c1cf9d759771ba6fbfc8a0140d3ea31704f9019f6c12cc7",
+      "ocr/libonnxruntime.dylib": "84675638f7d363bc56932c6df2fc4d92a9d1131bbeccbf85a187238338cc7d80"
+    }
+  },
+  "componentArchiveVerifierPassed": true,
+  "appArchiveVerifierPassed": true,
+  "upstreamInputs": [
+    {
+      "asset": "det/inference.onnx",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+      "size": 9880512,
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    },
+    {
+      "asset": "det/inference.yml",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.yml",
+      "size": 885,
+      "sha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+    },
+    {
+      "asset": "rec/inference.onnx",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+      "size": 21159378,
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    {
+      "asset": "rec/inference.yml",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+      "size": 150579,
+      "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+    },
+    {
+      "asset": "PaddleOCR-LICENSE",
+      "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/b9da97bea9db53ea5cbb1c32bf5c53b9d09be7b1/LICENSE",
+      "size": 11376,
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e"
+    },
+    {
+      "asset": "ONNX Runtime wheel",
+      "url": "https://files.pythonhosted.org/packages/c0/52/8b2a10e8dedf5d486332bc2b3bca0b1ed8049c0b9e4a5cced95413aadfdd/onnxruntime-1.25.1-cp312-cp312-macosx_14_0_arm64.whl",
+      "size": 17770987,
+      "sha256": "66e52f7a30d1f780a34aa84d68a0a04d382d9f5b141884ecbf45b7566b9fbde9"
+    }
+  ],
+  "packagingAndReleaseTestsPassed": 82
+}
