@@ -289,39 +289,16 @@ pub(super) fn ensure_distinct_recovery_target(
     Ok(())
 }
 
-#[cfg(test)]
 pub(super) fn drain_detached_events(
-    events: mpsc::Receiver<AgentEvent>,
-    worker: JoinHandle<()>,
-) -> JoinHandle<()> {
-    drain_detached_events_with_confirmation(events, worker, None)
-}
-
-pub(super) fn drain_detached_events_with_confirmation(
     mut events: mpsc::Receiver<AgentEvent>,
     worker: JoinHandle<()>,
-    confirmation_manager: Option<Arc<dyn crate::hitl::ConfirmationProvider>>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(event) = events.recv().await {
-            match event {
-                AgentEvent::UserQuestion { question_id, .. } => {
-                    // No interactive UI is attached to a detached event drain; fail
-                    // fast instead of parking the run until the safety timeout.
-                    let _ = crate::ask_user::cancel(&question_id);
-                }
-                AgentEvent::ConfirmationRequired { tool_id, .. } => {
-                    if let Some(manager) = &confirmation_manager {
-                        let _ = manager
-                            .confirm(
-                                &tool_id,
-                                false,
-                                Some("No interactive host attached to detached run".into()),
-                            )
-                            .await;
-                    }
-                }
-                _ => {}
+            if let AgentEvent::UserQuestion { question_id, .. } = event {
+                // No interactive UI is attached to a detached event drain; fail
+                // fast instead of parking the run until the safety timeout.
+                let _ = crate::ask_user::cancel(&question_id);
             }
         }
         let _ = worker.await;

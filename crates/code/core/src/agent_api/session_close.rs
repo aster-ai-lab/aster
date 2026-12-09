@@ -28,6 +28,7 @@ const QUEUE_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 const MEMORY_EXTRACTION_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const RUN_CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
 const RUN_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+const NONEXECUTING_ADMISSION_IDLE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const CONFIRMATION_CANCEL_ALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Bundle of `Arc`-shared session state needed to perform a graceful close
@@ -315,7 +316,11 @@ impl SessionCloseHandle {
                         );
                     }
                 }
-            } else if !self.run_admission.wait_until_idle(RUN_CANCEL_GRACE).await {
+            } else if !self
+                .run_admission
+                .wait_until_idle(NONEXECUTING_ADMISSION_IDLE_WAIT)
+                .await
+            {
                 // Diagnostic only. Do not abort or rediscover a later owner.
                 tracing::warn!(
                     session_id = %self.session_id,

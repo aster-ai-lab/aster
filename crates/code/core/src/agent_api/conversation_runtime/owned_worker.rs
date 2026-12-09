@@ -369,17 +369,11 @@ pub(super) async fn owned_conversation_worker(
                 }
             };
             if let Ok(run) = deadline_original.created_handle() {
-                if deadline_store
-                    .snapshot(run.id())
-                    .await
-                    .is_some_and(|snapshot| !snapshot.status.is_terminal())
-                {
-                    let event = AgentEvent::Error {
-                        message: error.to_string(),
-                    };
-                    deadline_store.record_event(run.id(), event.clone()).await;
-                    let _ = deadline_events.try_send(event);
-                }
+                let event = AgentEvent::Error {
+                    message: error.to_string(),
+                };
+                deadline_store.record_event(run.id(), event.clone()).await;
+                let _ = deadline_events.try_send(event);
             }
             Err(match stopped {
                 Ok(_) => error,
