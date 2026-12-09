@@ -138,7 +138,7 @@ async fn fixture_with_options(
         .unwrap();
     let original = {
         let mut sessions = host.sessions.lock().await;
-        let live = sessions.get_mut(&session_id).unwrap();
+        let live = Arc::get_mut(sessions.get_mut(&session_id).unwrap()).unwrap();
         let original = std::mem::replace(&mut live.session, Arc::new(source));
         live.set_posture(PermissionPosture::Default, vec!["bash".into()])
             .unwrap();

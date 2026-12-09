@@ -55,7 +55,7 @@ aster-form-core = { path = "../../form-core" }
 tempfile = {workspace = true}
 agent-client-protocol = {workspace = true}
 portable-pty = {workspace = true}
-tokio = {version = "1", features = ["rt-multi-thread", "macros", "time", "net"]}
+tokio = {version = "1", features = ["rt-multi-thread", "macros", "time", "net", "test-util"]}
 vt100 = "0.15"
 
 [features]

@@ -144,7 +144,7 @@ pub(super) fn dispatch_send_prompt_now(
 
     // Mid-outage guard (mirrors the plain prompt path): the producers already consumed the payload (composer text / queue row)
     // Requeue it locally instead of firing into a dead channel and losing the message
-    if reconnect_pending {
+    if reconnect_pending || agent.session_reload.is_some() || agent.session_reload_failed {
         let queue_id = agent.session.next_queue_id;
         agent.session.next_queue_id += 1;
         agent

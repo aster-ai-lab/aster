@@ -4,6 +4,173 @@ use super::*;
 use acp::Agent as _;
 use std::future::Future;
 
+#[derive(Default)]
+struct SchedulerProbe {
+    started: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl aster_core::llm::LlmClient for SchedulerProbe {
+    async fn complete(
+        &self,
+        _: &[aster_core::llm::Message],
+        _: Option<&str>,
+        _: &[aster_core::llm::ToolDefinition],
+    ) -> anyhow::Result<aster_core::llm::LlmResponse> {
+        panic!("the probe must stream its answer")
+    }
+
+    async fn complete_streaming(
+        &self,
+        _: &[aster_core::llm::Message],
+        _: Option<&str>,
+        _: &[aster_core::llm::ToolDefinition],
+        _: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<tokio::sync::mpsc::Receiver<aster_core::llm::StreamEvent>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.notify_one();
+        self.release.notified().await;
+        let (sender, events) = tokio::sync::mpsc::channel(1);
+        sender.try_send(aster_core::llm::StreamEvent::Done(
+            aster_core::llm::LlmResponse {
+                message: aster_core::llm::Message::assistant("done"),
+                usage: Default::default(),
+                stop_reason: None,
+                token_logprobs: Vec::new(),
+                meta: None,
+            },
+        ))?;
+        Ok(events)
+    }
+}
+
+#[tokio::test]
+async fn queued_prompt_keeps_other_sessions_accessible_and_cancels_without_a_model_call() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let mut launch = tests::test_launch(Some(workspace.path().join("sessions")));
+            launch.workspace = workspace.path().to_owned();
+            launch.config.task_scheduler.max_active = 1;
+            launch.config.memory = Some(aster_core::memory::MemoryConfig {
+                llm_extraction: false,
+                ..Default::default()
+            });
+            let core = aster_core::Agent::from_config(launch.config.clone())
+                .await
+                .unwrap();
+            let agent = AsterCodeAgent::new(launch);
+            let probe = Arc::new(SchedulerProbe::default());
+            let create = || async {
+                let id = agent
+                    .new_session(acp::NewSessionRequest::new(workspace.path()))
+                    .await
+                    .unwrap()
+                    .session_id;
+                let original = agent.sessions.lock().await[id.0.as_ref()].session.clone();
+                original.close().await;
+                let session = Arc::new(
+                    core.session_async(
+                        workspace.path().display().to_string(),
+                        Some(
+                            aster_core::SessionOptions::new()
+                                .with_session_id(id.0.to_string())
+                                .with_llm_client(probe.clone())
+                                .with_planning_mode(aster_core::PlanningMode::Disabled)
+                                .with_continuation(false),
+                        ),
+                    )
+                    .await
+                    .unwrap(),
+                );
+                let mut sessions = agent.sessions.lock().await;
+                let live = Arc::get_mut(sessions.get_mut(id.0.as_ref()).unwrap()).unwrap();
+                live.session = session.clone();
+                (id, session)
+            };
+            let (first_id, active) = create().await;
+            let (queued_id, queued) = create().await;
+            let mut first = active
+                .stream_with_run("occupy the only slot", None)
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), probe.started.notified())
+                .await
+                .unwrap();
+
+            let prompt = agent.prompt(
+                acp::PromptRequest::new(
+                    queued_id.clone(),
+                    vec![acp::ContentBlock::Text(acp::TextContent::new(
+                        "queued prompt",
+                    ))],
+                )
+                .meta(
+                    serde_json::json!({"promptId": "queued"})
+                        .as_object()
+                        .cloned(),
+                ),
+            );
+            tokio::pin!(prompt);
+            tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                result = &mut prompt => panic!("queued prompt completed early: {result:?}"),
+                stats = core.task_scheduler_stats() => if stats.unwrap().pending == 1 { break; },
+            }
+        }
+    }).await.expect("the second session joined the shared scheduler queue");
+
+            let info = acp::ExtRequest::new(
+                "aster/session/info",
+                serde_json::value::to_raw_value(&serde_json::json!({"sessionId": first_id}))
+                    .unwrap()
+                    .into(),
+            );
+            tokio::time::timeout(Duration::from_secs(2), agent.ext_method(info))
+                .await
+                .expect("scheduler wait held the global session registry")
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                let (cancel, response) = tokio::join!(
+                    agent.cancel(
+                        acp::CancelNotification::new(queued_id).meta(
+                            serde_json::json!({"promptId": "queued"})
+                                .as_object()
+                                .cloned()
+                        ),
+                    ),
+                    &mut prompt
+                );
+                cancel.unwrap();
+                assert_eq!(response.unwrap().stop_reason, acp::StopReason::Cancelled);
+            })
+            .await
+            .expect("queued cancellation must complete while the slot is occupied");
+            assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
+            assert!(queued.current_run().await.is_none());
+            assert!(!queued.has_history());
+
+            probe.release.notify_one();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while first.events.recv().await.is_some() {}
+                first.worker.await.unwrap();
+            })
+            .await
+            .unwrap();
+            let stats = core.task_scheduler_stats().await.unwrap();
+            assert_eq!((stats.active, stats.pending), (0, 0));
+            agent.close().await;
+            core.close().await;
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn cancel_wakes_the_turn_before_registry_cleanup() {
     for prompt_id in [None, Some("active")] {

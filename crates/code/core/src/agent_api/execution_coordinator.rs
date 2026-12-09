@@ -220,6 +220,14 @@ impl ExecutionCoordinator {
         session: &AgentSession,
         operation: &'static str,
     ) -> Result<RunAdmissionLease> {
+        Self::admit_with_cancel(session, operation, &session.session_cancel).await
+    }
+
+    pub(super) async fn admit_with_cancel(
+        session: &AgentSession,
+        operation: &'static str,
+        cancellation: &CancellationToken,
+    ) -> Result<RunAdmissionLease> {
         if session.is_closed() {
             return Err(CodeError::SessionClosed {
                 session_id: session.session_id.clone(),
@@ -232,12 +240,17 @@ impl ExecutionCoordinator {
             session.task_priority,
             label,
             &session.session_id,
-            &session.session_cancel,
+            cancellation,
             &session.closed,
         )
         .await?;
         if session.is_closed() {
             return Err(CodeError::SessionClosed {
+                session_id: session.session_id.clone(),
+            });
+        }
+        if cancellation.is_cancelled() {
+            return Err(CodeError::TaskAdmissionCancelled {
                 session_id: session.session_id.clone(),
             });
         }

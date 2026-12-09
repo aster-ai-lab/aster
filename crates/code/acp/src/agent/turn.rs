@@ -540,19 +540,6 @@ impl AsterCodeAgent {
         Option<OwnedMutexGuard<()>>,
     ) {
         let governing_goal = self.goals.lock().await.get(session_id.0.as_ref()).cloned();
-        // Keep a mode update from overtaking the policy captured for this prompt.
-        let mut sessions = self.sessions.lock().await;
-        if let Some(posture) = requested_posture {
-            let Some(live) = sessions.get_mut(session_id.0.as_ref()) else {
-                return (
-                    Err(acp::Error::invalid_params().data("unknown session id")),
-                    Some(turn_permit),
-                );
-            };
-            if let Err(error) = live.set_posture(posture, Vec::new()) {
-                return (Err(error), Some(turn_permit));
-            }
-        }
         let prompt = output_schema.map_or_else(
             || prompt.to_string(),
             |schema| {
@@ -561,34 +548,49 @@ impl AsterCodeAgent {
                 )
             },
         );
-        let admitted = if resume_interrupted {
-            session.stream_resume_interrupted_turn().await
-        } else if attachments.is_empty() {
-            session.stream_with_run(&prompt, None).await
-        } else {
-            session
-                .stream_with_attachments_and_run(&prompt, attachments, None)
-                .await
+        let prepared = {
+            // Freeze this prompt's policy before yielding the registry to mode changes.
+            let mut sessions = self.sessions.lock().await;
+            if let Some(posture) = requested_posture {
+                let Some(live) = sessions.get_mut(session_id.0.as_ref()) else {
+                    return (
+                        Err(acp::Error::invalid_params().data("unknown session id")),
+                        Some(turn_permit),
+                    );
+                };
+                if let Err(error) = live.set_posture(posture, Vec::new()) {
+                    return (Err(error), Some(turn_permit));
+                }
+            }
+            session.prepare_stream_with_run((!resume_interrupted).then_some((&prompt, attachments)))
         };
-        drop(sessions);
-        // The run owns its frozen policy now. Restore before draining events
-        // or releasing the turn permit so the next queued turn sees its mode.
+        // The captured input owns its research policy while the Run waits for a slot.
         if let Some(gate) = research_gate.as_mut() {
             if let Err(error) = gate.restore() {
-                if let Ok(stream) = admitted {
-                    if let Some(run) = stream.run {
-                        run.cancel().await;
-                    }
-                    drop(stream.events);
-                    self.settle_public_join(stream.worker, turn_permit).await;
-                    return (Err(error), None);
-                }
                 return (Err(error), Some(turn_permit));
             }
         }
         if let Some(posture) = requested_posture {
+            // Publish the mode at capture time. A later client mode update
+            // may already be visible when the scheduler grants this turn.
             self.emit_permission_mode(session_id.clone(), posture).await;
         }
+        let admitted = match prepared {
+            Ok((cancellation, admission)) => {
+                tokio::pin!(admission);
+                tokio::select! {
+                    biased;
+                    _ = self.wait_for_turn_cancel(session_id.0.as_ref(), generation) => {
+                        cancellation.cancel();
+                        // The worker may already be owned by its guardian. Observe the same
+                        // admission future so the turn can settle that exact stream.
+                        admission.await
+                    }
+                    result = &mut admission => result,
+                }
+            }
+            Err(error) => Err(error),
+        };
         let stream = match admitted {
             Ok(parts) => parts,
             Err(error) => {
@@ -1011,6 +1013,13 @@ impl AsterCodeAgent {
                 .meta
                 .get_or_insert_with(acp::Meta::new)
                 .insert("promptId".into(), prompt_id.into());
+        }
+        if let Some(prompt_id) =
+            prompt_id.filter(|id| !id.is_empty() && self.client_terminal_markdown.get())
+        {
+            // The terminal can recover this turn if its prompt RPC response is lost.
+            self.emit_prompt_complete(session_key, prompt_id, generation, &response)
+                .await;
         }
         if cancelled {
             return response;

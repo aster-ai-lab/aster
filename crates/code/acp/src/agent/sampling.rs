@@ -46,7 +46,7 @@ impl AsterCodeAgent {
 /// baseline (config-declared) server belongs to whichever session is
 /// live; no live session means nobody to ask (the caller refuses).
 pub(super) fn resolve_consent_session(
-    sessions: &HashMap<String, LiveSession>,
+    sessions: &HashMap<String, Arc<LiveSession>>,
     server: &str,
 ) -> Option<acp::SessionId> {
     sessions
@@ -103,7 +103,7 @@ pub(super) fn sampling_handler_for(
 pub(super) async fn serve_sampling_consent(
     mut asks: tokio::sync::mpsc::Receiver<crate::sampling_consent::SamplingConsentAsk>,
     client: Rc<RefCell<Option<Rc<acp::AgentSideConnection>>>>,
-    sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
+    sessions: Arc<Mutex<HashMap<String, Arc<LiveSession>>>>,
 ) {
     const OPTIONS: [&str; 2] = ["Allow once", "Deny"];
     while let Some(mut ask) = asks.recv().await {

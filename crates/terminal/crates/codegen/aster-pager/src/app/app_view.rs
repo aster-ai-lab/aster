@@ -1215,7 +1215,7 @@ pub struct AppView {
     pub pending_gate_verification: Option<aster_login::GateInfo>,
     /// Generation stamp of the current gate verification.
     pub gate_verify_gen: u64,
-    /// Whether a leader reconnect is in progress (blocks prompt submission).
+    /// Whether the shared transport is disconnected or being initialized.
     pub reconnect_pending: bool,
     /// Structured startup warnings collected from the terminal diagnostics engine at launch.
     /// Empty when the environment is healthy.
@@ -2155,6 +2155,13 @@ impl AppView {
             ActiveView::Agent(id) => self.agents.get(&id),
             ActiveView::Welcome | ActiveView::AgentDashboard => None,
         }
+    }
+    /// Whether the shared transport or the active tab is still reconnecting.
+    pub(crate) fn active_reconnect_pending(&self) -> bool {
+        self.reconnect_pending
+            || self
+                .active_agent()
+                .is_some_and(|agent| agent.session_reload.is_some())
     }
     /// Unused optimistic session kept behind Welcome. Not the session the user left.
     pub fn home_session(&self) -> Option<&AgentView> {

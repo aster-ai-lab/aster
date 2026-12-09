@@ -411,7 +411,6 @@ impl BackgroundTask {
             metadata["process_settlement_basis"] =
                 serde_json::json!(ProcessSettlementBasis::Unproven.as_str());
         }
-        let disposition = disposition.unwrap_or(BackgroundDisposition::Unknown);
         let seq = self
             .emitted
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -423,6 +422,20 @@ impl BackgroundTask {
             }
         }
         self.append(fact);
+        let (disposition, status) = if self
+            .output_evidence_failed
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            (
+                BackgroundDisposition::Unknown,
+                self.failure().unwrap_or(status),
+            )
+        } else {
+            (
+                disposition.unwrap_or(BackgroundDisposition::Unknown),
+                status,
+            )
+        };
         *self
             .status
             .lock()
@@ -1058,6 +1071,7 @@ async fn execute_background(
         &result,
         Some(Err(error))
             if crate::sandbox::native::is_native_process_lifetime_unqualified(error)
+                || crate::sandbox::native::is_native_pre_spawn_refused(error)
     );
     let (status, exit_code, timed_out, disposition) = match result {
         Some(Ok(output)) => {

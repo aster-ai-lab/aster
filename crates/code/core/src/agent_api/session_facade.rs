@@ -452,6 +452,29 @@ impl AgentSession {
         conversation_runtime::stream(self, prompt, history).await
     }
 
+    /// Freeze a turn's runtime and permission policy before asynchronous admission.
+    /// `None` resumes the safely interrupted turn. A prompt and its attachments
+    /// in `Some` use the session's conversation history.
+    ///
+    /// Polling the returned future waits for a scheduler slot, then starts the
+    /// owned Run. Cancel its token to withdraw the request or cancel that exact
+    /// Run and continue polling to observe its result and worker handle.
+    ///
+    /// # Errors
+    ///
+    /// Invalid attachments, a non-resumable turn, or a failed runtime capture
+    /// are rejected immediately. The future returns subsequent admission or
+    /// launch errors.
+    pub fn prepare_stream_with_run<'session>(
+        &'session self,
+        input: Option<(&str, &[crate::llm::Attachment])>,
+    ) -> Result<(
+        tokio_util::sync::CancellationToken,
+        impl std::future::Future<Output = Result<AgentRunStream>> + use<'session>,
+    )> {
+        conversation_runtime::prepare_stream(self, input)
+    }
+
     /// Inspect whether this session's durable fact log holds a safely
     /// resumable interrupted turn or unresolved tool debt.
     pub fn interrupted_turn_state(&self) -> Result<crate::fact_control::InterruptedTurnState> {

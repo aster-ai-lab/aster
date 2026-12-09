@@ -1,0 +1,153 @@
+{
+  "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+  "scenarios": {
+    "prompt_status_cancelled": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "drop_budget": 1,
+      "dropped_status": 1,
+      "status_requests": 1,
+      "followup_writes_after_14s": 0,
+      "terminal_recovered": false
+    },
+    "prompt_status_normal_end": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "drop_budget": 1,
+      "dropped_status": 1,
+      "status_requests": 1,
+      "followup_writes": 0,
+      "rendered_timeout_warning": false,
+      "terminal_recovered": false
+    },
+    "background_tab_held": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "healthy_session": "01a23ab6-c0e9-7266-9e6a-5c211e5c9813",
+      "held_session": "01a23ab6-bc7c-758e-aa04-d2c0f96d873f",
+      "hold_active": false,
+      "healthy_reply": true,
+      "healthy_prompt_sent": false,
+      "elapsed_seconds": 91.781,
+      "pty": [
+        108,
+        30
+      ]
+    },
+    "active_tab_held": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "healthy_session": "01a23ab6-bc7c-712a-80ea-b9aec3a237af",
+      "held_session": "01a23ab6-c0e9-77df-b70a-1fd81ddc4883",
+      "hold_active": true,
+      "healthy_reply": false,
+      "healthy_prompt_sent": false,
+      "elapsed_seconds": 5.251,
+      "pty": [
+        108,
+        30
+      ]
+    },
+    "sibling_session_while_loading": {
+      "operation": "load",
+      "old_close_hook_entered": true,
+      "before_close_hook_release": {
+        "health": true,
+        "sibling_info": false,
+        "sibling_cancel_ack": null,
+        "replacement_result": false
+      },
+      "after_release": {
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "follow_up": "end_turn"
+      },
+      "provider_calls": [
+        "sibling-provider",
+        "follow-up-provider"
+      ]
+    },
+    "sibling_session_while_switching_model": {
+      "operation": "model",
+      "old_close_hook_entered": true,
+      "before_close_hook_release": {
+        "health": true,
+        "sibling_info": false,
+        "sibling_cancel_ack": null,
+        "replacement_result": false
+      },
+      "after_release": {
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "follow_up": "end_turn"
+      },
+      "provider_calls": [
+        "sibling-provider",
+        "follow-up-provider"
+      ]
+    },
+    "stdout_reader_closed": [
+      {
+        "milliseconds_since_stdout_reader_closed": 4152,
+        "stdin_closed": false,
+        "exit": null,
+        "tool_receipts": []
+      },
+      {
+        "late_file_before_stdin_close": true,
+        "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin"
+      }
+    ],
+    "invalid_acl_stdout_reader_closed": [
+      {
+        "startup_error_response": true,
+        "connection_open": true
+      },
+      {
+        "startup_error_stdout_closed": true,
+        "stdin_open": true,
+        "exit": null,
+        "elapsed_ms": 3805
+      }
+    ]
+  },
+  "intermediate_pair": {
+    "build_id": "aster-cli-pair-v1:0751ba6e0e8b47e1ed7653fae6a27f6b7fddb789:aarch64-apple-darwin",
+    "catalog_rejected_parallel_session_load": {
+      "event": "reply",
+      "generation": 1,
+      "elapsed": 0.021692083,
+      "method": "session/load",
+      "session": "01a23abe-d497-7324-997e-a1f0ac80084c",
+      "error": {
+        "code": -32602,
+        "message": "Invalid params",
+        "data": "session catalog query already in progress"
+      }
+    },
+    "hook_inherited_pipes": {
+      "operation": "model",
+      "replacement_elapsed_seconds": 5.227,
+      "hook_timeout_seconds": 1,
+      "late_hook_write_before_transport_close": true,
+      "old_close_hook_entered": true,
+      "before_close_hook_release": {
+        "health": true,
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": false,
+        "same_session_mode": "session replacement is in progress",
+        "same_session_delete": "session replacement is in progress"
+      },
+      "after_release": {
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "follow_up": "end_turn",
+        "same_session_mode": "accepted"
+      },
+      "provider_calls": [
+        "sibling-provider",
+        "follow-up-provider"
+      ]
+    }
+  }
+}

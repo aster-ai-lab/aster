@@ -314,6 +314,52 @@ async fn dropping_actual_blocked_public_projection_keeps_real_store_some_and_ent
     );
 }
 
+#[tokio::test]
+async fn cancelling_full_model_projection_retains_durable_event_and_queued_prefix() {
+    let (_workspace, mut surface, _, _) = surface().await;
+    let (events, mut receiver) = tokio::sync::mpsc::channel(1);
+    events
+        .send(crate::agent::AgentEvent::TextDelta {
+            text: "queued prefix".into(),
+        })
+        .await
+        .unwrap();
+    surface.events = Some(events);
+    let accounting = FactModelAccountingObservation::default();
+    let mut projection = Box::pin(project_model_frame(
+        &surface,
+        crate::agent::FactModelFrame::RawStream(StreamEvent::TextDelta("stored tail".into())),
+        &accounting,
+    ));
+    assert!(futures::poll!(&mut projection).is_pending());
+
+    surface.cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_millis(250), projection)
+        .await
+        .expect("the cancelled model projection must release a full host channel")
+        .expect("the durable event must remain valid");
+
+    assert!(matches!(
+        accounting.last_projection.lock().unwrap().output,
+        FactOutputObservation::CancelledBeforeEnqueue
+    ));
+    assert!(!accounting.projection_has_missing_return());
+    assert!(
+        matches!(receiver.recv().await, Some(crate::agent::AgentEvent::TextDelta { text }) if text == "queued prefix")
+    );
+    assert!(receiver.try_recv().is_err());
+    let recorded = surface
+        .run_store
+        .as_ref()
+        .unwrap()
+        .events(surface.run_id.as_deref().unwrap())
+        .await;
+    assert_eq!(recorded.len(), 1);
+    assert!(
+        matches!(&recorded[0].event, crate::agent::AgentEvent::TextDelta { text } if text == "stored tail")
+    );
+}
+
 struct DeliveryProvider {
     fallback: bool,
     sender: Mutex<Option<tokio::sync::mpsc::Sender<StreamEvent>>>,

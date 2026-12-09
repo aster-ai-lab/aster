@@ -23,6 +23,7 @@ use crate::loop_checkpoint::LoopCheckpoint;
 use crate::session_checkpoint::{SessionCheckpointError, SessionLogicalResumeEvidenceV1};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 mod child_run;
 mod host_events;
@@ -181,11 +182,7 @@ pub(super) async fn stream(
 pub(super) async fn stream_resume_interrupted_turn(
     session: &AgentSession,
 ) -> Result<AgentRunStream> {
-    if session.interrupted_turn_state()? != crate::fact_control::InterruptedTurnState::Resumable {
-        return Err(CodeError::Session(
-            "no safely resumable interrupted turn".to_owned(),
-        ));
-    }
+    validate_interrupted_turn(session)?;
     let lease = ExecutionCoordinator::admit(session, "resume-interrupted-turn").await?;
     observe_owned_stream(launch_owned_conversation(
         session,
@@ -195,6 +192,73 @@ pub(super) async fn stream_resume_interrupted_turn(
         false,
     )?)
     .await
+}
+
+fn validate_interrupted_turn(session: &AgentSession) -> Result<()> {
+    if session.interrupted_turn_state()? != crate::fact_control::InterruptedTurnState::Resumable {
+        return Err(CodeError::Session(
+            "no safely resumable interrupted turn".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn prepare_stream<'session>(
+    session: &'session AgentSession,
+    input: Option<(&str, &[Attachment])>,
+) -> Result<(
+    CancellationToken,
+    impl std::future::Future<Output = Result<AgentRunStream>> + use<'session>,
+)> {
+    let (operation, request, command_capable) = match input {
+        Some((prompt, attachments)) => {
+            reject_oversized_attachments(attachments)?;
+            let command_capable = attachments.is_empty();
+            let operation = if command_capable {
+                "stream"
+            } else {
+                "stream-with-attachments"
+            };
+            (
+                operation,
+                OwnedConversationRequest::Prompt {
+                    prompt: prompt.to_owned(),
+                    attachments: attachments.to_vec(),
+                    history: None,
+                    command_capable,
+                    exact_run_id: None,
+                    goal_tick: None,
+                },
+                command_capable,
+            )
+        }
+        None => {
+            validate_interrupted_turn(session)?;
+            (
+                "resume-interrupted-turn",
+                OwnedConversationRequest::ResumeInterruptedTurn,
+                false,
+            )
+        }
+    };
+    let captured = OwnedConversationCapture::capture(session, command_capable)?;
+    let cancellation = captured.preparation.cancellation.clone();
+    Ok((cancellation, async move {
+        let lease = ExecutionCoordinator::admit_with_cancel(
+            session,
+            operation,
+            &captured.preparation.cancellation,
+        )
+        .await?;
+        observe_owned_stream(launch_captured_conversation(
+            session,
+            lease,
+            request,
+            run_admission::ExecutionMode::Streaming,
+            captured,
+        )?)
+        .await
+    }))
 }
 
 /// Start one detached Code run at an exact host-selected identity.

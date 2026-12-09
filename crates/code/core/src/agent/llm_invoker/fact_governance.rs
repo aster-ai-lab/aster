@@ -104,6 +104,7 @@ pub(crate) enum FactOutputObservation {
     NotAttempted,
     NotConfigured,
     Entered,
+    CancelledBeforeEnqueue,
     Returned(std::result::Result<(), Box<mpsc::error::SendError<AgentEvent>>>),
 }
 

@@ -256,7 +256,7 @@ impl acp::Agent for AsterCodeAgent {
             )
             .await?;
         let phase_started = std::time::Instant::now();
-        let mut live = self.finish_plugin_tools(live, plugin_tools).await?;
+        let live = self.finish_plugin_tools(live, plugin_tools).await?;
         log_acp_phase("new_session_plugin_tools", phase_started);
         if let Some(posture) = posture {
             live.set_posture(posture, Vec::new())?;
@@ -301,7 +301,10 @@ impl acp::Agent for AsterCodeAgent {
             return Err(acp::Error::internal_error().data(error.to_string()));
         }
         log_acp_phase("new_session_save", phase_started);
-        self.sessions.lock().await.insert(session_id.clone(), live);
+        self.sessions
+            .lock()
+            .await
+            .insert(session_id.clone(), Arc::new(live));
         drop(mcp_reservation);
         if let Some(goal) = goal {
             self.goals.lock().await.insert(session_id.clone(), goal);
@@ -354,7 +357,7 @@ impl acp::Agent for AsterCodeAgent {
             .await
             .get(&session_id)
             .map(|live| Arc::clone(&live.turn_queue));
-        let _turn_permit = match queue {
+        let mut turn_permit = match &queue {
             Some(queue) => Some(queue.acquire_owned().await.ok_or_else(|| {
                 acp::Error::invalid_params().data("session operation queue is full")
             })?),
@@ -432,7 +435,7 @@ impl acp::Agent for AsterCodeAgent {
             mcp_servers: session_mcp,
         };
         let prepare = async |live| {
-            let mut live = self.finish_plugin_tools(live, plugin_tools).await?;
+            let live = self.finish_plugin_tools(live, plugin_tools).await?;
             let goal = match legacy_goal {
                 Some(goal) => goal,
                 None => load_legacy_goal_if_needed(&live.session, &workspace, &session_id).await?,
@@ -443,27 +446,48 @@ impl acp::Agent for AsterCodeAgent {
             }
             Ok((live, goal, commands))
         };
-        let (modes, models, transcript, goal, available_commands) = {
-            let mut sessions = self.sessions.lock().await;
-            let (live, goal, commands) = if let Some(current) = sessions.get(&session_id) {
-                let prepared = self
-                    .replace_core_session(current, setup, true, prepare)
-                    .await?;
-                prepared
-            } else {
-                drop(sessions);
+        let replacement = {
+            let sessions = self.sessions.lock().await;
+            sessions
+                .get(&session_id)
+                .map(|current| {
+                    let permit = turn_permit
+                        .take()
+                        .filter(|_| {
+                            queue
+                                .as_ref()
+                                .is_some_and(|queue| Arc::ptr_eq(queue, &current.turn_queue))
+                        })
+                        .ok_or_else(|| {
+                            acp::Error::invalid_params().data("session changed during load; retry")
+                        })?;
+                    Ok::<_, acp::Error>((
+                        Arc::clone(current),
+                        current.turn_queue.reserve_replacement()?,
+                        permit,
+                    ))
+                })
+                .transpose()?
+        };
+        let ((live, goal, commands), owner) = match replacement {
+            Some((current, reservation, permit)) => (
+                self.replace_core_session(&current, setup, true, prepare)
+                    .await?,
+                Some((reservation, permit)),
+            ),
+            None => {
                 let built = self.open_core_session(&session_id, setup, true).await?;
                 let session = Arc::clone(&built.session);
-                let prepared = match prepare(built).await {
-                    Ok(prepared) => prepared,
+                match prepare(built).await {
+                    Ok(prepared) => (prepared, None),
                     Err(error) => {
                         session.close().await;
                         return Err(error);
                     }
-                };
-                sessions = self.sessions.lock().await;
-                prepared
-            };
+                }
+            }
+        };
+        let (modes, models, transcript, goal, available_commands) = {
             let modes = live
                 .permissions
                 .lock()
@@ -473,8 +497,20 @@ impl acp::Agent for AsterCodeAgent {
             let effort_token = live.effort.map(|limits| limits.token);
             let models = self.model_state_with(&live.model_id, effort_token);
             let transcript = Arc::clone(&live.session);
-            sessions.insert(session_id.clone(), live);
             (modes, models, transcript, goal, commands)
+        };
+        let _turn_permit = match owner {
+            Some((reservation, permit)) => Some(
+                self.publish_replacement(session_id.clone(), live, reservation, permit)
+                    .await?,
+            ),
+            None => {
+                self.sessions
+                    .lock()
+                    .await
+                    .insert(session_id.clone(), Arc::new(live));
+                turn_permit
+            }
         };
         drop(mcp_reservation);
         loading.ready();
@@ -553,12 +589,8 @@ impl acp::Agent for AsterCodeAgent {
     ) -> acp::Result<acp::SetSessionModeResponse> {
         let session_key = args.session_id.0.to_string();
         let posture = PermissionPosture::parse(args.mode_id.0.as_ref())?;
-        self.sessions
-            .lock()
-            .await
-            .get_mut(&session_key)
-            .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?
-            .set_posture(posture, Vec::new())?;
+        self.update_session_posture(&session_key, posture, Vec::new())
+            .await?;
         self.emit_permission_mode(args.session_id, posture).await;
         Ok(acp::SetSessionModeResponse::new())
     }
@@ -580,7 +612,7 @@ impl acp::Agent for AsterCodeAgent {
             .get(&session_key)
             .map(|live| Arc::clone(&live.turn_queue))
             .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
-        let _turn_permit = turn_queue
+        let turn_permit = turn_queue
             .acquire_owned()
             .await
             .ok_or_else(|| acp::Error::invalid_params().data("session operation queue is full"))?;
@@ -591,36 +623,39 @@ impl acp::Agent for AsterCodeAgent {
             .get(&session_key)
             .is_some_and(|live| live.model_id != model_id);
         self.refresh_model(&model_id, changed).await;
-        let effort;
-        // Keep permission updates and replacement in one commit. Queued turns
-        // look the session up again after acquiring this same queue.
-        {
-            let mut sessions = self.sessions.lock().await;
+        let (current, reservation) = {
+            let sessions = self.sessions.lock().await;
             let current = sessions
                 .get(&session_key)
                 .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
-            effort = self.select_model_effort(&model_id, args.meta.as_ref(), current.effort)?;
-            let live = self
-                .replace_core_session(
-                    current,
-                    SessionSetup {
-                        workspace: current.workspace.clone(),
-                        model_id: &model_id,
-                        effort,
-                        host: current.host.clone(),
-                        components: &current.components,
-                        mcp_servers: current.mcp_servers.clone(),
-                    },
-                    false,
-                    async |live| {
-                        self.finish_plugin_tools(live, current.plugin_tools.clone())
-                            .await
-                    },
-                )
-                .await?;
-            session_open::start_workspace_indexing(&live);
-            sessions.insert(session_key.clone(), live);
-        }
+            (
+                Arc::clone(current),
+                current.turn_queue.reserve_replacement()?,
+            )
+        };
+        let effort = self.select_model_effort(&model_id, args.meta.as_ref(), current.effort)?;
+        let live = self
+            .replace_core_session(
+                &current,
+                SessionSetup {
+                    workspace: current.workspace.clone(),
+                    model_id: &model_id,
+                    effort,
+                    host: current.host.clone(),
+                    components: &current.components,
+                    mcp_servers: current.mcp_servers.clone(),
+                },
+                false,
+                async |live| {
+                    self.finish_plugin_tools(live, current.plugin_tools.clone())
+                        .await
+                },
+            )
+            .await?;
+        session_open::start_workspace_indexing(&live);
+        let _turn_permit = self
+            .publish_replacement(session_key.clone(), live, reservation, turn_permit)
+            .await?;
         self.reapply_active_goal(&session_key).await;
         *self.model_id.lock().await = model_id;
         *self.effort.lock().await = effort;
@@ -828,6 +863,9 @@ impl acp::Agent for AsterCodeAgent {
             let mut generations = self.turn_generation.lock().await;
             let slot = generations.entry(session_key.clone()).or_default();
             slot.number = slot.number.saturating_add(1);
+            if let Some(prompt_id) = &client_prompt_id {
+                slot.completed_prompts.retain(|(id, _)| id != prompt_id);
+            }
             slot.prompt_id = client_prompt_id.clone();
             slot.follow_up = terminal_user_text.map(|prompt| follow_up::TurnFollowUp {
                 prompt: prompt.chars().take(4_000).collect(),

@@ -1,8 +1,5 @@
-use std::rc::Rc;
-
 use agent_client_protocol as acp;
 use anyhow::{Context, Result};
-use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 struct StartupError(String);
 
@@ -40,20 +37,11 @@ impl acp::Agent for StartupError {
 
 pub(super) async fn report(error: anyhow::Error) -> Result<()> {
     let detail: String = format!("{error:#}").chars().take(4096).collect();
-    let agent = Rc::new(StartupError(format!(
+    let agent = StartupError(format!(
         "Cannot load trusted ACL configuration: {detail}. Configure providers and default_model in \
          ~/.aster/config.acl, or explicitly select a reviewed file with \
          `ASTER_CONFIG=/path/to/config.acl just code`."
-    )));
-    let (_connection, io_task) = acp::AgentSideConnection::new(
-        agent,
-        aster_acp_lib::RetryTransientWrite::new(tokio::io::stdout().compat_write()),
-        aster_acp_lib::LineBufferedRead::spawn_local(aster_acp_lib::RetryTransientRead::new(
-            tokio::io::stdin().compat(),
-        )),
-        |future| {
-            tokio::task::spawn_local(future);
-        },
-    );
+    ));
+    let (_connection, io_task) = super::connect_stdio(agent);
     io_task.await.context("ACP startup error response")
 }

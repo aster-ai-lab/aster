@@ -1,0 +1,31 @@
+108x30 cursor 26 6
+
+  <fixture workspace>                                             13 / ?
+
+
+     ❯ STALL-CASE                                                                                2:18 PM
+
+
+     ◆ Run printf began >> began.txt; /bin/sleep 55; printf late > late.txt  615ms
+     ◆ Thinking…
+
+
+
+
+
+
+
+
+
+
+
+    #1 STALL-FOLLOWUP
+
+    ⠙ Cancelling… 28s                                                                      turn 29s [stop]
+
+
+   →  Add a follow-up
+
+  Σ 36 tokens                                                                             mock/gpt · YOLO
+
+  Shift+Tab:mode  │  Ctrl+;:queue  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

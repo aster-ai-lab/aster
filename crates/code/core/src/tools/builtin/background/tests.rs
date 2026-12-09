@@ -202,6 +202,67 @@ async fn native_macos_background_runs_under_ksandbox() {
     owned.close().await;
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_native_background_scan_refusal_closes_run_without_starting_command() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+        }
+    }
+
+    let owned = TestRun::native();
+    let workspace = owned.workspace.path();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(workspace)
+        .status()
+        .unwrap()
+        .success());
+    // Keep the independent Git observation readable while the sandbox scan refuses.
+    std::fs::write(workspace.join(".gitignore"), "denied-scan-entry/\n").unwrap();
+    let denied = workspace.join("denied-scan-entry");
+    std::fs::create_dir(&denied).unwrap();
+    let original = std::fs::metadata(&denied).unwrap().permissions();
+    let _restore = RestorePermissions(denied.clone(), original);
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(
+        std::fs::read_dir(&denied).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+
+    let tool = BackgroundTool::default();
+    let result = start(
+        &tool,
+        &owned.ctx,
+        "scan-refusal",
+        "printf started > scan-refusal-sentinel",
+    )
+    .await;
+    assert!(result.success, "{}", result.content);
+    let task = task(&tool, &owned.ctx, "scan-refusal");
+    wait_settled(&task).await;
+    assert!(!workspace.join("scan-refusal-sentinel").exists());
+    assert!(task.failure().is_none(), "{:?}", task.failure());
+    let terminal = owned
+        .facts()
+        .into_iter()
+        .find(|fact| fact.payload["event"] == "exited")
+        .unwrap();
+    assert_eq!(terminal.payload["disposition"], "failed");
+    assert_eq!(
+        terminal.payload["process_settlement_basis"],
+        "admission_refused"
+    );
+    assert_eq!(terminal.payload["process_settled"], true);
+    assert_eq!(terminal.payload["exit_code"], serde_json::Value::Null);
+    assert_eq!(terminal.payload["observation_incomplete"], false);
+    owned.close().await;
+}
+
 #[tokio::test]
 async fn start_without_a_run_owner_is_refused() {
     let workspace = tempfile::tempdir().unwrap();
@@ -690,7 +751,10 @@ async fn output_or_terminal_append_failure_refuses_settlement() {
 #[tokio::test]
 async fn recovered_terminal_append_retains_an_earlier_output_evidence_failure() {
     let workspace = tempfile::tempdir().unwrap();
-    let task = bare_task(workspace.path(), "transient-log-failure");
+    let tracker = Arc::new(crate::subagent_task_tracker::InMemorySubagentTaskTracker::new());
+    let mut task = bare_task(workspace.path(), "transient-log-failure");
+    task.tracker = Some(Arc::clone(&tracker));
+    task.emit_start().await;
     let thread_path = workspace.path().join("facts/bg-evidence.jsonl");
     std::fs::create_dir(&thread_path).unwrap();
     task.record_line("cannot retain this output", None);
@@ -700,6 +764,7 @@ async fn recovered_terminal_append_retains_an_earlier_output_evidence_failure() 
         serde_json::json!({
             "disposition": "completed", "process_settled": true,
             "process_settlement_basis": "execution_returned", "output_complete": true,
+            "exit_code": 0,
         }),
     )
     .await;
@@ -709,6 +774,19 @@ async fn recovered_terminal_append_retains_an_earlier_output_evidence_failure() 
     assert_eq!(facts[0].payload["disposition"], "unknown");
     assert_eq!(facts[0].payload["process_settled"], false);
     assert_eq!(facts[0].payload["output_facts_retained"], false);
+    let snapshot = tracker.get(&task.task_id).await.unwrap();
+    assert_eq!(
+        snapshot.status,
+        crate::subagent_task_tracker::SubagentStatus::Failed
+    );
+    assert_eq!(
+        snapshot.progress.last().unwrap().metadata["disposition"],
+        facts[0].payload["disposition"]
+    );
+    assert!(snapshot
+        .output
+        .as_deref()
+        .is_some_and(|message| message.contains("background evidence append failed")));
 }
 
 #[tokio::test]

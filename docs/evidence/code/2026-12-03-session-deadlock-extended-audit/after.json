@@ -1,0 +1,601 @@
+{
+  "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+  "binary_sha256": {
+    "aster": "f1d81f4e781fd5c6d9089b2cdb068e9a5a05042a6302762a2227661e3d073dd6",
+    "aster-acp": "2ab54d0177a18b41ba263105320e0108a1ca53a8fcb142f5a7252a8afd824389"
+  },
+  "scenarios": {
+    "prompt_status_after_cancel": {
+      "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+      "terminal_recovered": "cancelled",
+      "original_receipt": "cancelled",
+      "original_effects": "complete",
+      "dropped_initial_rpc": true,
+      "dropped_initial_notification": true,
+      "queried_exact_original": true,
+      "status_replies_dropped": 1,
+      "late_original_rpc_after_followup": true,
+      "same_session": true,
+      "original_writes": 1,
+      "followup_writes": 1,
+      "late_write": false,
+      "pty": {
+        "cols": 108,
+        "rows": 30
+      }
+    },
+    "prompt_status_after_normal_end": {
+      "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+      "terminal_recovered": "end_turn",
+      "original_receipt": "succeeded",
+      "original_effects": "complete",
+      "dropped_initial_rpc": true,
+      "dropped_initial_notification": true,
+      "queried_exact_original": true,
+      "status_replies_dropped": 1,
+      "late_original_rpc_after_followup": true,
+      "same_session": true,
+      "original_writes": 1,
+      "followup_writes": 1,
+      "late_write": false,
+      "pty": {
+        "cols": 108,
+        "rows": 30
+      }
+    },
+    "cold_reopen_after_all_status_replies_lost": {
+      "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+      "drop_budget": 3,
+      "dropped_status": 3,
+      "status_requests": 3,
+      "followup_writes": 0,
+      "rendered_timeout_warning": true,
+      "terminal_recovered": false,
+      "cold_reopened_same_session": true,
+      "followup_writes_after_reopen": 1,
+      "original_replayed": false
+    },
+    "queued_prompt_when_all_status_replies_lost": {
+      "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+      "drop_budget": 3,
+      "dropped_status": 3,
+      "status_requests": 3,
+      "followup_writes": 0,
+      "rendered_timeout_warning": true,
+      "terminal_recovered": false
+    },
+    "background_tab_held": {
+      "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+      "healthy_session": "01a23ac4-c4ca-73aa-a9ba-611e48f643bd",
+      "held_session": "01a23ac4-bf46-77f9-a39e-5b9deb174430",
+      "hold_active": false,
+      "healthy_reply": true,
+      "healthy_history_count": 1,
+      "healthy_wire_replay_updates": 2,
+      "late_load_released": false,
+      "healthy_prompt_sent": true,
+      "elapsed_seconds": 3.463,
+      "pty": [
+        108,
+        30
+      ]
+    },
+    "active_tab_held": {
+      "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+      "healthy_session": "01a23ac4-bf43-712c-a7fc-61be659ab4eb",
+      "held_session": "01a23ac4-c4d2-7474-92d1-95e86c84895e",
+      "hold_active": true,
+      "healthy_reply": true,
+      "healthy_history_count": 1,
+      "healthy_wire_replay_updates": 2,
+      "late_load_released": true,
+      "healthy_prompt_sent": true,
+      "elapsed_seconds": 34.461,
+      "pty": [
+        108,
+        30
+      ]
+    },
+    "replay_with_terminal_input": {
+      "prompt_visible_count": 1,
+      "reply_visible_count": 1,
+      "wire": [
+        {
+          "event": "buffered-full-replay",
+          "generation": 1,
+          "elapsed": 0.296352083,
+          "session": "01a23ac4-1914-74c1-ba8c-bed8afc6fb2a",
+          "notifications": 3
+        },
+        {
+          "event": "released-full-replay",
+          "generation": 1,
+          "elapsed": 0.763000541,
+          "bytes": 2750
+        }
+      ]
+    },
+    "live_session_load": {
+      "operation": "load",
+      "old_close_hook_entered": true,
+      "before_close_hook_release": {
+        "health": true,
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": false,
+        "same_session_mode": "session replacement is in progress",
+        "same_session_delete": "session replacement is in progress"
+      },
+      "after_release": {
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "follow_up": "end_turn",
+        "same_session_mode": "accepted"
+      },
+      "provider_calls": [
+        "sibling-provider",
+        "follow-up-provider"
+      ]
+    },
+    "live_model_replacement": {
+      "operation": "model",
+      "old_close_hook_entered": true,
+      "before_close_hook_release": {
+        "health": true,
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": false,
+        "same_session_mode": "session replacement is in progress",
+        "same_session_delete": "session replacement is in progress"
+      },
+      "after_release": {
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "follow_up": "end_turn",
+        "same_session_mode": "accepted"
+      },
+      "provider_calls": [
+        "sibling-provider",
+        "follow-up-provider"
+      ]
+    },
+    "hook_with_inherited_pipes": {
+      "operation": "model",
+      "replacement_elapsed_seconds": 1.114,
+      "hook_timeout_seconds": 1,
+      "late_hook_write_before_transport_close": false,
+      "old_close_hook_entered": true,
+      "before_close_hook_release": {
+        "health": true,
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "same_session_mode": "session replacement is in progress",
+        "same_session_delete": "session replacement is in progress"
+      },
+      "after_release": {
+        "sibling_info": true,
+        "sibling_cancel_ack": "cancelled",
+        "replacement_result": true,
+        "follow_up": "end_turn",
+        "same_session_mode": "accepted"
+      },
+      "provider_calls": [
+        "sibling-provider",
+        "follow-up-provider",
+        "follow-up-provider"
+      ]
+    },
+    "stdio": {
+      "cancel-open": [
+        {
+          "milliseconds_since_trigger": 3655,
+          "exit": 1,
+          "stdout_reader_paused": true,
+          "peer_closed_stdin": false,
+          "tool_receipts": [
+            "cancelled"
+          ],
+          "late_file": false
+        },
+        {
+          "before_unblock": {
+            "milliseconds_since_trigger": 3655,
+            "exit": 1,
+            "stdout_reader_paused": true,
+            "peer_closed_stdin": false,
+            "tool_receipts": [
+              "cancelled"
+            ],
+            "late_file": false
+          },
+          "saturated_input_case": false,
+          "late_file_before_unblock": false,
+          "exit_after_peer_drains_stdout": 1,
+          "stdout_drain_to_exit_ms": 3656,
+          "source_build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+          "identity_bound_cancel_receipt": true,
+          "effect_completeness": "complete",
+          "reopened_same_session": true,
+          "provider_calls_on_load": 0,
+          "followup_writes": 1
+        }
+      ],
+      "fixed": [
+        {
+          "milliseconds_since_trigger": 1220,
+          "exit": 0,
+          "stdout_reader_paused": true,
+          "peer_closed_stdin": true,
+          "tool_receipts": [
+            "cancelled"
+          ],
+          "late_file": false
+        },
+        {
+          "before_unblock": {
+            "milliseconds_since_trigger": 1220,
+            "exit": 0,
+            "stdout_reader_paused": true,
+            "peer_closed_stdin": true,
+            "tool_receipts": [
+              "cancelled"
+            ],
+            "late_file": false
+          },
+          "saturated_input_case": false,
+          "late_file_before_unblock": false,
+          "exit_after_peer_drains_stdout": 0,
+          "stdout_drain_to_exit_ms": 1221,
+          "source_build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+          "identity_bound_cancel_receipt": true,
+          "effect_completeness": "complete",
+          "reopened_same_session": true,
+          "provider_calls_on_load": 0,
+          "followup_writes": 1
+        }
+      ],
+      "ordinary": [
+        {
+          "milliseconds_since_trigger": 157,
+          "exit": 0,
+          "stdout_reader_paused": true,
+          "peer_closed_stdin": true,
+          "tool_receipts": [
+            "cancelled"
+          ],
+          "late_file": false
+        },
+        {
+          "before_unblock": {
+            "milliseconds_since_trigger": 157,
+            "exit": 0,
+            "stdout_reader_paused": true,
+            "peer_closed_stdin": true,
+            "tool_receipts": [
+              "cancelled"
+            ],
+            "late_file": false
+          },
+          "saturated_input_case": false,
+          "late_file_before_unblock": false,
+          "exit_after_peer_drains_stdout": 0,
+          "stdout_drain_to_exit_ms": 158,
+          "source_build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+          "identity_bound_cancel_receipt": true,
+          "effect_completeness": "complete",
+          "reopened_same_session": true,
+          "provider_calls_on_load": 0,
+          "followup_writes": 1
+        }
+      ],
+      "reader-closed": [
+        {
+          "milliseconds_since_stdout_reader_closed": 669,
+          "peer_closed_stdin": false,
+          "exit": 1,
+          "tool_receipts": [
+            "cancelled"
+          ]
+        },
+        {
+          "late_file_before_stdin_close": false,
+          "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin"
+        },
+        {
+          "identity_bound_cancellation": true,
+          "same_session_reopen": true,
+          "provider_calls_on_load": 0,
+          "followup_writes": 1
+        }
+      ],
+      "saturated-fixed": [
+        {
+          "milliseconds_since_trigger": 3669,
+          "exit": 1,
+          "stdout_reader_paused": true,
+          "peer_closed_stdin": true,
+          "tool_receipts": [
+            "cancelled"
+          ],
+          "late_file": false
+        },
+        {
+          "before_unblock": {
+            "milliseconds_since_trigger": 3669,
+            "exit": 1,
+            "stdout_reader_paused": true,
+            "peer_closed_stdin": true,
+            "tool_receipts": [
+              "cancelled"
+            ],
+            "late_file": false
+          },
+          "saturated_input_case": true,
+          "late_file_before_unblock": false,
+          "exit_after_peer_drains_stdout": 1,
+          "stdout_drain_to_exit_ms": 3670,
+          "source_build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+          "identity_bound_cancel_receipt": true,
+          "effect_completeness": "complete",
+          "reopened_same_session": true,
+          "provider_calls_on_load": 0,
+          "followup_writes": 1
+        }
+      ],
+      "slow": [
+        {
+          "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+          "bytes": 4194353,
+          "elapsed_seconds": 5.654,
+          "complete_unicode_response": true,
+          "subsequent_health": true
+        }
+      ],
+      "startup-error": [
+        {
+          "startup_error_response": true,
+          "connection_open": true
+        },
+        {
+          "startup_error_stdout_closed": true,
+          "stdin_open": true,
+          "exit": 1,
+          "elapsed_ms": 570
+        }
+      ]
+    },
+    "inherited_nonblocking_stdout_limit": [
+      {
+        "build_id": "aster-cli-pair-v1:72d4579fc7de14c592b58cbbaa186b44d883f91e:aarch64-apple-darwin",
+        "expected_id_utf8_bytes": 600000,
+        "observed_line_bytes": 0,
+        "pending_undelimited_utf8_bytes": 65536,
+        "valid_matching_frame": false,
+        "process_alive": true
+      }
+    ],
+    "regression": {
+      "goal-timeout-known": {
+        "child_effect_bytes": "branch-only",
+        "next_file": "continued",
+        "parent_receipts": [
+          {
+            "seq": 13,
+            "id": "call_f3c81362455b4a9785255383f9e3503f",
+            "tool": "task",
+            "outcome": "failed",
+            "completeness": "complete",
+            "unresolved": [],
+            "changes": [
+              "child-effect.txt"
+            ],
+            "output": "Executed 1 tasks concurrently:\n\n--- Task 1 (verification) [ERR] ---\nTask failed: task-38ab76ed-2c5b-4273-92f8-b78f49cafbd0\nAgent: verification\nSession: task-run-task-38ab76ed-2c5b-4273-92f8-b78f49cafbd0\nTask ID: task-38ab76ed-2c5b-4273-92f8-b78f49cafbd0\nArtifact ID: task-output:task-38ab76ed-2c5b-4273-92f8-b78f49cafbd0\nArtifact URI: aster://tasks/task-run-task-38ab76ed-2c5b-4273-92f8-b78f49cafbd0/runs/task-38ab76ed-2c5b-4273-92f8-b78f49cafbd0/output\nOutput:\nTask timed out before parallel_task finished collecting child results after 2000 ms.\n\nTask fan-out timed out after 2000 ms; returned completed child results and marked unfinished children failed.\n",
+            "duration_ms": 2008
+          },
+          {
+            "seq": 17,
+            "id": "call_11773a8796ac46c08931d95bf1916aa8",
+            "tool": "bash",
+            "outcome": "succeeded",
+            "completeness": "complete",
+            "unresolved": [],
+            "changes": [
+              "next.txt"
+            ],
+            "output": "[mutation observation] path=next.txt status=persisted",
+            "duration_ms": null
+          }
+        ],
+        "nonempty_goal_settlements": [
+          "interrupted"
+        ]
+      },
+      "goal-timeout-unknown": {
+        "child_effect_bytes": "branch-only",
+        "next_file": null,
+        "parent_receipts": [
+          {
+            "seq": 13,
+            "id": "call_67a2c43bb18e49b7b47ddb490887d84c",
+            "tool": "task",
+            "outcome": "failed",
+            "completeness": "incomplete",
+            "unresolved": [
+              "sha256:915cb1c5eeb072889af92b519dbc1674f637fa0d4ad0444dbea383d3aa57fe2c",
+              "sha256:6539eb6418559ae1801928d84bc7fb932c9fd155506e07554d13da255c6ef88a"
+            ],
+            "changes": [],
+            "output": "Executed 1 tasks concurrently:\n\n--- Task 1 (verification) [ERR] ---\nTask failed: task-4b0b9997-ab51-46fe-b6f0-471f18113237\nAgent: verification\nSession: task-run-task-4b0b9997-ab51-46fe-b6f0-471f18113237\nTask ID: task-4b0b9997-ab51-46fe-b6f0-471f18113237\nArtifact ID: task-output:task-4b0b9997-ab51-46fe-b6f0-471f18113237\nArtifact URI: aster://tasks/task-run-task-4b0b9997-ab51-46fe-b6f0-471f18113237/runs/task-4b0b9997-ab51-46fe-b6f0-471f18113237/output\nOutput:\nTask timed out before parallel_task finished collecting child results after 2000 ms.\n\nTask fan-out timed out after 2000 ms; returned completed child results and marked unfinished children failed.\n",
+            "duration_ms": 2008
+          },
+          {
+            "seq": 16,
+            "id": "call_4cd2d8c2f0004f0b90e26d02ceebb62c",
+            "tool": "bash",
+            "outcome": "denied",
+            "completeness": "complete",
+            "unresolved": [],
+            "changes": [],
+            "output": "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations; all non-read-only tools are locked for this session. Do not retry writes or workarounds; report the current workspace status and instruct the user to review changes and start a fresh session with /new.",
+            "duration_ms": null
+          }
+        ],
+        "nonempty_goal_settlements": []
+      },
+      "goal": {
+        "cold_load": {
+          "flags": {
+            "interruptedTurnResumable": false,
+            "interruptedTurnUnresolvedTool": false,
+            "activeGoalResumable": true
+          },
+          "plan": [
+            {
+              "origin": "core.goal_plan",
+              "entries": [
+                [
+                  "verify",
+                  "pending"
+                ]
+              ]
+            }
+          ]
+        },
+        "cancelled": {
+          "prompt_result": {
+            "stopReason": "cancelled"
+          },
+          "durable_state": "cancelled",
+          "retained_settlement": "interrupted",
+          "plan": [
+            {
+              "origin": null,
+              "entries": [
+                [
+                  "verify",
+                  "cancelled"
+                ]
+              ]
+            }
+          ]
+        },
+        "reopened_cancelled": {
+          "flags": {
+            "interruptedTurnResumable": false,
+            "interruptedTurnUnresolvedTool": false,
+            "activeGoalResumable": false
+          },
+          "plan": [
+            {
+              "origin": "core.plan_projection",
+              "entries": [
+                [
+                  "ordinary",
+                  "in_progress"
+                ]
+              ]
+            }
+          ],
+          "status": "目标已取消\n已完成 0/1 项。"
+        }
+      },
+      "corrupt": {
+        "pty_added_model_requests": 0,
+        "prior_fact_bytes_preserved": true
+      },
+      "reconnect-corrupt": {
+        "pty_added_model_requests": 0,
+        "sidecar_restarted": true
+      },
+      "reconnect-unknown": {
+        "pty_added_model_requests": 0,
+        "sidecar_restarted": true,
+        "saw_reload_before_unresolved_notice": true
+      }
+    }
+  },
+  "checks": {
+    "suites": {
+      "acp_library": {
+        "passed": 585,
+        "failed": 0,
+        "ignored": 10
+      },
+      "acp_conformance": {
+        "passed": 15,
+        "failed": 0,
+        "ignored": 0
+      },
+      "pager": {
+        "passed": 10475,
+        "failed": 0,
+        "ignored": 4
+      },
+      "pager_diff": {
+        "passed": 30,
+        "failed": 0,
+        "ignored": 0
+      },
+      "pager_minimal": {
+        "passed": 103,
+        "failed": 0,
+        "ignored": 0
+      },
+      "pager_render": {
+        "passed": 1223,
+        "failed": 0,
+        "ignored": 0
+      },
+      "ratatui_inline": {
+        "passed": 67,
+        "failed": 0,
+        "ignored": 0
+      },
+      "ratatui_textarea": {
+        "passed": 382,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "acp_binary": {
+      "passed": 16,
+      "failed": 0,
+      "ignored": 0
+    },
+    "shared_stdio": {
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    "core_focused": {
+      "passed": 67,
+      "failed": 1,
+      "ignored": 0
+    },
+    "core_full": {
+      "passed": 6153,
+      "failed": 22,
+      "ignored": 35
+    },
+    "core_failed_tests_in_both_full_runs": 21,
+    "core_previous_only": [
+      "tools::builtin::bash::tests::macos_native_workspace_scan_refusal_settles_without_starting_command"
+    ],
+    "core_current_only": [
+      "tools::builtin::background::tests::escape::foreground::native_foreground_completion_contains_a_setsid_descendant"
+    ],
+    "core_difference_isolated": {
+      "current_only_passed": 1,
+      "previous_only_passed": 1
+    },
+    "core_optional_features_exit": 0,
+    "workspace_all_targets_exit": 0,
+    "clippy_exit": 0,
+    "format_exit": 0,
+    "python_workspace_dependency_checks_passed": 7,
+    "python_cli_pair_identity_checks_passed": 3
+  }
+}

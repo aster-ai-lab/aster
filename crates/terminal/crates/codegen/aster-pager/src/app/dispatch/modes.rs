@@ -133,7 +133,7 @@ pub(super) fn set_plan_mode(
 
     // Same gate as ExecutePlan and post-turn revise: toast and keep the
     // review mounted. Do not commit or send session/set_mode on a dead channel.
-    if app.reconnect_pending {
+    if app.reconnect_pending || agent.session_reload.is_some() {
         agent.show_toast(super::prompt::RECONNECTING_NOTICE);
         return vec![];
     }
@@ -594,7 +594,7 @@ pub(super) fn dispatch_cycle_mode(app: &mut AppView) -> Vec<Effect> {
 /// Whether the shared cycle body will refuse this press and only show a toast.
 /// The shared body owns the toasts, so callers hand the press to it rather than repeat them.
 fn cycle_refuses(app: &AppView) -> bool {
-    if app.reconnect_pending {
+    if app.active_reconnect_pending() {
         return true;
     }
     let ActiveView::Agent(id) = app.active_view else {
@@ -724,7 +724,7 @@ fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
     };
     // Same gate as set_plan_mode: toast and keep the review. Do not
     // commit abandon or send session/set_mode on a dead channel.
-    if app.reconnect_pending {
+    if app.reconnect_pending || agent.session_reload.is_some() {
         agent.show_toast(super::prompt::RECONNECTING_NOTICE);
         return vec![];
     }

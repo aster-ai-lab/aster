@@ -17,7 +17,7 @@ pub(crate) struct PendingRunningAdoption {
     pub turn_ended: bool,
 }
 
-/// Wire payload of `aster/session/prompt_complete`, emitted by `MvpAgent::prompt()` on the shell after every turn.
+/// Wire payload of `aster/session/prompt_complete`, emitted by terminal agents after a prompt ends.
 /// `Serialize` is derived so tests construct payloads through the same type they are parsed into (shape drift fails at compile time, not at runtime).
 /// Every field except `sessionId` is optional for wire compatibility with older shells; `promptId` only exists on shells with the lost-response fix.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -48,6 +48,18 @@ pub(super) struct PromptCompletePayload {
 }
 
 impl PromptCompletePayload {
+    fn terminal_signal(&self) -> super::super::turn_completion::TerminalSignal<'_> {
+        super::super::turn_completion::TerminalSignal {
+            prompt_id: self.prompt_id.as_deref(),
+            stop_reason: self.stop_reason.as_deref(),
+            agent_result: self.agent_result.as_deref(),
+            cancel_trigger: self.cancel_trigger(),
+            cancellation_category: self.cancellation_category(),
+            cancellation_context: self.cancellation_context(),
+            error_kind: self.error_kind(),
+        }
+    }
+
     /// The cancel trigger: the top-level `cancelTrigger` field, falling back to `_meta.cancelTrigger` (the durable rail's envelope shape).
     /// `None` (older shells) means a normal cancel.
     pub(super) fn cancel_trigger(&self) -> Option<&str> {
@@ -482,15 +494,7 @@ pub(super) fn handle_prompt_complete(notif: &acp::ExtNotification, app: &mut App
     };
     let id = matched.agent_id();
     let is_active = is_matched_agent_active(app, id);
-    let signal = super::super::turn_completion::TerminalSignal {
-        prompt_id: payload.prompt_id.as_deref(),
-        stop_reason: payload.stop_reason.as_deref(),
-        agent_result: payload.agent_result.as_deref(),
-        cancel_trigger: payload.cancel_trigger(),
-        cancellation_category: payload.cancellation_category(),
-        cancellation_context: payload.cancellation_context(),
-        error_kind: payload.error_kind(),
-    };
+    let signal = payload.terminal_signal();
     if let SessionMatch::Child(_) = matched {
         let Some(agent) = app.agents.get_mut(&id) else {
             return false;
@@ -518,6 +522,38 @@ pub(super) fn handle_prompt_complete(notif: &acp::ExtNotification, app: &mut App
     let outcome =
         super::super::turn_completion::finalize_turn_from_terminal(agent, session_id, signal);
     super::super::turn_completion::apply_terminal_outcome(outcome, app, id, is_active)
+}
+
+pub(in crate::app) fn apply_prompt_completion_probe(
+    app: &mut AppView,
+    agent_id: AgentId,
+    session_id: &acp::SessionId,
+    prompt_id: &str,
+    completion: &serde_json::value::RawValue,
+) {
+    let Ok(payload) = serde_json::from_str::<PromptCompletePayload>(completion.get()) else {
+        return;
+    };
+    if app.reconnect_pending
+        || payload.session_id != session_id.0.as_ref()
+        || payload.prompt_id.as_deref() != Some(prompt_id)
+        || crate::app::turn_completion::TurnStopReason::from(payload.stop_reason.as_deref())
+            == crate::app::turn_completion::TurnStopReason::Unknown
+    {
+        return;
+    }
+    if let Some(agent) = app.agents.get_mut(&agent_id)
+        && !agent.attached_as_viewer
+        && agent.session_reload.is_none()
+        && agent.session.session_id.as_ref() == Some(session_id)
+        && agent.session.current_prompt_id.as_deref() == Some(prompt_id)
+    {
+        super::super::turn_completion::finalize_turn_from_terminal(
+            agent,
+            &payload.session_id,
+            payload.terminal_signal(),
+        );
+    }
 }
 
 #[cfg(test)]

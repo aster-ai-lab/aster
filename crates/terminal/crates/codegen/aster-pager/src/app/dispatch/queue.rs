@@ -53,6 +53,7 @@ pub(super) fn immediate_server_send_eligible(
         && !matches!(agent.prompt_mode, PromptMode::EditingQueued { .. })
         && !agent.session.model_switch_pending
         && !agent.session.loading_replay
+        && !agent.session_reload_failed
 }
 
 /// Push the optimistic shared-queue echo for an immediate server-authoritative send and mirror it into the owning agent.
@@ -277,6 +278,7 @@ fn release_queued_prompt_from(app: &mut AppView, agent_id: Option<AgentId>) -> V
     }
     if !agent.is_parked_on_sendable_wait()
         || agent.session.loading_replay
+        || agent.session_reload_failed
         || agent.expect_send_now_cancel.is_some()
     {
         return Vec::new();
@@ -361,6 +363,10 @@ pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>
     // See the `model_switch_pending` field doc for why a reconnect must clear it
     if agent.session.model_switch_pending {
         log_blocked("model_switch_pending", sid);
+        return QueueDrain::blocked();
+    }
+    if agent.session_reload_failed {
+        log_blocked("reload_failed", sid);
         return QueueDrain::blocked();
     }
     if agent.session.loading_replay {
@@ -1167,6 +1173,9 @@ pub(crate) fn note_peek_page_flip(
 
 /// Drain the next queued prompt and, when that page-flips under a lease, note it.
 pub(crate) fn maybe_drain_queue_and_note_peek(app: &mut AppView, agent_id: AgentId) -> Vec<Effect> {
+    if app.reconnect_pending {
+        return vec![];
+    }
     let drain = {
         let Some(agent) = app.agents.get_mut(&agent_id) else {
             return vec![];
@@ -1179,9 +1188,6 @@ pub(crate) fn maybe_drain_queue_and_note_peek(app: &mut AppView, agent_id: Agent
 
 /// Try to drain the next queued prompt (triggered after editing completes).
 pub(super) fn dispatch_drain_queue(app: &mut AppView) -> Vec<Effect> {
-    if app.reconnect_pending {
-        return vec![];
-    }
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
     };
@@ -1251,7 +1257,7 @@ pub(super) fn dispatch_run_edited_queued_command(
     server: Option<crate::app::actions::SharedQueueTarget>,
     mut submission: crate::views::prompt_widget::StashedPrompt,
 ) -> Vec<Effect> {
-    if app.reconnect_pending {
+    if app.active_reconnect_pending() {
         // Nothing runs and nothing drains while reconnecting (see `dispatch_drain_queue`), so the row just stays put
         app.show_toast(super::prompt::RECONNECTING_NOTICE);
         preserve_queued_image_paths(app, &mut submission);

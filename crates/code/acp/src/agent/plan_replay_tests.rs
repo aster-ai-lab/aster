@@ -230,7 +230,7 @@ async fn exercise_plan_replay(with_bound_goal: bool) {
             let session_id = opened.session_id;
             let original = {
                 let mut sessions = agent.sessions.lock().await;
-                let live = sessions.get_mut(session_id.0.as_ref()).unwrap();
+                let live = Arc::get_mut(sessions.get_mut(session_id.0.as_ref()).unwrap()).unwrap();
                 std::mem::replace(&mut live.session, session.clone())
             };
             original.close().await;

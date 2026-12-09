@@ -2396,9 +2396,20 @@ pub enum WorkspaceWriteCompletion {
         outcome: aster_dashboard_store::LayoutApplyOutcome,
     },
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptCompletionProbeError {
+    TimedOut,
+    Unavailable,
+}
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum TaskResult {
+    PromptCompletionProbed {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        prompt_id: String,
+        result: Result<Option<Box<serde_json::value::RawValue>>, PromptCompletionProbeError>,
+    },
     /// Session lifecycle result paired with the memory mode pinned by the
     /// actor that produced it. The wrapper lets all lifecycle variants share
     /// one typed metadata path.

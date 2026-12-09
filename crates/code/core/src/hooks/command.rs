@@ -15,6 +15,9 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use super::{HookActivity, HookEvent, HookExecutor, HookOutcome, HookResult};
+use crate::tools::process::{
+    configure_process_group, spawn_tokio_child, stop_child, ProcessGroupGuard,
+};
 use anyhow::{bail, Context};
 use async_trait::async_trait;
 use fs2::FileExt;
@@ -583,8 +586,9 @@ async fn execute_command_hook(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     configure_hook_environment(&mut command, workspace, event_name);
+    configure_process_group(&mut command);
 
-    let mut child = match command.spawn() {
+    let mut child = match spawn_tokio_child(&mut command) {
         Ok(child) => child,
         Err(error) => {
             return command_hook_infra_failure(
@@ -594,54 +598,43 @@ async fn execute_command_hook(
             );
         }
     };
+    let mut process_group = ProcessGroupGuard::for_child(&child);
     let input = bounded_event_input(payload);
-    let stdin_task = child.stdin.take().map(|mut stdin| {
-        tokio::spawn(async move {
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let write_input = async move {
+        if let Some(mut stdin) = stdin {
             let _ = stdin.write_all(&input).await;
             let _ = stdin.shutdown().await;
-        })
-    });
-    let stdout_task = child
-        .stdout
-        .take()
-        .map(|stdout| tokio::spawn(read_bounded_output(stdout, MAX_COMMAND_OUTPUT_BYTES)));
-    let stderr_task = child
-        .stderr
-        .take()
-        .map(|stderr| tokio::spawn(read_bounded_output(stderr, MAX_COMMAND_OUTPUT_BYTES)));
-
-    let status = match tokio::time::timeout(Duration::from_secs(timeout), child.wait()).await {
-        Ok(Ok(status)) => Some(status),
-        Ok(Err(error)) => {
-            if let Some(task) = stdin_task {
-                let _ = task.await;
-            }
-            let _ = join_output_task(stdout_task).await;
-            let _ = join_output_task(stderr_task).await;
-            return command_hook_infra_failure(hook, event_name, format!("wait failed: {error}"));
-        }
-        Err(_) => {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            if let Some(task) = stdin_task {
-                let _ = task.await;
-            }
-            let _ = join_output_task(stdout_task).await;
-            let _ = join_output_task(stderr_task).await;
-            return command_hook_infra_failure(
-                hook,
-                event_name,
-                format!("timed out after {timeout}s"),
-            );
         }
     };
-    if let Some(task) = stdin_task {
-        let _ = task.await;
-    }
-    let stdout = join_output_task(stdout_task).await;
-    let stderr = join_output_task(stderr_task).await;
-    let Some(status) = status else {
-        return command_hook_infra_failure(hook, event_name, "missing exit status".into());
+    let capture = async {
+        Ok(tokio::join!(
+            write_input,
+            read_bounded_output(stdout, MAX_COMMAND_OUTPUT_BYTES),
+            read_bounded_output(stderr, MAX_COMMAND_OUTPUT_BYTES),
+        ))
+    };
+    // A descendant can hold the pipes open after the shell has exited.
+    let execution = async { tokio::try_join!(child.wait(), capture) };
+    let output = tokio::time::timeout(Duration::from_secs(timeout), execution)
+        .await
+        .map_err(|_| format!("timed out after {timeout}s"))
+        .and_then(|result| result.map_err(|error| format!("wait failed: {error}")));
+    let (status, ((), stdout, stderr)) = match output {
+        Ok(output) => {
+            process_group.disarm();
+            output
+        }
+        Err(failure) => {
+            process_group.kill();
+            let failure = match stop_child(&mut child).await {
+                Ok(()) => failure,
+                Err(error) => format!("{failure}; process cleanup failed: {error}"),
+            };
+            return command_hook_infra_failure(hook, event_name, failure);
+        }
     };
     if status.code() == Some(2) {
         let reason = nonempty_lossy(&stderr)
@@ -1068,20 +1061,16 @@ fn bounded_event_input(payload: &Value) -> Vec<u8> {
     bytes
 }
 
-async fn read_bounded_output<R: tokio::io::AsyncRead + Unpin>(reader: R, max: u64) -> Vec<u8> {
+async fn read_bounded_output<R: tokio::io::AsyncRead + Unpin>(
+    reader: Option<R>,
+    max: u64,
+) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let _ = reader.take(max + 1).read_to_end(&mut bytes).await;
-    if bytes.len() > max as usize {
+    if let Some(reader) = reader {
+        let _ = reader.take(max + 1).read_to_end(&mut bytes).await;
         bytes.truncate(max as usize);
     }
     bytes
-}
-
-async fn join_output_task(task: Option<tokio::task::JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    match task {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
-    }
 }
 
 fn nonempty_lossy(bytes: &[u8]) -> Option<String> {
@@ -1098,6 +1087,10 @@ fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+#[cfg(all(test, unix))]
+#[path = "command_lifecycle_tests.rs"]
+mod lifecycle_tests;
 
 #[cfg(test)]
 mod tests {

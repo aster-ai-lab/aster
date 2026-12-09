@@ -1603,6 +1603,54 @@ fn reconcile_finishes_cancelling_turn_after_grace() {
     );
 }
 
+#[test]
+fn prompt_completion_probe_only_arms_the_exact_live_driver_turn() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let session_id = acp::SessionId::new("prompt-status-session");
+    let prompt_id = "active-prompt";
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.session_id = Some(session_id.clone());
+        agent.session.current_prompt_id = Some(prompt_id.into());
+        agent.session.state = AgentState::TurnCancelling;
+    }
+    for (returned_id, stop) in [
+        ("old-prompt", Some("cancelled")),
+        (prompt_id, None),
+        (prompt_id, Some("cancelled")),
+    ] {
+        let completion = serde_json::value::to_raw_value(&serde_json::json!({
+            "sessionId": session_id.0.as_ref(),
+            "promptId": returned_id,
+            "stopReason": stop,
+        }))
+        .unwrap();
+        dispatch(
+            Action::TaskComplete(TaskResult::PromptCompletionProbed {
+                agent_id: id,
+                session_id: session_id.clone(),
+                prompt_id: prompt_id.into(),
+                result: Ok(Some(completion)),
+            }),
+            &mut app,
+        );
+        assert_eq!(
+            get_agent(&app, id).pending_turn_end_reconcile.is_some(),
+            returned_id == prompt_id && stop.is_some(),
+        );
+    }
+    app.agents
+        .get_mut(&id)
+        .unwrap()
+        .pending_turn_end_reconcile
+        .as_mut()
+        .unwrap()
+        .received_at = std::time::Instant::now() - TURN_END_RECONCILE_GRACE;
+    assert!(reconcile_overdue_turn_ends(&mut app).is_some());
+    assert!(get_agent(&app, id).session.state.is_idle());
+}
+
 /// The tick-arm reconcile drains the queue outside any dispatched action; the flush that follows it in
 /// the event loop must deliver a queued image's read failure on the active view and request a redraw.
 #[test]
@@ -1907,12 +1955,12 @@ fn reconcile_applies_stashed_running_adoption() {
 /// It skips the marker when a dedicated banner already explains the failure.
 #[test]
 fn reconcile_error_formats_marker_and_defers_to_banner() {
-    fn run(with_banner: bool) -> Option<String> {
+    fn run(state: AgentState, with_banner: bool) -> Option<String> {
         let mut app = test_app_with_agent();
         let id = AgentId(0);
         {
             let agent = app.agents.get_mut(&id).unwrap();
-            agent.session.state = AgentState::TurnRunning;
+            agent.session.state = state;
             agent.session.current_prompt_id = Some("pid-stuck".into());
             if with_banner {
                 agent.scrollback.push_block(RenderBlock::session_event(
@@ -1953,14 +2001,19 @@ fn reconcile_error_formats_marker_and_defers_to_banner() {
     }
 
     assert_eq!(
-        run(false).as_deref(),
+        run(AgentState::TurnRunning, false).as_deref(),
         Some("Request failed: boom. Try sending again."),
         "the raw agent_result must render as a formatted marker"
     );
     assert_eq!(
-        run(true),
+        run(AgentState::TurnRunning, true),
         None,
         "a dedicated banner must suppress the reconcile's TurnFailed marker"
+    );
+    assert_eq!(
+        run(AgentState::TurnCancelling, false).as_deref(),
+        Some("Request failed: boom. Try sending again."),
+        "the server failure must survive an outstanding cancel request"
     );
 }
 

@@ -1,12 +1,15 @@
 //! Recovery admission precedes model, MCP, document and filesystem activation.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use agent_client_protocol as acp;
 use aster_core::error::CodeError;
 use aster_core::session_folder::{resolve_workspace_session, InvalidSessionFacts};
 
 use super::{workspace_scope::canonical_workspace, AsterCodeAgent};
+
+pub(super) const RESUME_ADMISSION_WAIT: Duration = Duration::from_secs(10);
 
 impl AsterCodeAgent {
     pub(super) async fn resume_snapshot_store(
@@ -67,13 +70,17 @@ impl AsterCodeAgent {
             .map(|live| live.session.workspace().to_owned());
         let launch = self.launch.workspace.clone();
         let cwd = cwd.to_owned();
-        let permit = self
-            .catalog_queries
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                acp::Error::invalid_params().data("session catalog query already in progress")
-            })?;
+        // Distinct session loads can overlap. Serialize their bounded fact reads
+        // while leaving later replay and activation independent of the permit.
+        let permit = tokio::time::timeout(
+            RESUME_ADMISSION_WAIT,
+            self.catalog_queries.clone().acquire_owned(),
+        )
+        .await
+        .map_err(|_| {
+            acp::Error::invalid_params().data("session catalog query already in progress")
+        })?
+        .map_err(|_| acp::Error::internal_error().data("session catalog admission closed"))?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let workspace = if let Some(bound) = bound {

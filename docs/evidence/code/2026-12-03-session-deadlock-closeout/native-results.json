@@ -1,0 +1,197 @@
+{
+  "base_commit": "522ae9c01f7f3e16bc73c6d33e856466d807d641",
+  "host": "macOS 27.2.1 arm64",
+  "rust": "1.97.1",
+  "pair": {
+    "cli_version": "aster 0.5.0 (522ae9c01f7f)",
+    "acp_version": "9.4.0",
+    "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+    "cli_sha256": "33b400172ca474af193a3efb5afad7983630cb25cb57575fae7d5d8226f9e538",
+    "acp_sha256": "753f8ca00f8856b046b4bbfdef7754fb957c339df49335e37300b5ee5c4b6e12"
+  },
+  "dual_terminal_signal_loss": {
+    "cancelled": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "terminal_recovered": "cancelled",
+      "original_receipt": "cancelled",
+      "original_effects": "complete",
+      "dropped_initial_rpc": true,
+      "dropped_initial_notification": true,
+      "queried_exact_original": true,
+      "late_original_rpc_after_followup": true,
+      "same_session": true,
+      "original_writes": 1,
+      "followup_writes": 1,
+      "late_write": false,
+      "pty": {
+        "cols": 108,
+        "rows": 30
+      }
+    },
+    "normal_end": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "terminal_recovered": "end_turn",
+      "original_receipt": "succeeded",
+      "original_effects": "complete",
+      "dropped_initial_rpc": true,
+      "dropped_initial_notification": true,
+      "queried_exact_original": true,
+      "late_original_rpc_after_followup": true,
+      "same_session": true,
+      "original_writes": 1,
+      "followup_writes": 1,
+      "late_write": false,
+      "pty": {
+        "cols": 108,
+        "rows": 30
+      }
+    }
+  },
+  "scheduler_single_slot": {
+    "before": {
+      "capacity": 1,
+      "before_explicit_release": {
+        "health": true,
+        "waiting_session_prompt_replied": false,
+        "other_session_info_replied": false,
+        "queued_stop": null,
+        "provider_calls": [
+          "active-provider"
+        ]
+      },
+      "active_stop": "end_turn",
+      "queued_stop": "cancelled",
+      "session_info_after_release": true,
+      "provider_calls": [
+        "active-provider",
+        "active-provider"
+      ]
+    },
+    "after": {
+      "capacity": 1,
+      "before_explicit_release": {
+        "health": true,
+        "waiting_session_prompt_replied": true,
+        "other_session_info_replied": true,
+        "queued_stop": "cancelled",
+        "provider_calls": [
+          "active-provider"
+        ]
+      },
+      "active_stop": "end_turn",
+      "queued_stop": "cancelled",
+      "session_info_after_release": true,
+      "provider_calls": [
+        "active-provider"
+      ]
+    }
+  },
+  "stdio": {
+    "saturated_before": {
+      "before_unblock": {
+        "milliseconds_since_peer_stdin_closed": 5002,
+        "exit": null,
+        "stdout_reader_paused": true,
+        "tool_receipts": [],
+        "late_file": false
+      },
+      "saturated_input_case": true,
+      "late_file_before_unblock": true,
+      "exit_after_peer_drains_stdout": 0,
+      "stdout_drain_to_exit_ms": 12025,
+      "source_build_id": "aster-cli-pair-v1:61fe33999042b09a1b9b66dfe887ac1e9cd0945e:aarch64-apple-darwin"
+    },
+    "saturated_after": {
+      "before_unblock": {
+        "milliseconds_since_peer_stdin_closed": 3658,
+        "exit": 1,
+        "stdout_reader_paused": true,
+        "tool_receipts": [
+          "cancelled"
+        ],
+        "late_file": false
+      },
+      "saturated_input_case": true,
+      "late_file_before_unblock": false,
+      "exit_after_peer_drains_stdout": 1,
+      "stdout_drain_to_exit_ms": 3659,
+      "source_build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "identity_bound_cancel_receipt": true,
+      "effect_completeness": "complete",
+      "reopened_same_session": true,
+      "provider_calls_on_load": 0,
+      "followup_writes": 1
+    },
+    "unsaturated_eof": {
+      "before_unblock": {
+        "milliseconds_since_peer_stdin_closed": 1151,
+        "exit": 0,
+        "stdout_reader_paused": true,
+        "tool_receipts": [
+          "cancelled"
+        ],
+        "late_file": false
+      },
+      "saturated_input_case": false,
+      "late_file_before_unblock": false,
+      "exit_after_peer_drains_stdout": 0,
+      "stdout_drain_to_exit_ms": 1151,
+      "source_build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "identity_bound_cancel_receipt": true,
+      "effect_completeness": "complete",
+      "reopened_same_session": true,
+      "provider_calls_on_load": 0,
+      "followup_writes": 1
+    },
+    "ordinary_eof": {
+      "before_unblock": {
+        "milliseconds_since_peer_stdin_closed": 134,
+        "exit": 0,
+        "stdout_reader_paused": true,
+        "tool_receipts": [
+          "cancelled"
+        ],
+        "late_file": false
+      },
+      "saturated_input_case": false,
+      "late_file_before_unblock": false,
+      "exit_after_peer_drains_stdout": 0,
+      "stdout_drain_to_exit_ms": 134,
+      "source_build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "identity_bound_cancel_receipt": true,
+      "effect_completeness": "complete",
+      "reopened_same_session": true,
+      "provider_calls_on_load": 0,
+      "followup_writes": 1
+    },
+    "slow_progress": {
+      "build_id": "aster-cli-pair-v1:595d4d52d7e3b4486aadbfd368f20df7bcf2e8ed:aarch64-apple-darwin",
+      "bytes": 4194353,
+      "elapsed_seconds": 5.613,
+      "complete_unicode_response": true,
+      "subsequent_health": true
+    }
+  },
+  "goal_recovery": {
+    "cancelled_durable_state": "cancelled",
+    "reopened_goal_resumable": false,
+    "confirmed_child_effect": {
+      "next_file": "continued",
+      "tick": "advance",
+      "terminal_guard": "completion_gate"
+    },
+    "unknown_child_effect": {
+      "next_file": null,
+      "tick": "reconcile",
+      "terminal_guard": "tool_effect_unresolved"
+    },
+    "malformed_fact": {
+      "cold_load_error": {
+        "code": -32602,
+        "message": "Session fact record is invalid. Automatic recovery stopped."
+      },
+      "prior_fact_bytes_preserved": true,
+      "pty_added_model_requests": 0
+    }
+  }
+}

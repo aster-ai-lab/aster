@@ -78,6 +78,7 @@ impl AgentView {
     }
     /// Unbind this view from its current session identity.
     pub(crate) fn unbind_session_id(&mut self) {
+        self.session_reload_failed = false;
         if self.session.session_id.take().is_some() {
             self.session_binding_epoch = self.session_binding_epoch.wrapping_add(1);
             self.deferred_subagent_finishes.clear();
@@ -151,6 +152,7 @@ impl AgentView {
             last_seen_event_seq: None,
             deferred_subagent_finishes: Default::default(),
             session_reload: None,
+            session_reload_failed: false,
             unexpected_replay_drops: 0,
             late_replay_until: None,
             terminal_prompt_ids: HashSet::new(),

@@ -107,7 +107,17 @@ pub(super) fn launch_owned_conversation(
     mode: run_admission::ExecutionMode,
     command_capable: bool,
 ) -> Result<OwnedObservation> {
-    let mut captured = OwnedConversationCapture::capture(session, command_capable)?;
+    let captured = OwnedConversationCapture::capture(session, command_capable)?;
+    launch_captured_conversation(session, lease, request, mode, captured)
+}
+
+pub(super) fn launch_captured_conversation(
+    session: &AgentSession,
+    lease: run_admission::RunAdmissionLease,
+    request: OwnedConversationRequest,
+    mode: run_admission::ExecutionMode,
+    mut captured: OwnedConversationCapture,
+) -> Result<OwnedObservation> {
     let cancellation = captured.preparation.cancellation.clone();
     let (handoff, start, original) =
         ExecutionCoordinator::prepare_original_handoff(session, lease, mode, cancellation.clone())?;

@@ -148,6 +148,47 @@ async fn existing_fact_record_is_admitted_without_activating_any_surface() {
 }
 
 #[tokio::test]
+async fn resume_waits_for_the_existing_catalog_permit_then_admits_the_record() {
+    let root = tempfile::tempdir().unwrap();
+    record(root.path(), "queued");
+    let agent = agent_without_model(root.path());
+    let permit = agent.catalog_queries.clone().try_acquire_owned().unwrap();
+    let mut admission = std::pin::pin!(agent.admit_resume("queued", root.path()));
+    tokio::select! {
+        biased;
+        _ = &mut admission => panic!("resume completed while the existing scan owned the permit"),
+        () = tokio::task::yield_now() => {}
+    }
+
+    drop(permit);
+    assert_eq!(
+        admission.await.unwrap(),
+        (root.path().canonicalize().unwrap(), None)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_catalog_wait_is_bounded_without_activating_the_session() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = agent_without_model(root.path());
+    let _permit = agent.catalog_queries.clone().try_acquire_owned().unwrap();
+    let started = tokio::time::Instant::now();
+    let error = agent
+        .admit_resume("waiting", root.path())
+        .await
+        .unwrap_err();
+    assert_eq!(started.elapsed(), super::resume::RESUME_ADMISSION_WAIT);
+    assert_eq!(
+        serde_json::to_value(error).unwrap(),
+        serde_json::to_value(
+            acp::Error::invalid_params().data("session catalog query already in progress"),
+        )
+        .unwrap()
+    );
+    assert!(!root.path().join(".aster").exists());
+}
+
+#[tokio::test]
 async fn a_legacy_record_without_a_snapshot_refuses_instead_of_creating_an_empty_session() {
     let root = tempfile::tempdir().expect("workspace");
     let path = record(root.path(), "existing");

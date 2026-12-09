@@ -261,7 +261,7 @@ pub async fn execute_owned_process(
     })
 }
 
-async fn stop_child(child: &mut Child) -> io::Result<()> {
+pub(crate) async fn stop_child(child: &mut Child) -> io::Result<()> {
     if child.try_wait()?.is_some() {
         return Ok(());
     }

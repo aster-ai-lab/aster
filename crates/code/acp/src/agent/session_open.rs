@@ -603,7 +603,7 @@ impl AsterCodeAgent {
                 if setup.host.knowledge_compile.is_none() {
                     self.attach_local_assets(&session, &setup.host, &asset_denies)?;
                 }
-                let mut live = LiveSession {
+                let live = LiveSession {
                     turn_started: std::sync::Mutex::new(None),
                     turn_started_ms: std::sync::Mutex::new(None),
                     session,
@@ -628,6 +628,25 @@ impl AsterCodeAgent {
             })
             .await
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+    }
+
+    pub(super) async fn publish_replacement(
+        &self,
+        session_id: String,
+        live: LiveSession,
+        reservation: OwnedMutexGuard<()>,
+        turn_permit: OwnedMutexGuard<()>,
+    ) -> acp::Result<OwnedMutexGuard<()>> {
+        let sessions = Arc::clone(&self.sessions);
+        // Core has committed the new owner. Keep both permits through publication
+        // even if the RPC stops waiting for its response.
+        tokio::spawn(async move {
+            sessions.lock().await.insert(session_id, Arc::new(live));
+            drop(reservation);
+            turn_permit
+        })
+        .await
+        .map_err(|error| acp::Error::internal_error().data(error.to_string()))
     }
 
     /// Register `open_local_asset` when the tenant catalog is non-empty.

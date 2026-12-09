@@ -580,6 +580,8 @@ pub(crate) const TURN_END_RECONCILE_GRACE: std::time::Duration = std::time::Dura
 /// The RPC response is the driver's only turn-state exit, and it can be lost in leader response routing / reconnect races.
 /// The loss left the TUI latched in `TurnCancelling` until a restart (Esc dead, prompts piling into a queue that never drains).
 pub(crate) fn reconcile_overdue_turn_ends(app: &mut AppView) -> Option<Vec<Effect>> {
+    use crate::app::turn_completion::TurnStopReason;
+
     let overdue: Vec<AgentId> = app
         .agents
         .iter()
@@ -621,12 +623,15 @@ pub(crate) fn reconcile_overdue_turn_ends(app: &mut AppView) -> Option<Vec<Effec
 
         fired = true;
         agent.terminal_prompt_ids.insert(pending.prompt_id.clone());
-        let was_cancelling = agent.session.state.is_cancelling()
-            || pending.stop_reason.as_deref() == Some("cancelled");
+        let was_cancelling = agent.session.state.is_cancelling();
+        let stop = match pending.stop_reason.as_deref() {
+            None if was_cancelling => TurnStopReason::Cancelled,
+            reason => TurnStopReason::from(reason),
+        };
         // Send-now cancel: suppress the marker (wire `cancelTrigger` wins, else the armed expectation)
         // Consumed every reconcile (no stale flag)
         let expected_send_now = agent.expect_send_now_cancel.take();
-        let send_now_cancel = was_cancelling
+        let send_now_cancel = stop == TurnStopReason::Cancelled
             && match pending.cancel_trigger.as_deref() {
                 Some(trigger) => trigger == "send_now",
                 None => expected_send_now.is_some(),
@@ -653,11 +658,6 @@ pub(crate) fn reconcile_overdue_turn_ends(app: &mut AppView) -> Option<Vec<Effec
         );
         agent.session.finish_turn(&mut agent.scrollback);
         let elapsed_ms = crate::app::turn_completion::duration_to_elapsed_ms(elapsed);
-        let stop = if was_cancelling {
-            crate::app::turn_completion::TurnStopReason::Cancelled
-        } else {
-            crate::app::turn_completion::TurnStopReason::from(pending.stop_reason.as_deref())
-        };
         let event = crate::app::turn_completion::terminal_marker(
             crate::app::turn_completion::TerminalMarkerInput {
                 stop,
@@ -667,7 +667,7 @@ pub(crate) fn reconcile_overdue_turn_ends(app: &mut AppView) -> Option<Vec<Effec
                 cancel_trigger: pending.cancel_trigger.as_deref(),
                 cancellation_category: pending.cancellation_category.as_deref(),
                 error_kind: pending.error_kind,
-                error_banner_present: !was_cancelling
+                error_banner_present: stop == TurnStopReason::Error
                     && crate::app::dispatch::scrollback_has_recent_error_banner(&agent.scrollback),
             },
         );

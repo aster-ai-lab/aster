@@ -779,6 +779,8 @@ pub struct AgentView {
         crate::app::deferred_subagent_finishes::DeferredSubagentFinishes,
     /// Open reconnect reload window, if any. See [`SessionReload`].
     pub(crate) session_reload: Option<SessionReload>,
+    /// A failed reconnect keeps the local queue parked until a reload is confirmed.
+    pub(crate) session_reload_failed: bool,
     /// Unexpected-replay drops since the last reload window opened. Gates the drop log to one `warn!` per incident (a late replay is one line per event, thousands for a large transcript).
     /// drop log to one `warn!` per incident (a late replay is one line per
     /// event, thousands for a large transcript).

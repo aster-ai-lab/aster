@@ -146,9 +146,25 @@ impl SessionPermissions {
     }
 }
 
+impl AsterCodeAgent {
+    pub(super) async fn update_session_posture(
+        &self,
+        session_id: &str,
+        posture: PermissionPosture,
+        extra_denies: Vec<String>,
+    ) -> acp::Result<()> {
+        let sessions = self.sessions.lock().await;
+        let live = sessions
+            .get(session_id)
+            .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
+        let _reservation = live.turn_queue.reserve_replacement()?;
+        live.set_posture(posture, extra_denies)
+    }
+}
+
 impl LiveSession {
     pub(super) fn set_posture(
-        &mut self,
+        &self,
         posture: PermissionPosture,
         extra_denies: Vec<String>,
     ) -> acp::Result<()> {

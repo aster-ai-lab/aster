@@ -1,0 +1,29 @@
+{
+  "mode": "fullscreen",
+  "pty_columns": 108,
+  "pty_rows": 30,
+  "host": "macOS arm64",
+  "injection": "withhold exactly the first acknowledged session/prompt terminal RPC reply while forwarding other ACP messages",
+  "released_pair": {
+    "build_id": "aster-cli-pair-v1:6b491f767f3d84d3a584fd640e9adb0ddd3d7528:aarch64-apple-darwin",
+    "cancelled_receipt": "cancelled",
+    "effects": "complete",
+    "completed_notifications_received": 0,
+    "health_responses_received": 1,
+    "followup_dispatched": false,
+    "recover_rejected": true,
+    "last_cancelling_frame_seconds": 28
+  },
+  "local_audit_pair": {
+    "build_id": "aster-cli-pair-v1:61fe33999042b09a1b9b66dfe887ac1e9cd0945e:aarch64-apple-darwin",
+    "cancelled_receipt": "cancelled",
+    "effects": "complete",
+    "completed_notifications_received": 2,
+    "prompt_requests": 2,
+    "old_reply_delivered_after_followup_admitted": true,
+    "same_session": true,
+    "original_writes": 1,
+    "followup_writes": 1,
+    "late_write": false
+  }
+}

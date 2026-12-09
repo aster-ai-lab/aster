@@ -138,6 +138,7 @@ impl Drop for WaitingSlot<'_> {
 #[derive(Default)]
 struct TurnQueue {
     lock: Arc<tokio::sync::Mutex<()>>,
+    replacement: Arc<tokio::sync::Mutex<()>>,
     waiting: std::sync::atomic::AtomicUsize,
 }
 
@@ -175,6 +176,12 @@ impl TurnQueue {
     async fn acquire_owned(self: &Arc<Self>) -> Option<OwnedMutexGuard<()>> {
         let slot = self.reserve()?;
         Some(self.lock_reserved(slot).await)
+    }
+
+    fn reserve_replacement(&self) -> acp::Result<OwnedMutexGuard<()>> {
+        Arc::clone(&self.replacement)
+            .try_lock_owned()
+            .map_err(|_| acp::Error::invalid_params().data("session replacement is in progress"))
     }
 }
 
@@ -304,6 +311,7 @@ struct TurnGeneration {
     number: u64,
     prompt_id: Option<String>,
     follow_up: Option<follow_up::TurnFollowUp>,
+    completed_prompts: std::collections::VecDeque<(String, serde_json::Value)>,
 }
 
 /// Inputs shared by session creation and in-place replacement. Keeping one
@@ -612,7 +620,7 @@ pub struct AsterCodeAgent {
     catalog_queries: Arc<tokio::sync::Semaphore>,
     /// `Arc`-shared with the sampling consent consumer, which resolves a
     /// server's owning session before asking a question.
-    sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
+    sessions: Arc<Mutex<HashMap<String, Arc<LiveSession>>>>,
     /// Load markers for sessions not yet in `sessions`.
     session_loads: Arc<InflightSessionLoads>,
     model_id: Mutex<String>,

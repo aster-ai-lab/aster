@@ -24,6 +24,7 @@
       "aster/memory/flush",
       "aster/memory/dream",
       "aster/session/info",
+      "aster/session/prompt_status/v1",
       "aster/session/list",
       "aster/session/delete",
       "aster/permission_posture",

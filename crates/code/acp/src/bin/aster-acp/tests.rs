@@ -1,5 +1,185 @@
 use super::*;
 
+#[tokio::test]
+async fn stdio_eof_preserves_buffered_input_and_the_protocol_result() {
+    use tokio::io::AsyncReadExt as _;
+    use tokio_util::compat::FuturesAsyncReadCompatExt as _;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mut peer, source) = tokio::io::duplex(64);
+            tokio::io::AsyncWriteExt::write_all(&mut peer, b"last frame\n")
+                .await
+                .unwrap();
+            drop(peer);
+            let (input, input_closed) = track_stdio_input(source);
+            let mut input = input.compat();
+            let result = wait_for_stdio(
+                async {
+                    let mut bytes = Vec::new();
+                    input.read_to_end(&mut bytes).await.unwrap();
+                    assert_eq!(bytes, b"last frame\n");
+                    Err(acp::Error::invalid_params().data("protocol result"))
+                },
+                input_closed,
+                std::future::pending(),
+            )
+            .await;
+            assert_eq!(result.unwrap_err().data.unwrap(), "protocol result");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stdio_eof_releases_a_blocked_output_while_the_peer_stays_open() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (peer_input, source) = tokio::io::duplex(64);
+            let (_input, input_closed) = track_stdio_input(source);
+            let (mut peer_output, mut output) = tokio::io::duplex(16);
+            let written = std::cell::Cell::new(false);
+            let connection = wait_for_stdio(
+                async {
+                    output.write_all(&[42; 1024]).await.unwrap();
+                    written.set(true);
+                    Ok(())
+                },
+                input_closed,
+                std::future::pending(),
+            );
+            tokio::pin!(connection);
+            tokio::select! {
+                result = peer_output.read_u8() => assert_eq!(result.unwrap(), 42),
+                _ = &mut connection => panic!("the connection ended before peer stdin closed"),
+            }
+            drop(peer_input);
+            tokio::time::timeout(Duration::from_secs(3), &mut connection)
+                .await
+                .expect("closed stdin must end the blocked connection")
+                .unwrap();
+            assert!(!written.get());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stdio_write_stall_ends_connection_when_saturated_input_hides_eof() {
+    use tokio::io::AsyncWriteExt as _;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mut peer_input, source) = tokio::io::duplex(1024);
+            let (_input, input_closed) = track_stdio_input(source);
+            peer_input.write_all(&b"{}\n".repeat(96)).await.unwrap();
+            drop(peer_input);
+
+            let (_peer_output, output) = tokio::io::duplex(16);
+            let (mut output, _, monitor) = stdio_output::monitor(output, Duration::from_millis(50));
+            let result = tokio::time::timeout(
+                Duration::from_secs(3),
+                wait_for_stdio(
+                    async move {
+                        output.write_all(&[42; 1024]).await.unwrap();
+                        Ok(())
+                    },
+                    input_closed,
+                    monitor,
+                ),
+            )
+            .await
+            .expect("a blocked writer must time out without reading stdin");
+            assert_eq!(
+                result.unwrap_err().data.unwrap(),
+                "ACP stdout stopped making progress"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stdio_write_progress_resets_stall_deadline() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (_input_alive, input_closed) = oneshot::channel();
+    let (mut peer, output) = tokio::io::duplex(1);
+    let idle_limit = Duration::from_millis(250);
+    let (mut output, _, monitor) = stdio_output::monitor(output, idle_limit);
+    let started = tokio::time::Instant::now();
+    let (result, bytes) = tokio::join!(
+        wait_for_stdio(
+            async move {
+                output.write_all(b"progress").await.unwrap();
+                Ok(())
+            },
+            input_closed,
+            monitor,
+        ),
+        async {
+            let mut bytes = Vec::new();
+            for _ in b"progress" {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                bytes.push(peer.read_u8().await.unwrap());
+            }
+            bytes
+        },
+    );
+    assert!(started.elapsed() > idle_limit);
+    assert_eq!(bytes, b"progress");
+    result.unwrap();
+}
+
+#[tokio::test]
+async fn stdio_flush_failure_ends_connection_with_no_more_requests() {
+    use tokio::io::AsyncWriteExt as _;
+
+    let (_input_alive, input_closed) = oneshot::channel();
+    let (peer, output) = tokio::io::duplex(64);
+    drop(peer);
+    let output = tokio::io::BufWriter::new(output);
+    let (mut output, _, monitor) = stdio_output::monitor(output, STDIO_WRITE_STALL_LIMIT);
+    let sent = std::cell::Cell::new(false);
+    let result = tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_for_stdio(
+            async {
+                output.write_all(b"last frame\n").await.unwrap();
+                sent.set(true);
+                std::future::pending().await
+            },
+            input_closed,
+            monitor,
+        ),
+    )
+    .await
+    .expect("must observe a final frame's write error without another request");
+    assert!(sent.get());
+    assert_eq!(result.unwrap_err().data.unwrap(), "broken pipe");
+}
+
+#[tokio::test]
+async fn stdio_watched_output_preserves_utf8_at_chunk_boundary() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_util::compat::FuturesAsyncWriteCompatExt as _;
+
+    let (mut peer, output) = tokio::io::duplex(8 * 1024);
+    let (output, _output_stalled) = aster_acp_lib::RetryTransientWrite::new(output.compat_write())
+        .with_stall_watch(STDIO_WRITE_STALL_LIMIT);
+    let mut output = output.compat_write();
+    let text = "a".repeat(4095) + "🧪\n";
+    let written = output.write(text.as_bytes()).await.unwrap();
+    let mut prefix = vec![0; written];
+    peer.read_exact(&mut prefix).await.unwrap();
+    assert_eq!(written, 4095);
+    assert!(std::str::from_utf8(&prefix).is_ok());
+    output.write_all(&text.as_bytes()[written..]).await.unwrap();
+    let mut rest = vec![0; text.len() - written];
+    peer.read_exact(&mut rest).await.unwrap();
+    prefix.extend(rest);
+    assert_eq!(prefix, text.as_bytes());
+}
+
 fn parse(args: &[&str]) -> Result<Args> {
     parse_args_from(args.iter().map(|arg| arg.to_string()))
 }

@@ -1,0 +1,31 @@
+108x30 cursor 26 6
+
+  mock/gpt │ ● fix/s1-issues-360-361-362 /V/G/a/t/i/s/f/s/fixture-jmocy1hl/workspace                13 / ?
+
+
+     ❯ STALL-FOLLOWUP                                                                            3:18 PM
+
+
+     ◆ Run printf continued >> continued.txt
+                                                                                                           █
+     STALL-FOLLOWUP-DONE.                                                                        3:18 PM   █
+                                                                                                           █
+     unverified                                                                                            █
+                                                                                                           █
+     Worked for 0.4s                                                                                       █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+
+
+   →  Add a follow-up
+
+  Σ 90 tokens                                                                             mock/gpt · YOLO
+
+  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

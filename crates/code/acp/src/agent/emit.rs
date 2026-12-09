@@ -107,6 +107,59 @@ impl AsterCodeAgent {
         }
     }
 
+    pub(super) async fn emit_prompt_complete(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        generation: u64,
+        response: &acp::Result<acp::PromptResponse>,
+    ) {
+        let (stop_reason, detail, kind) = match response {
+            Ok(reply) => (serde_json::json!(reply.stop_reason), None, None),
+            Err(error) => {
+                let data = error.data.as_ref();
+                let detail = data
+                    .and_then(|data| data.as_str().or_else(|| data.get("message")?.as_str()))
+                    .unwrap_or(&error.message);
+                let kind = data.and_then(|data| data.get("kind")?.as_str());
+                (serde_json::json!("error"), Some(detail), kind)
+            }
+        };
+        let payload = serde_json::json!({
+            "sessionId": session_id,
+            "promptId": prompt_id,
+            "stopReason": stop_reason,
+            "agentResult": detail.map(|text| &text[..text.floor_char_boundary(4096)]),
+            "errorKind": kind,
+        });
+        if let Some(turn) = self.turn_generation.lock().await.get_mut(session_id) {
+            if turn.number != generation && turn.prompt_id.as_deref() == Some(prompt_id) {
+                return;
+            }
+            // Queued generations can advance before the previous prompt's
+            // response is observed. Keep a bounded history of exact receipts.
+            const COMPLETED_PROMPT_LIMIT: usize = MAX_QUEUED_PROMPTS + 1;
+            if prompt_id.len() <= 4096 {
+                turn.completed_prompts
+                    .push_back((prompt_id.to_owned(), payload.clone()));
+                if turn.completed_prompts.len() > COMPLETED_PROMPT_LIMIT {
+                    turn.completed_prompts.pop_front();
+                }
+            }
+        }
+        let Some(client) = self.client.borrow().clone() else {
+            return;
+        };
+        if let Ok(raw) = serde_json::value::to_raw_value(&payload) {
+            let _ = client
+                .ext_notification(acp::ExtNotification::new(
+                    "aster/session/prompt_complete",
+                    raw.into(),
+                ))
+                .await;
+        }
+    }
+
     fn notification_meta(&self, session_id: &acp::SessionId) -> acp::Meta {
         let mut meta = acp::Meta::new();
         // Pager uses these for Thinking pre-create and turn-duration chrome.

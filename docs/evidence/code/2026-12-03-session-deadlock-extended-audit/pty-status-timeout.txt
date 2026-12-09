@@ -1,0 +1,31 @@
+108x30 cursor 26 6
+
+  ● fix/s1-issues-360-361-362 /V/G/a/t/i/s/f/s/fixture-jmocy1hl/workspace                           13 / ?
+
+
+     ❯ STALL-CASE                                                                                3:18 PM
+
+
+     ◆ Run printf began >> began.txt; /bin/sleep 55; printf late > late.txt  571ms
+     ◆ Thinking…
+
+     Turn status timed out. Reopen the session to check recovery.
+
+
+
+
+
+
+
+
+
+
+
+    ⠙ Cancelling… 16s                                                                      turn 16s [stop]
+
+
+   →  Add a follow-up
+
+  Σ 36 tokens                                                                             mock/gpt · YOLO
+
+  Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts

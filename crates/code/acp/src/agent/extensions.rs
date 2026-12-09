@@ -554,12 +554,8 @@ impl AsterCodeAgent {
             }
             None => {}
         }
-        self.sessions
-            .lock()
-            .await
-            .get_mut(session_id)
-            .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?
-            .set_posture(posture, extra)?;
+        self.update_session_posture(session_id, posture, extra)
+            .await?;
         let posture_name = posture.as_str();
         self.emit_permission_mode(acp::SessionId::new(session_id), posture)
             .await;
@@ -600,7 +596,14 @@ impl AsterCodeAgent {
             .get("cwd")
             .and_then(|value| value.as_str())
             .map(str::to_string);
-        let live = self.sessions.lock().await.remove(session_id);
+        let live = {
+            let mut sessions = self.sessions.lock().await;
+            let _reservation = sessions
+                .get(session_id)
+                .map(|live| live.turn_queue.reserve_replacement())
+                .transpose()?;
+            sessions.remove(session_id)
+        };
         let workspace = live.as_ref().map(|live| live.workspace.clone());
         if let Some(live) = live {
             live.session.close().await;

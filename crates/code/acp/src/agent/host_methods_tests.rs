@@ -189,10 +189,13 @@ struct WireFixture {
 }
 
 async fn wire_fixture() -> WireFixture {
-    Box::pin(wire_fixture_with_policy(None)).await
+    Box::pin(wire_fixture_with(None, None)).await
 }
 
-async fn wire_fixture_with_policy(work_policy: Option<aster_core::WorkPolicyV1>) -> WireFixture {
+async fn wire_fixture_with(
+    work_policy: Option<aster_core::WorkPolicyV1>,
+    hook: Option<Arc<dyn aster_core::hooks::HookExecutor>>,
+) -> WireFixture {
     let root = tempfile::tempdir().unwrap();
     let mut launch = test_launch(Some(root.path().join("sessions")));
     launch.workspace = root.path().to_path_buf();
@@ -221,6 +224,9 @@ async fn wire_fixture_with_policy(work_policy: Option<aster_core::WorkPolicyV1>)
     if let Some(policy) = work_policy {
         options = options.with_work_policy(policy);
     }
+    if let Some(hook) = hook {
+        options = options.with_hook_executor(hook);
+    }
     let source = core
         .session_async(root.path().display().to_string(), Some(options))
         .await
@@ -229,7 +235,9 @@ async fn wire_fixture_with_policy(work_policy: Option<aster_core::WorkPolicyV1>)
     let original = {
         let mut sessions = host.sessions.lock().await;
         std::mem::replace(
-            &mut sessions.get_mut(&session_id).unwrap().session,
+            &mut Arc::get_mut(sessions.get_mut(&session_id).unwrap())
+                .unwrap()
+                .session,
             Arc::clone(&source),
         )
     };
@@ -568,7 +576,7 @@ async fn transcript_page_and_tooling_use_core_identity_and_actual_definitions() 
 #[tokio::test]
 async fn prefix_fork_preserves_source_and_returns_only_the_verified_child_prefix() {
     let policy = crate::engineering::named_policy("engineering-v1").unwrap();
-    let fixture = wire_fixture_with_policy(Some(policy.clone())).await;
+    let fixture = wire_fixture_with(Some(policy.clone()), None).await;
     let page = ext(
         &fixture.host,
         HostMethod::SessionTranscriptPage.as_str(),
@@ -699,6 +707,101 @@ async fn prefix_fork_child_load_replaces_the_registered_owner_and_preserves_hist
             .source_cut,
         serde_json::from_value(page["page"]["source_cut"].clone()).unwrap()
     );
+}
+
+#[derive(Debug, Default)]
+struct ReplacementCloseBarrier {
+    entered: Notify,
+    release: Notify,
+}
+
+#[async_trait::async_trait]
+impl aster_core::hooks::HookExecutor for ReplacementCloseBarrier {
+    async fn fire(&self, event: &aster_core::hooks::HookEvent) -> aster_core::hooks::HookResult {
+        if matches!(event, aster_core::hooks::HookEvent::SessionEnd(_)) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        aster_core::hooks::HookResult::continue_()
+    }
+}
+
+#[tokio::test]
+async fn live_replacement_keeps_siblings_responsive_and_rejects_conflicting_mutation() {
+    use std::time::Duration;
+
+    for reload in [true, false] {
+        let barrier = Arc::new(ReplacementCloseBarrier::default());
+        let fixture = Box::pin(wire_fixture_with(None, Some(barrier.clone()))).await;
+        let sibling = fixture
+            .host
+            .new_session(acp::NewSessionRequest::new(fixture.root.path()))
+            .await
+            .unwrap()
+            .session_id;
+        let model = fixture.host.sessions.lock().await[&fixture.session_id]
+            .model_id
+            .clone();
+        let mut replacement = std::pin::pin!(async {
+            if reload {
+                fixture
+                    .host
+                    .load_session(acp::LoadSessionRequest::new(
+                        fixture.session_id.clone(),
+                        fixture.root.path(),
+                    ))
+                    .await?;
+            } else {
+                fixture
+                    .host
+                    .set_session_model(acp::SetSessionModelRequest::new(
+                        fixture.session_id.clone(),
+                        model,
+                    ))
+                    .await?;
+            }
+            Ok::<_, acp::Error>(())
+        });
+        tokio::select! {
+            entered = tokio::time::timeout(Duration::from_secs(5), barrier.entered.notified()) => {
+                entered.expect("the original close must enter the hook");
+            }
+            result = &mut replacement => panic!("replacement returned before old close: {result:?}"),
+        }
+
+        let mode = || acp::SetSessionModeRequest::new(fixture.session_id.clone(), "plan");
+        let controls = tokio::time::timeout(Duration::from_secs(2), async {
+            let info = ext(
+                &fixture.host,
+                HostMethod::SessionInfo.as_str(),
+                json!({"sessionId": sibling.0.as_ref()}),
+            )
+            .await;
+            let mode_result = fixture.host.set_session_mode(mode()).await;
+            let delete = ext(
+                &fixture.host,
+                HostMethod::SessionDelete.as_str(),
+                json!({"sessionId": fixture.session_id}),
+            )
+            .await;
+            (info, mode_result, delete)
+        })
+        .await;
+        barrier.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), replacement)
+            .await
+            .unwrap()
+            .unwrap();
+        let (info, mode_result, delete) = controls.expect("sibling info must not wait for close");
+        assert!(info.is_ok(), "{info:?}");
+        for error in [mode_result.unwrap_err(), delete.unwrap_err()] {
+            assert_eq!(
+                error.data,
+                Some(json!("session replacement is in progress"))
+            );
+        }
+        fixture.host.set_session_mode(mode()).await.unwrap();
+    }
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 //!
 //! A thin `tokio::select!` loop. All input routing, rendering, and state management is delegated to [`AppView`].
 //! The event loop only handles IO: terminal events, the ACP channel, spawned task results, animation ticks, and hot-reloadable config changes.
-use super::actions::{Action, Effect, TaskResult};
+use super::actions::{Action, Effect, PromptCompletionProbeError, TaskResult};
 use super::app_view::{
     ActiveView, AppView, AuthState, InputOutcome, PasteProvenance, TrustState, VoiceState,
 };
@@ -244,44 +244,24 @@ pub(crate) struct RunResult {
     /// See `/minimal` and `/fullscreen`.
     pub relaunch: Option<super::app_view::ScreenModeRelaunch>,
 }
-/// In-flight reconnect re-initialization, tied to the agents whose reload windows it opened.
-/// Completion lands on them even if the user switches views (or closes one) while the re-init runs.
+/// Tracks the reload windows still open on this connection generation.
 struct ReconnectReinit {
-    rx: tokio::sync::oneshot::Receiver<ReinitOutcome>,
-    /// Agents being reloaded, active tab first; empty when the reconnect happened with no open sessions (init/auth are still re-run).
+    rx: tokio::sync::mpsc::UnboundedReceiver<ReconnectUpdate>,
     agent_ids: Vec<super::agent::AgentId>,
-    /// Reconnect generation that opened the reload windows.
     generation: u64,
+    task: tokio::task::AbortHandle,
 }
-/// Result of a reconnect re-initialization task.
-struct ReinitOutcome {
-    /// Whether initialize/authenticate succeeded; when false no load was attempted and `loads` is empty (every window finalizes as failed).
-    init_ok: bool,
-    loads: Vec<AgentLoadOutcome>,
+
+enum ReconnectUpdate {
+    Initialized,
+    Loaded {
+        agent_id: super::agent::AgentId,
+        result: Result<acp::LoadSessionResponse, String>,
+    },
 }
-/// Per-agent `session/load` outcome from the re-init task.
-struct AgentLoadOutcome {
-    agent_id: super::agent::AgentId,
-    success: bool,
-    failure_reason: Option<String>,
-    /// `aster/runningPromptId` from the reload response: the turn another client is driving mid-reconnect.
-    /// Adopted at finalize (mirrors the `SessionLoaded` adoption in `dispatch.rs`).
-    running_prompt_id: Option<String>,
-    /// Persistent-memory implementation pinned by the re-spawned actor.
-    memory_mode: Option<aster_shell::config::MemoryMode>,
-    /// True when the reloaded session fact log ends in an interrupted resumable turn.
-    interrupted_turn_resumable: bool,
-    /// True when the reloaded session stopped across an ambiguous prepared tool boundary.
-    interrupted_turn_unresolved_tool: bool,
-    /// True when the reloaded session has an active durable `/goal` ready to resume.
-    active_goal_resumable: bool,
-}
-type ReconnectLoadState = (
-    bool,
-    Option<String>,
-    Option<aster_shell::config::MemoryMode>,
-    Option<String>,
-);
+
+const RECONNECT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Fields of the reconnect `session/load`, derived from the agent being reloaded.
 /// `None` when the agent has no session yet.
 struct ReconnectLoadPlan {
@@ -342,28 +322,191 @@ fn plan_reconnect_load(
         meta,
     })
 }
-/// Resolve the two post-reconnect restore outcomes from the per-agent `session/load` results.
-///
-/// - `all_restored` (AND across every reloaded tab, plus `init_ok`) drives the user-facing toast: it reports whether the WHOLE reconnect came back.
-/// - `active_restored` is per-agent: the ACTIVE tab's OWN reload succeeded.
-///   It gates that tab's post-reconnect queue drain.
-///   Gating the drain on `all_restored` would let one failed background tab strand prompts queued on a healthy active tab.
-///   The drain (`dispatch_drain_queue`) only ever touches the active agent, so a background failure has no bearing on it.
-///
-/// An agent in `pending_agent_ids` but absent from `loads` is treated as failed.
-fn reconnect_restore_outcome(
-    init_ok: bool,
-    pending_agent_ids: &[super::agent::AgentId],
-    loads: &std::collections::HashMap<super::agent::AgentId, ReconnectLoadState>,
-    active_agent_id: Option<super::agent::AgentId>,
-) -> (bool, bool) {
-    let load_ok =
-        |id: &super::agent::AgentId| -> bool { loads.get(id).is_some_and(|(ok, ..)| *ok) };
-    let all_restored = init_ok && pending_agent_ids.iter().all(load_ok);
-    let active_restored = init_ok
-        && active_agent_id.is_some_and(|aid| pending_agent_ids.contains(&aid) && load_ok(&aid));
-    (all_restored, active_restored)
+/// Initialize the transport once, then report each tab as soon as its own replay completes.
+async fn reinitialize_connection(
+    acp_tx: aster_acp_lib::AcpAgentTx,
+    init_template: crate::acp::ReconnectInitializeTemplate,
+    load_plans: Vec<(super::agent::AgentId, ReconnectLoadPlan)>,
+    updates: tokio::sync::mpsc::UnboundedSender<ReconnectUpdate>,
+) {
+    let initialized = tokio::time::timeout(RECONNECT_REQUEST_TIMEOUT, async {
+        let mut echo_meta = init_template.capabilities_meta.unwrap_or_default();
+        echo_meta.insert(
+            aster_shell::session::USER_MESSAGE_ECHO_CAPABILITY.to_owned(),
+            serde_json::Value::Bool(true),
+        );
+        let init_meta = init_template.init_meta.unwrap_or_else(|| {
+            serde_json::json!({
+                "clientType": PAGER_CLIENT_TYPE,
+                "clientVersion": PAGER_CLIENT_VERSION,
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+        });
+        let init_req = acp::InitializeRequest::new(acp::ProtocolVersion::V1)
+            .client_capabilities(
+                acp::ClientCapabilities::new()
+                    .fs(acp::FileSystemCapabilities::new()
+                        .read_text_file(init_template.fs_read)
+                        .write_text_file(init_template.fs_write))
+                    .terminal(init_template.terminal)
+                    .meta(Some(echo_meta)),
+            )
+            .meta(Some(init_meta));
+        acp_send(init_req, &acp_tx).await?;
+        let auth_req = acp::AuthenticateRequest::new(acp::AuthMethodId::new(
+            crate::obf::auth::CACHED_TOKEN!(),
+        ));
+        if let Err(error) = acp_send(auth_req, &acp_tx).await {
+            tracing::warn!(%error, "reconnect: re-authenticate failed");
+        }
+        Ok::<(), acp::Error>(())
+    })
+    .await;
+    match initialized {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::error!(%error, "reconnect: re-initialize failed");
+            return;
+        }
+        Err(_) => {
+            tracing::error!("reconnect: re-initialize timed out");
+            return;
+        }
+    }
+    if updates.send(ReconnectUpdate::Initialized).is_err() {
+        return;
+    }
+
+    let mut loads = JoinSet::new();
+    for (agent_id, plan) in load_plans {
+        let acp_tx = acp_tx.clone();
+        loads.spawn(async move {
+            let result = tokio::time::timeout(RECONNECT_REQUEST_TIMEOUT, async {
+                let mcp_servers = effects::discover_mcp_servers(plan.cwd.clone()).await;
+                let load_req = acp::LoadSessionRequest::new(plan.session_id, plan.cwd)
+                    .mcp_servers(mcp_servers)
+                    .meta(plan.meta.as_object().cloned());
+                acp_send(load_req, &acp_tx).await
+            })
+            .await;
+            let result = match result {
+                Ok(Ok(response)) => Ok(response),
+                Ok(Err(error)) => {
+                    tracing::error!(%error, ?agent_id, "reconnect: reload session failed");
+                    Err(effects::sanitize_user_error(&error.to_string()))
+                }
+                Err(_) => {
+                    tracing::warn!(?agent_id, "reconnect: reload session timed out");
+                    Err("Session reload timed out. Kept the existing transcript.".to_owned())
+                }
+            };
+            ReconnectUpdate::Loaded { agent_id, result }
+        });
+    }
+    while let Some(load) = loads.join_next().await {
+        match load {
+            Ok(update) => {
+                if updates.send(update).is_err() {
+                    return;
+                }
+            }
+            Err(error) => tracing::error!(%error, "reconnect: reload task stopped"),
+        }
+    }
 }
+
+fn abort_pending_reconnect(app: &mut AppView, pending: ReconnectReinit, reason: Option<&str>) {
+    pending.task.abort();
+    restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
+    for id in pending.agent_ids {
+        if let Some(agent) = app.agents.get_mut(&id)
+            && agent.finish_session_reload(pending.generation, false)
+            && let Some(reason) = reason
+        {
+            agent.session_reload_failed = true;
+            agent
+                .scrollback
+                .push_block(crate::scrollback::block::RenderBlock::system(reason));
+        }
+    }
+}
+
+fn apply_reconnect_load(
+    app: &mut AppView,
+    agent_id: super::agent::AgentId,
+    generation: u64,
+    result: Result<acp::LoadSessionResponse, String>,
+) -> Vec<Effect> {
+    use crate::scrollback::block::RenderBlock;
+
+    let is_active = app.active_view == ActiveView::Agent(agent_id);
+    restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
+    let Some(agent) = app.agents.get_mut(&agent_id) else {
+        return Vec::new();
+    };
+    let running_prompt_id = result
+        .as_ref()
+        .ok()
+        .and_then(|response| effects::parse_session_load_running_prompt_id(response.meta.as_ref()));
+    let has_live_turn = running_prompt_id.is_some();
+    if !agent.finalize_reload_and_maybe_adopt(generation, result.is_ok(), running_prompt_id) {
+        return Vec::new();
+    }
+    agent.crash_interrupted_turn = false;
+    agent.session_reload_failed = result.is_err();
+    let response = match result {
+        Ok(response) => response,
+        Err(reason) => {
+            agent.scrollback.push_block(RenderBlock::system(reason));
+            return Vec::new();
+        }
+    };
+    agent.memory_mode = effects::parse_session_memory_mode(response.meta.as_ref());
+    if !has_live_turn {
+        let (interrupted, unresolved_tool, active_goal) =
+            effects::parse_session_load_resume_flags(response.meta.as_ref());
+        if unresolved_tool {
+            agent.scrollback.push_block(RenderBlock::system(
+                super::error_display::unresolved_tool_restore_notice(),
+            ));
+        } else if (interrupted || active_goal)
+            && agent.crash_auto_resume_count < 3
+            && let Some(session_id) = agent.session.session_id.clone()
+        {
+            agent.crash_auto_resume_count += 1;
+            let prompt_id = uuid::Uuid::new_v4().to_string();
+            agent.note_self_originated_prompt(&prompt_id);
+            agent.begin_local_turn(&prompt_id);
+            agent.session.tracker.clear_user_echo_skip();
+            if is_active {
+                app.show_toast("Connection restored. Resuming interrupted work...");
+            }
+            return vec![if active_goal {
+                Effect::SendPrompt {
+                    agent_id,
+                    session_id,
+                    text: "/goal resume".to_owned(),
+                    prompt_id,
+                    skill_token_ranges: Vec::new(),
+                }
+            } else {
+                Effect::ResumeInterruptedTurn {
+                    agent_id,
+                    session_id,
+                    prompt_id,
+                }
+            }];
+        }
+    }
+    if is_active {
+        app.show_toast("Session restored. In-progress tools and terminals were lost.");
+        return dispatch::dispatch(Action::DrainQueue, app);
+    }
+    Vec::new()
+}
+
 /// Compute the folder-trust verdict for the session cwd and seed [`AppView::trust_state`].
 /// Pager-side mirror of the agent's resolve.
 /// Reads the local store, scans for repo-local code-exec config, and runs the pure [`decide`](aster_workspace::folder_trust::decide) precedence.
@@ -1692,6 +1835,9 @@ pub(crate) async fn run(
     let voice_auth_factory = connection.auth_manager.clone();
     let mut tick_interval = tick_interval;
     let mut animation_tick_at: Option<Instant> = None;
+    const PROMPT_STATUS_POLL_INTERVAL: Duration = Duration::from_secs(5);
+    let mut next_prompt_status_poll = Instant::now() + PROMPT_STATUS_POLL_INTERVAL;
+    let mut prompt_status_requests = std::collections::HashMap::<_, PromptStatusRequest>::new();
     let ack_deadlines = crate::app::prompt_ack::PromptAckDeadlines::from_process_env();
     let mut gboom_keyboard_pushed = false;
     let mut cursor_color_on_wire = crate::theme::cursor_color_escape();
@@ -1909,7 +2055,6 @@ pub(crate) async fn run(
     app.scroll_state.set_redraw_cadence(scroll_cadence);
     const ACP_DRAIN_BATCH_MAX: usize = 32;
     let mut reconnect_reinit: Option<ReconnectReinit> = None;
-    let mut reconnect_abort_handle: Option<tokio::task::AbortHandle> = None;
     let mut last_leader_generation: u64 = 0;
     let mut csi_filter = super::csi_filter::CsiFragmentFilter::new();
     let mut x10_filter = super::x10_filter::X10ReassemblyFilter::new();
@@ -2120,6 +2265,22 @@ pub(crate) async fn run(
                 None => std::future::pending().await,
             }
         };
+        let prompt_status_poll_at = (app.is_aster
+            && !app.reconnect_pending
+            && app.agents.iter().any(|(id, agent)| {
+                completion_probe_candidate(agent).is_some_and(|(session_id, prompt_id)| {
+                    prompt_status_requests
+                        .get(id)
+                        .is_none_or(|request| request.can_poll(session_id, prompt_id))
+                })
+            }))
+        .then_some(next_prompt_status_poll);
+        let prompt_status_poll = async move {
+            match prompt_status_poll_at {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         let status_line_refresh = async {
             match status_line_refresh_at {
                 Some(at) => sleep_until(at).await,
@@ -2324,10 +2485,28 @@ pub(crate) async fn run(
             } => {
                 match join_result {
                     Ok(result) => {
+                        if !deferred
+                            && let TaskResult::PromptCompletionProbed {
+                                agent_id, session_id, prompt_id, result,
+                            } = &result
+                            && let Some(request) = prompt_status_requests.get_mut(agent_id)
+                            && request.matches(session_id, prompt_id)
+                            && request.finish(result.as_ref().map(|_| ()).map_err(|error| *error))
+                            && let Some(agent) = app.agents.get_mut(agent_id)
+                            && completion_probe_candidate(agent) == Some((session_id, prompt_id.as_str()))
+                        {
+                            agent.scrollback.push_block(crate::scrollback::block::RenderBlock::system(
+                                "Turn status timed out. Reopen the session to check recovery.",
+                            ));
+                        }
                         // The stdio bridge enqueues wire notifications before delivering
                         // the response. Input can temporarily disable the ACP arm, so
                         // finish only after applying the prefix already in the queue.
-                        if app.is_aster && !deferred && matches!(&result, TaskResult::PromptResponse { .. } | TaskResult::PromptVerificationPending { .. }) {
+                        if app.is_aster && !deferred && matches!(&result,
+                            TaskResult::PromptResponse { .. }
+                                | TaskResult::PromptVerificationPending { .. }
+                                | TaskResult::PromptCompletionProbed { result: Ok(Some(_)), .. }
+                        ) {
                             let queued = acp_rx.len() + usize::from(acp_peek.is_some());
                             if queued > 0 {
                                 ordered_prompt_response = Some((result, queued));
@@ -2508,6 +2687,32 @@ pub(crate) async fn run(
                 }
                 // Scroll dispatch can start work that animates (e.g. viewport state), so keep the animation arm in sync too.
                 schedule_tick(&mut animation_tick_at, &app, tick_interval);
+            }
+
+            _ = prompt_status_poll => {
+                next_prompt_status_poll = Instant::now() + PROMPT_STATUS_POLL_INTERVAL;
+                prompt_status_requests.retain(|id, _| app.agents.contains_key(id));
+                for (&agent_id, agent) in &app.agents {
+                    let Some((session_id, prompt_id)) = completion_probe_candidate(agent) else {
+                        continue;
+                    };
+                    let request = prompt_status_requests
+                        .entry(agent_id)
+                        .or_insert_with(|| PromptStatusRequest::new(session_id, prompt_id));
+                    if !request.can_poll(session_id, prompt_id) {
+                        continue;
+                    }
+                    if !request.matches(session_id, prompt_id) {
+                        *request = PromptStatusRequest::new(session_id, prompt_id);
+                    }
+                    request.pending = true;
+                    let (session_id, prompt_id) = (session_id.clone(), prompt_id.to_owned());
+                    let tx = app.acp_tx.clone();
+                    tasks.spawn(async move {
+                        let result = effects::probe_prompt_completion(&tx, &session_id, &prompt_id).await;
+                        TaskResult::PromptCompletionProbed { agent_id, session_id, prompt_id, result }
+                    });
+                }
             }
 
             _ = animation_tick => {
@@ -2705,6 +2910,10 @@ pub(crate) async fn run(
                         // prompts/interjects wait for re-initialization instead of writing
                         // into the dead leader bridge.
                         app.reconnect_pending = true;
+                        prompt_status_requests.clear();
+                        if let Some(pending) = reconnect_reinit.take() {
+                            abort_pending_reconnect(&mut app, pending, None);
+                        }
                         // Unified-log marker: an IPC reconnect mints a new leader-side ClientId
                         // Without this marker the reconnect is invisible in the unified log
                         // It only surfaced as ghost `session loaded` replays with no matching `session.load.start`
@@ -2742,25 +2951,13 @@ pub(crate) async fn run(
                         );
                         last_leader_generation = generation;
                         app.reconnect_pending = true;
+                        prompt_status_requests.clear();
                         // Connection-scoped: a re-elected shell reseeds its push gen from wall clock
                         // A surviving higher watermark would silently drop its fresh pushes
                         app.announcements_last_gen = 0;
 
-                        // Cancel any in-flight re-init from a previous reconnect cycle and restore those agents' stashed transcripts
-                        // Their load requests rode the now-dead connection
-                        if let Some(handle) = reconnect_abort_handle.take() {
-                            handle.abort();
-                        }
-                        if let Some(prev) = reconnect_reinit.take() {
-                            restore_dashboard_peek_before_reload(
-                                &mut app.dashboard,
-                                &mut app.agents,
-                            );
-                            for prev_id in prev.agent_ids {
-                                if let Some(agent) = app.agents.get_mut(&prev_id) {
-                                    agent.finish_session_reload(prev.generation, false);
-                                }
-                            }
+                        if let Some(pending) = reconnect_reinit.take() {
+                            abort_pending_reconnect(&mut app, pending, None);
                         }
 
                         // Open a reload window on EVERY agent with a session (active tab first so the visible one restores fastest)
@@ -2804,129 +3001,19 @@ pub(crate) async fn run(
                         // Per-agent `auto_mode` was just re-seeded from the reload meta; keep `/auto` feature-gate slash visibility in sync
                         app.sync_permission_mode_slash_gate();
 
-                        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+                        let (updates_tx, updates_rx) = tokio::sync::mpsc::unbounded_channel();
+                        let task = tokio::spawn(reinitialize_connection(
+                            app.acp_tx.clone(),
+                            reconnect_init_template.clone(),
+                            load_plans,
+                            updates_tx,
+                        ));
                         reconnect_reinit = Some(ReconnectReinit {
-                            rx: done_rx,
+                            rx: updates_rx,
                             agent_ids: reload_agent_ids,
                             generation,
+                            task: task.abort_handle(),
                         });
-
-                        let acp_tx = app.acp_tx.clone();
-                        let init_template = reconnect_init_template.clone();
-                        let join_handle = tokio::spawn(async move {
-                            // 30 s for initialize/authenticate plus a budget per session/load
-                            // Each load replays history and may respawn MCP servers on the new leader
-                            let timeout = Duration::from_secs(
-                                (30 + 30 * load_plans.len() as u64).min(300),
-                            );
-
-                            // Inner result: `None` means init/auth failure (no load was attempted)
-                            // `Some(loads)` means per-agent load outcomes with the optional mid-turn running prompt id from each reload response
-                            let ok = tokio::time::timeout(timeout, async {
-                                let mut echo_meta = init_template
-                                    .capabilities_meta
-                                    .unwrap_or_default();
-                                echo_meta.insert(
-                                    aster_shell::session::USER_MESSAGE_ECHO_CAPABILITY.to_owned(),
-                                    serde_json::Value::Bool(true),
-                                );
-                                let init_meta = init_template.init_meta.unwrap_or_else(|| {
-                                    serde_json::json!({
-                                        "clientType": PAGER_CLIENT_TYPE,
-                                        "clientVersion": PAGER_CLIENT_VERSION,
-                                    })
-                                    .as_object()
-                                    .cloned()
-                                    .unwrap_or_default()
-                                });
-                                let init_req = acp::InitializeRequest::new(acp::ProtocolVersion::V1).client_capabilities(
-                                    acp::ClientCapabilities::new()
-                                        .fs(acp::FileSystemCapabilities::new()
-                                            .read_text_file(init_template.fs_read)
-                                            .write_text_file(init_template.fs_write))
-                                        .terminal(init_template.terminal)
-                                        .meta(Some(echo_meta)),
-                                ).meta(Some(init_meta));
-                                if let Err(e) = acp_send(init_req, &acp_tx).await {
-                                    tracing::error!(error = %e, "reconnect: re-initialize failed");
-                                    return None;
-                                }
-
-                                let auth_req = acp::AuthenticateRequest::new(acp::AuthMethodId::new(crate::obf::auth::CACHED_TOKEN!()));
-                                if let Err(e) = acp_send(auth_req, &acp_tx).await {
-                                    tracing::warn!(error = %e, "reconnect: re-authenticate failed");
-                                }
-
-                                let mut loads = Vec::with_capacity(load_plans.len());
-                                for (agent_id, plan) in load_plans {
-                                    let mcp_servers = effects::discover_mcp_servers(plan.cwd.clone()).await;
-                                    let load_req = acp::LoadSessionRequest::new(plan.session_id, plan.cwd).mcp_servers(mcp_servers).meta(plan.meta.as_object().cloned());
-                                    match acp_send(load_req, &acp_tx).await {
-                                        Ok(resp) => {
-                                            let (
-                                                interrupted_turn_resumable,
-                                                interrupted_turn_unresolved_tool,
-                                                active_goal_resumable,
-                                            ) = effects::parse_session_load_resume_flags(
-                                                resp.meta.as_ref(),
-                                            );
-                                            loads.push(AgentLoadOutcome {
-                                                agent_id,
-                                                success: true,
-                                                failure_reason: None,
-                                                running_prompt_id:
-                                                    effects::parse_session_load_running_prompt_id(
-                                                        resp.meta.as_ref(),
-                                                    ),
-                                                memory_mode:
-                                                    effects::parse_session_memory_mode(
-                                                        resp.meta.as_ref(),
-                                                    ),
-                                                interrupted_turn_resumable,
-                                                interrupted_turn_unresolved_tool,
-                                                active_goal_resumable,
-                                            });
-                                        }
-                                        Err(e) => {
-                                            tracing::error!(error = %e, "reconnect: reload session failed");
-                                            // Keep restoring the remaining sessions: one broken session must not doom the rest
-                                            loads.push(AgentLoadOutcome {
-                                                agent_id,
-                                                success: false,
-                                                failure_reason: Some(effects::sanitize_user_error(&e.to_string())),
-                                                running_prompt_id: None,
-                                                memory_mode: None,
-                                                interrupted_turn_resumable: false,
-                                                interrupted_turn_unresolved_tool: false,
-                                                active_goal_resumable: false,
-                                            });
-                                        }
-                                    }
-                                }
-                                Some(loads)
-                            })
-                            .await;
-
-                            let outcome = match ok {
-                                Ok(Some(loads)) => ReinitOutcome {
-                                    init_ok: true,
-                                    loads,
-                                },
-                                Ok(None) => ReinitOutcome {
-                                    init_ok: false,
-                                    loads: Vec::new(),
-                                },
-                                Err(_) => {
-                                    tracing::error!("reconnect re-initialization timed out");
-                                    ReinitOutcome {
-                                        init_ok: false,
-                                        loads: Vec::new(),
-                                    }
-                                }
-                            };
-                            let _ = done_tx.send(outcome);
-                        });
-                        reconnect_abort_handle = Some(join_handle.abort_handle());
 
                         app.show_toast(if any_reload {
                             "Reconnected. Reloading session..."
@@ -2936,6 +3023,9 @@ pub(crate) async fn run(
                         presenter.request(false);
                     }
                     ConnectionStatus::Failed { ref error } => {
+                        if let Some(pending) = reconnect_reinit.take() {
+                            abort_pending_reconnect(&mut app, pending, Some(error));
+                        }
                         app.reconnect_pending = false;
                         app.show_toast(&format!("Connection failed: {error}"));
                         presenter.request(false);
@@ -2944,164 +3034,45 @@ pub(crate) async fn run(
                 }
             }
 
-            // Reconnect re-initialization completed (or failed).
-            result = async {
+            update = async {
                 match reconnect_reinit.as_mut() {
-                    Some(pending) => (&mut pending.rx).await,
-                    None => std::future::pending::<Result<ReinitOutcome, _>>().await,
+                    Some(pending) => pending.rx.recv().await,
+                    None => std::future::pending().await,
                 }
             } => {
-                let Some(pending) = reconnect_reinit.take() else {
+                let Some(pending) = reconnect_reinit.as_mut() else {
                     continue;
                 };
-                reconnect_abort_handle = None;
-                app.reconnect_pending = false;
-
-                let outcome = match result {
-                    Ok(outcome) => outcome,
-                    Err(_) => {
-                        tracing::error!("reconnect re-init task failed (sender dropped)");
-                        ReinitOutcome { init_ok: false, loads: Vec::new() }
-                    }
-                };
-
-                // Finalize the reload windows on the agents the re-init was started for, NOT whatever view is active now
-                // See `SessionReload` for the outcome handling
-                // Each window resolves on ITS load outcome (one broken session must not discard the other tabs' replayed transcripts)
-                let mut resume_flags: std::collections::HashMap<_, (bool, bool, bool)> = outcome
-                    .loads
-                    .iter()
-                    .map(|l| {
-                        (
-                            l.agent_id,
-                            (
-                                l.interrupted_turn_resumable,
-                                l.interrupted_turn_unresolved_tool,
-                                l.active_goal_resumable,
-                            ),
-                        )
-                    })
-                    .collect();
-                let mut loads: std::collections::HashMap<_, _> = outcome
-                    .loads
-                    .into_iter()
-                    .map(|l| {
-                        (
-                            l.agent_id,
-                            (
-                                l.success,
-                                l.running_prompt_id,
-                                l.memory_mode,
-                                l.failure_reason,
-                            ),
-                        )
-                    })
-                    .collect();
-                // Resolved BEFORE the finalize loop drains `loads` via `remove` (see `reconnect_restore_outcome`)
-                let active_agent_id = match app.active_view {
-                    ActiveView::Agent(id) => Some(id),
-                    _ => None,
-                };
-                let (restored, active_restored) = reconnect_restore_outcome(
-                    outcome.init_ok,
-                    &pending.agent_ids,
-                    &loads,
-                    active_agent_id,
-                );
-                restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
-                let mut auto_resume_effects: Vec<Effect> = Vec::new();
-                let mut active_auto_resumed = false;
-                for id in &pending.agent_ids {
-                    let (ok, running_prompt_id, memory_mode, failure_reason) =
-                        loads.remove(id).unwrap_or((false, None, None, None));
-                    let has_live_turn = running_prompt_id.is_some();
-                    let (
-                        interrupted_turn_resumable,
-                        interrupted_turn_unresolved_tool,
-                        active_goal_resumable,
-                    ) = resume_flags.remove(id).unwrap_or((false, false, false));
-                    if let Some(agent) = app.agents.get_mut(id) {
-                        if ok {
-                            agent.memory_mode = memory_mode;
+                match update {
+                    Some(ReconnectUpdate::Initialized) => {
+                        app.reconnect_pending = false;
+                        if pending.agent_ids.is_empty() {
+                            app.show_toast("Reconnected.");
                         }
-                        let finalized = agent.finalize_reload_and_maybe_adopt(
-                            pending.generation,
-                            ok,
-                            running_prompt_id,
+                    }
+                    Some(ReconnectUpdate::Loaded { agent_id, result }) => {
+                        pending.agent_ids.retain(|id| *id != agent_id);
+                        let effects = apply_reconnect_load(
+                            &mut app, agent_id, pending.generation, result,
                         );
-                        if finalized && let Some(reason) = failure_reason {
-                            agent.scrollback.push_block(
-                                crate::scrollback::block::RenderBlock::system(reason),
+                        if process_effects(effects, &mut tasks, &mut app, &progress_tx) {
+                            break 'event_loop;
+                        }
+                    }
+                    None => {
+                        if let Some(pending) = reconnect_reinit.take() {
+                            abort_pending_reconnect(
+                                &mut app,
+                                pending,
+                                Some("Session restore failed. Kept the existing transcript."),
                             );
                         }
-                        agent.crash_interrupted_turn = false;
-                        if ok && !has_live_turn {
-                            if interrupted_turn_unresolved_tool {
-                                agent.scrollback.push_block(
-                                    crate::scrollback::block::RenderBlock::system(
-                                        super::error_display::unresolved_tool_restore_notice(),
-                                    ),
-                                );
-                            } else if (interrupted_turn_resumable || active_goal_resumable)
-                                && agent.crash_auto_resume_count < 3
-                                && let Some(session_id) = agent.session.session_id.clone()
-                            {
-                                agent.crash_auto_resume_count =
-                                    agent.crash_auto_resume_count.saturating_add(1);
-                                let prompt_id = uuid::Uuid::new_v4().to_string();
-                                agent.note_self_originated_prompt(&prompt_id);
-                                agent.begin_local_turn(&prompt_id);
-                                agent.session.tracker.clear_user_echo_skip();
-                                if active_goal_resumable {
-                                    auto_resume_effects.push(Effect::SendPrompt {
-                                        agent_id: *id,
-                                        session_id,
-                                        text: "/goal resume".to_owned(),
-                                        prompt_id,
-                                        skill_token_ranges: Vec::new(),
-                                    });
-                                } else {
-                                    auto_resume_effects.push(Effect::ResumeInterruptedTurn {
-                                        agent_id: *id,
-                                        session_id,
-                                        prompt_id,
-                                    });
-                                }
-                                if active_agent_id == Some(*id) {
-                                    active_auto_resumed = true;
-                                }
-                            }
+                        if app.reconnect_pending {
+                            app.reconnect_pending = false;
+                            app.show_toast("Connection could not be re-initialized.");
                         }
                     }
                 }
-
-                if pending.agent_ids.is_empty() {
-                    // Nothing was reloaded (no open sessions at reconnect).
-                    app.show_toast("Reconnected.");
-                } else if restored && !auto_resume_effects.is_empty() {
-                    app.show_toast("Connection restored. Resuming interrupted work...");
-                } else if restored {
-                    app.show_toast("Session restored. In-progress tools and terminals were lost.");
-                } else {
-                    app.show_toast("Session restore failed. Kept the existing transcript.");
-                }
-
-                if !auto_resume_effects.is_empty()
-                    && process_effects(auto_resume_effects, &mut tasks, &mut app, &progress_tx)
-                {
-                    break 'event_loop;
-                }
-
-                // Re-trigger the queue drain suppressed during the outage
-                // Every normal trigger (PromptResponse, DrainQueue, send-prompt, session-created) early-returns while `reconnect_pending` is set
-                // A failed active restore suppresses the drain, since sending into an unrestored session would be wrong
-                if active_restored && !active_auto_resumed {
-                    let drain_effects = dispatch::dispatch(Action::DrainQueue, &mut app);
-                    if process_effects(drain_effects, &mut tasks, &mut app, &progress_tx) {
-                        break 'event_loop;
-                    }
-                }
-
                 presenter.request(false);
             }
 
@@ -4381,6 +4352,82 @@ pub(crate) fn dispatch_then_forward(
     }
     effects
 }
+// ACP retains a pending RPC when its local waiter times out. Limit unanswered
+// queries for this prompt even when other queries receive a reply.
+const PROMPT_STATUS_TIMEOUT_BUDGET: u8 = 3;
+
+struct PromptStatusRequest {
+    session_id: acp::SessionId,
+    prompt_id: String,
+    remaining_timeouts: u8,
+    pending: bool,
+}
+
+impl PromptStatusRequest {
+    fn new(session_id: &acp::SessionId, prompt_id: &str) -> Self {
+        Self {
+            session_id: session_id.clone(),
+            prompt_id: prompt_id.to_owned(),
+            remaining_timeouts: PROMPT_STATUS_TIMEOUT_BUDGET,
+            pending: false,
+        }
+    }
+
+    fn matches(&self, session_id: &acp::SessionId, prompt_id: &str) -> bool {
+        &self.session_id == session_id && self.prompt_id == prompt_id
+    }
+
+    fn can_poll(&self, session_id: &acp::SessionId, prompt_id: &str) -> bool {
+        !self.matches(session_id, prompt_id) || (!self.pending && self.remaining_timeouts > 0)
+    }
+
+    fn finish(&mut self, result: Result<(), PromptCompletionProbeError>) -> bool {
+        if !self.pending {
+            return false;
+        }
+        self.pending = false;
+        match result {
+            Ok(()) => false,
+            Err(PromptCompletionProbeError::Unavailable) => {
+                self.remaining_timeouts = 0;
+                false
+            }
+            Err(PromptCompletionProbeError::TimedOut) => {
+                self.remaining_timeouts -= 1;
+                self.remaining_timeouts == 0
+            }
+        }
+    }
+}
+
+fn completion_probe_candidate(
+    agent: &super::agent_view::AgentView,
+) -> Option<(&acp::SessionId, &str)> {
+    if agent.attached_as_viewer
+        || agent.session.loading_replay
+        || agent.session_reload.is_some()
+        || agent.pending_turn_end_reconcile.is_some()
+        || !(agent.session.state.is_turn_running() || agent.session.state.is_cancelling())
+    {
+        return None;
+    }
+    Some((
+        agent.session.session_id.as_ref()?,
+        agent
+            .session
+            .current_prompt_id
+            .as_deref()
+            .filter(|id| !id.is_empty())?,
+    ))
+}
+
+#[cfg(test)]
+#[path = "prompt_status_tests.rs"]
+mod prompt_status_tests;
+#[cfg(test)]
+#[path = "event_loop/reconnect_tests.rs"]
+mod reconnect_tests;
+
 /// Spawn effects into the task set. Returns `true` if the app should quit.
 fn process_effects(
     effs: Vec<super::actions::Effect>,
@@ -5272,88 +5319,6 @@ mod tests {
         assert!(dashboard.as_ref().unwrap().peek_viewport.is_none());
         assert_eq!(get_agent_map(&agents, id).scrollback.selected(), Some(0));
         assert!(!get_agent_map(&agents, id).scrollback.is_follow_mode());
-    }
-    /// The regression guard: one background tab fails, the active tab succeeds.
-    /// The whole-reconnect flag goes false (toast says "failed"), but the active tab's OWN drain must still fire.
-    /// A failed background tab must not strand prompts queued on the healthy active tab.
-    #[test]
-    fn reconnect_drain_gates_on_active_agent_not_all_agents() {
-        use super::super::agent::AgentId;
-        let active = AgentId(0);
-        let background = AgentId(1);
-        let mut loads = std::collections::HashMap::new();
-        loads.insert(active, (true, None, None, None));
-        loads.insert(background, (false, None, None, None));
-        let pending = vec![active, background];
-        let (all_restored, active_restored) =
-            reconnect_restore_outcome(true, &pending, &loads, Some(active));
-        assert!(
-            !all_restored,
-            "a failed background tab keeps the whole-reconnect flag false (toast)"
-        );
-        assert!(
-            active_restored,
-            "the active tab's own success still drains its queue"
-        );
-    }
-    /// The active tab's OWN reload failed: its drain stays suppressed even though a background tab succeeded.
-    #[test]
-    fn reconnect_drain_blocked_when_active_agent_failed() {
-        use super::super::agent::AgentId;
-        let active = AgentId(0);
-        let background = AgentId(1);
-        let mut loads = std::collections::HashMap::new();
-        loads.insert(active, (false, None, None, None));
-        loads.insert(background, (true, None, None, None));
-        let pending = vec![active, background];
-        let (all_restored, active_restored) =
-            reconnect_restore_outcome(true, &pending, &loads, Some(active));
-        assert!(!all_restored);
-        assert!(
-            !active_restored,
-            "the active tab's own failure must block its drain"
-        );
-    }
-    /// Single-agent behavior is preserved: the lone active tab succeeding sets both flags true (toast "restored" and drain).
-    #[test]
-    fn reconnect_drain_single_agent_success_preserved() {
-        use super::super::agent::AgentId;
-        let active = AgentId(0);
-        let mut loads = std::collections::HashMap::new();
-        loads.insert(active, (true, None, None, None));
-        let pending = vec![active];
-        let (all_restored, active_restored) =
-            reconnect_restore_outcome(true, &pending, &loads, Some(active));
-        assert!(all_restored);
-        assert!(active_restored);
-    }
-    /// A failed init (`init_ok == false`, empty `loads`) suppresses everything.
-    #[test]
-    fn reconnect_drain_blocked_when_init_failed() {
-        use super::super::agent::AgentId;
-        let active = AgentId(0);
-        let loads = std::collections::HashMap::new();
-        let pending = vec![active];
-        let (all_restored, active_restored) =
-            reconnect_restore_outcome(false, &pending, &loads, Some(active));
-        assert!(!all_restored);
-        assert!(!active_restored);
-    }
-    /// No active agent (dashboard/welcome view): nothing to drain, even when every reloaded tab restored.
-    #[test]
-    fn reconnect_drain_blocked_when_no_active_agent() {
-        use super::super::agent::AgentId;
-        let background = AgentId(1);
-        let mut loads = std::collections::HashMap::new();
-        loads.insert(background, (true, None, None, None));
-        let pending = vec![background];
-        let (all_restored, active_restored) =
-            reconnect_restore_outcome(true, &pending, &loads, None);
-        assert!(all_restored);
-        assert!(
-            !active_restored,
-            "no active agent → no active-tab drain to fire"
-        );
     }
     fn timed(event: Event, arrived_at: std::time::Instant) -> TimedInputEvent {
         TimedInputEvent { event, arrived_at }

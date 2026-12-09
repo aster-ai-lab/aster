@@ -2,16 +2,20 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use agent_client_protocol as acp;
 use anyhow::{Context, Result};
 use aster_acp::unattended::{Unattended, DEFAULT_EXECUTION_BUDGET_MS};
 use aster_acp::{load_launch_config_with_overlays, AsterCodeAgent, PluginSelectionHost};
 use aster_core::config::AccountImport;
+use tokio::sync::oneshot;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 #[path = "aster-acp/startup_error.rs"]
 mod startup_error;
+#[path = "aster-acp/stdio_output.rs"]
+mod stdio_output;
 
 struct Args {
     cwd: PathBuf,
@@ -233,6 +237,9 @@ fn run_workspace_mcp_command(args: &Args, command: &WorkspaceMcpCommand) -> Resu
 /// 2 MB. `LocalSet::block_on` inlines the session and prompt state machines on
 /// the calling stack; a debug build overflows that stack on the first prompt.
 const RUNTIME_STACK_BYTES: usize = 8 * 1024 * 1024;
+const STDIO_EOF_DRAIN_GRACE: Duration = Duration::from_millis(500);
+const STDIO_WRITE_STALL_LIMIT: Duration = Duration::from_secs(3);
+const STDIO_RUNTIME_SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 fn main() -> Result<()> {
     if let Some(arg) = std::env::args().nth(1) {
@@ -268,7 +275,74 @@ fn run_runtime() -> Result<()> {
         .build()
         .context("tokio runtime")?;
     let local = tokio::task::LocalSet::new();
-    local.block_on(&rt, async { run().await })
+    let result = local.block_on(&rt, run());
+    drop(local);
+    // A blocking stdio syscall can still be waiting for the disconnected
+    // peer after the agent has completed its own shutdown.
+    rt.shutdown_timeout(STDIO_RUNTIME_SHUTDOWN_GRACE);
+    result
+}
+
+fn track_stdio_input(
+    source: impl tokio::io::AsyncRead + Unpin + 'static,
+) -> (aster_acp_lib::LineBufferedRead, oneshot::Receiver<()>) {
+    let (finished, input_closed) = oneshot::channel();
+    let source = aster_acp_lib::RetryTransientRead::new(source.compat());
+    let input = aster_acp_lib::LineBufferedRead::new(source, |reader| {
+        tokio::task::spawn_local(async move {
+            reader.await;
+            let _ = finished.send(());
+        });
+    });
+    (input, input_closed)
+}
+
+async fn wait_for_stdio(
+    io_task: impl std::future::Future<Output = acp::Result<()>>,
+    input_closed: oneshot::Receiver<()>,
+    output_failed: impl std::future::Future<Output = std::io::Error>,
+) -> acp::Result<()> {
+    tokio::select! {
+        biased;
+        error = output_failed => Err(acp::Error::internal_error().data(error.to_string())),
+        result = io_task => result,
+        _ = async {
+            let _ = input_closed.await;
+            tokio::time::sleep(STDIO_EOF_DRAIN_GRACE).await;
+        } => {
+            // ACP awaits an outgoing write before polling its input again.
+            tracing::warn!("ACP stdio did not finish after the input reader stopped");
+            Ok(())
+        }
+    }
+}
+
+fn connect_stdio(
+    agent: impl acp::Agent + 'static,
+) -> (
+    acp::AgentSideConnection,
+    impl std::future::Future<Output = acp::Result<()>>,
+) {
+    // ACP races outgoing writes against read_line. Retain partial input lines
+    // across polls so an outgoing frame cannot corrupt incoming UTF-8.
+    let (stdin, input_closed) = track_stdio_input(tokio::io::stdin());
+    let (stdout, flush_stdout, monitor_stdout) =
+        stdio_output::monitor(tokio::io::stdout(), STDIO_WRITE_STALL_LIMIT);
+    let (connection, io_task) =
+        acp::AgentSideConnection::new(agent, stdout.compat_write(), stdin, |fut| {
+            tokio::task::spawn_local(fut);
+        });
+    let completion = wait_for_stdio(
+        async {
+            io_task.await?;
+            flush_stdout
+                .await
+                .map_err(|error| acp::Error::internal_error().data(error.to_string()))
+        },
+        input_closed,
+        monitor_stdout,
+    );
+    (connection, completion)
 }
 
 async fn run() -> Result<()> {
@@ -393,21 +467,7 @@ async fn run() -> Result<()> {
     }
     let agent = Rc::new(agent);
 
-    // Cancel-safe line buffering: agent-client-protocol's handle_io races
-    // outbound writes against BufReader::read_line. Dropping a mid-line read
-    // loses bytes; a cut inside a UTF-8 character then kills the I/O task.
-    //
-    // Transient pipe pressure (EAGAIN / WouldBlock / Interrupted) must not
-    // become a fatal -32603: ACP maps every sink/stream io::Error into
-    // Internal error and tears the session down. RetryTransient* converts
-    // those kinds into Pending + backoff so the peer can catch up.
-    let stdin = aster_acp_lib::LineBufferedRead::spawn_local(
-        aster_acp_lib::RetryTransientRead::new(tokio::io::stdin().compat()),
-    );
-    let stdout = aster_acp_lib::RetryTransientWrite::new(tokio::io::stdout().compat_write());
-    let (conn, io_task) = acp::AgentSideConnection::new(agent.clone(), stdout, stdin, |fut| {
-        tokio::task::spawn_local(fut);
-    });
+    let (conn, io_task) = connect_stdio(agent.clone());
     agent.set_client(Rc::new(conn));
     tracing::info!(
         target: "aster_acp::retrieval_phase",

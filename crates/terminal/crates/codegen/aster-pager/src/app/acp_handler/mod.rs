@@ -35,6 +35,7 @@ mod mcp;
 mod permissions;
 mod prompt_origin;
 mod queue;
+pub(super) use queue::apply_prompt_completion_probe;
 mod routing;
 mod session_notification;
 mod settings;

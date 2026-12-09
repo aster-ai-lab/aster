@@ -1,9 +1,8 @@
 //! Treat transient stdio pressure as backpressure, not a fatal transport error.
 //!
-//! `agent-client-protocol`'s line transport maps **any** `std::io::Error` from
-//! the outgoing sink or incoming stream into a fatal `-32603 Internal error`
-//! and tears the session down. On Unix, a full pipe or briefly contended fd
-//! surfaces as `ErrorKind::WouldBlock` (`EAGAIN` / macOS os error 35:
+//! `agent-client-protocol`'s line transport discards failed writes and closes on
+//! read errors. On Unix, a full pipe or briefly contended fd surfaces as
+//! `ErrorKind::WouldBlock` (`EAGAIN` / macOS os error 35:
 //! "Resource temporarily unavailable"). That is OS backpressure, not a
 //! protocol failure — the peer is alive; the write (or read) must wait and
 //! retry.
@@ -20,6 +19,7 @@ use std::{
 };
 
 use futures::{AsyncRead, AsyncWrite};
+use tokio::sync::oneshot;
 use tokio::time::{Instant, Sleep, sleep_until};
 
 const INITIAL_BACKOFF: Duration = Duration::from_micros(50);
@@ -43,6 +43,13 @@ pub struct RetryTransientWrite<W> {
     inner: W,
     backoff: Duration,
     delay: Option<Pin<Box<Sleep>>>,
+    stall: Option<WriteStallWatch>,
+}
+
+struct WriteStallWatch {
+    timeout: Duration,
+    deadline: Option<Pin<Box<Sleep>>>,
+    notify: Option<oneshot::Sender<io::Error>>,
 }
 
 impl<W> RetryTransientWrite<W> {
@@ -52,7 +59,25 @@ impl<W> RetryTransientWrite<W> {
             inner,
             backoff: INITIAL_BACKOFF,
             delay: None,
+            stall: None,
         }
+    }
+
+    /// Notify the transport owner of a terminal write error, including an ACP
+    /// output operation making no progress for `timeout`. The owner must poll
+    /// the receiver alongside the writer and shut down the connection on error.
+    ///
+    /// Idle connections incur no timeout. Output chunks preserve NDJSON UTF-8
+    /// boundaries and bound the amount queued to a blocking stdio writer before
+    /// progress can be observed again.
+    pub fn with_stall_watch(mut self, timeout: Duration) -> (Self, oneshot::Receiver<io::Error>) {
+        let (notify, stalled) = oneshot::channel();
+        self.stall = Some(WriteStallWatch {
+            timeout,
+            deadline: None,
+            notify: Some(notify),
+        });
+        (self, stalled)
     }
 
     /// Borrow the wrapped writer.
@@ -96,6 +121,66 @@ impl<W> RetryTransientWrite<W> {
             None => Poll::Ready(()),
         }
     }
+
+    fn poll_write_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if self
+            .stall
+            .as_ref()
+            .is_some_and(|stall| stall.notify.is_none())
+        {
+            return Poll::Pending;
+        }
+        self.poll_backoff(cx)
+    }
+
+    fn watch_result<T>(
+        &mut self,
+        result: Poll<io::Result<T>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<T>> {
+        let Some(stall) = &mut self.stall else {
+            return result;
+        };
+        match result {
+            Poll::Ready(Ok(_)) => stall.deadline = None,
+            Poll::Ready(Err(error)) => {
+                if let Some(notify) = stall.notify.take() {
+                    let _ = notify.send(error);
+                }
+                // ACP ignores write errors. Keep its transport suspended until
+                // the owner observes the fault and closes the connection.
+                return Poll::Pending;
+            }
+            Poll::Pending => {
+                let deadline = stall
+                    .deadline
+                    .get_or_insert_with(|| Box::pin(sleep_until(Instant::now() + stall.timeout)));
+                if deadline.as_mut().poll(cx).is_ready()
+                    && let Some(notify) = stall.notify.take()
+                {
+                    let _ = notify.send(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "ACP stdout stopped making progress",
+                    ));
+                }
+            }
+        }
+        result
+    }
+}
+
+fn watched_output_chunk(buf: &[u8]) -> &[u8] {
+    // Tokio accepts bytes before its blocking write completes. A small chunk
+    // keeps a slowly draining pipe observable, including during a large frame.
+    let mut end = buf.len().min(4 * 1024);
+    // At most three UTF-8 continuation bytes can straddle the limit.
+    for _ in 0..3 {
+        if !buf.get(end).is_some_and(|byte| byte & 0xc0 == 0x80) {
+            break;
+        }
+        end -= 1;
+    }
+    buf.split_at(end).0
 }
 
 impl<W: AsyncWrite + Unpin> AsyncWrite for RetryTransientWrite<W> {
@@ -104,10 +189,15 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for RetryTransientWrite<W> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        if self.poll_backoff(cx).is_pending() {
-            return Poll::Pending;
+        if self.poll_write_ready(cx).is_pending() {
+            return self.watch_result(Poll::Pending, cx);
         }
-        match Pin::new(&mut self.inner).poll_write(cx, buf) {
+        let buf = if self.stall.is_some() {
+            watched_output_chunk(buf)
+        } else {
+            buf
+        };
+        let result = match Pin::new(&mut self.inner).poll_write(cx, buf) {
             Poll::Ready(Err(err)) if is_transient_io(&err) => {
                 self.arm_backoff(cx);
                 Poll::Pending
@@ -117,14 +207,15 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for RetryTransientWrite<W> {
                 Poll::Ready(Ok(n))
             }
             other => other,
-        }
+        };
+        self.watch_result(result, cx)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.poll_backoff(cx).is_pending() {
-            return Poll::Pending;
+        if self.poll_write_ready(cx).is_pending() {
+            return self.watch_result(Poll::Pending, cx);
         }
-        match Pin::new(&mut self.inner).poll_flush(cx) {
+        let result = match Pin::new(&mut self.inner).poll_flush(cx) {
             Poll::Ready(Err(err)) if is_transient_io(&err) => {
                 self.arm_backoff(cx);
                 Poll::Pending
@@ -134,14 +225,15 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for RetryTransientWrite<W> {
                 Poll::Ready(Ok(()))
             }
             other => other,
-        }
+        };
+        self.watch_result(result, cx)
     }
 
     fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.poll_backoff(cx).is_pending() {
-            return Poll::Pending;
+        if self.poll_write_ready(cx).is_pending() {
+            return self.watch_result(Poll::Pending, cx);
         }
-        match Pin::new(&mut self.inner).poll_close(cx) {
+        let result = match Pin::new(&mut self.inner).poll_close(cx) {
             Poll::Ready(Err(err)) if is_transient_io(&err) => {
                 self.arm_backoff(cx);
                 Poll::Pending
@@ -151,7 +243,8 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for RetryTransientWrite<W> {
                 Poll::Ready(Ok(()))
             }
             other => other,
-        }
+        };
+        self.watch_result(result, cx)
     }
 }
 

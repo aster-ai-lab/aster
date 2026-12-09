@@ -4,6 +4,134 @@ use super::*;
 use std::future::Future;
 
 #[tokio::test]
+async fn terminal_receives_correlated_completion_for_each_prompt_outcome() {
+    use tokio::io::AsyncBufReadExt;
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent = AsterCodeAgent::new(tests::test_launch(None));
+            let (client_end, agent_end) = tokio::io::duplex(64 * 1024);
+            let (read, write) = tokio::io::split(agent_end);
+            let (connection, io) = acp::AgentSideConnection::new(
+                AsterCodeAgent::new(tests::test_launch(None)),
+                write.compat_write(),
+                read.compat(),
+                |future| {
+                    tokio::task::spawn_local(future);
+                },
+            );
+            let transport = tokio::task::spawn_local(io);
+            agent.set_client(Rc::new(connection));
+            agent.client_terminal_markdown.set(true);
+            let mut lines = tokio::io::BufReader::new(client_end).lines();
+            let session = "terminal-session";
+            let cases = [
+                (
+                    "first",
+                    1,
+                    Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)),
+                    "end_turn",
+                ),
+                (
+                    "second",
+                    2,
+                    Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)),
+                    "cancelled",
+                ),
+                (
+                    "third",
+                    3,
+                    Err(acp::Error::internal_error().data(serde_json::json!({
+                        "kind": "tool_effect_unresolved",
+                        "message": "An invocation is awaiting review",
+                    }))),
+                    "error",
+                ),
+            ];
+            for (prompt_id, generation, reply, stop_reason) in cases {
+                // The next queued prompt can acquire the mutex before the previous
+                // request reports its terminal status. Keep that status correlated
+                // with the original prompt, even if the current slot has moved on.
+                {
+                    let mut generations = agent.turn_generation.lock().await;
+                    let turn = generations.entry(session.to_owned()).or_default();
+                    turn.number = generation + 1;
+                    turn.prompt_id = Some("queued".into());
+                }
+                if stop_reason == "cancelled" {
+                    agent
+                        .cancelled_generation
+                        .lock()
+                        .await
+                        .insert(session.to_owned(), generation);
+                }
+                let response = agent
+                    .finish_prompt(session, generation, Some(prompt_id), reply)
+                    .await;
+                let line =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
+                        .await
+                        .expect("prompt-complete notification")
+                        .expect("ACP message")
+                        .expect("stream open");
+                let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(event["method"], "_aster/session/prompt_complete");
+                assert_eq!(event["params"]["sessionId"], session);
+                assert_eq!(event["params"]["promptId"], prompt_id);
+                assert_eq!(event["params"]["stopReason"], stop_reason);
+                match response {
+                    Ok(reply) => assert_eq!(
+                        event["params"]["stopReason"],
+                        serde_json::json!(reply.stop_reason)
+                    ),
+                    Err(_) => {
+                        assert_eq!(event["params"]["errorKind"], "tool_effect_unresolved");
+                        assert_eq!(
+                            event["params"]["agentResult"],
+                            "An invocation is awaiting review"
+                        );
+                    }
+                }
+                assert_eq!(
+                    agent.turn_generation.lock().await[session]
+                        .prompt_id
+                        .as_deref(),
+                    Some("queued"),
+                );
+            }
+            for (session_id, prompt_id, stop) in [
+                (session, "first", Some("end_turn")),
+                (session, "second", Some("cancelled")),
+                (session, "third", Some("error")),
+                (session, "queued", None),
+                ("different-session", "first", None),
+            ] {
+                let request = acp::ExtRequest::new(
+                    "aster/session/prompt_status/v1",
+                    serde_json::value::to_raw_value(&serde_json::json!({
+                        "sessionId": session_id,
+                        "promptId": prompt_id,
+                    }))
+                    .unwrap()
+                    .into(),
+                );
+                let reply = acp::Agent::ext_method(&agent, request).await.unwrap();
+                let payload: serde_json::Value = serde_json::from_str(reply.0.get()).unwrap();
+                match stop {
+                    Some(reason) => {
+                        assert_eq!(payload["completion"]["promptId"], prompt_id);
+                        assert_eq!(payload["completion"]["stopReason"], reason);
+                    }
+                    None => assert!(payload["completion"].is_null()),
+                }
+            }
+            transport.abort();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn text_chunks_distinguish_model_generation_from_controller_output() {
     use tokio::io::AsyncBufReadExt;
     use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};

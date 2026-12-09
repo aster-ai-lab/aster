@@ -1,0 +1,31 @@
+108x30 cursor 26 6
+
+  TAB_BRAVO │ ● fix/s1-issues-360-361-362 /V/G/a/t/i/r/f/fixture-6fd7i1rw/… 13 / ? │ ‹ 1/2 › │ [Dashboard]
+
+
+     ❯ TAB_BRAVO                                                                                 3:18 PM   █
+                                                                                                           █
+                                                                                                           █
+     TAB_BRAVO_DONE                                                                              3:18 PM   █
+                                                                                                           █
+     Worked for 0.0s                                                                                       █
+                                                                                                           █
+     Session reload timed out. Kept the existing transcript.                                               █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+                                                                                                           █
+
+
+   →  Add a follow-up
+
+  Σ 54 tokens                                                                                    mock/gpt
+
+  Ctrl+\:dashboard  │  Ctrl+[/]:prev/next agent  │  Ctrl+x:stop  │  Shift+Tab:mode  │  Ctrl+.:shortcuts

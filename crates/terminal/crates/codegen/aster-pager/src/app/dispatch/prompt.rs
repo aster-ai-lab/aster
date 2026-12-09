@@ -184,7 +184,7 @@ pub(super) fn dispatch_execute_plan(
         return vec![];
     };
     // Same gate as send/bash: do not mark TurnRunning or fire ExecutePlan on a dead ACP channel.
-    if app.reconnect_pending {
+    if app.reconnect_pending || agent.session_reload.is_some() {
         agent.show_toast(RECONNECTING_NOTICE);
         return vec![];
     }
@@ -237,7 +237,7 @@ pub(super) fn dispatch_send_prompt(app: &mut AppView, text: String) -> Vec<Effec
 /// commands and exit aliases go to the model instead of running as pager
 /// commands (same as `SubmitFollowUp`).
 pub(super) fn dispatch_revise_plan(app: &mut AppView, text: String) -> Vec<Effect> {
-    if app.reconnect_pending {
+    if app.active_reconnect_pending() {
         if let Some(agent) = get_active_agent_mut(app) {
             agent.show_toast(RECONNECTING_NOTICE);
         } else {
@@ -625,7 +625,7 @@ pub(super) fn dispatch_send_prompt_submission(
     // A submit with no intervening key (mouse send, `SubmitFollowUp`, `RevisePlan`, `SendSlashCommandPreservingDraft`) would otherwise leave a stale pending action
     app.pending_action = None;
 
-    if app.reconnect_pending {
+    if app.active_reconnect_pending() {
         app.show_toast(RECONNECTING_NOTICE);
         return vec![];
     }
@@ -1338,7 +1338,7 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
         app.show_toast("Direct shell commands are unavailable with the Code backend.");
         return vec![];
     }
-    if app.reconnect_pending {
+    if app.active_reconnect_pending() {
         app.show_toast(RECONNECTING_NOTICE);
         return vec![];
     }

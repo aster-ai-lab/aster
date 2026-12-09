@@ -26,6 +26,7 @@ pub(super) enum HostMethod {
     CompactConversation,
     Interject,
     SessionInfo,
+    PromptStatus,
     SessionList,
     SessionDelete,
     PermissionPosture,
@@ -45,7 +46,7 @@ pub(super) enum HostMethod {
 
 impl HostMethod {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 31] = [
+    pub(super) const ALL: [Self; 32] = [
         Self::ModelsList,
         Self::FollowUp,
         Self::SuggestPrompt,
@@ -62,6 +63,7 @@ impl HostMethod {
         Self::CompactConversation,
         Self::Interject,
         Self::SessionInfo,
+        Self::PromptStatus,
         Self::SessionList,
         Self::SessionDelete,
         Self::PermissionPosture,
@@ -101,6 +103,7 @@ impl HostMethod {
             "aster/memory/flush" => Self::MemoryFlush,
             "aster/memory/dream" => Self::MemoryDream,
             "aster/session/info" => Self::SessionInfo,
+            "aster/session/prompt_status/v1" => Self::PromptStatus,
             "aster/session/list" => Self::SessionList,
             "aster/session/delete" => Self::SessionDelete,
             "aster/permission_posture" => Self::PermissionPosture,
@@ -141,6 +144,7 @@ impl HostMethod {
             Self::CompactConversation => "aster/compact_conversation",
             Self::Interject => "aster/interject",
             Self::SessionInfo => "aster/session/info",
+            Self::PromptStatus => "aster/session/prompt_status/v1",
             Self::SessionList => "aster/session/list",
             Self::SessionDelete => "aster/session/delete",
             Self::PermissionPosture => "aster/permission_posture",
@@ -166,6 +170,13 @@ const TOOLING_SCHEMA: &str = "aster.acp.session-tooling.v1";
 const TOOLING_UPDATE_METHOD: &str = "aster/session/tooling/update";
 const WORKSPACE_SEARCH_SCHEMA: &str = "aster.acp.workspace-search.v1";
 const BACKGROUND_TASKS_SCHEMA: &str = "aster.acp.session-background-tasks.v1";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PromptStatusParams {
+    session_id: String,
+    prompt_id: String,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -417,6 +428,7 @@ impl AsterCodeAgent {
             HostMethod::CompactConversation => self.handle_compact_extension(args).await,
             HostMethod::Interject => self.handle_interject(args).await,
             HostMethod::SessionInfo => self.handle_session_info(args).await,
+            HostMethod::PromptStatus => self.handle_prompt_status(args).await,
             HostMethod::SessionList => self.handle_session_list(args).await,
             HostMethod::SessionDelete => self.handle_session_delete(args).await,
             HostMethod::PermissionPosture => self.handle_permission_posture(args).await,
@@ -435,6 +447,24 @@ impl AsterCodeAgent {
             }
             HostMethod::Health => ext_json(serde_json::json!({ "ok": true })),
         }
+    }
+
+    async fn handle_prompt_status(&self, args: &acp::ExtRequest) -> acp::Result<acp::ExtResponse> {
+        let request: PromptStatusParams = serde_json::from_str(args.params.get())
+            .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
+        require_session_id(&request.session_id)?;
+        if request.prompt_id.trim().is_empty() || request.prompt_id.len() > 4096 {
+            return Err(acp::Error::invalid_params().data("invalid prompt identity"));
+        }
+        let generations = self.turn_generation.lock().await;
+        let completion = generations.get(&request.session_id).and_then(|turn| {
+            turn.completed_prompts
+                .iter()
+                .rev()
+                .find(|(id, _)| id == &request.prompt_id)
+                .map(|(_, payload)| payload)
+        });
+        ext_json(serde_json::json!({"completion": completion}))
     }
 
     async fn handle_workspace_search(
@@ -771,7 +801,7 @@ impl AsterCodeAgent {
                     acp::Error::invalid_params().data("prefix fork target is already registered")
                 );
             }
-            sessions.insert(target_session_id.clone(), live);
+            sessions.insert(target_session_id.clone(), Arc::new(live));
         }
         ext_json(serde_json::json!({
             "schema": PREFIX_FORK_SCHEMA,

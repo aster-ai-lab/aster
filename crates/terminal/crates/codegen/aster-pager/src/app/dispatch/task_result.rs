@@ -471,7 +471,8 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
     }
     if !matches!(
         &result,
-        TaskResult::WorkspaceSnapshotLoaded { .. }
+        TaskResult::PromptCompletionProbed { .. }
+            | TaskResult::WorkspaceSnapshotLoaded { .. }
             | TaskResult::WorkspaceWriteCompleted { .. }
             | TaskResult::WorkspaceWriteTaskFailed { .. }
             | TaskResult::WorkspaceRefreshed { .. }
@@ -871,6 +872,23 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 && !defer_to_open_reload_window(agent, agent_id, "SessionRestoreProgress")
             {
                 agent.scrollback.push_block(RenderBlock::system(message));
+            }
+            vec![]
+        }
+        TaskResult::PromptCompletionProbed {
+            agent_id,
+            session_id,
+            prompt_id,
+            result,
+        } => {
+            if let Ok(Some(completion)) = result {
+                crate::app::acp_handler::apply_prompt_completion_probe(
+                    app,
+                    agent_id,
+                    &session_id,
+                    &prompt_id,
+                    &completion,
+                );
             }
             vec![]
         }

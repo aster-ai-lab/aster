@@ -444,11 +444,17 @@ pub(super) async fn record_run_event_observed(
             .lock()
             .map_err(|_| ActorError::Defect("poisoned model projection observation".into()))?
             .output = FactOutputObservation::Entered;
-        let returned = sender.send(event).await;
+        // A losing send in select! has not enqueued the event. That differs
+        // from dropping this projection without observing how the send ended.
+        let output = tokio::select! {
+            biased;
+            returned = sender.send(event) => FactOutputObservation::Returned(returned.map_err(Box::new)),
+            _ = surface.cancel.cancelled() => FactOutputObservation::CancelledBeforeEnqueue,
+        };
         observation
             .lock()
             .map_err(|_| ActorError::Defect("poisoned model projection observation".into()))?
-            .output = FactOutputObservation::Returned(returned.map_err(Box::new));
+            .output = output;
     } else {
         observation
             .lock()

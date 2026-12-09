@@ -5315,6 +5315,33 @@ pub(crate) fn execute(
     }
     (false, meta)
 }
+/// Read the terminal receipt for exactly one prompt on the current connection.
+pub(crate) async fn probe_prompt_completion(
+    tx: &AcpAgentTx,
+    session_id: &acp::SessionId,
+    prompt_id: &str,
+) -> Result<Option<Box<serde_json::value::RawValue>>, actions::PromptCompletionProbeError> {
+    use actions::PromptCompletionProbeError::{TimedOut, Unavailable};
+
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        completion: Option<Box<serde_json::value::RawValue>>,
+    }
+    let params = serde_json::value::to_raw_value(&serde_json::json!({
+        "sessionId": session_id.0.as_ref(),
+        "promptId": prompt_id,
+    }))
+    .map_err(|_| Unavailable)?;
+    let request = acp::ExtRequest::new("aster/session/prompt_status/v1", params.into());
+    let response = tokio::time::timeout(std::time::Duration::from_secs(2), acp_send(request, tx))
+        .await
+        .map_err(|_| TimedOut)?
+        .map_err(|_| Unavailable)?;
+    serde_json::from_str::<Reply>(response.0.get())
+        .map(|reply| reply.completion)
+        .map_err(|_| Unavailable)
+}
+
 /// Fetch session info from ACP via `aster/session/info`.
 async fn fetch_session_info(
     session_id: &acp::SessionId,
