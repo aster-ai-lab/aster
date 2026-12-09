@@ -256,22 +256,44 @@ enum ReconnectUpdate {
     Initialized,
     Loaded {
         agent_id: super::agent::AgentId,
+        session_id: acp::SessionId,
         result: Result<acp::LoadSessionResponse, String>,
     },
 }
 
-const RECONNECT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const RECONNECT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const PROMPT_STATUS_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Monotonic generations for single-tab reload retries, disjoint from low IPC reconnect generations.
+static NEXT_RELOAD_RETRY_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1 << 32);
+
+fn alloc_reload_retry_generation(min_generation: u64) -> u64 {
+    let mut current = NEXT_RELOAD_RETRY_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+    loop {
+        let next = current.max(min_generation.saturating_add(1));
+        match NEXT_RELOAD_RETRY_GENERATION.compare_exchange_weak(
+            current,
+            next.saturating_add(1),
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        ) {
+            Ok(_) => return next,
+            Err(observed) => current = observed,
+        }
+    }
+}
 
 /// Fields of the reconnect `session/load`, derived from the agent being reloaded.
 /// `None` when the agent has no session yet.
-struct ReconnectLoadPlan {
-    session_id: acp::SessionId,
+pub(crate) struct ReconnectLoadPlan {
+    pub(crate) session_id: acp::SessionId,
     /// The session's own cwd (its on-disk storage key), falling back to the pager cwd only when unset.
     /// The pager cwd only matches sessions started in it; worktree/cross-cwd sessions would fail to reload.
-    cwd: std::path::PathBuf,
+    pub(crate) cwd: std::path::PathBuf,
     /// `yoloMode` plus the optional reconnect `cursor`.
     /// The agent replays only the post-cursor tail (as live updates) when it finds the eventId, and full-replays when it doesn't.
-    meta: serde_json::Value,
+    pub(crate) meta: serde_json::Value,
 }
 fn restore_dashboard_peek_before_reload(
     dashboard: &mut Option<crate::views::dashboard::DashboardState>,
@@ -281,7 +303,7 @@ fn restore_dashboard_peek_before_reload(
         dashboard.restore_peek_viewport(agents);
     }
 }
-fn plan_reconnect_load(
+pub(crate) fn plan_reconnect_load(
     agent: &super::agent_view::AgentView,
     fallback_cwd: &std::path::Path,
 ) -> Option<ReconnectLoadPlan> {
@@ -383,6 +405,7 @@ async fn reinitialize_connection(
     for (agent_id, plan) in load_plans {
         let acp_tx = acp_tx.clone();
         loads.spawn(async move {
+            let session_id = plan.session_id.clone();
             let result = tokio::time::timeout(RECONNECT_REQUEST_TIMEOUT, async {
                 let mcp_servers = effects::discover_mcp_servers(plan.cwd.clone()).await;
                 let load_req = acp::LoadSessionRequest::new(plan.session_id, plan.cwd)
@@ -402,7 +425,11 @@ async fn reinitialize_connection(
                     Err("Session reload timed out. Kept the existing transcript.".to_owned())
                 }
             };
-            ReconnectUpdate::Loaded { agent_id, result }
+            ReconnectUpdate::Loaded {
+                agent_id,
+                session_id,
+                result,
+            }
         });
     }
     while let Some(load) = loads.join_next().await {
@@ -417,15 +444,27 @@ async fn reinitialize_connection(
     }
 }
 
-fn abort_pending_reconnect(app: &mut AppView, pending: ReconnectReinit, reason: Option<&str>) {
+fn abort_pending_reconnect(
+    app: &mut AppView,
+    pending: ReconnectReinit,
+    reason: Option<&str>,
+    schedule_retry: bool,
+) {
     pending.task.abort();
     restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
+    let now = std::time::Instant::now();
     for id in pending.agent_ids {
         if let Some(agent) = app.agents.get_mut(&id)
             && agent.finish_session_reload(pending.generation, false)
             && let Some(reason) = reason
         {
-            agent.session_reload_failed = true;
+            agent.release_stale_execute_plan_prompt(None);
+            if schedule_retry {
+                agent.mark_session_reload_failed(now);
+            } else {
+                agent.session_reload_failed = true;
+                agent.session_reload_retry_at = None;
+            }
             agent
                 .scrollback
                 .push_block(crate::scrollback::block::RenderBlock::system(reason));
@@ -433,7 +472,98 @@ fn abort_pending_reconnect(app: &mut AppView, pending: ReconnectReinit, reason: 
     }
 }
 
-fn apply_reconnect_load(
+/// Start a single-tab reload retry when a previous reconnect `session/load` failed.
+pub(crate) fn trigger_manual_session_reload_retry(
+    app: &mut AppView,
+    agent_id: super::agent::AgentId,
+) -> Option<Effect> {
+    if app.reconnect_pending {
+        return None;
+    }
+    let fallback_cwd = app.cwd.clone();
+    restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
+    let agent = app.agents.get_mut(&agent_id)?;
+    if !agent.session_reload_failed || agent.session_reload.is_some() {
+        return None;
+    }
+    let plan = plan_reconnect_load(agent, &fallback_cwd)?;
+    let generation = alloc_reload_retry_generation(0);
+    agent.session_reload_retry_attempts = 0;
+    agent.session_reload_retry_at = None;
+    agent.session.auto_mode = plan
+        .meta
+        .get("autoMode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    agent.begin_session_reload(generation);
+    app.pending_running_adoptions.remove(&agent_id);
+    app.sync_permission_mode_slash_gate();
+    Some(Effect::RetrySessionReload {
+        agent_id,
+        generation,
+        session_id: plan.session_id,
+        cwd: plan.cwd,
+        meta: plan.meta,
+    })
+}
+
+/// Re-attempt failed single-tab session reloads whose exponential backoff timer has expired.
+pub(crate) fn reconcile_overdue_reload_retries(
+    app: &mut AppView,
+    now: std::time::Instant,
+) -> Option<Vec<Effect>> {
+    if app.reconnect_pending {
+        return None;
+    }
+    let due_ids: Vec<super::agent::AgentId> = app
+        .agents
+        .iter()
+        .filter_map(|(&id, agent)| {
+            (agent.session_reload_failed
+                && agent.session_reload.is_none()
+                && agent.session_reload_retry_at.is_some_and(|at| now >= at))
+            .then_some(id)
+        })
+        .collect();
+    if due_ids.is_empty() {
+        return None;
+    }
+    let fallback_cwd = app.cwd.clone();
+    restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
+    let mut effects = Vec::new();
+    for id in due_ids {
+        let Some(agent) = app.agents.get_mut(&id) else {
+            continue;
+        };
+        let Some(plan) = plan_reconnect_load(agent, &fallback_cwd) else {
+            agent.clear_session_reload_failed();
+            continue;
+        };
+        let generation = alloc_reload_retry_generation(0);
+        agent.session_reload_retry_attempts = agent.session_reload_retry_attempts.saturating_add(1);
+        agent.session_reload_retry_at = None;
+        agent.session.auto_mode = plan
+            .meta
+            .get("autoMode")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        agent.begin_session_reload(generation);
+        app.pending_running_adoptions.remove(&id);
+        effects.push(Effect::RetrySessionReload {
+            agent_id: id,
+            generation,
+            session_id: plan.session_id,
+            cwd: plan.cwd,
+            meta: plan.meta,
+        });
+    }
+    if !effects.is_empty() {
+        app.sync_permission_mode_slash_gate();
+    }
+    (!effects.is_empty()).then_some(effects)
+}
+
+pub(crate) fn apply_reconnect_load(
     app: &mut AppView,
     agent_id: super::agent::AgentId,
     generation: u64,
@@ -441,6 +571,9 @@ fn apply_reconnect_load(
 ) -> Vec<Effect> {
     use crate::scrollback::block::RenderBlock;
 
+    if app.reconnect_pending {
+        return Vec::new();
+    }
     let is_active = app.active_view == ActiveView::Agent(agent_id);
     restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
     let Some(agent) = app.agents.get_mut(&agent_id) else {
@@ -455,11 +588,24 @@ fn apply_reconnect_load(
         return Vec::new();
     }
     agent.crash_interrupted_turn = false;
-    agent.session_reload_failed = result.is_err();
     let response = match result {
-        Ok(response) => response,
+        Ok(response) => {
+            agent.clear_session_reload_failed();
+            response
+        }
         Err(reason) => {
+            let next_retry = agent.mark_session_reload_failed(std::time::Instant::now());
             agent.scrollback.push_block(RenderBlock::system(reason));
+            if is_active {
+                if let Some(delay) = next_retry {
+                    agent.show_toast(&format!(
+                        "Session reload failed; retrying in {}s...",
+                        delay.as_secs()
+                    ));
+                } else {
+                    agent.show_toast("Session reload failed. Send a message to retry.");
+                }
+            }
             return Vec::new();
         }
     };
@@ -502,9 +648,9 @@ fn apply_reconnect_load(
     }
     if is_active {
         app.show_toast("Session restored. In-progress tools and terminals were lost.");
-        return dispatch::dispatch(Action::DrainQueue, app);
     }
-    Vec::new()
+    // Drain queued prompts for both active and background tabs once their reload settles.
+    dispatch::maybe_drain_queue_and_note_peek(app, agent_id)
 }
 
 /// Compute the folder-trust verdict for the session cwd and seed [`AppView::trust_state`].
@@ -1835,7 +1981,6 @@ pub(crate) async fn run(
     let voice_auth_factory = connection.auth_manager.clone();
     let mut tick_interval = tick_interval;
     let mut animation_tick_at: Option<Instant> = None;
-    const PROMPT_STATUS_POLL_INTERVAL: Duration = Duration::from_secs(5);
     let mut next_prompt_status_poll = Instant::now() + PROMPT_STATUS_POLL_INTERVAL;
     let mut prompt_status_requests = std::collections::HashMap::<_, PromptStatusRequest>::new();
     let ack_deadlines = crate::app::prompt_ack::PromptAckDeadlines::from_process_env();
@@ -2265,7 +2410,7 @@ pub(crate) async fn run(
                 None => std::future::pending().await,
             }
         };
-        let prompt_status_poll_at = (app.is_aster
+        let has_probe_candidate = app.is_aster
             && !app.reconnect_pending
             && app.agents.iter().any(|(id, agent)| {
                 completion_probe_candidate(agent).is_some_and(|(session_id, prompt_id)| {
@@ -2273,8 +2418,11 @@ pub(crate) async fn run(
                         .get(id)
                         .is_none_or(|request| request.can_poll(session_id, prompt_id))
                 })
-            }))
-        .then_some(next_prompt_status_poll);
+            });
+        if !has_probe_candidate {
+            next_prompt_status_poll = Instant::now() + PROMPT_STATUS_POLL_INTERVAL;
+        }
+        let prompt_status_poll_at = has_probe_candidate.then_some(next_prompt_status_poll);
         let prompt_status_poll = async move {
             match prompt_status_poll_at {
                 Some(at) => sleep_until(at).await,
@@ -2494,6 +2642,9 @@ pub(crate) async fn run(
                             && request.finish(result.as_ref().map(|_| ()).map_err(|error| *error))
                             && let Some(agent) = app.agents.get_mut(agent_id)
                             && completion_probe_candidate(agent) == Some((session_id, prompt_id.as_str()))
+                            && !agent
+                                .activity_started_at
+                                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10))
                         {
                             agent.scrollback.push_block(crate::scrollback::block::RenderBlock::system(
                                 "Turn status timed out. Reopen the session to check recovery.",
@@ -2733,6 +2884,15 @@ pub(crate) async fn run(
                     }
                     presenter.request(false);
                 }
+                // Automatic backoff retries for tabs whose reconnect `session/load` failed.
+                if let Some(effs) =
+                    reconcile_overdue_reload_retries(&mut app, std::time::Instant::now())
+                {
+                    if process_effects(effs, &mut tasks, &mut app, &progress_tx) {
+                        break;
+                    }
+                    presenter.request(false);
+                }
                 // Lost-response recovery (see `dispatch::reconcile_overdue_turn_ends`)
                 // Finish any turn whose `prompt_complete` broadcast outlived the grace window without its `session/prompt` RPC response arriving
                 let reconciled = dispatch::reconcile_overdue_turn_ends(&mut app);
@@ -2891,7 +3051,7 @@ pub(crate) async fn run(
             }
 
             // Leader connection status changes; drives the reconnect handling below
-            Ok(()) = async {
+            changed = async {
                 match leader_status_rx.as_mut() {
                     Some(rx) => rx.changed().await.map_err(|_| ()),
                     None => std::future::pending::<Result<(), ()>>().await,
@@ -2899,6 +3059,10 @@ pub(crate) async fn run(
             } => {
                 use crate::acp::leader_bridge::ConnectionStatus;
 
+                if changed.is_err() {
+                    leader_status_rx = None;
+                    continue;
+                }
                 let Some(rx) = leader_status_rx.as_mut() else {
                     // Guard: the async block above pends when None, but defensive code should never .unwrap() in production
                     continue;
@@ -2912,7 +3076,7 @@ pub(crate) async fn run(
                         app.reconnect_pending = true;
                         prompt_status_requests.clear();
                         if let Some(pending) = reconnect_reinit.take() {
-                            abort_pending_reconnect(&mut app, pending, None);
+                            abort_pending_reconnect(&mut app, pending, None, false);
                         }
                         // Unified-log marker: an IPC reconnect mints a new leader-side ClientId
                         // Without this marker the reconnect is invisible in the unified log
@@ -2923,6 +3087,11 @@ pub(crate) async fn run(
                             Some(serde_json::json!({ "attempt": attempt })),
                         );
                         for agent in app.agents.values_mut() {
+                            agent.clear_turn_acp_interactions();
+                            agent.session_reload_retry_at = None;
+                            if let Some(reload_gen) = agent.session_reload.as_ref().map(|r| r.generation) {
+                                agent.finish_session_reload(reload_gen, false);
+                            }
                             if !agent.session.state.is_idle() {
                                 agent.crash_interrupted_turn = true;
                             }
@@ -2957,7 +3126,7 @@ pub(crate) async fn run(
                         app.announcements_last_gen = 0;
 
                         if let Some(pending) = reconnect_reinit.take() {
-                            abort_pending_reconnect(&mut app, pending, None);
+                            abort_pending_reconnect(&mut app, pending, None, false);
                         }
 
                         // Open a reload window on EVERY agent with a session (active tab first so the visible one restores fastest)
@@ -2991,6 +3160,7 @@ pub(crate) async fn run(
                                 .get("autoMode")
                                 .and_then(|v| v.as_bool())
                                 .unwrap_or(false);
+                            agent.clear_session_reload_failed();
                             agent.begin_session_reload(generation);
                             // The reload adoption supersedes a pre-disconnect stash.
                             app.pending_running_adoptions.remove(&id);
@@ -3024,7 +3194,11 @@ pub(crate) async fn run(
                     }
                     ConnectionStatus::Failed { ref error } => {
                         if let Some(pending) = reconnect_reinit.take() {
-                            abort_pending_reconnect(&mut app, pending, Some(error));
+                            abort_pending_reconnect(&mut app, pending, Some(error), false);
+                        }
+                        for agent in app.agents.values_mut() {
+                            agent.clear_turn_acp_interactions();
+                            agent.session_reload_retry_at = None;
                         }
                         app.reconnect_pending = false;
                         app.show_toast(&format!("Connection failed: {error}"));
@@ -3050,13 +3224,40 @@ pub(crate) async fn run(
                             app.show_toast("Reconnected.");
                         }
                     }
-                    Some(ReconnectUpdate::Loaded { agent_id, result }) => {
+                    Some(ReconnectUpdate::Loaded {
+                        agent_id,
+                        session_id,
+                        result,
+                    }) => {
                         pending.agent_ids.retain(|id| *id != agent_id);
-                        let effects = apply_reconnect_load(
-                            &mut app, agent_id, pending.generation, result,
-                        );
-                        if process_effects(effects, &mut tasks, &mut app, &progress_tx) {
-                            break 'event_loop;
+                        let generation = pending.generation;
+                        let load_result = TaskResult::SessionReloadRetried {
+                            agent_id,
+                            session_id,
+                            generation,
+                            result,
+                        };
+                        let agent_loading = app
+                            .agents
+                            .get(&agent_id)
+                            .is_some_and(|a| a.session.loading_replay);
+                        if agent_loading && acp_peek.is_none() {
+                            acp_peek = acp_rx.try_recv().ok();
+                        }
+                        if let Some(released) = session_load_barrier.push_or_dispatch(
+                            load_result,
+                            agent_loading,
+                            SessionLoadAcpTick {
+                                head: acp_peek.as_ref(),
+                                drain_arm: AcpDrainArm::from_input_rx_empty(input_rx.is_empty()),
+                                now: std::time::Instant::now(),
+                            },
+                        ) {
+                            let effects =
+                                dispatch::dispatch(Action::TaskComplete(released), &mut app);
+                            if process_effects(effects, &mut tasks, &mut app, &progress_tx) {
+                                break 'event_loop;
+                            }
                         }
                     }
                     None => {
@@ -3065,6 +3266,7 @@ pub(crate) async fn run(
                                 &mut app,
                                 pending,
                                 Some("Session restore failed. Kept the existing transcript."),
+                                true,
                             );
                         }
                         if app.reconnect_pending {
@@ -4403,11 +4605,22 @@ impl PromptStatusRequest {
 fn completion_probe_candidate(
     agent: &super::agent_view::AgentView,
 ) -> Option<(&acp::SessionId, &str)> {
-    if agent.attached_as_viewer
+    let cancelling = agent.session.state.is_cancelling();
+    let running = agent.session.state.is_turn_running();
+    if (agent.attached_as_viewer && !cancelling)
         || agent.session.loading_replay
         || agent.session_reload.is_some()
         || agent.pending_turn_end_reconcile.is_some()
-        || !(agent.session.state.is_turn_running() || agent.session.state.is_cancelling())
+        || agent.prompt_ack.is_some()
+        || !(running || cancelling)
+    {
+        return None;
+    }
+    if running
+        && !cancelling
+        && agent
+            .turn_started_at
+            .is_some_and(|started| started.elapsed() < PROMPT_STATUS_POLL_INTERVAL)
     {
         return None;
     }

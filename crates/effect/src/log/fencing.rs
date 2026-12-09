@@ -168,13 +168,26 @@ impl FileLog {
         }
         let file = file.into_std();
         restrict_file_permissions(&file)?;
-        fs2::FileExt::try_lock_exclusive(&file).map_err(|error| {
-            if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                ActorError::LogBusy
-            } else {
-                storage_error(error)
+        // Short bounded backoff rides over transient microsecond lock overlap
+        // while preserving fail-closed `ActorError::LogBusy` when a fence is genuinely held.
+        const LOCK_RETRY_BACKOFF_MS: [u64; 5] = [2, 5, 10, 20, 40];
+        let mut attempt = 0;
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&file) {
+                Ok(()) => break,
+                Err(error)
+                    if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+                {
+                    if let Some(&delay_ms) = LOCK_RETRY_BACKOFF_MS.get(attempt) {
+                        attempt += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                        continue;
+                    }
+                    return Err(ActorError::LogBusy);
+                }
+                Err(error) => return Err(storage_error(error)),
             }
-        })?;
+        }
         same_generation(
             &metadata,
             &self.dir.symlink_metadata(name).map_err(storage_error)?,

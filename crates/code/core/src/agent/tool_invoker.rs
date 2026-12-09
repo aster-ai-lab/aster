@@ -319,13 +319,17 @@ impl ScopedToolInvoker {
         debug_assert!(transition.is_ok());
 
         if let Some(tx) = self.events() {
-            tx.send(AgentEvent::ToolExecutionStart {
+            let cancel = ctx.cancellation_token();
+            let event = AgentEvent::ToolExecutionStart {
                 id: invocation.id.clone(),
                 name: invocation.name.clone(),
                 args: invocation.args.clone(),
-            })
-            .await
-            .ok();
+            };
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                _ = tx.send(event) => {}
+            }
         }
 
         let existing_llm_client = ctx.llm_client();
@@ -406,14 +410,18 @@ impl ScopedToolInvoker {
 
     async fn emit_permission_denied(&self, invocation: &ToolInvocation, reason: String) {
         if let Some(tx) = self.events() {
-            tx.send(AgentEvent::PermissionDenied {
+            let cancel = self.agent.tool_context.cancellation_token();
+            let event = AgentEvent::PermissionDenied {
                 tool_id: invocation.id.clone(),
                 tool_name: invocation.name.clone(),
                 args: invocation.args.clone(),
                 reason,
-            })
-            .await
-            .ok();
+            };
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                _ = tx.send(event) => {}
+            }
         }
     }
 
@@ -426,15 +434,19 @@ impl ScopedToolInvoker {
         message: Option<String>,
     ) {
         if let Some(tx) = self.events() {
-            tx.send(AgentEvent::BudgetThresholdHit {
+            let cancel = self.agent.tool_context.cancellation_token();
+            let event = AgentEvent::BudgetThresholdHit {
                 resource,
                 kind: kind.to_string(),
                 consumed,
                 limit,
                 message,
-            })
-            .await
-            .ok();
+            };
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                _ = tx.send(event) => {}
+            }
         }
     }
 
@@ -443,7 +455,8 @@ impl ScopedToolInvoker {
             return;
         }
         if let Some(tx) = self.events() {
-            tx.send(AgentEvent::ToolEnd {
+            let cancel = self.agent.tool_context.cancellation_token();
+            let event = AgentEvent::ToolEnd {
                 id: invocation.id.clone(),
                 name: invocation.name.clone(),
                 args: Some(invocation.args.clone()),
@@ -451,9 +464,12 @@ impl ScopedToolInvoker {
                 exit_code: result.exit_code,
                 metadata: result.metadata.clone(),
                 error_kind: result.error_kind.clone(),
-            })
-            .await
-            .ok();
+            };
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                _ = tx.send(event) => {}
+            }
         }
     }
 
@@ -729,7 +745,9 @@ impl ToolInvoker for ScopedToolInvoker {
         // run-owned broadcast channel, while the caller emits `ToolEnd` on the
         // runtime mpsc channel after this method returns. Acknowledging the
         // broadcast drain here preserves that causal order across channels.
-        invocation_ctx.flush_agent_events().await;
+        invocation_ctx
+            .flush_agent_events_cancellable(&ctx.cancellation_token())
+            .await;
         // Model and host-direct invocations have an outer runtime owner that
         // emits their ToolEnd after this method returns. Nested orchestrator
         // calls do not, so close only those lifecycles here. Besides keeping

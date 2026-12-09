@@ -155,6 +155,7 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                     | "turn.complete"
                     | "turn.yielded"
                     | "compaction.done"
+                    | "compaction.pruned"
                     | "question.answered"
                     | "confirmation.answered"
                     | "legacy.studio.entry"
@@ -257,12 +258,36 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                         while results.len() < calls.len() && last + 1 < facts.len() {
                             let next = &facts[last + 1];
                             if next.kind != "tool.result" {
+                                if next.kind == "confirmation.answered"
+                                    && next
+                                        .payload
+                                        .get("approved")
+                                        .and_then(serde_json::Value::as_bool)
+                                        == Some(false)
+                                {
+                                    let expected = &calls[results.len()];
+                                    if next
+                                        .payload
+                                        .get("tool_call_id")
+                                        .and_then(serde_json::Value::as_str)
+                                        == Some(expected.id.as_str())
+                                    {
+                                        results.push(TranscriptToolResult {
+                                            tool_call_id: expected.id.clone(),
+                                            ok: false,
+                                            output: "denied".to_string(),
+                                        });
+                                        last += 1;
+                                        continue;
+                                    }
+                                }
                                 if matches!(
                                     next.kind.as_str(),
                                     "user.message"
                                         | "question.answered"
                                         | "model.turn"
                                         | "compaction.done"
+                                        | "compaction.pruned"
                                         | "turn.complete"
                                         | "turn.yielded"
                                 ) {
@@ -603,6 +628,18 @@ impl AgentSession {
             .iter()
             .filter(|fact| fact.kind == "user.message")
             .count() as u64)
+    }
+
+    /// Read all Core-owned transcript entries in a single pass from the fact log.
+    /// Avoids O(K * N) re-reads when a caller needs the full replay stream.
+    pub fn transcript_entries(&self) -> Result<Vec<TranscriptEntry>> {
+        let facts = read_facts(self)?;
+        if let Some(source) = self.saved_durable_source() {
+            source
+                .verify(&self.session_id, &facts)
+                .map_err(transcript_error)?;
+        }
+        project_entries(&facts)
     }
 
     /// Read Core-owned product history directly from the original fact log.

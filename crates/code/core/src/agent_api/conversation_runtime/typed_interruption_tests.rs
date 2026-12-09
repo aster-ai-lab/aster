@@ -311,7 +311,15 @@ async fn public_cancel_keeps_cancellation_and_original_cleanup_error_event() {
         RunStatus::Cancelled
     );
     let events = session.run_store.events(run.id()).await;
-    assert_eq!(events.iter().filter(|event| matches!(&event.event, AgentEvent::Error { message } if message == &diagnostic)).count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(&event.event, AgentEvent::RunCloseBlocked { message } if message == &diagnostic)
+            )
+            .count(),
+        1
+    );
     assert!(!events
         .iter()
         .any(|event| matches!(event.event, AgentEvent::End { .. })));

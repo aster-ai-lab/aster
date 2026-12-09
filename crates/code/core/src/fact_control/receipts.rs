@@ -515,7 +515,8 @@ pub(super) async fn prepare_tools_with_refusal(
             .to_string(),
             None => output,
         };
-        let result = result_after_input_hook(&prepared, outcome, output, input_hook_ran)?;
+        let result =
+            result_after_input_hook(&prepared, outcome, output, input_hook_ran && !read_only)?;
         return Ok(PreparedToolExecution {
             prepared,
             execute: Effect::succeed(result),
@@ -526,7 +527,7 @@ pub(super) async fn prepare_tools_with_refusal(
             prepared,
             ToolExecutionOutcome::Cancelled,
             "cancelled before tool execution".into(),
-            input_hook_ran,
+            input_hook_ran && !read_only,
         );
     }
     let delegated_causal = !read_only
@@ -564,7 +565,7 @@ pub(super) async fn prepare_tools_with_refusal(
                     &prepared,
                     ToolExecutionOutcome::Cancelled,
                     "cancelled before tool execution".into(),
-                    input_hook_ran,
+                    input_hook_ran && !read_only,
                 )
                 .map_err(Exit::Fail);
             }
@@ -577,7 +578,7 @@ pub(super) async fn prepare_tools_with_refusal(
                 })
             {
                 return result_after_input_hook(&prepared, ToolExecutionOutcome::Denied,
-                    "tool_effect_unresolved: an earlier call became uncertain after batch preparation".into(), input_hook_ran)
+                    "tool_effect_unresolved: an earlier call became uncertain after batch preparation".into(), input_hook_ran && !read_only)
                     .map_err(Exit::Fail);
             }
             // Snapshot any already-ledgered unsettled paths whose on-disk
@@ -1131,7 +1132,9 @@ fn result_after_input_hook(
 ) -> Result<ToolExecutionResultV1, ActorError> {
     let mut result = result_without_execution(prepared, outcome, output)?;
     if hook_evaluated {
-        // Not entering the tool body does not prove that its input hook was pure.
+        // Not entering a mutating tool body does not prove that its input hook
+        // was pure. Read-only calls pass `hook_evaluated = false` above so
+        // read-only hook refusals never lock mutating tools.
         result.effects = ToolEffectObservationV1::incomplete(
             "tool_effect_observation_incomplete: input hook ran before effective invocation stopped",
         );

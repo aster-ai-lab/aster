@@ -94,8 +94,9 @@ fn poll_prompt_ack_for_agent(
         agent.prompt_ack = None;
         return false;
     }
+    let effective = deadlines.effective_for_warm(agent.completed_live_turn);
     let session_id = agent.session.session_id.clone();
-    match watch.poll(now, deadlines) {
+    match watch.poll(now, &effective) {
         PromptAckOutcome::Waiting => false,
         PromptAckOutcome::SoftNotice { waited } => {
             crate::unified_log::write_direct_warn(
@@ -104,14 +105,14 @@ fn poll_prompt_ack_for_agent(
                 Some(serde_json::json!({
                     "prompt_id": watch.prompt_id(),
                     "waited_ms": waited.as_millis() as u64,
-                    "limit_ms": deadlines.hard.as_millis() as u64,
+                    "limit_ms": effective.hard.as_millis() as u64,
                 })),
             );
             true
         }
         PromptAckOutcome::Expired { waited } => {
             agent.prompt_ack = None;
-            effects.extend(fire_fail_safe(agent, waited, deadlines));
+            effects.extend(fire_fail_safe(agent, waited, &effective));
             true
         }
     }
@@ -165,6 +166,7 @@ fn fire_fail_safe(
             PromptAckDisposition::NotRestorable
         }
     };
+    agent.take_execute_plan_prompt(Some(&prompt_id));
     finish_turn_view(agent, TurnEnd::Aborted);
     // The turn is gone locally; a resend record for it would only re-cancel a prompt the shell never ran
     agent.pending_cancel_resend = None;

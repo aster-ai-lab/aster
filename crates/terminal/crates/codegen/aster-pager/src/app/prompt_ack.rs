@@ -18,6 +18,8 @@ pub(crate) const PROMPT_ACK_SOFT_NOTICE: Duration = Duration::from_secs(10);
 /// preamble: the templated delivery-tools prefix wait (60 s + 10 s), a settings refresh (up to
 /// 16.5 s), an auth refresh, and two actor round trips. Resumed sessions acknowledge in under a second.
 pub(crate) const DEFAULT_PROMPT_ACK_TIMEOUT: Duration = Duration::from_secs(120);
+/// Tighter hard deadline once a session has already completed a turn (preamble is warm).
+pub(crate) const WARM_PROMPT_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Clamp floor; the watch can be shortened but never disabled.
 pub(crate) const MIN_PROMPT_ACK_TIMEOUT_SECS: u64 = 5;
 /// Clamp ceiling; keeps `armed_at + hard` from overflowing `Instant` on absurd input.
@@ -47,6 +49,20 @@ impl PromptAckDeadlines {
         PromptAckDeadlines {
             soft: PROMPT_ACK_SOFT_NOTICE.min(hard / 2),
             hard,
+        }
+    }
+
+    /// Tighten the default cold-session ceiling to [`WARM_PROMPT_ACK_TIMEOUT`] once a session
+    /// has already completed a turn, while preserving any explicit user/test override.
+    pub(crate) fn effective_for_warm(self, is_warm: bool) -> Self {
+        if is_warm && self.hard == DEFAULT_PROMPT_ACK_TIMEOUT {
+            let hard = WARM_PROMPT_ACK_TIMEOUT;
+            PromptAckDeadlines {
+                soft: PROMPT_ACK_SOFT_NOTICE.min(hard / 2),
+                hard,
+            }
+        } else {
+            self
         }
     }
 }

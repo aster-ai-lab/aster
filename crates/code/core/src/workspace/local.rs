@@ -1088,8 +1088,12 @@ impl LocalWorkspaceBackend {
     ) -> Result<(CommandOutput, crate::tools::OwnedProcessTermination)> {
         #[cfg(windows)]
         if let Some(output) =
-            crate::tools::builtin::bash::maybe_execute_simple_windows_http_command(&request.command)
-                .await
+            crate::tools::builtin::bash::maybe_execute_simple_windows_http_command(
+                &request.command,
+                request.timeout_ms,
+                cancellation,
+            )
+            .await
         {
             if let Some(observer) = request.output_observer.as_deref() {
                 if !output.content.is_empty() {

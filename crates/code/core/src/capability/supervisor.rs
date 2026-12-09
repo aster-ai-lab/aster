@@ -15,7 +15,7 @@ use super::{CapabilityEffect, CapabilityEffectError, CapabilityScopeError, Retai
 pub const MAX_SCOPE_EFFECTS: usize = 1_024;
 pub const MAX_SCOPE_TASKS: usize = 1_024;
 pub const MAX_SCOPE_CHILDREN: usize = 1_024;
-pub const DEFAULT_SCOPE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_SCOPE_CLOSE_TIMEOUT: Duration = Duration::from_secs(6);
 pub const MAX_SCOPE_CLOSE_TIMEOUT: Duration = Duration::from_secs(60);
 
 const MAX_LIFECYCLE_NAME_BYTES: usize = 128;
@@ -71,24 +71,40 @@ impl SupervisedTaskId {
 pub struct ScopeCloseReport {
     pub tasks_completed: usize,
     pub tasks_failed: usize,
+    pub tasks_settled_with_diagnostic: usize,
     pub tasks_cancelled: usize,
     pub tasks_timed_out: usize,
     pub child_scopes_closed: usize,
     pub child_scopes_failed: usize,
+    pub child_scopes_settled_with_diagnostic: usize,
     pub child_scopes_timed_out: usize,
     pub effects_closed: usize,
     pub effects_failed: usize,
+    pub effects_settled_with_diagnostic: usize,
     pub effects_timed_out: usize,
     pub generation_leases_released: usize,
 }
 
 impl ScopeCloseReport {
+    /// True only when all resources released AND zero post-release diagnostics
+    /// occurred (required for clean Run success / `turn.complete`).
     pub const fn is_clean(&self) -> bool {
         self.tasks_failed == 0
             && self.tasks_timed_out == 0
             && self.child_scopes_failed == 0
             && self.child_scopes_timed_out == 0
             && self.effects_failed == 0
+            && self.effects_timed_out == 0
+    }
+
+    /// True when every owned task, child scope, and OS resource released
+    /// cleanly, even if post-release business/audit diagnostics were recorded.
+    pub const fn resources_released(&self) -> bool {
+        self.tasks_failed == self.tasks_settled_with_diagnostic
+            && self.tasks_timed_out == 0
+            && self.child_scopes_failed == self.child_scopes_settled_with_diagnostic
+            && self.child_scopes_timed_out == 0
+            && self.effects_failed == self.effects_settled_with_diagnostic
             && self.effects_timed_out == 0
     }
 }
@@ -350,6 +366,86 @@ impl EffectSupervisor {
         open.children.insert(id, child);
         Ok(id)
     }
+}
+
+/// Weak handle allowing fenced Run recovery to terminate an already-running
+/// or stuck `EffectSupervisor` close driver and drop any retained leases.
+#[derive(Clone, Debug)]
+pub(crate) struct SupervisorFenceHandle {
+    inner: Weak<SupervisorInner>,
+}
+
+impl SupervisorFenceHandle {
+    pub(crate) async fn force_close_bounded(&self, grace: Duration) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        inner.cancellation.cancel();
+        let open_to_close = {
+            let mut state = inner.lock_state();
+            match &mut *state {
+                SupervisorState::Closed(_) => return,
+                SupervisorState::Open(_) => {
+                    let previous =
+                        std::mem::replace(&mut *state, SupervisorState::Closing { driver: None });
+                    match previous {
+                        SupervisorState::Open(open) => Some(open),
+                        _ => None,
+                    }
+                }
+                SupervisorState::Closing { .. } => None,
+            }
+        };
+        if let Some(open) = open_to_close {
+            let inner_for_close = Arc::clone(&inner);
+            let close_fut =
+                drive_close_with_deadline(inner_for_close, open, Instant::now() + grace);
+            let _ = tokio::time::timeout(grace + Duration::from_millis(50), close_fut).await;
+            return;
+        }
+        // Already Closing: give the active `drive_close` a bounded grace window,
+        // then abort its JoinHandle so retained generation leases drop before
+        // the next Run is admitted.
+        let notified = inner.closed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if matches!(&*inner.lock_state(), SupervisorState::Closed(_)) {
+            return;
+        }
+        if tokio::time::timeout(grace, notified).await.is_err() {
+            let driver = {
+                let mut state = inner.lock_state();
+                match &mut *state {
+                    SupervisorState::Closing { driver } => driver.take(),
+                    _ => None,
+                }
+            };
+            if let Some(mut driver) = driver {
+                driver.abort();
+                let _ = tokio::time::timeout(Duration::from_millis(100), &mut driver).await;
+            }
+            let mut state = inner.lock_state();
+            if !matches!(&*state, SupervisorState::Closed(_)) {
+                let mut outcome = ScopeCloseOutcome::default();
+                outcome.report.effects_timed_out += 1;
+                outcome.record_failure(
+                    &inner.scope_id,
+                    "Supervisor close",
+                    "aborted during fenced release",
+                );
+                *state = SupervisorState::Closed(outcome);
+            }
+            inner.closed.notify_waiters();
+        }
+    }
+}
+
+impl EffectSupervisor {
+    pub(super) fn fence_handle(&self) -> SupervisorFenceHandle {
+        SupervisorFenceHandle {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
 
     pub(super) fn downgrade(&self) -> Weak<SupervisorInner> {
         Arc::downgrade(&self.inner)
@@ -497,9 +593,17 @@ pub(super) fn remove_registered_child(parent: &Weak<SupervisorInner>, id: u64) {
     }
 }
 
-async fn drive_close(inner: Arc<SupervisorInner>, mut open: OpenSupervisor) {
-    inner.cancellation.cancel();
+async fn drive_close(inner: Arc<SupervisorInner>, open: OpenSupervisor) {
     let deadline = Instant::now() + inner.policy.timeout();
+    drive_close_with_deadline(inner, open, deadline).await;
+}
+
+async fn drive_close_with_deadline(
+    inner: Arc<SupervisorInner>,
+    mut open: OpenSupervisor,
+    deadline: Instant,
+) {
+    inner.cancellation.cancel();
     let mut outcome = ScopeCloseOutcome::default();
 
     settle_tasks(&mut open.tasks, deadline, &inner.scope_id, &mut outcome).await;
@@ -552,6 +656,9 @@ fn record_task_result(
             Ok(()) => close.report.tasks_completed += 1,
             Err(error) => {
                 close.report.tasks_failed += 1;
+                if error.is_settled_with_diagnostic() {
+                    close.report.tasks_settled_with_diagnostic += 1;
+                }
                 close.record_failure(scope, format_args!("Task {}", outcome.name), &error);
                 tracing::warn!(task = %outcome.name, error = %error, "Capability scope task failed");
             }
@@ -584,6 +691,9 @@ async fn close_children(
                 outcome.report.child_scopes_closed += 1;
                 if !child.report.is_clean() {
                     outcome.report.child_scopes_failed += 1;
+                    if child.report.resources_released() {
+                        outcome.report.child_scopes_settled_with_diagnostic += 1;
+                    }
                     if outcome.failure.is_none() {
                         outcome.failure = child.failure;
                     }
@@ -629,6 +739,9 @@ async fn close_effects(
             Ok(Ok(Ok(()))) => outcome.report.effects_closed += 1,
             Ok(Ok(Err(error))) => {
                 outcome.report.effects_failed += 1;
+                if error.is_settled_with_diagnostic() {
+                    outcome.report.effects_settled_with_diagnostic += 1;
+                }
                 outcome.record_failure(scope, format_args!("Effect {name}"), &error);
                 tracing::warn!(effect = %name, error = %error, "Capability effect close failed");
             }

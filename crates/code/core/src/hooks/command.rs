@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_TRUST_BYTES: u64 = 1024 * 1024;
@@ -387,6 +388,18 @@ impl CommandHookExecutor {
         matcher_target: &str,
         payload: Value,
     ) -> (HookOutcome, HookActivity) {
+        let never = CancellationToken::new();
+        self.run_event_with_cancel(event_name, matcher_target, payload, &never)
+            .await
+    }
+
+    async fn run_event_with_cancel(
+        &self,
+        event_name: &str,
+        matcher_target: &str,
+        payload: Value,
+        cancel: &CancellationToken,
+    ) -> (HookOutcome, HookActivity) {
         let trust = read_lock(&self.trust).clone();
         let mut hooks = read_lock(&self.hooks)
             .iter()
@@ -405,12 +418,11 @@ impl CommandHookExecutor {
             return (HookOutcome::Continue(None), HookActivity::None);
         }
 
-        let results = futures::future::join_all(
-            hooks
-                .iter()
-                .map(|hook| execute_command_hook(hook, &self.workspace, event_name, &payload)),
-        )
-        .await;
+        let results =
+            futures::future::join_all(hooks.iter().map(|hook| {
+                execute_command_hook(hook, &self.workspace, event_name, &payload, cancel)
+            }))
+            .await;
         let mut merged = serde_json::Map::new();
         for result in results {
             match result {
@@ -466,6 +478,16 @@ impl HookExecutor for CommandHookExecutor {
     async fn fire_with_activity(&self, event: &HookEvent) -> (HookOutcome, HookActivity) {
         let (name, target, payload) = describe_hook_event(event, &self.workspace);
         self.run_event(name, &target, payload).await
+    }
+
+    async fn fire_with_activity_cancellable(
+        &self,
+        event: &HookEvent,
+        cancel: &CancellationToken,
+    ) -> (HookOutcome, HookActivity) {
+        let (name, target, payload) = describe_hook_event(event, &self.workspace);
+        self.run_event_with_cancel(name, &target, payload, cancel)
+            .await
     }
 
     async fn record_agent_event(&self, event: &crate::AgentEvent, run_id: &str, session_id: &str) {
@@ -538,13 +560,15 @@ fn describe_hook_event(event: &HookEvent, workspace: &Path) -> (&'static str, St
 
 fn command_event_is_gating(event_name: &str) -> bool {
     // Keep aligned with `HookEngine::is_gating_event` wire names from
-    // `describe_hook_event` (PascalCase ACP-style names).
+    // `describe_hook_event` (PascalCase ACP-style names, including
+    // `"UserPromptSubmit"` which `describe_hook_event` emits for `PrePrompt`).
     matches!(
         event_name,
         "PreToolUse"
             | "PermissionRequest"
             | "PreCompact"
             | "PrePrompt"
+            | "UserPromptSubmit"
             | "PrePlanning"
             | "PreRunControl"
     )
@@ -572,7 +596,11 @@ async fn execute_command_hook(
     workspace: &Path,
     event_name: &str,
     payload: &Value,
+    cancel: &CancellationToken,
 ) -> HookOutcome {
+    if cancel.is_cancelled() {
+        return command_hook_infra_failure(hook, event_name, "cancelled before start".to_string());
+    }
     let timeout = hook
         .definition
         .timeout
@@ -609,21 +637,25 @@ async fn execute_command_hook(
             let _ = stdin.shutdown().await;
         }
     };
-    let capture = async {
-        Ok(tokio::join!(
+    let execution = async {
+        let (wait_result, (), stdout, stderr) = tokio::join!(
+            child.wait(),
             write_input,
             read_bounded_output(stdout, MAX_COMMAND_OUTPUT_BYTES),
             read_bounded_output(stderr, MAX_COMMAND_OUTPUT_BYTES),
-        ))
+        );
+        Ok::<_, std::io::Error>((wait_result?, ((), stdout, stderr)))
     };
-    // A descendant can hold the pipes open after the shell has exited.
-    let execution = async { tokio::try_join!(child.wait(), capture) };
-    let output = tokio::time::timeout(Duration::from_secs(timeout), execution)
-        .await
-        .map_err(|_| format!("timed out after {timeout}s"))
-        .and_then(|result| result.map_err(|error| format!("wait failed: {error}")));
+    let output = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("cancelled".to_string()),
+        timed = tokio::time::timeout(Duration::from_secs(timeout), execution) => timed
+            .map_err(|_| format!("timed out after {timeout}s"))
+            .and_then(|result| result.map_err(|error| format!("wait failed: {error}"))),
+    };
     let (status, ((), stdout, stderr)) = match output {
         Ok(output) => {
+            process_group.kill();
             process_group.disarm();
             output
         }
@@ -1325,5 +1357,66 @@ mod tests {
         );
         assert_eq!(normalize_event_name("SubagentEnd"), Some("SubagentStop"));
         assert_eq!(normalize_event_name("unknown"), None);
+        assert!(command_event_is_gating("UserPromptSubmit"));
+        assert!(command_event_is_gating("PrePrompt"));
+    }
+
+    #[tokio::test]
+    async fn cancellable_command_hook_aborts_without_poisoning_next_hook() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir(workspace.path().join(".git")).unwrap();
+        let hook_directory = workspace.path().join(".aster");
+        std::fs::create_dir_all(&hook_directory).unwrap();
+        #[cfg(windows)]
+        let (script_name, command, script) = (
+            "slow.ps1",
+            "powershell.exe -NoProfile -NonInteractive -File .aster/slow.ps1",
+            "Start-Sleep -Seconds 5",
+        );
+        #[cfg(not(windows))]
+        let (script_name, command, script) = ("slow.sh", "/bin/sh .aster/slow.sh", "sleep 5");
+        std::fs::write(hook_directory.join(script_name), script).unwrap();
+        write_config(workspace.path(), command);
+
+        let trust = workspace.path().join("state/hooks-trust.json");
+        let executor = CommandHookExecutor::discover(workspace.path(), None, trust).unwrap();
+        let id = read_lock(&executor.hooks)[0].id.clone();
+        executor.change_trust("trust", short_id(&id)).unwrap();
+        let event = HookEvent::PreToolUse(crate::hooks::PreToolUseEvent {
+            session_id: "session".to_string(),
+            tool: "bash".to_string(),
+            args: json!({"command": "true"}),
+            working_directory: workspace.path().to_string_lossy().into_owned(),
+            recent_tools: Vec::new(),
+        });
+
+        // Cancel a hung hook via per-call CancellationToken.
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            trigger.cancel();
+        });
+        let (cancelled_outcome, _) = tokio::time::timeout(
+            Duration::from_secs(2),
+            executor.fire_with_activity_cancellable(&event, &cancel),
+        )
+        .await
+        .expect("cancelled command hook must abort promptly");
+        assert!(matches!(cancelled_outcome, HookOutcome::Block { .. }));
+
+        // Replace with a fast hook and verify the shared executor is NOT poisoned by the prior cancel.
+        #[cfg(windows)]
+        std::fs::write(
+            hook_directory.join(script_name),
+            "[Console]::Out.Write('{}')",
+        )
+        .unwrap();
+        #[cfg(not(windows))]
+        std::fs::write(hook_directory.join(script_name), "printf '{}'").unwrap();
+        let (next_outcome, _) = executor
+            .fire_with_activity_cancellable(&event, &CancellationToken::new())
+            .await;
+        assert!(matches!(next_outcome, HookOutcome::Continue(_)));
     }
 }

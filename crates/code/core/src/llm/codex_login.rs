@@ -281,14 +281,36 @@ impl LlmClient for CodexLoginClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
     ) -> Result<LlmResponse> {
-        let cancel = CancellationToken::new();
+        self.complete_cancellable(messages, system, tools, CancellationToken::new())
+            .await
+    }
+
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        let cancel = cancel_token.child_token();
         let _cancel_on_drop = cancel.clone().drop_guard();
         let mut rx = self
-            .complete_streaming(messages, system, tools, cancel)
+            .complete_streaming(messages, system, tools, cancel.clone())
             .await?;
-        while let Some(event) = rx.recv().await {
-            if let StreamEvent::Done(response) = event {
-                return Ok(response);
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    return Err(anyhow::Error::new(
+                        crate::llm::HttpClientError::cancelled("codex completion"),
+                    ));
+                }
+                ev = rx.recv() => ev,
+            };
+            match next {
+                Some(StreamEvent::Done(response)) => return Ok(response),
+                Some(_) => {}
+                None => break,
             }
         }
         Err(anyhow!("codex stream closed before a terminal response"))
@@ -414,17 +436,30 @@ impl LlmClient for CodexLoginClient {
                             "response.output_text.delta" => {
                                 if let Some(delta) = event.get("delta").and_then(Value::as_str) {
                                     text.push_str(delta);
-                                    let _ =
-                                        tx.send(StreamEvent::TextDelta(delta.to_string())).await;
+                                    if !crate::llm::send_stream_event(
+                                        &tx,
+                                        StreamEvent::TextDelta(delta.to_string()),
+                                        &cancel_token,
+                                    )
+                                    .await
+                                    {
+                                        return;
+                                    }
                                 }
                             }
                             "response.reasoning_text.delta"
                             | "response.reasoning_summary_text.delta" => {
                                 if let Some(delta) = event.get("delta").and_then(Value::as_str) {
                                     reasoning.push_str(delta);
-                                    let _ = tx
-                                        .send(StreamEvent::ReasoningDelta(delta.to_string()))
-                                        .await;
+                                    if !crate::llm::send_stream_event(
+                                        &tx,
+                                        StreamEvent::ReasoningDelta(delta.to_string()),
+                                        &cancel_token,
+                                    )
+                                    .await
+                                    {
+                                        return;
+                                    }
                                 }
                             }
                             "response.output_item.added" => {
@@ -438,12 +473,18 @@ impl LlmClient for CodexLoginClient {
                                         name: item_str(item, "name"),
                                         arguments: String::new(),
                                     };
-                                    let _ = tx
-                                        .send(StreamEvent::ToolUseStart {
+                                    if !crate::llm::send_stream_event(
+                                        &tx,
+                                        StreamEvent::ToolUseStart {
                                             id: call.call_id.clone(),
                                             name: call.name.clone(),
-                                        })
-                                        .await;
+                                        },
+                                        &cancel_token,
+                                    )
+                                    .await
+                                    {
+                                        return;
+                                    }
                                     tool_calls.push((id, call));
                                 }
                             }
@@ -459,12 +500,18 @@ impl LlmClient for CodexLoginClient {
                                     } else {
                                         None
                                     };
-                                    let _ = tx
-                                        .send(StreamEvent::ToolUseInputDelta {
+                                    if !crate::llm::send_stream_event(
+                                        &tx,
+                                        StreamEvent::ToolUseInputDelta {
                                             id: tool_id,
                                             delta: delta.to_string(),
-                                        })
-                                        .await;
+                                        },
+                                        &cancel_token,
+                                    )
+                                    .await
+                                    {
+                                        return;
+                                    }
                                 }
                             }
                             "response.output_item.done" => {
@@ -561,7 +608,12 @@ impl LlmClient for CodexLoginClient {
                                         ..Default::default()
                                     }),
                                 };
-                                let _ = tx.send(StreamEvent::Done(response)).await;
+                                let _ = crate::llm::send_stream_event(
+                                    &tx,
+                                    StreamEvent::Done(response),
+                                    &cancel_token,
+                                )
+                                .await;
                                 return;
                             }
                             "response.failed" | "error" => {

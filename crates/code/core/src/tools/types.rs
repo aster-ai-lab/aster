@@ -38,12 +38,29 @@ impl AgentEventBarrier {
         (Self { tx }, AgentEventBarrierReceiver { rx })
     }
 
+    #[cfg(test)]
     pub(crate) async fn flush(&self) {
         let (ack_tx, ack_rx) = oneshot::channel();
         if self.tx.send(ack_tx).await.is_ok() {
             // A dropped acknowledgement means the owning run sink has already
             // stopped. There is no later ToolEnd in that sink to order against.
             let _ = ack_rx.await;
+        }
+    }
+
+    pub(crate) async fn flush_cancellable(&self, cancel: &tokio_util::sync::CancellationToken) {
+        let (ack_tx, ack_rx) = oneshot::channel();
+        let sent = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return,
+            sent = self.tx.send(ack_tx) => sent.is_ok(),
+        };
+        if sent {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                _ = ack_rx => {}
+            }
         }
     }
 }
@@ -539,10 +556,13 @@ impl ToolContext {
     }
 
     /// Wait until the owning run sink has consumed every high-level agent
-    /// event that the current tool enqueued before this call.
-    pub(crate) async fn flush_agent_events(&self) {
+    /// event that the current tool enqueued before this call, or abort on cancel.
+    pub(crate) async fn flush_agent_events_cancellable(
+        &self,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) {
         if let Some(barrier) = &self.agent_event_barrier {
-            barrier.flush().await;
+            barrier.flush_cancellable(cancel).await;
         }
     }
 

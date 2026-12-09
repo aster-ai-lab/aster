@@ -450,6 +450,8 @@ impl OriginalExecutionContext {
             instance,
             close: None,
         };
+        drop(state);
+        self.record_scope_fence(actual.fence_handle());
         Ok(())
     }
     pub(in crate::agent_api) fn record_scope_close(
@@ -637,7 +639,7 @@ impl OriginalExecutionContext {
                 .release
                 .scopes
                 .iter()
-                .all(OriginalScopeObservation::clean)
+                .all(OriginalScopeObservation::resources_released)
             || !(state.release.no_inbox
                 || state
                     .release
@@ -705,7 +707,7 @@ impl OriginalExecutionContext {
                 .release
                 .scopes
                 .iter()
-                .all(OriginalScopeObservation::clean)
+                .all(OriginalScopeObservation::resources_released)
             && (state.release.no_inbox
                 || state
                     .release

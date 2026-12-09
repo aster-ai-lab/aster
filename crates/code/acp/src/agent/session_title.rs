@@ -4,7 +4,7 @@ impl AsterCodeAgent {
     /// Let the terminal display the title as soon as it is ready, independently
     /// of how long the first user turn takes to settle.
     pub(super) fn start_automatic_title(&self, session: &Arc<AgentSession>, user_text: &str) {
-        let Some(client) = self.client.borrow().clone() else {
+        let Some(client) = self.client.borrow().as_ref().map(Rc::downgrade) else {
             return;
         };
         let session = Arc::clone(session);
@@ -19,6 +19,9 @@ impl AsterCodeAgent {
             if session.is_closed() {
                 return;
             }
+            let Some(client) = client.upgrade() else {
+                return;
+            };
             let id = session.session_id().to_owned();
             let workspace = session.workspace().to_owned();
             let title = tokio::task::spawn_blocking(move || {

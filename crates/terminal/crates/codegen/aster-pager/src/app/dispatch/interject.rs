@@ -145,6 +145,8 @@ pub(super) fn dispatch_send_prompt_now(
     // Mid-outage guard (mirrors the plain prompt path): the producers already consumed the payload (composer text / queue row)
     // Requeue it locally instead of firing into a dead channel and losing the message
     if reconnect_pending || agent.session_reload.is_some() || agent.session_reload_failed {
+        let reload_failed_only =
+            agent.session_reload_failed && !reconnect_pending && agent.session_reload.is_none();
         let queue_id = agent.session.next_queue_id;
         agent.session.next_queue_id += 1;
         agent
@@ -158,7 +160,21 @@ pub(super) fn dispatch_send_prompt_now(
                     crate::app::agent::QueueEntryKind::Prompt,
                 )
             });
-        agent.show_toast("Reconnecting, please wait...");
+        if !reload_failed_only {
+            agent.show_toast("Reconnecting, please wait...");
+            return vec![];
+        }
+        if let Some(retry_effect) =
+            crate::app::event_loop::trigger_manual_session_reload_retry(app, id)
+        {
+            if let Some(agent) = app.agents.get_mut(&id) {
+                agent.show_toast("Retrying session reload...");
+            }
+            return vec![retry_effect];
+        }
+        if let Some(agent) = app.agents.get_mut(&id) {
+            agent.show_toast("Session reload failed; queued for retry.");
+        }
         return vec![];
     }
 

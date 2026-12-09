@@ -125,6 +125,28 @@ pub(super) fn dispatch_cancel_turn(app: &mut AppView) -> Vec<Effect> {
                 .unwrap_or(true)
         };
         if agent.session.state.is_cancelling() {
+            if agent
+                .pending_cancel_resend
+                .as_ref()
+                .is_some_and(|p| !p.confirmed && p.attempts >= CANCEL_RESEND_MAX_ATTEMPTS)
+            {
+                if let Some(pid) = agent.session.current_prompt_id.clone() {
+                    agent.terminal_prompt_ids.insert(pid);
+                }
+                agent.session.finish_turn(&mut agent.scrollback);
+                agent.scrollback.finish_all_running();
+                agent.prompt_ack = None;
+                agent.pending_cancel_resend = None;
+                agent.clear_send_now_expectation();
+                agent.release_stale_execute_plan_prompt(None);
+                finish_turn_view(agent, TurnEnd::Aborted);
+                agent
+                    .scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::system(
+                        "Cancelled locally after agent did not respond.",
+                    ));
+                return vec![];
+            }
             let Some(session_id) = agent.session.session_id.clone() else {
                 return vec![];
             };

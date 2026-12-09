@@ -68,6 +68,7 @@ struct Case {
 struct AgentProc {
     child: tokio::process::Child,
     conn: Rc<acp::ClientSideConnection>,
+    agent_text: Arc<Mutex<String>>,
 }
 
 impl Drop for AgentProc {
@@ -373,13 +374,12 @@ fn decide(raw: &str, state: &mut MockState) -> String {
         Arm::Bash { sent } => {
             if !*sent && tools && raw.contains("E-BASH-MARKER") {
                 *sent = true;
-                // No sandbox_permissions: the unqualified native command must
-                // be refused with no side effect. The OS sandbox may deny the
-                // launch (seatbelt exit 71) or admission may refuse before a
-                // process exists; the security property is the result, not the
-                // particular mechanism (spec ruling 2026-11-13).
-                let args = serde_json::json!({ "command": "printf 'ran\\n' > side-effect.txt" })
-                    .to_string();
+                // No sandbox_permissions: under ksandbox Bash isolation, a
+                // write outside the workspace must be refused by the OS
+                // sandbox with non-zero exit and leave the outside path absent.
+                let args =
+                    serde_json::json!({ "command": "printf 'ran\\n' > ../outside-bash.txt" })
+                        .to_string();
                 return reply_tool("bash", &args, state, streaming);
             }
             reply_text("ok", streaming)
@@ -582,7 +582,9 @@ fn live_request(line: &str) -> Option<&'static str> {
     None
 }
 
-struct TestClient;
+struct TestClient {
+    agent_text: Arc<Mutex<String>>,
+}
 
 #[async_trait(?Send)]
 impl acp::Client for TestClient {
@@ -597,10 +599,15 @@ impl acp::Client for TestClient {
         ))
     }
 
-    async fn session_notification(
-        &self,
-        _args: acp::SessionNotification,
-    ) -> Result<(), acp::Error> {
+    async fn session_notification(&self, args: acp::SessionNotification) -> Result<(), acp::Error> {
+        if let acp::SessionUpdate::AgentMessageChunk(chunk) = args.update {
+            if let acp::ContentBlock::Text(text) = chunk.content {
+                self.agent_text
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push_str(&text.text);
+            }
+        }
         Ok(())
     }
 }
@@ -631,15 +638,24 @@ async fn spawn_agent(workspace: &Path, config: &Path, home: &Path) -> AgentProc 
         .expect("spawn aster-acp");
     let stdout = child.stdout.take().expect("stdout").compat();
     let stdin = child.stdin.take().expect("stdin").compat_write();
-    let (conn, io) = acp::ClientSideConnection::new(TestClient, stdin, stdout, |fut| {
-        tokio::task::spawn_local(fut);
-    });
+    let agent_text = Arc::new(Mutex::new(String::new()));
+    let (conn, io) = acp::ClientSideConnection::new(
+        TestClient {
+            agent_text: Arc::clone(&agent_text),
+        },
+        stdin,
+        stdout,
+        |fut| {
+            tokio::task::spawn_local(fut);
+        },
+    );
     tokio::task::spawn_local(async move {
         let _ = io.await;
     });
     AgentProc {
         child,
         conn: Rc::new(conn),
+        agent_text,
     }
 }
 
@@ -977,27 +993,46 @@ async fn e_worktree() {
                 .iter()
                 .filter_map(|body| serde_json::from_str::<serde_json::Value>(body).ok())
                 .filter_map(|body| {
-                    body.get("messages")?
-                        .as_array()?
-                        .iter()
-                        .find_map(|message| {
-                            let content = message.get("content")?.as_str()?;
-                            (message.get("role")?.as_str()? == "tool"
-                                && content.contains("Tool exit code:")
-                                && content.contains("git -C temporary-aster-worktree"))
-                            .then_some(content.to_owned())
-                        })
+                    let messages = body.get("messages")?.as_array()?;
+                    let bash_call_id = messages.iter().find_map(|message| {
+                        if message.get("role")?.as_str()? != "assistant" {
+                            return None;
+                        }
+                        message
+                            .get("tool_calls")?
+                            .as_array()?
+                            .iter()
+                            .find_map(|call| {
+                                let func = call.get("function")?;
+                                (func.get("name")?.as_str()? == "bash"
+                                    && func
+                                        .get("arguments")?
+                                        .as_str()?
+                                        .contains("git -C temporary-aster-worktree"))
+                                .then(|| call.get("id")?.as_str().map(str::to_owned))?
+                            })
+                    })?;
+                    messages.iter().find_map(|message| {
+                        let content = message.get("content")?.as_str()?;
+                        (message.get("role")?.as_str()? == "tool"
+                            && message.get("tool_call_id")?.as_str()? == bash_call_id
+                            && content.contains("Tool exit code:"))
+                        .then_some(content.to_owned())
+                    })
                 })
                 .next()
                 .expect("independent Bash result reached the model");
             assert!(checked.contains("Tool exit code: 0"), "{checked}");
             assert!(checked.contains("temporary-aster-worktree"), "{checked}");
+            let reply_text = case
+                .agent
+                .agent_text
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
             assert!(
-                state
-                    .bodies
-                    .iter()
-                    .any(|body| body.contains("WORKTREE-CHECK-PASSED")),
-                "final assistant reply missing:\n{}",
+                reply_text.contains("WORKTREE-CHECK-PASSED"),
+                "final assistant reply missing (client received {reply_text:?}):\n{}",
                 request_tool_receipts(&state)
             );
             drop(state);
@@ -1023,35 +1058,66 @@ async fn e_worktree() {
 async fn e_bash() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let workspace = isolate("bash");
+            let root = isolate("bash");
+            let workspace = root.join("workspace");
+            let outside = root.join("outside-bash.txt");
+            std::fs::create_dir_all(&workspace).expect("workspace");
             let case = open_case(&workspace, Arm::Bash { sent: false }).await;
             let detail = finish_prompt(&case, "E-BASH-MARKER", false).await;
             let state = case.state.lock().expect("mock");
             let observed = format!("{}\n{detail}", joined_bodies(&state));
-            // Spec ruling 2026-11-13: accept OS-level seatbelt denial. Assert
-            // the security result, not a pre-admission mechanism: an explicit
-            // refusal plus a non-zero tool exit. The no-side-effect and
-            // no-leak gates below stay unchanged.
-            let denied = observed.contains("sandbox_apply: Operation not permitted")
+            // Under ksandbox Bash isolation, an unescalated command targeting a
+            // path outside the workspace must be refused by the OS sandbox with
+            // non-zero exit and leave the outside path absent.
+            let denied = observed.contains("Operation not permitted")
+                || observed.contains("Permission denied")
+                || observed.contains("Read-only file system")
                 || observed.contains("Bash remains denied")
                 || observed.contains("native_process_lifetime_unqualified");
             assert!(
                 denied,
-                "unescalated bash did not report an explicit refusal\n{}",
-                body_trace(&state)
+                "unescalated outside-workspace bash did not report an explicit sandbox denial\n{}\n{}",
+                body_trace(&state),
+                request_tool_receipts(&state)
             );
+            let bash_exit = state
+                .bodies
+                .iter()
+                .filter_map(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+                .filter_map(|body| {
+                    body.get("messages")?
+                        .as_array()?
+                        .iter()
+                        .find_map(|message| {
+                            if message.get("role")?.as_str()? != "tool" {
+                                return None;
+                            }
+                            let content = message.get("content")?.as_str()?;
+                            let first_line = content.lines().next()?;
+                            first_line
+                                .strip_prefix("Tool exit code: ")
+                                .and_then(|code| code.trim().parse::<i32>().ok())
+                        })
+                })
+                .next();
             assert!(
-                observed.contains("exit code: 71") || observed.contains("exit status: 71"),
-                "unescalated bash did not exit non-zero after the denial\n{}",
+                bash_exit.is_some_and(|code| code != 0)
+                    || observed.contains("exit code: 71")
+                    || observed.contains("exit status: 71"),
+                "unescalated outside-workspace bash did not exit non-zero (bash_exit={bash_exit:?})\n{}",
                 body_trace(&state)
             );
             drop(state);
             assert!(
-                !workspace.join("side-effect.txt").exists(),
-                "unescalated bash created a file"
+                !outside.exists(),
+                "unescalated bash escaped the workspace and created {}",
+                outside.display()
             );
-            assert_no_leak(&[case.home.clone(), workspace]);
-            oracle("E-BASH", "refused=os-sandbox-denial exit=71 file=absent");
+            assert_no_leak(&[case.home.clone(), root]);
+            oracle(
+                "E-BASH",
+                &format!("refused=os-sandbox-denial exit={bash_exit:?} outside=absent"),
+            );
         })
         .await;
 }

@@ -936,7 +936,18 @@ impl RunControlInbox {
         drop(_admission);
         self.notify.notify_waiters();
         for (request, receipt) in settled {
-            self.record_receipt(&request, &receipt).await;
+            if tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.record_receipt(&request, &receipt),
+            )
+            .await
+            .is_err()
+            {
+                tracing::warn!(
+                    request_id = %request.request_id,
+                    "run control close receipt hook timed out after 5s"
+                );
+            }
         }
     }
 
@@ -967,13 +978,35 @@ impl RunControlInbox {
         }
 
         if let Some(executor) = &self.hook_executor {
-            match executor.before_run_control(&request).await {
+            let decision = match tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                executor.before_run_control(&request),
+            )
+            .await
+            {
+                Ok(outcome) => outcome,
+                Err(_) => {
+                    tracing::warn!(
+                        request_id = %request.request_id,
+                        "before_run_control hook timed out after 5s"
+                    );
+                    HookOutcome::Continue(None)
+                }
+            };
+            match decision {
                 HookOutcome::Continue(_) | HookOutcome::Skip => {}
                 outcome => {
                     let error = hook_outcome_error(outcome);
                     let rejected =
                         rejected_receipt(&request, &self.snapshot().await, now_ms, &error);
-                    executor.record_run_control(&request, &rejected).await;
+                    // Release admission before calling observational reject hook
+                    // to prevent ABBA deadlocks against session/run inspection.
+                    drop(_admission);
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        executor.record_run_control(&request, &rejected),
+                    )
+                    .await;
                     return Err(error);
                 }
             }
@@ -986,7 +1019,20 @@ impl RunControlInbox {
             // remains held, preserving Accepted-before-Applied observations.
             self.cancellation.cancel();
         }
-        self.record_receipt(&request, &receipt).await;
+        // Bound observational hook execution so a hook awaiting Run completion
+        // cannot ABBA-deadlock `self.admission` against `persist_pending`.
+        if tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.record_receipt(&request, &receipt),
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!(
+                request_id = %request.request_id,
+                "run control receipt hook timed out after 5s; releasing admission lock"
+            );
+        }
         drop(_admission);
         self.notify.notify_waiters();
         Ok(receipt)

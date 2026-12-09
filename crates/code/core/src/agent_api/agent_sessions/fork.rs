@@ -104,7 +104,7 @@ async fn fork_session_async_inner(
     let source = Arc::new(aster_effect::FileLog::open(&source_directory).map_err(fork_error)?);
     let source_thread = crate::fact_control::thread_for_session(&snapshot.session.id);
     let _source_owner = source.try_run_owner(&source_thread).map_err(fork_error)?;
-    let _source_writer = source.try_writer_fence().map_err(fork_error)?;
+    let source_writer = source.try_writer_fence().map_err(fork_error)?;
     let facts = source.read(&source_thread).map_err(fork_error)?;
     if let Some(binding) = &snapshot.session.durable_source {
         binding
@@ -164,6 +164,9 @@ async fn fork_session_async_inner(
     if crate::fact_control::has_unsettled_effects(&facts) {
         return Err(fork_error("source has unsettled effects"));
     }
+    // Release the source directory writer lock before async session setup so unrelated
+    // threads/sessions sharing the directory are not blocked across `.await` points.
+    drop(source_writer);
 
     session_persistence::ensure_artifact_restore_capacity(&mut options, &snapshot);
     let options = session_builder::prepare_session_options(agent, options);
@@ -184,6 +187,11 @@ async fn fork_session_async_inner(
             }
             *cached = Some(Arc::clone(&source));
         }
+        if let Some(store) = &session.session_store {
+            if store.exists(&target_id).await.map_err(fork_error)? {
+                return Err(fork_error("target already has a saved session"));
+            }
+        }
         let lease = session.run_admission.try_acquire(&target_id)?;
         let log = lease.nonexecuting_fact_log(&session.run_admission, &target_id)?;
         let writer = log.try_writer_fence().map_err(fork_error)?;
@@ -191,11 +199,6 @@ async fn fork_session_async_inner(
         let target_facts = log.read(&thread).map_err(fork_error)?;
         if !target_facts.is_empty() {
             return Err(fork_error("target already has facts"));
-        }
-        if let Some(store) = &session.session_store {
-            if store.exists(&target_id).await.map_err(fork_error)? {
-                return Err(fork_error("target already has a saved session"));
-            }
         }
         bail_if_agent_closed(agent)?;
         let prepared =
@@ -216,6 +219,8 @@ async fn fork_session_async_inner(
             )
             .map_err(fork_error)?;
         }
+        // Release the target writer lock before async snapshot persistence.
+        drop(writer);
         let persistence = session_persistence::SessionPersistenceContext::from_session(&session);
         let fresh = persistence.capture_snapshot().await?;
         let fork = snapshot

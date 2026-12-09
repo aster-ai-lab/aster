@@ -146,8 +146,32 @@ impl<'a> ToolConfirmationRuntime<'a> {
         })
         .await;
         *announced = true;
+        // Short policy timeouts never auto-approve or auto-reject in flight;
+        // enforce only a long fail-closed ceiling so abandoned prompts cannot
+        // hold session leases forever.
         let _ = request.timeout_action;
-        match rx.await {
+        let received =
+            match tokio::time::timeout(crate::ask_user::DEFAULT_INTERACTIVE_WAIT_TIMEOUT, rx).await
+            {
+                Ok(result) => result,
+                Err(_) => {
+                    if cancel_confirmation(self.manager, request.tool_id)
+                        .await
+                        .is_none()
+                    {
+                        self.forward_event(cancellation_unresolved_event(request.tool_id))
+                            .await;
+                    }
+                    self.forward_timeout(request.tool_id, "rejected").await;
+                    return ToolConfirmationResolution::Rejected {
+                        output: format!(
+                            "Tool '{}' confirmation timed out; execution rejected.",
+                            request.tool_name
+                        ),
+                    };
+                }
+            };
+        match received {
             Ok(response) => {
                 self.forward_event(AgentEvent::ConfirmationReceived {
                     tool_id: request.tool_id.to_owned(),

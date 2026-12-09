@@ -581,24 +581,27 @@ impl OpenAiClient {
     }
 
     fn zhipu_account_exhausted(&self, status: reqwest::StatusCode, body: &str) -> bool {
-        if self.provider_name != "zhipu" || status != reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return false;
-        }
-        #[derive(Deserialize)]
-        struct ErrorResponse {
-            error: ErrorCode,
-        }
-        #[derive(Deserialize)]
-        struct ErrorCode {
-            code: String,
-        }
-        // BigModel documents 429/error.code "1113" as account arrears, not a rate limit.
-        serde_json::from_str::<ErrorResponse>(body)
-            .is_ok_and(|response| response.error.code == "1113")
+        crate::llm::error::is_zhipu_account_exhausted(
+            &self.provider_name,
+            &self.base_url,
+            status,
+            body,
+        )
     }
 
     /// Execute a fully-built (non-streaming) chat-completions request.
+    #[cfg(test)]
     pub(crate) async fn send_request(&self, request: serde_json::Value) -> Result<LlmResponse> {
+        self.send_request_cancellable(request, tokio_util::sync::CancellationToken::new())
+            .await
+    }
+
+    /// Execute a fully-built (non-streaming) chat-completions request with cancellation.
+    pub(crate) async fn send_request_cancellable(
+        &self,
+        request: serde_json::Value,
+        cancel_token: tokio_util::sync::CancellationToken,
+    ) -> Result<LlmResponse> {
         super::effort::validate_selection(
             crate::config::ProviderProtocol::Openai,
             self.reasoning_capabilities.as_ref(),
@@ -609,63 +612,66 @@ impl OpenAiClient {
             let url = join_chat_completions_url(&self.base_url, &self.chat_completions_path);
             let request_headers = self.request_headers();
 
-            let response = crate::retry::with_retry(&self.retry_config, |_attempt| {
-                let http = &self.http;
-                let url = &url;
-                let request_headers = request_headers.clone();
-                let request = &request;
-                async move {
-                    let headers = request_headers
-                        .iter()
-                        .map(|(key, value)| (key.as_str(), value.as_str()))
-                        .collect::<Vec<_>>();
-                    // Non-streaming: use a non-cancelled token for now
-                    let cancel_token = tokio_util::sync::CancellationToken::new();
-                    match http.post(url, headers, request, cancel_token).await {
-                        Ok(resp) => {
-                            let status = reqwest::StatusCode::from_u16(resp.status)
-                                .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
-                            if status.is_success() {
-                                AttemptOutcome::Success(resp.body)
-                            } else if self.retry_config.is_retryable_status(status)
-                                && !self.zhipu_account_exhausted(status, &resp.body)
-                                && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
-                                    status.as_u16(),
-                                    &resp.body,
-                                )
-                            {
-                                AttemptOutcome::Retryable {
-                                    status,
-                                    body: resp.body,
-                                    retry_after: RetryConfig::parse_retry_after(
-                                        resp.retry_after.as_deref(),
-                                    ),
-                                }
-                            } else {
-                                AttemptOutcome::Fatal(anyhow::Error::new(
-                                    crate::llm::NonRetryableLlmError::from_status(
-                                        &self.provider_name,
+            let response = crate::retry::with_retry_cancellable(
+                &self.retry_config,
+                &cancel_token,
+                |_attempt| {
+                    let http = &self.http;
+                    let url = &url;
+                    let request_headers = request_headers.clone();
+                    let request = &request;
+                    let cancel_token = cancel_token.clone();
+                    async move {
+                        let headers = request_headers
+                            .iter()
+                            .map(|(key, value)| (key.as_str(), value.as_str()))
+                            .collect::<Vec<_>>();
+                        match http.post(url, headers, request, cancel_token).await {
+                            Ok(resp) => {
+                                let status = reqwest::StatusCode::from_u16(resp.status)
+                                    .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+                                if status.is_success() {
+                                    AttemptOutcome::Success(resp.body)
+                                } else if self.retry_config.is_retryable_status(status)
+                                    && !self.zhipu_account_exhausted(status, &resp.body)
+                                    && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
                                         status.as_u16(),
-                                        format!("at {url}: {}", resp.body),
-                                    ),
-                                ))
-                            }
-                        }
-                        Err(e) => {
-                            tracing::error!("HTTP error: {e:?}");
-                            if crate::llm::http::is_retryable_http_failure(&e) {
-                                AttemptOutcome::Retryable {
-                                    status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                                    body: format!("network error: {e}"),
-                                    retry_after: None,
+                                        &resp.body,
+                                    )
+                                {
+                                    AttemptOutcome::Retryable {
+                                        status,
+                                        body: resp.body,
+                                        retry_after: RetryConfig::parse_retry_after(
+                                            resp.retry_after.as_deref(),
+                                        ),
+                                    }
+                                } else {
+                                    AttemptOutcome::Fatal(anyhow::Error::new(
+                                        crate::llm::NonRetryableLlmError::from_status(
+                                            &self.provider_name,
+                                            status.as_u16(),
+                                            format!("at {url}: {}", resp.body),
+                                        ),
+                                    ))
                                 }
-                            } else {
-                                AttemptOutcome::Fatal(e)
+                            }
+                            Err(e) => {
+                                tracing::error!("HTTP error: {e:?}");
+                                if crate::llm::http::is_retryable_http_failure(&e) {
+                                    AttemptOutcome::Retryable {
+                                        status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                                        body: format!("network error: {e}"),
+                                        retry_after: None,
+                                    }
+                                } else {
+                                    AttemptOutcome::Fatal(e)
+                                }
                             }
                         }
                     }
-                }
-            })
+                },
+            )
             .await?;
 
             let parsed: OpenAiResponse =
@@ -829,9 +835,28 @@ impl LlmClient for OpenAiClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
     ) -> Result<LlmResponse> {
+        self.complete_cancellable(
+            messages,
+            system,
+            tools,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+    }
+
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: tokio_util::sync::CancellationToken,
+    ) -> Result<LlmResponse> {
         super::gemini::refuse_foreign_state(messages)?;
-        self.send_request(self.build_chat_request(messages, system, tools, None))
-            .await
+        self.send_request_cancellable(
+            self.build_chat_request(messages, system, tools, None),
+            cancel_token,
+        )
+        .await
     }
 
     async fn complete_structured(
@@ -841,9 +866,30 @@ impl LlmClient for OpenAiClient {
         tools: &[ToolDefinition],
         directive: &structured::StructuredDirective,
     ) -> Result<LlmResponse> {
+        self.complete_structured_cancellable(
+            messages,
+            system,
+            tools,
+            directive,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+    }
+
+    async fn complete_structured_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        directive: &structured::StructuredDirective,
+        cancel_token: tokio_util::sync::CancellationToken,
+    ) -> Result<LlmResponse> {
         super::gemini::refuse_foreign_state(messages)?;
-        self.send_request(self.build_chat_request(messages, system, tools, Some(directive)))
-            .await
+        self.send_request_cancellable(
+            self.build_chat_request(messages, system, tools, Some(directive)),
+            cancel_token,
+        )
+        .await
     }
 
     fn native_structured_support(&self) -> structured::NativeStructuredSupport {

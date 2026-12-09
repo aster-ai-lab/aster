@@ -82,17 +82,16 @@ fn real_llm_tui_cancel_active_shell_and_recover() {
     let bash = receipt_for(&observed, "bash");
     assert_eq!(bash.len(), 1, "the cancelled operation must not replay");
     assert_eq!(bash[0]["outcome"], "cancelled");
-    // Cancellation retains execution uncertainty instead of claiming no effects.
-    assert_eq!(bash[0]["effects"]["completeness"], "incomplete");
-    let unresolved = bash[0]["effects"]["unresolved_external_operations"]
-        .as_array()
-        .expect("cancelled execution obligations");
-    assert_eq!(unresolved.len(), 1);
+    // Owned host command cancellation settles cleanly once the process group
+    // exits (commit 0f77fdf69), recording observed workspace changes without
+    // leaving unresolved obligations that would poison the next turn.
+    assert_eq!(bash[0]["effects"]["completeness"], "complete");
     assert!(
-        !unresolved[0]
-            .as_str()
-            .expect("operation identity")
-            .is_empty()
+        bash[0]["effects"]["unresolved_external_operations"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "settled cancelled bash must not leave unresolved obligations: {}",
+        bash[0]["effects"]
     );
     let stopped_activity = std::fs::read(&activity).expect("cancelled workload activity");
     assert!(

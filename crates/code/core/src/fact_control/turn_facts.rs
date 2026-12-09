@@ -258,6 +258,9 @@ pub(crate) fn collect_child_effects_from_log(
             }
         }
         for op in &effects.unresolved_external_operations {
+            if debt.settled_workspace_children.contains(op) {
+                continue;
+            }
             if !unresolved.contains(op) {
                 unresolved.push(op.clone());
             }

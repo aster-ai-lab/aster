@@ -456,15 +456,74 @@ impl AsterCodeAgent {
         if request.prompt_id.trim().is_empty() || request.prompt_id.len() > 4096 {
             return Err(acp::Error::invalid_params().data("invalid prompt identity"));
         }
-        let generations = self.turn_generation.lock().await;
-        let completion = generations.get(&request.session_id).and_then(|turn| {
-            turn.completed_prompts
-                .iter()
-                .rev()
-                .find(|(id, _)| id == &request.prompt_id)
-                .map(|(_, payload)| payload)
-        });
-        ext_json(serde_json::json!({"completion": completion}))
+        let (completion, active_prompt_id, cancelled_current) = {
+            let generations = self.turn_generation.lock().await;
+            let cancelled = self.cancelled_generation.lock().await;
+            match generations.get(&request.session_id) {
+                Some(turn) => {
+                    let completion = turn
+                        .completed_prompts
+                        .iter()
+                        .rev()
+                        .find(|(id, _)| id == &request.prompt_id)
+                        .map(|(_, payload)| payload.clone());
+                    let is_cancelled = cancelled
+                        .get(&request.session_id)
+                        .is_some_and(|&gen| gen >= turn.number && turn.number > 0);
+                    (completion, turn.prompt_id.clone(), is_cancelled)
+                }
+                None => (None, None, false),
+            }
+        };
+        let live = self.sessions.lock().await.get(&request.session_id).cloned();
+        let session_state = match &live {
+            None => "unknown",
+            Some(live) => {
+                // Only report `running`/`cancelling` when an actual prompt turn
+                // owns `turn_queue` (not during `set_session_model`/`load_session`).
+                if live.turn_queue.is_prompt_active()
+                    || (live.turn_queue.is_locked() && active_prompt_id.is_some())
+                {
+                    if cancelled_current {
+                        "cancelling"
+                    } else {
+                        "running"
+                    }
+                } else {
+                    "idle"
+                }
+            }
+        };
+        // When in-memory `completed_prompts` misses (e.g., after a sidecar restart)
+        // and the live session is idle, query the durable FileLog off LocalSet so
+        // clients can exit stale TurnRunning/TurnCancelling states authoritatively.
+        let durable_state = if completion.is_none() && session_state == "idle" {
+            if let Some(live) = live {
+                let session = Arc::clone(&live.session);
+                tokio::task::spawn_blocking(move || {
+                    use aster_core::fact_control::InterruptedTurnState;
+                    match session.interrupted_turn_state() {
+                        Ok(InterruptedTurnState::Idle) => Some("idle"),
+                        Ok(InterruptedTurnState::Resumable) => Some("resumable"),
+                        Ok(InterruptedTurnState::UnresolvedTool) => Some("recovery_required"),
+                        Err(_) => None,
+                    }
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        ext_json(serde_json::json!({
+            "completion": completion,
+            "sessionState": session_state,
+            "activePromptId": active_prompt_id,
+            "durableState": durable_state,
+        }))
     }
 
     async fn handle_workspace_search(
@@ -542,11 +601,13 @@ impl AsterCodeAgent {
             (Arc::clone(&live.session), live.workspace.clone())
         };
         workspace_scope::canonical_workspace(&workspace, Some(&request.cwd))?;
-        let page = session
-            .transcript_page(aster_core::store::TranscriptPageRequest {
-                cursor: request.cursor,
-                limit: request.limit.unwrap_or(50),
-            })
+        let page_req = aster_core::store::TranscriptPageRequest {
+            cursor: request.cursor,
+            limit: request.limit.unwrap_or(50),
+        };
+        let page = tokio::task::spawn_blocking(move || session.transcript_page(page_req))
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
             .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
         ext_json(serde_json::json!({
             "schema": TRANSCRIPT_PAGE_SCHEMA,
@@ -741,20 +802,22 @@ impl AsterCodeAgent {
         let source_cut = request.request.expected_cut.clone();
         let boundary_entry_id = request.request.boundary_entry_id.clone();
         let target_session_id = request.request.target_session_id.clone();
-        let child = {
+        let core_agent = {
             let agent_guard = self.core_agent.lock().await;
-            let agent = agent_guard
+            agent_guard
                 .as_ref()
-                .ok_or_else(|| acp::Error::internal_error().data("core agent missing"))?;
-            agent
-                .fork_session_prefix_async(&source, request.request, options)
-                .await
-                .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?
+                .map(Arc::clone)
+                .ok_or_else(|| acp::Error::internal_error().data("core agent missing"))?
         };
+        let child = core_agent
+            .fork_session_prefix_async(&source, request.request, options)
+            .await
+            .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
         let child = Arc::new(child);
         let asset_denies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let prepared = async {
-            self.attach_local_assets(&child, &host, &asset_denies)?;
+            self.attach_local_assets(&child, &host, &asset_denies)
+                .await?;
             let mut live = LiveSession {
                 turn_started: std::sync::Mutex::new(None),
                 turn_started_ms: std::sync::Mutex::new(None),
@@ -774,14 +837,17 @@ impl AsterCodeAgent {
             };
             live = self.finish_plugin_tools(live, plugin_tools).await?;
             live.set_posture(posture, denies)?;
-            let prefix_cut = live
-                .session
-                .transcript_page(aster_core::store::TranscriptPageRequest {
+            let session_for_cut = Arc::clone(&live.session);
+            let prefix_cut = tokio::task::spawn_blocking(move || {
+                session_for_cut.transcript_page(aster_core::store::TranscriptPageRequest {
                     cursor: None,
                     limit: 1,
                 })
-                .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
-                .source_cut;
+            })
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+            .source_cut;
             Ok::<_, acp::Error>((live, prefix_cut))
         }
         .await;

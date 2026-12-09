@@ -82,16 +82,56 @@ pub fn spawn_stdin_line_reader() -> mpsc::Receiver<Vec<u8>> {
     rx
 }
 
+/// Maximum size of a single NDJSON line (64 MiB), matching `line_reader.rs`.
+const MAX_STDIN_LINE_SIZE: usize = 64 * 1024 * 1024;
+
 /// Read `\n`-delimited lines from `reader` and forward each on `tx` via [`normalize_json_line`].
-/// Bytes are verbatim except workaround rewrites (terminator always preserved), until EOF or drop.
+/// Bytes are verbatim except workaround rewrites (terminator always preserved), until EOF,
+/// oversized-line guard, or drop.
 fn forward_lines<R: BufRead>(mut reader: R, tx: &mpsc::Sender<Vec<u8>>) {
     let mut line = Vec::new();
     loop {
         line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            // EOF or a fatal read error: return, dropping `tx` closes the channel.
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        let mut oversized = false;
+        loop {
+            let (consumed, done) = match reader.fill_buf() {
+                Ok([]) => {
+                    if line.is_empty() {
+                        return;
+                    }
+                    (0, true)
+                }
+                Ok(available) => match available.iter().position(|&b| b == b'\n') {
+                    Some(pos) => {
+                        if let Some(src) = available.get(..=pos) {
+                            line.extend_from_slice(src);
+                        }
+                        (pos + 1, true)
+                    }
+                    None => {
+                        line.extend_from_slice(available);
+                        (available.len(), false)
+                    }
+                },
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            };
+            reader.consume(consumed);
+            if line.len() > MAX_STDIN_LINE_SIZE {
+                oversized = true;
+                break;
+            }
+            if done {
+                break;
+            }
+        }
+        if oversized {
+            // Stop reading on an unbounded newline-free stream rather than OOMing the process.
+            tracing::warn!(
+                limit_bytes = MAX_STDIN_LINE_SIZE,
+                "ACP stdin line exceeded maximum allowed size; closing stdin reader"
+            );
+            break;
         }
         let normalized = normalize_json_line(std::mem::take(&mut line));
         // `blocking_send` parks this thread (not a runtime worker) when the

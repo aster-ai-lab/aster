@@ -55,7 +55,7 @@ use executor_tools::{is_parallel_safe_read, CheckpointState, ExecutorTools, Noop
 pub(crate) use fact_reads::{
     append_compaction_done, compaction_transcript, compaction_transcript_from_facts,
     goal_scope_sequences_from_facts, retained_transcript, tool_result_fact_output,
-    tool_result_weights, ToolResultWeight,
+    tool_result_weights, tool_result_weights_from_facts, ToolResultWeight,
 };
 use fact_reads::{exit_to_error, message_from_fact};
 pub use fact_reads::{
@@ -151,6 +151,12 @@ pub fn inspect_interrupted_turn(
 ) -> Result<InterruptedTurnState> {
     let thread = thread_for_session(session_id);
     let facts = read_workspace_facts(workspace, &thread)?;
+    inspect_interrupted_turn_from_facts(&facts)
+}
+
+pub(crate) fn inspect_interrupted_turn_from_facts(
+    facts: &[aster_effect::Fact],
+) -> Result<InterruptedTurnState> {
     if facts.is_empty() {
         return Ok(InterruptedTurnState::Idle);
     }
@@ -835,15 +841,18 @@ impl Completion for LiveCompletion {
             if !request.summary.is_empty() {
                 if let Some(surface) = &surface {
                     if let Some(sender) = &surface.events {
-                        let _ = sender
-                            .send(crate::agent::AgentEvent::ContextCompacted {
-                                session_id: surface.session_id.clone(),
-                                before_messages: request.messages.len().saturating_add(1),
-                                after_messages: 1,
-                                percent_before: 1.0,
-                                summary: Some(request.summary.clone()),
-                            })
-                            .await;
+                        let event = crate::agent::AgentEvent::ContextCompacted {
+                            session_id: surface.session_id.clone(),
+                            before_messages: request.messages.len().saturating_add(1),
+                            after_messages: 1,
+                            percent_before: 1.0,
+                            summary: Some(request.summary.clone()),
+                        };
+                        tokio::select! {
+                            biased;
+                            _ = surface.cancel.cancelled() => {}
+                            _ = sender.send(event) => {}
+                        }
                     }
                 }
             }
@@ -1034,16 +1043,23 @@ impl Completion for LiveCompletion {
                     .agent
                     .fact_needs_lazy_read_only_synthesis_classification()
                 {
-                    surface
-                        .agent
-                        .fact_resolve_lazy_read_only_synthesis(
-                            &user_text,
-                            &surface.session_id,
-                            &surface.events,
-                            &surface.cancel,
-                        )
-                        .await
-                        .map_err(model_error)?;
+                    let execution_limit = surface.agent.max_execution_time();
+                    let time_left = execution_time_left(started_at, execution_limit)?;
+                    let classify_cancel = surface.cancel.child_token();
+                    let _cancel_on_drop = classify_cancel.clone().drop_guard();
+                    let classify = surface.agent.fact_resolve_lazy_read_only_synthesis(
+                        &user_text,
+                        &surface.session_id,
+                        &surface.events,
+                        &classify_cancel,
+                    );
+                    match time_left {
+                        Some(left) => tokio::time::timeout(left, classify)
+                            .await
+                            .map_err(|_| execution_timeout(started_at, execution_limit))?
+                            .map_err(model_error)?,
+                        None => classify.await.map_err(model_error)?,
+                    }
                 }
             }
             let synthesis_directive = surface
@@ -1084,6 +1100,11 @@ impl Completion for LiveCompletion {
                     .as_ref()
                     .and_then(|surface| surface.agent.max_execution_time());
                 let time_left = execution_time_left(started_at, execution_limit)?;
+                let execution_deadline = time_left.map(|left| model_call::ExecutionDeadline {
+                    at: tokio::time::Instant::now() + left,
+                    started_at,
+                    limit: execution_limit,
+                });
                 let turn = model_turns.load(Ordering::SeqCst).saturating_add(1);
                 if let Some(surface) = &surface {
                     record_run_event(surface, crate::agent::AgentEvent::TurnStart { turn }).await;
@@ -1093,10 +1114,21 @@ impl Completion for LiveCompletion {
                 let mut lookup_source = None;
                 let call = async {
                     if let Some(surface) = &surface {
-                        surface
-                            .agent
-                            .fire_generate_start(&surface.session_id, &prompt, &system, &tools)
-                            .await;
+                        let hook = surface.agent.fire_generate_start(
+                            &surface.session_id,
+                            &prompt,
+                            &system,
+                            &tools,
+                        );
+                        if let Some(deadline) = execution_deadline {
+                            tokio::time::timeout_at(deadline.at, hook)
+                                .await
+                                .map_err(|_| {
+                                    execution_timeout(deadline.started_at, deadline.limit)
+                                })?;
+                        } else {
+                            hook.await;
+                        }
                     }
                     let eligible = if repaired {
                         Vec::new()
@@ -1147,16 +1179,12 @@ impl Completion for LiveCompletion {
                         surface.clone(),
                         cancel.clone(),
                         original_model.clone(),
+                        execution_deadline,
                     )
                     .await
                 };
                 let call = tracing::Instrument::instrument(call, chat.clone());
-                let response = match time_left {
-                    Some(left) => tokio::time::timeout(left, call)
-                        .await
-                        .unwrap_or_else(|_| Err(execution_timeout(started_at, execution_limit))),
-                    None => call.await,
-                };
+                let response = call.await;
                 crate::telemetry::gen_ai::record_chat_outcome(&chat, &response);
                 let response = match response {
                     Ok(response) => {
@@ -1778,11 +1806,25 @@ impl FactRun {
         );
         let admitted_tools: Vec<String> = specs.iter().map(|spec| spec.name.clone()).collect();
         let admitted_permission = permission.clone();
+        let thread = thread_for_session(session_id);
         let shared_log = surface_fact_log(&surface).map_err(|error| anyhow::anyhow!(error))?;
+        let shared_log = if !child {
+            let epoch = shared_log.owner_epoch(&thread);
+            let pinned = Arc::new(
+                shared_log
+                    .with_owner_epoch(&thread, epoch)
+                    .map_err(|error| anyhow::anyhow!(error))?,
+            );
+            // Keep this Run's local `SessionSurface` pinned to the same owner
+            // epoch without mutating the session's shared `fact_log` slot.
+            surface.fact_log = Arc::new(std::sync::Mutex::new(Some(Arc::clone(&pinned))));
+            pinned
+        } else {
+            shared_log
+        };
         let writer = shared_log
             .try_writer_fence()
             .map_err(|error| anyhow::anyhow!(error))?;
-        let thread = thread_for_session(session_id);
         let mut facts = shared_log
             .read(&thread)
             .map_err(|error| anyhow::anyhow!(error))?;

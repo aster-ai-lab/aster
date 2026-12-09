@@ -600,7 +600,7 @@ pub(crate) struct PendingForkBanner {
 pub(crate) struct SessionReload {
     /// Reconnect generation (from `ConnectionStatus::Connected`) this reload
     /// was opened for; finalization is rejected for any other generation.
-    generation: u64,
+    pub(crate) generation: u64,
     /// Pre-outage transcript, tracker, todo, and workflow state: the same
     /// [`ReplayRebuiltState`] every replay detaches, stashed for restore-on-failure.
     /// restore-on-failure.
@@ -781,6 +781,10 @@ pub struct AgentView {
     pub(crate) session_reload: Option<SessionReload>,
     /// A failed reconnect keeps the local queue parked until a reload is confirmed.
     pub(crate) session_reload_failed: bool,
+    /// Number of automatic single-tab reload retries already launched for the current failure.
+    pub(crate) session_reload_retry_attempts: u8,
+    /// Scheduled instant for the next automatic single-tab reload retry (`2s -> 5s -> 10s`).
+    pub(crate) session_reload_retry_at: Option<std::time::Instant>,
     /// Unexpected-replay drops since the last reload window opened. Gates the drop log to one `warn!` per incident (a late replay is one line per event, thousands for a large transcript).
     /// drop log to one `warn!` per incident (a late replay is one line per
     /// event, thousands for a large transcript).
@@ -792,6 +796,8 @@ pub struct AgentView {
     /// Settled prompt IDs in this session view, including terminals seen during history replay.
     /// Retained until the next load so delayed start notices cannot reopen finished turns.
     pub(crate) terminal_prompt_ids: HashSet<String>,
+    /// True once this view has finished at least one live turn (never set by history replay).
+    pub(crate) completed_live_turn: bool,
     /// Prompt ids that produced visible agent output during THIS replay window.
     /// `output_since_last_finish` ignores `is_replay` chunks, so wake-marker
     /// suppress uses this set instead.

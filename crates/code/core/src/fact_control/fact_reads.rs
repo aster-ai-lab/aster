@@ -61,10 +61,17 @@ pub(crate) struct ToolResultWeight {
 /// Every tool result in `thread`, paired with its call in scheduler order. A
 /// read-only view: a result without a recorded call keeps an empty tool name.
 pub(crate) fn tool_result_weights(workspace: &Path, thread: &str) -> Result<Vec<ToolResultWeight>> {
+    let facts = read_workspace_facts(workspace, thread)?;
+    Ok(tool_result_weights_from_facts(&facts))
+}
+
+pub(crate) fn tool_result_weights_from_facts(
+    facts: &[aster_effect::Fact],
+) -> Vec<ToolResultWeight> {
     let mut pending = std::collections::VecDeque::new();
     let mut seen = std::collections::HashSet::new();
     let mut weights = Vec::new();
-    for fact in read_workspace_facts(workspace, thread)? {
+    for fact in facts {
         if fact.kind == "model.turn" {
             if let Ok(ModelDecision::Tool { call, also }) =
                 ModelDecision::deserialize(&fact.payload)
@@ -94,7 +101,7 @@ pub(crate) fn tool_result_weights(workspace: &Path, thread: &str) -> Result<Vec<
             });
         }
     }
-    Ok(weights)
+    weights
 }
 
 /// Messages the next model call can still see, plus assistant text that the

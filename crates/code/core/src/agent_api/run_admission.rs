@@ -85,32 +85,46 @@ impl RunAdmission {
             if source_session != session_id {
                 return Err(owner_error("original log admission identity mismatch"));
             }
-            let log = {
+            let (log, opened_fresh) = {
                 let mut shared = self
                     .fact_log
                     .lock()
                     .map_err(|_| owner_error("poisoned original log admission"))?;
                 match shared.as_ref() {
-                    Some(log) => Arc::clone(log),
+                    Some(log) => (Arc::clone(log), false),
                     None => {
                         let log =
                             Arc::new(aster_effect::FileLog::open(directory).map_err(|error| {
                                 CodeError::Session(format!("original log admission: {error}"))
                             })?);
                         *shared = Some(Arc::clone(&log));
-                        log
+                        (log, true)
                     }
                 }
             };
-            lease.log_owner = Some(
-                log.try_run_owner(&crate::fact_control::thread_for_session(session_id))
-                    .map_err(|error| match error {
-                        aster_effect::ActorError::LogBusy => CodeError::SessionBusy {
-                            session_id: session_id.to_owned(),
-                        },
-                        other => CodeError::Session(format!("original log ownership: {other}")),
-                    })?,
-            );
+            let thread = crate::fact_control::thread_for_session(session_id);
+            lease.log_owner = Some(log.try_run_owner(&thread).map_err(|error| match error {
+                aster_effect::ActorError::LogBusy => CodeError::SessionBusy {
+                    session_id: session_id.to_owned(),
+                },
+                other => CodeError::Session(format!("original log ownership: {other}")),
+            })?);
+            if opened_fresh {
+                match log.recover_torn_tail(&thread) {
+                    Ok(true) => tracing::warn!(
+                        session_id,
+                        thread = %thread,
+                        "Recovered torn trailing fact line after prior crash"
+                    ),
+                    Ok(false) => {}
+                    Err(error) => tracing::debug!(
+                        session_id,
+                        thread = %thread,
+                        %error,
+                        "Fact log not eligible for torn-tail recovery; proceeding fail-closed"
+                    ),
+                }
+            }
         }
         Ok(lease)
     }
@@ -130,11 +144,18 @@ impl RunAdmission {
                     if let Some(actual) = state.actual_retired {
                         if matches!(
                             actual,
-                            OwnerDisposition::Released | OwnerDisposition::NeverStarted
+                            OwnerDisposition::Released
+                                | OwnerDisposition::NeverStarted
+                                | OwnerDisposition::FencedReleased
                         ) && state.disposition == Some(actual)
                         {
                             return Some(actual);
                         }
+                        return None;
+                    }
+                    if state.disposition == Some(OwnerDisposition::RetainedUnproved)
+                        && !original.fenced_release_requested.load(Ordering::Acquire)
+                    {
                         return None;
                     }
                 }
@@ -171,6 +192,42 @@ impl RunAdmission {
             actual.abort();
         }
         true
+    }
+
+    /// Authorize epoch-fenced forced retirement on a still-running worker (or
+    /// wake a previously parked `RetainedUnproved` guardian during explicit
+    /// close/recovery) and abort the underlying worker task.
+    pub(super) fn authorize_fenced_abort(
+        &self,
+        original: &Arc<OriginalExecutionContext>,
+        include_already_unproved: bool,
+        allow_blocking_abort: bool,
+    ) -> bool {
+        let still_registered = self.original.lock().ok().is_some_and(|registered| {
+            registered
+                .as_ref()
+                .is_some_and(|actual| Arc::ptr_eq(actual, original))
+        });
+        if !still_registered {
+            return false;
+        }
+        if !include_already_unproved && !original.can_authorize_active_fenced_abort() {
+            return false;
+        }
+        if original.mode == ExecutionMode::Blocking && !allow_blocking_abort {
+            return false;
+        }
+        original.request_fenced_release();
+        if original.mode == ExecutionMode::Blocking {
+            original.abort_worker_handle();
+            true
+        } else {
+            let aborted = self.abort_original_stream_workers(original);
+            if !aborted {
+                original.abort_worker_handle();
+            }
+            true
+        }
     }
 
     pub(super) fn current_original(&self) -> Option<Arc<OriginalExecutionContext>> {
@@ -323,7 +380,9 @@ impl RunAdmissionLease {
                 .is_some_and(|actual| Arc::ptr_eq(actual, original))
             || !matches!(
                 actual,
-                OwnerDisposition::Released | OwnerDisposition::NeverStarted
+                OwnerDisposition::Released
+                    | OwnerDisposition::NeverStarted
+                    | OwnerDisposition::FencedReleased
             )
             || state.actual_retired.is_some()
             || !self
@@ -354,10 +413,49 @@ impl RunAdmissionLease {
         Ok(actual)
     }
 
+    /// Epoch-fenced forced retirement: unconditionally releases the session
+    /// lock, `FileLogRunOwnerFence`, and global `TaskLease` after the guardian
+    /// has cancelled/aborted straggling tasks, advanced the `FileLog` epoch,
+    /// cleared slots/tools, and terminalized `RunStore`.
+    fn retire_fenced(&mut self, original: &Arc<OriginalExecutionContext>) -> OwnerDisposition {
+        if let Ok(mut registered) = self.admission.original.lock() {
+            if registered
+                .as_ref()
+                .is_some_and(|actual| Arc::ptr_eq(actual, original))
+            {
+                *registered = None;
+            }
+        }
+        if let Ok(mut state) = original.state.lock() {
+            state.disposition = Some(OwnerDisposition::FencedReleased);
+            state.actual_retired = Some(OwnerDisposition::FencedReleased);
+            state.release.sealed = true;
+            state.release.retired = true;
+            state.release.slots_retired = true;
+            state.release.tools_cleaned = true;
+        }
+        if let Ok(mut aborts) = self.admission.stream_aborts.lock() {
+            aborts.clear();
+        }
+        if let Some(owner) = self.log_owner.as_mut() {
+            let _ = owner.release();
+        }
+        drop(self.log_owner.take());
+        drop(self.task_lease.take());
+        self.retirement_handled = true;
+        self.admission.active.store(false, Ordering::Release);
+        self.admission.idle.notify_waiters();
+        OwnerDisposition::FencedReleased
+    }
+
     pub(super) fn belongs_to(&self, original: &Arc<RunAdmission>) -> bool {
         Arc::ptr_eq(&self.admission, original)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal registration captures all original-owner settlement proofs"
+    )]
     pub(super) fn register_original(
         &self,
         session_id: String,
@@ -366,6 +464,7 @@ impl RunAdmissionLease {
         active_slot: Arc<AsyncMutex<Option<Arc<crate::run_control::RunControlInbox>>>>,
         current_slot: Arc<AsyncMutex<Option<String>>>,
         cancel_slot: Arc<AsyncMutex<Option<CancellationToken>>>,
+        fenced_cleanup: FencedCleanupHandles,
     ) -> Result<Arc<OriginalExecutionContext>> {
         if session_id != self.session_id
             || !self
@@ -409,6 +508,11 @@ impl RunAdmissionLease {
             committer: OriginalCommitterCell::default(),
             model_call: OriginalModelCell::default(),
             original_fact_log,
+            fenced_release_requested: AtomicBool::new(false),
+            fenced_recovery_notify: Arc::new(Notify::new()),
+            worker_abort: Mutex::new(None),
+            scope_fences: Mutex::new(Vec::new()),
+            fenced_cleanup,
         });
         self.original
             .set(Arc::clone(&original))
@@ -492,7 +596,7 @@ diagnostic_set!(EffectPhase, "effect phase", {
 });
 diagnostic_set!(OwnerDisposition, "owner disposition", {
     NeverStarted => "never_started", Released => "released",
-    RetainedUnproved => "retained_unproved",
+    FencedReleased => "fenced_released", RetainedUnproved => "retained_unproved",
 });
 
 mod joined_failure;
@@ -513,6 +617,27 @@ impl RunCancelPin {
     }
 }
 
+pub(super) struct FencedCleanupHandles {
+    active_tools: Arc<
+        tokio::sync::RwLock<
+            std::collections::HashMap<String, super::runtime_events::ActiveToolState>,
+        >,
+    >,
+    run_store: Arc<crate::run::InMemoryRunStore>,
+    confirmation_manager: Option<Arc<dyn crate::hitl::ConfirmationProvider>>,
+}
+
+impl std::fmt::Debug for FencedCleanupHandles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FencedCleanupHandles")
+            .field(
+                "has_confirmation_manager",
+                &self.confirmation_manager.is_some(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct OriginalExecutionContext {
     session_id: String,
@@ -525,6 +650,203 @@ pub(super) struct OriginalExecutionContext {
     committer: OriginalCommitterCell,
     model_call: OriginalModelCell,
     original_fact_log: Option<Arc<aster_effect::FileLog>>,
+    fenced_release_requested: AtomicBool,
+    fenced_recovery_notify: Arc<Notify>,
+    worker_abort: Mutex<Option<AbortHandle>>,
+    scope_fences: Mutex<Vec<crate::capability::SupervisorFenceHandle>>,
+    fenced_cleanup: FencedCleanupHandles,
+}
+
+impl OriginalExecutionContext {
+    pub(super) fn can_authorize_active_fenced_abort(&self) -> bool {
+        self.state.lock().ok().is_some_and(|state| {
+            !state.release.retired && state.disposition != Some(OwnerDisposition::RetainedUnproved)
+        })
+    }
+
+    pub(super) fn record_scope_fence(&self, handle: crate::capability::SupervisorFenceHandle) {
+        if let Ok(mut fences) = self.scope_fences.lock() {
+            fences.push(handle);
+        }
+    }
+
+    pub(super) fn request_fenced_release(&self) {
+        self.fenced_release_requested.store(true, Ordering::Release);
+        self.original_cancel.cancel();
+        self.fenced_recovery_notify.notify_waiters();
+    }
+
+    fn set_worker_abort(&self, abort: AbortHandle) {
+        if let Ok(mut guard) = self.worker_abort.lock() {
+            *guard = Some(abort);
+        }
+    }
+
+    fn abort_worker_handle(&self) {
+        if let Ok(guard) = self.worker_abort.lock() {
+            if let Some(abort) = guard.as_ref() {
+                abort.abort();
+            }
+        }
+    }
+
+    async fn wait_for_fenced_recovery(&self) {
+        loop {
+            let notified = self.fenced_recovery_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.fenced_release_requested.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Reconcile all 7 invariants required before releasing an aborted/stalled
+    /// run so the next Run never collides on slots, RunStore, active_tools,
+    /// HITL confirmations, or stale FileLog writers.
+    async fn reconcile_for_fenced_release(&self) {
+        self.original_cancel.cancel();
+        self.abort_worker_handle();
+
+        // 1. Abort any straggling provider, committer, or capability close tasks.
+        self.model_call
+            .abort_and_settle(Duration::from_millis(100))
+            .await;
+        self.committer
+            .abort_and_settle(Duration::from_millis(100))
+            .await;
+        let scope_fences = self
+            .scope_fences
+            .lock()
+            .ok()
+            .map(|mut fences| std::mem::take(&mut *fences))
+            .unwrap_or_default();
+        for fence in scope_fences {
+            fence.force_close_bounded(Duration::from_millis(250)).await;
+        }
+
+        // Snapshot lineage once from the guardian task (`created_handle()` only
+        // succeeds on the original worker task, so reading `state` directly
+        // preserves the actual run_id for the audit fact and slot cleanup).
+        let (expected_inbox, expected_run_id) = self
+            .state
+            .lock()
+            .ok()
+            .map(|state| {
+                let inbox = state.release.inbox.clone();
+                let rid = match &state.run {
+                    OriginalRunBinding::Created { snapshot, .. } => Some(snapshot.id.clone()),
+                    _ => None,
+                };
+                (inbox, rid)
+            })
+            .unwrap_or((None, None));
+
+        // 2. Advance the FileLog monotonic owner epoch so every old-epoch handle
+        //    fails closed with StaleOwnerEpoch, and record an audit fact pinned
+        //    to the new epoch so it cannot spill into a later Run.
+        if let Some(log) = self.original_fact_log.clone() {
+            let thread = crate::fact_control::thread_for_session(&self.session_id);
+            let new_epoch = log.advance_owner_epoch(&thread);
+            if let Ok(pinned_log) = log.with_owner_epoch(&thread, new_epoch) {
+                let session_id = self.session_id.clone();
+                let run_id_for_fact = expected_run_id.clone();
+                let audit_write = tokio::task::spawn_blocking(move || {
+                    use aster_effect::{LogStore, NewFact};
+                    let key = format!(
+                        "run-aborted-unsettled:{}:{new_epoch}",
+                        run_id_for_fact.as_deref().unwrap_or("uncreated")
+                    );
+                    let payload = serde_json::json!({
+                        "session_id": session_id,
+                        "run_id": run_id_for_fact,
+                        "owner_epoch": new_epoch,
+                        "reason": "fenced_release_after_cancel_abort",
+                    });
+                    let _ = pinned_log.append(
+                        &thread,
+                        &[NewFact {
+                            kind: "run.aborted_unsettled".into(),
+                            key,
+                            payload,
+                        }],
+                        None,
+                    );
+                });
+                let _ = tokio::time::timeout(Duration::from_millis(250), audit_write).await;
+            }
+        }
+
+        // 3. Clear active/current/cancel slots matching this original's lineage
+        //    so the next Run's `attach_original_slots` never fails. Release
+        //    `active_slot` BEFORE closing the inbox to prevent ABBA deadlocks.
+        {
+            let mut active = self.active_slot.lock().await;
+            if let Some(expected) = &expected_inbox {
+                if active
+                    .as_ref()
+                    .is_some_and(|actual| Arc::ptr_eq(actual, expected))
+                {
+                    *active = None;
+                }
+            } else {
+                *active = None;
+            }
+        }
+        if let Some(inbox) = expected_inbox {
+            let _ = tokio::time::timeout(
+                Duration::from_millis(250),
+                inbox.close(super::session_clock::now_ms()),
+            )
+            .await;
+        }
+        {
+            let mut current = self.current_slot.lock().await;
+            if expected_run_id.is_none() || current.as_deref() == expected_run_id.as_deref() {
+                *current = None;
+            }
+        }
+        {
+            let mut cancel = self.cancel_slot.lock().await;
+            *cancel = None;
+        }
+
+        // 4. Force-terminalize any non-terminal RunStore entry for this Run
+        //    (and any orphaned non-terminal Run belonging to this session) so
+        //    goal ticks (`goal_facade.rs:833`) are never permanently blocked.
+        if let Some(rid) = expected_run_id {
+            if self
+                .fenced_cleanup
+                .run_store
+                .snapshot(&rid)
+                .await
+                .is_some_and(|snapshot| !snapshot.status.is_terminal())
+            {
+                let _ = self
+                    .fenced_cleanup
+                    .run_store
+                    .settle_terminal(&rid, crate::run::RunTerminalTransition::Cancelled)
+                    .await;
+            }
+        } else {
+            for snapshot in self.fenced_cleanup.run_store.list().await {
+                if snapshot.session_id == self.session_id && !snapshot.status.is_terminal() {
+                    let _ = self
+                        .fenced_cleanup
+                        .run_store
+                        .settle_terminal(&snapshot.id, crate::run::RunTerminalTransition::Cancelled)
+                        .await;
+                }
+            }
+        }
+
+        // 5. Clear active_tools and cancel pending confirmations within a bound.
+        self.fenced_cleanup.active_tools.write().await.clear();
+        if let Some(manager) = &self.fenced_cleanup.confirmation_manager {
+            let _ = tokio::time::timeout(Duration::from_millis(250), manager.cancel_all()).await;
+        }
+    }
 }
 
 /// Lifetime-only port to the SAME original execution. Only its actual canonical
@@ -566,6 +888,7 @@ enum OriginalModelState {
         accounting: Arc<crate::agent::FactModelAccountingObservation>,
     },
     Ready(ModelReady),
+    AbortedUnsettled,
 }
 
 #[derive(Debug)]
@@ -653,11 +976,13 @@ impl OriginalModelCallPort {
         let Some(original) = self.original.upgrade() else {
             return false;
         };
+        let thread = crate::fact_control::thread_for_session(session_id);
         original.session_id == session_id
             && original
                 .original_fact_log
                 .as_ref()
-                .is_some_and(|actual| Arc::ptr_eq(actual, log))
+                .is_some_and(|actual| actual.same_log_instance(log))
+            && log.is_current_owner_epoch(&thread)
             && original
                 .worker_state()
                 .is_ok_and(|state| !state.release.sealed && !state.release.retired)
@@ -785,10 +1110,41 @@ impl OriginalModelCell {
         Self::observe_join(&mut state).await
     }
 
+    async fn abort_and_settle(&self, grace: Duration) {
+        let Ok(mut state) = tokio::time::timeout(grace, self.state.lock()).await else {
+            return;
+        };
+        if !matches!(&*state, OriginalModelState::Running { .. }) {
+            return;
+        }
+        // Transition out of `Running` BEFORE polling `actual` so a second
+        // `abort_and_settle` call can never poll a completed `JoinHandle`.
+        let OriginalModelState::Running {
+            mut actual,
+            attempt,
+            accounting,
+        } = std::mem::replace(&mut *state, OriginalModelState::AbortedUnsettled)
+        else {
+            return;
+        };
+        attempt.cancel();
+        actual.abort();
+        if let Ok(returned) = tokio::time::timeout(grace, &mut actual).await {
+            *state = OriginalModelState::Ready(ModelReady {
+                actual: returned,
+                accounting,
+                observed: false,
+                attempt_cancelled: true,
+            });
+        }
+    }
+
     async fn observe_join(state: &mut OriginalModelState) -> ModelCallJoin {
         match state {
             OriginalModelState::Vacant => return ModelCallJoin::NeverEntered,
-            OriginalModelState::Reserved { .. } => return ModelCallJoin::Unproved,
+            OriginalModelState::Reserved { .. } | OriginalModelState::AbortedUnsettled => {
+                return ModelCallJoin::Unproved;
+            }
             OriginalModelState::Running {
                 actual,
                 accounting,
@@ -997,6 +1353,7 @@ enum OriginalCommitterState {
     PositivelyDisabled,
     Running(JoinHandle<()>),
     Joined(std::result::Result<(), tokio::task::JoinError>),
+    AbortedUnsettled,
 }
 
 #[derive(Debug)]
@@ -1072,6 +1429,29 @@ impl OriginalCommitterCell {
                 Ok(ActualCommitterJoin::PositivelyDisabled)
             }
             OriginalCommitterState::NotConstructedYet => Err(owner_error("committer unproved")),
+            OriginalCommitterState::AbortedUnsettled => {
+                Err(owner_error("committer aborted during fenced release"))
+            }
+        }
+    }
+
+    async fn abort_and_settle(&self, grace: Duration) {
+        let Ok(mut state) = tokio::time::timeout(grace, self.state.lock()).await else {
+            return;
+        };
+        if !matches!(&*state, OriginalCommitterState::Running(_)) {
+            return;
+        }
+        // Transition out of `Running` BEFORE polling `actual` so a second
+        // `abort_and_settle` call can never poll a completed `JoinHandle`.
+        let OriginalCommitterState::Running(mut actual) =
+            std::mem::replace(&mut *state, OriginalCommitterState::AbortedUnsettled)
+        else {
+            return;
+        };
+        actual.abort();
+        if let Ok(returned) = tokio::time::timeout(grace, &mut actual).await {
+            *state = OriginalCommitterState::Joined(returned);
         }
     }
 }
@@ -1124,6 +1504,24 @@ impl OriginalScopeObservation {
     fn clean(&self) -> bool {
         matches!(self, Self::NotAttempted)
             || matches!(self, Self::Returned { close: Some(Ok(report)), .. } if report.is_clean())
+    }
+
+    /// True when every underlying OS process/handle was released, even if an
+    /// effect reported a post-release business/audit diagnostic.
+    pub(super) fn resources_released(&self) -> bool {
+        self.clean()
+            || matches!(
+                self,
+                Self::Returned {
+                    close: Some(Err(
+                        crate::capability::CapabilityRuntimeError::RunCloseIncomplete {
+                            resources_released: true,
+                            ..
+                        }
+                    )),
+                    ..
+                }
+            )
     }
 }
 
@@ -1239,6 +1637,11 @@ impl OriginalWorkerHandoff {
             Arc::clone(&session.active_run_control),
             Arc::clone(&session.current_run_id),
             Arc::clone(&session.cancel_token),
+            FencedCleanupHandles {
+                active_tools: Arc::clone(&session.active_tools),
+                run_store: Arc::clone(&session.run_store),
+                confirmation_manager: session.config.confirmation_manager.clone(),
+            },
         )?;
         {
             let mut state = original
@@ -1283,6 +1686,7 @@ impl OriginalWorkerHandoff {
         } else {
             mode_aborts
         };
+        original.set_worker_abort(actual_worker.abort_handle());
         let same_original = std::ptr::eq(start.original.as_ptr(), Arc::as_ptr(&original));
         let proxy = spawn_guardian(
             Some(&runtime),
@@ -1315,9 +1719,9 @@ fn spawn_guardian(
     let (finished_tx, finished_rx) = oneshot::channel();
     let guardian = async move {
         let actual_id = handle.id();
-        let actual_join = handle.await;
         match registration {
             GuardianRegistration::LegacyUnqualified => {
+                let actual_join = handle.await;
                 // Preserve the old join-result drop before lease retirement.
                 // No new owner/proof is minted by this compatibility branch.
                 drop(actual_join);
@@ -1328,20 +1732,50 @@ fn spawn_guardian(
                 disposition,
                 failure,
             } => {
-                let observed = original.observe_worker_join(actual_id, actual_join);
+                // Join the worker, racing against an authorized fenced-release
+                // request so even a wedged Blocking worker cannot hang forever.
+                tokio::pin!(handle);
+                let actual_join = tokio::select! {
+                    biased;
+                    joined = &mut handle => Some(joined),
+                    _ = original.wait_for_fenced_recovery() => {
+                        original.abort_worker_handle();
+                        tokio::time::timeout(Duration::from_millis(250), &mut handle)
+                            .await
+                            .ok()
+                    }
+                };
+                let fenced = original.fenced_release_requested.load(Ordering::Acquire);
+                let observed = match actual_join {
+                    Some(actual_join) => original.observe_worker_join(actual_id, actual_join),
+                    None => OwnerDisposition::RetainedUnproved,
+                };
                 let mut failure_continuation = if observed == OwnerDisposition::NeverStarted {
                     drop(failure); // Positive actual non-entry; no failure target.
                     None
                 } else if let Some(failure) = failure {
                     // Host observational hooks may panic. Keep that unwind in
                     // this SAME guardian, so it cannot Drop the original lease.
-                    Some(joined_failure::OriginalFailureContinuation {
-                        actual: std::panic::AssertUnwindSafe(
-                            original.continue_joined_failure(failure),
-                        )
-                        .catch_unwind()
-                        .await,
-                    })
+                    let work =
+                        std::panic::AssertUnwindSafe(original.continue_joined_failure(failure))
+                            .catch_unwind();
+                    let actual = if fenced {
+                        match tokio::time::timeout(Duration::from_millis(200), work).await {
+                            Ok(actual) => actual,
+                            Err(_) => Ok(Err(owner_error(
+                                "joined failure continuation timed out during fenced release",
+                            ))),
+                        }
+                    } else {
+                        tokio::select! {
+                            biased;
+                            actual = work => actual,
+                            _ = original.wait_for_fenced_recovery() => Ok(Err(owner_error(
+                                "joined failure continuation interrupted by fenced release",
+                            ))),
+                        }
+                    };
+                    Some(joined_failure::OriginalFailureContinuation { actual })
                 } else {
                     None // Compatibility callers acquire no failure authority.
                 };
@@ -1358,11 +1792,28 @@ fn spawn_guardian(
                     // A poisoned context cannot consume the real outcome; it
                     // remains owned by this guardian's retained tuple below.
                 }
+                let fenced = original.fenced_release_requested.load(Ordering::Acquire);
                 // The transient publisher and its sender are gone before either
                 // original child join, including normal and retained branches.
                 // The SAME guardian joins canonical worker FIRST, then only
                 // observes the original model cell. No callback/writer grant.
-                let model = original.model_call.wait().await;
+                let model = if fenced {
+                    original
+                        .model_call
+                        .abort_and_settle(Duration::from_millis(150))
+                        .await;
+                    ModelCallJoin::Unproved
+                } else {
+                    tokio::select! {
+                        biased;
+                        model = original.model_call.wait() => model,
+                        _ = original.wait_for_fenced_recovery() => {
+                            original.model_call.abort_and_settle(Duration::from_millis(150)).await;
+                            ModelCallJoin::Unproved
+                        }
+                    }
+                };
+                let fenced = original.fenced_release_requested.load(Ordering::Acquire);
                 let observed = if observed == OwnerDisposition::NeverStarted {
                     if model == ModelCallJoin::NeverEntered {
                         observed
@@ -1371,7 +1822,22 @@ fn spawn_guardian(
                     }
                 } else {
                     // Borrow the SAME unique handle only after actual worker and model.
-                    let committer = original.committer.wait().await;
+                    let committer = if fenced {
+                        original
+                            .committer
+                            .abort_and_settle(Duration::from_millis(150))
+                            .await;
+                        Err(owner_error("committer aborted during fenced release"))
+                    } else {
+                        tokio::select! {
+                            biased;
+                            committer = original.committer.wait() => committer,
+                            _ = original.wait_for_fenced_recovery() => {
+                                original.committer.abort_and_settle(Duration::from_millis(150)).await;
+                                Err(owner_error("committer interrupted by fenced release"))
+                            }
+                        }
+                    };
                     if continuation_unproved {
                         OwnerDisposition::RetainedUnproved
                     } else {
@@ -1385,17 +1851,28 @@ fn spawn_guardian(
                     lease
                         .retire_original(&original)
                         .unwrap_or(OwnerDisposition::RetainedUnproved)
+                } else if original.fenced_release_requested.load(Ordering::Acquire) {
+                    original.reconcile_for_fenced_release().await;
+                    lease.retire_fenced(&original)
                 } else {
                     observed
                 };
                 let _ = disposition.send(observed);
                 if !matches!(
                     observed,
-                    OwnerDisposition::NeverStarted | OwnerDisposition::Released
+                    OwnerDisposition::NeverStarted
+                        | OwnerDisposition::Released
+                        | OwnerDisposition::FencedReleased
                 ) {
-                    let retained = (lease, pin, original, finished_tx, failure_continuation);
-                    std::future::pending::<()>().await;
-                    drop(retained); // Runtime disposal is not qualified release.
+                    // Stay fail-closed until an authorized fenced recovery or
+                    // session close explicitly wakes this guardian.
+                    original.wait_for_fenced_recovery().await;
+                    original.reconcile_for_fenced_release().await;
+                    let _ = lease.retire_fenced(&original);
+                    drop(failure_continuation);
+                    drop(pin);
+                    drop(lease);
+                    let _ = finished_tx.send(());
                     return;
                 }
                 drop(pin);

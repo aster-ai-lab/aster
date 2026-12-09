@@ -509,16 +509,28 @@ impl PreparedFactModelCall {
         accounting: &FactModelAccountingObservation,
     ) -> anyhow::Result<FactModelCallOutcome> {
         let (binding, permit) = self.admit_leg(sender, attempt, true).await?;
+        let permit_lease = crate::retry::RetryPermitLease::new(permit);
         let stream_cancel = attempt.child_token();
         let _stream_cancel_guard = stream_cancel.clone().drop_guard();
         let stream = tokio::select! {
             biased;
             _ = self.view.cancellation().cancelled() => anyhow::bail!("Operation cancelled by user"),
             _ = attempt.cancelled() => anyhow::bail!("Operation cancelled by user"),
-            stream = self.transport.complete_streaming(&self.messages, self.system.as_deref(), &self.tools, stream_cancel) => stream,
+            stream = crate::retry::with_retry_permit_lease(
+                Arc::clone(&permit_lease),
+                self.transport.complete_streaming(
+                    &self.messages,
+                    self.system.as_deref(),
+                    &self.tools,
+                    stream_cancel,
+                ),
+            ) => stream,
         };
         match stream {
             Ok(mut stream) => {
+                let permit = permit_lease.take_permit().ok_or_else(|| {
+                    anyhow::anyhow!("model-generation permit missing after stream setup")
+                })?;
                 let idle = crate::llm::http::stream_idle_timeout();
                 let enforce_idle = idle < std::time::Duration::from_millis(u64::MAX);
                 let progress = tokio::time::sleep(if enforce_idle {
@@ -567,7 +579,7 @@ impl PreparedFactModelCall {
                 }
             }
             Err(error) => {
-                drop(permit);
+                drop(permit_lease);
                 if self.view.cancellation().is_cancelled() || attempt.is_cancelled() {
                     anyhow::bail!("Operation cancelled by user");
                 }
@@ -577,17 +589,28 @@ impl PreparedFactModelCall {
                 // Failed-leg billing is unknown. The actual fallback re-enters
                 // the SAME policy with a distinct original input sequence.
                 let (binding, permit) = self.admit_leg(sender, attempt, false).await?;
+                let permit_lease = crate::retry::RetryPermitLease::new(permit);
+                let fallback_cancel = attempt.child_token();
+                let _fallback_cancel_guard = fallback_cancel.clone().drop_guard();
                 let response = tokio::select! {
                     biased;
                     _ = self.view.cancellation().cancelled() => anyhow::bail!("Operation cancelled by user"),
                     _ = attempt.cancelled() => anyhow::bail!("Operation cancelled by user"),
-                    response = self.transport.complete(&self.messages, self.system.as_deref(), &self.tools) => response?,
+                    response = crate::retry::with_retry_permit_lease(
+                        Arc::clone(&permit_lease),
+                        self.transport.complete_cancellable(
+                            &self.messages,
+                            self.system.as_deref(),
+                            &self.tools,
+                            fallback_cancel,
+                        ),
+                    ) => response?,
                 };
                 accounting.required(&response.usage);
                 let result = self
                     .finish_success(response, binding, sender, attempt, accounting)
                     .await;
-                drop(permit);
+                drop(permit_lease);
                 result
             }
         }

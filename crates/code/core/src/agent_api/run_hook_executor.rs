@@ -60,10 +60,14 @@ impl RunHookExecutor {
         &self,
         event: &HookEvent,
         inline_snapshot: bool,
+        cancel: Option<&tokio_util::sync::CancellationToken>,
     ) -> (HookOutcome, HookActivity) {
         let (external_modified, external_activity) = match &self.external {
             Some(external) => {
-                let (outcome, activity) = external.fire_with_activity(event).await;
+                let (outcome, activity) = match cancel {
+                    Some(token) => external.fire_with_activity_cancellable(event, token).await,
+                    None => external.fire_with_activity(event).await,
+                };
                 match outcome {
                     HookOutcome::Continue(modified) => (modified, activity),
                     // Skip is scoped to the external executor's own chain. It
@@ -75,10 +79,20 @@ impl RunHookExecutor {
             None => (None, HookActivity::None),
         };
 
-        let (snapshot_outcome, snapshot_activity) = if inline_snapshot {
-            self.snapshot.fire_outcome_inline_observers(event).await
-        } else {
-            self.snapshot.fire_with_activity(event).await
+        let snapshot_future = async {
+            if inline_snapshot {
+                self.snapshot.fire_outcome_inline_observers(event).await
+            } else {
+                self.snapshot.fire_with_activity(event).await
+            }
+        };
+        let (snapshot_outcome, snapshot_activity) = match cancel {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => (HookOutcome::Continue(None), HookActivity::Possible),
+                res = snapshot_future => res,
+            },
+            None => snapshot_future.await,
         };
         let activity = if external_activity == HookActivity::Possible
             || snapshot_activity == HookActivity::Possible
@@ -111,22 +125,30 @@ impl fmt::Debug for RunHookExecutor {
 #[async_trait]
 impl HookExecutor for RunHookExecutor {
     async fn fire(&self, event: &HookEvent) -> HookResult {
-        self.fire_composed(event, false).await.0.into()
+        self.fire_composed(event, false, None).await.0.into()
     }
 
     async fn fire_outcome(&self, event: &HookEvent) -> HookOutcome {
-        self.fire_composed(event, false).await.0
+        self.fire_composed(event, false, None).await.0
     }
 
     async fn fire_with_activity(&self, event: &HookEvent) -> (HookOutcome, HookActivity) {
-        self.fire_composed(event, false).await
+        self.fire_composed(event, false, None).await
+    }
+
+    async fn fire_with_activity_cancellable(
+        &self,
+        event: &HookEvent,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> (HookOutcome, HookActivity) {
+        self.fire_composed(event, false, Some(cancel)).await
     }
 
     fn dispatch_observational(self: Arc<Self>, event: HookEvent) {
         let tasks = self.tasks.clone();
         let event_type = event.event_type();
         if let Err(error) = tasks.spawn_task("hook.observation", async move {
-            let _ = self.fire_composed(&event, true).await;
+            let _ = self.fire_composed(&event, true, None).await;
             Ok(())
         }) {
             tracing::warn!(

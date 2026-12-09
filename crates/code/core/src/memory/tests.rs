@@ -872,3 +872,27 @@ async fn extraction_queue_observations_follow_fifo_results_and_preserve_scope() 
         .all(|task| task.status == MemoryExtractionStatus::Failed));
     assert_eq!(memory.stats().await.unwrap().long_term_count, 0);
 }
+
+#[tokio::test]
+async fn cancel_llm_extractions_for_session_scopes_cancellation_to_target_session() {
+    let memory = AgentMemory::new(Arc::new(InMemoryStore::new()));
+    let _blocker = memory.enqueue_llm_extraction("session-b");
+    let mut queued_a = memory.enqueue_llm_extraction("session-a");
+    let queued_b = memory.enqueue_llm_extraction("session-b");
+
+    memory.cancel_llm_extractions_for_session("session-a");
+    assert!(queued_a.cancellation().is_cancelled());
+    assert!(!queued_b.cancellation().is_cancelled());
+
+    // Cancelled queued ticket exits `wait_for_turn` promptly without waiting for predecessor.
+    tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        queued_a.wait_for_turn(),
+    )
+    .await
+    .expect("cancelled ticket must not stall behind predecessor");
+    assert_eq!(
+        memory.extraction_tasks("session-a")[0].status,
+        MemoryExtractionStatus::Cancelled
+    );
+}

@@ -466,18 +466,38 @@ impl crate::agent::TurnEngine {
             let agent_tx = agent_tx.clone();
             let tool_id = tool_id.to_string();
             let tool_name = tool_name.to_string();
+            let cancel = base_ctx.cancellation_token();
             let forwarder = async move {
-                while let Some(event) = tool_rx.recv().await {
+                loop {
+                    let event = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        event = tool_rx.recv() => match event {
+                            Some(event) => event,
+                            None => break,
+                        },
+                    };
                     match event {
                         ToolStreamEvent::OutputDelta(delta) => {
-                            agent_tx
-                                .send(AgentEvent::ToolOutputDelta {
-                                    id: tool_id.clone(),
-                                    name: tool_name.clone(),
-                                    delta,
-                                })
-                                .await
-                                .ok();
+                            let ev = AgentEvent::ToolOutputDelta {
+                                id: tool_id.clone(),
+                                name: tool_name.clone(),
+                                delta,
+                            };
+                            // Bound delta backpressure so a paused/slow UI consumer
+                            // never stalls tool pipe draining or 6s scope close.
+                            tokio::select! {
+                                biased;
+                                _ = cancel.cancelled() => break,
+                                sent = tokio::time::timeout(
+                                    std::time::Duration::from_millis(100),
+                                    agent_tx.send(ev),
+                                ) => {
+                                    if matches!(sent, Ok(Err(_))) {
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                 }

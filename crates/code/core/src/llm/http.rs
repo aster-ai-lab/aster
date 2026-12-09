@@ -383,6 +383,11 @@ pub(crate) fn stream_headers_timeout() -> Duration {
     })
 }
 
+/// Safety ceiling for non-streaming HTTP requests when callers do not supply
+/// an explicit `llm_api_timeout_ms`. Prevents half-open TCP sockets from hanging
+/// fallback completions, child runs, or catalog fetches indefinitely.
+pub(crate) const DEFAULT_NON_STREAMING_HTTP_TIMEOUT: Duration = Duration::from_secs(180);
+
 impl ReqwestHttpClient {
     /// Use a host-configured transport while retaining the provider HTTP contract.
     pub fn with_client(client: reqwest::Client) -> Self {
@@ -405,7 +410,13 @@ impl ReqwestHttpClient {
                 error = %error,
                 "default HTTP client build failed (malformed proxy env or TLS init); falling back to a no-proxy client"
             );
-            reqwest::Client::builder().no_proxy().build().unwrap_or_default()
+            reqwest::Client::builder()
+                .no_proxy()
+                .connect_timeout(Duration::from_secs(30))
+                .tcp_keepalive(Some(Duration::from_secs(30)))
+                .pool_idle_timeout(Some(Duration::from_secs(30)))
+                .build()
+                .unwrap_or_default()
         });
         Self {
             client,
@@ -481,10 +492,25 @@ impl HttpClient for ReqwestHttpClient {
                 body: String::from_utf8(bytes).context("model catalog is not UTF-8")?,
             })
         };
+        let request_timeout = self
+            .request_timeout
+            .unwrap_or(DEFAULT_NON_STREAMING_HTTP_TIMEOUT);
+        let response = async {
+            match tokio::time::timeout(request_timeout, read).await {
+                Ok(result) => result,
+                Err(_elapsed) => Err(anyhow::Error::new(HttpClientError::transport(
+                    "model catalog",
+                    format!(
+                        "timed out: no response for {}ms",
+                        request_timeout.as_millis()
+                    ),
+                ))),
+            }
+        };
         tokio::select! {
             biased;
             _ = cancel_token.cancelled() => Err(HttpClientError::cancelled("model catalog").into()),
-            result = read => result,
+            result = response => result,
         }
     }
 
@@ -510,7 +536,10 @@ impl HttpClient for ReqwestHttpClient {
         }
         request = request.json(body);
 
-        let request_timeout = self.request_timeout;
+        let request_timeout = Some(
+            self.request_timeout
+                .unwrap_or(DEFAULT_NON_STREAMING_HTTP_TIMEOUT),
+        );
         let response_cancel = cancel_token.clone();
         let send_and_read = async move {
             let response = request.send().await.map_err(|error| {

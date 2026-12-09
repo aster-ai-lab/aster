@@ -70,3 +70,22 @@ fn poll_advances_armed_to_soft_notice_to_expired() {
         watch.hard_deadline(&deadlines)
     );
 }
+
+#[test]
+fn warm_session_tightens_default_deadline_without_overriding_explicit_env() {
+    let defaults = PromptAckDeadlines::from_env(None);
+    assert_eq!(
+        defaults.effective_for_warm(false).hard,
+        DEFAULT_PROMPT_ACK_TIMEOUT
+    );
+    assert_eq!(
+        defaults.effective_for_warm(true).hard,
+        WARM_PROMPT_ACK_TIMEOUT
+    );
+
+    let explicit = PromptAckDeadlines::from_env(Some("90"));
+    assert_eq!(
+        explicit.effective_for_warm(true).hard,
+        Duration::from_secs(90)
+    );
+}

@@ -77,9 +77,9 @@ use sampling::serve_sampling_consent;
 use session_open::union_mcp_desired;
 use session_open::{acp_mcp_to_config, session_mcp_configs};
 #[cfg(test)]
-use tool_render::edit_diff;
+use tool_render::{edit_diff, preview_text};
 use tool_render::{
-    prepared_raw_input, preview_text, preview_text_owned, streaming_bash_delta, task_to_plan_entry,
+    prepared_raw_input, preview_text_owned, streaming_bash_delta, task_to_plan_entry,
     tool_call_content, tool_kind_for, tool_publication_output, tool_raw_output, tool_title,
 };
 use turn::{agent_failure_error, worker_join_failure};
@@ -140,11 +140,69 @@ struct TurnQueue {
     lock: Arc<tokio::sync::Mutex<()>>,
     replacement: Arc<tokio::sync::Mutex<()>>,
     waiting: std::sync::atomic::AtomicUsize,
+    priority_waiting: std::sync::atomic::AtomicUsize,
+    priority_done: tokio::sync::Notify,
+    cancel_all_epoch: std::sync::atomic::AtomicU64,
+    active_prompt: std::sync::atomic::AtomicBool,
+}
+
+struct ActivePromptGuard<'a> {
+    queue: &'a TurnQueue,
+}
+
+impl Drop for ActivePromptGuard<'_> {
+    fn drop(&mut self) {
+        self.queue
+            .active_prompt
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+struct PriorityWaitGuard<'a> {
+    queue: &'a TurnQueue,
+}
+
+impl Drop for PriorityWaitGuard<'_> {
+    fn drop(&mut self) {
+        if self
+            .queue
+            .priority_waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+            == 1
+        {
+            self.queue.priority_done.notify_waiters();
+        }
+    }
 }
 
 impl TurnQueue {
     fn new() -> Self {
         Self::default()
+    }
+
+    fn is_locked(&self) -> bool {
+        self.lock.try_lock().is_err()
+    }
+
+    fn is_prompt_active(&self) -> bool {
+        self.active_prompt
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn enter_prompt(&self) -> ActivePromptGuard<'_> {
+        self.active_prompt
+            .store(true, std::sync::atomic::Ordering::Release);
+        ActivePromptGuard { queue: self }
+    }
+
+    fn cancel_all_epoch(&self) -> u64 {
+        self.cancel_all_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn bump_cancel_all(&self) {
+        self.cancel_all_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 
     /// Reserve a waiting slot, rejecting the prompt once MAX_QUEUED_PROMPTS
@@ -161,13 +219,43 @@ impl TurnQueue {
         })
     }
 
-    /// Queue for the turn lock after reserving a slot. The slot is held while
-    /// waiting (so a cancelled future returns it) and released the moment the
-    /// permit is granted — the running turn is not a waiter.
+    /// Queue for the turn lock after reserving a slot. When `priority` is true
+    /// (`sendNow`), normal queued prompts yield so the urgent prompt runs next
+    /// instead of waiting behind FIFO normal prompts.
+    async fn lock_reserved_with_priority(
+        self: &Arc<Self>,
+        slot: WaitingSlot<'_>,
+        priority: bool,
+    ) -> OwnedMutexGuard<()> {
+        use std::sync::atomic::Ordering;
+        if priority {
+            self.priority_waiting.fetch_add(1, Ordering::AcqRel);
+            let _priority_guard = PriorityWaitGuard { queue: self };
+            let permit = Arc::clone(&self.lock).lock_owned().await;
+            drop(slot);
+            return permit;
+        }
+        loop {
+            while self.priority_waiting.load(Ordering::Acquire) > 0 {
+                let notified = self.priority_done.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if self.priority_waiting.load(Ordering::Acquire) == 0 {
+                    break;
+                }
+                notified.await;
+            }
+            let permit = Arc::clone(&self.lock).lock_owned().await;
+            if self.priority_waiting.load(Ordering::Acquire) == 0 {
+                drop(slot);
+                return permit;
+            }
+            drop(permit);
+        }
+    }
+
     async fn lock_reserved(self: &Arc<Self>, slot: WaitingSlot<'_>) -> OwnedMutexGuard<()> {
-        let permit = Arc::clone(&self.lock).lock_owned().await;
-        drop(slot);
-        permit
+        self.lock_reserved_with_priority(slot, false).await
     }
 
     /// Queue for the turn lock. The slot is held while waiting (so a
@@ -312,6 +400,8 @@ struct TurnGeneration {
     prompt_id: Option<String>,
     follow_up: Option<follow_up::TurnFollowUp>,
     completed_prompts: std::collections::VecDeque<(String, serde_json::Value)>,
+    /// Prompt IDs cancelled before they acquired `turn_permit` and bumped `number`.
+    cancelled_prompt_ids: std::collections::VecDeque<String>,
 }
 
 /// Inputs shared by session creation and in-place replacement. Keeping one
@@ -1052,8 +1142,10 @@ impl AsterCodeAgent {
         // The fact scheduler increments its turn only on `user.message`.
         // Tool rounds and assistant tool lines are other fact kinds, and
         // the folded transcript stores those lines with role=user.
-        let turns = session
-            .user_prompt_count()
+        let session_for_count = Arc::clone(&session);
+        let turns = tokio::task::spawn_blocking(move || session_for_count.user_prompt_count())
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         let mut used = None;
         'reported: for run in session.runs().await.into_iter().rev() {
@@ -1132,6 +1224,7 @@ struct TurnState {
     last_turn_usage: Option<aster_core::llm::TokenUsage>,
     end_usage: Option<aster_core::llm::TokenUsage>,
     model_calls: u64,
+    cached_user_tokens: Option<usize>,
     verifying_active: bool,
 }
 
@@ -1259,7 +1352,6 @@ mod lifecycle_tests;
 #[cfg(test)]
 mod inflight_session_load_tests {
     use super::InflightSessionLoads;
-    use std::sync::Arc;
 
     #[test]
     fn concurrent_begin_for_same_session_fails_closed() {

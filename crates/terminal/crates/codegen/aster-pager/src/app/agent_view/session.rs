@@ -78,7 +78,7 @@ impl AgentView {
     }
     /// Unbind this view from its current session identity.
     pub(crate) fn unbind_session_id(&mut self) {
-        self.session_reload_failed = false;
+        self.clear_session_reload_failed();
         if self.session.session_id.take().is_some() {
             self.session_binding_epoch = self.session_binding_epoch.wrapping_add(1);
             self.deferred_subagent_finishes.clear();
@@ -153,9 +153,12 @@ impl AgentView {
             deferred_subagent_finishes: Default::default(),
             session_reload: None,
             session_reload_failed: false,
+            session_reload_retry_attempts: 0,
+            session_reload_retry_at: None,
             unexpected_replay_drops: 0,
             late_replay_until: None,
             terminal_prompt_ids: HashSet::new(),
+            completed_live_turn: false,
             replayed_visible_prompts: HashSet::new(),
             replayed_bash_prompts: HashSet::new(),
             failed_wake_marker_for: None,
@@ -501,6 +504,7 @@ impl AgentView {
         self.turn_start_ms = None;
         self.turn_start_ms_prompt = None;
         self.last_active_at = Some(now);
+        self.completed_live_turn = true;
         self.note_prompt_ack(AckSignal::TurnEnded, now);
         if let Some(event) = self.settle_cancel(end, now) {
             aster_telemetry::session_ctx::log_event(event);
@@ -607,6 +611,7 @@ impl AgentView {
         self.clear_minimal_btw_lifecycle();
         self.session.loading_replay = true;
         self.terminal_prompt_ids.clear();
+        self.completed_live_turn = false;
         self.replayed_visible_prompts.clear();
         self.replayed_bash_prompts.clear();
         self.unexpected_replay_drops = 0;
@@ -711,6 +716,31 @@ impl AgentView {
         self.begin_replay_window();
     }
 
+    /// Clear any failed-reload hold and pending retry backoff after a reload succeeds or unbinds.
+    pub(crate) fn clear_session_reload_failed(&mut self) {
+        self.session_reload_failed = false;
+        self.session_reload_retry_attempts = 0;
+        self.session_reload_retry_at = None;
+    }
+    /// Record a failed session reload and schedule an exponential backoff retry (`2s -> 5s -> 10s`)
+    /// up to 3 automatic attempts so a transient reload timeout never dead-ends the tab.
+    pub(crate) fn mark_session_reload_failed(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        const RELOAD_RETRY_BACKOFF_SECS: [u64; 3] = [2, 5, 10];
+        self.session_reload_failed = true;
+        if let Some(&secs) =
+            RELOAD_RETRY_BACKOFF_SECS.get(self.session_reload_retry_attempts as usize)
+        {
+            let delay = std::time::Duration::from_secs(secs);
+            self.session_reload_retry_at = Some(now + delay);
+            Some(delay)
+        } else {
+            self.session_reload_retry_at = None;
+            None
+        }
+    }
     pub(crate) fn begin_model_switch(&mut self, model_id: &agent_client_protocol::ModelId) {
         self.session.model_switch_pending = true;
         self.pending_model_switch_target = Some(model_id.clone());

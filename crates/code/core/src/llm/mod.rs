@@ -226,6 +226,20 @@ pub trait LlmClient: Send + Sync {
         tools: &[ToolDefinition],
     ) -> Result<LlmResponse>;
 
+    /// Cancellable non-streaming completion.
+    /// Providers that implement retry loops override this so cancellation immediately
+    /// aborts HTTP waits and backoff sleeps; custom clients inherit `complete`.
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        let _ = cancel_token;
+        self.complete(messages, system, tools).await
+    }
+
     /// Complete a conversation with streaming
     /// Returns a receiver for streaming events.
     /// The cancel_token is checked during the HTTP request; if cancelled, the request is aborted.
@@ -273,6 +287,20 @@ pub trait LlmClient: Send + Sync {
         self.complete(messages, system, tools).await
     }
 
+    /// Cancellable variant of [`LlmClient::complete_structured`].
+    async fn complete_structured_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        directive: &structured::StructuredDirective,
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        let _ = cancel_token;
+        self.complete_structured(messages, system, tools, directive)
+            .await
+    }
+
     /// Streaming counterpart of [`LlmClient::complete_structured`]. Defaults to
     /// [`LlmClient::complete_streaming`], ignoring the directive.
     async fn complete_streaming_structured(
@@ -285,6 +313,43 @@ pub trait LlmClient: Send + Sync {
     ) -> Result<mpsc::Receiver<StreamEvent>> {
         self.complete_streaming(messages, system, tools, cancel_token)
             .await
+    }
+}
+
+/// Forward a streaming event without stalling behind a full channel once the
+/// stream has been cancelled or the receiver has closed.
+pub(crate) async fn send_stream_event(
+    tx: &mpsc::Sender<StreamEvent>,
+    event: StreamEvent,
+    cancel: &CancellationToken,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => false,
+        sent = tx.send(event) => sent.is_ok(),
+    }
+}
+
+#[cfg(test)]
+mod stream_send_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn send_stream_event_aborts_immediately_on_cancel_when_channel_is_full() {
+        let (tx, _rx) = mpsc::channel(1);
+        let cancel = CancellationToken::new();
+        assert!(send_stream_event(&tx, StreamEvent::TextDelta("first".into()), &cancel).await);
+        let cancel_trigger = cancel.clone();
+        let sender = tokio::spawn(async move {
+            send_stream_event(&tx, StreamEvent::TextDelta("second".into()), &cancel).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        cancel_trigger.cancel();
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(1), sender)
+            .await
+            .expect("send_stream_event must exit on cancel")
+            .unwrap();
+        assert!(!sent);
     }
 }
 

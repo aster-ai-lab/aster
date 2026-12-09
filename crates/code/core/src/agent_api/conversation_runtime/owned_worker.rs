@@ -349,12 +349,37 @@ pub(super) async fn owned_conversation_worker(
                     let _ = deadline_events.try_send(notice);
                 }
             }
-            // The original worker must prove settlement before its lease can retire.
-            let stopped = execution.as_mut().await;
+            // Bound deadline teardown so a stalled execution cannot hang past
+            // goal_deadline; dropping `execution` lets the guardian finish
+            // fenced release cleanly.
+            let stopped = match tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                execution.as_mut(),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => {
+                    // Authorize fenced release before dropping `execution` so
+                    // the guardian does not park permanently in `RetainedUnproved`.
+                    deadline_original.request_fenced_release();
+                    Err(CodeError::Internal(anyhow::anyhow!(
+                        "original worker did not settle within 10s after goal deadline"
+                    )))
+                }
+            };
             if let Ok(run) = deadline_original.created_handle() {
-                let event = AgentEvent::Error { message: error.to_string() };
-                deadline_store.record_event(run.id(), event.clone()).await;
-                let _ = deadline_events.try_send(event);
+                if deadline_store
+                    .snapshot(run.id())
+                    .await
+                    .is_some_and(|snapshot| !snapshot.status.is_terminal())
+                {
+                    let event = AgentEvent::Error {
+                        message: error.to_string(),
+                    };
+                    deadline_store.record_event(run.id(), event.clone()).await;
+                    let _ = deadline_events.try_send(event);
+                }
             }
             Err(match stopped {
                 Ok(_) => error,

@@ -1402,6 +1402,11 @@ pub(in crate::app::dispatch) fn handle_session_load_failed(
         if defer_to_open_reload_window(agent, agent_id, "SessionLoadFailed") {
             return vec![];
         }
+        if let Some(pid) = agent.loading_placeholder_id.take() {
+            agent.scrollback.remove_entry(pid);
+        }
+        agent.attached_as_viewer = false;
+        agent.release_stale_execute_plan_prompt(None);
         agent.pending_extensions_fetch = false;
         agent.session.prompt_history_loading = false;
         agent.session.finish_command();
@@ -1571,6 +1576,11 @@ pub(in crate::app::dispatch) fn handle_session_restore_failed(
         if defer_to_open_reload_window(agent, agent_id, "SessionRestoreFailed") {
             return vec![];
         }
+        if let Some(pid) = agent.loading_placeholder_id.take() {
+            agent.scrollback.remove_entry(pid);
+        }
+        agent.attached_as_viewer = false;
+        agent.release_stale_execute_plan_prompt(None);
         agent.pending_extensions_fetch = false;
         agent.session.loading_replay = false;
         agent.session.prompt_history_loading = false;

@@ -262,9 +262,17 @@ impl HttpSseTransport {
                 if value.get("id").is_none() {
                     let notification =
                         serde_json::from_value(value).context("Invalid MCP notification")?;
-                    notifications
-                        .send(McpNotification::from_json_rpc(&notification))
-                        .await;
+                    if tokio::time::timeout(
+                        Duration::from_millis(250),
+                        notifications.send(McpNotification::from_json_rpc(&notification)),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        tracing::warn!(
+                            "MCP SSE notification consumer stalled >250ms; dropping notification to keep response reader alive"
+                        );
+                    }
                 }
             } else {
                 let response: JsonRpcResponse =

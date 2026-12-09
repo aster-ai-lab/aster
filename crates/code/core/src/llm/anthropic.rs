@@ -453,7 +453,11 @@ impl AnthropicClient {
     }
 
     /// Execute a fully-built (non-streaming) request body.
-    async fn send_request(&self, request_body: serde_json::Value) -> Result<LlmResponse> {
+    async fn send_request(
+        &self,
+        request_body: serde_json::Value,
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
         super::effort::validate_selection(
             crate::config::ProviderProtocol::Anthropic,
             self.reasoning_capabilities.as_ref(),
@@ -469,58 +473,66 @@ impl AnthropicClient {
                 .map(|(name, value)| (name.as_str(), value.as_str()))
                 .collect();
 
-            let response = crate::retry::with_retry(&self.retry_config, |_attempt| {
-                let http = &self.http;
-                let url = &url;
-                let headers = headers.clone();
-                let request_body = &request_body;
-                async move {
-                    match http
-                        .post(url, headers, request_body, CancellationToken::new())
-                        .await
-                    {
-                        Ok(resp) => {
-                            let status = reqwest::StatusCode::from_u16(resp.status)
-                                .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
-                            if status.is_success() {
-                                AttemptOutcome::Success(resp.body)
-                            } else if self.retry_config.is_retryable_status(status)
-                                && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
-                                    status.as_u16(),
-                                    &resp.body,
-                                )
-                            {
-                                AttemptOutcome::Retryable {
-                                    status,
-                                    body: resp.body,
-                                    retry_after: crate::retry::RetryConfig::parse_retry_after(
-                                        resp.retry_after.as_deref(),
-                                    ),
-                                }
-                            } else {
-                                AttemptOutcome::Fatal(anyhow::Error::new(
-                                    crate::llm::NonRetryableLlmError::from_status(
+            let response = crate::retry::with_retry_cancellable(
+                &self.retry_config,
+                &cancel_token,
+                |_attempt| {
+                    let http = &self.http;
+                    let url = &url;
+                    let headers = headers.clone();
+                    let request_body = &request_body;
+                    let cancel_token = cancel_token.clone();
+                    async move {
+                        match http.post(url, headers, request_body, cancel_token).await {
+                            Ok(resp) => {
+                                let status = reqwest::StatusCode::from_u16(resp.status)
+                                    .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+                                if status.is_success() {
+                                    AttemptOutcome::Success(resp.body)
+                                } else if self.retry_config.is_retryable_status(status)
+                                    && !crate::llm::error::is_zhipu_account_exhausted(
                                         &self.provider_name,
+                                        &self.base_url,
+                                        status,
+                                        &resp.body,
+                                    )
+                                    && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
                                         status.as_u16(),
-                                        format!("at {url}: {}", resp.body),
-                                    ),
-                                ))
-                            }
-                        }
-                        Err(e) => {
-                            if crate::llm::http::is_retryable_http_failure(&e) {
-                                AttemptOutcome::Retryable {
-                                    status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                                    body: format!("network error: {e}"),
-                                    retry_after: None,
+                                        &resp.body,
+                                    )
+                                {
+                                    AttemptOutcome::Retryable {
+                                        status,
+                                        body: resp.body,
+                                        retry_after: crate::retry::RetryConfig::parse_retry_after(
+                                            resp.retry_after.as_deref(),
+                                        ),
+                                    }
+                                } else {
+                                    AttemptOutcome::Fatal(anyhow::Error::new(
+                                        crate::llm::NonRetryableLlmError::from_status(
+                                            &self.provider_name,
+                                            status.as_u16(),
+                                            format!("at {url}: {}", resp.body),
+                                        ),
+                                    ))
                                 }
-                            } else {
-                                AttemptOutcome::Fatal(e)
+                            }
+                            Err(e) => {
+                                if crate::llm::http::is_retryable_http_failure(&e) {
+                                    AttemptOutcome::Retryable {
+                                        status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                                        body: format!("network error: {e}"),
+                                        retry_after: None,
+                                    }
+                                } else {
+                                    AttemptOutcome::Fatal(e)
+                                }
                             }
                         }
                     }
-                }
-            })
+                },
+            )
             .await?;
 
             let parsed: AnthropicResponse =
@@ -657,8 +669,19 @@ impl LlmClient for AnthropicClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
     ) -> Result<LlmResponse> {
+        self.complete_cancellable(messages, system, tools, CancellationToken::new())
+            .await
+    }
+
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
         super::gemini::refuse_foreign_state(messages)?;
-        self.send_request(self.build_request(messages, system, tools))
+        self.send_request(self.build_request(messages, system, tools), cancel_token)
             .await
     }
 
@@ -669,10 +692,28 @@ impl LlmClient for AnthropicClient {
         tools: &[ToolDefinition],
         directive: &structured::StructuredDirective,
     ) -> Result<LlmResponse> {
+        self.complete_structured_cancellable(
+            messages,
+            system,
+            tools,
+            directive,
+            CancellationToken::new(),
+        )
+        .await
+    }
+
+    async fn complete_structured_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        directive: &structured::StructuredDirective,
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
         super::gemini::refuse_foreign_state(messages)?;
         let mut request_body = self.build_request(messages, system, tools);
         self.apply_directive(&mut request_body, directive);
-        self.send_request(request_body).await
+        self.send_request(request_body, cancel_token).await
     }
 
     fn native_structured_support(&self) -> structured::NativeStructuredSupport {
@@ -779,6 +820,12 @@ impl AnthropicClient {
                             .as_deref()
                             .and_then(|v| RetryConfig::parse_retry_after(Some(v)));
                         if self.retry_config.is_retryable_status(status)
+                            && !crate::llm::error::is_zhipu_account_exhausted(
+                                &self.provider_name,
+                                &self.base_url,
+                                status,
+                                &resp.error_body,
+                            )
                             && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
                                 status.as_u16(),
                                 &resp.error_body,
@@ -828,14 +875,14 @@ impl AnthropicClient {
                 let mut emitted_done = false;
                 let mut stream_failed = false;
 
-                loop {
+                'stream: loop {
                     let chunk_result = tokio::select! {
                         biased;
-                        _ = stream_cancellation.cancelled() => break,
-                        _ = tx.closed() => break,
+                        _ = stream_cancellation.cancelled() => break 'stream,
+                        _ = tx.closed() => break 'stream,
                         chunk = stream.next() => match chunk {
                             Some(chunk) => chunk,
-                            None => break,
+                            None => break 'stream,
                         },
                     };
                     let chunk = match chunk_result {
@@ -843,14 +890,14 @@ impl AnthropicClient {
                         Err(e) => {
                             tracing::error!("Stream error: {}", e);
                             stream_failed = true;
-                            break;
+                            break 'stream;
                         }
                     };
 
                     if let Err(error) = utf8_decoder.push_to(&chunk, &mut buffer) {
                         tracing::error!(%error, "Anthropic stream returned invalid UTF-8");
                         stream_failed = true;
-                        break;
+                        break 'stream;
                     }
 
                     // A trailing CR stays in the buffer. The next chunk may
@@ -883,9 +930,15 @@ impl AnthropicClient {
                                                 current_tool_input =
                                                     Self::initial_tool_input_json(&input)
                                                         .unwrap_or_default();
-                                                let _ = tx
-                                                    .send(StreamEvent::ToolUseStart { id, name })
-                                                    .await;
+                                                if !crate::llm::send_stream_event(
+                                                    &tx,
+                                                    StreamEvent::ToolUseStart { id, name },
+                                                    &stream_cancellation,
+                                                )
+                                                .await
+                                                {
+                                                    return;
+                                                }
                                                 if !current_tool_input.is_empty() {
                                                     if first_token_ms.is_none() {
                                                         first_token_ms = Some(
@@ -893,12 +946,18 @@ impl AnthropicClient {
                                                                 as u64,
                                                         );
                                                     }
-                                                    let _ = tx
-                                                        .send(StreamEvent::ToolUseInputDelta {
+                                                    if !crate::llm::send_stream_event(
+                                                        &tx,
+                                                        StreamEvent::ToolUseInputDelta {
                                                             id: Some(current_tool_id.clone()),
                                                             delta: current_tool_input.clone(),
-                                                        })
-                                                        .await;
+                                                        },
+                                                        &stream_cancellation,
+                                                    )
+                                                    .await
+                                                    {
+                                                        return;
+                                                    }
                                                 }
                                             }
                                         },
@@ -914,7 +973,15 @@ impl AnthropicClient {
                                                     );
                                                 }
                                                 text_content.push_str(&text);
-                                                let _ = tx.send(StreamEvent::TextDelta(text)).await;
+                                                if !crate::llm::send_stream_event(
+                                                    &tx,
+                                                    StreamEvent::TextDelta(text),
+                                                    &stream_cancellation,
+                                                )
+                                                .await
+                                                {
+                                                    return;
+                                                }
                                             }
                                             AnthropicDelta::Thinking { thinking } => {
                                                 if thinking.is_empty() {
@@ -926,9 +993,15 @@ impl AnthropicClient {
                                                             as u64,
                                                     );
                                                 }
-                                                let _ = tx
-                                                    .send(StreamEvent::ReasoningDelta(thinking))
-                                                    .await;
+                                                if !crate::llm::send_stream_event(
+                                                    &tx,
+                                                    StreamEvent::ReasoningDelta(thinking),
+                                                    &stream_cancellation,
+                                                )
+                                                .await
+                                                {
+                                                    return;
+                                                }
                                             }
                                             AnthropicDelta::Signature { .. } => {}
                                             AnthropicDelta::InputJson { partial_json } => {
@@ -939,12 +1012,18 @@ impl AnthropicClient {
                                                     );
                                                 }
                                                 current_tool_input.push_str(&partial_json);
-                                                let _ = tx
-                                                    .send(StreamEvent::ToolUseInputDelta {
+                                                if !crate::llm::send_stream_event(
+                                                    &tx,
+                                                    StreamEvent::ToolUseInputDelta {
                                                         id: Some(current_tool_id.clone()),
                                                         delta: partial_json,
-                                                    })
-                                                    .await;
+                                                    },
+                                                    &stream_cancellation,
+                                                )
+                                                .await
+                                                {
+                                                    return;
+                                                }
                                             }
                                         },
                                         AnthropicStreamEvent::ContentBlockStop { index: _ }
@@ -1045,7 +1124,12 @@ impl AnthropicClient {
                                                 }),
                                             };
                                             emitted_done = true;
-                                            let _ = tx.send(StreamEvent::Done(response)).await;
+                                            let _ = crate::llm::send_stream_event(
+                                                &tx,
+                                                StreamEvent::Done(response),
+                                                &stream_cancellation,
+                                            )
+                                            .await;
                                         }
                                         AnthropicStreamEvent::Error { error } => {
                                             tracing::error!(
@@ -1054,7 +1138,7 @@ impl AnthropicClient {
                                                 "Anthropic SSE stream returned inline error"
                                             );
                                             stream_failed = true;
-                                            break;
+                                            break 'stream;
                                         }
                                         _ => {}
                                     }
@@ -1083,7 +1167,12 @@ impl AnthropicClient {
                                 first_token_ms,
                                 request_started_at.elapsed().as_millis() as u64,
                             );
-                            let _ = tx.send(StreamEvent::Done(response)).await;
+                            let _ = crate::llm::send_stream_event(
+                                &tx,
+                                StreamEvent::Done(response),
+                                &stream_cancellation,
+                            )
+                            .await;
                         }
                     }
                 }

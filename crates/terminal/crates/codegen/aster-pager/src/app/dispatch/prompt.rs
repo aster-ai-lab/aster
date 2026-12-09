@@ -188,6 +188,20 @@ pub(super) fn dispatch_execute_plan(
         agent.show_toast(RECONNECTING_NOTICE);
         return vec![];
     }
+    if agent.session_reload_failed {
+        if let Some(retry_effect) =
+            crate::app::event_loop::trigger_manual_session_reload_retry(app, id)
+        {
+            if let Some(agent) = app.agents.get_mut(&id) {
+                agent.show_toast("Retrying session reload...");
+            }
+            return vec![retry_effect];
+        }
+        if let Some(agent) = app.agents.get_mut(&id) {
+            agent.show_toast("Session reload failed. Retry before building the plan.");
+        }
+        return vec![];
+    }
     let Some(session_id) = agent.session.session_id.clone() else {
         agent.show_toast(super::ctx::NO_SESSION_NOTICE);
         return vec![];
@@ -1308,6 +1322,10 @@ pub(super) fn dispatch_send_prompt_submission(
         }
     }
 
+    let retry_reload = app
+        .agents
+        .get(&id)
+        .is_some_and(|agent| agent.session_reload_failed && agent.session_reload.is_none());
     let drain = {
         let Some(agent) = app.agents.get_mut(&id) else {
             return effects;
@@ -1322,6 +1340,17 @@ pub(super) fn dispatch_send_prompt_submission(
     };
     effects.extend(drain.effects);
     note_peek_page_flip(app, id, drain.page_flip_entry);
+    // If a prior reconnect reload failed on this tab, submitting a prompt triggers a fresh
+    // single-tab reload retry so the queued message cannot remain trapped forever.
+    if retry_reload
+        && let Some(retry_effect) =
+            crate::app::event_loop::trigger_manual_session_reload_retry(app, id)
+    {
+        if let Some(agent) = app.agents.get_mut(&id) {
+            agent.show_toast("Retrying session reload...");
+        }
+        effects.push(retry_effect);
+    }
     // A prompt queued while the turn is already busy (wait, live watcher, running tool) would otherwise sit locally until the next ACP batch
     // An open /btw overlay does not produce that batch, so a send after `/btw` would stay queued for the rest of the wait
     // Release here, with the same helper the ACP re-check uses; a no-op when the turn is not busy
@@ -1363,7 +1392,9 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
     // Server-authoritative immediate send for bash while running
     // A bash command typed while a turn is RUNNING is sent to the agent immediately (it's already a `session/prompt` with bash meta)
     // It is echoed into the shared queue with `kind="bash"`
-    let bash_immediate = immediate_server_send_eligible(agent, leader_mode, is_aster);
+    let retry_reload = agent.session_reload_failed && agent.session_reload.is_none();
+    let bash_immediate =
+        !retry_reload && immediate_server_send_eligible(agent, leader_mode, is_aster);
     tracing::debug!(
         target: "qtrace",
         pid = std::process::id(),
@@ -1410,8 +1441,18 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
     agent.note_draft_consumed();
 
     let drain = maybe_drain_queue(agent, &mut app.pending_image_notices);
+    let mut effects = drain.effects;
     note_peek_page_flip(app, id, drain.page_flip_entry);
-    drain.effects
+    if retry_reload
+        && let Some(retry_effect) =
+            crate::app::event_loop::trigger_manual_session_reload_retry(app, id)
+    {
+        if let Some(agent) = app.agents.get_mut(&id) {
+            agent.show_toast("Retrying session reload...");
+        }
+        effects.push(retry_effect);
+    }
+    effects
 }
 
 /// Whether a load-result handler must stand down because a reconnect reload window is open on the agent.
@@ -1549,6 +1590,7 @@ pub(super) fn handle_prompt_response(
                 if !agent.is_send_now_awaiting_interjection_claim(response_pid) {
                     agent.retire_send_now_painted_block(response_pid);
                 }
+                agent.take_execute_plan_prompt(Some(response_pid));
                 return vec![];
             }
         }
@@ -1729,6 +1771,7 @@ pub(super) fn handle_prompt_response(
         let event = match (&result, was_cancelling) {
             (Ok(_), false) if agent.bash_turn => None,
             (Err(_), _) if prior_verification_pending => {
+                agent.show_toast("Verify prior workspace changes or run /new to continue.");
                 Some(SessionEvent::PriorVerificationPending)
             }
             (Err(_), _) if dedicated_ux_shown => None,
@@ -1822,6 +1865,8 @@ pub(super) fn handle_prompt_response(
             // has_kept_plan / plan-mode guards live in open_post_turn_plan_review.
             agent.open_post_turn_plan_review();
         }
+        let running_prompt_id = agent.session.current_prompt_id.clone();
+        agent.release_stale_execute_plan_prompt(running_prompt_id.as_deref());
 
         // TurnComplete suppressed when the queue is non-empty (the badge fires only after the final queued turn); AgentError always fires
         if let Some((kind, body)) = notification {
@@ -2115,6 +2160,8 @@ fn is_sidecar_disconnect_error(error: &str) -> bool {
     lower.contains("acp sidecar connection interrupted")
         || lower.contains("acp sidecar restarting")
         || lower.contains("acp request channel closed")
+        || lower.contains("leader connection generation retired")
+        || lower.contains("leader connection is reconnecting")
 }
 
 pub(super) fn handle_suggestion_debounce_expired(

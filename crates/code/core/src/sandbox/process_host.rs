@@ -415,6 +415,8 @@ async fn capture_process_output(
         biased;
         _ = cancellation.cancelled() => CaptureStop::Cancelled,
         execution = tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), async {
+            let mut exit_status: Option<std::process::ExitStatus> = None;
+            let mut post_exit_deadline: Option<tokio::time::Instant> = None;
             while !stdout_done || !stderr_done {
                 tokio::select! {
                     read = stdout.read(&mut stdout_buffer), if !stdout_done => {
@@ -451,9 +453,25 @@ async fn capture_process_output(
                             }
                         }
                     }
+                    waited = child.wait(), if exit_status.is_none() => {
+                        exit_status = Some(waited?);
+                        post_exit_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(250));
+                    }
+                    _ = async {
+                        if let Some(deadline) = post_exit_deadline {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    }, if post_exit_deadline.is_some() => {
+                        break;
+                    }
                 }
             }
-            child.wait().await
+            match exit_status {
+                Some(status) => Ok(status),
+                None => child.wait().await,
+            }
         }) => match execution {
             Ok(status) => CaptureStop::Completed(status),
             Err(_) => CaptureStop::TimedOut,

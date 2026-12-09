@@ -892,6 +892,12 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             }
             vec![]
         }
+        TaskResult::SessionReloadRetried {
+            agent_id,
+            session_id: _,
+            generation,
+            result,
+        } => crate::app::event_loop::apply_reconnect_load(app, agent_id, generation, result),
         TaskResult::PromptResponse {
             agent_id,
             result,
@@ -1029,6 +1035,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                     agent.prompt_ack = None;
                     agent.note_rewound_prompt(&prompt_id);
                 }
+                agent.take_execute_plan_prompt(Some(&prompt_id));
                 super::turn::finish_turn_view(agent, crate::app::cancel_latency::TurnEnd::Aborted);
                 agent.show_toast(&format!("Mode change failed. Message restored: {error}"));
             }

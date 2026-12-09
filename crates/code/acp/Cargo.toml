@@ -1,6 +1,6 @@
 [package]
 name = "aster-acp"
-version = "9.4.2"
+version = "9.4.3"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"
@@ -23,7 +23,7 @@ rusqlite = {workspace = true, optional = true}
 serde_json = {workspace = true}
 serde = "1"
 sha2 = {workspace = true}
-tokio = {version = "1", features = ["rt-multi-thread", "macros", "sync", "io-std", "io-util", "process", "time"]}
+tokio = {version = "1", features = ["rt-multi-thread", "macros", "sync", "io-std", "io-util", "net", "process", "time"]}
 tokio-util = {version = "0.7", features = ["compat"]}
 tracing = {workspace = true}
 tracing-subscriber = {version = "0.3", features = ["env-filter", "registry"]}

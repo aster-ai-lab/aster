@@ -55,8 +55,12 @@ pub(super) async fn retain(
             "interrupted"
         };
         let log = context.fact_log.as_ref().ok_or_else(|| anyhow::anyhow!("background parent fact log missing"))?;
+        // Session-owned background subagents intentionally outlive the Run that
+        // spawned them; strip the Run-scoped owner-epoch pin so a later Run's
+        // fenced release does not reject this child's settlement fact.
+        let session_log = log.without_owner_epoch()?;
         let session = context.session_id.as_deref().ok_or_else(|| anyhow::anyhow!("background parent session missing"))?;
-        log.append(&crate::fact_control::thread_for_session(session), &[aster_effect::NewFact {
+        session_log.append(&crate::fact_control::thread_for_session(session), &[aster_effect::NewFact {
             kind: "subagent.settled".into(), key: format!("subagent-settled:{}", binding.task_id),
             payload: serde_json::json!({
                 "workspace_child":binding.task_id, "task_id":binding.task_id,

@@ -38,6 +38,20 @@ pub trait SamplingHandler: Send + Sync {
     async fn create_message(&self, params: serde_json::Value) -> Result<serde_json::Value>;
 }
 
+/// Typed error marker surfaced when a local MCP stdio child process failed to
+/// settle after termination, so capability close reports it as unsettled rather
+/// than `settled_with_diagnostic`.
+#[derive(Debug, Clone)]
+pub(crate) struct LocalMcpProcessUnsettled(pub(crate) String);
+
+impl std::fmt::Display for LocalMcpProcessUnsettled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LocalMcpProcessUnsettled {}
+
 pub struct StdioTransport {
     /// Process group owned by the child. The synchronous guard is also the
     /// drop-time backstop when an async close cannot run.
@@ -307,8 +321,18 @@ impl StdioTransport {
                             StdioInbound::Notification(notification) => {
                                 let mcp_notif = McpNotification::from_json_rpc(&notification);
                                 tokio::select! {
+                                    biased;
                                     _ = reader_shutdown.cancelled() => break,
-                                    _ = notification_tx.send(mcp_notif) => {}
+                                    sent = tokio::time::timeout(
+                                        Duration::from_millis(250),
+                                        notification_tx.send(mcp_notif),
+                                    ) => {
+                                        if sent.is_err() {
+                                            tracing::warn!(
+                                                "MCP stdio notification consumer stalled >250ms; dropping notification to keep JSON-RPC response reader alive"
+                                            );
+                                        }
+                                    }
                                 }
                             }
                             StdioInbound::Unknown(trimmed) => {
@@ -431,39 +455,64 @@ impl McpTransport for StdioTransport {
             return Err(anyhow!("Transport not connected"));
         }
 
-        // Serialize and send request
+        // Serialize and send request within the request timeout + shutdown guard
+        // so a wedged server with a full stdin pipe cannot deadlock before timeout.
         let msg = serde_json::to_string(&request)? + "\n";
-        self.stdin_tx
-            .send(msg)
-            .await
-            .map_err(|_| anyhow!("Failed to send request"))?;
-
-        // Wait for response with timeout
-        let response = match tokio::time::timeout(
-            std::time::Duration::from_secs(self.request_timeout_secs),
-            rx,
-        )
-        .await
-        {
-            Ok(Ok(resp)) => {
-                pending_guard.armed = false;
-                resp
-            }
-            Ok(Err(_)) => {
-                // Channel closed — clean up pending entry
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(self.request_timeout_secs);
+        let send_outcome = tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => {
                 self.pending.write().await.remove(&request_id);
                 pending_guard.armed = false;
-                return Err(anyhow!("Response channel closed"));
+                return Err(anyhow!("Transport closed while sending request"));
+            }
+            sent = tokio::time::timeout_at(deadline, self.stdin_tx.send(msg)) => sent,
+        };
+        match send_outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => {
+                self.pending.write().await.remove(&request_id);
+                pending_guard.armed = false;
+                return Err(anyhow!("Failed to send request"));
             }
             Err(_) => {
-                // Timeout — clean up pending entry to prevent memory leak
                 self.pending.write().await.remove(&request_id);
                 pending_guard.armed = false;
                 return Err(anyhow!(
-                    "MCP request timed out after {}s",
+                    "MCP request write timed out after {}s",
                     self.request_timeout_secs
                 ));
             }
+        }
+
+        // Wait for response with remaining timeout budget
+        let response = tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => {
+                self.pending.write().await.remove(&request_id);
+                pending_guard.armed = false;
+                return Err(anyhow!("Transport closed while awaiting response"));
+            }
+            outcome = tokio::time::timeout_at(deadline, rx) => match outcome {
+                Ok(Ok(resp)) => {
+                    pending_guard.armed = false;
+                    resp
+                }
+                Ok(Err(_)) => {
+                    self.pending.write().await.remove(&request_id);
+                    pending_guard.armed = false;
+                    return Err(anyhow!("Response channel closed"));
+                }
+                Err(_) => {
+                    self.pending.write().await.remove(&request_id);
+                    pending_guard.armed = false;
+                    return Err(anyhow!(
+                        "MCP request timed out after {}s",
+                        self.request_timeout_secs
+                    ));
+                }
+            },
         };
 
         Ok(response)
@@ -475,12 +524,16 @@ impl McpTransport for StdioTransport {
         }
 
         let msg = serde_json::to_string(&notification)? + "\n";
-        self.stdin_tx
-            .send(msg)
-            .await
-            .map_err(|_| anyhow!("Failed to send notification"))?;
-
-        Ok(())
+        let write_timeout = std::time::Duration::from_secs(self.request_timeout_secs.clamp(1, 10));
+        tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => Err(anyhow!("Transport closed while sending notification")),
+            sent = tokio::time::timeout(write_timeout, self.stdin_tx.send(msg)) => match sent {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(_)) => Err(anyhow!("Failed to send notification")),
+                Err(_) => Err(anyhow!("MCP notification write timed out after {}s", write_timeout.as_secs())),
+            },
+        }
     }
 
     fn notifications(&self) -> mpsc::Receiver<McpNotification> {
@@ -515,9 +568,9 @@ impl McpTransport for StdioTransport {
                         .take();
                     result
                 }
-                Err(_) => Err(anyhow!(
-                    "MCP server monitor did not settle after termination"
-                )),
+                Err(_) => Err(anyhow::Error::new(LocalMcpProcessUnsettled(
+                    "MCP server monitor did not settle after termination".to_string(),
+                ))),
             };
         let io_tasks = self
             .io_tasks
@@ -580,12 +633,29 @@ async fn monitor_child(
             }
         }
     };
-    while retained && result.is_err() {
-        tracing::error!(
-            "Retained MCP process has not acknowledged reaping; package retention stays active"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        result = child.wait().await;
+    if retained && result.is_err() {
+        let reap_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while result.is_err() {
+            let remaining = reap_deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                tracing::error!(
+                    "Retained MCP process did not reap within 5s ceiling; settling with error"
+                );
+                break;
+            }
+            tracing::error!(
+                "Retained MCP process has not acknowledged reaping; retrying within bounded ceiling"
+            );
+            process_group
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .kill();
+            let _ = child.start_kill();
+            let step = remaining.min(Duration::from_millis(250));
+            if let Ok(reaped) = tokio::time::timeout(step, child.wait()).await {
+                result = reaped;
+            }
+        }
     }
     // A server may leave helpers alive even after its direct process exits.
     process_group

@@ -466,21 +466,26 @@ pub(crate) async fn snapshot(root: &Path) -> Snapshot {
 }
 
 async fn workspace_ignored(root: &Path) -> Option<bool> {
-    let status = tokio::time::timeout(
-        GIT_QUERY_TIMEOUT,
-        tokio::process::Command::new("git")
+    let status = tokio::time::timeout(GIT_QUERY_TIMEOUT, async {
+        let mut command = tokio::process::Command::new("git");
+        command
             .args(["check-ignore", "--quiet", "--no-index", "."])
             .env("GIT_OPTIONAL_LOCKS", "0")
             .current_dir(root)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status(),
-    )
+            .kill_on_drop(true);
+        crate::tools::process::configure_process_group(&mut command);
+        let mut child = crate::tools::process::spawn_tokio_child(&mut command).ok()?;
+        let mut process_group = crate::tools::process::ProcessGroupGuard::for_child(&child);
+        let status = child.wait().await.ok()?;
+        process_group.disarm();
+        Some(status)
+    })
     .await;
     match status {
-        Ok(Ok(status)) => match status.code() {
+        Ok(Some(status)) => match status.code() {
             Some(0) => Some(true),
             Some(1) => Some(false),
             _ => None,
@@ -1320,22 +1325,24 @@ enum GitCapture {
 }
 
 async fn git_capture(root: &Path, args: &[&str]) -> GitCapture {
-    // Dropping the timeout future must kill git. A live `status` otherwise
-    // keeps `index.lock` and the next read waits inside its own budget.
+    // Dropping the timeout future must kill the entire git process group. A
+    // live `status` or helper subprocess otherwise keeps `index.lock` open.
     let captured = tokio::time::timeout(GIT_QUERY_TIMEOUT, async {
-        let mut child = match tokio::process::Command::new("git")
+        let mut command = tokio::process::Command::new("git");
+        command
             .args(args)
             .env("GIT_OPTIONAL_LOCKS", "0")
             .current_dir(root)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-        {
+            .kill_on_drop(true);
+        crate::tools::process::configure_process_group(&mut command);
+        let mut child = match crate::tools::process::spawn_tokio_child(&mut command) {
             Ok(child) => child,
             Err(_) => return GitCapture::Failed,
         };
+        let mut process_group = crate::tools::process::ProcessGroupGuard::for_child(&child);
         let captured = match child.stdout.take() {
             Some(stdout) => read_git_output(stdout).await,
             None => GitCapture::Failed,
@@ -1343,13 +1350,16 @@ async fn git_capture(root: &Path, args: &[&str]) -> GitCapture {
         // An over-cap read must not wait for git. The pipe is full, and
         // waiting would turn the cap into a timeout failure.
         if matches!(captured, GitCapture::OverCap) {
+            process_group.kill();
             drop(child);
             return GitCapture::OverCap;
         }
-        match child.wait().await {
+        let result = match child.wait().await {
             Ok(status) if status.success() => captured,
             _ => GitCapture::Failed,
-        }
+        };
+        process_group.disarm();
+        result
     })
     .await;
     match captured {

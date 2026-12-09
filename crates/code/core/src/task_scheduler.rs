@@ -702,9 +702,7 @@ impl TaskScheduler {
 
     /// Reject pending work and wait for already-admitted leases to finish.
     pub async fn shutdown(&self) {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return;
-        }
+        self.closed.store(true, Ordering::Release);
         let (tx, rx) = oneshot::channel();
         if self.shutdown_tx.send(tx).is_ok() {
             let _ = rx.await;
@@ -970,6 +968,11 @@ async fn run_scheduler(
 
 impl SchedulerState {
     fn enqueue(&mut self, item: QueuedAdmission) {
+        if item.ready.is_closed() {
+            // Caller already dropped/cancelled before Enqueue reached the actor;
+            // skip registration so no zombie entry or stale quota counter survives.
+            return;
+        }
         if self.closing {
             let _ = item.ready.send(Err(TaskSchedulerError::Closed));
         } else if self.pending.len() >= MAX_PENDING_ADMISSIONS {

@@ -357,10 +357,36 @@ impl AsterCodeAgent {
                 let used = snapshot.reported_prompt_tokens as u64;
                 let size = session.context_window_tokens() as u64;
                 if used > 0 && size > 0 {
-                    let update = usage_update(
+                    let estimated_user_tokens = match state.cached_user_tokens {
+                        Some(cached) => cached,
+                        None => {
+                            let live_session = self
+                                .sessions
+                                .lock()
+                                .await
+                                .get(session_id.0.as_ref())
+                                .map(|live| Arc::clone(&live.session));
+                            let computed = if let Some(live_session) = live_session {
+                                tokio::task::spawn_blocking(move || {
+                                    estimated_user_message_tokens(
+                                        &live_session.durable_transcript(),
+                                    )
+                                })
+                                .await
+                                .unwrap_or_else(|_| {
+                                    estimated_user_message_tokens(&session.history())
+                                })
+                            } else {
+                                estimated_user_message_tokens(&session.history())
+                            };
+                            state.cached_user_tokens = Some(computed);
+                            computed
+                        }
+                    };
+                    let update = usage_update_with_user_tokens(
                         &snapshot,
                         size,
-                        &session.durable_transcript(),
+                        estimated_user_tokens,
                         session.recorded_usage_tokens().2,
                     );
                     self.emit(acp::SessionNotification::new(
@@ -535,6 +561,7 @@ impl AsterCodeAgent {
         requested_posture: Option<PermissionPosture>,
         output_schema: Option<&serde_json::Value>,
         resume_interrupted: bool,
+        automatic_title: Option<(&Arc<AgentSession>, &str)>,
     ) -> (
         acp::Result<acp::PromptResponse>,
         Option<OwnedMutexGuard<()>>,
@@ -611,6 +638,7 @@ impl AsterCodeAgent {
             observation,
             &prompt,
             output_schema,
+            automatic_title,
         )
         .await
     }
@@ -638,6 +666,7 @@ impl AsterCodeAgent {
             observation,
             "",
             None,
+            None,
         )
         .await
         .0
@@ -655,6 +684,7 @@ impl AsterCodeAgent {
         observation: Option<&crate::run_observation::Binding>,
         prompt: &str,
         output_schema: Option<&serde_json::Value>,
+        mut automatic_title: Option<(&Arc<AgentSession>, &str)>,
     ) -> (
         acp::Result<acp::PromptResponse>,
         Option<OwnedMutexGuard<()>>,
@@ -674,7 +704,24 @@ impl AsterCodeAgent {
                 turn_permit,
                 observation,
                 None,
-                |_| {},
+                |event| {
+                    // Launch first-turn title generation after Turn 1's own first
+                    // model response begins so it cannot race Turn 1's LLM request.
+                    if matches!(
+                        event,
+                        AgentEvent::TextDelta { .. }
+                            | AgentEvent::ReasoningDelta { .. }
+                            | AgentEvent::ToolStart { .. }
+                            | AgentEvent::UserQuestion { .. }
+                            | AgentEvent::ConfirmationRequired { .. }
+                            | AgentEvent::TurnEnd { .. }
+                            | AgentEvent::End { .. }
+                    ) {
+                        if let Some((title_session, user_text)) = automatic_title.take() {
+                            self.start_automatic_title(title_session, user_text);
+                        }
+                    }
+                },
             )
             .await
         {
@@ -844,9 +891,11 @@ impl AsterCodeAgent {
         join: JoinHandle<()>,
         turn_permit: OwnedMutexGuard<()>,
     ) -> acp::Result<acp::PromptResponse> {
-        let deadline = tokio::time::Instant::now()
+        let cancel_started = tokio::time::Instant::now();
+        let deadline = cancel_started
             + crate::turn_cancel::CANCEL_SETTLE_GRACE
-            + crate::turn_cancel::CANCEL_ABORT_GRACE;
+            + crate::turn_cancel::CANCEL_ABORT_GRACE
+            + std::time::Duration::from_millis(500);
         let mut settlement = Box::pin(session.cancel_and_settle(
             crate::turn_cancel::CANCEL_SETTLE_GRACE,
             crate::turn_cancel::CANCEL_ABORT_GRACE,
@@ -854,7 +903,10 @@ impl AsterCodeAgent {
         let mut settled = false;
         let mut events_open = true;
         let drained = loop {
-            if settled && state.pending_tools.is_empty() && (!events_open || rx.is_empty()) {
+            // Once Core has settled and closed its event stream, no further
+            // foreground `ToolEnd` can ever arrive; exit immediately instead
+            // of burning the full cancel deadline on orphaned `pending_tools`.
+            if settled && (!events_open || (state.pending_tools.is_empty() && rx.is_empty())) {
                 break true;
             }
             tokio::select! {
@@ -893,7 +945,10 @@ impl AsterCodeAgent {
             }
         };
         if !drained {
-            crate::turn_cancel::detach_turn_permit(turn_permit, join);
+            let remaining_hold = crate::turn_cancel::CANCEL_JOIN_HOLD
+                .saturating_sub(cancel_started.elapsed())
+                .max(std::time::Duration::from_secs(1));
+            crate::turn_cancel::detach_turn_permit_for(turn_permit, join, remaining_hold);
             return Err(agent_failure_error(
                 "cancelled run cleanup or foreground tool results are still pending",
             ));
@@ -943,39 +998,15 @@ impl AsterCodeAgent {
         prompt_id: Option<&str>,
         response: acp::Result<acp::PromptResponse>,
     ) -> acp::Result<acp::PromptResponse> {
-        let elapsed = {
-            let sessions = self.sessions.lock().await;
-            let mut generations = self.turn_generation.lock().await;
-            let current = generations
-                .get_mut(session_key)
-                .filter(|turn| turn.number == generation);
-            let current = if let Some(turn) = current {
-                turn.prompt_id = None;
-                true
-            } else {
-                false
-            };
-            if let Some(live) = sessions.get(session_key).filter(|_| current) {
-                *live
-                    .turn_started_ms
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                live.turn_started
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take()
-                    .map(|started| started.elapsed())
-            } else {
-                None
-            }
+        let cancelled = {
+            let recorded = self
+                .cancelled_generation
+                .lock()
+                .await
+                .get(session_key)
+                .copied();
+            crate::turn_cancel::generation_was_cancelled(recorded, generation)
         };
-        let cancelled = self
-            .cancelled_generation
-            .lock()
-            .await
-            .get(session_key)
-            .copied()
-            == Some(generation);
         let pending_cancel_cleanup = matches!(
             &response,
             Err(error)
@@ -997,29 +1028,65 @@ impl AsterCodeAgent {
         } else {
             response
         };
-        if !matches!(&response, Ok(reply) if reply.stop_reason == acp::StopReason::EndTurn) {
-            if let Some(turn) = self
-                .turn_generation
-                .lock()
-                .await
-                .get_mut(session_key)
-                .filter(|turn| turn.number == generation)
-            {
-                turn.follow_up = None;
-            }
-        }
         if let (Ok(reply), Some(prompt_id)) = (&mut response, prompt_id) {
             reply
                 .meta
                 .get_or_insert_with(acp::Meta::new)
                 .insert("promptId".into(), prompt_id.into());
         }
-        if let Some(prompt_id) =
-            prompt_id.filter(|id| !id.is_empty() && self.client_terminal_markdown.get())
-        {
+        // Record the terminal completion receipt unconditionally (not only for
+        // terminal-markdown clients) inside the same `turn_generation` lock that
+        // clears `turn.prompt_id`, closing the cancel-vs-complete race window
+        // and keeping `prompt_status/v1` authoritative for every ACP host.
+        let completion_payload = prompt_id
+            .filter(|id| !id.is_empty())
+            .map(|id| Self::build_prompt_complete_payload(session_key, id, &response));
+        let elapsed = {
+            let sessions = self.sessions.lock().await;
+            let mut generations = self.turn_generation.lock().await;
+            let current = if let Some(turn) = generations.get_mut(session_key) {
+                let is_current = turn.number == generation;
+                if is_current {
+                    turn.prompt_id = None;
+                    if !matches!(&response, Ok(reply) if reply.stop_reason == acp::StopReason::EndTurn)
+                    {
+                        turn.follow_up = None;
+                    }
+                }
+                if let (Some(pid), Some(payload)) = (
+                    prompt_id.filter(|id| !id.is_empty() && id.len() <= 4096),
+                    &completion_payload,
+                ) {
+                    if is_current || turn.prompt_id.as_deref() != Some(pid) {
+                        const COMPLETED_PROMPT_LIMIT: usize = MAX_QUEUED_PROMPTS + 1;
+                        turn.completed_prompts
+                            .push_back((pid.to_owned(), payload.clone()));
+                        if turn.completed_prompts.len() > COMPLETED_PROMPT_LIMIT {
+                            turn.completed_prompts.pop_front();
+                        }
+                    }
+                }
+                is_current
+            } else {
+                false
+            };
+            if let Some(live) = sessions.get(session_key).filter(|_| current) {
+                *live
+                    .turn_started_ms
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                live.turn_started
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .map(|started| started.elapsed())
+            } else {
+                None
+            }
+        };
+        if let Some(payload) = completion_payload.filter(|_| self.client_terminal_markdown.get()) {
             // The terminal can recover this turn if its prompt RPC response is lost.
-            self.emit_prompt_complete(session_key, prompt_id, generation, &response)
-                .await;
+            self.send_prompt_complete_notification(&payload).await;
         }
         if cancelled {
             return response;
@@ -1191,16 +1258,30 @@ fn estimated_user_message_tokens(messages: &[aster_core::Message]) -> usize {
     bytes.saturating_add(3) / 4
 }
 
+#[cfg(test)]
 fn usage_update(
     snapshot: &aster_core::harness_evidence::ModelUsageSnapshotV1,
     size: u64,
     transcript: &[aster_core::Message],
     session_total_tokens: u64,
 ) -> acp::UsageUpdate {
+    usage_update_with_user_tokens(
+        snapshot,
+        size,
+        estimated_user_message_tokens(transcript),
+        session_total_tokens,
+    )
+}
+
+fn usage_update_with_user_tokens(
+    snapshot: &aster_core::harness_evidence::ModelUsageSnapshotV1,
+    size: u64,
+    estimated_user_tokens: usize,
+    session_total_tokens: u64,
+) -> acp::UsageUpdate {
     // The wire struct has no output/cache fields, so the complete accounting
     // rides _meta. Context composition is explicitly an estimate, not billing.
     let mut update = acp::UsageUpdate::new(snapshot.reported_prompt_tokens as u64, size);
-    let estimated_user_tokens = estimated_user_message_tokens(transcript);
     update.meta = Some(serde_json::Map::from_iter([
         (
             "sessionTotalTokens".to_string(),

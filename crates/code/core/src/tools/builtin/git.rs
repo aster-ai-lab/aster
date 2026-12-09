@@ -947,7 +947,7 @@ impl crate::capability::CapabilityEffect for WorktreeCleanupEffect {
 
     async fn close(self: Box<Self>) -> Result<(), crate::capability::CapabilityEffectError> {
         let entries = self.provider.list_worktrees().await.map_err(|error| {
-            crate::capability::CapabilityEffectError::new(format!(
+            crate::capability::CapabilityEffectError::settled_with_diagnostic(format!(
                 "worktree cleanup for branch {} could not list worktrees: {error}",
                 self.branch
             ))
@@ -967,7 +967,9 @@ impl crate::capability::CapabilityEffect for WorktreeCleanupEffect {
             .await
             .map(|_| ())
             .map_err(|error| {
-                crate::capability::CapabilityEffectError::new(format!(
+                // Dirty worktree is preserved intentionally on disk; no live
+                // process remains, so refuse Run success without locking session.
+                crate::capability::CapabilityEffectError::settled_with_diagnostic(format!(
                     "worktree cleanup failed to remove {} (branch {}): {error}",
                     entry.path, self.branch
                 ))

@@ -461,7 +461,7 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                                 .current_prompt_id
                                 .as_deref()
                                 .is_some_and(should_adopt_running_prompt)
-                            && !matches!(agent.session.state, AgentState::TurnRunning)
+                            && agent.session.state.is_idle()
                         {
                             agent.session.state = AgentState::TurnRunning;
                             agent.turn_started_at = Some(viewer_turn_anchor(agent.turn_start_ms));

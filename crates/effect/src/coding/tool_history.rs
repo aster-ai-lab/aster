@@ -112,6 +112,32 @@ fn completed_results(facts: &[Fact]) -> Result<Vec<CompletedResult<'_>>, ActorEr
                 pending = batch_calls(fact)?;
             }
             "tool.result" => completed.push(original_result(fact, &mut pending)?),
+            "confirmation.answered"
+                if fact.payload.get("approved").and_then(Value::as_bool) == Some(false) =>
+            {
+                let tool_call_id = fact.payload.get("tool_call_id").and_then(Value::as_str);
+                if pending
+                    .front()
+                    .is_some_and(|(_, call)| Some(call.id.as_str()) == tool_call_id)
+                {
+                    if let Some((response_seq, call)) = pending.pop_front() {
+                        // Matches coding.rs: when queued calls remain, denial appends
+                        // `tool-error\ndenied` and advances to the next call; when empty,
+                        // the turn terminates with assistant text and no tool-result line.
+                        if !pending.is_empty() {
+                            completed.push(CompletedResult {
+                                result_seq: fact.seq,
+                                response_seq,
+                                call,
+                                result: ResultBytes::Original {
+                                    ok: false,
+                                    text: Cow::Borrowed("denied"),
+                                },
+                            });
+                        }
+                    }
+                }
+            }
             PRUNED_KIND => {
                 pruned = true;
                 if let Some(payload) = fact.payload.get(RETAINED_RESULT) {

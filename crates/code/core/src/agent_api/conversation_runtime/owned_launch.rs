@@ -89,6 +89,7 @@ pub(super) struct OwnedObservation {
     pub(super) guardian: JoinHandle<()>,
     pub(super) disposition: tokio::sync::oneshot::Receiver<run_admission::OwnerDisposition>,
     pub(super) cancellation: tokio_util::sync::CancellationToken,
+    pub(super) confirmation_manager: Option<Arc<dyn crate::hitl::ConfirmationProvider>>,
 }
 
 pub(super) struct CancelBlockingObserver(Option<tokio_util::sync::CancellationToken>);
@@ -158,6 +159,7 @@ pub(super) fn launch_captured_conversation(
         vec![worker.abort_handle()]
     };
     let guardian = handoff.supervise(worker, aborts, disposition);
+    let confirmation_manager = session.config.confirmation_manager.clone();
     Ok(OwnedObservation {
         ready: ready_rx,
         result: result_rx,
@@ -165,6 +167,7 @@ pub(super) fn launch_captured_conversation(
         guardian,
         disposition: observed,
         cancellation,
+        confirmation_manager,
     })
 }
 
@@ -176,6 +179,7 @@ pub(super) async fn observe_owned_blocking(observation: OwnedObservation) -> Res
         guardian,
         mut disposition,
         cancellation,
+        confirmation_manager: _,
     } = observation;
     let mut cancel = CancelBlockingObserver(Some(cancellation.clone()));
     // Blocking's actual invocation has no host event sender.
@@ -193,7 +197,8 @@ pub(super) async fn observe_owned_blocking(observation: OwnedObservation) -> Res
         match disposition.await {
             Ok(
                 run_admission::OwnerDisposition::Released
-                | run_admission::OwnerDisposition::NeverStarted,
+                | run_admission::OwnerDisposition::NeverStarted
+                | run_admission::OwnerDisposition::FencedReleased,
             ) => {
                 guardian.await.map_err(|error| {
                     CodeError::Session(format!("original guardian observer failed: {error}"))
@@ -215,7 +220,8 @@ pub(super) async fn observe_owned_blocking(observation: OwnedObservation) -> Res
         match disposition.try_recv() {
             Ok(
                 run_admission::OwnerDisposition::Released
-                | run_admission::OwnerDisposition::NeverStarted,
+                | run_admission::OwnerDisposition::NeverStarted
+                | run_admission::OwnerDisposition::FencedReleased,
             ) => {
                 guardian.await.map_err(|error| {
                     CodeError::Session(format!("original guardian observer failed: {error}"))
@@ -259,6 +265,7 @@ pub(super) async fn observe_owned_detached(observation: OwnedObservation) -> Res
         ready,
         events,
         guardian,
+        confirmation_manager,
         ..
     } = observation;
     let started = ready
@@ -267,7 +274,7 @@ pub(super) async fn observe_owned_detached(observation: OwnedObservation) -> Res
     match started {
         OwnedReady::Fact { snapshot, .. } => Ok(AgentRunSpawn::Started {
             snapshot,
-            worker: drain_detached_events(events, guardian),
+            worker: drain_detached_events_with_confirmation(events, guardian, confirmation_manager),
         }),
         OwnedReady::Replayed(snapshot) => {
             drop(events);

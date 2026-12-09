@@ -153,8 +153,11 @@ impl CursorAccountClient {
         &self,
         cancel_token: CancellationToken,
     ) -> Option<HashMap<String, String>> {
-        self.model_catalog(cancel_token)
+        // Bound catalog lookup so a stalled endpoint cannot block generation
+        // before GENERATION_DEADLINE starts.
+        tokio::time::timeout(Duration::from_secs(30), self.model_catalog(cancel_token))
             .await
+            .ok()?
             .ok()
             .map(|value| account_model_alias_map(&value))
     }
@@ -831,6 +834,16 @@ impl LlmClient for CursorAccountClient {
     ) -> Result<LlmResponse> {
         self.perform(messages, system, tools, CancellationToken::new())
             .await
+    }
+
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[super::types::ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        self.perform(messages, system, tools, cancel_token).await
     }
 
     async fn complete_streaming(

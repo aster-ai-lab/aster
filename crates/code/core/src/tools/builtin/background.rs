@@ -146,8 +146,10 @@ struct BackgroundTask {
     /// Final disposition, set once by the reaper.
     status: std::sync::Mutex<Option<String>>,
     /// First failure to retain evidence. A process exit cannot erase it.
-    failure: std::sync::Mutex<Option<String>>,
-    output_evidence_failed: std::sync::atomic::AtomicBool,
+    failure: Arc<std::sync::Mutex<Option<String>>>,
+    output_evidence_failed: Arc<std::sync::atomic::AtomicBool>,
+    process_settled: std::sync::atomic::AtomicBool,
+    append_order: Arc<std::sync::Mutex<()>>,
     output_lines: std::sync::Mutex<OutputLineBuffer>,
     output_summary: std::sync::Mutex<Option<CommandOutputSummary>>,
     observed_output_bytes: std::sync::atomic::AtomicU64,
@@ -187,8 +189,10 @@ impl BackgroundTask {
             tracker,
             kill_switch: tokio_util::sync::CancellationToken::new(),
             status: std::sync::Mutex::new(None),
-            failure: std::sync::Mutex::new(None),
-            output_evidence_failed: std::sync::atomic::AtomicBool::new(false),
+            failure: Arc::new(std::sync::Mutex::new(None)),
+            output_evidence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            process_settled: std::sync::atomic::AtomicBool::new(false),
+            append_order: Arc::new(std::sync::Mutex::new(())),
             output_lines: std::sync::Mutex::new(OutputLineBuffer::default()),
             output_summary: std::sync::Mutex::new(None),
             observed_output_bytes: std::sync::atomic::AtomicU64::new(0),
@@ -293,7 +297,7 @@ impl BackgroundTask {
             .clone()
     }
 
-    fn append(&self, mut fact: aster_effect::NewFact) {
+    fn stamp_fact(&self, mut fact: aster_effect::NewFact) -> aster_effect::NewFact {
         // Names may be reused by later Runs on the same session log. The
         // immutable task identity, rather than its display name, owns keys.
         fact.key = format!(
@@ -304,36 +308,88 @@ impl BackgroundTask {
         fact.payload["task_id"] = serde_json::json!(self.task_id);
         fact.payload["source_run"] = serde_json::json!(self.source_run);
         fact.payload["run"] = serde_json::json!(self.run.to_string());
-        if let Err(error) = self.log.append(&self.thread, &[fact], None) {
+        fact
+    }
+
+    async fn append_batch_async(&self, facts: Vec<aster_effect::NewFact>) {
+        if facts.is_empty() {
+            return;
+        }
+        let log = Arc::clone(&self.log);
+        let thread = self.thread.clone();
+        let append_order = Arc::clone(&self.append_order);
+        let output_evidence_failed = Arc::clone(&self.output_evidence_failed);
+        let failure = Arc::clone(&self.failure);
+        let kill_switch = self.kill_switch.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // Serialize per-task fact appends on the blocking pool and update
+            // failure state inside the closure so dropping an in-flight observer
+            // future on cancel cannot reorder writes past `exited` or drop errors.
+            let _order = append_order
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(error) = log.append(&thread, &facts, None) {
+                output_evidence_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                let mut slot = failure
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if slot.is_none() {
+                    *slot = Some(truncate_utf8(
+                        &format!("background evidence append failed: {error}"),
+                        BG_MAX_LINE_BYTES,
+                    ));
+                }
+                kill_switch.cancel();
+            }
+        })
+        .await;
+        if let Err(error) = result {
             self.output_evidence_failed
                 .store(true, std::sync::atomic::Ordering::SeqCst);
-            self.remember_failure(format!("background evidence append failed: {error}"));
+            self.remember_failure(format!("background evidence append join failed: {error}"));
             self.kill_switch.cancel();
         }
     }
 
-    fn record_line(&self, line: &str, stream: Option<&str>) {
+    async fn drain_pending_appends(&self) {
+        let append_order = Arc::clone(&self.append_order);
+        let _ = tokio::task::spawn_blocking(move || {
+            let _order = append_order
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        })
+        .await;
+    }
+
+    fn is_process_settled(&self) -> bool {
+        self.process_settled
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn prepare_line_fact(&self, line: &str, stream: Option<&str>) -> Option<aster_effect::NewFact> {
         let line = truncate_utf8(line, BG_MAX_LINE_BYTES);
         let seq = self
             .emitted
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        if seq > BG_FACT_LINES_PER_TASK {
+        let fact = if seq > BG_FACT_LINES_PER_TASK {
             if !self
                 .truncated_noted
                 .swap(true, std::sync::atomic::Ordering::SeqCst)
             {
-                self.append(background_output_fact(
+                Some(self.stamp_fact(background_output_fact(
                     &self.name,
                     "",
                     seq,
                     Some("truncated"),
                     stream,
-                ));
+                )))
+            } else {
+                None
             }
         } else {
-            self.append(background_output_fact(&self.name, &line, seq, None, stream));
-        }
+            Some(self.stamp_fact(background_output_fact(&self.name, &line, seq, None, stream)))
+        };
         let mut ring = self
             .ring
             .lock()
@@ -346,6 +402,19 @@ impl BackgroundTask {
             _ => line,
         });
         self.notify.notify_waiters();
+        fact
+    }
+
+    #[cfg(test)]
+    fn record_line(&self, line: &str, stream: Option<&str>) {
+        if let Some(fact) = self.prepare_line_fact(line, stream) {
+            if let Err(error) = self.log.append(&self.thread, &[fact], None) {
+                self.output_evidence_failed
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.remember_failure(format!("background evidence append failed: {error}"));
+                self.kill_switch.cancel();
+            }
+        }
     }
 
     fn status(&self) -> Option<String> {
@@ -374,17 +443,24 @@ impl BackgroundTask {
         }
     }
 
-    fn finish_partial_output(&self) {
-        let mut lines = self
-            .output_lines
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !lines.pending.is_empty() || lines.truncated {
-            let mut line = std::mem::take(&mut lines.pending);
-            if std::mem::take(&mut lines.truncated) {
-                line.push('…');
+    async fn finish_partial_output(&self) {
+        let partial = {
+            let mut lines = self
+                .output_lines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !lines.pending.is_empty() || lines.truncated {
+                let mut line = std::mem::take(&mut lines.pending);
+                if std::mem::take(&mut lines.truncated) {
+                    line.push('…');
+                }
+                self.prepare_line_fact(&line, None)
+            } else {
+                None
             }
-            self.record_line(&line, None);
+        };
+        if let Some(fact) = partial {
+            self.append_batch_async(vec![fact]).await;
         }
     }
 
@@ -398,7 +474,8 @@ impl BackgroundTask {
             .get("exit_code")
             .and_then(serde_json::Value::as_i64)
             .and_then(|value| i32::try_from(value).ok());
-        self.finish_partial_output();
+        self.finish_partial_output().await;
+        self.drain_pending_appends().await;
         let retained = !self
             .output_evidence_failed
             .load(std::sync::atomic::Ordering::SeqCst);
@@ -411,6 +488,14 @@ impl BackgroundTask {
             metadata["process_settlement_basis"] =
                 serde_json::json!(ProcessSettlementBasis::Unproven.as_str());
         }
+        let final_process_settled = metadata
+            .get("process_settled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        self.process_settled.store(
+            final_process_settled && retained,
+            std::sync::atomic::Ordering::SeqCst,
+        );
         let seq = self
             .emitted
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -421,7 +506,7 @@ impl BackgroundTask {
                 fact.payload[key] = value.clone();
             }
         }
-        self.append(fact);
+        self.append_batch_async(vec![self.stamp_fact(fact)]).await;
         let (disposition, status) = if self
             .output_evidence_failed
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -459,27 +544,34 @@ impl CommandOutputObserver for BackgroundTask {
             u64::try_from(delta.len()).unwrap_or(u64::MAX),
             std::sync::atomic::Ordering::Relaxed,
         );
-        let mut lines = self
-            .output_lines
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A producer can emit an arbitrarily long unterminated line. Keep
-        // bounded UTF-8 state while continuing to drain the sandbox observer.
-        for character in delta.chars() {
-            if character == '\n' {
-                let mut line = std::mem::take(&mut lines.pending);
-                if std::mem::take(&mut lines.truncated) {
-                    line.push('…');
-                }
-                self.record_line(line.trim_end_matches('\r'), None);
-            } else if !lines.truncated {
-                if lines.pending.len() + character.len_utf8() <= BG_MAX_LINE_BYTES {
-                    lines.pending.push(character);
-                } else {
-                    lines.truncated = true;
+        let facts = {
+            let mut lines = self
+                .output_lines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut batch = Vec::new();
+            // A producer can emit an arbitrarily long unterminated line. Keep
+            // bounded UTF-8 state while continuing to drain the sandbox observer.
+            for character in delta.chars() {
+                if character == '\n' {
+                    let mut line = std::mem::take(&mut lines.pending);
+                    if std::mem::take(&mut lines.truncated) {
+                        line.push('…');
+                    }
+                    if let Some(fact) = self.prepare_line_fact(line.trim_end_matches('\r'), None) {
+                        batch.push(fact);
+                    }
+                } else if !lines.truncated {
+                    if lines.pending.len() + character.len_utf8() <= BG_MAX_LINE_BYTES {
+                        lines.pending.push(character);
+                    } else {
+                        lines.truncated = true;
+                    }
                 }
             }
-        }
+            batch
+        };
+        self.append_batch_async(facts).await;
     }
 
     async fn on_output_complete(&self, summary: &CommandOutputSummary) {
@@ -580,7 +672,11 @@ impl crate::capability::CapabilityEffect for BackgroundSettlementEffect {
         self.runs
             .remove(self.run, &self.task.name, &self.task.task_id);
         if let Some(failure) = self.task.failure() {
-            return Err(crate::capability::CapabilityEffectError::new(failure));
+            return Err(if self.task.is_process_settled() {
+                crate::capability::CapabilityEffectError::settled_with_diagnostic(failure)
+            } else {
+                crate::capability::CapabilityEffectError::new(failure)
+            });
         }
         Ok(())
     }
@@ -1036,24 +1132,60 @@ async fn execute_background(
     run_cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<(), crate::capability::CapabilityEffectError> {
     let mut child_guard = crate::porcelain::WorkspaceChildGuard::new(&task.task_id);
-    let span = super::bash::CommandSpan::begin(ctx.workspace.as_path()).await;
-    let mut execution = Box::pin(sandbox.exec(crate::sandbox::SandboxCommandRequest {
-        command: super::bash::command_for_sandbox(&command),
-        guest_workspace: "/workspace".to_string(),
-        timeout_ms: BG_EXECUTION_TIMEOUT_MS,
-        output_observer: Some(Arc::clone(&task) as Arc<dyn CommandOutputObserver>),
-        env: span.env(ctx.command_env.clone()),
-    }));
-    let (result, cancelled, deadline_reached) = tokio::select! {
+    let span = tokio::select! {
         biased;
-        _ = run_cancellation.cancelled() => (None, true, false),
-        _ = task.kill_switch.cancelled() => (None, true, false),
-        _ = tokio::time::sleep(Duration::from_millis(BG_EXECUTION_TIMEOUT_MS)) => (None, false, true),
-        result = &mut execution => (Some(result), false, false),
+        _ = run_cancellation.cancelled() => None,
+        _ = task.kill_switch.cancelled() => None,
+        span = super::bash::CommandSpan::begin(ctx.workspace.as_path()) => Some(span),
     };
-    // Release the native process-group guard before observing final paths.
-    drop(execution);
-    let observed = span.finish_observed(&ctx).await;
+    let (result, cancelled, deadline_reached) = match span.as_ref() {
+        Some(span) => {
+            let mut execution = Box::pin(sandbox.exec(crate::sandbox::SandboxCommandRequest {
+                command: super::bash::command_for_sandbox(&command),
+                guest_workspace: "/workspace".to_string(),
+                timeout_ms: BG_EXECUTION_TIMEOUT_MS,
+                output_observer: Some(Arc::clone(&task) as Arc<dyn CommandOutputObserver>),
+                env: span.env(ctx.command_env.clone()),
+            }));
+            let outcome = tokio::select! {
+                biased;
+                _ = run_cancellation.cancelled() => (None, true, false),
+                _ = task.kill_switch.cancelled() => (None, true, false),
+                _ = tokio::time::sleep(Duration::from_millis(BG_EXECUTION_TIMEOUT_MS)) => (None, false, true),
+                result = &mut execution => (Some(result), false, false),
+            };
+            // Release the native process-group guard before observing final paths.
+            drop(execution);
+            outcome
+        }
+        None => (None, true, false),
+    };
+    // Keep post-exit observation strictly below `BG_GRACE` (2s) so `task.finish`
+    // always lands its `exited` fact with margin inside `BackgroundSettlementEffect::close`.
+    let observe_budget = if cancelled {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_secs(1)
+    };
+    let observed = match span {
+        Some(span) => {
+            match tokio::time::timeout(observe_budget, span.finish_observed(&ctx)).await {
+                Ok(observed) => observed,
+                Err(_) => crate::porcelain::PathDelta {
+                    paths: Vec::new(),
+                    incomplete: true,
+                    budget_exceeded: false,
+                    status_budget: false,
+                },
+            }
+        }
+        None => crate::porcelain::PathDelta {
+            paths: Vec::new(),
+            incomplete: false,
+            budget_exceeded: false,
+            status_budget: false,
+        },
+    };
     let effects = crate::porcelain::observe_path_effects(ctx.workspace.as_path(), observed.clone());
     let observation_incomplete = observed.incomplete
         || (effects.completeness == aster_effect::ToolObservationCompleteness::Incomplete
@@ -1184,7 +1316,11 @@ async fn execute_background(
     task.clear_canceller().await;
     child_guard.settle_paths(paths);
     match task.failure() {
-        Some(failure) => Err(crate::capability::CapabilityEffectError::new(failure)),
+        Some(failure) => Err(if task.is_process_settled() {
+            crate::capability::CapabilityEffectError::settled_with_diagnostic(failure)
+        } else {
+            crate::capability::CapabilityEffectError::new(failure)
+        }),
         None => Ok(()),
     }
 }

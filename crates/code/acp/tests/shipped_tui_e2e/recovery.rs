@@ -455,20 +455,13 @@ fn shipped_tui_questions_before_approving_a_batched_write() {
     pty.wait_for("Yes, proceed", Duration::from_secs(30));
     assert!(!output.exists(), "the write has not received consent");
     pty.write_bytes(b"1");
-    let started = Instant::now();
-    while !output.is_file() {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "approved file was not written"
-        );
-        pty.pump(Duration::from_millis(25));
-    }
-    assert_eq!(std::fs::read(&output).unwrap(), WRITE_MARKER.as_bytes());
     let stop = pty.wait_for("unverified", Duration::from_secs(30));
     assert!(
         !stop.contains("completion gate:") && !stop.contains("Turn failed"),
         "approved interactive write must not fail the completion gate:\n{stop}"
     );
+    assert!(output.is_file(), "approved file was not written");
+    assert_eq!(std::fs::read(&output).unwrap(), WRITE_MARKER.as_bytes());
     let log = log_text(&workspace);
     assert_eq!(log.matches("\"type\":\"question.answered\"").count(), 1);
     let mutating_results: Vec<_> = log

@@ -750,6 +750,7 @@ pub(super) fn finalize_turn_from_terminal(
     });
     push_turn_terminal_marker(agent, event);
 
+    agent.clear_turn_acp_interactions();
     agent.mark_turn_finished(TurnEnd::Completed);
 
     TerminalApply::ViewerFinalized
@@ -860,6 +861,7 @@ pub(super) fn finalize_child_view_turn(
     // `mark_turn_finished` clears the stamp; the bound has to outlive that.
     let closed_start = child.turn_start_ms;
     let closed_prompt = child.turn_start_ms_prompt.clone();
+    child.clear_turn_acp_interactions();
     child.mark_turn_finished(TurnEnd::Completed);
     if let Some(pid) = ending_prompt_id {
         // Only this prompt's own bound. A follow-up end must not drop an earlier nameless close.

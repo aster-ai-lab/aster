@@ -3,6 +3,8 @@
 //! Adapts the leader's raw JSON string channels into the typed ACP channel interface.
 //! Reuses `ClientSideConnection` from `agent_client_protocol` for JSON-RPC ser/deser.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
 
@@ -14,7 +16,8 @@ use tokio_util::sync::CancellationToken;
 
 use agent_client_protocol as acp;
 use aster_acp_lib::{
-    AcpClientChannel, AcpGatewayReceiver, AcpGatewaySender, LineBufferedRead, acp_channels,
+    AcpAgentMessage, AcpClientChannel, AcpGatewayReceiver, AcpGatewaySender, LineBufferedRead,
+    acp_channels, acp_internal_error,
 };
 pub use aster_shell::leader::ConnectionStatus;
 use aster_shell::leader::{LeaderConnection, LeaderReconnector, ReconnectPolicy};
@@ -28,6 +31,7 @@ pub struct LeaderBridge {
 }
 
 /// How [`forward_outbound_line`] resolved one outbound line.
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 enum ForwardOutcome {
     Sent,
@@ -39,6 +43,7 @@ enum ForwardOutcome {
 /// A failed send means the connection is dead. That duplicates the transcript; the reconnect re-init re-establishes
 /// state explicitly instead. Scoping is by FIRST OBSERVED send failure, a best-effort heuristic. A pre-disconnect
 /// line whose first send happens after the swap never fails and goes out on the new connection.
+#[cfg(test)]
 async fn forward_outbound_line(
     leader_tx: &TokioMutex<mpsc::UnboundedSender<String>>,
     cancel: &CancellationToken,
@@ -83,9 +88,46 @@ pub fn bridge_leader_connection(
     bridge_channels(leader_tx, leader_rx, cancel, reconnector, policy)
 }
 
+fn fail_leader_request(msg: AcpAgentMessage, detail: &str) {
+    let err = acp_internal_error(detail);
+    match msg {
+        AcpAgentMessage::Initialize(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::Authenticate(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::NewSession(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::LoadSession(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::Prompt(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::Cancel(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::SetSessionMode(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::ExtMethod(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::ExtNotification(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+        AcpAgentMessage::SetSessionModel(args) => {
+            let _ = args.response_tx.send(Err(err));
+        }
+    }
+}
+
 /// Bridge raw IPC channels into an `AcpClientChannel`.
 /// Spawns a dedicated thread with a `LocalSet` because `ClientSideConnection` uses `spawn_local` internally.
-/// On leader disconnect, reconnects via `reconnector` (if provided) or fires the cancel token.
+/// Rebuilds `ClientSideConnection` per leader generation so reconnects fail stale in-flight RPCs
+/// cleanly instead of hanging forever or silently dropping outbound messages.
 pub(crate) fn bridge_channels(
     leader_tx: mpsc::UnboundedSender<String>,
     leader_rx: mpsc::UnboundedReceiver<String>,
@@ -95,9 +137,6 @@ pub(crate) fn bridge_channels(
 ) -> Result<LeaderBridge> {
     let (client_channel, agent_channel) = acp_channels();
 
-    let (incoming_read, incoming_write) = simplex(MAX_BUF);
-    let (outgoing_read, outgoing_write) = simplex(MAX_BUF);
-
     let bridge_cancel = cancel.clone();
     let thread_handle = thread::Builder::new()
         .name("pager-leader-bridge".into())
@@ -106,136 +145,206 @@ pub(crate) fn bridge_channels(
             let rt = aster_tty_utils::runtime::apply_blocking_pool(builder.enable_all()).build()?;
             let local = tokio::task::LocalSet::new();
             local.block_on(&rt, async move {
-                let leader_tx_shared = Arc::new(TokioMutex::new(leader_tx));
+                let outbound_tx = agent_channel.tx;
+                let mut client_rx = agent_channel.rx;
+                let active_gen_tx: Rc<RefCell<Option<mpsc::UnboundedSender<AcpAgentMessage>>>> =
+                    Rc::new(RefCell::new(None));
 
-                // Reader: forwards leader IPC lines into the incoming simplex pipe read by ClientSideConnection
-                let cancel_r = bridge_cancel.clone();
-                let leader_tx_for_reader = leader_tx_shared.clone();
-                let reader_task = tokio::task::spawn_local(async move {
-                    let mut incoming_write = incoming_write;
-                    let mut leader_rx = leader_rx;
+                let dispatch_slot = Rc::clone(&active_gen_tx);
+                let dispatch_cancel = bridge_cancel.clone();
+                let dispatch_task = tokio::task::spawn_local(async move {
                     loop {
                         tokio::select! {
                             biased;
-                            _ = cancel_r.cancelled() => break,
-                            msg = leader_rx.recv() => {
-                                match msg {
-                                    Some(json_line) => {
-                                        if incoming_write.write_all(json_line.as_bytes()).await.is_err()
-                                            || incoming_write.write_all(b"\n").await.is_err()
-                                        {
-                                            break;
-                                        }
+                            _ = dispatch_cancel.cancelled() => break,
+                            msg = client_rx.recv() => {
+                                let Some(msg) = msg else { break; };
+                                let sender = dispatch_slot.borrow().clone();
+                                if let Some(tx) = sender {
+                                    if let Err(mpsc::error::SendError(returned)) = tx.send(msg) {
+                                        fail_leader_request(
+                                            returned,
+                                            "leader connection generation retired",
+                                        );
                                     }
-                                    None => {
-                                        tracing::warn!("Leader connection closed");
-
-                                        if let Some(ref reconnector) = reconnector {
-                                            tracing::info!("Attempting to reconnect to leader...");
-                                            match reconnector.reconnect(policy, &cancel_r).await {
-                                                Ok((new_tx, new_rx, _disconnect_rx)) => {
-                                                    tracing::info!("Reconnected to leader IPC");
-                                                    leader_rx = new_rx;
-                                                    *leader_tx_for_reader.lock().await = new_tx;
-                                                    // Swap first, notify second; see `LeaderReconnector::notify_connected`
-                                                    reconnector.notify_connected();
-                                                    continue;
-                                                }
-                                                Err(e) => {
-                                                    tracing::error!(error = %e, "Failed to reconnect to leader");
-                                                    cancel_r.cancel();
-                                                    break;
-                                                }
-                                            }
-                                        } else {
-                                            cancel_r.cancel();
-                                            break;
-                                        }
-                                    }
+                                } else {
+                                    fail_leader_request(
+                                        msg,
+                                        "leader connection is reconnecting",
+                                    );
                                 }
                             }
                         }
                     }
                 });
 
-                // Writer: forwards ClientSideConnection output from the outgoing simplex pipe to leader IPC
-                let cancel_w = bridge_cancel.clone();
-                let leader_tx_for_writer = leader_tx_shared;
-                let writer_task = tokio::task::spawn_local(async move {
-                    let mut reader = BufReader::new(outgoing_read);
-                    let mut line = String::new();
-                    loop {
-                        line.clear();
-                        tokio::select! {
-                            biased;
-                            _ = cancel_w.cancelled() => break,
-                            result = reader.read_line(&mut line) => {
-                                match result {
-                                    Ok(0) => break,
-                                    Ok(_) => {
-                                        let pending = line.trim_end();
-                                        if pending.is_empty() {
-                                            continue;
-                                        }
-                                        match forward_outbound_line(
-                                            &leader_tx_for_writer,
-                                            &cancel_w,
-                                            pending.to_string(),
-                                        )
-                                        .await
-                                        {
-                                            ForwardOutcome::Sent => {}
-                                            ForwardOutcome::DroppedStale => {
-                                                // Unified-log marker: this drop is deliberate. Replaying a stale `session/load` would double-replay the
-                                                // transcript. But the drop can eat one-shot notifications like `session/cancel`, a known stuck-cancel failure.
-                                                // Record WHAT was dropped so the next investigation sees it in the unified log.
-                                                let method = serde_json::from_str::<serde_json::Value>(pending)
-                                                    .ok()
-                                                    .and_then(|j| {
-                                                        j.get("method").and_then(|m| m.as_str()).map(str::to_owned)
-                                                    });
-                                                crate::unified_log::warn(
-                                                    "leader.ipc.outbound_dropped_stale",
-                                                    None,
-                                                    Some(serde_json::json!({
-                                                        "method": method,
-                                                        "len": pending.len(),
-                                                    })),
-                                                );
-                                                tracing::debug!(
-                                                    "Dropped outbound line composed for a replaced leader connection"
-                                                );
+                let mut current_leader_tx = leader_tx;
+                let mut current_leader_rx = leader_rx;
+                let mut reconnected = false;
+
+                loop {
+                    if bridge_cancel.is_cancelled() {
+                        break;
+                    }
+                    let gen_cancel = bridge_cancel.child_token();
+                    let (incoming_read, mut incoming_write) = simplex(MAX_BUF);
+                    let (outgoing_read, outgoing_write) = simplex(MAX_BUF);
+                    let (gen_tx, gen_rx) = mpsc::unbounded_channel::<AcpAgentMessage>();
+                    let gen_tasks: Rc<RefCell<Vec<tokio::task::AbortHandle>>> =
+                        Rc::new(RefCell::new(Vec::new()));
+
+                    let gw_tx = AcpGatewaySender::new(outbound_tx.clone()).with_tracing(true);
+                    let incoming = LineBufferedRead::spawn_local(
+                        aster_acp_lib::RetryTransientRead::new(incoming_read.compat()),
+                    );
+                    let conn_tasks = Rc::clone(&gen_tasks);
+                    let (conn, handle_io) = acp::ClientSideConnection::new(
+                        gw_tx,
+                        aster_acp_lib::RetryTransientWrite::new(outgoing_write.compat_write()),
+                        incoming,
+                        move |fut| {
+                            let mut tasks = conn_tasks.borrow_mut();
+                            if tasks.len() >= 128 {
+                                tasks.retain(|h| !h.is_finished());
+                            }
+                            tasks.push(tokio::task::spawn_local(fut).abort_handle());
+                        },
+                    );
+                    let gw_tasks = Rc::clone(&gen_tasks);
+                    let gw_rx = AcpGatewayReceiver::new(gen_rx, conn)
+                        .with_tracing(true)
+                        .with_spawn_fn(move |fut| {
+                            let mut tasks = gw_tasks.borrow_mut();
+                            if tasks.len() >= 128 {
+                                tasks.retain(|h| !h.is_finished());
+                            }
+                            tasks.push(tokio::task::spawn_local(fut).abort_handle());
+                        });
+
+                    let mut io_task = tokio::task::spawn_local(handle_io);
+                    let gateway_task = tokio::task::spawn_local(gw_rx.run());
+
+                    let writer_cancel = gen_cancel.clone();
+                    let writer_leader_tx = current_leader_tx;
+                    let writer_task = tokio::task::spawn_local(async move {
+                        let mut reader = BufReader::new(outgoing_read);
+                        let mut line = String::new();
+                        loop {
+                            line.clear();
+                            tokio::select! {
+                                biased;
+                                _ = writer_cancel.cancelled() => break,
+                                result = reader.read_line(&mut line) => {
+                                    match result {
+                                        Ok(0) | Err(_) => break,
+                                        Ok(_) => {
+                                            let pending = line.trim_end();
+                                            if pending.is_empty() {
+                                                continue;
                                             }
-                                            ForwardOutcome::Cancelled => break,
+                                            if writer_leader_tx.send(pending.to_string()).is_err() {
+                                                // Keep the simplex pipe intact until the reader
+                                                // observes the leader disconnect and retires this
+                                                // generation cleanly.
+                                                tracing::debug!("Leader outbound send failed; waiting for generation teardown");
+                                                writer_cancel.cancelled().await;
+                                                break;
+                                            }
                                         }
                                     }
-                                    Err(_) => break,
                                 }
                             }
                         }
+                    });
+
+                    let reader_cancel = gen_cancel.clone();
+                    let mut reader_leader_rx = current_leader_rx;
+                    let mut reader_task = tokio::task::spawn_local(async move {
+                        loop {
+                            tokio::select! {
+                                biased;
+                                _ = reader_cancel.cancelled() => break,
+                                msg = reader_leader_rx.recv() => {
+                                    match msg {
+                                        Some(json_line) => {
+                                            if incoming_write.write_all(json_line.as_bytes()).await.is_err()
+                                                || incoming_write.write_all(b"\n").await.is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                        None => {
+                                            tracing::warn!("Leader connection closed");
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    *active_gen_tx.borrow_mut() = Some(gen_tx);
+                    if std::mem::take(&mut reconnected)
+                        && let Some(ref reconnector) = reconnector
+                    {
+                        // Install the fresh ClientSideConnection first, notify second.
+                        reconnector.notify_connected();
                     }
-                });
+                    tokio::task::yield_now().await;
 
-                // Wire ClientSideConnection for JSON-RPC ser/deser.
-                // WouldBlock/Interrupted must not become ACP -32603 (see aster_acp_lib::transient_io).
-                let gw_tx = AcpGatewaySender::new(agent_channel.tx).with_tracing(true);
-                let incoming = LineBufferedRead::spawn_local(
-                    aster_acp_lib::RetryTransientRead::new(incoming_read.compat()),
-                );
-                let (conn, handle_io) = acp::ClientSideConnection::new(
-                    gw_tx,
-                    aster_acp_lib::RetryTransientWrite::new(outgoing_write.compat_write()),
-                    incoming,
-                    |fut| { tokio::task::spawn_local(fut); },
-                );
-                let gw_rx = AcpGatewayReceiver::new(agent_channel.rx, conn).with_tracing(true);
-                tokio::task::spawn_local(handle_io);
-                tokio::task::spawn_local(gw_rx.run());
-                tokio::task::yield_now().await;
+                    let cancelled = tokio::select! {
+                        biased;
+                        _ = bridge_cancel.cancelled() => true,
+                        _ = &mut reader_task => false,
+                        io_result = &mut io_task => {
+                            if let Ok(Err(err)) = io_result {
+                                tracing::warn!(%err, "Leader ClientSideConnection handle_io exited with error");
+                            }
+                            false
+                        }
+                    };
 
-                bridge_cancel.cancelled().await;
-                reader_task.abort();
-                writer_task.abort();
+                    // Tear down this generation cleanly so every in-flight RPC fails immediately
+                    // with a closed response channel instead of hanging across reconnect.
+                    *active_gen_tx.borrow_mut() = None;
+                    gen_cancel.cancel();
+                    reader_task.abort();
+                    writer_task.abort();
+                    gateway_task.abort();
+                    for handle in gen_tasks.borrow_mut().drain(..) {
+                        handle.abort();
+                    }
+                    if !io_task.is_finished() {
+                        io_task.abort();
+                        let _ = io_task.await;
+                    }
+
+                    if cancelled {
+                        break;
+                    }
+                    if let Some(ref reconnector) = reconnector {
+                        tracing::info!("Attempting to reconnect to leader...");
+                        match reconnector.reconnect(policy, &bridge_cancel).await {
+                            Ok((new_tx, new_rx, _disconnect_rx)) => {
+                                tracing::info!("Reconnected to leader IPC");
+                                current_leader_tx = new_tx;
+                                current_leader_rx = new_rx;
+                                reconnected = true;
+                                continue;
+                            }
+                            Err(e) => {
+                                tracing::error!(error = %e, "Failed to reconnect to leader");
+                                bridge_cancel.cancel();
+                                break;
+                            }
+                        }
+                    } else {
+                        bridge_cancel.cancel();
+                        break;
+                    }
+                }
+
+                dispatch_task.abort();
                 Ok(())
             })
         })?;
@@ -450,5 +559,48 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(5), bridge.cancel.cancelled())
             .await
             .expect("bridge should eventually cancel after full disconnect");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn disconnect_fails_in_flight_rpc_promptly() {
+        let cancel = CancellationToken::new();
+        let (leader_inbound_tx, bridge_leader_rx) = mpsc::unbounded_channel::<String>();
+        let (bridge_leader_tx, mut leader_outbound_rx) = mpsc::unbounded_channel::<String>();
+
+        let bridge = bridge_channels(
+            bridge_leader_tx,
+            bridge_leader_rx,
+            cancel.clone(),
+            None,
+            ReconnectPolicy::bounded(),
+        )
+        .unwrap();
+
+        let tx = bridge.channel.tx.clone();
+        let rpc = tokio::spawn(async move {
+            acp_send(
+                acp::InitializeRequest::new(acp::ProtocolVersion::V1).client_capabilities(
+                    acp::ClientCapabilities::new()
+                        .fs(acp::FileSystemCapabilities::new())
+                        .terminal(false),
+                ),
+                &tx,
+            )
+            .await
+        });
+
+        // Confirm the request reached the leader, then drop the leader connection without replying.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), leader_outbound_rx.recv())
+            .await
+            .expect("outbound request")
+            .expect("outbound json");
+        drop(leader_inbound_tx);
+
+        let err = tokio::time::timeout(std::time::Duration::from_secs(5), rpc)
+            .await
+            .expect("in-flight RPC must fail instead of hanging")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, acp::ErrorCode::InternalError);
     }
 }

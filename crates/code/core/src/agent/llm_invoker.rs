@@ -527,10 +527,11 @@ impl LlmInvoker {
         let _ = ModelMiddlewareStage::EvidenceCapture;
         let usage_binding = self.record_model_evidence(observation).await?;
         let _ = ModelMiddlewareStage::GenerationAdmission;
-        let _generation_permit = self
+        let generation_permit = self
             .acquire_model_generation(self.invocation.cancellation())
             .await
             .context("model-generation admission failed")?;
+        let permit_lease = crate::retry::RetryPermitLease::new(generation_permit);
 
         let _ = ModelMiddlewareStage::ProviderCall;
         self.middleware_obs.record_provider_call();
@@ -539,7 +540,10 @@ impl LlmInvoker {
             _ = self.invocation.cancellation().cancelled() => {
                 anyhow::bail!("Operation cancelled by user")
             }
-            response = invocation => response?,
+            response = crate::retry::with_retry_permit_lease(
+                Arc::clone(&permit_lease),
+                invocation,
+            ) => response?,
         };
         let _ = ModelMiddlewareStage::UsageAccounting;
         self.invocation.record_usage(&response.usage);
@@ -565,19 +569,40 @@ impl LlmInvoker {
     async fn invoke_model(
         &self,
         request: ModelCallRequest<'_>,
+        caller_cancellation: Option<CancellationToken>,
     ) -> anyhow::Result<ModelCallOutcome> {
         let identity = request
             .idempotency_identity(self.invocation.session_id())
             .map_err(|error| anyhow::anyhow!("derive model call identity: {error}"))?;
         debug_assert!(identity.validate().is_ok());
         let observation = request.observation(self.presentation_application);
+        let (effective_cancel, watcher) = match caller_cancellation {
+            Some(caller) => {
+                let (combined, watcher) = self.combine_cancellation(caller);
+                (combined, Some(watcher))
+            }
+            None => (self.invocation.cancellation().clone(), None),
+        };
+        struct AbortWatcher(Option<JoinHandle<()>>);
+        impl Drop for AbortWatcher {
+            fn drop(&mut self) {
+                if let Some(handle) = self.0.take() {
+                    handle.abort();
+                }
+            }
+        }
+        let _watcher_guard = AbortWatcher(watcher);
         let response = match request.kind {
             ModelCallKind::Completion => {
                 self.invoke_response(
                     request.messages,
                     observation,
-                    self.inner
-                        .complete(request.messages, request.system, request.tools),
+                    self.inner.complete_cancellable(
+                        request.messages,
+                        request.system,
+                        request.tools,
+                        effective_cancel,
+                    ),
                 )
                 .await?
             }
@@ -588,11 +613,12 @@ impl LlmInvoker {
                 self.invoke_response(
                     request.messages,
                     observation,
-                    self.inner.complete_structured(
+                    self.inner.complete_structured_cancellable(
                         request.messages,
                         request.system,
                         request.tools,
                         directive,
+                        effective_cancel,
                     ),
                 )
                 .await?
@@ -646,7 +672,11 @@ impl LlmInvoker {
 
         let (provider_cancellation, cancellation_watcher) =
             self.combine_cancellation(caller_cancellation);
-        let setup = setup(provider_cancellation.clone());
+        let permit_lease = crate::retry::RetryPermitLease::new(generation_permit);
+        let setup = crate::retry::with_retry_permit_lease(
+            Arc::clone(&permit_lease),
+            setup(provider_cancellation.clone()),
+        );
         let _ = ModelMiddlewareStage::ProviderCall;
         self.middleware_obs.record_provider_call();
         let setup_result = tokio::select! {
@@ -667,6 +697,9 @@ impl LlmInvoker {
                 return Err(error);
             }
         };
+        let generation_permit = permit_lease
+            .take_permit()
+            .ok_or_else(|| anyhow::anyhow!("model-generation permit missing after stream setup"))?;
 
         let _ = (_trust, ModelMiddlewareStage::UsageAccounting);
         Ok(self.proxy_stream(
@@ -949,9 +982,24 @@ impl LlmClient for LlmInvoker {
         system: Option<&str>,
         tools: &[ToolDefinition],
     ) -> anyhow::Result<LlmResponse> {
-        self.invoke_model(ModelCallRequest::completion(messages, system, tools))
+        self.invoke_model(ModelCallRequest::completion(messages, system, tools), None)
             .await
             .map(ModelCallOutcome::into_response)
+    }
+
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> anyhow::Result<LlmResponse> {
+        self.invoke_model(
+            ModelCallRequest::completion(messages, system, tools),
+            Some(cancel_token),
+        )
+        .await
+        .map(ModelCallOutcome::into_response)
     }
 
     async fn complete_streaming(
@@ -982,9 +1030,26 @@ impl LlmClient for LlmInvoker {
         tools: &[ToolDefinition],
         directive: &StructuredDirective,
     ) -> anyhow::Result<LlmResponse> {
-        self.invoke_model(ModelCallRequest::structured(
-            messages, system, tools, directive,
-        ))
+        self.invoke_model(
+            ModelCallRequest::structured(messages, system, tools, directive),
+            None,
+        )
+        .await
+        .map(ModelCallOutcome::into_response)
+    }
+
+    async fn complete_structured_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        directive: &StructuredDirective,
+        cancel_token: CancellationToken,
+    ) -> anyhow::Result<LlmResponse> {
+        self.invoke_model(
+            ModelCallRequest::structured(messages, system, tools, directive),
+            Some(cancel_token),
+        )
         .await
         .map(ModelCallOutcome::into_response)
     }
@@ -1346,29 +1411,35 @@ async fn check_before_llm(
             message,
         } => {
             if let Some(tx) = event_tx {
-                let _ = tx
-                    .send(AgentEvent::BudgetThresholdHit {
-                        resource,
-                        kind: "soft".to_string(),
-                        consumed,
-                        limit,
-                        message,
-                    })
-                    .await;
+                let event = AgentEvent::BudgetThresholdHit {
+                    resource,
+                    kind: "soft".to_string(),
+                    consumed,
+                    limit,
+                    message,
+                };
+                tokio::select! {
+                    biased;
+                    _ = cancel_token.cancelled() => {}
+                    _ = tx.send(event) => {}
+                }
             }
             Ok(())
         }
         BudgetDecision::Deny { resource, reason } => {
             if let Some(tx) = event_tx {
-                let _ = tx
-                    .send(AgentEvent::BudgetThresholdHit {
-                        resource: resource.clone(),
-                        kind: "hard".to_string(),
-                        consumed: 0.0,
-                        limit: 0.0,
-                        message: Some(reason.clone()),
-                    })
-                    .await;
+                let event = AgentEvent::BudgetThresholdHit {
+                    resource: resource.clone(),
+                    kind: "hard".to_string(),
+                    consumed: 0.0,
+                    limit: 0.0,
+                    message: Some(reason.clone()),
+                };
+                tokio::select! {
+                    biased;
+                    _ = cancel_token.cancelled() => {}
+                    _ = tx.send(event) => {}
+                }
             }
             budget_decision_result(&BudgetDecision::Deny { resource, reason })
         }

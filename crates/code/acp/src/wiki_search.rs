@@ -104,26 +104,46 @@ fn registered(wiki: &std::path::Path) -> Option<Arc<WikiIndex>> {
 
 pub(crate) fn shared_index(root: &std::path::Path) -> anyhow::Result<Arc<WikiIndex>> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    {
+        let indexes = indexes().lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(index) = indexes
+            .iter()
+            .find_map(|(path, index)| (path == &root).then(|| index.upgrade()).flatten())
+        {
+            return Ok(index);
+        }
+    }
+    // Start outside the global registry lock so slow index initialization
+    // cannot stall unrelated wiki lookups or sessions.
+    let started = Arc::new(WikiIndex::start(root.clone())?);
     let mut indexes = indexes().lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(index) = indexes
+    indexes.retain(|(_, index)| index.upgrade().is_some());
+    if let Some(existing) = indexes
         .iter()
         .find_map(|(path, index)| (path == &root).then(|| index.upgrade()).flatten())
     {
-        return Ok(index);
+        return Ok(existing);
     }
-    let index = Arc::new(WikiIndex::start(root.clone())?);
-    indexes.retain(|(_, index)| index.upgrade().is_some());
-    indexes.push((root, Arc::downgrade(&index)));
-    Ok(index)
+    indexes.push((root, Arc::downgrade(&started)));
+    Ok(started)
 }
 
 /// The trusted Studio broker admits cold saved publications; the model supplies no filesystem roots.
 pub(crate) async fn search_admitted_body(wiki: &std::path::Path, query: &str) -> Value {
-    if !matches!(aster_okf::try_workspace_knowledge_read(wiki), Ok(Some(_))) {
-        return json!({"phase":"not-ready","hits":[]});
-    }
-    let Ok(index) = shared_index(wiki) else {
-        return json!({"phase":"not-ready","hits":[]});
+    let wiki_owned = wiki.to_path_buf();
+    let index = match tokio::task::spawn_blocking(move || {
+        if !matches!(
+            aster_okf::try_workspace_knowledge_read(&wiki_owned),
+            Ok(Some(_))
+        ) {
+            return None;
+        }
+        shared_index(&wiki_owned).ok()
+    })
+    .await
+    {
+        Ok(Some(index)) => index,
+        _ => return json!({"phase":"not-ready","hits":[]}),
     };
     // shortcut: retain at most 32 cold collections per ACP process; revisit for profiles needing a larger hot set.
     static COLD: std::sync::OnceLock<Mutex<std::collections::VecDeque<Arc<WikiIndex>>>> =
@@ -151,7 +171,11 @@ pub(crate) async fn search_admitted_body(wiki: &std::path::Path, query: &str) ->
         )
         .await;
     }
-    search_published_body(wiki, query)
+    let wiki_for_search = wiki.to_path_buf();
+    let query_owned = query.to_string();
+    tokio::task::spawn_blocking(move || search_published_body(&wiki_for_search, &query_owned))
+        .await
+        .unwrap_or_else(|_| json!({"phase":"not-ready","hits":[]}))
 }
 
 /// Search the index registered for `wiki`. Missing and in-flight generations are not-ready.

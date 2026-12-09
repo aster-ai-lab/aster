@@ -1609,3 +1609,117 @@ async fn positive_worker_with_poisoned_retirement_lock_keeps_actual_lease_and_re
         .await
         .is_none());
 }
+
+#[tokio::test]
+async fn cancel_and_settle_fenced_releases_hung_streaming_worker_without_leaking_leases() {
+    use aster_effect::LogStore as _;
+
+    let fixture = fixture().await;
+    let (handoff, start, original, _) = prepare(&fixture, ExecutionMode::Streaming).await;
+    let thread = crate::fact_control::thread_for_session("original-t002");
+    let shared_log = original.original_fact_log.as_ref().unwrap().clone();
+    let old_epoch = shared_log.owner_epoch(&thread);
+    let old_writer = shared_log.with_owner_epoch(&thread, old_epoch).unwrap();
+
+    let (entered_tx, entered_rx) = oneshot::channel();
+    let control = super::super::run_lifecycle::RunControlState::from_session(&fixture.session)
+        .bind_original(original.clone())
+        .unwrap();
+    let context = original.clone();
+    let worker = tokio::spawn(async move {
+        assert!(start.wait().await.unwrap());
+        let (_run, _inbox) = actual_owned_run(&control, &context, "hung-stream").await;
+        let _ = entered_tx.send(());
+        // Simulate a streaming worker that ignores cancellation until aborted.
+        std::future::pending::<()>().await;
+    });
+    let worker_abort = worker.abort_handle();
+    let (tx, rx) = oneshot::channel();
+    let proxy = handoff.supervise(worker, vec![worker_abort], tx);
+    entered_rx.await.unwrap();
+
+    assert!(
+        fixture
+            .session
+            .cancel_and_settle(Duration::from_millis(20), Duration::from_secs(2))
+            .await,
+        "cancel_and_settle must fenced-release a hung streaming worker"
+    );
+    assert_eq!(disposition(rx).await, OwnerDisposition::FencedReleased);
+    tokio::time::timeout(Duration::from_secs(2), proxy)
+        .await
+        .expect("guardian proxy must finish after fenced release")
+        .unwrap();
+
+    // Verify all 7 fenced-release invariants:
+    // 1) Old-epoch FileLog writes are rejected fail-closed.
+    assert!(matches!(
+        old_writer.append(
+            &thread,
+            &[aster_effect::NewFact {
+                kind: "user.message".into(),
+                key: "stale".into(),
+                payload: serde_json::json!({"text": "late"}),
+            }],
+            None,
+        ),
+        Err(aster_effect::ActorError::StaleOwnerEpoch { .. })
+    ));
+    // 2) Durable audit fact recorded under the new epoch.
+    assert!(shared_log
+        .read(&thread)
+        .unwrap()
+        .iter()
+        .any(|fact| fact.kind == "run.aborted_unsettled"));
+    // 3) Slots cleared so next Run can admit without attach_original_slots failure.
+    assert!(fixture.session.current_run_id.lock().await.is_none());
+    assert!(fixture.session.active_run_control.lock().await.is_none());
+    assert!(fixture.session.cancel_token.lock().await.is_none());
+    // 4) RunStore entry forced terminal.
+    assert!(fixture
+        .session
+        .run_store
+        .snapshot("hung-stream")
+        .await
+        .unwrap()
+        .status
+        .is_terminal());
+    // 5) Global TaskLease released (zero leak) and session is no longer SessionBusy.
+    assert_eq!(health(&fixture).await.active, 0);
+    assert!(fixture.session.run_admission.current_original().is_none());
+    let next_lease =
+        super::super::execution_coordinator::ExecutionCoordinator::admit(&fixture.session, "next")
+            .await
+            .expect("next Run must admit cleanly after fenced release");
+    drop(next_lease);
+}
+
+#[tokio::test]
+async fn abort_and_settle_is_idempotent_for_model_and_committer_cells() {
+    let committer = OriginalCommitterCell::default();
+    let install = committer.reserve_install().unwrap();
+    install.install(tokio::spawn(std::future::pending::<()>()));
+    committer.abort_and_settle(Duration::from_millis(200)).await;
+    // A second call must never re-poll a completed JoinHandle or panic.
+    committer.abort_and_settle(Duration::from_millis(200)).await;
+    assert!(matches!(
+        &*committer.state.lock().await,
+        OriginalCommitterState::Joined(Err(_)) | OriginalCommitterState::AbortedUnsettled
+    ));
+
+    let model = OriginalModelCell::default();
+    let child = tokio::spawn(std::future::pending::<
+        std::result::Result<crate::agent::FactModelCallOutcome, aster_effect::ActorError>,
+    >());
+    *model.state.lock().await = OriginalModelState::Running {
+        actual: child,
+        attempt: CancellationToken::new(),
+        accounting: Arc::new(crate::agent::FactModelAccountingObservation::default()),
+    };
+    model.abort_and_settle(Duration::from_millis(200)).await;
+    model.abort_and_settle(Duration::from_millis(200)).await;
+    assert!(matches!(
+        &*model.state.lock().await,
+        OriginalModelState::Ready(_) | OriginalModelState::AbortedUnsettled
+    ));
+}

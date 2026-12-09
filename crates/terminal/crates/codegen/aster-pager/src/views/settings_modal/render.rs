@@ -430,8 +430,9 @@ pub(super) fn render_row_list_with_search_bar(
 pub(super) fn render_docs_footer(buf: &mut Buffer, area: Rect, theme: &Theme) {
     const LONG: &str =
         "Tip · Ask Aster Code: \"change theme to aster-day\" or \"what does compact mode do?\"";
+    const MEDIUM: &str = "Tip · Ask Aster Code: \"change theme to aster-day\"";
     const SHORT: &str = "Tip · Ask Aster Code to change a setting";
-    let text = modal_window::fit_tip_line(&[LONG, SHORT], area.width as usize);
+    let text = modal_window::fit_tip_line(&[LONG, MEDIUM, SHORT], area.width as usize);
     modal_window::render_centered_tip_footer(buf, area, theme, text.as_ref());
 }
 

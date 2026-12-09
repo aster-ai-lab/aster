@@ -779,6 +779,10 @@ impl<K: ScopeKind> CapabilityScope<K> {
         self.inner.supervisor.close_failure()
     }
 
+    pub(crate) fn fence_handle(&self) -> super::SupervisorFenceHandle {
+        self.inner.supervisor.fence_handle()
+    }
+
     fn create_child<C: ScopeKind>(
         &self,
         local_id: impl Into<String>,

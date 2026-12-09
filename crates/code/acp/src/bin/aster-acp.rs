@@ -238,7 +238,11 @@ fn run_workspace_mcp_command(args: &Args, command: &WorkspaceMcpCommand) -> Resu
 /// the calling stack; a debug build overflows that stack on the first prompt.
 const RUNTIME_STACK_BYTES: usize = 8 * 1024 * 1024;
 const STDIO_EOF_DRAIN_GRACE: Duration = Duration::from_millis(500);
-const STDIO_WRITE_STALL_LIMIT: Duration = Duration::from_secs(3);
+const STDIO_EOF_DRAIN_MAX: Duration = Duration::from_secs(4);
+const STDIO_WRITE_STALL_LIMIT: Duration = Duration::from_secs(15);
+/// Strictly > Core `RUN_CANCEL_GRACE (8s) + RUN_ABORT_GRACE (3s)` so session
+/// MCP and shell teardown still runs on stdio exit during an active turn.
+const STDIO_CLOSE_TIMEOUT: Duration = Duration::from_secs(12);
 const STDIO_RUNTIME_SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 fn main() -> Result<()> {
@@ -297,24 +301,52 @@ fn track_stdio_input(
     (input, input_closed)
 }
 
-async fn wait_for_stdio(
+async fn wait_for_stdio_with_progress(
     io_task: impl std::future::Future<Output = acp::Result<()>>,
     input_closed: oneshot::Receiver<()>,
     output_failed: impl std::future::Future<Output = std::io::Error>,
+    write_progress: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> acp::Result<()> {
+    use std::sync::atomic::Ordering;
+
     tokio::select! {
         biased;
         error = output_failed => Err(acp::Error::internal_error().data(error.to_string())),
         result = io_task => result,
         _ = async {
             let _ = input_closed.await;
-            tokio::time::sleep(STDIO_EOF_DRAIN_GRACE).await;
+            let hard_deadline = tokio::time::Instant::now() + STDIO_EOF_DRAIN_MAX;
+            let mut last = write_progress.load(Ordering::Relaxed);
+            loop {
+                let next_check = (tokio::time::Instant::now() + STDIO_EOF_DRAIN_GRACE).min(hard_deadline);
+                tokio::time::sleep_until(next_check).await;
+                let current = write_progress.load(Ordering::Relaxed);
+                if current == last || tokio::time::Instant::now() >= hard_deadline {
+                    break;
+                }
+                last = current;
+            }
         } => {
             // ACP awaits an outgoing write before polling its input again.
             tracing::warn!("ACP stdio did not finish after the input reader stopped");
             Ok(())
         }
     }
+}
+
+#[cfg(test)]
+async fn wait_for_stdio(
+    io_task: impl std::future::Future<Output = acp::Result<()>>,
+    input_closed: oneshot::Receiver<()>,
+    output_failed: impl std::future::Future<Output = std::io::Error>,
+) -> acp::Result<()> {
+    wait_for_stdio_with_progress(
+        io_task,
+        input_closed,
+        output_failed,
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+    )
+    .await
 }
 
 fn connect_stdio(
@@ -326,13 +358,13 @@ fn connect_stdio(
     // ACP races outgoing writes against read_line. Retain partial input lines
     // across polls so an outgoing frame cannot corrupt incoming UTF-8.
     let (stdin, input_closed) = track_stdio_input(tokio::io::stdin());
-    let (stdout, flush_stdout, monitor_stdout) =
-        stdio_output::monitor(tokio::io::stdout(), STDIO_WRITE_STALL_LIMIT);
+    let (stdout, flush_stdout, monitor_stdout, write_progress) =
+        stdio_output::monitor_stdout(stdio_output::open_stdout(), STDIO_WRITE_STALL_LIMIT);
     let (connection, io_task) =
         acp::AgentSideConnection::new(agent, stdout.compat_write(), stdin, |fut| {
             tokio::task::spawn_local(fut);
         });
-    let completion = wait_for_stdio(
+    let completion = wait_for_stdio_with_progress(
         async {
             io_task.await?;
             flush_stdout
@@ -341,6 +373,7 @@ fn connect_stdio(
         },
         input_closed,
         monitor_stdout,
+        write_progress,
     );
     (connection, completion)
 }
@@ -491,7 +524,15 @@ async fn run() -> Result<()> {
             "ACP stdio I/O finished with error"
         ),
     }
-    agent.close().await;
+    if tokio::time::timeout(STDIO_CLOSE_TIMEOUT, agent.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            timeout_secs = STDIO_CLOSE_TIMEOUT.as_secs(),
+            "ACP agent.close() timed out after stdio exit"
+        );
+    }
     result.context("ACP stdio I/O")?;
     Ok(())
 }

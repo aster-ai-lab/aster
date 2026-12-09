@@ -638,10 +638,28 @@ pub(super) fn parse_simple_windows_http_command(command: &str) -> Option<SimpleW
 }
 
 #[cfg(windows)]
-pub(crate) async fn maybe_execute_simple_windows_http_command(command: &str) -> Option<ToolOutput> {
+pub(crate) async fn maybe_execute_simple_windows_http_command(
+    command: &str,
+    timeout_ms: u64,
+    cancellation: Option<&tokio_util::sync::CancellationToken>,
+) -> Option<ToolOutput> {
+    const MAX_WINDOWS_CURL_BODY_BYTES: usize = 4 * 1024 * 1024;
     let parsed = parse_simple_windows_http_command(command)?;
     let method = reqwest::Method::from_bytes(parsed.method.as_bytes()).ok()?;
-    let client = reqwest::Client::new();
+    let effective_timeout = std::time::Duration::from_millis(timeout_ms.clamp(1_000, 180_000));
+    let connect_timeout = effective_timeout.min(std::time::Duration::from_secs(30));
+    let client = match reqwest::Client::builder()
+        .connect_timeout(connect_timeout)
+        .timeout(effective_timeout)
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            return Some(ToolOutput::error(format!(
+                "HTTP client build failed for Windows curl compatibility path: {error}"
+            )));
+        }
+    };
     let mut request = client.request(method, &parsed.url);
 
     for (name, value) in &parsed.headers {
@@ -652,24 +670,81 @@ pub(crate) async fn maybe_execute_simple_windows_http_command(command: &str) -> 
         request = request.body(body);
     }
 
-    let response = match request.send().await {
-        Ok(resp) => resp,
-        Err(error) => {
-            return Some(ToolOutput::error(format!(
-                "HTTP request failed for Windows curl compatibility path: {error}"
-            )));
+    let deadline = tokio::time::Instant::now() + effective_timeout;
+    let cancel_fut = async {
+        match cancellation {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending::<()>().await,
         }
+    };
+    tokio::pin!(cancel_fut);
+
+    let mut response = tokio::select! {
+        biased;
+        _ = &mut cancel_fut => {
+            return Some(ToolOutput::error(
+                "HTTP request cancelled for Windows curl compatibility path",
+            ));
+        }
+        sent = tokio::time::timeout_at(deadline, request.send()) => match sent {
+            Ok(Ok(resp)) => resp,
+            Ok(Err(error)) => {
+                return Some(ToolOutput::error(format!(
+                    "HTTP request failed for Windows curl compatibility path: {error}"
+                )));
+            }
+            Err(_) => {
+                return Some(ToolOutput::error(format!(
+                    "HTTP request timed out after {}ms for Windows curl compatibility path",
+                    effective_timeout.as_millis()
+                )));
+            }
+        },
     };
 
     let status = response.status();
-    let text = match response.text().await {
-        Ok(body) => body,
-        Err(error) => {
-            return Some(ToolOutput::error(format!(
-                "HTTP response read failed for Windows curl compatibility path: {error}"
-            )));
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = &mut cancel_fut => {
+                return Some(ToolOutput::error(
+                    "HTTP response read cancelled for Windows curl compatibility path",
+                ));
+            }
+            chunk = tokio::time::timeout_at(deadline, response.chunk()) => match chunk {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(Ok(None)) => break,
+                Ok(Err(error)) => {
+                    return Some(ToolOutput::error(format!(
+                        "HTTP response read failed for Windows curl compatibility path: {error}"
+                    )));
+                }
+                Err(_) => {
+                    return Some(ToolOutput::error(format!(
+                        "HTTP response read timed out after {}ms for Windows curl compatibility path",
+                        effective_timeout.as_millis()
+                    )));
+                }
+            },
+        };
+        let remaining = MAX_WINDOWS_CURL_BODY_BYTES.saturating_sub(bytes.len());
+        if remaining == 0 {
+            truncated = true;
+            break;
         }
-    };
+        if next.len() > remaining {
+            bytes.extend_from_slice(&next[..remaining]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&next);
+    }
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if truncated {
+        text.push_str("\n[response truncated at 4 MiB]");
+    }
 
     Some(ToolOutput {
         content: if text.is_empty() {

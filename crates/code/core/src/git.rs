@@ -419,8 +419,14 @@ fn run_git_os_with_executable_and_env(
         .stderr
         .take()
         .ok_or_else(|| anyhow!("Git stderr was not piped"))?;
-    let stdout = std::thread::spawn(move || read_git_output_bounded(stdout));
-    let stderr = std::thread::spawn(move || read_git_output_bounded(stderr));
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::sync_channel(1);
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = stdout_tx.send(read_git_output_bounded(stdout));
+    });
+    std::thread::spawn(move || {
+        let _ = stderr_tx.send(read_git_output_bounded(stderr));
+    });
     let mut process_group =
         crate::tools::process::ProcessGroupGuard::for_process_id(Some(child.id()));
     let deadline = Instant::now() + timeout;
@@ -457,22 +463,25 @@ fn run_git_os_with_executable_and_env(
         let _ = child.kill();
         let _ = child.wait();
     }
-    let stdout = stdout
-        .join()
-        .map_err(|_| anyhow!("Git stdout reader panicked"))??;
-    let stderr = stderr
-        .join()
-        .map_err(|_| anyhow!("Git stderr reader panicked"))??;
-
     if cancelled {
+        let _ = stdout_rx.recv_timeout(Duration::from_millis(250));
+        let _ = stderr_rx.recv_timeout(Duration::from_millis(250));
         return Err(anyhow!("Git command cancelled"));
     }
     if timed_out {
+        let _ = stdout_rx.recv_timeout(Duration::from_millis(250));
+        let _ = stderr_rx.recv_timeout(Duration::from_millis(250));
         return Err(anyhow!(
             "Git command timed out after {}ms",
             timeout.as_millis()
         ));
     }
+    let stdout = stdout_rx
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| anyhow!("Git stdout reader did not settle after child exit"))??;
+    let stderr = stderr_rx
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| anyhow!("Git stderr reader did not settle after child exit"))??;
     let status = status.ok_or_else(|| anyhow!("Git command exited without a status"))?;
 
     Ok((status.success(), stdout, stderr))

@@ -108,14 +108,26 @@ impl Tool for AskUserFormTool {
                 ));
             }
         };
-        if let Some(tx) = &ctx.agent_event_tx {
-            let _ = tx.send(AgentEvent::UserQuestion {
+        let Some(tx) = &ctx.agent_event_tx else {
+            let _ = ask_user::cancel(&event.question_id);
+            return Ok(ToolOutput::error(
+                "interactive form requires an attached host event consumer",
+            ));
+        };
+        if tx
+            .send(AgentEvent::UserQuestion {
                 question_id: event.question_id.clone(),
                 question: event.question.clone(),
                 options: event.options.clone(),
                 allow_free_text: event.allow_free_text,
                 form: Some(form.to_owned()),
-            });
+            })
+            .is_err()
+        {
+            let _ = ask_user::cancel(&event.question_id);
+            return Ok(ToolOutput::error(
+                "interactive form receiver is closed; cannot await form submission",
+            ));
         }
         let cancel = ctx.cancellation_token();
         let Some(answer) = ask_user::wait_for_answer(&event.question_id, &cancel).await else {

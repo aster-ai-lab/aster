@@ -478,6 +478,19 @@ impl AgentSession {
     /// Inspect whether this session's durable fact log holds a safely
     /// resumable interrupted turn or unresolved tool debt.
     pub fn interrupted_turn_state(&self) -> Result<crate::fact_control::InterruptedTurnState> {
+        let cached_log = self
+            .run_admission
+            .fact_log_slot()
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        if let Some(log) = cached_log {
+            let thread = crate::fact_control::thread_for_session(&self.session_id);
+            let facts = aster_effect::LogStore::read(log.as_ref(), &thread)
+                .map_err(|error| CodeError::Session(error.to_string()))?;
+            return crate::fact_control::inspect_interrupted_turn_from_facts(&facts)
+                .map_err(|error| CodeError::Session(error.to_string()));
+        }
         crate::fact_control::inspect_interrupted_turn(&self.workspace, &self.session_id)
             .map_err(|error| CodeError::Session(error.to_string()))
     }
@@ -536,11 +549,33 @@ impl AgentSession {
         {
             return true;
         }
-        if !self.run_admission.abort_original_stream_workers(&original) {
+        if !self
+            .run_admission
+            .authorize_fenced_abort(&original, false, false)
+        {
+            return false;
+        }
+        let fenced_grace = abort_grace.max(std::time::Duration::from_secs(2));
+        self.run_admission
+            .wait_for_original_release(&original, fenced_grace)
+            .await
+            .is_some()
+    }
+
+    /// Explicitly authorize epoch-fenced recovery for a session stuck in
+    /// `RetainedUnproved` (e.g., via `/recover` or host intervention).
+    pub async fn force_fenced_recover(&self, grace: std::time::Duration) -> bool {
+        let Some(original) = self.run_admission.current_original() else {
+            return !self.run_admission.is_active();
+        };
+        if !self
+            .run_admission
+            .authorize_fenced_abort(&original, true, true)
+        {
             return false;
         }
         self.run_admission
-            .wait_for_original_release(&original, abort_grace)
+            .wait_for_original_release(&original, grace)
             .await
             .is_some()
     }
@@ -676,11 +711,21 @@ impl AgentSession {
     /// Tokens, cache share and the tool results that weigh most in this session.
     pub fn context_report(&self) -> crate::error::Result<SessionContextReport> {
         let usage = SessionView::from_session(self).recorded_token_usage();
-        let weights = crate::fact_control::tool_result_weights(
-            &self.workspace,
-            &crate::fact_control::thread_for_session(&self.session_id),
-        )
-        .map_err(|error| CodeError::Session(format!("context report: {error}")))?;
+        let thread = crate::fact_control::thread_for_session(&self.session_id);
+        let cached_log = self
+            .run_admission
+            .fact_log_slot()
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        let weights = if let Some(log) = cached_log {
+            let facts = aster_effect::LogStore::read(log.as_ref(), &thread)
+                .map_err(|error| CodeError::Session(format!("context report: {error}")))?;
+            crate::fact_control::tool_result_weights_from_facts(&facts)
+        } else {
+            crate::fact_control::tool_result_weights(&self.workspace, &thread)
+                .map_err(|error| CodeError::Session(format!("context report: {error}")))?
+        };
         Ok(SessionContextReport::from_parts(usage, weights))
     }
 

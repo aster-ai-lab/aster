@@ -18,13 +18,23 @@ fn goal_file(workspace: &Path, session_id: &str) -> Result<PathBuf> {
 }
 
 pub(crate) async fn load_goal(workspace: &Path, session_id: &str) -> Result<Option<DurableGoal>> {
-    let path = goal_file(workspace, session_id)?;
-    match std::fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        other => {
-            other.context("legacy session goal unavailable")?;
+    let workspace_owned = workspace.to_path_buf();
+    let session_owned = session_id.to_owned();
+    let path = tokio::task::spawn_blocking(move || -> Result<Option<PathBuf>> {
+        let path = goal_file(&workspace_owned, &session_owned)?;
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            other => {
+                other.context("legacy session goal unavailable")?;
+                Ok(Some(path))
+            }
         }
-    }
+    })
+    .await
+    .context("legacy session goal lookup task failed")??;
+    let Some(path) = path else {
+        return Ok(None);
+    };
     let relative = path.strip_prefix(workspace)?.to_string_lossy();
     let (_, raw) = super::import::read_source_at(workspace, &relative, 16 * 1024 * 1024).await?;
     let goal: DurableGoal = serde_json::from_str(&raw).context("invalid session goal")?;

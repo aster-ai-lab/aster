@@ -2078,19 +2078,25 @@ pub(in crate::app::dispatch) fn handle_switch_model_complete(
     prev_model_id: Option<acp::ModelId>,
 ) -> Vec<Effect> {
     if let Some(agent) = app.agents.get_mut(&agent_id) {
-        let pending_effort = if agent
+        if agent
             .pending_model_switch_target
             .as_ref()
-            .is_none_or(|target| target == &model_id)
+            .is_some_and(|target| target != &model_id)
         {
+            // A newer model switch superseded this RPC; do not overwrite the active
+            // model or clear the newer switch's pending state.
+            return vec![];
+        }
+        let pending_effort = {
             agent.session.model_switch_pending = false;
             agent.pending_model_switch_target = None;
+            if agent.session.state.is_switch_model_compact() {
+                agent.session.finish_command();
+            }
             agent
                 .pending_reasoning_effort
                 .take()
                 .filter(|_| result.is_ok())
-        } else {
-            None
         };
         let mut effects = match result {
             Ok(()) => {
@@ -2208,6 +2214,8 @@ pub(in crate::app::dispatch) fn dispatch_agent_type_mismatch_answered(
             }
         }
         effects
+    } else if let ActiveView::Agent(id) = app.active_view {
+        crate::app::dispatch::maybe_drain_queue_and_note_peek(app, id)
     } else {
         vec![]
     }

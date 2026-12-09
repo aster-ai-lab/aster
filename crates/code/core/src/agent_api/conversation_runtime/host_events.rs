@@ -149,22 +149,22 @@ pub(super) async fn send_host_event(
     tx: &mpsc::Sender<AgentEvent>,
     event: AgentEvent,
     cancellation: Option<&tokio_util::sync::CancellationToken>,
-) {
+) -> bool {
     if let Some(cancellation) = cancellation {
         tokio::select! {
             biased;
-            _ = tx.send(event) => {},
-            _ = cancellation.cancelled() => {},
+            sent = tx.send(event) => sent.is_ok(),
+            _ = cancellation.cancelled() => false,
         }
     } else {
-        let _ = tx.send(event).await;
+        tx.send(event).await.is_ok()
     }
 }
 
 pub(super) async fn emit_interactive_host_event(
     surface: &crate::fact_control::SessionSurface,
     event: AgentEvent,
-) {
+) -> bool {
     // A host can wait indefinitely for input after the confirmed generation.
     if matches!(
         &event,
@@ -187,7 +187,9 @@ pub(super) async fn emit_interactive_host_event(
         store.record_event(run_id, event.clone()).await;
     }
     if let Some(sender) = &surface.events {
-        send_host_event(sender, event, Some(&surface.cancel)).await;
+        send_host_event(sender, event, Some(&surface.cancel)).await
+    } else {
+        false
     }
 }
 

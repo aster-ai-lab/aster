@@ -162,14 +162,17 @@ pub(crate) async fn assess_goal_step(
         step.id
     );
     if let Some(tx) = &surface.events {
-        let _ = tx
-            .send(crate::agent::AgentEvent::StepStart {
-                step_id: verify_step_id.clone(),
-                description: "Verifying goal step…".into(),
-                step_number,
-                total_steps,
-            })
-            .await;
+        let event = crate::agent::AgentEvent::StepStart {
+            step_id: verify_step_id.clone(),
+            description: "Verifying goal step…".into(),
+            step_number,
+            total_steps,
+        };
+        tokio::select! {
+            biased;
+            _ = surface.cancel.cancelled() => {}
+            _ = tx.send(event) => {}
+        }
     }
     let judgment_result = surface
         .agent
@@ -190,14 +193,17 @@ pub(crate) async fn assess_goal_step(
             }
             _ => crate::planning::TaskStatus::InProgress,
         };
-        let _ = tx
-            .send(crate::agent::AgentEvent::StepEnd {
-                step_id: verify_step_id,
-                status,
-                step_number,
-                total_steps,
-            })
-            .await;
+        let event = crate::agent::AgentEvent::StepEnd {
+            step_id: verify_step_id,
+            status,
+            step_number,
+            total_steps,
+        };
+        tokio::select! {
+            biased;
+            _ = surface.cancel.cancelled() => {}
+            _ = tx.send(event) => {}
+        }
     }
     let (judgment, usage) = judgment_result??;
     surface

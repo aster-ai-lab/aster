@@ -26,8 +26,9 @@ use tokio_util::sync::CancellationToken;
 
 const QUEUE_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const MEMORY_EXTRACTION_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const RUN_CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
-const RUN_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+const RUN_CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+const RUN_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+const CONFIRMATION_CANCEL_ALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Bundle of `Arc`-shared session state needed to perform a graceful close
 /// from anywhere holding (a clone of) the handle.
@@ -227,6 +228,7 @@ impl SessionCloseHandle {
                     session_id = %self.session_id,
                     "Completed-turn memory extraction did not drain before close timeout"
                 );
+                memory.cancel_llm_extractions_for_session(&self.session_id);
             }
         }
 
@@ -262,9 +264,10 @@ impl SessionCloseHandle {
             let _ = self.subagent_tasks.cancel(&task_id).await;
         }
 
-        // 7. Cancel pending HITL confirmations.
+        // 7. Cancel pending HITL confirmations within a bounded timeout.
         if let Some(manager) = &self.confirmation_manager {
-            let _ = manager.cancel_all().await;
+            let _ =
+                tokio::time::timeout(CONFIRMATION_CANCEL_ALL_TIMEOUT, manager.cancel_all()).await;
         }
 
         // 8. Let work admitted before shutdown finish after cancellation has
@@ -290,7 +293,10 @@ impl SessionCloseHandle {
                     .await
                     .is_none()
                 {
-                    if self.run_admission.abort_original_stream_workers(original) {
+                    if self
+                        .run_admission
+                        .authorize_fenced_abort(original, false, true)
+                    {
                         if self
                             .run_admission
                             .wait_for_original_release(original, RUN_ABORT_GRACE)
@@ -299,7 +305,7 @@ impl SessionCloseHandle {
                         {
                             tracing::warn!(
                                 session_id = %self.session_id,
-                                "Original streaming owner remains unproved after abort request"
+                                "Original owner remains unproved after fenced abort request"
                             );
                         }
                     } else {
@@ -386,7 +392,8 @@ impl SessionCloseHandle {
                 total_tool_calls: 0,
                 duration_ms,
             });
-            let _ = hook.fire(&event).await;
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(5), hook.fire(&event)).await;
         }
 
         tracing::info!(session_id = %self.session_id, "AgentSession closed");

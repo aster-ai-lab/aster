@@ -267,11 +267,12 @@ impl crate::agent::TurnEngine {
             let _ = (cancel_token, task_context);
             // Streaming hosts cancel the turn as soon as `End` is emitted. Memory
             // extraction must outlive that turn cancel; session close still drains
-            // these tasks through AgentMemory. Capability-run promotion remains
+            // these tasks through AgentMemory and cancels the ticket token only if
+            // the close drain budget expires. Capability-run promotion remains
             // best-effort via the dedicated scoped test path in unit coverage of
             // AgentCapabilityRuntime, but production streaming must not inherit
             // the turn token or extraction never reaches the model.
-            let extract_cancel = CancellationToken::new();
+            let extract_cancel = ticket.cancellation().clone();
             tokio::spawn(async move {
                 let no_events = None;
                 agent
@@ -326,6 +327,7 @@ impl crate::agent::TurnEngine {
             .filter(|invocation| invocation.matches_parts(Some(session_id), event_tx))
             .map(|invocation| invocation.cancellation())
             .unwrap_or(cancel_token);
+        let ticket_cancel = ticket.cancellation().clone();
         let mut attempt = MemoryRetentionAttempt::new(ticket, effective_cancel, session_id);
         attempt.wait_for_turn().await;
         let Some(memory) = self.config.memory.as_ref().cloned() else {
@@ -338,7 +340,7 @@ impl crate::agent::TurnEngine {
             attempt.finish();
             return;
         }
-        if effective_cancel.is_cancelled() {
+        if effective_cancel.is_cancelled() || ticket_cancel.is_cancelled() {
             attempt.progress.refuse(MemoryRetentionRefusalV1::Cancelled);
             attempt.finish();
             return;
@@ -388,7 +390,13 @@ impl crate::agent::TurnEngine {
         let messages = [Message::user(&extraction_prompt)];
 
         let model_text = match self
-            .complete_memory_extraction(&messages, session_id, event_tx, cancel_token)
+            .complete_memory_extraction(
+                &messages,
+                session_id,
+                event_tx,
+                cancel_token,
+                &ticket_cancel,
+            )
             .await
         {
             Ok(response) => response,
@@ -399,7 +407,7 @@ impl crate::agent::TurnEngine {
                     Some(crate::error::CodeError::BudgetExhausted { .. })
                 ) {
                     MemoryRetentionRefusalV1::BudgetDenied
-                } else if effective_cancel.is_cancelled() {
+                } else if effective_cancel.is_cancelled() || ticket_cancel.is_cancelled() {
                     MemoryRetentionRefusalV1::Cancelled
                 } else {
                     MemoryRetentionRefusalV1::ProviderFailed
@@ -519,7 +527,7 @@ impl crate::agent::TurnEngine {
                 Err(e) => {
                     tracing::warn!(error = %e, "Failed to store extracted memory");
                     let reason = if !attempt.progress.primary()[index].entered
-                        && effective_cancel.is_cancelled()
+                        && (effective_cancel.is_cancelled() || ticket_cancel.is_cancelled())
                     {
                         MemoryRetentionRefusalV1::Cancelled
                     } else {
@@ -538,11 +546,17 @@ impl crate::agent::TurnEngine {
         session_id: &str,
         event_tx: &Option<mpsc::Sender<AgentEvent>>,
         cancel_token: &CancellationToken,
+        ticket_cancel: &CancellationToken,
     ) -> anyhow::Result<String> {
         let llm_client = self.scoped_llm_client_for_parts(Some(session_id), event_tx, cancel_token);
         let llm_client = llm_client.with_minimal_reasoning().unwrap_or(llm_client);
         let response = llm_client
-            .complete(messages, Some(MEMORY_EXTRACTION_SYSTEM.as_str()), &[])
+            .complete_cancellable(
+                messages,
+                Some(MEMORY_EXTRACTION_SYSTEM.as_str()),
+                &[],
+                ticket_cancel.clone(),
+            )
             .await?;
         Ok(response.text())
     }

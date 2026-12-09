@@ -33,7 +33,7 @@ impl AsterCodeAgent {
         session: &AgentSession,
         task: &str,
         generation: u64,
-        turn_permit: OwnedMutexGuard<()>,
+        turn_permit: &mut Option<OwnedMutexGuard<()>>,
         unattended: &Unattended,
     ) -> acp::Result<acp::PromptResponse> {
         let mut progress = RunProgress::new();
@@ -106,14 +106,13 @@ impl AsterCodeAgent {
         session: &AgentSession,
         task: &str,
         generation: u64,
-        turn_permit: OwnedMutexGuard<()>,
+        turn_permit: &mut Option<OwnedMutexGuard<()>>,
         unattended: &Unattended,
         progress: &mut RunProgress,
     ) -> anyhow::Result<Option<acp::Result<acp::PromptResponse>>> {
         let mut prompt = first_prompt(task);
         let mut bound_digests = HashSet::new();
         let mut budget = HostAdmissionBudget::default();
-        let mut turn_permit = turn_permit;
         let started_at = progress.started_at;
         let budget_time = std::time::Duration::from_millis(unattended.max_execution_ms);
         let remaining = || budget_time.saturating_sub(started_at.elapsed());
@@ -172,13 +171,16 @@ impl AsterCodeAgent {
                 _ = tokio::time::sleep(remaining()) => return Err(ExecutionDeadline.into()),
                 result = admission => result?,
             };
+            let permit = turn_permit
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("unattended run lost its turn permit"))?;
             let attempt = self
                 .unattended_attempt(
                     session_id,
                     session,
                     stream,
                     generation,
-                    turn_permit,
+                    permit,
                     progress,
                     remaining(),
                 )
@@ -191,7 +193,7 @@ impl AsterCodeAgent {
                     join_failure,
                 } => (turn_permit, facts, join_failure),
             };
-            turn_permit = permit;
+            *turn_permit = Some(permit);
             if let Some(failure) = facts.provider_failure.filter(|_| join_failure.is_none()) {
                 // An exact failed Goal Run cannot be replayed as a new slice.
                 // Its provider has already applied the HTTP Retry-After policy.

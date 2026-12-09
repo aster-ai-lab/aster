@@ -96,7 +96,7 @@ pub(crate) fn seed_history(
     history: &[Message],
     effect_dir: Option<&Path>,
 ) -> Result<()> {
-    seed_history_entries(
+    let seeded_complete_tools = seed_history_entries(
         log,
         thread,
         history
@@ -104,7 +104,28 @@ pub(crate) fn seed_history(
             .map(|message| HistorySeedEntry::Message(Cow::Borrowed(message))),
         effect_dir,
         false,
-    )
+    )?;
+    if seeded_complete_tools {
+        // Bind a clean turn boundary so seeded display tool history is not
+        // treated as an unverified live legacy execution on subsequent folds.
+        let (_, freeze) = log.read_freeze(thread)?;
+        log.append(
+            thread,
+            &[NewFact {
+                kind: super::turn_facts::TURN_COMPLETE_FACT_KIND.into(),
+                key: format!("turn-complete:{}:{}", freeze.cut.seq, freeze.cut.digest),
+                payload: serde_json::json!({
+                    "terminal": "narrative",
+                    "receipt_keys": [],
+                    "background_receipt_keys": [],
+                    "log_cut": {"seq": freeze.cut.seq, "digest": freeze.cut.digest},
+                    "log_byte_len": freeze.byte_len,
+                }),
+            }],
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 /// Keep the original display history while retaining the provider's compaction boundary.
@@ -162,16 +183,17 @@ fn seed_history_entries<'a>(
     history: impl Iterator<Item = HistorySeedEntry<'a>>,
     effect_dir: Option<&Path>,
     preserve_result_bytes: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let existing = log.read(thread).map_err(|error| anyhow::anyhow!(error))?;
     if existing.iter().any(|fact| {
         fact.kind != crate::standing_context::STANDING_CONTEXT_FACT_KIND
             && fact.kind != crate::work_policy::POLICY_KIND
     }) {
-        return Ok(());
+        return Ok(false);
     }
     let mut turn = 0u64;
     let mut cycle = 0u64;
+    let mut seeded_tool_result = false;
     let mut pending_tool_results = std::collections::VecDeque::new();
     for entry in history {
         let message = match entry {
@@ -251,6 +273,7 @@ fn seed_history_entries<'a>(
                         effect_dir,
                         preserve_result_bytes,
                     )?;
+                    seeded_tool_result = true;
                     continue;
                 }
                 anyhow::ensure!(
@@ -306,7 +329,7 @@ fn seed_history_entries<'a>(
             _ => {}
         }
     }
-    Ok(())
+    Ok(seeded_tool_result && pending_tool_results.is_empty())
 }
 
 fn append_seeded_decision(

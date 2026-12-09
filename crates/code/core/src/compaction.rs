@@ -824,17 +824,26 @@ async fn complete_compaction_summary(
 ) -> Result<crate::llm::LlmResponse> {
     let minimal = client.with_minimal_reasoning();
     let active = minimal.as_deref().unwrap_or(client);
-    let response = active
-        .complete(
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let _cancel_on_drop = cancel.clone().drop_guard();
+    let deadline =
+        tokio::time::Instant::now() + crate::llm::http::DEFAULT_NON_STREAMING_HTTP_TIMEOUT;
+    let response = tokio::time::timeout_at(
+        deadline,
+        active.complete_cancellable(
             std::slice::from_ref(&summary_message),
             Some(compaction_system_prompt()),
             &[],
-        )
-        .await
-        .context("Failed to generate conversation summary")?;
+            cancel.clone(),
+        ),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("Compaction summary timed out"))?
+    .context("Failed to generate conversation summary")?;
     if response.output_truncated() && response.text().trim().is_empty() {
-        return active
-            .complete(
+        return tokio::time::timeout_at(
+            deadline,
+            active.complete_cancellable(
                 &[
                     summary_message,
                     Message::user(
@@ -843,9 +852,12 @@ async fn complete_compaction_summary(
                 ],
                 Some(compaction_system_prompt()),
                 &[],
-            )
-            .await
-            .context("Failed to generate conversation summary");
+                cancel,
+            ),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("Compaction summary retry timed out"))?
+        .context("Failed to generate conversation summary");
     }
     Ok(response)
 }

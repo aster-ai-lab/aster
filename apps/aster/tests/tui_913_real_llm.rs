@@ -481,14 +481,20 @@ fn real_llm_tui_cli_model_outranks_workspace_default_model() {
     );
     let ready = session
         .pty
-        .wait_for(&session.model_id, Duration::from_secs(45));
+        .wait_for(&session.footer_model_label, Duration::from_secs(45));
     assert!(
-        ready.contains(&session.model_id),
-        "footer missed the CLI pin under a conflicting workspace default_model\n{}",
+        ready.contains(&session.footer_model_label),
+        "footer missed the CLI pin ({} / {}) under a conflicting workspace default_model\n{}",
+        session.model_id,
+        session.footer_model_label,
         session.pty.redact(&ready)
     );
     assert!(
-        !ready.contains(WORKSPACE_CONFLICT),
+        !ready.contains(WORKSPACE_CONFLICT)
+            && session
+                .workspace_conflict_footer_label
+                .as_deref()
+                .is_none_or(|label| !ready.contains(label)),
         "workspace default_model leaked into the session chrome\n{}",
         session.pty.redact(&ready)
     );
@@ -605,12 +611,38 @@ struct LiveSession {
     workspace: PathBuf,
     config: PathBuf,
     model_id: String,
+    footer_model_label: String,
+    workspace_conflict_footer_label: Option<String>,
     before_acl: Vec<u8>,
     launch_acl: Option<(PathBuf, Vec<u8>)>,
     prompt_trace: Option<PathBuf>,
     pty: PtySession,
     // Drop the PTY and its ACP relay before removing their state and trace files.
     _root: tempfile::TempDir,
+}
+
+fn expected_footer_model_label(config: &aster_core::CodeConfig, model_id: &str) -> String {
+    let Some((provider_name, raw_model_id)) = model_id.split_once('/') else {
+        return model_id.to_owned();
+    };
+    let display_name = config
+        .providers
+        .iter()
+        .find(|provider| provider.name == provider_name)
+        .and_then(|provider| {
+            provider
+                .models
+                .iter()
+                .find(|model| model.id == raw_model_id)
+        })
+        .map(|model| model.name.trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(raw_model_id);
+    if matches!(provider_name, "grok" | "cursor" | "codex") {
+        format!("{provider_name} · {display_name}")
+    } else {
+        format!("{provider_name}/{display_name}")
+    }
 }
 
 fn open_live() -> Option<LiveSession> {
@@ -640,6 +672,9 @@ fn open_live_session(coding: bool, workspace_default_model: Option<&str>) -> Opt
         .ok()
         .or_else(|| parsed.default_model.clone())
         .expect("configured model");
+    let footer_model_label = expected_footer_model_label(&parsed, &model_id);
+    let workspace_conflict_footer_label =
+        workspace_default_model.map(|conflict| expected_footer_model_label(&parsed, conflict));
     let before_acl = std::fs::read(&config).expect("acl bytes");
     let mut secrets = Vec::new();
     for provider in &parsed.providers {
@@ -812,6 +847,8 @@ fn open_live_session(coding: bool, workspace_default_model: Option<&str>) -> Opt
         workspace,
         config,
         model_id,
+        footer_model_label,
+        workspace_conflict_footer_label,
         before_acl,
         launch_acl,
         prompt_trace,

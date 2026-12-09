@@ -120,6 +120,18 @@ impl LlmClient for ZhipuClient {
         self.0.complete(messages, system, tools).await
     }
 
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        self.0
+            .complete_cancellable(messages, system, tools, cancel_token)
+            .await
+    }
+
     async fn complete_streaming(
         &self,
         messages: &[Message],
@@ -149,6 +161,19 @@ impl LlmClient for ZhipuClient {
     ) -> Result<LlmResponse> {
         self.0
             .complete_structured(messages, system, tools, directive)
+            .await
+    }
+
+    async fn complete_structured_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        directive: &structured::StructuredDirective,
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        self.0
+            .complete_structured_cancellable(messages, system, tools, directive, cancel_token)
             .await
     }
 

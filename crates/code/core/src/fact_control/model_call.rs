@@ -102,7 +102,9 @@ pub(super) async fn complete_detached(
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => Ok(interrupted_response()),
-                result = client.complete(messages, system, tools) => result.map_err(model_error),
+                result = client.complete_cancellable(messages, system, tools, attempt.clone()) => {
+                    result.map_err(model_error)
+                }
             }
         }
     }
@@ -143,6 +145,17 @@ pub(super) struct PresentedTools {
     pub(super) application: crate::harness_evidence::ModelPresentationApplicationV1,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ExecutionDeadline {
+    pub(super) at: tokio::time::Instant,
+    pub(super) started_at: std::time::Instant,
+    pub(super) limit: Option<std::time::Duration>,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper threads execution deadline alongside call context"
+)]
 pub(super) async fn model_response(
     client: Arc<dyn LlmClient>,
     messages: Vec<Message>,
@@ -151,59 +164,78 @@ pub(super) async fn model_response(
     surface: Option<SessionSurface>,
     host_cancel: tokio_util::sync::CancellationToken,
     original_model: Option<crate::agent_api::OriginalModelCallPort>,
+    execution_deadline: Option<ExecutionDeadline>,
 ) -> Result<crate::llm::LlmResponse, ActorError> {
     if let Some(original) = original_model {
         let surface = surface.as_ref().ok_or_else(|| {
             ActorError::Defect("original model requires its original parent surface".into())
         })?;
-        return governed_model_response(client, messages, system, tools, surface, original).await;
-    }
-    let tools = tools.definitions;
-    let Some(surface) = surface else {
-        return complete_detached(client, &messages, system.as_deref(), &tools, host_cancel).await;
-    };
-    // A child run's scoped client admits each call against the parent
-    // session's budget.
-    if !surface.agent.is_child_run() {
-        surface
-            .agent
-            .fact_budget_gate(&surface.session_id, &surface.cancel)
-            .await
-            .map_err(|error| ActorError::Defect(error.to_string()))?;
-    }
-    if surface.cancel.is_cancelled() {
-        return Ok(interrupted_response());
-    }
-    // The provider read runs on its own task. A stalled socket poll must not
-    // pin the deadline to that worker: aborting the task is what lets the
-    // fold retry the attempt. Host cancellation aborts that task immediately
-    // and is not a retryable provider failure.
-    //
-    // The configured API timeout is the quiet gap, not a wall clock around a
-    // live stream. Each stream event starts that gap over. Silence, including
-    // a non-streaming read that never returns, still aborts the worker.
-    let idle = surface.agent.llm_api_timeout();
-    let cancel = surface.cancel.clone();
-    let attempt = surface.cancel.child_token();
-    let attempt_for_task = attempt.clone();
-    let activity = Arc::new(tokio::sync::Notify::new());
-    let activity_for_task = Arc::clone(&activity);
-    let handle = tokio::spawn(async move {
-        read_model_response(
-            client.as_ref(),
-            &messages,
-            system.as_deref(),
-            &tools,
-            &surface,
-            &attempt_for_task,
-            activity_for_task.as_ref(),
+        return governed_model_response(
+            client,
+            messages,
+            system,
+            tools,
+            surface,
+            original,
+            execution_deadline,
         )
-        .await
-    });
-    // A caller may drop this future (the run deadline does); the provider
-    // read must not outlive it.
-    let _abort_on_drop = AbortOnDrop(handle.abort_handle());
-    await_model_task_with_idle(handle, &cancel, &attempt, activity.as_ref(), idle).await
+        .await;
+    }
+    let work = async {
+        let tools = tools.definitions;
+        let Some(surface) = surface else {
+            return complete_detached(client, &messages, system.as_deref(), &tools, host_cancel)
+                .await;
+        };
+        // A child run's scoped client admits each call against the parent
+        // session's budget.
+        if !surface.agent.is_child_run() {
+            surface
+                .agent
+                .fact_budget_gate(&surface.session_id, &surface.cancel)
+                .await
+                .map_err(|error| ActorError::Defect(error.to_string()))?;
+        }
+        if surface.cancel.is_cancelled() {
+            return Ok(interrupted_response());
+        }
+        // The provider read runs on its own task. A stalled socket poll must not
+        // pin the deadline to that worker: aborting the task is what lets the
+        // fold retry the attempt. Host cancellation aborts that task immediately
+        // and is not a retryable provider failure.
+        //
+        // The configured API timeout is the quiet gap, not a wall clock around a
+        // live stream. Each stream event starts that gap over. Silence, including
+        // a non-streaming read that never returns, still aborts the worker.
+        let idle = surface.agent.llm_api_timeout();
+        let cancel = surface.cancel.clone();
+        let attempt = surface.cancel.child_token();
+        let attempt_for_task = attempt.clone();
+        let activity = Arc::new(tokio::sync::Notify::new());
+        let activity_for_task = Arc::clone(&activity);
+        let handle = tokio::spawn(async move {
+            read_model_response(
+                client.as_ref(),
+                &messages,
+                system.as_deref(),
+                &tools,
+                &surface,
+                &attempt_for_task,
+                activity_for_task.as_ref(),
+            )
+            .await
+        });
+        // A caller may drop this future (the run deadline does); the provider
+        // read must not outlive it.
+        let _abort_on_drop = AbortOnDrop(handle.abort_handle());
+        await_model_task_with_idle(handle, &cancel, &attempt, activity.as_ref(), idle).await
+    };
+    match execution_deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline.at, work)
+            .await
+            .unwrap_or_else(|_| Err(execution_timeout(deadline.started_at, deadline.limit))),
+        None => work.await,
+    }
 }
 
 async fn governed_model_response(
@@ -213,6 +245,7 @@ async fn governed_model_response(
     tools: PresentedTools,
     surface: &SessionSurface,
     original: crate::agent_api::OriginalModelCallPort,
+    execution_deadline: Option<ExecutionDeadline>,
 ) -> Result<LlmResponse, ActorError> {
     // This parent marker belongs to this response, including Done-only replies.
     surface.streamed_text.store(false, Ordering::Relaxed);
@@ -231,10 +264,16 @@ async fn governed_model_response(
         .map_err(|error| ActorError::Defect(error.to_string()))?;
     let runtime = tokio::runtime::Handle::try_current()
         .map_err(|error| ActorError::Defect(error.to_string()))?;
-    let reservation = original
-        .reserve_same_original_call(&surface.session_id)
-        .await
-        .map_err(|error| ActorError::Defect(error.to_string()))?;
+    let reserve = original.reserve_same_original_call(&surface.session_id);
+    let reservation = match execution_deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline.at, reserve)
+            .await
+            .map_err(|_| execution_timeout(deadline.started_at, deadline.limit))?
+            .map_err(|error| ActorError::Defect(error.to_string()))?,
+        None => reserve
+            .await
+            .map_err(|error| ActorError::Defect(error.to_string()))?,
+    };
     let attempt = surface.cancel.child_token();
     let _request_on_drop = attempt.clone().drop_guard();
     let accounting = Arc::new(crate::agent::FactModelAccountingObservation::default());
@@ -288,6 +327,19 @@ async fn governed_model_response(
                 None => closed = true,
             },
             result = &mut joined, if settled.is_none() => settled = Some(result),
+            _ = async {
+                match execution_deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline.at).await,
+                    None => std::future::pending().await,
+                }
+            }, if execution_deadline.is_some() => {
+                // Checking max_execution_time_ms between frames avoids dropping
+                // `project_model_frame` mid-await, which would leave projection
+                // observation stuck in `Entered` -> `ModelCallJoin::Unproved`.
+                if let Some(deadline) = execution_deadline {
+                    return Err(execution_timeout(deadline.started_at, deadline.limit));
+                }
+            }
             _ = model_idle_sleep(idle_limit) => {
                 let Some(idle_limit) = idle_limit else {
                     continue;
@@ -487,7 +539,7 @@ pub(super) async fn read_model_response(
     // would admit the same call twice through the fallback.
     if surface.agent.is_child_run() && surface.events.is_none() {
         let response = client
-            .complete(messages, system, tools)
+            .complete_cancellable(messages, system, tools, attempt.clone())
             .await
             .map_err(model_error)?;
         record_usage(surface, &response);
@@ -532,7 +584,17 @@ pub(super) async fn read_model_response(
                             store.record_event(run_id, event.clone()).await;
                         }
                         if let Some(sender) = &surface.events {
-                            let _ = sender.send(event).await;
+                            tokio::select! {
+                                biased;
+                                _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
+                                _ = attempt.cancelled() => {
+                                    return Err(ActorError::Handler {
+                                        key: "infer".into(),
+                                        message: "LLM call timed out".into(),
+                                    });
+                                }
+                                _ = sender.send(event) => {}
+                            }
                         }
                     }
                     crate::llm::StreamEvent::ReasoningDelta(text) => {
@@ -544,7 +606,17 @@ pub(super) async fn read_model_response(
                             store.record_event(run_id, event.clone()).await;
                         }
                         if let Some(sender) = &surface.events {
-                            let _ = sender.send(event).await;
+                            tokio::select! {
+                                biased;
+                                _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
+                                _ = attempt.cancelled() => {
+                                    return Err(ActorError::Handler {
+                                        key: "infer".into(),
+                                        message: "LLM call timed out".into(),
+                                    });
+                                }
+                                _ = sender.send(event) => {}
+                            }
                         }
                     }
                     crate::llm::StreamEvent::Done(response) => {
@@ -577,7 +649,7 @@ pub(super) async fn read_model_response(
                 return Err(failure);
             }
             let response = client
-                .complete(messages, system, tools)
+                .complete_cancellable(messages, system, tools, attempt.clone())
                 .await
                 .map_err(model_error)?;
             record_usage(surface, &response);

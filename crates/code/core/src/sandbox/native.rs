@@ -91,13 +91,39 @@ impl NativeBashSandbox {
         self.inner.probe().await
     }
 
-    fn new_compile_decision(&self, cursor: (usize, u64)) -> Option<AccessDecision> {
+    fn audit_snapshot_with_total(audit: &ksandbox::AuditLog) -> (Vec<ksandbox::AuditEvent>, u64) {
+        for _ in 0..4 {
+            let before = audit.dropped();
+            let events = audit.snapshot();
+            let after = audit.dropped();
+            if before == after {
+                let total = after.saturating_add(events.len() as u64);
+                return (events, total);
+            }
+        }
+        let dropped = audit.dropped();
+        let events = audit.snapshot();
+        let total = dropped.saturating_add(events.len() as u64);
+        (events, total)
+    }
+
+    fn new_compile_decision(&self, cursor_total: u64) -> Option<AccessDecision> {
         let audit = self.inner.audit_log();
-        if audit.dropped() != cursor.1 {
+        let (events, current_total) = Self::audit_snapshot_with_total(audit);
+        let added_count = current_total.saturating_sub(cursor_total);
+        if added_count == 0 {
             return None;
         }
-        let events = audit.snapshot();
-        let added = events.get(cursor.0..)?;
+        // If more events arrived than the ring capacity, the initial PolicyCompile
+        // event was already evicted — treat compile as past so we never hold
+        // `policy_compile` for the command's full lifetime.
+        if added_count > events.len() as u64 {
+            return Some(AccessDecision::Allow);
+        }
+        let start = events
+            .len()
+            .saturating_sub(usize::try_from(added_count).unwrap_or(usize::MAX));
+        let added = &events[start..];
         added.iter().rev().find_map(|event| {
             match (event.surface, event.decision, event.reason_code) {
                 (AuditSurface::PolicyCompile, AccessDecision::Allow, ReasonCode::PolicyAllow) => {
@@ -117,15 +143,34 @@ impl NativeBashSandbox {
         &self,
         execution: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T> {
-        // Only policy compilation is serialized. Once ksandbox records Allow,
-        // the command continues concurrently with later commands.
-        let mut compile_guard = Some(self.policy_compile.lock().await);
-        let audit = self.inner.audit_log();
-        let cursor = (audit.snapshot().len(), audit.dropped());
+        self.execute_native_with_cancel(execution, None).await
+    }
+
+    async fn execute_native_with_cancel<T>(
+        &self,
+        execution: impl std::future::Future<Output = Result<T>>,
+        cancellation: Option<&tokio_util::sync::CancellationToken>,
+    ) -> Result<T> {
+        // Only policy compilation is serialized. Allow waiting callers to cancel
+        // cleanly and bound compile-lock retention to 2s so a missed/evicted
+        // PolicyCompile event can never serialize concurrent commands for 1 hour.
+        let mut compile_guard = match cancellation {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => {
+                    anyhow::bail!("sandbox command cancelled while awaiting policy compilation");
+                }
+                guard = self.policy_compile.lock() => Some(guard),
+            },
+            None => Some(self.policy_compile.lock().await),
+        };
+        let compile_lock_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        let (_, cursor_total) = Self::audit_snapshot_with_total(self.inner.audit_log());
         tokio::pin!(execution);
         loop {
             if compile_guard.is_some()
-                && self.new_compile_decision(cursor) == Some(AccessDecision::Allow)
+                && (self.new_compile_decision(cursor_total) == Some(AccessDecision::Allow)
+                    || tokio::time::Instant::now() >= compile_lock_deadline)
             {
                 compile_guard = None;
             }
@@ -134,7 +179,7 @@ impl NativeBashSandbox {
             }
             tokio::select! {
                 result = &mut execution => {
-                    if self.new_compile_decision(cursor) == Some(AccessDecision::Deny) {
+                    if self.new_compile_decision(cursor_total) == Some(AccessDecision::Deny) {
                         return result.map_err(|source| NativePreSpawnRefused { source }.into());
                     }
                     return result;
@@ -316,15 +361,18 @@ impl BashSandbox for NativeBashSandbox {
             Arc::new(BridgedOutputObserver { inner: observer }) as Arc<dyn OutputObserver>
         });
         let (output, termination) = self
-            .execute_native(self.inner.execute_cancellable(
-                CommandRequest {
-                    command: request.command,
-                    timeout_ms: request.timeout_ms,
-                    output_observer,
-                    env: request.env,
-                },
-                cancellation.cancelled(),
-            ))
+            .execute_native_with_cancel(
+                self.inner.execute_cancellable(
+                    CommandRequest {
+                        command: request.command,
+                        timeout_ms: request.timeout_ms,
+                        output_observer,
+                        env: request.env,
+                    },
+                    cancellation.cancelled(),
+                ),
+                Some(cancellation),
+            )
             .await?;
         let termination = match termination {
             ksandbox::CommandTermination::Completed => OwnedProcessTermination::Completed,
@@ -678,5 +726,45 @@ mod tests {
             format!("{err:#}").contains("symlink"),
             "expected symlink refusal for .aster/loops: {err:#}"
         );
+    }
+
+    #[tokio::test]
+    async fn native_compile_gate_survives_audit_ring_buffer_wrap() {
+        let workspace = tempfile::tempdir().unwrap();
+        let sandbox = NativeBashSandbox::new(workspace.path()).unwrap();
+        // Saturate past ksandbox's 1,024-entry AuditLog ring so `dropped() > 0`.
+        for _ in 0..1_200 {
+            record_compile(&sandbox, AccessDecision::Allow);
+        }
+        assert!(sandbox.inner.audit_log().dropped() > 0);
+
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let running_sandbox = &sandbox;
+        let running = sandbox.execute_native(async move {
+            record_compile(running_sandbox, AccessDecision::Allow);
+            release_rx.await.unwrap();
+            Ok::<(), anyhow::Error>(())
+        });
+        tokio::pin!(running);
+
+        let denied = sandbox.execute_native(async {
+            record_compile(&sandbox, AccessDecision::Deny);
+            Err::<(), _>(anyhow::anyhow!("post-wrap overlay rejected"))
+        });
+        let error = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::select! {
+                result = &mut running => panic!("running command finished before release: {result:?}"),
+                result = denied => result,
+            }
+        })
+        .await
+        .expect("compile gate must release promptly even after audit ring wraps")
+        .unwrap_err();
+        assert!(is_native_pre_spawn_refused(&error));
+        release_tx.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), &mut running)
+            .await
+            .expect("released command must finish")
+            .unwrap();
     }
 }

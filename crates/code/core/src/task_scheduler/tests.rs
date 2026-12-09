@@ -1305,3 +1305,71 @@ async fn cancellation_racing_enqueue_never_leaves_an_orphaned_request() {
     assert_eq!(stats.pending, 0);
     scheduler.shutdown().await;
 }
+
+#[tokio::test]
+async fn dropped_receiver_before_enqueue_never_registers_zombie_pending_entry() {
+    let scheduler = scheduler(1, 60_000);
+    let blocker = scheduler
+        .acquire(
+            TaskPriority::Interactive,
+            "blocker",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let quota = TaskSchedulerQuota::for_scope("run:zombie-check", 1).unwrap();
+    let (ready_tx, ready_rx) = oneshot::channel();
+    drop(ready_rx);
+    scheduler
+        .tx
+        .send(SchedulerMessage::Enqueue(QueuedAdmission {
+            id: 999_999,
+            priority: TaskPriority::Interactive,
+            effective_priority: TaskPriority::Interactive.lane_priority(),
+            label: "pre-cancelled".to_string(),
+            identity: None,
+            quotas: vec![quota],
+            global_slot: true,
+            enqueued_at: Instant::now(),
+            ready: ready_tx,
+        }))
+        .await
+        .unwrap();
+    let stats = scheduler.stats().await.unwrap();
+    assert_eq!(stats.active, 1);
+    assert_eq!(stats.pending, 0);
+    drop(blocker);
+    scheduler.shutdown().await;
+}
+
+#[tokio::test]
+async fn concurrent_shutdown_callers_all_wait_until_active_leases_drain() {
+    let scheduler = Arc::new(scheduler(1, 60_000));
+    let lease = scheduler
+        .acquire(
+            TaskPriority::Interactive,
+            "drain-holder",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let s1 = Arc::clone(&scheduler);
+    let s2 = Arc::clone(&scheduler);
+    let mut first = tokio::spawn(async move { s1.shutdown().await });
+    let mut second = tokio::spawn(async move { s2.shutdown().await });
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(
+        !first.is_finished() && !second.is_finished(),
+        "concurrent shutdown callers must wait until active leases drain"
+    );
+    drop(lease);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        (&mut first).await.unwrap();
+        (&mut second).await.unwrap();
+    })
+    .await
+    .expect("both shutdown callers must complete once lease drops");
+    tokio::time::timeout(std::time::Duration::from_secs(1), scheduler.shutdown())
+        .await
+        .expect("post-drain shutdown must not hang");
+}

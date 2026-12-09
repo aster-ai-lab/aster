@@ -1088,11 +1088,21 @@ impl AgentView {
             self.cleanup_question_state();
         }
         if let Some(mut ev) = self.elicitation_view.take() {
-            let _ = ev.take_response_tx();
+            if let Some(tx) = ev.take_response_tx() {
+                let cancelled = aster_tools::mcp_elicitation::McpElicitExtResponse::Cancel;
+                if let Ok(raw) = serde_json::value::to_raw_value(&cancelled) {
+                    tx.send(Ok(agent_client_protocol::ExtResponse::new(raw.into())))
+                        .ok();
+                }
+            }
             self.restore_elicitation_prompt(ev.stashed_prompt);
         }
         if let Some((_, tx)) = self.pending_elicitation.take() {
-            drop(tx);
+            let cancelled = aster_tools::mcp_elicitation::McpElicitExtResponse::Cancel;
+            if let Ok(raw) = serde_json::value::to_raw_value(&cancelled) {
+                tx.send(Ok(agent_client_protocol::ExtResponse::new(raw.into())))
+                    .ok();
+            }
         }
         self.dismiss_in_turn_plan_review();
     }

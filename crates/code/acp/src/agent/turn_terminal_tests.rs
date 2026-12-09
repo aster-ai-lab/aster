@@ -1280,3 +1280,111 @@ async fn stop_interrupts_unanswered_permissions_questions_and_forms() {
         cancel_unanswered_event(event, true).await;
     }
 }
+
+#[tokio::test]
+async fn send_now_jumps_ahead_of_normal_queued_prompts() {
+    let queue = Arc::new(TurnQueue::new());
+    let first = queue.acquire_owned().await.expect("first permit");
+    let order = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
+
+    let o_normal = Arc::clone(&order);
+    let normal_res = queue.reserve().expect("normal reservation");
+    let normal = async {
+        let _guard = queue.lock_reserved_with_priority(normal_res, false).await;
+        o_normal.lock().unwrap().push("normal");
+    };
+
+    let o_priority = Arc::clone(&order);
+    let priority_res = queue.reserve().expect("priority reservation");
+    let priority = async {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let _guard = queue.lock_reserved_with_priority(priority_res, true).await;
+        o_priority.lock().unwrap().push("send_now");
+    };
+
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        drop(first);
+    };
+
+    tokio::join!(normal, priority, release);
+    assert_eq!(*order.lock().unwrap(), vec!["send_now", "normal"]);
+}
+
+#[tokio::test]
+async fn prompt_status_reports_idle_and_durable_state_when_completion_absent() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = tests::test_launch(Some(root.path().join("sessions")));
+    launch.workspace = root.path().to_owned();
+    let agent = AsterCodeAgent::new(launch);
+    let opened = acp::Agent::new_session(&agent, acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap();
+    let params = serde_json::value::to_raw_value(&serde_json::json!({
+        "sessionId": opened.session_id.0.as_ref(),
+        "promptId": "missing-after-restart",
+    }))
+    .unwrap();
+    let response = acp::Agent::ext_method(
+        &agent,
+        acp::ExtRequest::new("aster/session/prompt_status/v1", params.into()),
+    )
+    .await
+    .unwrap();
+    let body: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
+    assert_eq!(body["completion"], serde_json::Value::Null);
+    assert_eq!(body["sessionState"], "idle");
+    assert_eq!(body["activePromptId"], serde_json::Value::Null);
+    assert_eq!(body["durableState"], "idle");
+    agent.close().await;
+}
+
+#[tokio::test]
+async fn cancel_without_prompt_id_cancels_waiting_send_now_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = tests::test_launch(Some(root.path().join("sessions")));
+    launch.workspace = root.path().to_owned();
+    for provider in &mut launch.config.providers {
+        provider.base_url = Some("http://127.0.0.1:9/v1".into());
+    }
+    let agent = AsterCodeAgent::new(launch);
+    let opened = acp::Agent::new_session(&agent, acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap();
+    let session_key = opened.session_id.0.to_string();
+    let (queue, session) = {
+        let sessions = agent.sessions.lock().await;
+        let live = &sessions[&session_key];
+        (Arc::clone(&live.turn_queue), Arc::clone(&live.session))
+    };
+    let held = queue.acquire_owned().await.unwrap();
+    let mut meta = acp::Meta::new();
+    meta.insert("sendNow".into(), serde_json::json!(true));
+    meta.insert("promptId".into(), serde_json::json!("prompt-b"));
+    let mut prompt = Box::pin(acp::Agent::prompt(
+        &agent,
+        acp::PromptRequest::new(
+            opened.session_id.clone(),
+            vec![acp::ContentBlock::Text(acp::TextContent::new(
+                "queued sendNow",
+            ))],
+        )
+        .meta(Some(meta)),
+    ));
+    // Poll once so prompt B registers its sendNow reservation and awaits the turn permit.
+    assert!(
+        std::future::poll_fn(|cx| std::task::Poll::Ready(prompt.as_mut().poll(cx).is_pending()))
+            .await
+    );
+    // A session-wide cancel (no promptId) must invalidate waiting prompt B too.
+    acp::Agent::cancel(&agent, acp::CancelNotification::new(opened.session_id))
+        .await
+        .unwrap();
+    drop(held);
+    let response = tokio::time::timeout(std::time::Duration::from_secs(2), prompt)
+        .await
+        .expect("cancelled waiting sendNow prompt must exit immediately")
+        .unwrap();
+    assert_eq!(response.stop_reason, acp::StopReason::Cancelled);
+    session.close().await;
+}

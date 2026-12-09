@@ -166,6 +166,42 @@ impl NonRetryableLlmError {
     }
 }
 
+/// True when a Zhipu/BigModel endpoint returns HTTP 429 with structured
+/// `error.code == "1113"` (account arrears / insufficient balance, not a
+/// transient rate limit). Shared across OpenAI and Anthropic transports.
+pub(crate) fn is_zhipu_account_exhausted(
+    provider_name: &str,
+    base_url: &str,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> bool {
+    if status != reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return false;
+    }
+    let is_bigmodel = provider_name == "zhipu"
+        || reqwest::Url::parse(base_url)
+            .ok()
+            .and_then(|url| {
+                url.host_str().map(|host| {
+                    let host = host.to_ascii_lowercase();
+                    host == "bigmodel.cn" || host.ends_with(".bigmodel.cn")
+                })
+            })
+            .unwrap_or(false);
+    if !is_bigmodel {
+        return false;
+    }
+    #[derive(serde::Deserialize)]
+    struct ErrorResponse {
+        error: ErrorCode,
+    }
+    #[derive(serde::Deserialize)]
+    struct ErrorCode {
+        code: String,
+    }
+    serde_json::from_str::<ErrorResponse>(body).is_ok_and(|response| response.error.code == "1113")
+}
+
 fn is_tokenization_failure(status: u16, body: &str) -> bool {
     if !matches!(status, 400 | 422 | 500) {
         return false;
@@ -376,5 +412,42 @@ mod tests {
         // Auth/401 with arbitrary text must not misclassify as tokenization failure.
         let auth = NonRetryableLlmError::from_status("kimi-01", 401, "tokenization failed");
         assert!(!auth.is_tokenization_failure());
+    }
+
+    #[test]
+    fn zhipu_1113_is_classified_for_bigmodel_anthropic_and_openai_hosts_only() {
+        let anthropic_body = r#"{"type":"error","error":{"type":"rate_limit_error","code":"1113","message":"[1113][insufficient balance]"},"request_id":"req-1"}"#;
+        assert!(is_zhipu_account_exhausted(
+            "glm-01",
+            "https://open.bigmodel.cn/api/anthropic",
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            anthropic_body,
+        ));
+        assert!(is_zhipu_account_exhausted(
+            "zhipu",
+            "http://127.0.0.1:8080/v1",
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            r#"{"error":{"code":"1113","message":"opaque"}}"#,
+        ));
+        // Unrelated hosts with custom provider names must retain normal 429 retries.
+        assert!(!is_zhipu_account_exhausted(
+            "custom-zhipu",
+            "http://127.0.0.1:8080/v1",
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            anthropic_body,
+        ));
+        // Non-1113 codes and non-429 statuses remain retryable.
+        assert!(!is_zhipu_account_exhausted(
+            "glm-01",
+            "https://open.bigmodel.cn/api/anthropic",
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            r#"{"type":"error","error":{"type":"rate_limit_error","code":"1302","message":"rate limited"}}"#,
+        ));
+        assert!(!is_zhipu_account_exhausted(
+            "glm-01",
+            "https://open.bigmodel.cn/api/anthropic",
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            anthropic_body,
+        ));
     }
 }

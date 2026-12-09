@@ -1459,6 +1459,14 @@ pub enum Effect {
         /// Conversation-entry bit (`source == "conversation"`), not sticky `--chat`.
         chat_kind: bool,
     },
+    /// Retry a failed reconnect `session/load` for a single tab without reinitializing the transport.
+    RetrySessionReload {
+        agent_id: AgentId,
+        generation: u64,
+        session_id: acp::SessionId,
+        cwd: std::path::PathBuf,
+        meta: serde_json::Value,
+    },
     /// Scan enabled foreign session stores without delaying the native list.
     ScanForeignSessions {
         cwd: std::path::PathBuf,
@@ -2409,6 +2417,13 @@ pub enum TaskResult {
         session_id: acp::SessionId,
         prompt_id: String,
         result: Result<Option<Box<serde_json::value::RawValue>>, PromptCompletionProbeError>,
+    },
+    /// Outcome of an automatic or manual single-tab reconnect reload retry.
+    SessionReloadRetried {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        generation: u64,
+        result: Result<acp::LoadSessionResponse, String>,
     },
     /// Session lifecycle result paired with the memory mode pinned by the
     /// actor that produced it. The wrapper lets all lifecycle variants share

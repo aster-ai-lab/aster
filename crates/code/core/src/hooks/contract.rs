@@ -221,6 +221,32 @@ pub trait HookExecutor: Send + Sync + std::fmt::Debug + 'static {
         (self.fire_outcome(event).await, HookActivity::Possible)
     }
 
+    /// Cancellable variant of [`Self::fire_with_activity`]. Built-in executors
+    /// interrupt in-flight subprocesses immediately on `cancel` without
+    /// poisoning subsequent turns or terminal `Stop` / `SessionEnd` hooks.
+    async fn fire_with_activity_cancellable(
+        &self,
+        event: &HookEvent,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> (HookOutcome, HookActivity) {
+        if cancel.is_cancelled() {
+            return (HookOutcome::Continue(None), HookActivity::None);
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => (HookOutcome::Continue(None), HookActivity::Possible),
+            outcome = self.fire_with_activity(event) => outcome,
+        }
+    }
+
+    async fn fire_outcome_cancellable(
+        &self,
+        event: &HookEvent,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> HookOutcome {
+        self.fire_with_activity_cancellable(event, cancel).await.0
+    }
+
     /// Dispatch an observational event without delaying protected work.
     /// Run-scoped executors override this to register the work with their
     /// capability supervisor before returning.

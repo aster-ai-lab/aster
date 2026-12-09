@@ -178,10 +178,20 @@ impl acp::Agent for AsterCodeAgent {
                     return Err(acp::Error::invalid_params()
                         .data(format!("sessionId already exists: {candidate}")));
                 }
-                let exists_in_workspace =
-                    aster_core::session_folder::resolve_workspace_session(&workspace, &candidate)
-                        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
-                        .is_some();
+                let exists_in_workspace = {
+                    let workspace_for_check = workspace.clone();
+                    let candidate_for_check = candidate.clone();
+                    tokio::task::spawn_blocking(move || {
+                        aster_core::session_folder::resolve_workspace_session(
+                            &workspace_for_check,
+                            &candidate_for_check,
+                        )
+                    })
+                    .await
+                    .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+                    .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+                    .is_some()
+                };
                 if exists_in_workspace {
                     return Err(acp::Error::invalid_params()
                         .data(format!("sessionId already exists: {candidate}")));
@@ -225,15 +235,24 @@ impl acp::Agent for AsterCodeAgent {
                 return Err(acp::Error::invalid_params().data("unsupported session kind"));
             }
         };
-        match session_kind {
-            Some(kind) => aster_core::session_folder::prepare_session_home_with_kind(
-                &workspace,
-                &session_id,
-                kind,
-            ),
-            None => aster_core::session_folder::prepare_session_home(&workspace, &session_id),
+        {
+            let workspace_for_home = workspace.clone();
+            let session_id_for_home = session_id.clone();
+            tokio::task::spawn_blocking(move || match session_kind {
+                Some(kind) => aster_core::session_folder::prepare_session_home_with_kind(
+                    &workspace_for_home,
+                    &session_id_for_home,
+                    kind,
+                ),
+                None => aster_core::session_folder::prepare_session_home(
+                    &workspace_for_home,
+                    &session_id_for_home,
+                ),
+            })
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         }
-        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         let session_mcp = session_mcp_configs(&args.mcp_servers);
         let mcp_reservation = self
             .sync_session_mcp_servers(Some(session_id.as_ref()), &args.mcp_servers)
@@ -515,10 +534,21 @@ impl acp::Agent for AsterCodeAgent {
         drop(mcp_reservation);
         loading.ready();
         use aster_core::fact_control::InterruptedTurnState;
-        let interrupted_state = transcript.interrupted_turn_state().inspect_err(|error| {
-            tracing::warn!(%session_id, %error, "could not inspect interrupted execution on load");
-        }).ok();
-        let active_goal_resumable = match transcript.goal_definition() {
+        let transcript_for_probe = Arc::clone(&transcript);
+        let session_id_for_log = session_id.clone();
+        let (interrupted_state, bound_goal_for_load) = tokio::task::spawn_blocking(move || {
+            let interrupted = transcript_for_probe
+                .interrupted_turn_state()
+                .inspect_err(|error| {
+                    tracing::warn!(session_id = %session_id_for_log, %error, "could not inspect interrupted execution on load");
+                })
+                .ok();
+            let bound_goal = transcript_for_probe.goal_definition();
+            (interrupted, bound_goal)
+        })
+        .await
+        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        let active_goal_resumable = match bound_goal_for_load {
             Ok(Some(goal)) => {
                 goal.state == aster_core::goal_control::GoalState::Active
                     && goal.plan_accepted
@@ -628,6 +658,10 @@ impl acp::Agent for AsterCodeAgent {
             let current = sessions
                 .get(&session_key)
                 .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
+            if !Arc::ptr_eq(&turn_queue, &current.turn_queue) {
+                return Err(acp::Error::invalid_params()
+                    .data("session was replaced while waiting to switch model"));
+            }
             (
                 Arc::clone(current),
                 current.turn_queue.reserve_replacement()?,
@@ -824,17 +858,13 @@ impl acp::Agent for AsterCodeAgent {
             self.cancel(acp::CancelNotification::new(args.session_id.clone()))
                 .await?;
         }
-        let turn_permit = turn_queue.lock_reserved(slot).await;
-        let session = {
-            let mut sessions = self.sessions.lock().await;
-            let live = sessions
-                .get_mut(&session_key)
-                .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
-            if let Some(posture) = requested_posture {
-                live.set_posture(posture, Vec::new())?;
-            }
-            Arc::clone(&live.session)
-        };
+        // Snapshot the session-wide cancel epoch AFTER `send_now`'s own cancel
+        // so any subsequent `cancel(None)` arriving while this prompt waits in
+        // `turn_queue` reliably cancels it instead of only re-cancelling the
+        // previous generation.
+        let entry_cancel_epoch = turn_queue.cancel_all_epoch();
+        let turn_permit = turn_queue.lock_reserved_with_priority(slot, send_now).await;
+        let _active_prompt_guard = turn_queue.enter_prompt();
         // Echo the client's prompt id on every notification (the ACP
         // prompt-ack contract): the pager disarms its ack watch on the
         // first update naming the prompt.
@@ -859,19 +889,74 @@ impl acp::Agent for AsterCodeAgent {
         } else {
             None
         };
-        let generation = {
+        let (generation, pre_cancelled) = {
             let mut generations = self.turn_generation.lock().await;
             let slot = generations.entry(session_key.clone()).or_default();
             slot.number = slot.number.saturating_add(1);
+            // Only a preempting `sendNow` prompt is invalidated by a subsequent
+            // nameless `session/cancel`; ordinary queued prompts must survive
+            // cancelling the running turn (`turn-queue-order` ACP v1 contract).
+            let mut pre_cancelled = send_now && turn_queue.cancel_all_epoch() > entry_cancel_epoch;
             if let Some(prompt_id) = &client_prompt_id {
                 slot.completed_prompts.retain(|(id, _)| id != prompt_id);
+                if let Some(pos) = slot
+                    .cancelled_prompt_ids
+                    .iter()
+                    .position(|id| id == prompt_id)
+                {
+                    slot.cancelled_prompt_ids.remove(pos);
+                    pre_cancelled = true;
+                }
             }
             slot.prompt_id = client_prompt_id.clone();
             slot.follow_up = terminal_user_text.map(|prompt| follow_up::TurnFollowUp {
                 prompt: prompt.chars().take(4_000).collect(),
                 response: None,
             });
-            slot.number
+            (slot.number, pre_cancelled)
+        };
+        if pre_cancelled {
+            let finished = self
+                .finish_prompt(
+                    &session_key,
+                    generation,
+                    client_prompt_id.as_deref(),
+                    Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)),
+                )
+                .await;
+            drop(turn_permit);
+            return finished;
+        }
+        let session = {
+            let mut sessions = self.sessions.lock().await;
+            let session_result: acp::Result<Arc<AgentSession>> =
+                match sessions.get_mut(&session_key) {
+                    Some(live) => {
+                        if let Some(posture) = requested_posture {
+                            live.set_posture(posture, Vec::new())
+                                .map(|()| Arc::clone(&live.session))
+                        } else {
+                            Ok(Arc::clone(&live.session))
+                        }
+                    }
+                    None => Err(acp::Error::invalid_params().data("unknown session id")),
+                };
+            drop(sessions);
+            match session_result {
+                Ok(session) => session,
+                Err(error) => {
+                    let finished = self
+                        .finish_prompt(
+                            &session_key,
+                            generation,
+                            client_prompt_id.as_deref(),
+                            Err(error),
+                        )
+                        .await;
+                    drop(turn_permit);
+                    return finished;
+                }
+            }
         };
         if let Some(live) = self.sessions.lock().await.get(&session_key) {
             *live
@@ -924,24 +1009,28 @@ impl acp::Agent for AsterCodeAgent {
             self.emit_permission_mode(args.session_id.clone(), posture)
                 .await;
         }
-        if let Some(user_text) =
-            terminal_user_text.filter(|_| !generate_title && !session.has_history())
-        {
-            self.start_automatic_title(&session, user_text);
-        }
+        let automatic_title = terminal_user_text
+            .filter(|_| !generate_title && !session.has_history())
+            .map(str::to_owned);
         if let Some(unattended) = &self.unattended {
+            if let Some(user_text) = automatic_title.as_deref() {
+                self.start_automatic_title(&session, user_text);
+            }
             // A task that starts with `/goal` is task text, not a goal command.
+            // Keep `turn_permit` alive until `finish_prompt` completes so a queued
+            // prompt cannot interleave and steal `prompt_id`.
+            let mut held_permit = Some(turn_permit);
             let response = self
                 .unattended_prompt(
                     &args.session_id,
                     &session,
                     &prompt,
                     generation,
-                    turn_permit,
+                    &mut held_permit,
                     unattended,
                 )
                 .await;
-            return self
+            let finished = self
                 .finish_prompt(
                     &session_key,
                     generation,
@@ -949,6 +1038,8 @@ impl acp::Agent for AsterCodeAgent {
                     response,
                 )
                 .await;
+            drop(held_permit);
+            return finished;
         }
         let turn = crate::host_context::turn_context_from_meta(args.meta.as_ref());
         let observation = crate::run_observation::Binding::from_meta(args.meta.as_ref());
@@ -957,44 +1048,52 @@ impl acp::Agent for AsterCodeAgent {
         let mut inflight_title: Option<tokio::task::JoinHandle<Option<String>>> = None;
         let (mut response, held_permit) = if resume_interrupted {
             if output_schema.is_some() {
-                drop(turn_permit);
-                return Err(acp::Error::invalid_params()
-                    .data("aster/resumeInterruptedTurn does not accept outputSchema"));
+                (
+                    Err(acp::Error::invalid_params()
+                        .data("aster/resumeInterruptedTurn does not accept outputSchema")),
+                    Some(turn_permit),
+                )
+            } else {
+                let (retry_observer, retry_forwarder) =
+                    self.provider_retry_forwarder(&args.session_id);
+                let (response, returned_permit) = aster_core::llm::with_retry_observer(
+                    retry_observer,
+                    self.stream_turn(
+                        &args.session_id,
+                        &session,
+                        "",
+                        &[],
+                        generation,
+                        turn_permit,
+                        observation.as_ref(),
+                        None,
+                        requested_posture,
+                        None,
+                        true,
+                        None,
+                    ),
+                )
+                .await;
+                let _ = retry_forwarder.await;
+                (response, returned_permit)
             }
-            let (retry_observer, retry_forwarder) = self.provider_retry_forwarder(&args.session_id);
-            let (response, returned_permit) = aster_core::llm::with_retry_observer(
-                retry_observer,
-                self.stream_turn(
-                    &args.session_id,
-                    &session,
-                    "",
-                    &[],
-                    generation,
-                    turn_permit,
-                    observation.as_ref(),
-                    None,
-                    requested_posture,
-                    None,
-                    true,
-                ),
-            )
-            .await;
-            let _ = retry_forwarder.await;
-            (response, returned_permit)
         } else if let Some(op) = goal_op {
+            if let Some(user_text) = automatic_title.as_deref() {
+                self.start_automatic_title(&session, user_text);
+            }
             tracing::info!(target: "perf_probe", "goal_command_branch");
-            (
-                self.handle_goal(
+            let mut goal_permit = Some(turn_permit);
+            let result = self
+                .handle_goal(
                     &args.session_id,
                     &session,
                     op,
                     generation,
-                    turn_permit,
+                    &mut goal_permit,
                     observation.as_ref(),
                 )
-                .await,
-                None,
-            )
+                .await;
+            (result, goal_permit)
         } else if let Some(command) = inspection {
             let result = self.handle_inspection_command(&session, command).await;
             let response = match result {
@@ -1006,99 +1105,134 @@ impl acp::Agent for AsterCodeAgent {
             };
             (response, Some(turn_permit))
         } else {
-            let bound_goal = session
-                .goal_definition()
-                .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
-            let guard_err = if let Some(bound) = bound_goal.as_ref() {
-                self.bound_goal_prompt_guard(&args.session_id, &prompt, bound)
+            if generate_title && output_schema.is_none() && !session.has_history() {
+                let title_session = Arc::clone(&session);
+                let title_prompt = prompt.clone();
+                let cancel = title_cancel.clone();
+                inflight_title = Some(tokio::spawn(async move {
+                    title_session
+                        .generate_first_turn_title(&title_prompt, cancel)
+                        .await
+                }));
+            }
+            let session_for_goal = Arc::clone(&session);
+            let bound_goal_result =
+                tokio::task::spawn_blocking(move || session_for_goal.goal_definition())
                     .await
-            } else {
-                None
-            };
-            if let Some(err) = guard_err {
-                (Err(err), Some(turn_permit))
-            } else {
-                let prepared: acp::Result<(String, Option<ResearchGate>)> = async {
-                    let goal = if bound_goal.is_some() {
-                        None
-                    } else {
-                        crate::goal::apply_session_goal(&session, crate::goal::GoalOp::Status)
+                    .map_err(|error| acp::Error::internal_error().data(error.to_string()))
+                    .and_then(|res| {
+                        res.map_err(|error| acp::Error::invalid_params().data(error.to_string()))
+                    });
+            match bound_goal_result {
+                Err(error) => (Err(error), Some(turn_permit)),
+                Ok(bound_goal) => {
+                    let guard_err = if let Some(bound) = bound_goal.as_ref() {
+                        self.bound_goal_prompt_guard(&args.session_id, &prompt, bound)
                             .await
-                            .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?
-                            .next
-                    };
-                    {
-                        let mut goals = self.goals.lock().await;
-                        if let Some(goal) = &goal {
-                            goals.insert(session_key.clone(), goal.clone());
-                        } else {
-                            goals.remove(&session_key);
-                        }
-                    }
-                    let prompt = crate::goal::standing_goal_prompt(goal.as_ref(), &prompt);
-                    let prompt = crate::host_context::apply_turn_directives(&prompt, &turn);
-                    let gate = if turn.research || turn.plan_first {
-                        let sessions = self.sessions.lock().await;
-                        let live = sessions.get(&session_key).ok_or_else(|| {
-                            acp::Error::invalid_params().data("unknown session id")
-                        })?;
-                        Some(ResearchGate::enter(live)?)
                     } else {
                         None
                     };
-                    Ok((prompt, gate))
-                }
-                .await;
-                match prepared {
-                    Ok((prepared_prompt, gate)) => {
-                        if generate_title && output_schema.is_none() && !session.has_history() {
-                            let title_session = Arc::clone(&session);
-                            let title_prompt = prompt.clone();
-                            let cancel = title_cancel.clone();
-                            inflight_title = Some(tokio::spawn(async move {
-                                title_session
-                                    .generate_first_turn_title(&title_prompt, cancel)
-                                    .await
-                            }));
+                    if let Some(err) = guard_err {
+                        (Err(err), Some(turn_permit))
+                    } else {
+                        let prepared: acp::Result<(String, Option<ResearchGate>)> = async {
+                            let goal = if bound_goal.is_some() {
+                                None
+                            } else {
+                                crate::goal::apply_session_goal(
+                                    &session,
+                                    crate::goal::GoalOp::Status,
+                                )
+                                .await
+                                .map_err(|error| {
+                                    acp::Error::invalid_params().data(error.to_string())
+                                })?
+                                .next
+                            };
+                            {
+                                let mut goals = self.goals.lock().await;
+                                if let Some(goal) = &goal {
+                                    goals.insert(session_key.clone(), goal.clone());
+                                } else {
+                                    goals.remove(&session_key);
+                                }
+                            }
+                            let prompt = crate::goal::standing_goal_prompt(goal.as_ref(), &prompt);
+                            let prompt = crate::host_context::apply_turn_directives(&prompt, &turn);
+                            let gate = if turn.research || turn.plan_first {
+                                let sessions = self.sessions.lock().await;
+                                let live = sessions.get(&session_key).ok_or_else(|| {
+                                    acp::Error::invalid_params().data("unknown session id")
+                                })?;
+                                Some(ResearchGate::enter(live)?)
+                            } else {
+                                None
+                            };
+                            Ok((prompt, gate))
                         }
-                        let (retry_observer, retry_forwarder) =
-                            self.provider_retry_forwarder(&args.session_id);
-                        let (response, returned_permit) = aster_core::llm::with_retry_observer(
-                            retry_observer,
-                            self.stream_turn(
-                                &args.session_id,
-                                &session,
-                                &prepared_prompt,
-                                &attachments,
-                                generation,
-                                turn_permit,
-                                observation.as_ref(),
-                                gate,
-                                requested_posture,
-                                output_schema.as_ref(),
-                                false,
-                            ),
-                        )
                         .await;
-                        let _ = retry_forwarder.await;
-                        (response, returned_permit)
+                        match prepared {
+                            Ok((prepared_prompt, gate)) => {
+                                let (retry_observer, retry_forwarder) =
+                                    self.provider_retry_forwarder(&args.session_id);
+                                let (response, returned_permit) =
+                                    aster_core::llm::with_retry_observer(
+                                        retry_observer,
+                                        self.stream_turn(
+                                            &args.session_id,
+                                            &session,
+                                            &prepared_prompt,
+                                            &attachments,
+                                            generation,
+                                            turn_permit,
+                                            observation.as_ref(),
+                                            gate,
+                                            requested_posture,
+                                            output_schema.as_ref(),
+                                            false,
+                                            automatic_title
+                                                .as_deref()
+                                                .map(|user_text| (&session, user_text)),
+                                        ),
+                                    )
+                                    .await;
+                                let _ = retry_forwarder.await;
+                                (response, returned_permit)
+                            }
+                            Err(error) => (Err(error), Some(turn_permit)),
+                        }
                     }
-                    Err(error) => (Err(error), Some(turn_permit)),
                 }
             }
         };
+        let mut deferred_title: Option<tokio::task::JoinHandle<Option<String>>> = None;
         if generate_title && output_schema.is_none() {
             match &mut response {
                 Ok(result) if result.stop_reason == acp::StopReason::EndTurn => {
-                    let title = match inflight_title.take() {
-                        Some(handle) => handle.await.ok().flatten(),
-                        None => session.generate_session_title(&prompt).await,
-                    };
-                    if let Some(title) = title {
-                        result
-                            .meta
-                            .get_or_insert_with(acp::Meta::new)
-                            .insert("sessionTitle".into(), title.into());
+                    let mut handle = inflight_title.take().unwrap_or_else(|| {
+                        let title_session = Arc::clone(&session);
+                        let title_prompt = prompt.clone();
+                        tokio::spawn(async move {
+                            title_session.generate_session_title(&title_prompt).await
+                        })
+                    });
+                    // Bound title wait while holding `turn_permit` so slow title
+                    // LLM calls cannot block queued prompts; if slower than 500ms,
+                    // detach and emit the title asynchronously after permit release.
+                    match tokio::time::timeout(std::time::Duration::from_millis(500), &mut handle)
+                        .await
+                    {
+                        Ok(Ok(Some(title))) => {
+                            result
+                                .meta
+                                .get_or_insert_with(acp::Meta::new)
+                                .insert("sessionTitle".into(), title.into());
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            _cancel_title_on_drop.disarm();
+                            deferred_title = Some(handle);
+                        }
                     }
                 }
                 _ => {
@@ -1126,6 +1260,30 @@ impl acp::Agent for AsterCodeAgent {
             )
             .await;
         drop(held_permit);
+        if let Some(handle) = deferred_title {
+            if let Some(client) = self.client.borrow().as_ref().map(Rc::downgrade) {
+                let session_id = args.session_id.clone();
+                let title_session = Arc::clone(&session);
+                tokio::task::spawn_local(async move {
+                    if let Ok(Some(title)) = handle.await {
+                        if !title_session.is_closed() {
+                            if let Some(client) = client.upgrade() {
+                                emit::send_session_update(
+                                    &client,
+                                    &session_id,
+                                    acp::Meta::new(),
+                                    serde_json::json!({
+                                        "sessionUpdate": "session_summary_generated",
+                                        "session_summary": title,
+                                    }),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                });
+            }
+        }
         finished
     }
 
@@ -1140,26 +1298,50 @@ impl acp::Agent for AsterCodeAgent {
         let session_key = args.session_id.0.to_string();
         let prompt_id = match args.meta.as_ref().and_then(|meta| meta.get("promptId")) {
             None => None,
-            Some(serde_json::Value::String(id)) if !id.is_empty() => Some(id.as_str()),
+            Some(serde_json::Value::String(id)) if !id.is_empty() && id.len() <= 4096 => {
+                Some(id.as_str())
+            }
             Some(_) => {
-                return Err(
-                    acp::Error::invalid_params().data("cancel promptId must be a nonempty string")
-                );
+                return Err(acp::Error::invalid_params()
+                    .data("cancel promptId must be a nonempty string <= 4096 bytes"));
             }
         };
         if prompt_id.is_none() {
-            if let Some(compaction) = self.manual_compactions.borrow().get(&session_key) {
+            let compaction = self.manual_compactions.borrow().get(&session_key).cloned();
+            if let Some(compaction) = compaction {
                 compaction.cancel();
-                return Ok(());
+                // Only return early if no active turn holds `turn_queue`; a
+                // queued manual compaction waiting behind an active turn must
+                // not hijack `cancel(None)` or `sendNow`.
+                let turn_active = self
+                    .sessions
+                    .lock()
+                    .await
+                    .get(&session_key)
+                    .is_some_and(|live| live.turn_queue.is_locked());
+                if !turn_active {
+                    return Ok(());
+                }
             }
         }
         let generation = {
-            let generations = self.turn_generation.lock().await;
+            let mut generations = self.turn_generation.lock().await;
             let current = generations.get(&session_key);
-            if prompt_id
-                .is_some_and(|id| current.and_then(|turn| turn.prompt_id.as_deref()) != Some(id))
-            {
-                return Ok(());
+            if let Some(id) = prompt_id {
+                if current.and_then(|turn| turn.prompt_id.as_deref()) != Some(id) {
+                    // Remember cancellations arriving before the targeted prompt
+                    // acquires `turn_permit` and increments `turn_generation`.
+                    let slot = generations.entry(session_key.clone()).or_default();
+                    if !slot.completed_prompts.iter().any(|(done, _)| done == id)
+                        && !slot.cancelled_prompt_ids.iter().any(|seen| seen == id)
+                    {
+                        slot.cancelled_prompt_ids.push_back(id.to_owned());
+                        if slot.cancelled_prompt_ids.len() > MAX_QUEUED_PROMPTS {
+                            slot.cancelled_prompt_ids.pop_front();
+                        }
+                    }
+                    return Ok(());
+                }
             }
             current.map(|turn| turn.number).unwrap_or(0)
         };
@@ -1170,6 +1352,11 @@ impl acp::Agent for AsterCodeAgent {
         self.turn_cancel.notify_waiters();
         let session = {
             let sessions = self.sessions.lock().await;
+            if prompt_id.is_none() {
+                if let Some(live) = sessions.get(&session_key) {
+                    live.turn_queue.bump_cancel_all();
+                }
+            }
             sessions.get(&session_key).map(|live| live.session.clone())
         };
         if let Some(session) = session {
@@ -1187,6 +1374,17 @@ impl acp::Agent for AsterCodeAgent {
             }
             if let Some(run) = run {
                 run.cancel().await;
+            }
+            if self
+                .turn_generation
+                .lock()
+                .await
+                .get(&session_key)
+                .map(|turn| turn.number)
+                .unwrap_or(0)
+                != generation
+            {
+                return Ok(());
             }
             let cancel_subagents = args
                 .meta

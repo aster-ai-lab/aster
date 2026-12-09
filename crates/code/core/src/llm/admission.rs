@@ -476,6 +476,12 @@ impl ModelGenerationPermit {
     pub fn queue_wait(&self) -> Duration {
         self.queue_wait
     }
+
+    pub(crate) fn admission(&self) -> ModelGenerationAdmission {
+        ModelGenerationAdmission {
+            bounded: Arc::clone(&self.admission),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

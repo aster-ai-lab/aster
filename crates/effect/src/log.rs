@@ -137,8 +137,10 @@ impl LogStore for MemoryLog {
 
 pub struct FileLog {
     dir: Dir,
-    lock: Mutex<()>,
+    lock: Arc<Mutex<()>>,
     writer: Arc<Mutex<Weak<fencing::LockedLogFile>>>,
+    owner_epochs: Arc<Mutex<HashMap<String, u64>>>,
+    pinned_epoch: Option<(String, u64)>,
 }
 
 impl std::fmt::Debug for FileLog {
@@ -216,9 +218,103 @@ impl FileLog {
         restrict_directory_permissions(&dir, &metadata)?;
         Ok(Self {
             dir,
-            lock: Mutex::new(()),
+            lock: Arc::new(Mutex::new(())),
             writer: Arc::new(Mutex::new(Weak::new())),
+            owner_epochs: Arc::new(Mutex::new(HashMap::new())),
+            pinned_epoch: None,
         })
+    }
+
+    /// Return the current monotonic owner epoch for `thread_id` in this log handle.
+    pub fn owner_epoch(&self, thread_id: &str) -> u64 {
+        self.owner_epochs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(thread_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Advance and return the monotonic owner epoch for `thread_id`, immediately
+    /// fencing any older epoch-pinned handle against further writes.
+    pub fn advance_owner_epoch(&self, thread_id: &str) -> u64 {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut epochs = self
+            .owner_epochs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let next = epochs
+            .get(thread_id)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        epochs.insert(thread_id.to_owned(), next);
+        next
+    }
+
+    /// Create a clone of this handle whose writes to `thread_id` fail closed
+    /// with [`ActorError::StaleOwnerEpoch`] once [`Self::advance_owner_epoch`]
+    /// advances past `epoch`.
+    pub fn with_owner_epoch(
+        &self,
+        thread_id: impl Into<String>,
+        epoch: u64,
+    ) -> Result<Self, ActorError> {
+        let dir = self.dir.try_clone().map_err(storage_error)?;
+        Ok(Self {
+            dir,
+            lock: Arc::clone(&self.lock),
+            writer: Arc::clone(&self.writer),
+            owner_epochs: Arc::clone(&self.owner_epochs),
+            pinned_epoch: Some((thread_id.into(), epoch)),
+        })
+    }
+
+    /// Create a clone sharing the same in-process log authority without a Run-scoped
+    /// owner-epoch pin. Used only for session-owned background subagents that
+    /// intentionally outlive the Run that spawned them.
+    pub fn without_owner_epoch(&self) -> Result<Self, ActorError> {
+        let dir = self.dir.try_clone().map_err(storage_error)?;
+        Ok(Self {
+            dir,
+            lock: Arc::clone(&self.lock),
+            writer: Arc::clone(&self.writer),
+            owner_epochs: Arc::clone(&self.owner_epochs),
+            pinned_epoch: None,
+        })
+    }
+
+    /// True when both handles share the same underlying in-process log authority.
+    pub fn same_log_instance(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.owner_epochs, &other.owner_epochs)
+    }
+
+    /// True when this handle is unpinned or still matches the active epoch for `thread_id`.
+    pub fn is_current_owner_epoch(&self, thread_id: &str) -> bool {
+        match &self.pinned_epoch {
+            Some((pinned, expected)) if pinned == thread_id => {
+                self.owner_epoch(thread_id) == *expected
+            }
+            _ => true,
+        }
+    }
+
+    fn check_owner_epoch(&self, thread_id: &str) -> Result<(), ActorError> {
+        if let Some((pinned, expected)) = &self.pinned_epoch {
+            if pinned == thread_id {
+                let active = self.owner_epoch(thread_id);
+                if active != *expected {
+                    return Err(ActorError::StaleOwnerEpoch {
+                        actual: *expected,
+                        active,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     fn name(thread_id: &str) -> String {
@@ -368,6 +464,7 @@ impl FileLog {
             .lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        self.check_owner_epoch(thread_id)?;
         match self.dir.symlink_metadata(Self::name(thread_id)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
             Err(error) => return Err(storage_error(error)),
@@ -418,6 +515,105 @@ impl FileLog {
     ) -> Result<(), ActorError> {
         let bytes = encode_facts(retained, MAX_LOG_BYTES, false)?;
         self.replace_log(thread_id, opened, &bytes)
+    }
+
+    /// Opt-in crash recovery for a `SIGKILL`-torn final JSONL line.
+    ///
+    /// Normal [`LogStore::read`] / [`LogStore::append`] remain strictly fail-closed.
+    /// This helper truncates ONLY an incomplete trailing line after verifying that
+    /// every preceding line parses as a valid, contiguous fact sequence; mid-file
+    /// corruption or oversized records still fail closed without modifying disk.
+    /// Returns `Ok(true)` if a torn tail was truncated, `Ok(false)` if the log was
+    /// already clean or absent.
+    pub fn recover_torn_tail(&self, thread_id: &str) -> Result<bool, ActorError> {
+        valid_thread(thread_id)?;
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        self.check_owner_epoch(thread_id)?;
+        let _writer = self.try_writer_fence()?;
+        let name = Self::name(thread_id);
+        let before = match self.dir.symlink_metadata(&name) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(storage_error(error)),
+        };
+        validate_regular(&before)?;
+        let opened = self.open_regular(&name, true)?;
+        same_generation(&before, &opened.metadata)?;
+        let mut raw = Vec::new();
+        (&opened.file)
+            .take(MAX_LOG_BYTES + 1)
+            .read_to_end(&mut raw)
+            .map_err(storage_error)?;
+        if raw.len() as u64 > MAX_LOG_BYTES || raw.len() as u64 != opened.metadata.len() {
+            return Err(storage_error("fact log changed or exceeded its byte limit"));
+        }
+        same_generation(
+            &opened.metadata,
+            &opened.file.metadata().map_err(storage_error)?,
+        )?;
+        if raw.is_empty() {
+            return Ok(false);
+        }
+        let validate_committed = |bytes: &[u8]| -> Result<(u64, HashSet<String>), ActorError> {
+            let text = std::str::from_utf8(bytes).map_err(storage_error)?;
+            let mut keys = HashSet::new();
+            let mut count = 0u64;
+            for line in text.lines() {
+                if line.is_empty() {
+                    return Err(storage_error("fact log contains an empty line"));
+                }
+                if count as usize == MAX_LOG_FACTS {
+                    return Err(storage_error("fact log fact-count limit exceeded"));
+                }
+                if line.len() > MAX_RECORD_BYTES {
+                    return Err(storage_error(RECORD_LIMIT));
+                }
+                let fact = parse_fact_json(line)?;
+                count += 1;
+                if fact.seq != count || !keys.insert(fact.key) {
+                    return Err(storage_error("invalid fact log sequence or duplicate key"));
+                }
+            }
+            Ok((count, keys))
+        };
+        // Only recover an incomplete final line (no trailing `\n` or trailing partial JSON).
+        if raw.ends_with(b"\n") {
+            validate_committed(&raw)?;
+            return Ok(false);
+        }
+        let Some(last_nl) = raw.iter().rposition(|&b| b == b'\n') else {
+            // Single line with zero preceding committed facts: keep if complete and valid.
+            if let Ok(text) = std::str::from_utf8(&raw) {
+                if !text.is_empty() && text.len() <= MAX_RECORD_BYTES {
+                    if let Ok(fact) = parse_fact_json(text) {
+                        if fact.seq == 1 {
+                            return Ok(false);
+                        }
+                        return Err(storage_error("invalid fact log sequence or duplicate key"));
+                    }
+                }
+            }
+            self.replace_log(thread_id, &opened, b"")?;
+            return Ok(true);
+        };
+        let prefix = &raw[..=last_nl];
+        let tail = &raw[last_nl + 1..];
+        let (count, keys) = validate_committed(prefix)?;
+        if let Ok(tail_text) = std::str::from_utf8(tail) {
+            if !tail_text.is_empty() && tail_text.len() <= MAX_RECORD_BYTES {
+                if let Ok(fact) = parse_fact_json(tail_text) {
+                    if fact.seq == count + 1 && !keys.contains(&fact.key) {
+                        return Ok(false);
+                    }
+                    return Err(storage_error("invalid fact log sequence or duplicate key"));
+                }
+            }
+        }
+        self.replace_log(thread_id, &opened, prefix)?;
+        Ok(true)
     }
 
     fn replace_log(
@@ -494,6 +690,7 @@ impl LogStore for FileLog {
             .lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        self.check_owner_epoch(thread_id)?;
         let _writer = self.prepare_writer_fence(thread_id)?;
         let opened = self.read_opened(thread_id, true)?;
         let current = opened
@@ -553,14 +750,85 @@ fn byte_limit_error(detail: impl Into<String>) -> ActorError {
 /// summary already carries. `tool.prepared` holds a workspace baseline per
 /// tool call, and every superseded summary repeats its kept tail, so these
 /// dominate a long run. Evidence of other kinds is never pruned.
-const SUMMARIZED_KINDS: [&str; 6] = [
+const SUMMARIZED_KINDS: [&str; 7] = [
     "user.message",
     "model.turn",
     "tool.prepared",
     "tool.result",
     "question.answered",
+    "confirmation.answered",
     ANCHOR_KIND,
 ];
+
+fn fact_workspace_child(fact: &Fact) -> Option<&str> {
+    fact.payload
+        .get("workspace_child")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+fn result_workspace_children(fact: &Fact) -> Vec<&str> {
+    if fact.kind != "tool.result" {
+        return Vec::new();
+    }
+    fact.payload
+        .get("receipt")
+        .and_then(|receipt| receipt.get("effects"))
+        .and_then(|effects| effects.get("unresolved_external_operations"))
+        .and_then(serde_json::Value::as_array)
+        .map(|ops| {
+            ops.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter_map(|op| op.strip_prefix("workspace-child:"))
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn result_binds_workspace_child(
+    fact: &Fact,
+    live_children: &std::collections::HashSet<&str>,
+) -> bool {
+    !live_children.is_empty()
+        && result_workspace_children(fact)
+            .into_iter()
+            .any(|id| live_children.contains(id))
+}
+
+/// Indices strictly before `anchor` that must survive pruning because a post-anchor
+/// `background.output` (`exited`) or `subagent.settled` references their workspace child.
+fn protected_pre_anchor_indices(
+    facts: &[Fact],
+    anchor: usize,
+    live_children: &std::collections::HashSet<&str>,
+) -> std::collections::HashSet<usize> {
+    let mut protected = std::collections::HashSet::new();
+    if live_children.is_empty() {
+        return protected;
+    }
+    let mut active_turn_start = None;
+    for (index, fact) in facts[..anchor].iter().enumerate() {
+        if fact.kind == "model.turn" {
+            active_turn_start = Some(index);
+        } else if matches!(
+            fact.kind.as_str(),
+            "user.message" | "compaction.done" | "turn.complete" | "turn.yielded"
+        ) {
+            active_turn_start = None;
+        }
+        if result_binds_workspace_child(fact, live_children) {
+            if let Some(turn_start) = active_turn_start {
+                for keep in turn_start..=index {
+                    protected.insert(keep);
+                }
+            } else {
+                protected.insert(index);
+            }
+        }
+    }
+    protected
+}
 
 pub(crate) fn is_summarized_fact_kind(kind: &str) -> bool {
     SUMMARIZED_KINDS.contains(&kind)
@@ -578,12 +846,48 @@ fn compacted_prefix(facts: &[Fact]) -> Result<Option<Vec<Fact>>, ActorError> {
         return Ok(None);
     };
     let mut retained_results = retained_result_payloads(&facts[..=anchor])?;
+    let pre_anchor_settled: std::collections::HashSet<&str> = facts[..anchor]
+        .iter()
+        .filter(|fact| {
+            (fact.kind == "background.output" && fact.payload["event"] == "exited")
+                || fact.kind == "subagent.settled"
+        })
+        .filter_map(fact_workspace_child)
+        .collect();
+    let mut live_post_anchor_children: std::collections::HashSet<&str> = facts[anchor..]
+        .iter()
+        .filter(|fact| {
+            (fact.kind == "background.output" && fact.payload["event"] == "exited")
+                || fact.kind == "subagent.settled"
+        })
+        .filter_map(fact_workspace_child)
+        .collect();
+    // Also protect pre-anchor background children that are still live (no exit
+    // or settlement fact anywhere before `anchor`) so their later settlement
+    // never trips `background-terminal-unbound`.
+    for fact in &facts[..anchor] {
+        for child_id in result_workspace_children(fact) {
+            if !pre_anchor_settled.contains(child_id) {
+                live_post_anchor_children.insert(child_id);
+            }
+        }
+    }
+    let protected = protected_pre_anchor_indices(facts, anchor, &live_post_anchor_children);
     let mut pruned = false;
     let retained = facts
         .iter()
         .enumerate()
         .map(|(index, fact)| {
-            if index < anchor && (is_summarized_fact_kind(&fact.kind) || fact.kind == PRUNED_KIND) {
+            let prunable_background =
+                matches!(fact.kind.as_str(), "background.output" | "subagent.settled")
+                    && fact_workspace_child(fact)
+                        .is_none_or(|id| !live_post_anchor_children.contains(id));
+            if index < anchor
+                && !protected.contains(&index)
+                && (is_summarized_fact_kind(&fact.kind)
+                    || fact.kind == PRUNED_KIND
+                    || prunable_background)
+            {
                 let payload = retained_results
                     .remove(&fact.seq)
                     .unwrap_or_else(|| serde_json::json!({}));

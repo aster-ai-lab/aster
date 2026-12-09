@@ -310,7 +310,17 @@ impl AsterCodeAgent {
         }
         // A rule the user chose "don't ask again" for in this workspace
         // skips the round-trip; see approval_learning for what can match.
-        if crate::approval_learning::is_previously_approved(workspace, tool_name, args) {
+        let previously_approved = {
+            let ws = workspace.to_path_buf();
+            let tool = tool_name.to_string();
+            let args_owned = args.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::approval_learning::is_previously_approved(&ws, &tool, &args_owned)
+            })
+            .await
+            .unwrap_or(false)
+        };
+        if previously_approved {
             tracing::debug!(tool = tool_name, "tool call approved by a learned rule");
             return ToolPermissionAnswer::Approved;
         }
@@ -389,15 +399,25 @@ impl AsterCodeAgent {
                         .get("command")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or_default();
-                    match crate::approval_learning::record_always_allowed_bash(workspace, command) {
-                        Ok(Some(rule)) => tracing::info!(
+                    let ws = workspace.to_path_buf();
+                    let cmd = command.to_string();
+                    match tokio::task::spawn_blocking(move || {
+                        crate::approval_learning::record_always_allowed_bash(&ws, &cmd)
+                    })
+                    .await
+                    {
+                        Ok(Ok(Some(rule))) => tracing::info!(
                             rule = %rule,
                             "learned a bash rule for this workspace"
                         ),
-                        Ok(None) => {}
-                        Err(error) => tracing::warn!(
+                        Ok(Ok(None)) => {}
+                        Ok(Err(error)) => tracing::warn!(
                             %error,
                             "could not persist the allow-always rule; it applies to this call only"
+                        ),
+                        Err(error) => tracing::warn!(
+                            %error,
+                            "allow-always rule persistence task failed; it applies to this call only"
                         ),
                     }
                 }

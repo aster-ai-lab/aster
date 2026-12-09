@@ -215,6 +215,16 @@ impl LlmClient for QuarkAccountClient {
             .await
     }
 
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+    ) -> Result<LlmResponse> {
+        self.perform(messages, system, tools, cancel_token).await
+    }
+
     async fn complete_streaming(
         &self,
         messages: &[Message],

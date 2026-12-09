@@ -10,6 +10,7 @@ pub mod http_sse;
 mod notifications;
 pub mod stdio;
 
+pub(crate) use stdio::LocalMcpProcessUnsettled;
 pub use stdio::SamplingHandler;
 pub mod streamable_http;
 

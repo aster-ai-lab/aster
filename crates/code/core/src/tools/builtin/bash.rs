@@ -1501,10 +1501,12 @@ async fn observe_detached_job(args: &serde_json::Value, ctx: &ToolContext) -> Op
             let workspace = ctx.workspace.clone();
             tokio::spawn(async move {
                 let mut guard = crate::porcelain::WorkspaceChildGuard::new(&job);
+                let mut poll_ms = 20_u64;
                 loop {
                     match crate::shell_session::poll(&session, &job) {
                         Ok(status) if status == "running" => {
-                            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                            tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await;
+                            poll_ms = (poll_ms * 2).min(250);
                         }
                         _ => break,
                     }

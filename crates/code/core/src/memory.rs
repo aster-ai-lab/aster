@@ -346,6 +346,7 @@ struct MemoryExtractionQueue {
 struct MemoryExtractionQueueState {
     tail: Option<oneshot::Receiver<()>>,
     tasks: VecDeque<MemoryExtractionTask>,
+    active_cancels: Vec<(String, String, tokio_util::sync::CancellationToken)>,
 }
 
 /// A FIFO ticket for one completed-turn extraction.
@@ -358,13 +359,25 @@ pub(crate) struct MemoryExtractionTicket {
     id: String,
     predecessor: Option<oneshot::Receiver<()>>,
     completion: Option<oneshot::Sender<()>>,
+    cancel: tokio_util::sync::CancellationToken,
     queue: Arc<MemoryExtractionQueue>,
 }
 
 impl MemoryExtractionTicket {
+    pub(crate) fn cancellation(&self) -> &tokio_util::sync::CancellationToken {
+        &self.cancel
+    }
+
     pub(crate) async fn wait_for_turn(&mut self) {
         if let Some(predecessor) = self.predecessor.take() {
-            let _ = predecessor.await;
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => {
+                    self.update(MemoryExtractionStatus::Cancelled, Some("cancelled".into()));
+                    return;
+                }
+                _ = predecessor => {}
+            }
         }
         self.update(MemoryExtractionStatus::Running, None);
     }
@@ -416,6 +429,14 @@ impl MemoryExtractionTicket {
 impl Drop for MemoryExtractionTicket {
     fn drop(&mut self) {
         self.update(MemoryExtractionStatus::Failed, Some("interrupted".into()));
+        {
+            let mut state = self
+                .queue
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.active_cancels.retain(|(id, _, _)| id != &self.id);
+        }
         if let Some(completion) = self.completion.take() {
             let _ = completion.send(());
         }
@@ -825,6 +846,7 @@ impl AgentMemory {
     pub(crate) fn enqueue_llm_extraction(&self, session_id: &str) -> MemoryExtractionTicket {
         let id = uuid::Uuid::new_v4().to_string();
         let (completion, receiver) = oneshot::channel();
+        let cancel = tokio_util::sync::CancellationToken::new();
         let predecessor = {
             let mut state = self
                 .extraction_queue
@@ -841,6 +863,9 @@ impl AgentMemory {
                 completed_ms: None,
                 summary: None,
             });
+            state
+                .active_cancels
+                .push((id.clone(), session_id.to_owned(), cancel.clone()));
             state.tail.replace(receiver)
         };
         self.extraction_queue.pending.fetch_add(1, Ordering::AcqRel);
@@ -848,7 +873,30 @@ impl AgentMemory {
             id,
             predecessor,
             completion: Some(completion),
+            cancel,
             queue: Arc::clone(&self.extraction_queue),
+        }
+    }
+
+    /// Cancel still-running background memory extractions belonging to
+    /// `session_id` (e.g. after session-close drain timeout), leaving sibling
+    /// sessions on a shared `AgentMemory` untouched.
+    pub(crate) fn cancel_llm_extractions_for_session(&self, session_id: &str) {
+        let tokens: Vec<tokio_util::sync::CancellationToken> = {
+            let state = self
+                .extraction_queue
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state
+                .active_cancels
+                .iter()
+                .filter(|(_, sid, _)| sid == session_id)
+                .map(|(_, _, token)| token.clone())
+                .collect()
+        };
+        for token in tokens {
+            token.cancel();
         }
     }
 

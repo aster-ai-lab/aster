@@ -5,6 +5,8 @@ use thiserror::Error;
 pub enum ActorError {
     #[error("fact log is busy in another instance")]
     LogBusy,
+    #[error("fact log owner epoch {actual} is stale (active epoch {active})")]
+    StaleOwnerEpoch { actual: u64, active: u64 },
     #[error("fact key {key} was reused with a different payload")]
     DuplicateFact { key: String },
     #[error("two components enabled transition {key}")]

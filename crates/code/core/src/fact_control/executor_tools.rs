@@ -568,7 +568,11 @@ impl ToolRunner for ExecutorTools {
                     result = &mut execution => break result,
                     _ = &mut deadline => {
                         invocation_cancel.cancel();
-                        let _ = (&mut execution).await;
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            &mut execution,
+                        )
+                        .await;
                         return Err(execution_timeout(tools.execution_started.unwrap_or(started), execution_limit));
                     }
                     _ = async {
@@ -578,7 +582,15 @@ impl ToolRunner for ExecutorTools {
                         }
                     } => {
                         invocation_cancel.cancel();
-                        break (&mut execution).await;
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            &mut execution,
+                        )
+                        .await
+                        {
+                            Ok(result) => break result,
+                            Err(_) => break Err(anyhow::anyhow!("tool execution did not settle after cancellation")),
+                        }
                     }
                     event = next_host_event(&mut bridged) => tools.emit(event).await,
                 }

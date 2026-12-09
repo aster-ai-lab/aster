@@ -389,13 +389,13 @@ async fn the_unattended_deadline_also_bounds_plan_generation() {
         let live = &sessions[id.0.as_ref()];
         (live.session.clone(), live.turn_queue.clone())
     };
-    let permit = queue.acquire_owned().await.unwrap();
+    let mut permit = Some(queue.acquire_owned().await.unwrap());
     let mut running = Box::pin(host.unattended_prompt(
         &id,
         &session,
         "Complete the explicit stages",
         0,
-        permit,
+        &mut permit,
         &unattended,
     ));
     let (_socket, _) = tokio::select! {

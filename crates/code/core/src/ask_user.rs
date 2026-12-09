@@ -170,11 +170,18 @@ pub fn answer(question_id: &str, text: &str) -> bool {
     false
 }
 
-/// Wait until [`answer`] stores text for `question_id`, or the run is cancelled.
+/// Hard ceiling for interactive question/form waits so abandoned elicitations
+/// cannot hold session leases indefinitely.
+pub(crate) const DEFAULT_INTERACTIVE_WAIT_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(30 * 60);
+
+/// Wait until [`answer`] stores text for `question_id`, the question is
+/// cancelled, the run is cancelled, or the safety timeout expires.
 pub async fn wait_for_answer(
     question_id: &str,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + DEFAULT_INTERACTIVE_WAIT_TIMEOUT;
     loop {
         let notified = answer_notify().notified();
         tokio::pin!(notified);
@@ -186,23 +193,35 @@ pub async fn wait_for_answer(
         {
             return Some(text);
         }
+        if matches!(
+            crate::elicitation::get(question_id),
+            Some(record) if record.phase == crate::elicitation::ElicitationPhase::Cancelled
+        ) {
+            return None;
+        }
         if cancel.is_cancelled() {
             let _ = crate::elicitation::cancel(question_id);
             return None;
         }
         tokio::select! {
-            _ = &mut notified => {}
+            biased;
             _ = cancel.cancelled() => {
                 let _ = crate::elicitation::cancel(question_id);
                 return None;
             }
+            _ = tokio::time::sleep_until(deadline) => {
+                let _ = crate::elicitation::cancel(question_id);
+                return None;
+            }
+            _ = &mut notified => {}
         }
     }
 }
 
-/// Cancellation no longer synthesizes an unanswered result.
+/// Mark the elicitation cancelled and wake any active [`wait_for_answer`] waiter.
 pub fn cancel(question_id: &str) -> bool {
     let _ = crate::elicitation::cancel(question_id);
+    answer_notify().notify_waiters();
     false
 }
 
@@ -353,5 +372,25 @@ mod tests {
         assert!(!is_permission_grant(
             &serde_json::json!({"permission_grant": false})
         ));
+    }
+
+    #[tokio::test]
+    async fn cancel_wakes_active_wait_for_answer_immediately() {
+        let cancel_token = tokio_util::sync::CancellationToken::new();
+        let question_id = format!("cancel-wake-{}", std::process::id());
+        crate::elicitation::begin(
+            &question_id,
+            crate::elicitation::ElicitationChannel::AskUser,
+        )
+        .unwrap();
+        let id = question_id.clone();
+        let waiter = tokio::spawn(async move { wait_for_answer(&id, &cancel_token).await });
+        tokio::task::yield_now().await;
+        assert!(!cancel(&question_id));
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+            .await
+            .expect("cancel must wake wait_for_answer without deadlocking")
+            .unwrap();
+        assert!(answer.is_none());
     }
 }

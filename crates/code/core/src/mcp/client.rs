@@ -240,7 +240,12 @@ impl McpClient {
                 let Some(client) = client.upgrade() else {
                     break;
                 };
-                match client.list_tools().await {
+                let refreshed = tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    result = client.list_tools() => result,
+                };
+                match refreshed {
                     Ok(tools) => {
                         tracing::debug!(
                             server = %client.name,

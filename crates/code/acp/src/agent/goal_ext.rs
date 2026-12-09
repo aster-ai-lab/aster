@@ -411,7 +411,7 @@ impl AsterCodeAgent {
         session: &AgentSession,
         op: crate::goal::GoalOp,
         generation: u64,
-        turn_permit: OwnedMutexGuard<()>,
+        turn_permit: &mut Option<OwnedMutexGuard<()>>,
         observation: Option<&crate::run_observation::Binding>,
     ) -> acp::Result<acp::PromptResponse> {
         let key = session_id.0.to_string();
@@ -514,12 +514,13 @@ impl AsterCodeAgent {
             )
             .await;
             if !bound.tick {
-                drop(turn_permit);
                 return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
             }
             let mut last_report = bound.reply;
-            let mut turn_permit = Some(turn_permit);
             loop {
+                if self.turn_was_cancelled(&key, generation).await {
+                    return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
+                }
                 let language = self.goal_language(session_id).await;
                 let command = match crate::goal::bound_goal_step(session)
                     .await
@@ -528,7 +529,6 @@ impl AsterCodeAgent {
                     crate::goal::BoundGoalStep::Advance(command) => command,
                     crate::goal::BoundGoalStep::Finished
                     | crate::goal::BoundGoalStep::Stopped(_) => {
-                        drop(turn_permit.take());
                         self.emit_goal_plan(session_id, session, false).await;
                         let report = crate::goal::bound_slice_report(session, None, language)
                             .await
@@ -545,21 +545,20 @@ impl AsterCodeAgent {
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                 };
-                let permit = match turn_permit.take() {
-                    Some(permit) => permit,
-                    None => {
-                        return Err(
-                            acp::Error::invalid_params().data("goal slice lost its turn permit")
-                        );
-                    }
-                };
+                if self.turn_was_cancelled(&key, generation).await {
+                    return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
+                }
+                if turn_permit.is_none() {
+                    return Err(
+                        acp::Error::invalid_params().data("goal slice lost its turn permit")
+                    );
+                }
                 let (run_id, response, returned_permit) = match session
                     .stream_goal_tick(&command)
                     .await
                     .map_err(|error| core_error_to_acp(&error, language))?
                 {
                     aster_core::GoalTickStream::Decided(decision) => {
-                        drop(permit);
                         self.emit_goal_plan(session_id, session, false).await;
                         self.emit_goal_status_for_session(
                             session_id,
@@ -572,7 +571,6 @@ impl AsterCodeAgent {
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Replayed(snapshot) => {
-                        drop(permit);
                         self.emit_goal_plan(session_id, session, false).await;
                         let report =
                             crate::goal::bound_slice_report(session, Some(&snapshot.id), language)
@@ -589,6 +587,9 @@ impl AsterCodeAgent {
                         return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
                     }
                     aster_core::GoalTickStream::Started(stream) => {
+                        let permit = turn_permit.take().ok_or_else(|| {
+                            acp::Error::invalid_params().data("goal slice lost its turn permit")
+                        })?;
                         self.emit_goal_plan(session_id, session, true).await;
                         self.emit_text(session_id, "\n\n", false).await;
                         let run_id = stream.run.as_ref().map(|run| run.id().to_string());
@@ -603,11 +604,15 @@ impl AsterCodeAgent {
                                 observation,
                                 "",
                                 None,
+                                None,
                             )
                             .await;
                         (run_id, response, returned_permit)
                     }
                 };
+                // Restore `turn_permit` immediately BEFORE any fallible `?`
+                // return so `protocol.rs` always holds the permit through `finish_prompt()`.
+                *turn_permit = returned_permit;
                 // The automatic loop does not start another slice after a
                 // failure. Close a known-outcome orphan first so the status
                 // below is not stranded on "review the execution record".
@@ -629,7 +634,7 @@ impl AsterCodeAgent {
                     && response
                         .as_ref()
                         .is_ok_and(|r| r.stop_reason != acp::StopReason::Cancelled)
-                    && returned_permit.is_some()
+                    && turn_permit.is_some()
                     && report.can_advance;
                 self.emit_goal_plan(session_id, session, will_continue)
                     .await;
@@ -643,16 +648,17 @@ impl AsterCodeAgent {
                 )
                 .await;
                 let response = response?;
-                if response.stop_reason == acp::StopReason::Cancelled {
-                    return Ok(response);
+                if response.stop_reason == acp::StopReason::Cancelled
+                    || self.turn_was_cancelled(&key, generation).await
+                {
+                    return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
                 }
                 if !self.sessions.lock().await.contains_key(&key) {
                     return Ok(response);
                 }
-                let Some(next_permit) = returned_permit else {
+                if turn_permit.is_none() {
                     return Ok(response);
-                };
-                turn_permit = Some(next_permit);
+                }
             }
         }
         let applied = crate::goal::apply_session_goal(session, op)
@@ -674,24 +680,28 @@ impl AsterCodeAgent {
             .await;
         }
         if let Some(model_prompt) = applied.model_prompt {
-            return self
+            let permit = turn_permit
+                .take()
+                .ok_or_else(|| acp::Error::invalid_params().data("goal turn lost its permit"))?;
+            let (result, returned) = self
                 .stream_turn(
                     session_id,
                     session,
                     &model_prompt,
                     &[],
                     generation,
-                    turn_permit,
+                    permit,
                     observation,
                     None,
                     None,
                     None,
                     false,
+                    None,
                 )
-                .await
-                .0;
+                .await;
+            *turn_permit = returned;
+            return result;
         }
-        drop(turn_permit);
         Ok(acp::PromptResponse::new(acp::StopReason::EndTurn))
     }
 

@@ -76,7 +76,8 @@ async fn stdio_write_stall_ends_connection_when_saturated_input_hides_eof() {
             drop(peer_input);
 
             let (_peer_output, output) = tokio::io::duplex(16);
-            let (mut output, _, monitor) = stdio_output::monitor(output, Duration::from_millis(50));
+            let (mut output, _, monitor, _) =
+                stdio_output::monitor(output, Duration::from_millis(50));
             let result = tokio::time::timeout(
                 Duration::from_secs(3),
                 wait_for_stdio(
@@ -105,7 +106,7 @@ async fn stdio_write_progress_resets_stall_deadline() {
     let (_input_alive, input_closed) = oneshot::channel();
     let (mut peer, output) = tokio::io::duplex(1);
     let idle_limit = Duration::from_millis(250);
-    let (mut output, _, monitor) = stdio_output::monitor(output, idle_limit);
+    let (mut output, _, monitor, _) = stdio_output::monitor(output, idle_limit);
     let started = tokio::time::Instant::now();
     let (result, bytes) = tokio::join!(
         wait_for_stdio(
@@ -138,7 +139,7 @@ async fn stdio_flush_failure_ends_connection_with_no_more_requests() {
     let (peer, output) = tokio::io::duplex(64);
     drop(peer);
     let output = tokio::io::BufWriter::new(output);
-    let (mut output, _, monitor) = stdio_output::monitor(output, STDIO_WRITE_STALL_LIMIT);
+    let (mut output, _, monitor, _) = stdio_output::monitor(output, STDIO_WRITE_STALL_LIMIT);
     let sent = std::cell::Cell::new(false);
     let result = tokio::time::timeout(
         Duration::from_secs(1),

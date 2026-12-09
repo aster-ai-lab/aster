@@ -99,19 +99,25 @@ impl Tool for AskUserTool {
             options: event.options.clone(),
         })
         .unwrap_or_else(|error| serde_json::json!({ "kind": "text", "text": error.to_string() }));
-        let log = match aster_effect::FileLog::open(crate::session_folder::effect_log_dir(
-            &ctx.workspace,
-            session_id,
-        )) {
-            Ok(log) => log,
-            Err(error) => {
-                let _ = crate::elicitation::cancel(&event.question_id);
-                ask_user::rollback_budget_slot(budget_run_id);
-                return Ok(ToolOutput::error(error.to_string()));
+        let owned_log;
+        let log: &aster_effect::FileLog = match ctx.fact_log.as_deref() {
+            Some(existing) => existing,
+            None => {
+                owned_log = match aster_effect::FileLog::open(
+                    crate::session_folder::effect_log_dir(&ctx.workspace, session_id),
+                ) {
+                    Ok(log) => log,
+                    Err(error) => {
+                        let _ = crate::elicitation::cancel(&event.question_id);
+                        ask_user::rollback_budget_slot(budget_run_id);
+                        return Ok(ToolOutput::error(error.to_string()));
+                    }
+                };
+                &owned_log
             }
         };
         if let Err(error) = aster_effect::LogStore::append(
-            &log,
+            log,
             &thread,
             &[aster_effect::NewFact {
                 kind: "model.turn".into(),

@@ -99,9 +99,14 @@ impl<W> RetryTransientWrite<W> {
         let deadline = Instant::now() + self.backoff;
         self.backoff = next_backoff(self.backoff);
         let mut delay = Box::pin(sleep_until(deadline));
-        // Register the waker for this sleep; ignore the first Pending.
-        let _ = delay.as_mut().poll(cx);
-        self.delay = Some(delay);
+        // Register the waker for this sleep. If the timer already elapsed on the
+        // first poll (e.g. timer-wheel jitter on a 1ms backoff), wake immediately
+        // instead of parking `Poll::Pending` with no registered waker.
+        if delay.as_mut().poll(cx).is_ready() {
+            cx.waker().wake_by_ref();
+        } else {
+            self.delay = Some(delay);
+        }
     }
 
     fn clear_backoff(&mut self) {
@@ -284,8 +289,11 @@ impl<R> RetryTransientRead<R> {
         let deadline = Instant::now() + self.backoff;
         self.backoff = next_backoff(self.backoff);
         let mut delay = Box::pin(sleep_until(deadline));
-        let _ = delay.as_mut().poll(cx);
-        self.delay = Some(delay);
+        if delay.as_mut().poll(cx).is_ready() {
+            cx.waker().wake_by_ref();
+        } else {
+            self.delay = Some(delay);
+        }
     }
 
     fn clear_backoff(&mut self) {
@@ -507,5 +515,25 @@ mod tests {
             err.to_string(),
             "Resource temporarily unavailable (os error 35)"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn multithread_transient_backoff_never_loses_wakeup() {
+        for _ in 0..32 {
+            let hits = Arc::new(AtomicUsize::new(0));
+            let flaky_r = FlakyRead {
+                fails_left: 2,
+                data: b"ok\n".to_vec(),
+                pos: 0,
+                would_block_hits: Arc::clone(&hits),
+            };
+            let mut reader = RetryTransientRead::new(flaky_r);
+            let mut buf = Vec::new();
+            tokio::time::timeout(Duration::from_secs(2), reader.read_to_end(&mut buf))
+                .await
+                .expect("read retry must not lose wakeup")
+                .expect("read ok");
+            assert_eq!(buf, b"ok\n");
+        }
     }
 }

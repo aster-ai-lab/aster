@@ -825,22 +825,38 @@ impl crate::agent::TurnEngine {
                         match event {
                             Some(crate::llm::StreamEvent::TextDelta(text)) => {
                                 if let Some(tx) = event_tx {
-                                    tx.send(AgentEvent::TextDelta { text }).await.ok();
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancel_token.cancelled() => anyhow::bail!("Operation cancelled by user"),
+                                        _ = tx.send(AgentEvent::TextDelta { text }) => {}
+                                    }
                                 }
                             }
                             Some(crate::llm::StreamEvent::ReasoningDelta(text)) => {
                                 if let Some(tx) = event_tx {
-                                    tx.send(AgentEvent::ReasoningDelta { text }).await.ok();
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancel_token.cancelled() => anyhow::bail!("Operation cancelled by user"),
+                                        _ = tx.send(AgentEvent::ReasoningDelta { text }) => {}
+                                    }
                                 }
                             }
                             Some(crate::llm::StreamEvent::ToolUseStart { id, name }) => {
                                 if let Some(tx) = event_tx {
-                                    tx.send(AgentEvent::ToolStart { id, name }).await.ok();
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancel_token.cancelled() => anyhow::bail!("Operation cancelled by user"),
+                                        _ = tx.send(AgentEvent::ToolStart { id, name }) => {}
+                                    }
                                 }
                             }
                             Some(crate::llm::StreamEvent::ToolUseInputDelta { id, delta }) => {
                                 if let Some(tx) = event_tx {
-                                    tx.send(AgentEvent::ToolInputDelta { id, delta }).await.ok();
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancel_token.cancelled() => anyhow::bail!("Operation cancelled by user"),
+                                        _ = tx.send(AgentEvent::ToolInputDelta { id, delta }) => {}
+                                    }
                                 }
                             }
                             Some(crate::llm::StreamEvent::Done(resp)) => {
@@ -871,7 +887,7 @@ impl crate::agent::TurnEngine {
         tokio::select! {
             biased;
             _ = cancel_token.cancelled() => anyhow::bail!("Operation cancelled by user"),
-            response = llm_client.complete(messages, system, tools) => response,
+            response = llm_client.complete_cancellable(messages, system, tools, cancel_token.clone()) => response,
         }
     }
 
@@ -908,7 +924,8 @@ impl crate::agent::TurnEngine {
                     .map(|tool| tool.name.clone())
                     .collect(),
             });
-            let _ = he.fire(&event).await;
+            let cancel = self.tool_context.cancellation_token();
+            let _ = he.fire_outcome_cancellable(&event, &cancel).await;
         }
     }
 
@@ -949,7 +966,8 @@ impl crate::agent::TurnEngine {
                 },
                 duration_ms,
             });
-            let _ = he.fire(&event).await;
+            let cancel = self.tool_context.cancellation_token();
+            let _ = he.fire_outcome_cancellable(&event, &cancel).await;
         }
     }
 

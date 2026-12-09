@@ -796,6 +796,7 @@ fn after_input(state: SchedulerState, config: &HarnessConfig) -> SchedulerState 
         assistant: None,
         pending_call: None,
         pending_question: None,
+        queued: Vec::new(),
         ..state
     }
 }

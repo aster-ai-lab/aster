@@ -78,7 +78,8 @@ async fn reconnect_reports_healthy_load_before_stalled_load_times_out() {
             .unwrap(),
         Some(ReconnectUpdate::Loaded {
             agent_id: AgentId(1),
-            result: Ok(_)
+            result: Ok(_),
+            ..
         })
     ));
     assert!(updates_rx.try_recv().is_err());
@@ -87,7 +88,7 @@ async fn reconnect_reports_healthy_load_before_stalled_load_times_out() {
     tokio::time::advance(RECONNECT_REQUEST_TIMEOUT + Duration::from_millis(1)).await;
     assert!(matches!(
         updates_rx.recv().await,
-        Some(ReconnectUpdate::Loaded { agent_id: AgentId(0), result: Err(reason) })
+        Some(ReconnectUpdate::Loaded { agent_id: AgentId(0), result: Err(reason), .. })
             if reason.contains("timed out")
     ));
     assert!(
@@ -141,4 +142,63 @@ fn reconnect_keeps_failed_queue_parked_and_ignores_stale_success() {
         [Effect::SendPrompt { agent_id: AgentId(0), text, .. }] if text == "held draft"
     ));
     assert_eq!(app.agents[&id].session.queue_len(), 0);
+}
+
+#[test]
+fn failed_reload_schedules_backoff_retry_and_drains_background_tab_on_recovery() {
+    let mut app = crate::app::app_view::tests::test_app();
+    let active_id = AgentId(0);
+    let bg_id = AgentId(1);
+    app.active_view = ActiveView::Agent(active_id);
+    app.agents.insert(
+        active_id,
+        crate::test_util::make_agent_view(Some("s0"), "/work"),
+    );
+    let mut bg = crate::test_util::make_agent_view(Some("s1"), "/work");
+    bg.session.id = bg_id;
+    bg.session.enqueue_prompt("bg queued".to_owned());
+    bg.begin_session_reload(1);
+    app.agents.insert(bg_id, bg);
+
+    assert!(
+        apply_reconnect_load(&mut app, bg_id, 1, Err("reload timed out".to_owned())).is_empty()
+    );
+    assert!(app.agents[&bg_id].session_reload_failed);
+    let retry_at = app.agents[&bg_id]
+        .session_reload_retry_at
+        .expect("backoff retry must be scheduled");
+    assert!(
+        app.needs_animation(),
+        "scheduled reload retry must keep animation tick alive"
+    );
+
+    let effects = reconcile_overdue_reload_retries(&mut app, retry_at)
+        .expect("overdue retry must emit RetrySessionReload");
+    let retry_gen = match effects.as_slice() {
+        [
+            Effect::RetrySessionReload {
+                agent_id,
+                generation,
+                ..
+            },
+        ] => {
+            assert_eq!(*agent_id, bg_id);
+            *generation
+        }
+        other => panic!("expected RetrySessionReload, got {other:?}"),
+    };
+    let effects = apply_reconnect_load(
+        &mut app,
+        bg_id,
+        retry_gen,
+        Ok(acp::LoadSessionResponse::new()),
+    );
+    assert!(!app.agents[&bg_id].session_reload_failed);
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::SendPrompt { agent_id, text, .. }] if *agent_id == bg_id && text == "bg queued"
+        ),
+        "background tab must drain queued prompts once reload recovers, got {effects:?}"
+    );
 }

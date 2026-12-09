@@ -533,6 +533,41 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::RetrySessionReload {
+            agent_id,
+            generation,
+            session_id,
+            cwd,
+            meta,
+        } => {
+            let tx = acp_tx.clone();
+            tasks.spawn(async move {
+                let result = tokio::time::timeout(
+                    crate::app::event_loop::RECONNECT_REQUEST_TIMEOUT,
+                    async {
+                        let mcp_servers = discover_mcp_servers(cwd.clone()).await;
+                        let load_req = acp::LoadSessionRequest::new(session_id.clone(), cwd)
+                            .mcp_servers(mcp_servers)
+                            .meta(meta.as_object().cloned());
+                        acp_send(load_req, &tx).await
+                    },
+                )
+                .await;
+                let result = match result {
+                    Ok(Ok(response)) => Ok(response),
+                    Ok(Err(error)) => Err(sanitize_user_error(&error.to_string())),
+                    Err(_) => Err(
+                        "Session reload timed out. Kept the existing transcript.".to_owned(),
+                    ),
+                };
+                TaskResult::SessionReloadRetried {
+                    agent_id,
+                    session_id,
+                    generation,
+                    result,
+                }
+            });
+        }
         Effect::LoadSession { agent_id, session_id, session_cwd, chat_kind } => {
             let tx = acp_tx.clone();
             let mut meta = session_flags.to_meta();
@@ -1831,10 +1866,21 @@ pub(crate) fn execute(
                             .expect("serialize compact params")
                             .into(),
                     );
-                    let result = acp_send(req, &tx).await;
+                    let result = match tokio::time::timeout(
+                        std::time::Duration::from_secs(300),
+                        acp_send(req, &tx),
+                    )
+                    .await
+                    {
+                        Ok(res) => res.map(|_| ()).map_err(|e| compact_error(&e)),
+                        Err(_) => Err(helpers::CompactError {
+                            cancelled: false,
+                            message: "Compaction timed out after 5 minutes.".to_string(),
+                        }),
+                    };
                     TaskResult::CompactComplete {
                         agent_id,
-                        result: result.map(|_| ()).map_err(|e| compact_error(&e)),
+                        result,
                     }
                 });
         }
@@ -2006,24 +2052,32 @@ pub(crate) fn execute(
                             model_id.clone(),
                         )
                         .meta(meta);
-                    let result = acp_send(req, &tx)
-                        .await
-                        .map(|response| {
+                    let result = match tokio::time::timeout(
+                        std::time::Duration::from_secs(120),
+                        acp_send(req, &tx),
+                    )
+                    .await
+                    {
+                        Ok(Ok(response)) => Ok(
                             response.meta.as_ref().and_then(|meta| meta.get("reasoningEffort")).and_then(|value| value.as_str()).map(|token| token.parse().ok()).unwrap_or(effort)
-                        })
-                        .map_err(|e| {
+                        ),
+                        Ok(Err(e)) => {
                             use aster_shell::agent::config::ModelSwitchIncompatibleAgentError;
                             if let Some(typed) = ModelSwitchIncompatibleAgentError::from_acp_error(
                                 &e,
                             ) {
-                                SwitchModelError::IncompatibleAgent {
+                                Err(SwitchModelError::IncompatibleAgent {
                                     error: typed,
                                     prev_model_id: prev_model_id.clone(),
-                                }
+                                })
                             } else {
-                                SwitchModelError::Other(sanitize_user_error(&e.to_string()))
+                                Err(SwitchModelError::Other(sanitize_user_error(&e.to_string())))
                             }
-                        });
+                        }
+                        Err(_) => Err(SwitchModelError::Other(
+                            "Model switch timed out.".to_owned(),
+                        )),
+                    };
                     let effective_effort = result.as_ref().ok().copied().flatten();
                     if result.is_ok() && crate::app::aster_active()
                         && let Err(error) = crate::acp::model_preferences::persist_session(&cwd, session_id, &model_id, effective_effort).await
@@ -4917,18 +4971,31 @@ pub(crate) fn execute(
                         } else {
                             None
                         };
-                        return match crate::acp::prefix_fork::fork(
-                            &tx, &sid_str, &parent_cwd, new_session_id.as_deref(), source_load,
-                        ).await {
-                            Ok(child) => TaskResult::ForkSessionReady {
+                        return match tokio::time::timeout(
+                            helpers::session_rpc_timeout(),
+                            crate::acp::prefix_fork::fork(
+                                &tx,
+                                &sid_str,
+                                &parent_cwd,
+                                new_session_id.as_deref(),
+                                source_load,
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(child)) => TaskResult::ForkSessionReady {
                                 agent_id,
                                 new_session_id: acp::SessionId::new(child),
                                 cwd: parent_cwd,
                                 parent_session_id,
                             },
-                            Err(error) => TaskResult::ForkSessionFailed {
+                            Ok(Err(error)) => TaskResult::ForkSessionFailed {
                                 agent_id,
                                 error: sanitize_user_error(&format!("fork failed: {error}")),
+                            },
+                            Err(_) => TaskResult::ForkSessionFailed {
+                                agent_id,
+                                error: "fork timed out waiting for the agent".to_owned(),
                             },
                         };
                     }
@@ -4955,7 +5022,7 @@ pub(crate) fn execute(
                             .expect("serialize fork params")
                             .into(),
                     );
-                    match acp_send(req, &tx).await {
+                    match helpers::acp_send_bounded(req, &tx, "Session fork").await {
                         Ok(resp) => {
                             if let Some(err) = crate::app::session_startup::fork_response_error(
                                 resp.0.get(),
@@ -5324,8 +5391,15 @@ pub(crate) async fn probe_prompt_completion(
     use actions::PromptCompletionProbeError::{TimedOut, Unavailable};
 
     #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Reply {
         completion: Option<Box<serde_json::value::RawValue>>,
+        #[serde(default)]
+        session_state: Option<String>,
+        #[serde(default)]
+        active_prompt_id: Option<String>,
+        #[serde(default)]
+        durable_state: Option<String>,
     }
     let params = serde_json::value::to_raw_value(&serde_json::json!({
         "sessionId": session_id.0.as_ref(),
@@ -5336,10 +5410,45 @@ pub(crate) async fn probe_prompt_completion(
     let response = tokio::time::timeout(std::time::Duration::from_secs(2), acp_send(request, tx))
         .await
         .map_err(|_| TimedOut)?
-        .map_err(|_| Unavailable)?;
-    serde_json::from_str::<Reply>(response.0.get())
-        .map(|reply| reply.completion)
-        .map_err(|_| Unavailable)
+        .map_err(|err| {
+            // Only permanently stop polling when the server genuinely lacks the RPC;
+            // transient channel or internal errors stay retryable.
+            if err.code == acp::ErrorCode::MethodNotFound {
+                Unavailable
+            } else {
+                TimedOut
+            }
+        })?;
+    let reply = serde_json::from_str::<Reply>(response.0.get()).map_err(|_| Unavailable)?;
+    if reply.completion.is_some() {
+        return Ok(reply.completion);
+    }
+    if reply.session_state.as_deref() == Some("idle")
+        && reply.active_prompt_id.as_deref() != Some(prompt_id)
+    {
+        let (stop_reason, error_message) = match reply.durable_state.as_deref() {
+            Some("recovery_required") => (
+                "error",
+                Some("The previous turn ended with an unresolved tool call."),
+            ),
+            Some("resumable") => (
+                "error",
+                Some("The previous turn was interrupted before completing."),
+            ),
+            _ => ("end_turn", None),
+        };
+        let mut payload = serde_json::json!({
+            "sessionId": session_id.0.as_ref(),
+            "promptId": prompt_id,
+            "stopReason": stop_reason,
+        });
+        if let (Some(msg), Some(obj)) = (error_message, payload.as_object_mut()) {
+            obj.insert("agentResult".into(), serde_json::Value::String(msg.into()));
+        }
+        let raw = serde_json::value::to_raw_value(&payload).map_err(|_| Unavailable)?;
+        return Ok(Some(raw));
+    }
+    Ok(None)
 }
 
 /// Fetch session info from ACP via `aster/session/info`.

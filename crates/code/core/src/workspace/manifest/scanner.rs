@@ -175,7 +175,10 @@ fn command_stdout_cancellable(
     let mut process_group =
         crate::tools::process::ProcessGroupGuard::for_process_id(Some(child.id()));
     let mut stdout = child.stdout.take()?;
-    let reader = thread::spawn(move || crate::git::read_git_output_bounded(&mut stdout));
+    let (reader_tx, reader_rx) = std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = reader_tx.send(crate::git::read_git_output_bounded(&mut stdout));
+    });
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -183,7 +186,7 @@ fn command_stdout_cancellable(
             process_group.kill();
             let _ = child.kill();
             let _ = child.wait();
-            let _ = reader.join();
+            let _ = reader_rx.recv_timeout(Duration::from_millis(250));
             return None;
         }
         match child.try_wait() {
@@ -193,14 +196,14 @@ fn command_stdout_cancellable(
                 process_group.kill();
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                let _ = reader_rx.recv_timeout(Duration::from_millis(250));
                 return None;
             }
             Err(_) => {
                 process_group.kill();
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                let _ = reader_rx.recv_timeout(Duration::from_millis(250));
                 return None;
             }
         }
@@ -208,7 +211,7 @@ fn command_stdout_cancellable(
     // Manifest discovery does not own a background service. Terminate any
     // helper that survived the direct Git process before joining its pipes.
     process_group.kill();
-    let stdout = reader.join().ok()?.ok()?;
+    let stdout = reader_rx.recv_timeout(Duration::from_secs(2)).ok()?.ok()?;
     Some((status, stdout))
 }
 

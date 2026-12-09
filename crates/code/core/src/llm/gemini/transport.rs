@@ -74,7 +74,19 @@ impl LlmClient for GeminiClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
     ) -> Result<LlmResponse> {
-        self.complete_native(messages, system, tools, None).await
+        self.complete_native(messages, system, tools, None, CancellationToken::new())
+            .await
+    }
+
+    async fn complete_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel: CancellationToken,
+    ) -> Result<LlmResponse> {
+        self.complete_native(messages, system, tools, None, cancel)
+            .await
     }
 
     async fn complete_structured(
@@ -84,7 +96,25 @@ impl LlmClient for GeminiClient {
         tools: &[ToolDefinition],
         directive: &structured::StructuredDirective,
     ) -> Result<LlmResponse> {
-        self.complete_native(messages, system, tools, Some(directive))
+        self.complete_native(
+            messages,
+            system,
+            tools,
+            Some(directive),
+            CancellationToken::new(),
+        )
+        .await
+    }
+
+    async fn complete_structured_cancellable(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        directive: &structured::StructuredDirective,
+        cancel: CancellationToken,
+    ) -> Result<LlmResponse> {
+        self.complete_native(messages, system, tools, Some(directive), cancel)
             .await
     }
 
@@ -119,18 +149,48 @@ impl GeminiClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
         directive: Option<&structured::StructuredDirective>,
+        cancel: CancellationToken,
     ) -> Result<LlmResponse> {
         let body = self
             .request(messages, system, tools, directive)
             .map_err(request_error)?;
         let url = self.endpoint(false).map_err(request_error)?;
         let started = Instant::now();
-        let cancel = CancellationToken::new();
-        let _guard = cancel.clone().drop_guard();
-        let mut response = self.send(&url, &body, cancel.clone()).await?;
+        let request_cancel = cancel.child_token();
+        let _guard = request_cancel.clone().drop_guard();
+        let deadline =
+            tokio::time::Instant::now() + crate::llm::http::DEFAULT_NON_STREAMING_HTTP_TIMEOUT;
+        let mut response =
+            tokio::time::timeout_at(deadline, self.send(&url, &body, request_cancel.clone()))
+                .await
+                .map_err(|_| {
+                    anyhow::Error::new(crate::llm::HttpClientError::transport(
+                        "Gemini non-streaming request",
+                        "request timed out",
+                    ))
+                })??;
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.byte_stream.next().await {
-            let chunk = chunk?;
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                _ = request_cancel.cancelled() => {
+                    return Err(anyhow::Error::new(
+                        crate::llm::HttpClientError::cancelled("Gemini response body"),
+                    ));
+                }
+                next = tokio::time::timeout_at(deadline, response.byte_stream.next()) => match next {
+                    Ok(Some(chunk)) => chunk?,
+                    Ok(None) => break,
+                    Err(_) => {
+                        return Err(anyhow::Error::new(
+                            crate::llm::HttpClientError::transport(
+                                "Gemini response body",
+                                "response body timed out",
+                            ),
+                        ));
+                    }
+                },
+            };
             if bytes.len().saturating_add(chunk.len()) > MAX_BODY_BYTES {
                 return Err(GeminiError::Invalid("Gemini response exceeds byte limit").into());
             }

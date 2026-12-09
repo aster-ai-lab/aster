@@ -231,8 +231,9 @@ pub(crate) async fn create_worktree(
             .map_err(|e| create_failure(&e.to_string()))?
             .into(),
     );
-    let resp = acp_send(req, acp_tx)
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(300), acp_send(req, acp_tx))
         .await
+        .map_err(|_| create_failure("Worktree creation timed out after 5m"))?
         .map_err(|e| create_failure(&e.to_string()))?;
     parse_create_response(resp.0.get(), source_cwd).map_err(|d| create_failure(&d))
 }

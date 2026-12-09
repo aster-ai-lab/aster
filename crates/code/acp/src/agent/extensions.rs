@@ -400,20 +400,13 @@ impl AsterCodeAgent {
     pub(super) async fn replay_loaded_transcript(
         &self,
         session_id: &acp::SessionId,
-        session: &AgentSession,
+        session: &Arc<AgentSession>,
     ) -> acp::Result<()> {
-        let mut cursor = None;
-        let mut entries = Vec::new();
-        loop {
-            let page = session
-                .transcript_page(aster_core::store::TranscriptPageRequest { cursor, limit: 256 })
-                .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
-            entries.extend(page.entries);
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
+        let session_for_read = Arc::clone(session);
+        let entries = tokio::task::spawn_blocking(move || session_for_read.transcript_entries())
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         for entry in entries {
             for notification in transcript_replay_notifications(session_id, &entry)? {
                 match notification {
@@ -435,12 +428,14 @@ impl AsterCodeAgent {
     async fn replay_loaded_plan(
         &self,
         session_id: &acp::SessionId,
-        session: &AgentSession,
+        session: &Arc<AgentSession>,
     ) -> acp::Result<()> {
         use aster_core::goal_control::GoalState;
 
-        let definition = session
-            .goal_definition()
+        let session_for_goal = Arc::clone(session);
+        let definition = tokio::task::spawn_blocking(move || session_for_goal.goal_definition())
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         let plan = session
             .plan_projection()
@@ -605,6 +600,14 @@ impl AsterCodeAgent {
             sessions.remove(session_id)
         };
         let workspace = live.as_ref().map(|live| live.workspace.clone());
+        // Wake any in-flight prompt waiting on form/permission before closing
+        // the session or removing generation entries so it cannot become
+        // permanently uncancellable.
+        self.cancelled_generation
+            .lock()
+            .await
+            .insert(session_id.to_string(), u64::MAX);
+        self.turn_cancel.notify_waiters();
         if let Some(live) = live {
             live.session.close().await;
         }
@@ -624,16 +627,29 @@ impl AsterCodeAgent {
         self.turn_generation.lock().await.remove(session_id);
         self.cancelled_generation.lock().await.remove(session_id);
         let mut failures = Vec::new();
-        if let Some(workspace) = workspace.as_deref() {
-            if let Err(error) = remove_fact_log(workspace, session_id) {
-                failures.push(error);
+        let ws_for_rm = workspace.clone();
+        let cwd_for_rm = cwd.map(std::path::PathBuf::from);
+        let sid_for_rm = session_id.to_string();
+        let fs_failures = tokio::task::spawn_blocking(move || {
+            let mut errs = Vec::new();
+            if let Some(workspace) = ws_for_rm.as_deref() {
+                if let Err(error) = remove_fact_log(workspace, &sid_for_rm) {
+                    errs.push(error);
+                }
             }
-        }
-        if let Some(cwd) = cwd.as_deref() {
-            if let Err(error) = remove_fact_log(std::path::Path::new(cwd), session_id) {
-                failures.push(error);
+            if let Some(cwd) = cwd_for_rm.as_deref() {
+                if let Err(error) = remove_fact_log(cwd, &sid_for_rm) {
+                    errs.push(error);
+                }
             }
-        }
+            if let Err(error) = remove_recorded_session(&sid_for_rm) {
+                errs.push(error);
+            }
+            errs
+        })
+        .await
+        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        failures.extend(fs_failures);
         use aster_core::store::{FileSessionStore, SessionStore};
         let directory =
             Self::interactive_session_store_dir(self.launch.config.sessions_dir.as_deref());
@@ -649,9 +665,6 @@ impl AsterCodeAgent {
                 }
                 Err(error) => failures.push(format!("open session snapshot store: {error}")),
             }
-        }
-        if let Err(error) = remove_recorded_session(session_id) {
-            failures.push(error);
         }
         if !failures.is_empty() {
             return Err(acp::Error::internal_error().data(failures.join("; ")));

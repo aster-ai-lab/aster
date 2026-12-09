@@ -107,13 +107,11 @@ impl AsterCodeAgent {
         }
     }
 
-    pub(super) async fn emit_prompt_complete(
-        &self,
+    pub(super) fn build_prompt_complete_payload(
         session_id: &str,
         prompt_id: &str,
-        generation: u64,
         response: &acp::Result<acp::PromptResponse>,
-    ) {
+    ) -> serde_json::Value {
         let (stop_reason, detail, kind) = match response {
             Ok(reply) => (serde_json::json!(reply.stop_reason), None, None),
             Err(error) => {
@@ -125,32 +123,20 @@ impl AsterCodeAgent {
                 (serde_json::json!("error"), Some(detail), kind)
             }
         };
-        let payload = serde_json::json!({
+        serde_json::json!({
             "sessionId": session_id,
             "promptId": prompt_id,
             "stopReason": stop_reason,
             "agentResult": detail.map(|text| &text[..text.floor_char_boundary(4096)]),
             "errorKind": kind,
-        });
-        if let Some(turn) = self.turn_generation.lock().await.get_mut(session_id) {
-            if turn.number != generation && turn.prompt_id.as_deref() == Some(prompt_id) {
-                return;
-            }
-            // Queued generations can advance before the previous prompt's
-            // response is observed. Keep a bounded history of exact receipts.
-            const COMPLETED_PROMPT_LIMIT: usize = MAX_QUEUED_PROMPTS + 1;
-            if prompt_id.len() <= 4096 {
-                turn.completed_prompts
-                    .push_back((prompt_id.to_owned(), payload.clone()));
-                if turn.completed_prompts.len() > COMPLETED_PROMPT_LIMIT {
-                    turn.completed_prompts.pop_front();
-                }
-            }
-        }
+        })
+    }
+
+    pub(super) async fn send_prompt_complete_notification(&self, payload: &serde_json::Value) {
         let Some(client) = self.client.borrow().clone() else {
             return;
         };
-        if let Ok(raw) = serde_json::value::to_raw_value(&payload) {
+        if let Ok(raw) = serde_json::value::to_raw_value(payload) {
             let _ = client
                 .ext_notification(acp::ExtNotification::new(
                     "aster/session/prompt_complete",
@@ -643,13 +629,24 @@ impl AsterCodeAgent {
         mut state: TurnState,
         mut events: tokio::sync::mpsc::Receiver<AgentEvent>,
     ) {
-        let Some(client) = self.client.borrow().clone() else {
+        if state.subagent_started_ms.is_empty() && events.is_empty() {
+            return;
+        }
+        let Some(client) = self.client.borrow().as_ref().map(Rc::downgrade) else {
             return;
         };
+        // Drop large accumulated turn text before parking the background drain.
+        state.delta_text.clear();
+        state.end_text = None;
         // The cancelled prompt returns promptly; its children still own their cleanup
         // and may publish their real terminal event after the foreground drain.
         tokio::task::spawn_local(async move {
-            while let Some(event) = events.recv().await {
+            let drain_deadline = tokio::time::Instant::now() + subagent_post_turn_drain_ttl();
+            while !session.is_closed() {
+                let event = match tokio::time::timeout_at(drain_deadline, events.recv()).await {
+                    Ok(Some(event)) => event,
+                    Ok(None) | Err(_) => break,
+                };
                 match event {
                     AgentEvent::SubagentProgress {
                         task_id,
@@ -668,6 +665,9 @@ impl AsterCodeAgent {
                         finished_ms,
                         ..
                     } => {
+                        let Some(client) = client.upgrade() else {
+                            return;
+                        };
                         let update = observed_subagent_end(
                             &session,
                             &state,
@@ -680,6 +680,7 @@ impl AsterCodeAgent {
                         .await;
                         send_session_update(&client, &session_id, acp::Meta::new(), update).await;
                         state.subagent_started_ms.remove(&task_id);
+                        state.subagent_parent_tool.remove(&task_id);
                         state.child_progress.remove(&task_id);
                     }
                     _ => {}
@@ -688,15 +689,18 @@ impl AsterCodeAgent {
             // Detached children can finish after the parent's event forwarder closes.
             // A10: bound the poll so a stuck Running / missing finished_ms cannot
             // spin a spawn_local task for the whole session (100ms × forever).
-            let drain_deadline = tokio::time::Instant::now() + subagent_post_turn_drain_ttl();
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
             while !state.subagent_started_ms.is_empty() && !session.is_closed() {
+                let Some(live_client) = client.upgrade() else {
+                    break;
+                };
                 if subagent_post_turn_drain_timed_out(drain_deadline, tokio::time::Instant::now()) {
                     tracing::warn!(
                         remaining = state.subagent_started_ms.len(),
                         "ACP subagent post-turn drain timed out; dropping unfinished ids"
                     );
                     state.subagent_started_ms.clear();
+                    state.subagent_parent_tool.clear();
                     state.child_progress.clear();
                     break;
                 }
@@ -704,6 +708,10 @@ impl AsterCodeAgent {
                 let pending: Vec<_> = state.subagent_started_ms.keys().cloned().collect();
                 for task_id in pending {
                     let Some(task) = session.subagent_task(&task_id).await else {
+                        // Task is gone from the tracker; drop it instead of spinning for 30s.
+                        state.subagent_started_ms.remove(&task_id);
+                        state.subagent_parent_tool.remove(&task_id);
+                        state.child_progress.remove(&task_id);
                         continue;
                     };
                     let Some(finished_ms) = task.finished_ms else {
@@ -719,8 +727,9 @@ impl AsterCodeAgent {
                         finished_ms,
                     )
                     .await;
-                    send_session_update(&client, &session_id, acp::Meta::new(), update).await;
+                    send_session_update(&live_client, &session_id, acp::Meta::new(), update).await;
                     state.subagent_started_ms.remove(&task_id);
+                    state.subagent_parent_tool.remove(&task_id);
                     state.child_progress.remove(&task_id);
                 }
             }

@@ -450,3 +450,249 @@ fn empty_mid_file_line_refuses_the_whole_read() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn multi_tool_batch_confirmation_denial_keeps_tool_history_valid() {
+    use crate::coding::{recorded_tool_calls, ModelDecision, ToolCall};
+    let dir = tempfile::tempdir().unwrap();
+    let log = FileLog::open(dir.path()).unwrap();
+    let c0 = ToolCall {
+        id: "call-0".into(),
+        name: "bash".into(),
+        args: serde_json::json!({"command": "rm -rf foo"}),
+        needs_confirmation: true,
+        text: None,
+        reasoning: None,
+    };
+    let c1 = ToolCall {
+        id: "call-1".into(),
+        name: "read".into(),
+        args: serde_json::json!({"path": "README.md"}),
+        needs_confirmation: false,
+        text: None,
+        reasoning: None,
+    };
+    log.append(
+        "thread-1",
+        &[
+            NewFact {
+                kind: "user.message".into(),
+                key: "u1".into(),
+                payload: serde_json::json!({"text": "run batch"}),
+            },
+            NewFact {
+                kind: "model.turn".into(),
+                key: "m1".into(),
+                payload: serde_json::to_value(ModelDecision::Tool {
+                    call: c0.clone(),
+                    also: vec![c1.clone()],
+                })
+                .unwrap(),
+            },
+            NewFact {
+                kind: "confirmation.answered".into(),
+                key: "confirm-0".into(),
+                payload: serde_json::json!({"tool_call_id": "call-0", "approved": false}),
+            },
+            NewFact {
+                kind: "tool.result".into(),
+                key: "tool-result:1:1:call-1".into(),
+                payload: serde_json::json!({"toolCallId": "call-1", "ok": true, "output": "ok"}),
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    let facts = log.read("thread-1").unwrap();
+    let calls = recorded_tool_calls(&facts).expect("denied batch item must not break tool history");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1.id, "call-0");
+    assert_eq!(calls[1].1.id, "call-1");
+}
+
+#[test]
+fn owner_epoch_fencing_rejects_stale_writer_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = FileLog::open(dir.path()).unwrap();
+    let epoch0 = shared.owner_epoch("thread-1");
+    let old_writer = shared.with_owner_epoch("thread-1", epoch0).unwrap();
+    assert!(shared.same_log_instance(&old_writer));
+    old_writer
+        .append("thread-1", &[typed_fact("user.message", "u0")], None)
+        .unwrap();
+
+    let epoch1 = shared.advance_owner_epoch("thread-1");
+    assert_eq!(epoch1, epoch0 + 1);
+    assert!(!old_writer.is_current_owner_epoch("thread-1"));
+    let err = old_writer
+        .append("thread-1", &[typed_fact("user.message", "u-stale")], None)
+        .unwrap_err();
+    assert_eq!(
+        err,
+        ActorError::StaleOwnerEpoch {
+            actual: epoch0,
+            active: epoch1,
+        }
+    );
+    let new_writer = shared.with_owner_epoch("thread-1", epoch1).unwrap();
+    new_writer
+        .append("thread-1", &[typed_fact("user.message", "u1")], None)
+        .unwrap();
+    assert_eq!(shared.read("thread-1").unwrap().len(), 2);
+}
+
+#[test]
+fn compacted_prefix_prunes_settled_background_and_protects_post_anchor_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = FileLog::open(dir.path()).unwrap();
+    log.append(
+        "thread-1",
+        &[
+            NewFact {
+                kind: "tool.result".into(),
+                key: "spawn-settled".into(),
+                payload: serde_json::json!({
+                    "ok": true,
+                    "output": "started",
+                    "receipt": {
+                        "effects": {
+                            "unresolved_external_operations": ["workspace-child:bg-old"]
+                        }
+                    }
+                }),
+            },
+            NewFact {
+                kind: "background.output".into(),
+                key: "bg-old-exit".into(),
+                payload: serde_json::json!({"event": "exited", "workspace_child": "bg-old"}),
+            },
+            NewFact {
+                kind: "tool.result".into(),
+                key: "spawn-live".into(),
+                payload: serde_json::json!({
+                    "ok": true,
+                    "output": "started",
+                    "receipt": {
+                        "effects": {
+                            "unresolved_external_operations": ["workspace-child:bg-live"]
+                        }
+                    }
+                }),
+            },
+            typed_fact("compaction.done", "anchor"),
+            NewFact {
+                kind: "background.output".into(),
+                key: "bg-live-exit".into(),
+                payload: serde_json::json!({"event": "exited", "workspace_child": "bg-live"}),
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    let facts = log.read("thread-1").unwrap();
+    let retained = compacted_prefix(&facts).unwrap().unwrap();
+    let kind_of = |key: &str| {
+        retained
+            .iter()
+            .find(|fact| fact.key == key)
+            .unwrap()
+            .kind
+            .clone()
+    };
+    assert_eq!(kind_of("spawn-settled"), "compaction.pruned");
+    assert_eq!(kind_of("bg-old-exit"), "compaction.pruned");
+    assert_eq!(kind_of("spawn-live"), "tool.result");
+    assert_eq!(kind_of("bg-live-exit"), "background.output");
+}
+
+#[test]
+fn recover_torn_tail_truncates_only_incomplete_final_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = FileLog::open(dir.path()).unwrap();
+    log.append("thread-1", &[typed_fact("user.message", "k1")], None)
+        .unwrap();
+    let path = dir.path().join("thread-1.jsonl");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"{\"seq\":2,\"kind\":\"partial");
+    std::fs::write(&path, &bytes).unwrap();
+
+    // Normal read stays fail-closed.
+    assert!(log.read("thread-1").is_err());
+    // Explicit recovery truncates the torn tail and restores readability.
+    assert!(log.recover_torn_tail("thread-1").unwrap());
+    assert!(!log.recover_torn_tail("thread-1").unwrap());
+    let facts = log.read("thread-1").unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].key, "k1");
+
+    // Mid-file corruption must still be refused without modifying disk.
+    let corrupt = b"not-json\n{\"seq\":2,\"partial";
+    std::fs::write(&path, corrupt).unwrap();
+    assert!(log.recover_torn_tail("thread-1").is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+}
+
+#[test]
+fn compacted_prefix_protects_still_live_pre_anchor_workspace_child_and_without_owner_epoch_survives_bump(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let log = FileLog::open(dir.path()).unwrap();
+    log.append(
+        "thread-1",
+        &[
+            typed_fact("user.message", "prunable-old-msg"),
+            NewFact {
+                kind: "tool.result".into(),
+                key: "spawn-still-running".into(),
+                payload: serde_json::json!({
+                    "ok": true,
+                    "output": "started",
+                    "receipt": {
+                        "effects": {
+                            "unresolved_external_operations": ["workspace-child:bg-running"]
+                        }
+                    }
+                }),
+            },
+            typed_fact("compaction.done", "anchor"),
+        ],
+        None,
+    )
+    .unwrap();
+    let facts = log.read("thread-1").unwrap();
+    let retained = compacted_prefix(&facts).unwrap().unwrap();
+    assert_eq!(
+        retained
+            .iter()
+            .find(|fact| fact.key == "prunable-old-msg")
+            .unwrap()
+            .kind,
+        "compaction.pruned",
+        "ordinary pre-anchor message should compact"
+    );
+    assert_eq!(
+        retained
+            .iter()
+            .find(|fact| fact.key == "spawn-still-running")
+            .unwrap()
+            .kind,
+        "tool.result",
+        "pre-anchor spawn with no exit fact must remain unpruned"
+    );
+
+    let old_epoch = log.owner_epoch("thread-1");
+    let pinned = log.with_owner_epoch("thread-1", old_epoch).unwrap();
+    let unpinned = pinned.without_owner_epoch().unwrap();
+    log.advance_owner_epoch("thread-1");
+    assert!(matches!(
+        pinned.append("thread-1", &[typed_fact("user.message", "late-turn")], None),
+        Err(ActorError::StaleOwnerEpoch { .. })
+    ));
+    unpinned
+        .append(
+            "thread-1",
+            &[typed_fact("background.output", "bg-exit")],
+            None,
+        )
+        .expect("unpinned session-owned handle must survive turn owner epoch bump");
+}

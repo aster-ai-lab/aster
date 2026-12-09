@@ -27,8 +27,14 @@ impl QueueEventForwarder {
                     event = rx.recv() => {
                         match event {
                             Ok(e) => {
-                                if tx.send(e).await.is_err() {
-                                    break;
+                                tokio::select! {
+                                    biased;
+                                    _ = cancel.cancelled() => break,
+                                    sent = tx.send(e) => {
+                                        if sent.is_err() {
+                                            break;
+                                        }
+                                    }
                                 }
                             }
                             Err(_) => break,

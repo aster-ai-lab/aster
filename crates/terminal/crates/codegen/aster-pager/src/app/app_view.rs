@@ -6061,7 +6061,7 @@ impl AppView {
         }) {
             return TickDemand::Fast;
         }
-        match self.active_view {
+        let view_demand = match self.active_view {
             ActiveView::Agent(id) => {
                 let Some(agent) = self.agents.get(&id) else {
                     return TickDemand::None;
@@ -6170,6 +6170,16 @@ impl AppView {
                 }
             }
             ActiveView::Welcome => TickDemand::Slow,
+        };
+        if view_demand == TickDemand::None
+            && self
+                .agents
+                .values()
+                .any(|a| a.session_reload_retry_at.is_some())
+        {
+            TickDemand::Slow
+        } else {
+            view_demand
         }
     }
     /// Update the terminal tab title and OSC 9;4 progress bar.

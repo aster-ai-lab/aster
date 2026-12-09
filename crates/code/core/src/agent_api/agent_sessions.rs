@@ -981,12 +981,49 @@ async fn build_resumed_session(
     build_session_from_snapshot(agent, snapshot, options, workspace_override).await
 }
 
+fn recover_resumed_fact_log_torn_tail(workspace: &std::path::Path, session_id: &str) {
+    let directory = crate::session_folder::effect_log_dir(workspace, session_id);
+    if !directory.is_dir() {
+        return;
+    }
+    let Ok(log) = aster_effect::FileLog::open(&directory) else {
+        return;
+    };
+    let thread = crate::fact_control::thread_for_session(session_id);
+    // Only attempt recovery when no live owner holds the log (e.g. skip during
+    // in-process session replacement while the current owner still holds its fence).
+    let Ok(_owner) = log.try_run_owner(&thread) else {
+        return;
+    };
+    match log.recover_torn_tail(&thread) {
+        Ok(true) => tracing::warn!(
+            session_id,
+            thread = %thread,
+            "Recovered torn trailing fact line while resuming session"
+        ),
+        Ok(false) => {}
+        Err(error) => tracing::debug!(
+            session_id,
+            thread = %thread,
+            %error,
+            "Fact log not eligible for torn-tail recovery on resume; proceeding fail-closed"
+        ),
+    }
+}
+
 async fn build_session_from_snapshot(
     agent: &Agent,
     mut snapshot: crate::store::SessionSnapshotV1,
     options: SessionOptions,
     workspace_override: Option<String>,
 ) -> Result<AgentSession> {
+    let recover_workspace = workspace_override
+        .as_deref()
+        .unwrap_or(&snapshot.session.config.workspace);
+    recover_resumed_fact_log_torn_tail(
+        std::path::Path::new(recover_workspace),
+        &snapshot.session.id,
+    );
     if let Some(workspace) = workspace_override {
         session_persistence::restore_source(
             &snapshot.session,

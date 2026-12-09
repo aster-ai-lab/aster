@@ -151,10 +151,18 @@ impl CapabilityEffect for McpConnectionEffect {
 
     async fn close(self: Box<Self>) -> std::result::Result<(), CapabilityEffectError> {
         self.client.close().await.map_err(|error| {
-            CapabilityEffectError::new(format!(
+            let message = format!(
                 "Failed to close projected MCP server '{}': {error}",
                 self.server_name
-            ))
+            );
+            if error
+                .downcast_ref::<crate::mcp::transport::LocalMcpProcessUnsettled>()
+                .is_some()
+            {
+                CapabilityEffectError::new(message)
+            } else {
+                CapabilityEffectError::settled_with_diagnostic(message)
+            }
         })
     }
 }

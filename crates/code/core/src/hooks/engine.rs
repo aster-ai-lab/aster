@@ -427,12 +427,14 @@ impl HookEngine {
                         // retained through bounded settlement.
                         task.abort();
                         if !detach_observational_handlers {
-                            // The caller is already one supervised
-                            // observational task. Settle here instead of trying
-                            // to register nested work after Run close may have
-                            // entered its Closing state.
-                            if let Err(error) = task.await {
-                                if !error.is_cancelled() {
+                            // `spawn_blocking` cannot be forcibly interrupted once running;
+                            // give supervised observational handlers a bounded settle grace
+                            // (preserving capability Use-lease settlement within scope close)
+                            // without allowing a permanently hung handler to stall forever.
+                            match tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
+                                .await
+                            {
+                                Ok(Err(error)) if !error.is_cancelled() => {
                                     tracing::warn!(
                                         hook_id = %hook.id,
                                         event_type = %event.event_type(),
@@ -440,6 +442,15 @@ impl HookEngine {
                                         "Timed-out observational Hook handler failed while settling"
                                     );
                                 }
+                                Err(_) => {
+                                    tracing::warn!(
+                                        hook_id = %hook.id,
+                                        event_type = %event.event_type(),
+                                        timeout_ms = hook.config.timeout_ms,
+                                        "Detaching timed-out blocking Hook handler after 2s settle grace"
+                                    );
+                                }
+                                _ => {}
                             }
                         } else if let Some(dispatcher) = self.task_dispatcher.get() {
                             let hook_id = hook.id.clone();

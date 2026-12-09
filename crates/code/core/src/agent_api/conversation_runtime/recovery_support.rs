@@ -85,7 +85,11 @@ pub(crate) async fn settle_host_input(
         let Some(pending) = settled.view.pending_question.clone() else {
             break;
         };
-        emit_interactive_host_event(
+        if surface.events.is_none() {
+            let _ = crate::ask_user::cancel(&pending.question_id);
+            break;
+        }
+        if !emit_interactive_host_event(
             surface,
             crate::agent::AgentEvent::UserQuestion {
                 question_id: pending.question_id.clone(),
@@ -95,7 +99,11 @@ pub(crate) async fn settle_host_input(
                 form: None,
             },
         )
-        .await;
+        .await
+        {
+            let _ = crate::ask_user::cancel(&pending.question_id);
+            break;
+        }
         let Some(text) =
             crate::ask_user::wait_for_answer(&pending.question_id, &surface.cancel).await
         else {
@@ -153,7 +161,7 @@ async fn await_host_confirmation(
             let receiver = manager
                 .request_confirmation(&pending.tool_call_id, &pending.name, &pending.args)
                 .await;
-            emit_interactive_host_event(
+            let delivered = emit_interactive_host_event(
                 surface,
                 AgentEvent::ConfirmationRequired {
                     tool_id: pending.tool_call_id.clone(),
@@ -163,16 +171,29 @@ async fn await_host_confirmation(
                 },
             )
             .await;
-            announced = true;
-            receiver.await
+            if surface.events.is_some() && !delivered {
+                return None;
+            }
+            announced = delivered;
+            Some(receiver.await)
         };
+        let deadline =
+            tokio::time::Instant::now() + crate::ask_user::DEFAULT_INTERACTIVE_WAIT_TIMEOUT;
         tokio::select! {
             biased;
             _ = surface.cancel.cancelled() => None,
-            response = protocol => Some(response),
+            _ = tokio::time::sleep_until(deadline) => None,
+            response = protocol => response,
         }
     };
-    let reason = Some("Confirmation cancelled".to_string());
+    let reason = Some(
+        if surface.cancel.is_cancelled() {
+            "Confirmation cancelled"
+        } else {
+            "Confirmation timed out"
+        }
+        .to_string(),
+    );
     match response {
         Some(response) => {
             let response = response.unwrap_or(crate::hitl::ConfirmationResponse {
@@ -268,12 +289,41 @@ pub(super) fn ensure_distinct_recovery_target(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn drain_detached_events(
-    mut events: mpsc::Receiver<AgentEvent>,
+    events: mpsc::Receiver<AgentEvent>,
     worker: JoinHandle<()>,
 ) -> JoinHandle<()> {
+    drain_detached_events_with_confirmation(events, worker, None)
+}
+
+pub(super) fn drain_detached_events_with_confirmation(
+    mut events: mpsc::Receiver<AgentEvent>,
+    worker: JoinHandle<()>,
+    confirmation_manager: Option<Arc<dyn crate::hitl::ConfirmationProvider>>,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
-        while events.recv().await.is_some() {}
+        while let Some(event) = events.recv().await {
+            match event {
+                AgentEvent::UserQuestion { question_id, .. } => {
+                    // No interactive UI is attached to a detached event drain; fail
+                    // fast instead of parking the run until the safety timeout.
+                    let _ = crate::ask_user::cancel(&question_id);
+                }
+                AgentEvent::ConfirmationRequired { tool_id, .. } => {
+                    if let Some(manager) = &confirmation_manager {
+                        let _ = manager
+                            .confirm(
+                                &tool_id,
+                                false,
+                                Some("No interactive host attached to detached run".into()),
+                            )
+                            .await;
+                    }
+                }
+                _ => {}
+            }
+        }
         let _ = worker.await;
     })
 }

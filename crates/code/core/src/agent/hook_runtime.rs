@@ -47,7 +47,8 @@ impl crate::agent::TurnEngine {
                 working_directory: self.tool_context.workspace.to_string_lossy().to_string(),
                 recent_tools,
             });
-            let (outcome, activity) = he.fire_with_activity(&event).await;
+            let cancel = self.tool_context.cancellation_token();
+            let (outcome, activity) = he.fire_with_activity_cancellable(&event, &cancel).await;
             return (normalize_pre_tool_gate_outcome(outcome), activity);
         }
         (
@@ -81,7 +82,8 @@ impl crate::agent::TurnEngine {
             tool: tool_name.to_string(),
             args: args.clone(),
         });
-        normalize_permission_outcome(he.fire_outcome(&event).await)
+        let cancel = self.tool_context.cancellation_token();
+        normalize_permission_outcome(he.fire_outcome_cancellable(&event, &cancel).await)
     }
 
     pub(super) async fn fire_pre_compact(
@@ -100,7 +102,8 @@ impl crate::agent::TurnEngine {
             used_tokens,
             max_tokens,
         });
-        match he.fire_outcome(&event).await {
+        let cancel = self.tool_context.cancellation_token();
+        match he.fire_outcome_cancellable(&event, &cancel).await {
             HookOutcome::Block { reason } => bail!("Context compaction blocked by hook: {reason}"),
             HookOutcome::Retry { reason, .. } => {
                 bail!("Context compaction deferred by hook: {reason}")
@@ -128,7 +131,8 @@ impl crate::agent::TurnEngine {
             message_count_after,
             summary_generated,
         });
-        let _ = he.fire(&event).await;
+        let cancel = self.tool_context.cancellation_token();
+        let _ = he.fire_outcome_cancellable(&event, &cancel).await;
     }
 
     /// Fire PostToolUse hook event after tool execution (fire-and-forget).

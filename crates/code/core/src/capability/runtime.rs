@@ -130,6 +130,9 @@ pub enum CapabilityRuntimeError {
         child_scopes_timed_out: usize,
         effects_failed: usize,
         effects_timed_out: usize,
+        /// True when every underlying OS process/handle released cleanly and
+        /// only post-release business or audit diagnostics failed clean close.
+        resources_released: bool,
     },
 }
 
@@ -476,6 +479,7 @@ impl SessionCapabilityRun {
                 child_scopes_timed_out: report.child_scopes_timed_out,
                 effects_failed: report.effects_failed,
                 effects_timed_out: report.effects_timed_out,
+                resources_released: report.resources_released(),
             });
         }
         Ok(report)
@@ -483,6 +487,10 @@ impl SessionCapabilityRun {
 
     pub(crate) fn close_failure(&self) -> Option<String> {
         self.session_scope.close_failure()
+    }
+
+    pub(crate) fn fence_handle(&self) -> super::SupervisorFenceHandle {
+        self.session_scope.fence_handle()
     }
 }
 

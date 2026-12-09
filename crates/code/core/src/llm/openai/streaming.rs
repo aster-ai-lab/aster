@@ -212,7 +212,12 @@ impl OpenAiClient {
                                             ),
                                         }),
                                     };
-                                    let _ = tx.send(StreamEvent::Done(response)).await;
+                                    let _ = crate::llm::send_stream_event(
+                                        &tx,
+                                        StreamEvent::Done(response),
+                                        &stream_cancellation,
+                                    )
+                                    .await;
                                     return;
                                 }
 
@@ -286,9 +291,15 @@ impl OpenAiClient {
                                                     &mut reasoning_content_accum,
                                                     reasoning,
                                                 ) {
-                                                    let _ = tx
-                                                        .send(StreamEvent::ReasoningDelta(delta))
-                                                        .await;
+                                                    if !crate::llm::send_stream_event(
+                                                        &tx,
+                                                        StreamEvent::ReasoningDelta(delta),
+                                                        &stream_cancellation,
+                                                    )
+                                                    .await
+                                                    {
+                                                        return;
+                                                    }
                                                 }
                                             }
                                             if !skip_content {
@@ -306,9 +317,15 @@ impl OpenAiClient {
                                                         &mut text_content,
                                                         content,
                                                     ) {
-                                                        let _ = tx
-                                                            .send(StreamEvent::TextDelta(delta))
-                                                            .await;
+                                                        if !crate::llm::send_stream_event(
+                                                            &tx,
+                                                            StreamEvent::TextDelta(delta),
+                                                            &stream_cancellation,
+                                                        )
+                                                        .await
+                                                        {
+                                                            return;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -329,9 +346,15 @@ impl OpenAiClient {
                                                     &mut reasoning_content_accum,
                                                     rc,
                                                 ) {
-                                                    let _ = tx
-                                                        .send(StreamEvent::ReasoningDelta(delta))
-                                                        .await;
+                                                    if !crate::llm::send_stream_event(
+                                                        &tx,
+                                                        StreamEvent::ReasoningDelta(delta),
+                                                        &stream_cancellation,
+                                                    )
+                                                    .await
+                                                    {
+                                                        return;
+                                                    }
                                                 }
                                             }
 
@@ -346,9 +369,15 @@ impl OpenAiClient {
                                                     &mut text_content,
                                                     content,
                                                 ) {
-                                                    let _ = tx
-                                                        .send(StreamEvent::TextDelta(delta))
-                                                        .await;
+                                                    if !crate::llm::send_stream_event(
+                                                        &tx,
+                                                        StreamEvent::TextDelta(delta),
+                                                        &stream_cancellation,
+                                                    )
+                                                    .await
+                                                    {
+                                                        return;
+                                                    }
                                                 }
                                             }
 
@@ -433,35 +462,57 @@ impl OpenAiClient {
                                                         // Move `id` into the delta when present;
                                                         // otherwise move it into ToolUseStart.
                                                         if buffered_arguments.is_empty() {
-                                                            let _ = tx
-                                                                .send(StreamEvent::ToolUseStart {
+                                                            if !crate::llm::send_stream_event(
+                                                                &tx,
+                                                                StreamEvent::ToolUseStart {
                                                                     id,
                                                                     name,
-                                                                })
-                                                                .await;
+                                                                },
+                                                                &stream_cancellation,
+                                                            )
+                                                            .await
+                                                            {
+                                                                return;
+                                                            }
                                                         } else {
-                                                            let _ = tx
-                                                                .send(StreamEvent::ToolUseStart {
+                                                            if !crate::llm::send_stream_event(
+                                                                &tx,
+                                                                StreamEvent::ToolUseStart {
                                                                     id: id.clone(),
                                                                     name,
-                                                                })
-                                                                .await;
-                                                            let _ = tx
-                                                                .send(
-                                                                    StreamEvent::ToolUseInputDelta {
-                                                                        id: Some(id),
-                                                                        delta: buffered_arguments,
-                                                                    },
-                                                                )
-                                                                .await;
+                                                                },
+                                                                &stream_cancellation,
+                                                            )
+                                                            .await
+                                                            {
+                                                                return;
+                                                            }
+                                                            if !crate::llm::send_stream_event(
+                                                                &tx,
+                                                                StreamEvent::ToolUseInputDelta {
+                                                                    id: Some(id),
+                                                                    delta: buffered_arguments,
+                                                                },
+                                                                &stream_cancellation,
+                                                            )
+                                                            .await
+                                                            {
+                                                                return;
+                                                            }
                                                         }
                                                     } else if let Some((id, arguments)) = delta {
-                                                        let _ = tx
-                                                            .send(StreamEvent::ToolUseInputDelta {
+                                                        if !crate::llm::send_stream_event(
+                                                            &tx,
+                                                            StreamEvent::ToolUseInputDelta {
                                                                 id: Some(id),
                                                                 delta: arguments,
-                                                            })
-                                                            .await;
+                                                            },
+                                                            &stream_cancellation,
+                                                        )
+                                                        .await
+                                                        {
+                                                            return;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -529,7 +580,15 @@ impl OpenAiClient {
                                         &mut reasoning_content_accum,
                                         reasoning,
                                     ) {
-                                        let _ = tx.send(StreamEvent::ReasoningDelta(delta)).await;
+                                        if !crate::llm::send_stream_event(
+                                            &tx,
+                                            StreamEvent::ReasoningDelta(delta),
+                                            &stream_cancellation,
+                                        )
+                                        .await
+                                        {
+                                            return;
+                                        }
                                     }
                                 }
                                 if !skip_content {
@@ -544,7 +603,15 @@ impl OpenAiClient {
                                         if let Some(delta) =
                                             Self::merge_stream_text(&mut text_content, content)
                                         {
-                                            let _ = tx.send(StreamEvent::TextDelta(delta)).await;
+                                            if !crate::llm::send_stream_event(
+                                                &tx,
+                                                StreamEvent::TextDelta(delta),
+                                                &stream_cancellation,
+                                            )
+                                            .await
+                                            {
+                                                return;
+                                            }
                                         }
                                     }
                                 }
@@ -562,7 +629,15 @@ impl OpenAiClient {
                                     if let Some(delta) =
                                         Self::append_stream_delta(&mut reasoning_content_accum, rc)
                                     {
-                                        let _ = tx.send(StreamEvent::ReasoningDelta(delta)).await;
+                                        if !crate::llm::send_stream_event(
+                                            &tx,
+                                            StreamEvent::ReasoningDelta(delta),
+                                            &stream_cancellation,
+                                        )
+                                        .await
+                                        {
+                                            return;
+                                        }
                                     }
                                 }
                                 if let Some(content) = delta.content {
@@ -573,7 +648,15 @@ impl OpenAiClient {
                                     if let Some(delta) =
                                         Self::append_stream_delta(&mut text_content, content)
                                     {
-                                        let _ = tx.send(StreamEvent::TextDelta(delta)).await;
+                                        if !crate::llm::send_stream_event(
+                                            &tx,
+                                            StreamEvent::TextDelta(delta),
+                                            &stream_cancellation,
+                                        )
+                                        .await
+                                        {
+                                            return;
+                                        }
                                     }
                                 }
                             }
@@ -721,7 +804,12 @@ impl OpenAiClient {
                             duration_ms: Some(request_started_at.elapsed().as_millis() as u64),
                         }),
                     };
-                    let _ = tx.send(StreamEvent::Done(response)).await;
+                    let _ = crate::llm::send_stream_event(
+                        &tx,
+                        StreamEvent::Done(response),
+                        &stream_cancellation,
+                    )
+                    .await;
                 }
             });
 

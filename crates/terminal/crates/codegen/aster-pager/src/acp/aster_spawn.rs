@@ -188,8 +188,32 @@ struct ChildGenerationOutcome {
     stderr_summary: String,
 }
 
-const SIDECAR_CLOSE_GRACE: Duration = Duration::from_secs(8);
+const SIDECAR_CLOSE_GRACE: Duration = Duration::from_secs(15);
+const SIDECAR_CANCEL_CLOSE_GRACE: Duration = Duration::from_secs(5);
 
+struct SidecarGroupGuard(Option<Arc<aster_tty_utils::ProcessGroup>>);
+
+impl SidecarGroupGuard {
+    fn holds_survivors(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|group| group.has_live_members() != Some(false))
+    }
+
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SidecarGroupGuard {
+    fn drop(&mut self) {
+        if let Some(group) = &self.0 {
+            let _ = group.kill();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_child_generation(
     bin: &Path,
     arguments: &[std::ffi::OsString],
@@ -202,15 +226,26 @@ async fn run_child_generation(
         tokio::sync::mpsc::UnboundedSender<AcpAgentMessage>,
     )>,
     on_ready: impl FnOnce(),
+    on_disconnect: impl FnOnce(),
 ) -> Result<ChildGenerationOutcome> {
     let mut command = Command::new(bin);
     command.args(arguments);
     // The welcome screen owns the console. ACP diagnostics stay in
     // the daily log instead of painting over that screen.
     apply_interactive_acp_stdio(&mut command);
+    aster_tty_utils::detach_command(&mut command);
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to spawn aster ACP agent at {}", bin.display()))?;
+    let process_group = SidecarGroupGuard(
+        match aster_tty_utils::global_process_scope().enroll(&child) {
+            Ok(group) => Some(group),
+            Err(error) => {
+                tracing::debug!(%error, "aster-acp sidecar left unenrolled from process scope");
+                None
+            }
+        },
+    );
     let child_stdin = child
         .stdin
         .take()
@@ -266,18 +301,22 @@ async fn run_child_generation(
         aster_acp_lib::RetryTransientWrite::new(child_stdin.compat_write()),
         incoming,
         move |fut| {
-            conn_tasks
-                .borrow_mut()
-                .push(tokio::task::spawn_local(fut).abort_handle());
+            let mut tasks = conn_tasks.borrow_mut();
+            if tasks.len() >= 128 {
+                tasks.retain(|h| !h.is_finished());
+            }
+            tasks.push(tokio::task::spawn_local(fut).abort_handle());
         },
     );
     let gw_tasks = Rc::clone(&gen_tasks);
     let gw_rx = AcpGatewayReceiver::new(child_rx, conn)
         .with_tracing(true)
         .with_spawn_fn(move |fut| {
-            gw_tasks
-                .borrow_mut()
-                .push(tokio::task::spawn_local(fut).abort_handle());
+            let mut tasks = gw_tasks.borrow_mut();
+            if tasks.len() >= 128 {
+                tasks.retain(|h| !h.is_finished());
+            }
+            tasks.push(tokio::task::spawn_local(fut).abort_handle());
         });
     let mut io_task = tokio::task::spawn_local(handle_io);
     let gateway_task = tokio::task::spawn_local(gw_rx.run());
@@ -309,6 +348,14 @@ async fn run_child_generation(
     };
     // Preserve the original failure status before retiring the generation.
     let observed_status = child.try_wait().ok().flatten();
+    // Notify the supervisor immediately on unexpected disconnect so pending/new
+    // RPCs fail fast instead of hanging through SIDECAR_CLOSE_GRACE.
+    if let BridgeStop::Failed(ref error) = stop
+        && !bridge_cancel.is_cancelled()
+        && !is_non_restartable_bridge_error(error)
+    {
+        on_disconnect();
+    }
     gateway_task.abort();
     for handle in gen_tasks.borrow_mut().drain(..) {
         handle.abort();
@@ -321,9 +368,17 @@ async fn run_child_generation(
         let _ = io_task.await;
     }
     tokio::task::yield_now().await;
-    if observed_status.is_none() {
-        match tokio::time::timeout(SIDECAR_CLOSE_GRACE, child.wait()).await {
-            Ok(Ok(_)) => {}
+    let close_grace = if matches!(stop, BridgeStop::Cancelled) || bridge_cancel.is_cancelled() {
+        SIDECAR_CANCEL_CLOSE_GRACE
+    } else {
+        SIDECAR_CLOSE_GRACE
+    };
+    let mut exited = observed_status.is_some();
+    if !exited {
+        match tokio::time::timeout(close_grace, child.wait()).await {
+            Ok(Ok(_)) => {
+                exited = true;
+            }
             result => {
                 tracing::debug!(?result, "ACP sidecar did not close after transport EOF");
                 if let Err(error) = child.kill().await {
@@ -331,6 +386,9 @@ async fn run_child_generation(
                 }
             }
         }
+    }
+    if exited && !process_group.holds_survivors() {
+        process_group.disarm();
     }
     stderr_task.abort();
     let stderr_summary = stderr_summary(&stderr_tail);
@@ -425,6 +483,7 @@ fn spawn_bridge(
                     agent_channel.tx,
                     agent_channel.rx,
                     None,
+                    || {},
                     || {},
                 )
                 .await?;
@@ -567,6 +626,19 @@ pub(crate) fn spawn_supervised_bridge(
                     let active_slot = Rc::clone(&active_child_tx);
                     let slot_initial_ready = Rc::clone(&initial_ready);
                     let slot_notify = Rc::clone(&ready_notify);
+                    let disconnect_slot = Rc::clone(&active_child_tx);
+                    let disconnect_initial_ready = Rc::clone(&initial_ready);
+                    let disconnect_notify = Rc::clone(&ready_notify);
+                    let disconnect_status = status_tx.clone();
+                    let now_for_attempt = Instant::now();
+                    let next_attempt = recent_crashes
+                        .iter()
+                        .filter(|t| {
+                            now_for_attempt.saturating_duration_since(**t) <= policy.crash_window
+                        })
+                        .count()
+                        .saturating_add(1);
+                    let max_restarts = policy.max_restarts;
                     let status_sender = &status_tx;
                     let current_generation = generation;
                     let outcome = run_child_generation(
@@ -586,6 +658,16 @@ pub(crate) fn spawn_supervised_bridge(
                                 });
                             }
                         },
+                        move || {
+                            *disconnect_slot.borrow_mut() = None;
+                            disconnect_initial_ready.set(true);
+                            disconnect_notify.notify_waiters();
+                            if next_attempt <= max_restarts {
+                                let _ = disconnect_status.send(ConnectionStatus::Reconnecting {
+                                    attempt: next_attempt as u32,
+                                });
+                            }
+                        },
                     )
                     .await;
 
@@ -593,7 +675,7 @@ pub(crate) fn spawn_supervised_bridge(
                     initial_ready.set(true);
                     ready_notify.notify_waiters();
 
-                    let failure = match outcome {
+                    let (failure, non_restartable) = match outcome {
                         Ok(ChildGenerationOutcome {
                             stop: BridgeStop::Cancelled,
                             ..
@@ -615,17 +697,29 @@ pub(crate) fn spawn_supervised_bridge(
                             stop: BridgeStop::Failed(error),
                             observed_status,
                             stderr_summary,
-                        }) => annotate_bridge_failure(error, observed_status, &stderr_summary),
+                        }) => {
+                            // Classify restartability on the transport error BEFORE appending
+                            // `acp_stderr=...`, so arbitrary stderr log text can never disable
+                            // sidecar supervision.
+                            let non_restartable = is_non_restartable_bridge_error(&error);
+                            (
+                                annotate_bridge_failure(error, observed_status, &stderr_summary),
+                                non_restartable,
+                            )
+                        }
                         Err(error) if generation == 0 => {
                             let _ = status_tx.send(ConnectionStatus::Failed {
                                 error: error.to_string(),
                             });
                             break Err(error);
                         }
-                        Err(error) => error,
+                        Err(error) => {
+                            let non_restartable = is_non_restartable_bridge_error(&error);
+                            (error, non_restartable)
+                        }
                     };
 
-                    if is_non_restartable_bridge_error(&failure) {
+                    if non_restartable {
                         let _ = status_tx.send(ConnectionStatus::Failed {
                             error: failure.to_string(),
                         });
@@ -1066,6 +1160,17 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stderr_text_cannot_falsely_mark_bridge_error_non_restartable() {
+        let base = anyhow::anyhow!("Aster Code ACP exited: exit status: 1");
+        assert!(!super::is_non_restartable_bridge_error(&base));
+        let annotated =
+            super::annotate_bridge_failure(base, None, "tool output exceeds 64 MiB byte limit");
+        // The annotated string would have tripped `is_non_restartable_bridge_error`,
+        // confirming classification must run on `base` prior to annotation.
+        assert!(super::is_non_restartable_bridge_error(&annotated));
     }
 
     #[tokio::test]

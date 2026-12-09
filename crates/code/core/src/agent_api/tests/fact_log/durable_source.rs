@@ -322,3 +322,87 @@ async fn fork_refuses_invalid_source_before_first_snapshot() {
         }
     }
 }
+
+#[tokio::test]
+async fn resume_recovers_torn_fact_tail_while_complete_corrupt_line_fails_closed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let store: Arc<dyn SessionStore> =
+        Arc::new(FileSessionStore::new(storage.path()).await.unwrap());
+    let agent = source_agent().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let client = Arc::new(CountingText {
+        calls: calls.clone(),
+    });
+    let options = crate::SessionOptions::new()
+        .with_session_id("torn-tail-resume")
+        .with_session_store(store.clone())
+        .with_llm_client(client.clone())
+        .with_planning_mode(crate::PlanningMode::Disabled)
+        .with_auto_delegation_enabled(false)
+        .with_manual_delegation_enabled(false)
+        .with_continuation(false);
+    let session = agent
+        .build_session(
+            workspace.path().display().to_string(),
+            client.clone(),
+            &options,
+        )
+        .unwrap();
+    session
+        .send("committed turn before crash", None)
+        .await
+        .unwrap();
+    session.save().await.unwrap();
+    session.close().await;
+    agent.close().await;
+
+    // Simulate a SIGKILL mid-write leaving an unterminated partial JSONL line at EOF.
+    let thread = crate::fact_control::thread_for_session("torn-tail-resume");
+    let log_path = crate::session_folder::effect_log_dir(workspace.path(), "torn-tail-resume")
+        .join(format!("{thread}.jsonl"));
+    let committed_before = std::fs::read(&log_path).unwrap();
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .unwrap();
+        file.write_all(br#"{"seq":999,"kind":"model.tur"#).unwrap();
+        file.sync_all().unwrap();
+    }
+
+    let resumed_agent = source_agent().await;
+    let resumed = resumed_agent
+        .resume_session_async("torn-tail-resume", options.clone())
+        .await
+        .expect("resume must recover an unterminated torn trailing fact line");
+    assert_eq!(std::fs::read(&log_path).unwrap(), committed_before);
+    let page = resumed
+        .transcript_page(crate::store::TranscriptPageRequest::default())
+        .expect("transcript must remain readable after torn-tail recovery");
+    assert!(!page.entries.is_empty());
+    resumed
+        .send("turn after crash recovery", None)
+        .await
+        .unwrap();
+    resumed.close().await;
+    resumed_agent.close().await;
+
+    // Complete-line corruption (with trailing newline) must still fail closed unmodified.
+    std::fs::write(&log_path, b"not-json\n").unwrap();
+    let fail_closed_agent = source_agent().await;
+    let failed_session = fail_closed_agent
+        .resume_session_async("torn-tail-resume", options)
+        .await
+        .unwrap();
+    assert!(
+        failed_session
+            .transcript_page(crate::store::TranscriptPageRequest::default())
+            .is_err(),
+        "complete corrupt line must remain fail-closed"
+    );
+    assert_eq!(std::fs::read(&log_path).unwrap(), b"not-json\n");
+    failed_session.close().await;
+    fail_closed_agent.close().await;
+}

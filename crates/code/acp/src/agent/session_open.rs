@@ -254,13 +254,36 @@ impl AsterCodeAgent {
                     None => options,
                 })
                 .map_err(|error| acp::Error::internal_error().data(error)),
-            None => Self::host_session_options_with_embedding(
-                session_id,
-                setup,
-                &config,
-                session_store_dir,
-                embedding,
-            ),
+            None => {
+                let session_id_owned = session_id.to_owned();
+                let workspace_owned = setup.workspace.clone();
+                let model_id_owned = setup.model_id.to_owned();
+                let effort = setup.effort;
+                let host_owned = setup.host.clone();
+                let components_owned = setup.components.to_vec();
+                let mcp_servers_owned = setup.mcp_servers.clone();
+                let store_dir_owned = session_store_dir.to_path_buf();
+                let config_owned = config.clone();
+                tokio::task::spawn_blocking(move || {
+                    let owned_setup = SessionSetup {
+                        workspace: workspace_owned,
+                        model_id: &model_id_owned,
+                        effort,
+                        host: host_owned,
+                        components: &components_owned,
+                        mcp_servers: mcp_servers_owned,
+                    };
+                    Self::host_session_options_with_embedding(
+                        &session_id_owned,
+                        &owned_setup,
+                        &config_owned,
+                        &store_dir_owned,
+                        embedding,
+                    )
+                })
+                .await
+                .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
+            }
         }?;
         let mut options = match &self.launch.config.tool_presentation_profile {
             Some(profile) => options.with_tool_presentation_profile(profile.clone()),
@@ -433,7 +456,9 @@ impl AsterCodeAgent {
             SessionPermissions::with_client_rules(self.client_permissions.borrow().clone());
         if !setup.host.source_review
             && setup.host.knowledge_compile.is_none()
-            && (self.attach_local_assets(&session, &setup.host, &asset_denies)?
+            && (self
+                .attach_local_assets(&session, &setup.host, &asset_denies)
+                .await?
                 || !permissions.client_rules.is_empty())
         {
             session
@@ -601,7 +626,8 @@ impl AsterCodeAgent {
                 }
                 let asset_denies = Arc::clone(&current.asset_denies);
                 if setup.host.knowledge_compile.is_none() {
-                    self.attach_local_assets(&session, &setup.host, &asset_denies)?;
+                    self.attach_local_assets(&session, &setup.host, &asset_denies)
+                        .await?;
                 }
                 let live = LiveSession {
                     turn_started: std::sync::Mutex::new(None),
@@ -650,7 +676,7 @@ impl AsterCodeAgent {
     }
 
     /// Register `open_local_asset` when the tenant catalog is non-empty.
-    pub(super) fn attach_local_assets(
+    pub(super) async fn attach_local_assets(
         &self,
         session: &AgentSession,
         host: &crate::host_context::StudioHost,
@@ -668,18 +694,23 @@ impl AsterCodeAgent {
             .then(|| self.document_bridge())
             .flatten();
         let roots = host.assets.clone().unwrap_or_default();
-        let catalog_empty = crate::local_assets::load_catalog(&roots).is_empty();
-        let wiki =
-            roots
-                .wiki
-                .as_ref()
-                .and_then(|path| match crate::wiki_search::shared_index(path) {
-                    Ok(index) => Some(index),
-                    Err(error) => {
-                        tracing::warn!(%error, "wiki index did not start");
-                        None
-                    }
-                });
+        let roots_for_scan = roots.clone();
+        let (catalog_empty, wiki) = tokio::task::spawn_blocking(move || {
+            let catalog_empty = crate::local_assets::load_catalog(&roots_for_scan).is_empty();
+            let wiki =
+                roots_for_scan.wiki.as_ref().and_then(
+                    |path| match crate::wiki_search::shared_index(path) {
+                        Ok(index) => Some(index),
+                        Err(error) => {
+                            tracing::warn!(%error, "wiki index did not start");
+                            None
+                        }
+                    },
+                );
+            (catalog_empty, wiki)
+        })
+        .await
+        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         if catalog_empty && wiki.is_none() && bridge.is_none() && memory_bridge.is_none() {
             return Ok(false);
         }

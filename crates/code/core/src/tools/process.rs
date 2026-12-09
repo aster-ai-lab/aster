@@ -631,6 +631,8 @@ async fn read_captured_output(
     let mut stderr_done = false;
     let mut stdout_buffer = vec![0_u8; READ_CHUNK_BYTES];
     let mut stderr_buffer = vec![0_u8; READ_CHUNK_BYTES];
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    let mut post_exit_deadline: Option<tokio::time::Instant> = None;
 
     while !stdout_done || !stderr_done {
         tokio::select! {
@@ -668,10 +670,31 @@ async fn read_captured_output(
                     }
                 }
             }
+            waited = child.wait(), if exit_status.is_none() => {
+                exit_status = Some(waited?);
+                // Direct child exited; allow a bounded drain for buffered pipe
+                // bytes so an orphaned grandchild inheriting stdout/stderr cannot
+                // hang this command until the full timeout expires.
+                post_exit_deadline = Some(
+                    tokio::time::Instant::now() + std::time::Duration::from_millis(250),
+                );
+            }
+            _ = async {
+                if let Some(deadline) = post_exit_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, if post_exit_deadline.is_some() => {
+                break;
+            }
         }
     }
 
-    child.wait().await
+    match exit_status {
+        Some(status) => Ok(status),
+        None => child.wait().await,
+    }
 }
 
 #[cfg(test)]

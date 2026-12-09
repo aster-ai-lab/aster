@@ -364,6 +364,7 @@ async fn exercise_plan_replay(with_bound_goal: bool) {
             .unwrap()
             .unwrap();
 
+            let resumed = Arc::new(resumed);
             agent
                 .replay_loaded_transcript(&session_id, &resumed)
                 .await

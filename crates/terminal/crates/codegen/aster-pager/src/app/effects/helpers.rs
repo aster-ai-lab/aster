@@ -375,7 +375,7 @@ pub(super) async fn memory_command_request<T: serde::de::DeserializeOwned>(
             .expect("serialize memory command params")
             .into(),
     );
-    match acp_send(req, tx).await {
+    match acp_send_bounded(req, tx, method).await {
         Ok(resp) => {
             serde_json::from_str::<T>(resp.0.get())
                 .map_err(|_| "Couldn't read the shell's reply.".to_string())

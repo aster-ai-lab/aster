@@ -237,6 +237,97 @@ pub type RetryObserver = std::sync::Arc<dyn Fn(RetryNotice) + Send + Sync>;
 
 tokio::task_local! {
     static RETRY_OBSERVER: RetryObserver;
+    static RETRY_PERMIT_LEASE: std::sync::Arc<RetryPermitLease>;
+}
+
+/// Task-scoped handle that temporarily releases an owned `ModelGenerationPermit`
+/// during HTTP retry backoff sleeps so sibling sessions/subagents are not
+/// starved while waiting on `429`/`503`/`Retry-After`.
+pub(crate) struct RetryPermitLease {
+    admission: crate::llm::ModelGenerationAdmission,
+    permit: std::sync::Mutex<Option<std::sync::Arc<crate::llm::ModelGenerationPermit>>>,
+}
+
+impl RetryPermitLease {
+    pub(crate) fn new(
+        permit: std::sync::Arc<crate::llm::ModelGenerationPermit>,
+    ) -> std::sync::Arc<Self> {
+        let admission = permit.admission();
+        std::sync::Arc::new(Self {
+            admission,
+            permit: std::sync::Mutex::new(Some(permit)),
+        })
+    }
+
+    pub(crate) fn take_permit(&self) -> Option<std::sync::Arc<crate::llm::ModelGenerationPermit>> {
+        self.permit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    fn suspend_if_unique(&self) -> bool {
+        let mut guard = self
+            .permit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(arc) = guard.take() else {
+            return false;
+        };
+        match std::sync::Arc::try_unwrap(arc) {
+            Ok(unique) => {
+                drop(guard);
+                drop(unique);
+                true
+            }
+            Err(shared) => {
+                // Keep shared pre-admitted handles intact; dropping only our
+                // clone would not free the slot and re-acquiring could deadlock.
+                *guard = Some(shared);
+                false
+            }
+        }
+    }
+
+    async fn reacquire(&self, cancel_token: &CancellationToken) -> anyhow::Result<()> {
+        let fresh = self
+            .admission
+            .acquire(cancel_token)
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!("model-generation re-admission after retry backoff: {error}")
+            })?;
+        let mut guard = self
+            .permit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(std::sync::Arc::new(fresh));
+        Ok(())
+    }
+}
+
+/// Run `future` with a task-local permit lease so `with_retry*` can release
+/// active-generation capacity across backoff sleeps and re-acquire before the
+/// next provider attempt.
+pub(crate) async fn with_retry_permit_lease<F>(
+    lease: std::sync::Arc<RetryPermitLease>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    RETRY_PERMIT_LEASE.scope(lease, future).await
+}
+
+fn suspend_retry_permit() -> Option<std::sync::Arc<RetryPermitLease>> {
+    RETRY_PERMIT_LEASE
+        .try_with(|lease| {
+            lease
+                .suspend_if_unique()
+                .then(|| std::sync::Arc::clone(lease))
+        })
+        .ok()
+        .flatten()
 }
 
 /// Observe retries started directly within `future` without changing retry authority.
@@ -343,6 +434,12 @@ where
                         delay,
                     );
 
+                    let suspended_lease = if !delay.is_zero() {
+                        suspend_retry_permit()
+                    } else {
+                        None
+                    };
+
                     if let Some(cancel_token) = cancel_token {
                         tokio::select! {
                             _ = cancel_token.cancelled() => anyhow::bail!("LLM retry cancelled"),
@@ -350,6 +447,12 @@ where
                         }
                     } else {
                         tokio::time::sleep(delay).await;
+                    }
+
+                    if let Some(lease) = suspended_lease {
+                        let fallback = CancellationToken::new();
+                        let token = cancel_token.unwrap_or(&fallback);
+                        lease.reacquire(token).await?;
                     }
                 }
             }
@@ -879,5 +982,143 @@ mod tests {
 
         assert_eq!(error.to_string(), "LLM retry cancelled");
         assert_eq!(call_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn retry_backoff_releases_generation_permit_for_sibling_and_reacquires() {
+        let admission = crate::llm::ModelGenerationAdmission::new(
+            crate::llm::ModelGenerationConcurrency::single_flight(),
+        );
+        let cancel = CancellationToken::new();
+        let initial_permit = Arc::new(admission.acquire(&cancel).await.unwrap());
+        let lease = RetryPermitLease::new(initial_permit);
+        let config = RetryConfig {
+            max_retries: 1,
+            base_delay_ms: 0,
+            max_delay_ms: 0,
+            ..Default::default()
+        };
+        let entered_backoff = Arc::new(tokio::sync::Notify::new());
+        let entered_backoff_worker = Arc::clone(&entered_backoff);
+        let lease_worker = Arc::clone(&lease);
+        let cancel_worker = cancel.clone();
+
+        let retrying = tokio::spawn(async move {
+            with_retry_permit_lease(lease_worker, async move {
+                with_retry_cancellable(&config, &cancel_worker, |attempt| {
+                    let entered = Arc::clone(&entered_backoff_worker);
+                    async move {
+                        if attempt == 0 {
+                            entered.notify_one();
+                            AttemptOutcome::Retryable {
+                                status: StatusCode::TOO_MANY_REQUESTS,
+                                body: "rate limited".to_string(),
+                                retry_after: Some(Duration::from_millis(80)),
+                            }
+                        } else {
+                            AttemptOutcome::Success("recovered")
+                        }
+                    }
+                })
+                .await
+            })
+            .await
+        });
+
+        entered_backoff.notified().await;
+        // Sibling acquires the single-flight slot while the retrying call sleeps in backoff.
+        let sibling_permit =
+            tokio::time::timeout(Duration::from_millis(40), admission.acquire(&cancel))
+                .await
+                .expect("retrying call must release permit during backoff sleep")
+                .expect("sibling admission must succeed");
+        drop(sibling_permit);
+
+        let value = tokio::time::timeout(Duration::from_secs(2), retrying)
+            .await
+            .expect("retrying call must finish after backoff")
+            .expect("retry task must not panic")
+            .expect("retry must re-acquire permit and succeed");
+        assert_eq!(value, "recovered");
+        assert!(
+            lease.take_permit().is_some(),
+            "lease must hold the re-acquired permit after retry succeeds"
+        );
+        // After taking and dropping the permit, the single-flight slot is free again.
+        let _post = tokio::time::timeout(Duration::from_millis(20), admission.acquire(&cancel))
+            .await
+            .expect("slot must be free after permit drop")
+            .expect("post-retry admission must succeed");
+    }
+
+    #[tokio::test]
+    async fn retry_backoff_cancellation_while_reacquiring_releases_cleanly() {
+        let admission = crate::llm::ModelGenerationAdmission::new(
+            crate::llm::ModelGenerationConcurrency::single_flight(),
+        );
+        let cancel = CancellationToken::new();
+        let initial_permit = Arc::new(admission.acquire(&cancel).await.unwrap());
+        let lease = RetryPermitLease::new(initial_permit);
+        let config = RetryConfig {
+            max_retries: 1,
+            base_delay_ms: 0,
+            max_delay_ms: 0,
+            ..Default::default()
+        };
+        let entered_backoff = Arc::new(tokio::sync::Notify::new());
+        let entered_backoff_worker = Arc::clone(&entered_backoff);
+        let lease_worker = Arc::clone(&lease);
+        let cancel_worker = cancel.clone();
+
+        let retrying = tokio::spawn(async move {
+            with_retry_permit_lease(lease_worker, async move {
+                with_retry_cancellable::<(), _, _>(&config, &cancel_worker, |_| {
+                    let entered = Arc::clone(&entered_backoff_worker);
+                    async move {
+                        entered.notify_one();
+                        AttemptOutcome::Retryable {
+                            status: StatusCode::TOO_MANY_REQUESTS,
+                            body: "rate limited".to_string(),
+                            retry_after: Some(Duration::from_millis(20)),
+                        }
+                    }
+                })
+                .await
+            })
+            .await
+        });
+
+        entered_backoff.notified().await;
+        // Sibling holds the sole slot past the backoff window so the retrying
+        // call blocks in `lease.reacquire(...)`.
+        let sibling_cancel = CancellationToken::new();
+        let sibling_permit = tokio::time::timeout(
+            Duration::from_millis(40),
+            admission.acquire(&sibling_cancel),
+        )
+        .await
+        .expect("sibling must acquire slot during backoff")
+        .expect("sibling admission must succeed");
+        tokio::time::sleep(Duration::from_millis(35)).await;
+        cancel.cancel();
+
+        let err = tokio::time::timeout(Duration::from_secs(1), retrying)
+            .await
+            .expect("cancellation must interrupt permit re-acquisition")
+            .expect("task must not panic")
+            .expect_err("cancelled re-acquisition must fail");
+        assert!(
+            err.to_string().contains("re-admission") || err.to_string().contains("cancelled"),
+            "{err}"
+        );
+        assert!(lease.take_permit().is_none());
+        drop(sibling_permit);
+        let _post = tokio::time::timeout(
+            Duration::from_millis(20),
+            admission.acquire(&sibling_cancel),
+        )
+        .await
+        .expect("slot must remain un-leaked")
+        .expect("admission must succeed");
     }
 }

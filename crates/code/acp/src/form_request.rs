@@ -8,6 +8,11 @@ use serde_json::{json, Value};
 
 pub const FORM_REQUEST_METHOD: &str = "aster/form/request";
 
+/// Safety ceiling for interactive form requests (aligned with permission and
+/// question waits) so an unresponsive client cannot lock `turn_permit` forever.
+pub const DEFAULT_FORM_REQUEST_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(30 * 60);
+
 /// Send one form request. Returns the submitted values JSON, or `None` when
 /// the client cannot serve forms or the session ended first.
 pub async fn request_form(
@@ -48,10 +53,13 @@ async fn request_form_inner(
         params["sessionId"] = session_id.into();
     }
     let params = serde_json::value::to_raw_value(&params).map_err(|_| "invalid form request")?;
-    let response = client
-        .ext_method(ExtRequest::new(FORM_REQUEST_METHOD, params.into()))
-        .await
-        .map_err(|error| format!("form request failed: {}", error.message))?;
+    let response = tokio::time::timeout(
+        DEFAULT_FORM_REQUEST_TIMEOUT,
+        client.ext_method(ExtRequest::new(FORM_REQUEST_METHOD, params.into())),
+    )
+    .await
+    .map_err(|_| "form request timed out".to_string())?
+    .map_err(|error| format!("form request failed: {}", error.message))?;
     let values = response.0.get();
     submitted_values(values)
 }

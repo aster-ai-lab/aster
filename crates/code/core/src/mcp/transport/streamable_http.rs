@@ -49,6 +49,7 @@ pub struct StreamableHttpTransport {
     connected: Arc<AtomicBool>,
     notification_rx: NotificationReceiver,
     sse_abort: Mutex<Option<tokio::task::AbortHandle>>,
+    closed: tokio_util::sync::CancellationToken,
 }
 
 impl StreamableHttpTransport {
@@ -90,12 +91,21 @@ impl StreamableHttpTransport {
 
         let (notification_tx, notification_rx) = NotificationReceiver::channel(256);
         let connected = Arc::new(AtomicBool::new(true));
+        let closed = tokio_util::sync::CancellationToken::new();
 
         // Spawn SSE listener for server-initiated notifications (GET endpoint)
         let sse_url = url.clone();
         let sse_connected = Arc::clone(&connected);
+        let sse_closed = closed.clone();
         let sse_handle = tokio::spawn(async move {
-            Self::sse_listener(sse_client, sse_url, notification_tx, sse_connected).await;
+            Self::sse_listener(
+                sse_client,
+                sse_url,
+                notification_tx,
+                sse_connected,
+                sse_closed,
+            )
+            .await;
         });
 
         Ok(Self {
@@ -105,6 +115,7 @@ impl StreamableHttpTransport {
             connected,
             notification_rx,
             sse_abort: Mutex::new(Some(sse_handle.abort_handle())),
+            closed,
         })
     }
 
@@ -277,19 +288,23 @@ impl StreamableHttpTransport {
         url: String,
         tx: NotificationSender,
         connected: Arc<AtomicBool>,
+        closed: tokio_util::sync::CancellationToken,
     ) {
         let mut delay = SSE_RECONNECT_BASE_MS;
 
         loop {
-            if !connected.load(Ordering::SeqCst) {
+            if !connected.load(Ordering::SeqCst) || closed.is_cancelled() {
                 break;
             }
 
-            let result = client
-                .get(&url)
-                .header("Accept", "text/event-stream")
-                .send()
-                .await;
+            let result = tokio::select! {
+                biased;
+                _ = closed.cancelled() => return,
+                result = client
+                    .get(&url)
+                    .header("Accept", "text/event-stream")
+                    .send() => result,
+            };
 
             match result {
                 Ok(resp) if resp.status().is_success() => {
@@ -301,8 +316,12 @@ impl StreamableHttpTransport {
                     let mut buffer = String::new();
                     let mut stream_aborted = false;
 
-                    while let Some(chunk) = stream.next().await {
-                        if !connected.load(Ordering::SeqCst) {
+                    while let Some(chunk) = tokio::select! {
+                        biased;
+                        _ = closed.cancelled() => return,
+                        chunk = stream.next() => chunk,
+                    } {
+                        if !connected.load(Ordering::SeqCst) || closed.is_cancelled() {
                             return;
                         }
                         match chunk {
@@ -327,7 +346,11 @@ impl StreamableHttpTransport {
                                 for event in take_sse_events_scanned(&mut buffer, &mut scan, false)
                                 {
                                     if let Some(n) = Self::extract_notification(&event) {
-                                        tx.send(n).await;
+                                        tokio::select! {
+                                            biased;
+                                            _ = closed.cancelled() => return,
+                                            _ = tx.send(n) => {}
+                                        }
                                     }
                                 }
                             }
@@ -342,7 +365,11 @@ impl StreamableHttpTransport {
                     if !stream_aborted && decoder.finish().is_ok() {
                         for event in take_sse_events_scanned(&mut buffer, &mut scan, true) {
                             if let Some(notification) = Self::extract_notification(&event) {
-                                tx.send(notification).await;
+                                tokio::select! {
+                                    biased;
+                                    _ = closed.cancelled() => return,
+                                    _ = tx.send(notification) => {}
+                                }
                             }
                         }
                     }
@@ -362,11 +389,15 @@ impl StreamableHttpTransport {
                 }
             }
 
-            if !connected.load(Ordering::SeqCst) {
+            if !connected.load(Ordering::SeqCst) || closed.is_cancelled() {
                 break;
             }
 
-            tokio::time::sleep(Duration::from_millis(delay)).await;
+            tokio::select! {
+                biased;
+                _ = closed.cancelled() => return,
+                _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
+            }
             delay = (delay * 2).min(SSE_RECONNECT_MAX_MS);
         }
     }
@@ -374,8 +405,13 @@ impl StreamableHttpTransport {
 
 #[async_trait]
 impl McpTransport for StreamableHttpTransport {
+    fn start_close(&self) {
+        self.connected.store(false, Ordering::SeqCst);
+        self.closed.cancel();
+    }
+
     async fn request(&self, request: JsonRpcRequest) -> Result<JsonRpcResponse> {
-        if !self.connected.load(Ordering::SeqCst) {
+        if !self.connected.load(Ordering::SeqCst) || self.closed.is_cancelled() {
             return Err(anyhow!("Transport not connected"));
         }
 
@@ -383,15 +419,18 @@ impl McpTransport for StreamableHttpTransport {
         let body = serde_json::to_string(&request)?;
 
         let safe_url = crate::config::redact_url_for_debug(&self.url);
-        let response = self
-            .client
-            .post(&self.url)
-            .headers(extra_headers)
-            .body(body)
-            .send()
-            .await
-            .map_err(reqwest::Error::without_url)
-            .with_context(|| format!("Streamable HTTP POST to {safe_url} failed"))?;
+        let response = tokio::select! {
+            biased;
+            _ = self.closed.cancelled() => return Err(anyhow!("Transport closed during request")),
+            resp = self
+                .client
+                .post(&self.url)
+                .headers(extra_headers)
+                .body(body)
+                .send() => resp
+                .map_err(reqwest::Error::without_url)
+                .with_context(|| format!("Streamable HTTP POST to {safe_url} failed"))?,
+        };
 
         if !response.status().is_success() {
             let status = response.status();
@@ -404,11 +443,15 @@ impl McpTransport for StreamableHttpTransport {
         }
 
         self.capture_session_id(response.headers()).await;
-        Self::parse_response(response).await
+        tokio::select! {
+            biased;
+            _ = self.closed.cancelled() => Err(anyhow!("Transport closed while reading response")),
+            parsed = Self::parse_response(response) => parsed,
+        }
     }
 
     async fn notify(&self, notification: JsonRpcNotification) -> Result<()> {
-        if !self.connected.load(Ordering::SeqCst) {
+        if !self.connected.load(Ordering::SeqCst) || self.closed.is_cancelled() {
             return Err(anyhow!("Transport not connected"));
         }
 
@@ -416,15 +459,18 @@ impl McpTransport for StreamableHttpTransport {
         let body = serde_json::to_string(&notification)?;
 
         let safe_url = crate::config::redact_url_for_debug(&self.url);
-        let response = self
-            .client
-            .post(&self.url)
-            .headers(extra_headers)
-            .body(body)
-            .send()
-            .await
-            .map_err(reqwest::Error::without_url)
-            .with_context(|| format!("Streamable HTTP notification to {safe_url} failed"))?;
+        let response = tokio::select! {
+            biased;
+            _ = self.closed.cancelled() => return Err(anyhow!("Transport closed during notification")),
+            resp = self
+                .client
+                .post(&self.url)
+                .headers(extra_headers)
+                .body(body)
+                .send() => resp
+                .map_err(reqwest::Error::without_url)
+                .with_context(|| format!("Streamable HTTP notification to {safe_url} failed"))?,
+        };
 
         if !response.status().is_success() {
             tracing::warn!(
@@ -445,7 +491,7 @@ impl McpTransport for StreamableHttpTransport {
     }
 
     async fn close(&self) -> Result<()> {
-        self.connected.store(false, Ordering::SeqCst);
+        self.start_close();
 
         // Send DELETE to terminate session if we have a session ID
         if let Some(ref sid) = *self.session_id.read().await {
@@ -453,7 +499,11 @@ impl McpTransport for StreamableHttpTransport {
             if let Ok(val) = reqwest::header::HeaderValue::from_str(sid) {
                 headers.insert("Mcp-Session-Id", val);
             }
-            let _ = self.client.delete(&self.url).headers(headers).send().await;
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                self.client.delete(&self.url).headers(headers).send(),
+            )
+            .await;
         }
 
         let mut abort = self
