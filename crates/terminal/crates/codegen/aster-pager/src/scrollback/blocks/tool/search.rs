@@ -424,11 +424,18 @@ impl BlockContent for SearchToolCallBlock {
                     // Each file group is a separate bg_dark block, separated by a blank line
                     let indent = "  ";
                     let match_indent = "    ";
+                    let max_match_content = (ctx.width as usize).saturating_sub(12).max(20);
 
                     for (i, file_match) in self.file_matches.iter().enumerate() {
                         if i > 0 {
                             lines.push(Line::from("").into());
                         }
+
+                        // Top padding inside the file match box.
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
 
                         // File path line
                         lines.push(
@@ -442,22 +449,36 @@ impl BlockContent for SearchToolCallBlock {
                         // Match lines: "    42  content..."
                         for m in &file_match.matches {
                             let line_num_str = format!("{:>4}", m.line_number);
-                            let content_trimmed = m.content.trim_end();
+                            let expanded =
+                                aster_pager_render::appearance::expand_tabs(m.content.trim_end());
+                            let content_display =
+                                crate::util::truncate_to_width(&expanded, max_match_content);
                             lines.push(
                                 BlockLine::from(Line::from(vec![
                                     Span::styled(match_indent.to_string(), theme.primary()),
                                     Span::styled(line_num_str, theme.muted()),
                                     Span::styled("  ".to_string(), theme.primary()),
-                                    Span::styled(content_trimmed.to_string(), theme.primary()),
+                                    Span::styled(content_display.into_owned(), theme.primary()),
                                 ]))
                                 .with_panel_background(theme.bg_dark),
                             );
                         }
+
+                        // Bottom padding inside the file match box.
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
                     }
                 } else if !self.file_paths.is_empty() {
                     // File paths only (files_with_matches mode) or count mode (path:N lines)
                     let indent = "  ";
                     let is_count = self.meta.output_mode == SearchOutputMode::Count;
+
+                    // Top padding inside the path list box.
+                    lines.push(
+                        BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark),
+                    );
 
                     for path in &self.file_paths {
                         let line = if is_count {
@@ -487,6 +508,11 @@ impl BlockContent for SearchToolCallBlock {
 
                         lines.push(BlockLine::from(line).with_panel_background(theme.bg_dark));
                     }
+
+                    // Bottom padding inside the path list box.
+                    lines.push(
+                        BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark),
+                    );
                 }
 
                 BlockOutput { lines }

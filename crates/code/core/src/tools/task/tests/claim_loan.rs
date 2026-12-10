@@ -613,3 +613,108 @@ async fn native_verifier_ignores_concurrent_external_edits_and_catches_real_veri
         "causal child effects must capture rogue.txt: {rogue_causal:?}"
     );
 }
+
+#[tokio::test]
+async fn parallel_task_timeout_does_not_abandon_child_bash_cleanup_exceeding_500ms() {
+    use crate::sandbox::{
+        BashSandbox, SandboxCommandRequest, SandboxExecutionOutput, SandboxOutput,
+    };
+    use crate::tools::OwnedProcessTermination;
+
+    struct SlowCancelBashSandbox;
+
+    #[async_trait::async_trait]
+    impl BashSandbox for SlowCancelBashSandbox {
+        async fn exec_command(&self, _: &str, _: &str) -> Result<SandboxOutput> {
+            Ok(SandboxOutput {
+                stdout: String::new(),
+                stderr: String::new(),
+                exit_code: 0,
+            })
+        }
+
+        async fn exec_cancellable(
+            &self,
+            _: SandboxCommandRequest,
+            cancellation: &CancellationToken,
+        ) -> Result<(SandboxExecutionOutput, OwnedProcessTermination)> {
+            cancellation.cancelled().await;
+            // Exceeds the old 500ms SETTLEMENT_GRACE to reproduce a real SIGKILL +
+            // porcelain::Watch + durable child fact-log closeout on external disk.
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            Ok((
+                SandboxExecutionOutput {
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    exit_code: 137,
+                    timed_out: false,
+                },
+                OwnedProcessTermination::Cancelled,
+            ))
+        }
+
+        fn owns_command_deadline(&self) -> bool {
+            true
+        }
+
+        async fn shutdown(&self) {}
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mut parent_ctx = redacting_parent_context();
+    parent_ctx.sandbox_handle = Some(Arc::new(SlowCancelBashSandbox));
+    let client = Arc::new(MockLlmClient::new(vec![
+        MockLlmClient::tool_call_response(
+            "bash-slow-cancel",
+            "bash",
+            serde_json::json!({"command": "sleep 60", "timeout": 30000}),
+        ),
+        MockLlmClient::text_response("cancelled"),
+    ]));
+    let tool = TaskTool::new(Arc::new(
+        TaskExecutor::new(
+            Arc::new(AgentRegistry::new()),
+            client,
+            root.path().display().to_string(),
+        )
+        .with_parent_context(parent_ctx),
+    ));
+    let args = serde_json::json!({
+        "tasks": [{
+            "agent": "verification",
+            "description": "Verification bash cancelled after fan-out timeout",
+            "prompt": "Run bounded check",
+            "output_schema": {
+                "type": "object",
+                "properties": { "status": { "type": "string" } },
+                "required": ["status"],
+                "additionalProperties": false
+            },
+        }],
+        "timeout_ms": 200
+    });
+    let ctx = ToolContext::new(root.path().to_path_buf()).with_delegated_child_effects();
+    let out = tool.execute(&args, &ctx).await.unwrap();
+    assert!(
+        !out.success,
+        "timed-out verification fan-out must report failure"
+    );
+    let md = out.metadata.expect("task metadata");
+    assert_eq!(md["timed_out"], true);
+    assert!(
+        md.get("observation_incomplete").is_none(),
+        "clean child bash cancellation within SETTLEMENT_GRACE must not set observation_incomplete: {md}"
+    );
+    let causal = ctx
+        .take_delegated_child_effects()
+        .expect("delegated child effects must be recorded");
+    assert_eq!(
+        causal.completeness,
+        aster_effect::ToolObservationCompleteness::Complete,
+        "child settled cleanly with complete observation: {causal:?}"
+    );
+    assert!(
+        causal.unresolved_external_operations.is_empty(),
+        "settled child cancellation must not lock the parent session: {causal:?}"
+    );
+}

@@ -300,7 +300,8 @@ impl ThinkingBlock {
                 .split_once(". ")
                 .filter(|(num, _)| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()))
                 .map_or(cleaned, |(_, rest)| rest.trim_start());
-            let cleaned = cleaned.replace(['`', '*'], "");
+            // Separate adjacent bold headings (`**First****Second**`) before stripping emphasis markers.
+            let cleaned = cleaned.replace("****", " · ").replace(['`', '*'], "");
             let compact: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
             if !compact.is_empty() {
                 return Some(compact);
@@ -1004,5 +1005,19 @@ mod tests {
         let narrow = block.output(&ctx(DisplayMode::Collapsed, 20));
         let narrow_text = crate::scrollback::types::line_plain_text(&narrow.lines[0].content);
         assert_eq!(narrow_text, "Thought for 28.1s");
+
+        // Adjacent bold headings without newlines must stay separated.
+        let mut multi = ThinkingBlock::new(
+            "**Inspecting startup shell****Defining session verification****Planning sign-out semantics**",
+        );
+        multi.set_elapsed_time_ms(Some(15_100));
+        let multi_out = multi.output(&ctx(DisplayMode::Collapsed, 120));
+        let multi_text = crate::scrollback::types::line_plain_text(&multi_out.lines[0].content);
+        assert!(
+            multi_text.contains(
+                "Inspecting startup shell · Defining session verification · Planning sign-out semantics"
+            ),
+            "adjacent bold titles should be separated: {multi_text:?}"
+        );
     }
 }

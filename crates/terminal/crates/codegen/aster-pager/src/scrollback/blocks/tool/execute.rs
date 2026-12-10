@@ -673,20 +673,21 @@ impl ExecuteToolCallBlock {
                     .map(|rl| rl.line)
                     .collect();
 
+            let box_pad = result_pad.max(2);
             let (wrapped, joiners) = word_wrap_lines_with_joiners(
                 styled_lines,
-                width.saturating_sub(2 + result_pad).max(20),
+                width.saturating_sub(box_pad + 2).max(20),
             );
-            let pad = " ".repeat(result_pad);
+            let pad = " ".repeat(box_pad);
             let apply_pad = |mut line: BlockLine| -> BlockLine {
-                if result_pad == 0 {
-                    return line;
-                }
                 line.content.spans.insert(0, Span::raw(pad.clone()));
                 crate::scrollback::types::shift_selection_metadata_for_prefix(&mut line, 1);
                 line
             };
             let total = wrapped.len();
+
+            // Top padding inside the output box.
+            lines.push(BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark));
 
             // Apply truncation if specified and content exceeds limits
             if let Some((first, last)) = truncate {
@@ -742,6 +743,9 @@ impl ExecuteToolCallBlock {
                     ));
                 }
             }
+
+            // Bottom padding inside the output box.
+            lines.push(BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark));
         }
 
         BlockOutput { lines }

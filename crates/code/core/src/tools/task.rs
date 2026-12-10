@@ -2438,8 +2438,9 @@ impl TaskTool {
                         } else {
                             aster_effect::ToolEffectObservationV1::complete(Vec::new())
                         };
-                        let incomplete = effects.completeness
+                        let incomplete = (effects.completeness
                             != aster_effect::ToolObservationCompleteness::Complete
+                            && !effects.budget_exceeded)
                             || !effects.unresolved_external_operations.is_empty();
                         let changed: Vec<String> = effects
                             .changes
@@ -2466,12 +2467,16 @@ impl TaskTool {
                     .with_metadata(metadata.unwrap_or_else(|| serde_json::json!({}))));
             }
         };
-        let (changed, observation_complete) = match watch {
+        let (changed, observation_incomplete, verifier_complete) = match watch {
             Some(watch) => {
                 let observed = watch
                     .finish_observed_with_revision(&ctx.workspace, false)
                     .await;
-                (observed.paths, !observed.incomplete)
+                (
+                    observed.paths,
+                    observed.incomplete,
+                    !observed.incomplete && !observed.budget_exceeded,
+                )
             }
             None => {
                 let effects = executor
@@ -2482,16 +2487,20 @@ impl TaskTool {
                             &result.session_id,
                         )
                     });
-                let complete = effects.completeness
+                let verifier_complete = effects.completeness
                     == aster_effect::ToolObservationCompleteness::Complete
                     && effects.unresolved_external_operations.is_empty();
+                let observation_incomplete = (effects.completeness
+                    != aster_effect::ToolObservationCompleteness::Complete
+                    && !effects.budget_exceeded)
+                    || !effects.unresolved_external_operations.is_empty();
                 let changed: Vec<String> = effects
                     .changes
                     .iter()
                     .map(|change| change.path.clone())
                     .collect();
                 ctx.record_delegated_child_effects(effects);
-                (changed, complete)
+                (changed, observation_incomplete, verifier_complete)
             }
         };
         adopt_dirtied_paths(
@@ -2514,7 +2523,7 @@ impl TaskTool {
             "structured": result.structured,
             "source_anchors": result.source_anchors,
         }));
-        if !observation_complete {
+        if observation_incomplete {
             if let Some(meta) = metadata.as_mut() {
                 meta["observation_incomplete"] = serde_json::Value::Bool(true);
             }
@@ -2525,7 +2534,7 @@ impl TaskTool {
                     serde_json::to_value(&result.completion).unwrap_or(serde_json::Value::Null);
             }
         }
-        if observation_complete {
+        if verifier_complete {
             executor.attach_verifier_report_if_read_only(
                 std::slice::from_ref(&result),
                 &changed,

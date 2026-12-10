@@ -193,12 +193,16 @@ impl ParallelTaskTool {
             });
         }
 
-        let (changed, observation_complete) = match watch {
+        let (changed, observation_incomplete, verifier_complete) = match watch {
             Some(watch) => {
                 let observed = watch
                     .finish_observed_with_revision(&ctx.workspace, false)
                     .await;
-                (observed.paths, !observed.incomplete)
+                (
+                    observed.paths,
+                    observed.incomplete,
+                    !observed.incomplete && !observed.budget_exceeded,
+                )
             }
             None => {
                 let mut branch_effects = Vec::with_capacity(results.len());
@@ -231,16 +235,20 @@ impl ParallelTaskTool {
                     }
                 }
                 let merged = crate::fact_control::merge_child_effect_observations(branch_effects);
-                let complete = merged.completeness
+                let verifier_complete = merged.completeness
                     == aster_effect::ToolObservationCompleteness::Complete
                     && merged.unresolved_external_operations.is_empty();
+                let observation_incomplete = (merged.completeness
+                    != aster_effect::ToolObservationCompleteness::Complete
+                    && !merged.budget_exceeded)
+                    || !merged.unresolved_external_operations.is_empty();
                 let changed: Vec<String> = merged
                     .changes
                     .iter()
                     .map(|change| change.path.clone())
                     .collect();
                 ctx.record_delegated_child_effects(merged);
-                (changed, complete)
+                (changed, observation_incomplete, verifier_complete)
             }
         };
         for result in &results {
@@ -266,12 +274,12 @@ impl ParallelTaskTool {
             "duration_ms": started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
             "results": metadata_results,
         }));
-        if !observation_complete {
+        if observation_incomplete {
             if let Some(meta) = metadata.as_mut() {
                 meta["observation_incomplete"] = serde_json::Value::Bool(true);
             }
         }
-        if observation_complete {
+        if verifier_complete {
             executor.attach_verifier_report_if_read_only(&results, &changed, &mut metadata);
         }
         crate::porcelain::attach(&mut metadata, &changed);

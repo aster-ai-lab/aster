@@ -6,14 +6,17 @@
 
 use std::cell::RefCell;
 
-use ratatui::text::Line;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 
 use crate::render::wrapping::word_wrap_lines_with_joiners;
-use crate::scrollback::types::{BlockLine, BlockOutput};
+use crate::scrollback::types::{BlockLine, BlockOutput, shift_selection_metadata_for_prefix};
 
 use super::quote_bar::QuoteBarStrip;
 
 pub(crate) const MARKDOWN_BODY_RANGE: u16 = 0;
+/// Left and right inner padding (columns) inside pretty-mode markdown code cards.
+const CODE_BLOCK_HPAD: usize = 2;
 use crate::syntax::get_syntect;
 use crate::theme::{ThemeKind, cache as theme_cache, md_style};
 use aster_markdown::{MermaidPreview, StreamingMarkdownRenderer};
@@ -326,6 +329,8 @@ impl MarkdownContent {
         // Only two ranges need wrapping. We clone the line slices we need *before* mutating
         // cache_lines, because view() borrows the renderer immutably.
 
+        let pad_code_blocks = !self.current_raw;
+
         // Step 1: Wrap any newly frozen lines
         let new_frozen_wrapped = if frozen_count > state.frozen_pre_wrap_count {
             state
@@ -333,7 +338,7 @@ impl MarkdownContent {
                 .view()
                 .lines
                 .get(state.frozen_pre_wrap_count..frozen_count)
-                .map(|new_frozen| word_wrap_lines_with_joiners(new_frozen.to_vec(), width))
+                .map(|new_frozen| wrap_markdown_lines(new_frozen.to_vec(), width, pad_code_blocks))
         } else {
             None
         };
@@ -346,7 +351,7 @@ impl MarkdownContent {
                 .view()
                 .lines
                 .get(frozen_count..)
-                .map(|tail| word_wrap_lines_with_joiners(tail.to_vec(), width))
+                .map(|tail| wrap_markdown_lines(tail.to_vec(), width, pad_code_blocks))
         } else {
             None
         };
@@ -393,40 +398,130 @@ impl MarkdownContent {
     pub fn output(&self, width: usize) -> BlockOutput {
         // Raw mode shows the source `>` markers verbatim; nothing to exclude
         let strip = QuoteBarStrip::new(!self.current_raw);
+        let pad_code_blocks = !self.current_raw;
         self.with_wrapped_lines(width, |wrapped| {
             if wrapped.lines.is_empty() {
                 BlockOutput {
                     lines: vec![Line::from("").into()],
                 }
             } else {
-                BlockOutput {
-                    lines: wrapped
-                        .lines
-                        .iter()
-                        .zip(wrapped.joiners.iter())
-                        .map(|(line, joiner)| {
-                            let mut content = line.clone();
-                            let selectable = strip.selectable(&mut content);
-                            // For list/blockquote lines, even the first wrapped line includes the
-                            // "│ " prefix. Measure indent_width from the actual line content to
-                            // correctly exclude it from logical width calculations.
-                            let indent_width = compute_subsequent_indent_width(line);
-                            let mut block_line = BlockLine::styled(content)
-                                .with_selection_range(Some(MARKDOWN_BODY_RANGE))
-                                .with_joiner(joiner.clone());
-                            block_line.selectable = selectable;
-                            block_line.indent_width = indent_width;
-                            if let Some(bg) = line.style.bg {
-                                block_line.with_background(bg)
-                            } else {
-                                block_line
-                            }
-                        })
-                        .collect(),
+                let mut out_lines = Vec::with_capacity(wrapped.lines.len() + 4);
+                let mut active_code_bg: Option<ratatui::style::Color> = None;
+                let left_pad = " ".repeat(CODE_BLOCK_HPAD);
+
+                for (line, joiner) in wrapped.lines.iter().zip(wrapped.joiners.iter()) {
+                    let line_bg = pad_code_blocks.then_some(line.style.bg).flatten();
+
+                    // Close the previous code card with a bottom inner-padding row.
+                    if let Some(prev_bg) = active_code_bg
+                        && line_bg != Some(prev_bg)
+                    {
+                        out_lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_background(prev_bg)
+                                .with_joiner(Some(String::new())),
+                        );
+                        active_code_bg = None;
+                    }
+
+                    // Open a new code card with a top inner-padding row while keeping
+                    // prewrap_index_per_row unchanged for hyperlinks and Mermaid affordances.
+                    let mut attach_to_leading_top_pad = false;
+                    if let Some(bg) = line_bg
+                        && active_code_bg != Some(bg)
+                    {
+                        if out_lines.is_empty() {
+                            out_lines
+                                .push(BlockLine::separator(Line::from("")).with_background(bg));
+                            attach_to_leading_top_pad = true;
+                        } else {
+                            out_lines.push(
+                                BlockLine::separator(Line::from(""))
+                                    .with_background(bg)
+                                    .with_joiner(Some(String::new())),
+                            );
+                        }
+                        active_code_bg = Some(bg);
+                    }
+
+                    let mut content = line.clone();
+                    let selectable = strip.selectable(&mut content);
+                    // For list/blockquote lines, even the first wrapped line includes the
+                    // "│ " prefix. Measure indent_width from the actual line content to
+                    // correctly exclude it from logical width calculations.
+                    let indent_width = compute_subsequent_indent_width(line);
+                    let effective_joiner = if attach_to_leading_top_pad && joiner.is_none() {
+                        Some(String::new())
+                    } else {
+                        joiner.clone()
+                    };
+                    let mut block_line = BlockLine::styled(content)
+                        .with_selection_range(Some(MARKDOWN_BODY_RANGE))
+                        .with_joiner(effective_joiner);
+                    block_line.selectable = selectable;
+                    block_line.indent_width = indent_width;
+                    if let Some(bg) = line_bg {
+                        block_line
+                            .content
+                            .spans
+                            .insert(0, Span::styled(left_pad.clone(), Style::default().bg(bg)));
+                        shift_selection_metadata_for_prefix(&mut block_line, 1);
+                        block_line = block_line.with_background(bg);
+                    } else if let Some(bg) = line.style.bg {
+                        block_line = block_line.with_background(bg);
+                    }
+                    out_lines.push(block_line);
                 }
+
+                if let Some(prev_bg) = active_code_bg {
+                    out_lines.push(
+                        BlockLine::separator(Line::from(""))
+                            .with_background(prev_bg)
+                            .with_joiner(Some(String::new())),
+                    );
+                }
+
+                BlockOutput { lines: out_lines }
             }
         })
     }
+}
+
+/// Wrap markdown lines while reserving horizontal inner padding on code-block lines.
+fn wrap_markdown_lines(
+    lines: Vec<Line<'static>>,
+    width: usize,
+    pad_code_blocks: bool,
+) -> (Vec<Line<'static>>, Vec<Option<String>>) {
+    if !pad_code_blocks || !lines.iter().any(|l| l.style.bg.is_some()) {
+        return word_wrap_lines_with_joiners(lines, width);
+    }
+
+    let code_width = width.saturating_sub(CODE_BLOCK_HPAD * 2).max(16);
+    let mut wrapped_lines = Vec::with_capacity(lines.len());
+    let mut wrapped_joiners = Vec::with_capacity(lines.len());
+    let mut chunk: Vec<Line<'static>> = Vec::new();
+    let mut chunk_is_code = false;
+
+    for line in lines {
+        let is_code = line.style.bg.is_some();
+        if !chunk.is_empty() && is_code != chunk_is_code {
+            let target_width = if chunk_is_code { code_width } else { width };
+            let (wl, wj) = word_wrap_lines_with_joiners(std::mem::take(&mut chunk), target_width);
+            wrapped_lines.extend(wl);
+            wrapped_joiners.extend(wj);
+        }
+        chunk_is_code = is_code;
+        chunk.push(line);
+    }
+    if !chunk.is_empty() {
+        let target_width = if chunk_is_code { code_width } else { width };
+        let (wl, wj) = word_wrap_lines_with_joiners(chunk, target_width);
+        wrapped_lines.extend(wl);
+        wrapped_joiners.extend(wj);
+    }
+
+    (wrapped_lines, wrapped_joiners)
 }
 
 /// Compute the display width of the `subsequent_indent` prefix on a wrapped continuation line. This width is NOT
@@ -694,5 +789,60 @@ mod tests {
             frozen_count_after_first,
             state.frozen_wrapped_count,
         );
+    }
+
+    #[test]
+    fn code_blocks_add_inner_padding_without_polluting_copy_or_prewrap_indices() {
+        use crate::scrollback::types::{derive_selection_text, prewrap_index_per_row};
+
+        // Ensure a dark theme with concrete code background is active during the test.
+        let prev = crate::theme::cache::current_kind();
+        crate::theme::cache::set(crate::theme::ThemeKind::AsterNight);
+        let md = MarkdownContent::new(
+            "Intro\n\n```rust\nlet x = 1;\n```\n\nAfter [link](https://example.com)",
+        );
+        let out = md.output(60);
+        crate::theme::cache::set(prev);
+
+        let bg_rows: Vec<(usize, &BlockLine)> = out
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.background.is_some())
+            .collect();
+        // Top padding + code line + bottom padding
+        assert_eq!(
+            bg_rows.len(),
+            3,
+            "code card should have top and bottom padding: {bg_rows:?}"
+        );
+        assert!(bg_rows[0].1.content.to_string().is_empty());
+        assert_eq!(bg_rows[0].1.selectable, Selectable::None);
+        assert!(
+            bg_rows[1].1.content.to_string().starts_with("  "),
+            "code line should have 2-space left inner padding: {:?}",
+            bg_rows[1].1.content.to_string()
+        );
+        assert_eq!(
+            derive_selection_text(bg_rows[1].1),
+            "let x = 1;",
+            "selection copy must exclude left code-card padding"
+        );
+        assert!(bg_rows[2].1.content.to_string().is_empty());
+        assert_eq!(bg_rows[2].1.selectable, Selectable::None);
+
+        // Pre-wrap index of trailing paragraph must match pre_wrap_lines index exactly.
+        let prewrap = prewrap_index_per_row(&out.lines);
+        let after_row = out
+            .lines
+            .iter()
+            .position(|l| l.content.to_string().contains("After"))
+            .expect("trailing line present");
+        let expected_prewrap = md
+            .pre_wrap_lines()
+            .iter()
+            .position(|l| l.to_string().contains("After"))
+            .expect("pre-wrap trailing line present");
+        assert_eq!(prewrap[after_row], expected_prewrap);
     }
 }

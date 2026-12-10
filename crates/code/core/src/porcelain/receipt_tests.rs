@@ -921,6 +921,34 @@ fn a_non_git_walk_past_the_node_cap_is_a_budget_with_no_prefix() {
 }
 
 #[test]
+fn file_delta_short_circuits_without_rewalking_incomplete_or_budgeted_preimages() {
+    let missing_root = std::path::Path::new("/nonexistent-aster-porcelain-short-circuit-root");
+    let incomplete_before = FileIndex {
+        entries: Vec::new(),
+        incomplete: true,
+        budget: true,
+        content: None,
+    };
+    let incomplete = file_delta(missing_root, &incomplete_before);
+    assert!(incomplete.incomplete);
+    assert!(!incomplete.budget_exceeded);
+    assert!(incomplete.paths.is_empty());
+
+    let budgeted_before = FileIndex {
+        entries: Vec::new(),
+        incomplete: false,
+        budget: true,
+        content: None,
+    };
+    // If file_delta walked `missing_root`, it would observe `after.incomplete = true`
+    // and lose `budget_exceeded`. Short-circuiting preserves the budgeted delta in O(1).
+    let budgeted = file_delta(missing_root, &budgeted_before);
+    assert!(budgeted.budget_exceeded);
+    assert!(!budgeted.incomplete);
+    assert!(budgeted.paths.is_empty());
+}
+
+#[test]
 #[cfg(unix)]
 fn an_oversized_sparse_file_is_refused_before_reading_any_bytes() {
     let root = tempfile::tempdir().unwrap();

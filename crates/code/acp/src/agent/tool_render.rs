@@ -127,8 +127,13 @@ pub(super) fn tool_call_content(
     if output.is_empty() {
         return Vec::new();
     }
+    let text = if matches!(name, "read" | "office_read") {
+        preview_lines_text(output, 4_000)
+    } else {
+        preview_text(output, 4_000)
+    };
     vec![acp::ToolCallContent::from(acp::ContentBlock::Text(
-        acp::TextContent::new(preview_text(output, 4_000)),
+        acp::TextContent::new(text),
     ))]
 }
 
@@ -139,6 +144,18 @@ pub(super) fn preview_text(s: &str, max_chars: usize) -> String {
         s.to_owned()
     } else {
         s.chars().take(max_chars).collect()
+    }
+}
+
+/// Cap multi-line code previews to `max_chars` without splitting the last line mid-token.
+fn preview_lines_text(s: &str, max_chars: usize) -> String {
+    let truncated = preview_text(s, max_chars);
+    if truncated.len() == s.len() {
+        return truncated;
+    }
+    match truncated.rfind('\n') {
+        Some(pos) if pos > 0 => truncated[..pos].to_owned(),
+        _ => truncated,
     }
 }
 

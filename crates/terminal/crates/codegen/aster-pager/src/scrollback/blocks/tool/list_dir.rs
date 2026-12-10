@@ -167,6 +167,12 @@ impl BlockContent for ListDirToolCallBlock {
 
                 if !self.output.is_empty() {
                     lines.push(BlockLine::separator(Line::from("")));
+                    if terminal_bg {
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
+                    }
 
                     for rl in crate::render::terminal_output::render_terminal_lines(
                         &self.output,
@@ -180,6 +186,13 @@ impl BlockContent for ListDirToolCallBlock {
                             block_line = block_line.with_panel_background(theme.bg_dark);
                         }
                         lines.push(block_line);
+                    }
+
+                    if terminal_bg {
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
                     }
                 }
 

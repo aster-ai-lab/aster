@@ -267,8 +267,9 @@ impl TaskExecutor {
         if timed_out || returned_early || active_count > 0 {
             let cancelled_indexes = active_indexes.values().copied().collect::<Vec<_>>();
             parallel_cancellation.cancel();
-            settle_cancelled_parallel_tasks(&mut join_set, &mut active_indexes).await;
-            abandoned_task_ids = self
+            let unsettled_indexes =
+                settle_cancelled_parallel_tasks(&mut join_set, &mut active_indexes).await;
+            let synthetic_ends = self
                 .emit_abandoned_parallel_task_ends(
                     &cancelled_indexes,
                     &labels,
@@ -277,6 +278,13 @@ impl TaskExecutor {
                     Some(&parallel_lifecycle),
                 )
                 .await;
+            abandoned_task_ids = unsettled_indexes
+                .into_iter()
+                .filter_map(|index| labels.get(index).map(|(task_id, _)| task_id.clone()))
+                .filter(|task_id| {
+                    synthetic_ends.contains(task_id) || !parallel_lifecycle.is_ended(task_id)
+                })
+                .collect();
         }
 
         let results = results
@@ -365,40 +373,65 @@ impl TaskExecutor {
     }
 }
 
+/// Strictly > `PROCESS_SETTLEMENT_MS` (3s) and `DEFAULT_SCOPE_CLOSE_TIMEOUT` (6s)
+/// so a cancelled child running `bash` can reap its process group, finish
+/// workspace observation, commit its durable child fact log, and mark itself
+/// ended without false abandonment — while remaining <= `RUN_CANCEL_GRACE` (8s)
+/// and < ACP `CANCEL_SETTLE_GRACE` (10s).
+const SETTLEMENT_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+
 async fn settle_cancelled_parallel_tasks(
     join_set: &mut JoinSet<(usize, std::result::Result<StepOutcome, String>)>,
     active_indexes: &mut HashMap<tokio::task::Id, usize>,
-) {
-    const SETTLEMENT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
-    let deadline = tokio::time::Instant::now() + SETTLEMENT_GRACE;
+) -> HashSet<usize> {
+    settle_cancelled_parallel_tasks_with_grace(join_set, active_indexes, SETTLEMENT_GRACE).await
+}
+
+async fn settle_cancelled_parallel_tasks_with_grace(
+    join_set: &mut JoinSet<(usize, std::result::Result<StepOutcome, String>)>,
+    active_indexes: &mut HashMap<tokio::task::Id, usize>,
+    grace: std::time::Duration,
+) -> HashSet<usize> {
+    let mut unsettled = HashSet::new();
+    let deadline = tokio::time::Instant::now() + grace;
     while !join_set.is_empty() {
         match tokio::time::timeout_at(deadline, join_set.join_next_with_id()).await {
-            Ok(Some(Ok((task_id, _)))) => {
-                active_indexes.remove(&task_id);
+            Ok(Some(Ok((task_id, (reported_index, outcome))))) => {
+                let index = active_indexes.remove(&task_id).unwrap_or(reported_index);
+                if outcome.is_err() {
+                    unsettled.insert(index);
+                }
             }
             Ok(Some(Err(error))) => {
-                active_indexes.remove(&error.id());
+                if let Some(index) = active_indexes.remove(&error.id()) {
+                    unsettled.insert(index);
+                }
             }
-            Ok(None) => return,
+            Ok(None) => return unsettled,
             Err(_) => break,
         }
     }
 
     if join_set.is_empty() {
-        return;
+        return unsettled;
     }
+    unsettled.extend(active_indexes.values().copied());
     join_set.abort_all();
     while let Some(joined) = join_set.join_next_with_id().await {
         match joined {
-            Ok((task_id, _)) => {
-                active_indexes.remove(&task_id);
+            Ok((task_id, (reported_index, _))) => {
+                let index = active_indexes.remove(&task_id).unwrap_or(reported_index);
+                unsettled.insert(index);
             }
             Err(error) => {
-                active_indexes.remove(&error.id());
+                if let Some(index) = active_indexes.remove(&error.id()) {
+                    unsettled.insert(index);
+                }
             }
         }
     }
     active_indexes.clear();
+    unsettled
 }
 
 fn spawn_parallel_task_step(
@@ -772,8 +805,40 @@ mod tests {
         });
         let mut active_indexes = HashMap::from([(handle.id(), 3)]);
 
-        settle_cancelled_parallel_tasks(&mut join_set, &mut active_indexes).await;
+        let unsettled = settle_cancelled_parallel_tasks_with_grace(
+            &mut join_set,
+            &mut active_indexes,
+            std::time::Duration::from_millis(50),
+        )
+        .await;
         assert!(join_set.is_empty());
         assert!(active_indexes.is_empty());
+        assert_eq!(unsettled, HashSet::from([3]));
+    }
+
+    #[tokio::test]
+    async fn cancelled_parallel_settlement_waits_past_500ms_for_clean_child_shutdown() {
+        let mut join_set = JoinSet::new();
+        let handle = join_set.spawn(async {
+            // Exceeds the old 500ms grace while simulating bash reap + fact log closeout.
+            tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+            (
+                2usize,
+                Ok(StepOutcome::failed(
+                    "task-slow-cancel".to_string(),
+                    "verification".to_string(),
+                    "Task cancelled by caller".to_string(),
+                )),
+            )
+        });
+        let mut active_indexes = HashMap::from([(handle.id(), 2)]);
+
+        let unsettled = settle_cancelled_parallel_tasks(&mut join_set, &mut active_indexes).await;
+        assert!(join_set.is_empty());
+        assert!(active_indexes.is_empty());
+        assert!(
+            unsettled.is_empty(),
+            "clean child shutdown within SETTLEMENT_GRACE must not be marked unsettled"
+        );
     }
 }

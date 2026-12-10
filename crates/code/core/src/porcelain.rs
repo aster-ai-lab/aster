@@ -156,7 +156,17 @@ impl Watch {
         let files = if snapshot.observes_git() && !snapshot.ignored_root {
             None
         } else {
-            Some(index_files(root).with_content(root))
+            let root_buf = root.to_path_buf();
+            let index =
+                tokio::task::spawn_blocking(move || index_files(&root_buf).with_content(&root_buf))
+                    .await
+                    .unwrap_or(FileIndex {
+                        entries: Vec::new(),
+                        incomplete: true,
+                        budget: false,
+                        content: None,
+                    });
+            Some(index)
         };
         Self { snapshot, files }
     }
@@ -268,7 +278,7 @@ impl Watch {
     async fn observe_delta(&self, root: &Path, attribute_revision: bool) -> PathDelta {
         let mut observed = command_delta(root, &self.snapshot, attribute_revision).await;
         if let Some(files) = self.files.as_ref() {
-            let files = file_delta(root, files);
+            let files = file_delta_async(root, files).await;
             if files.incomplete {
                 observed.incomplete = true;
                 observed.budget_exceeded = false;
@@ -1011,7 +1021,54 @@ fn node_stamp(_relative: &str, _stat: &()) -> Option<NodeStamp> {
 }
 
 pub(crate) fn file_delta(root: &Path, before: &FileIndex) -> PathDelta {
+    if let Some(short_circuit) = file_delta_before_short_circuit(before) {
+        return short_circuit;
+    }
     let after = index_files(root);
+    file_delta_against(before, &after)
+}
+
+async fn file_delta_async(root: &Path, before: &FileIndex) -> PathDelta {
+    if let Some(short_circuit) = file_delta_before_short_circuit(before) {
+        return short_circuit;
+    }
+    let root_buf = root.to_path_buf();
+    let after = tokio::task::spawn_blocking(move || index_files(&root_buf))
+        .await
+        .unwrap_or(FileIndex {
+            entries: Vec::new(),
+            incomplete: true,
+            budget: false,
+            content: None,
+        });
+    file_delta_against(before, &after)
+}
+
+fn file_delta_before_short_circuit(before: &FileIndex) -> Option<PathDelta> {
+    if before.incomplete {
+        return Some(PathDelta {
+            paths: Vec::new(),
+            incomplete: true,
+            budget_exceeded: false,
+            status_budget: false,
+        });
+    }
+    if before.budget {
+        // The pre-image already exceeded `NONGIT_WALK_CAP` (262,144 entries),
+        // so a diff is impossible regardless of the post-image. Re-walking a
+        // quarter-million entries after cancellation can exceed `RUN_CANCEL_GRACE`
+        // and leave the run aborted with an orphaned `tool.prepared` receipt.
+        return Some(PathDelta {
+            paths: Vec::new(),
+            incomplete: false,
+            budget_exceeded: true,
+            status_budget: false,
+        });
+    }
+    None
+}
+
+fn file_delta_against(before: &FileIndex, after: &FileIndex) -> PathDelta {
     if before.incomplete || after.incomplete {
         return PathDelta {
             paths: Vec::new(),

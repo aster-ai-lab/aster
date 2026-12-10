@@ -252,18 +252,37 @@ impl BlockContent for OtherToolCallBlock {
                     } else {
                         // Generic output rendering (non-Q&A tools).
                         lines.push(Line::from("").into());
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
 
                         let styled_lines: Vec<Line<'static>> = output
                             .lines()
-                            .map(|line| Line::from(Span::styled(line.to_string(), theme.muted())))
+                            .map(|line| {
+                                let expanded = aster_pager_render::appearance::expand_tabs(line);
+                                Line::from(Span::styled(expanded.into_owned(), theme.muted()))
+                            })
                             .collect();
 
                         let wrapped =
-                            word_wrap_lines(styled_lines, width.saturating_sub(2).max(20));
+                            word_wrap_lines(styled_lines, width.saturating_sub(4).max(20));
 
-                        for wrapped_line in wrapped {
-                            lines.push(BlockLine::styled(wrapped_line));
+                        for mut wrapped_line in wrapped {
+                            wrapped_line.spans.insert(0, Span::raw("  "));
+                            let mut block_line = BlockLine::styled(wrapped_line)
+                                .with_panel_background(theme.bg_dark);
+                            crate::scrollback::types::shift_selection_metadata_for_prefix(
+                                &mut block_line,
+                                1,
+                            );
+                            lines.push(block_line);
                         }
+
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
                     }
                 }
 

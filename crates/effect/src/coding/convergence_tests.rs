@@ -1,5 +1,5 @@
 use super::*;
-use crate::log::MemoryLog;
+use crate::log::{LogStore, MemoryLog};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -368,4 +368,121 @@ async fn long_fresh_observation_trajectories_deliver_every_observation() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn budget_exceeded_tool_receipt_earns_information_credit_without_schema_error() {
+    struct BudgetExceededTools(Arc<AtomicUsize>);
+
+    impl ToolRunner for BudgetExceededTools {
+        fn run(&self, _: ToolCall, _: CancellationToken) -> BoxFuture<Result<Value, ActorError>> {
+            unreachable!("typed fixture executes through prepare")
+        }
+
+        fn prepare(
+            self: Arc<Self>,
+            request: ToolPreparationRequest,
+            _: CancellationToken,
+        ) -> BoxFuture<Result<PreparedToolExecution, ActorError>> {
+            Box::pin(async move {
+                let args = tool_args_digest(&request.call.args)?;
+                let prepared = ToolPreparedV1 {
+                    schema: TOOL_PREPARED_SCHEMA.into(),
+                    identity: request.identity,
+                    tool_name: request.call.name,
+                    original_args_digest: args.clone(),
+                    effective_args_digest: args,
+                    recovery: ToolRecoveryPolicy::NeverReplay,
+                    baseline: None,
+                };
+                let bound = prepared.clone();
+                let execute = Effect::from_async_observed(move |_, _| {
+                    let bound = bound.clone();
+                    let tools = self.clone();
+                    async move {
+                        let index = tools.0.fetch_add(1, Ordering::SeqCst);
+                        Ok(ToolExecutionResultV1 {
+                            schema: TOOL_RESULT_SCHEMA.into(),
+                            identity: bound.identity.clone(),
+                            prepared_digest: bound.digest().map_err(Exit::Fail)?,
+                            outcome: ToolExecutionOutcome::Succeeded,
+                            exit_code: Some(0),
+                            output: json!(format!("recovered-{index}")),
+                            effects: ToolEffectObservationV1::budget_exceeded(),
+                        })
+                    }
+                });
+                Ok(PreparedToolExecution { prepared, execute })
+            })
+        }
+    }
+
+    let script = VecDeque::from([
+        ModelDecision::Tool {
+            call: ToolCall {
+                id: "budget-call-1".into(),
+                name: "bash".into(),
+                args: json!({"command": "printf recovered"}),
+                needs_confirmation: false,
+                text: None,
+                reasoning: None,
+            },
+            also: vec![],
+        },
+        ModelDecision::Text {
+            text: "recovered-after-budget-overflow".into(),
+        },
+    ]);
+    let config = HarnessConfig::new(10, usize::MAX, 50, 1, vec![], vec![])
+        .unwrap()
+        .with_duplicate_threshold(3);
+    let log = MemoryLog::new();
+    let services = Arc::new(CodingServices {
+        completion: Arc::new(ScriptedModel(Mutex::new(script))),
+        tools: Arc::new(BudgetExceededTools(Arc::new(AtomicUsize::new(0)))),
+        compactor: Arc::new(CountedCompactor(Arc::new(AtomicUsize::new(0)))),
+    });
+    let settled = ingest_coding(
+        &coding_actor(config.clone()),
+        &log,
+        services,
+        "budget-overflow",
+        message_fact("start", "Run command in large non-Git workspace"),
+        50,
+    )
+    .await
+    .unwrap();
+    assert!(
+        settled.view.schema_error.is_none(),
+        "budget_exceeded informationIdentity must fold without schema_error: {:?}",
+        settled.view
+    );
+    assert_eq!(
+        settled.view.assistant.as_deref(),
+        Some("recovered-after-budget-overflow")
+    );
+
+    let facts = log.read("budget-overflow").unwrap();
+    let replay = |facts: &[Fact]| {
+        facts.iter().fold(SchedulerState::new(), |state, fact| {
+            step(state, fact, &config)
+        })
+    };
+    let replayed = replay(&facts);
+    assert!(replayed.schema_error.is_none());
+    assert_eq!(replayed.seen_information.len(), 1);
+
+    // Control: non-budget incomplete observations carrying informationIdentity
+    // must still fail schema validation on fold/replay.
+    let mut forged = facts;
+    let tool_fact = forged
+        .iter_mut()
+        .find(|fact| fact.kind == "tool.result")
+        .unwrap();
+    tool_fact.payload["receipt"]["effects"]["budget_exceeded"] = json!(false);
+    let invalid = replay(&forged);
+    assert!(
+        invalid.schema_error.is_some(),
+        "non-budget incomplete receipt with informationIdentity must still fail validation"
+    );
 }

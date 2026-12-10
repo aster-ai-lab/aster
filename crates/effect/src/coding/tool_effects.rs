@@ -285,7 +285,8 @@ pub struct ToolExecutionResultV1 {
 }
 
 impl ToolExecutionResultV1 {
-    /// Whether this result contains a settled observation eligible for information credit.
+    /// Whether this result contains a settled observation with complete
+    /// filesystem effect evidence.
     /// This does not prove task progress or successful completion.
     pub fn has_complete_observation(&self) -> bool {
         matches!(
@@ -293,6 +294,23 @@ impl ToolExecutionResultV1 {
             ToolExecutionOutcome::Succeeded | ToolExecutionOutcome::Failed
         ) && self.effects.completeness == ToolObservationCompleteness::Complete
             && self.effects.unresolved_external_operations.is_empty()
+    }
+
+    /// Whether this settled result carries a trustworthy tool output eligible
+    /// for information credit.
+    ///
+    /// Workspace path-budget overflow (`budget_exceeded == true`) omits
+    /// filesystem diffs because the workspace exceeded the walk/path bound,
+    /// without invalidating a settled tool's own output observation when there
+    /// are no unresolved external operations. This never proves workspace
+    /// mutations.
+    pub fn has_settled_information_observation(&self) -> bool {
+        self.has_complete_observation()
+            || (matches!(
+                self.outcome,
+                ToolExecutionOutcome::Succeeded | ToolExecutionOutcome::Failed
+            ) && self.effects.budget_exceeded
+                && self.effects.unresolved_external_operations.is_empty())
     }
 
     pub fn validate(&self) -> Result<(), ActorError> {

@@ -211,15 +211,26 @@ impl BlockContent for MemorySearchToolCallBlock {
                         .filter(|l| !l.trim().is_empty())
                         .take(3)
                         .collect();
-                    for sl in &snippet_lines {
-                        let trimmed = sl.trim();
-                        let display = truncate_str(trimmed, ctx.content_width().saturating_sub(4));
+                    if !snippet_lines.is_empty() {
                         lines.push(
-                            BlockLine::from(Line::from(Span::styled(
-                                format!("    {display}"),
-                                theme.muted(),
-                            )))
-                            .with_panel_background(theme.bg_dark),
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
+                        );
+                        for sl in &snippet_lines {
+                            let trimmed = sl.trim();
+                            let display =
+                                truncate_str(trimmed, ctx.content_width().saturating_sub(6));
+                            lines.push(
+                                BlockLine::from(Line::from(Span::styled(
+                                    format!("    {display}"),
+                                    theme.muted(),
+                                )))
+                                .with_panel_background(theme.bg_dark),
+                            );
+                        }
+                        lines.push(
+                            BlockLine::separator(Line::from(""))
+                                .with_panel_background(theme.bg_dark),
                         );
                     }
                 }

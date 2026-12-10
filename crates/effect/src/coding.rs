@@ -239,7 +239,7 @@ pub trait ToolRunner: Send + Sync + 'static {
         prepared: &ToolPreparedV1,
         result: &ToolExecutionResultV1,
     ) -> Result<Option<String>, ActorError> {
-        if !result.has_complete_observation() {
+        if !result.has_settled_information_observation() {
             return Ok(None);
         }
         let observation =
@@ -1959,10 +1959,10 @@ fn validate_folded_result(
         if !payload
             .receipt
             .as_ref()
-            .is_some_and(ToolExecutionResultV1::has_complete_observation)
+            .is_some_and(ToolExecutionResultV1::has_settled_information_observation)
         {
             return Err(ActorError::Schema(
-                "tool information requires a complete original receipt".into(),
+                "tool information requires a settled original receipt".into(),
             ));
         }
     }

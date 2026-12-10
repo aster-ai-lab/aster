@@ -605,6 +605,15 @@ pub(super) async fn prepare_tools_with_refusal(
             } else {
                 None
             };
+            if cancel.is_cancelled() {
+                return result_after_input_hook(
+                    &prepared,
+                    ToolExecutionOutcome::Cancelled,
+                    "cancelled before tool execution".into(),
+                    input_hook_ran && !read_only,
+                )
+                .map_err(Exit::Fail);
+            }
             // Preserve a returned terminal result even if cancellation races
             // it. An interrupted execution remains explicitly uncertain.
             let output = tools.run(call.clone(), cancel.clone()).await;

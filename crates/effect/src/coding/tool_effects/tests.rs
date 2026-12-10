@@ -185,3 +185,55 @@ fn typed_paths_refuse_workspace_escape_and_preserve_legal_spelling() {
         assert!(observation(path).validate().is_err());
     }
 }
+
+#[test]
+fn settled_information_observation_accepts_budget_overflow_without_weakening_complete_proof() {
+    let base = prepared();
+    let make = |outcome, effects| ToolExecutionResultV1 {
+        schema: TOOL_RESULT_SCHEMA.into(),
+        identity: base.identity.clone(),
+        prepared_digest: base.digest().unwrap(),
+        outcome,
+        exit_code: Some(0),
+        output: serde_json::json!("ok"),
+        effects,
+    };
+
+    let complete = make(
+        ToolExecutionOutcome::Succeeded,
+        ToolEffectObservationV1::complete(vec![]),
+    );
+    assert!(complete.has_complete_observation());
+    assert!(complete.has_settled_information_observation());
+
+    for outcome in [
+        ToolExecutionOutcome::Succeeded,
+        ToolExecutionOutcome::Failed,
+    ] {
+        let budgeted = make(outcome, ToolEffectObservationV1::budget_exceeded());
+        assert!(
+            !budgeted.has_complete_observation(),
+            "budget_exceeded must never claim complete workspace diff proof"
+        );
+        assert!(budgeted.has_settled_information_observation());
+
+        let mut with_unresolved = budgeted.clone();
+        with_unresolved
+            .effects
+            .unresolved_external_operations
+            .push("ext:1".into());
+        assert!(!with_unresolved.has_settled_information_observation());
+
+        let incomplete = make(outcome, ToolEffectObservationV1::incomplete("read failed"));
+        assert!(!incomplete.has_settled_information_observation());
+    }
+
+    for outcome in [
+        ToolExecutionOutcome::Denied,
+        ToolExecutionOutcome::Unknown,
+        ToolExecutionOutcome::Cancelled,
+    ] {
+        let non_settled = make(outcome, ToolEffectObservationV1::budget_exceeded());
+        assert!(!non_settled.has_settled_information_observation());
+    }
+}

@@ -412,7 +412,8 @@ mod tests {
         let md = MarkdownContent::new("```\n│ box art\n└── tree\n```");
         let out = md.output(80);
         let line = find_line(&out, "box art");
-        assert!(matches!(line.selectable, Selectable::All));
+        // Code-block lines have a non-selectable inner left padding span, but
+        // the literal `│` inside the code itself stays selectable and intact.
         assert_eq!(derive_selection_text(line), "│ box art");
     }
 

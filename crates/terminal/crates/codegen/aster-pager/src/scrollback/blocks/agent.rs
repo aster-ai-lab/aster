@@ -294,10 +294,25 @@ mod tests {
                 .filter(|l| matches!(l.selectable, Selectable::None))
                 .count()
         };
-        // off: plain code block, no extra row
+        let affordance_rows = |o: &BlockOutput| {
+            o.lines
+                .iter()
+                .filter(|l| matches!(l.selectable, Selectable::None) && l.background.is_none())
+                .count()
+        };
+        // off: plain code block with top/bottom bg padding rows, no Mermaid affordance row
         crate::appearance::cache::set_render_mermaid(RenderMermaid::Off);
         let off = AgentMessageBlock::new(MERMAID_MD).output(&ctx(40, false));
-        assert_eq!(non_selectable(&off), 0, "off mode must not add a row");
+        assert_eq!(
+            affordance_rows(&off),
+            0,
+            "off mode must not add an affordance row"
+        );
+        assert_eq!(
+            non_selectable(&off),
+            2,
+            "off mode renders top/bottom code-block padding rows"
+        );
 
         // auto: exactly one extra non-selectable row beneath the diagram (the affordance row)
         // The row is blank in `output()`; the draw loop paints its `◇ mermaid [Open Image] [Copy Image Path] [Copy Source]` buttons
@@ -307,11 +322,20 @@ mod tests {
             auto.lines.len() > off.lines.len(),
             "the preview expands the source"
         );
+        assert_eq!(affordance_rows(&auto), 1);
         assert_eq!(non_selectable(&auto), 1);
 
         // raw: verbatim source, no extra row even in auto
         crate::appearance::cache::set_render_mermaid(RenderMermaid::Auto);
-        let raw = AgentMessageBlock::new(MERMAID_MD).output(&ctx(40, true));
+        let mut raw_block = AgentMessageBlock::new(MERMAID_MD);
+        let raw_ctx_only = raw_block.output(&ctx(40, true));
+        assert_eq!(
+            affordance_rows(&raw_ctx_only),
+            0,
+            "raw ctx must not add an affordance row"
+        );
+        raw_block.set_raw_mode(true);
+        let raw = raw_block.output(&ctx(40, true));
         assert_eq!(non_selectable(&raw), 0, "raw mode shows the fence verbatim");
     }
 

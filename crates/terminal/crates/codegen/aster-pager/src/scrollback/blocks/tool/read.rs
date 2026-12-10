@@ -246,94 +246,186 @@ impl ReadToolCallBlock {
 
     /// Render content lines with absolute line numbers in the gutter.
     ///
-    /// Wraps all lines first, then applies truncation, matching ExecuteToolCallBlock.
+    /// Strips upstream `read` tool cat-n line-number prefixes when present,
+    /// expands tabs, wraps only the code column so continuation rows align
+    /// under code rather than the line-number gutter, and adds symmetric
+    /// padding inside the `bg_dark` panel.
     fn render_content_lines(
         &self,
         theme: &Theme,
         width: usize,
         truncate: Option<(usize, usize)>,
     ) -> Vec<BlockLine> {
+        const PANEL_HPAD: usize = 2;
+
         let Some(content) = &self.content else {
             return Vec::new();
         };
 
         let base_line = self.line_range.map_or(1, |r| r.start);
-        let raw_lines: Vec<&str> = content.lines().collect();
+        let parsed = parse_read_lines(content, base_line);
+        if parsed.is_empty() {
+            return Vec::new();
+        }
 
-        let gutter_width = digit_count(base_line + raw_lines.len().saturating_sub(1));
-        let content_width = width.saturating_sub(gutter_width + 2).max(20);
+        let max_line_no = parsed
+            .iter()
+            .map(|(line_no, _)| *line_no)
+            .max()
+            .unwrap_or(base_line);
+        let gutter_width = digit_count(max_line_no);
+        // Layout inside bg_dark: "  " + right-aligned line number + "  " + code (+ 2 cols right pad).
+        let gutter_total = PANEL_HPAD + gutter_width + 2;
+        let code_width = width.saturating_sub(gutter_total + PANEL_HPAD).max(20);
 
         // Use Theme::dim/primary so terminal-native (minimal) maps grays to SGR dim / default fg instead of raw gray_dim slots
         let gutter_style = theme.dim();
         let text_style = theme.primary();
+        let left_pad = " ".repeat(PANEL_HPAD);
+        let continuation_pad = " ".repeat(gutter_total);
 
         let syntect = get_syntect();
         let mut highlighter = syntect.highlight_lines_by_file_path(Path::new(&self.path));
 
-        let styled_lines: Vec<Line<'static>> = raw_lines
-            .iter()
-            .enumerate()
-            .map(|(i, text)| {
-                let gutter = format!("{:>w$}  ", base_line + i, w = gutter_width);
-                let mut spans = vec![Span::styled(gutter, gutter_style)];
-                spans.extend(crate::syntax::highlight_line(
-                    text,
-                    &mut highlighter,
-                    syntect,
-                    text_style,
-                ));
-                Line::from(spans)
-            })
-            .collect();
+        let mut rendered_rows: Vec<BlockLine> = Vec::with_capacity(parsed.len());
+        for (line_no, code_text) in &parsed {
+            let expanded = aster_pager_render::appearance::expand_tabs(code_text);
+            let code_spans =
+                crate::syntax::highlight_line(&expanded, &mut highlighter, syntect, text_style);
+            let (wrapped_code, joiners) =
+                word_wrap_lines_with_joiners(vec![Line::from(code_spans)], code_width);
 
-        let (wrapped, joiners) = word_wrap_lines_with_joiners(styled_lines, content_width);
-        let total = wrapped.len();
-
-        let mut lines = Vec::new();
-
-        if let Some((first, last)) = truncate {
-            let threshold = first + last;
-            if total > threshold {
-                for (wrapped_line, joiner) in wrapped.iter().zip(joiners.iter()).take(first) {
-                    lines.push(
-                        BlockLine::styled(wrapped_line.clone())
-                            .with_panel_background(theme.bg_dark)
-                            .with_joiner(joiner.clone()),
-                    );
-                }
-                lines.push(
-                    BlockLine::separator(Line::from(Span::styled("\u{2026}", theme.muted())))
-                        .with_panel_background(theme.bg_dark),
-                );
-                for (wrapped_line, joiner) in wrapped.iter().zip(joiners.iter()).skip(total - last)
-                {
-                    lines.push(
-                        BlockLine::styled(wrapped_line.clone())
-                            .with_panel_background(theme.bg_dark)
-                            .with_joiner(joiner.clone()),
-                    );
-                }
-            } else {
-                for (wrapped_line, joiner) in wrapped.into_iter().zip(joiners) {
-                    lines.push(
-                        BlockLine::styled(wrapped_line)
-                            .with_panel_background(theme.bg_dark)
-                            .with_joiner(joiner),
-                    );
-                }
-            }
-        } else {
-            for (wrapped_line, joiner) in wrapped.into_iter().zip(joiners) {
-                lines.push(
-                    BlockLine::styled(wrapped_line)
-                        .with_panel_background(theme.bg_dark)
-                        .with_joiner(joiner),
-                );
+            for (wrap_idx, (wrapped_line, joiner)) in
+                wrapped_code.into_iter().zip(joiners).enumerate()
+            {
+                let mut spans = Vec::with_capacity(wrapped_line.spans.len() + 2);
+                let prefix_spans = if wrap_idx == 0 {
+                    spans.push(Span::raw(left_pad.clone()));
+                    spans.push(Span::styled(
+                        format!("{:>w$}  ", line_no, w = gutter_width),
+                        gutter_style,
+                    ));
+                    2
+                } else {
+                    spans.push(Span::raw(continuation_pad.clone()));
+                    1
+                };
+                spans.extend(wrapped_line.spans);
+                let code_end = spans.len();
+                let mut block_line = BlockLine::styled(Line::from(spans))
+                    .with_panel_background(theme.bg_dark)
+                    .with_joiner(joiner);
+                block_line.selectable = Selectable::Spans(prefix_spans..code_end);
+                rendered_rows.push(block_line);
             }
         }
 
+        let total = rendered_rows.len();
+        let mut lines = Vec::with_capacity(total + 2);
+        // Top padding inside the content box.
+        lines.push(BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark));
+
+        if let Some((first, last)) = truncate
+            && total > first + last
+        {
+            lines.extend(rendered_rows.iter().take(first).cloned());
+            lines.push(
+                BlockLine::separator(Line::from(Span::styled(
+                    format!("{left_pad}{:>w$}", "\u{2026}", w = gutter_width),
+                    theme.muted(),
+                )))
+                .with_panel_background(theme.bg_dark),
+            );
+            lines.extend(rendered_rows.iter().skip(total - last).cloned());
+        } else {
+            lines.extend(rendered_rows);
+        }
+
+        // Bottom padding inside the content box.
+        lines.push(BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark));
+
         lines
     }
+}
+
+/// Parse lines from `ReadToolCallBlock::content`.
+///
+/// When content arrives in `aster-core`'s numbered `read` format (`"{:>6}\t{text}"`,
+/// optionally followed by `[End of file: ...]` and/or `... (more lines available; ...)`),
+/// strip the prefix strictly when every code line carries consecutive 1-based line
+/// numbers so real TSV files are never misparsed. Otherwise preserve raw lines with
+/// `base_line + i`.
+fn parse_read_lines(content: &str, base_line: usize) -> Vec<(usize, String)> {
+    let raw_lines: Vec<&str> = content.lines().collect();
+    if raw_lines.is_empty() {
+        return Vec::new();
+    }
+
+    if let Some(parsed) = try_parse_cat_n_lines(&raw_lines) {
+        return parsed;
+    }
+
+    raw_lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| (base_line + i, text.to_owned()))
+        .collect()
+}
+
+fn is_read_footer_line(line: &str) -> bool {
+    matches!(
+        line,
+        "[End of file: no final newline.]"
+            | "[End of file: final line ending is LF.]"
+            | "[End of file: final line ending is CRLF.]"
+    ) || (line.starts_with("... (more lines available; continue with offset=")
+        && line.ends_with(')'))
+}
+
+fn parse_cat_n_line(line: &str) -> Option<(usize, &str)> {
+    let (prefix, rest) = line.split_once('\t')?;
+    if prefix.is_empty() || prefix.trim_end() != prefix {
+        return None;
+    }
+    let digits = prefix.trim_start();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let line_no = digits.parse::<usize>().ok()?;
+    if line_no == 0 {
+        return None;
+    }
+    Some((line_no, rest))
+}
+
+fn try_parse_cat_n_lines(raw_lines: &[&str]) -> Option<Vec<(usize, String)>> {
+    let mut code_slice = raw_lines;
+    while let Some((&last, rest)) = code_slice.split_last() {
+        if is_read_footer_line(last) {
+            code_slice = match rest.split_last() {
+                Some((&prev, before_prev)) if prev.is_empty() => before_prev,
+                _ => rest,
+            };
+        } else {
+            break;
+        }
+    }
+    if code_slice.is_empty() {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(code_slice.len());
+    let mut expected: Option<usize> = None;
+    for line in code_slice {
+        let (line_no, text) = parse_cat_n_line(line)?;
+        match expected {
+            None => expected = Some(line_no.checked_add(1)?),
+            Some(exp) if line_no == exp => expected = Some(exp.checked_add(1)?),
+            Some(_) => return None,
+        }
+        out.push((line_no, text.to_owned()));
+    }
+    Some(out)
 }
 
 /// Count decimal digits in a number (for gutter width).
@@ -385,7 +477,7 @@ impl BlockContent for ReadToolCallBlock {
                     let error_style = Style::default().fg(theme.accent_error);
                     for line in err.lines() {
                         lines.push(BlockLine::separator(Line::from(Span::styled(
-                            line.to_string(),
+                            format!("  {line}"),
                             error_style,
                         ))));
                     }
@@ -765,5 +857,99 @@ mod tests {
             .join("\n");
         assert!(all_text.contains("50"), "should show line 50");
         assert!(all_text.contains("52"), "should show line 52");
+    }
+
+    #[test]
+    fn cat_n_numbered_read_output_renders_single_line_numbers_with_padding_and_clean_selection() {
+        use crate::scrollback::types::derive_selection_text;
+
+        let raw = "     1\t//! OAuth comment\n     2\tuse std::time::Duration;\n[End of file: final line ending is LF.]\n";
+        let block = ReadToolCallBlock::new("src/oauth/page.rs").with_content(raw.into(), 2);
+        let mut ctx = make_ctx();
+        ctx.mode = DisplayMode::Expanded;
+        let output = block.output(&ctx);
+
+        let panel_lines: Vec<&BlockLine> = output
+            .lines
+            .iter()
+            .filter(|l| l.background.is_some())
+            .collect();
+        // Top pad + 2 code lines + bottom pad
+        assert_eq!(
+            panel_lines.len(),
+            4,
+            "expected top/bottom padding around 2 code lines"
+        );
+        assert!(panel_lines[0].content.to_string().is_empty());
+        assert!(panel_lines[3].content.to_string().is_empty());
+
+        let first_code = panel_lines[1].content.to_string();
+        assert_eq!(first_code, "  1  //! OAuth comment");
+        assert_eq!(derive_selection_text(panel_lines[1]), "//! OAuth comment");
+
+        let second_code = panel_lines[2].content.to_string();
+        assert_eq!(second_code, "  2  use std::time::Duration;");
+        assert_eq!(
+            derive_selection_text(panel_lines[2]),
+            "use std::time::Duration;"
+        );
+    }
+
+    #[test]
+    fn cat_n_offset_recovers_real_line_numbers_and_wraps_under_code_column() {
+        let raw = "    85\t  * { box-sizing: border-box; }\n    86\t  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }\n";
+        let block = ReadToolCallBlock::new("page.css").with_content(raw.into(), 86);
+        let mut ctx = make_ctx();
+        ctx.mode = DisplayMode::Expanded;
+        ctx.width = 48;
+        let output = block.output(&ctx);
+
+        let code_rows: Vec<String> = output
+            .lines
+            .iter()
+            .filter(|l| l.background.is_some())
+            .map(|l| l.content.to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert!(
+            code_rows.len() >= 3,
+            "expected line 86 to wrap onto at least 2 rows: {code_rows:?}"
+        );
+        assert!(code_rows[0].starts_with("  85  "), "{:?}", code_rows[0]);
+        assert!(code_rows[1].starts_with("  86  "), "{:?}", code_rows[1]);
+        // Continuation row must align under code column (2 pad + 2 digits + 2 gap = 6 spaces)
+        assert!(
+            code_rows[2].starts_with("      "),
+            "wrapped continuation must align past gutter: {:?}",
+            code_rows[2]
+        );
+        assert!(
+            !code_rows[2].trim_start().starts_with("86"),
+            "continuation must not repeat line number: {:?}",
+            code_rows[2]
+        );
+    }
+
+    #[test]
+    fn non_sequential_tsv_is_not_stripped_as_cat_n() {
+        let tsv = "100\talpha\n200\tbeta\n";
+        let block = ReadToolCallBlock::new("data.tsv").with_content(tsv.into(), 2);
+        let mut ctx = make_ctx();
+        ctx.mode = DisplayMode::Expanded;
+        let output = block.output(&ctx);
+        let joined: String = output
+            .lines
+            .iter()
+            .map(|l| l.content.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("100"),
+            "non-sequential TSV column must be preserved: {joined}"
+        );
+        assert!(
+            joined.contains("200"),
+            "non-sequential TSV column must be preserved: {joined}"
+        );
     }
 }
