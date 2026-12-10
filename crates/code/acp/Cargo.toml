@@ -1,6 +1,6 @@
 [package]
 name = "aster-acp"
-version = "9.4.4"
+version = "9.4.5"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"

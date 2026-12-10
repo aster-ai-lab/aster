@@ -152,23 +152,72 @@ impl Watch {
     }
 
     pub(crate) async fn start(root: &Path) -> Self {
-        let snapshot = snapshot(root).await;
+        Self::start_cancellable(root, &tokio_util::sync::CancellationToken::new()).await
+    }
+
+    /// Capture a workspace watch while honoring cooperative cancellation.
+    ///
+    /// Both the Git status query and the non-Git file walk abort promptly when
+    /// `cancel` fires, preventing a multi-second walk from holding a worker
+    /// past `RUN_CANCEL_GRACE` and stranding an unsettled `tool.prepared` fact.
+    pub(crate) async fn start_cancellable(
+        root: &Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Self {
+        if cancel.is_cancelled() {
+            return Self::cancelled_incomplete();
+        }
+        let snapshot = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Self::cancelled_incomplete(),
+            snapshot = snapshot(root) => snapshot,
+        };
         let files = if snapshot.observes_git() && !snapshot.ignored_root {
             None
         } else {
+            if cancel.is_cancelled() {
+                return Self {
+                    snapshot,
+                    files: Some(FileIndex::cancelled_incomplete()),
+                };
+            }
             let root_buf = root.to_path_buf();
-            let index =
-                tokio::task::spawn_blocking(move || index_files(&root_buf).with_content(&root_buf))
-                    .await
-                    .unwrap_or(FileIndex {
-                        entries: Vec::new(),
-                        incomplete: true,
-                        budget: false,
-                        content: None,
-                    });
+            let cancel_clone = cancel.clone();
+            let index = tokio::task::spawn_blocking(move || {
+                index_files_cancellable(&root_buf, &cancel_clone)
+                    .with_content_cancellable(&root_buf, &cancel_clone)
+            })
+            .await
+            .unwrap_or_else(|_| FileIndex::cancelled_incomplete());
             Some(index)
         };
         Self { snapshot, files }
+    }
+
+    fn cancelled_incomplete() -> Self {
+        Self {
+            snapshot: Snapshot {
+                porcelain: None,
+                head: None,
+                stamps: Vec::new(),
+                stamps_incomplete: true,
+                stamp_read_failed: true,
+                hidden_index_budget: false,
+                status_budget: false,
+                git_worktree: false,
+                ignored_root: false,
+            },
+            files: Some(FileIndex::cancelled_incomplete()),
+        }
+    }
+
+    /// True when this non-Git watch already hit the path budget or read
+    /// failure, so any immediate post-walk will short-circuit in O(1) without
+    /// producing a diff.
+    pub(crate) fn is_non_git_unbounded(&self) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| files.incomplete || files.budget)
     }
 
     fn child_baseline(&self, task_id: &str) -> ChildMarker {
@@ -210,7 +259,7 @@ impl Watch {
     /// Preserve read failures and bounded-walk truncation for durable receipts.
     /// Known paths remain useful even when the observation is incomplete.
     pub(crate) async fn finish_observed_with_revision(
-        self,
+        &self,
         root: &Path,
         attribute_revision: bool,
     ) -> PathDelta {
@@ -221,7 +270,7 @@ impl Watch {
     /// An uncaptured pre-image stays unknown; no second baseline read is made.
     /// A clean Git path absent from dirty stamps is not evidence of absence.
     pub(crate) async fn finish_effects_with_revision(
-        self,
+        &self,
         root: &Path,
         attribute_revision: bool,
     ) -> aster_effect::ToolEffectObservationV1 {
@@ -850,18 +899,44 @@ pub(crate) struct NodeStamp {
 const CONTENT_BASELINE_BYTE_CAP: usize = 512 * 1024;
 
 impl FileIndex {
+    fn cancelled_incomplete() -> Self {
+        Self {
+            entries: Vec::new(),
+            incomplete: true,
+            budget: false,
+            content: None,
+        }
+    }
+
     /// Hash a small tree's bytes once, before the call runs. A larger tree,
     /// or one the byte budget cannot cover, keeps only its stat digest.
-    pub(crate) fn with_content(mut self, root: &Path) -> Self {
-        if self.entries.len() > FILE_WALK_CAP {
+    pub(crate) fn with_content(self, root: &Path) -> Self {
+        self.with_content_cancellable(root, &tokio_util::sync::CancellationToken::new())
+    }
+
+    fn with_content_cancellable(
+        mut self,
+        root: &Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Self {
+        if self.incomplete || self.budget || self.entries.len() > FILE_WALK_CAP {
             return self;
         }
         let mut budget = OBSERVATION_BYTE_CAP;
-        self.content = self
-            .entries
-            .iter()
-            .map(|entry| observe_file_identity(root, &entry.path, &mut budget))
-            .collect();
+        let mut content = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            if cancel.is_cancelled() {
+                self.incomplete = true;
+                self.content = None;
+                return self;
+            }
+            let Some(stamp) = observe_file_identity(root, &entry.path, &mut budget) else {
+                self.content = None;
+                return self;
+            };
+            content.push(stamp);
+        }
+        self.content = Some(content);
         self
     }
 
@@ -898,13 +973,28 @@ pub(crate) fn index_files(root: &Path) -> FileIndex {
     index_files_within(root, NONGIT_WALK_CAP)
 }
 
+fn index_files_cancellable(root: &Path, cancel: &tokio_util::sync::CancellationToken) -> FileIndex {
+    index_files_within_cancellable(root, NONGIT_WALK_CAP, Some(cancel))
+}
+
 fn index_files_within(root: &Path, cap: usize) -> FileIndex {
+    index_files_within_cancellable(root, cap, None)
+}
+
+fn index_files_within_cancellable(
+    root: &Path,
+    cap: usize,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
+) -> FileIndex {
     let mut entries = Vec::new();
     let mut incomplete = false;
     let mut budget = false;
     let mut visited = 0;
     let mut stack = vec![std::path::PathBuf::new()];
     while let Some(dir) = stack.pop() {
+        if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+            return FileIndex::cancelled_incomplete();
+        }
         let Some((found, directory_failed, capped)) = directory_entries(root, &dir, cap - visited)
         else {
             incomplete = true;
@@ -919,6 +1009,11 @@ fn index_files_within(root: &Path, cap: usize) -> FileIndex {
         });
         for (name, stat) in found {
             visited += 1;
+            if visited & 0xff == 0
+                && cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+            {
+                return FileIndex::cancelled_incomplete();
+            }
             if name == ".git"
                 || name == ".aster"
                 || name == ".aster-agent-retrievals"
@@ -1128,11 +1223,40 @@ pub(crate) struct RunWatch {
 
 impl RunWatch {
     pub(crate) async fn start(root: &Path) -> Self {
-        let snapshot = snapshot(root).await;
+        Self::start_cancellable(root, &tokio_util::sync::CancellationToken::new()).await
+    }
+
+    pub(crate) async fn start_cancellable(
+        root: &Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Self {
+        if cancel.is_cancelled() {
+            return Self {
+                snapshot: Watch::cancelled_incomplete().snapshot,
+                files: Some(FileIndex::cancelled_incomplete()),
+            };
+        }
+        let snapshot = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                return Self {
+                    snapshot: Watch::cancelled_incomplete().snapshot,
+                    files: Some(FileIndex::cancelled_incomplete()),
+                };
+            }
+            snapshot = snapshot(root) => snapshot,
+        };
         let files = if snapshot.observes_git() && !snapshot.ignored_root {
             None
         } else {
-            Some(index_files(root))
+            let root_buf = root.to_path_buf();
+            let cancel_clone = cancel.clone();
+            let index = tokio::task::spawn_blocking(move || {
+                index_files_cancellable(&root_buf, &cancel_clone)
+            })
+            .await
+            .unwrap_or_else(|_| FileIndex::cancelled_incomplete());
+            Some(index)
         };
         Self { snapshot, files }
     }

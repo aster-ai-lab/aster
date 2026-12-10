@@ -602,6 +602,7 @@ impl ToolInvoker for ScopedToolInvoker {
                 return result;
             }
         };
+        invocation_ctx = invocation_ctx.without_pre_execution_watch();
         let nested_artifacts =
             invocation.origin.is_nested() && ctx.native_artifact_verifications.is_some();
         if nested_artifacts {
@@ -678,22 +679,47 @@ impl ToolInvoker for ScopedToolInvoker {
         let mut executed = false;
         let normalized = match decision {
             Some(Ok(decision)) => {
-                executed = true;
                 if nested_artifacts && !read_only && ctx.workspace_services.local_root().is_some() {
-                    artifact_watch = Some(crate::porcelain::Watch::start(&ctx.workspace).await);
+                    let watch =
+                        crate::porcelain::Watch::start_cancellable(&ctx.workspace, &cancellation)
+                            .await;
+                    if cancellation.is_cancelled() {
+                        lifecycle.terminal(ToolInvocationTerminal::Cancelled);
+                        NormalizedToolResult::denied(format!(
+                            "Tool '{}' cancelled by caller",
+                            invocation.name
+                        ))
+                    } else {
+                        executed = true;
+                        artifact_watch = Some(watch);
+                        mutation_fence = ctx
+                            .native_artifact_verifications
+                            .as_ref()
+                            .map(|scope| NestedMutationFence::new(Arc::clone(scope)));
+                        self.resolve_gate(&invocation, &invocation_ctx, &mut lifecycle, decision)
+                            .await
+                    }
+                } else if cancellation.is_cancelled() {
+                    lifecycle.terminal(ToolInvocationTerminal::Cancelled);
+                    NormalizedToolResult::denied(format!(
+                        "Tool '{}' cancelled by caller",
+                        invocation.name
+                    ))
+                } else {
+                    executed = true;
+                    if nested_artifacts && !read_only {
+                        mutation_fence = ctx
+                            .native_artifact_verifications
+                            .as_ref()
+                            .map(|scope| NestedMutationFence::new(Arc::clone(scope)));
+                    }
+                    // Once execution starts, its deadline wrapper owns
+                    // cancellation and settlement. Do not drop that future from an
+                    // outer select: blocking VMs and process-backed tools need a
+                    // chance to observe their invocation token and terminate.
+                    self.resolve_gate(&invocation, &invocation_ctx, &mut lifecycle, decision)
+                        .await
                 }
-                if nested_artifacts && !read_only {
-                    mutation_fence = ctx
-                        .native_artifact_verifications
-                        .as_ref()
-                        .map(|scope| NestedMutationFence::new(Arc::clone(scope)));
-                }
-                // Once execution starts, its deadline wrapper owns
-                // cancellation and settlement. Do not drop that future from an
-                // outer select: blocking VMs and process-backed tools need a
-                // chance to observe their invocation token and terminate.
-                self.resolve_gate(&invocation, &invocation_ctx, &mut lifecycle, decision)
-                    .await
             }
             Some(Err(message)) => {
                 lifecycle.terminal(ToolInvocationTerminal::Failed);

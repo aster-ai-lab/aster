@@ -346,10 +346,6 @@ fn with_changed_paths(metadata: serde_json::Value, paths: &[String]) -> serde_js
 
 pub struct BashTool;
 
-async fn workspace_watch(root: &std::path::Path) -> crate::porcelain::Watch {
-    crate::porcelain::Watch::start(root).await
-}
-
 /// The host shell executable was not started. No command process exists.
 #[derive(Debug)]
 struct HostShellSpawnRefused {
@@ -413,6 +409,17 @@ fn pre_spawn_violation_code(error: &anyhow::Error) -> Option<crate::sandbox::San
     crate::sandbox::violation_code_of(error)
 }
 
+fn settled_pre_spawn_cancelled(sandboxed: bool, sandbox_available: bool) -> ToolOutput {
+    ToolOutput::error("Tool 'bash' cancelled before start")
+        .with_metadata(serde_json::json!({
+            "exit_code": null,
+            "sandboxed": sandboxed,
+            "sandbox_available": sandbox_available,
+            "command_started": false,
+        }))
+        .with_error_kind(ToolErrorKind::Cancelled { op: "bash".into() })
+}
+
 async fn cancelled_command(
     ctx: &ToolContext,
     span: CommandSpan,
@@ -453,15 +460,35 @@ fn claim_dirtied_paths(ctx: &ToolContext, paths: &[String]) {
 /// A missing witness file means the command removed it, so the revision stays
 /// attributed.
 pub(crate) struct CommandSpan {
-    watch: crate::porcelain::Watch,
+    watch: Arc<crate::porcelain::Watch>,
     witness: Option<GitWitness>,
 }
 
 impl CommandSpan {
-    pub(crate) async fn begin(workspace: &std::path::Path) -> Self {
+    pub(crate) async fn begin_cancellable(
+        workspace: &std::path::Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Self {
         Self {
-            watch: workspace_watch(workspace).await,
+            watch: Arc::new(crate::porcelain::Watch::start_cancellable(workspace, cancel).await),
             witness: GitWitness::install(workspace),
+        }
+    }
+
+    pub(crate) async fn begin_for_context(ctx: &ToolContext) -> Self {
+        let watch = match ctx.take_pre_execution_watch() {
+            Some(watch) => watch,
+            None => Arc::new(
+                crate::porcelain::Watch::start_cancellable(
+                    ctx.workspace.as_path(),
+                    &ctx.cancellation_token(),
+                )
+                .await,
+            ),
+        };
+        Self {
+            watch,
+            witness: GitWitness::install(ctx.workspace.as_path()),
         }
     }
 
@@ -1068,7 +1095,13 @@ impl Tool for BashTool {
                 } else {
                     None
                 };
-                let span = CommandSpan::begin(ctx.workspace.as_path()).await;
+                if ctx.cancellation_token().is_cancelled() {
+                    return Ok(settled_pre_spawn_cancelled(isolated, true));
+                }
+                let span = CommandSpan::begin_for_context(ctx).await;
+                if ctx.cancellation_token().is_cancelled() {
+                    return Ok(settled_pre_spawn_cancelled(isolated, true));
+                }
                 let effective_timeout_ms = match sandbox.effective_timeout_ms(timeout_ms) {
                     Ok(value) => value,
                     Err(error) => {
@@ -1301,9 +1334,15 @@ impl Tool for BashTool {
                 "command_started": false,
             })));
         };
-        let span = CommandSpan::begin(ctx.workspace.as_path()).await;
-        let command_env = span.env(ctx.command_env.clone());
         let cancellation = ctx.cancellation_token();
+        if cancellation.is_cancelled() {
+            return Ok(settled_pre_spawn_cancelled(false, ctx.sandbox.is_some()));
+        }
+        let span = CommandSpan::begin_for_context(ctx).await;
+        if cancellation.is_cancelled() {
+            return Ok(settled_pre_spawn_cancelled(false, ctx.sandbox.is_some()));
+        }
+        let command_env = span.env(ctx.command_env.clone());
         let (result, termination) = match event_observer
             .stream_while(runner.exec_cancellable(
                 CommandRequest {

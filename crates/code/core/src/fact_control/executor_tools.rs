@@ -586,8 +586,10 @@ impl ToolRunner for ExecutorTools {
                         }
                     } => {
                         invocation_cancel.cancel();
+                        // Strictly > queued `outer_grace` (7.25s) > `TOOL_CANCELLATION_SETTLE_GRACE` (7s)
+                        // > `parallel_execution::SETTLEMENT_GRACE` (6.5s), and < `RUN_CANCEL_GRACE` (8s).
                         match tokio::time::timeout(
-                            std::time::Duration::from_secs(5),
+                            std::time::Duration::from_millis(7_500),
                             &mut execution,
                         )
                         .await

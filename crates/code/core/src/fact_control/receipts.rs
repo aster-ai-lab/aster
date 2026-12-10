@@ -419,7 +419,10 @@ pub(super) async fn prepare_tools_with_refusal(
         && local
         && !read_only
     {
-        Some(crate::porcelain::Watch::start(tools.context.workspace.as_path()).await)
+        Some(Arc::new(
+            crate::porcelain::Watch::start_cancellable(tools.context.workspace.as_path(), &cancel)
+                .await,
+        ))
     } else {
         None
     };
@@ -436,7 +439,7 @@ pub(super) async fn prepare_tools_with_refusal(
         effective_args_digest: effective_digest,
         recovery,
         baseline: watch
-            .as_ref()
+            .as_deref()
             .map(crate::porcelain::Watch::receipt_baseline),
     };
     prepared.validate()?;
@@ -545,6 +548,13 @@ pub(super) async fn prepare_tools_with_refusal(
     }
     executor.context.fact_invocation = Some(prepared.identity.clone());
     let executor = Arc::new(executor);
+    let reusable_unbounded_watch = watch
+        .filter(|watch| {
+            prepared.identity.batch_index == 0
+                && !request.call.needs_confirmation
+                && watch.is_non_git_unbounded()
+        })
+        .map(|watch| Arc::new(std::sync::Mutex::new(Some(watch))));
     let execution_prepared = prepared.clone();
     let consumed = Arc::new(AtomicBool::new(false));
     let execute = Effect::from_async_observed(move |_services, cancel| {
@@ -552,6 +562,7 @@ pub(super) async fn prepare_tools_with_refusal(
         let call = request.call.clone();
         let prepared = execution_prepared.clone();
         let consumed = Arc::clone(&consumed);
+        let reusable_unbounded_watch = reusable_unbounded_watch.clone();
         async move {
             if consumed.swap(true, Ordering::SeqCst) {
                 return ToolExecutionResultV1::unknown(
@@ -601,7 +612,21 @@ pub(super) async fn prepare_tools_with_refusal(
             // Read-only contracts never acquire another call's mutations;
             // native read-only specialty subagents report causal child effects.
             let observation = if local && !read_only && !delegated_causal {
-                Some(crate::porcelain::Watch::start(tools.context.workspace.as_path()).await)
+                if let Some(reused) = reusable_unbounded_watch.as_ref().and_then(|slot| {
+                    slot.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take()
+                }) {
+                    Some(reused)
+                } else {
+                    Some(Arc::new(
+                        crate::porcelain::Watch::start_cancellable(
+                            tools.context.workspace.as_path(),
+                            &cancel,
+                        )
+                        .await,
+                    ))
+                }
             } else {
                 None
             };
@@ -614,9 +639,19 @@ pub(super) async fn prepare_tools_with_refusal(
                 )
                 .map_err(Exit::Fail);
             }
+            // Share this live pre-execution watch with direct `bash` invocations so
+            // `CommandSpan` never repeats an identical multi-second tree walk or git status.
+            let mut run_tools = tools.as_ref().clone();
+            if call.name == "bash" {
+                if let Some(watch) = observation.as_ref() {
+                    run_tools.context = run_tools
+                        .context
+                        .with_pre_execution_watch(Arc::clone(watch));
+                }
+            }
             // Preserve a returned terminal result even if cancellation races
             // it. An interrupted execution remains explicitly uncertain.
-            let output = tools.run(call.clone(), cancel.clone()).await;
+            let output = run_tools.run(call.clone(), cancel.clone()).await;
             let mut effects = if delegated_causal {
                 tools.context.take_delegated_child_effects().unwrap_or_else(|| {
                     ToolEffectObservationV1::incomplete(
@@ -737,6 +772,7 @@ pub(super) async fn prepare_tools_with_refusal(
             }
             if (outcome == ToolExecutionOutcome::Unknown
                 || (outcome == ToolExecutionOutcome::Cancelled
+                    && !never_started
                     && !tools.context.cancellation_settled(exit_code)))
                 && !read_only
             {

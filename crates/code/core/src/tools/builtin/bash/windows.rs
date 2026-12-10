@@ -646,7 +646,7 @@ pub(crate) async fn maybe_execute_simple_windows_http_command(
     const MAX_WINDOWS_CURL_BODY_BYTES: usize = 4 * 1024 * 1024;
     let parsed = parse_simple_windows_http_command(command)?;
     let method = reqwest::Method::from_bytes(parsed.method.as_bytes()).ok()?;
-    let effective_timeout = std::time::Duration::from_millis(timeout_ms.clamp(1_000, 180_000));
+    let effective_timeout = std::time::Duration::from_millis(timeout_ms.max(1));
     let connect_timeout = effective_timeout.min(std::time::Duration::from_secs(30));
     let client = match reqwest::Client::builder()
         .connect_timeout(connect_timeout)
@@ -682,22 +682,43 @@ pub(crate) async fn maybe_execute_simple_windows_http_command(
     let mut response = tokio::select! {
         biased;
         _ = &mut cancel_fut => {
-            return Some(ToolOutput::error(
-                "HTTP request cancelled for Windows curl compatibility path",
-            ));
+            return Some(
+                ToolOutput::error("HTTP request cancelled for Windows curl compatibility path")
+                    .with_error_kind(crate::tools::types::ToolErrorKind::Cancelled {
+                        op: "bash".into(),
+                    }),
+            );
         }
         sent = tokio::time::timeout_at(deadline, request.send()) => match sent {
             Ok(Ok(resp)) => resp,
+            Ok(Err(error)) if error.is_timeout() => {
+                return Some(
+                    ToolOutput::error(format!(
+                        "HTTP request timed out after {}ms for Windows curl compatibility path",
+                        effective_timeout.as_millis()
+                    ))
+                    .with_error_kind(crate::tools::types::ToolErrorKind::Timeout {
+                        op: "bash".into(),
+                        duration_ms: timeout_ms.max(1),
+                    }),
+                );
+            }
             Ok(Err(error)) => {
                 return Some(ToolOutput::error(format!(
                     "HTTP request failed for Windows curl compatibility path: {error}"
                 )));
             }
             Err(_) => {
-                return Some(ToolOutput::error(format!(
-                    "HTTP request timed out after {}ms for Windows curl compatibility path",
-                    effective_timeout.as_millis()
-                )));
+                return Some(
+                    ToolOutput::error(format!(
+                        "HTTP request timed out after {}ms for Windows curl compatibility path",
+                        effective_timeout.as_millis()
+                    ))
+                    .with_error_kind(crate::tools::types::ToolErrorKind::Timeout {
+                        op: "bash".into(),
+                        duration_ms: timeout_ms.max(1),
+                    }),
+                );
             }
         },
     };
@@ -709,23 +730,46 @@ pub(crate) async fn maybe_execute_simple_windows_http_command(
         let next = tokio::select! {
             biased;
             _ = &mut cancel_fut => {
-                return Some(ToolOutput::error(
-                    "HTTP response read cancelled for Windows curl compatibility path",
-                ));
+                return Some(
+                    ToolOutput::error(
+                        "HTTP response read cancelled for Windows curl compatibility path",
+                    )
+                    .with_error_kind(crate::tools::types::ToolErrorKind::Cancelled {
+                        op: "bash".into(),
+                    }),
+                );
             }
             chunk = tokio::time::timeout_at(deadline, response.chunk()) => match chunk {
                 Ok(Ok(Some(chunk))) => chunk,
                 Ok(Ok(None)) => break,
+                Ok(Err(error)) if error.is_timeout() => {
+                    return Some(
+                        ToolOutput::error(format!(
+                            "HTTP response read timed out after {}ms for Windows curl compatibility path",
+                            effective_timeout.as_millis()
+                        ))
+                        .with_error_kind(crate::tools::types::ToolErrorKind::Timeout {
+                            op: "bash".into(),
+                            duration_ms: timeout_ms.max(1),
+                        }),
+                    );
+                }
                 Ok(Err(error)) => {
                     return Some(ToolOutput::error(format!(
                         "HTTP response read failed for Windows curl compatibility path: {error}"
                     )));
                 }
                 Err(_) => {
-                    return Some(ToolOutput::error(format!(
-                        "HTTP response read timed out after {}ms for Windows curl compatibility path",
-                        effective_timeout.as_millis()
-                    )));
+                    return Some(
+                        ToolOutput::error(format!(
+                            "HTTP response read timed out after {}ms for Windows curl compatibility path",
+                            effective_timeout.as_millis()
+                        ))
+                        .with_error_kind(crate::tools::types::ToolErrorKind::Timeout {
+                            op: "bash".into(),
+                            duration_ms: timeout_ms.max(1),
+                        }),
+                    );
                 }
             },
         };

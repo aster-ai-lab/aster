@@ -291,6 +291,10 @@ pub struct ToolContext {
     /// Private to one prepared invocation, never model-writable.
     pub(crate) delegated_child_effects:
         Option<Arc<Mutex<Option<aster_effect::ToolEffectObservationV1>>>>,
+    /// Pre-execution workspace watch already captured by the outer durable
+    /// receipt boundary for this single invocation. Consumed once by the
+    /// direct tool (e.g. `bash` `CommandSpan`) so it never re-walks the tree.
+    pre_execution_watch: Option<Arc<Mutex<Option<Arc<crate::porcelain::Watch>>>>>,
     /// Fresh for one prepared invocation; only native command cleanup writes it.
     settled_cancellation: Option<Arc<OnceLock<(aster_effect::ToolInvocationIdentityV1, i32)>>>,
     /// Permission boundary frozen by the agent run that owns this invocation.
@@ -464,6 +468,7 @@ impl ToolContext {
             background_admission: None,
             native_artifact_verifications: None,
             delegated_child_effects: None,
+            pre_execution_watch: None,
             settled_cancellation: None,
             run_permission_checker: None,
             run_confirmation_manager: None,
@@ -854,6 +859,24 @@ impl ToolContext {
         &self,
     ) -> Option<aster_effect::ToolEffectObservationV1> {
         self.delegated_child_effects.as_ref().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        })
+    }
+
+    pub(crate) fn with_pre_execution_watch(mut self, watch: Arc<crate::porcelain::Watch>) -> Self {
+        self.pre_execution_watch = Some(Arc::new(Mutex::new(Some(watch))));
+        self
+    }
+
+    pub(crate) fn without_pre_execution_watch(mut self) -> Self {
+        self.pre_execution_watch = None;
+        self
+    }
+
+    pub(crate) fn take_pre_execution_watch(&self) -> Option<Arc<crate::porcelain::Watch>> {
+        self.pre_execution_watch.as_ref().and_then(|slot| {
             slot.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()

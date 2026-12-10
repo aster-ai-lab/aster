@@ -68,7 +68,7 @@ impl crate::agent::TurnEngine {
     ) -> Result<AgentResult> {
         let mut state = ExecutionLoopState::new_seeded(history, seed);
         state
-            .bind_run_watch(self.tool_context.workspace.as_path())
+            .bind_run_watch_cancellable(self.tool_context.workspace.as_path(), cancel_token)
             .await;
         if state.open_observations.is_empty() {
             state.open_observations = self.config.external_observations.clone();

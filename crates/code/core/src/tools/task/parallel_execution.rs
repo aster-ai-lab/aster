@@ -376,9 +376,10 @@ impl TaskExecutor {
 /// Strictly > `PROCESS_SETTLEMENT_MS` (3s) and `DEFAULT_SCOPE_CLOSE_TIMEOUT` (6s)
 /// so a cancelled child running `bash` can reap its process group, finish
 /// workspace observation, commit its durable child fact log, and mark itself
-/// ended without false abandonment — while remaining <= `RUN_CANCEL_GRACE` (8s)
-/// and < ACP `CANCEL_SETTLE_GRACE` (10s).
-const SETTLEMENT_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+/// ended without false abandonment — while remaining strictly <
+/// `TOOL_CANCELLATION_SETTLE_GRACE` (7s) < `executor_tools` (7.5s) <
+/// `RUN_CANCEL_GRACE` (8s) < ACP `CANCEL_SETTLE_GRACE` (10s).
+const SETTLEMENT_GRACE: std::time::Duration = std::time::Duration::from_millis(6_500);
 
 async fn settle_cancelled_parallel_tasks(
     join_set: &mut JoinSet<(usize, std::result::Result<StepOutcome, String>)>,

@@ -3405,3 +3405,84 @@ fn clean_terminal_output_preserves_plain_and_crlf_and_strips_ansi_and_progress_c
         "header\nDownloading 100%\ndone\r\n"
     );
 }
+
+#[tokio::test]
+async fn command_span_begin_for_context_reuses_pre_execution_watch_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let watch = Arc::new(crate::porcelain::Watch::start(temp.path()).await);
+    let ctx =
+        ToolContext::new(temp.path().to_path_buf()).with_pre_execution_watch(Arc::clone(&watch));
+    let span = CommandSpan::begin_for_context(&ctx).await;
+    assert!(
+        Arc::ptr_eq(&span.watch, &watch),
+        "CommandSpan must reuse the caller's pre-execution watch instead of re-walking"
+    );
+    assert!(
+        ctx.take_pre_execution_watch().is_none(),
+        "pre-execution watch must be strictly one-shot"
+    );
+    let nested = ToolContext::new(temp.path().to_path_buf())
+        .with_pre_execution_watch(Arc::clone(&watch))
+        .without_pre_execution_watch();
+    assert!(
+        nested.take_pre_execution_watch().is_none(),
+        "nested tool invocations must not inherit a parent pre-execution watch"
+    );
+}
+
+#[tokio::test]
+async fn bash_pre_spawn_cancel_returns_settled_without_spawning_sandbox_or_host() {
+    let temp = tempfile::tempdir().unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+
+    // Sandboxed path: must return settled command_started=false without touching HangingSandbox.
+    let sandbox_ctx = ToolContext::new(temp.path().to_path_buf())
+        .with_sandbox(Arc::new(HangingSandbox))
+        .with_cancellation(cancel.clone());
+    let sandbox_result = BashTool
+        .execute(
+            &serde_json::json!({ "command": "echo should-not-run" }),
+            &sandbox_ctx,
+        )
+        .await
+        .expect("pre-spawn cancelled sandboxed bash must return settled output");
+    assert!(!sandbox_result.success);
+    assert!(matches!(
+        sandbox_result.error_kind,
+        Some(ToolErrorKind::Cancelled { .. })
+    ));
+    let sandbox_meta = sandbox_result.metadata.expect("sandbox cancel metadata");
+    assert_eq!(sandbox_meta["command_started"], false);
+    assert!(sandbox_meta["exit_code"].is_null());
+
+    // Host runner path: must return settled command_started=false without invoking SpawnRefusingRunner.
+    let base = crate::workspace::WorkspaceServices::local(temp.path());
+    let services =
+        crate::workspace::WorkspaceServicesBuilder::new(base.workspace_ref().clone(), base.fs())
+            .command_runner(Arc::new(SpawnRefusingRunner))
+            .build();
+    let host_ctx = ToolContext::new(temp.path().to_path_buf())
+        .with_workspace_services(services)
+        .with_cancellation(cancel);
+    let host_result = BashTool
+        .execute(&escalated_args("echo should-not-run"), &host_ctx)
+        .await
+        .expect("pre-spawn cancelled host bash must return settled output");
+    assert!(!host_result.success);
+    assert!(matches!(
+        host_result.error_kind,
+        Some(ToolErrorKind::Cancelled { .. })
+    ));
+    let host_meta = host_result.metadata.expect("host cancel metadata");
+    assert_eq!(host_meta["command_started"], false);
+    assert!(host_meta["exit_code"].is_null());
+}
+
+#[test]
+fn local_workspace_backend_owns_command_deadline_on_all_platforms() {
+    use crate::workspace::WorkspaceCommandRunner;
+    let temp = tempfile::tempdir().unwrap();
+    let backend = crate::workspace::LocalWorkspaceBackend::new(temp.path().to_path_buf());
+    assert!(backend.owns_command_deadline());
+}

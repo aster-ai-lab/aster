@@ -12,11 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-// Exceeds `porcelain::GIT_QUERY_TIMEOUT` (5s) plus process-group reap slack so
-// cancelling a running `bash` command on a real git repository completes
-// `span.finish(ctx)` and records `ctx.record_cancelled_command(exit_code)`
-// instead of being dropped mid-settle and booking permanent `Unknown` debt.
-const TOOL_CANCELLATION_SETTLE_GRACE: Duration = Duration::from_secs(6);
+// Strictly > `parallel_execution::SETTLEMENT_GRACE` (6.5s) and
+// `porcelain::GIT_QUERY_TIMEOUT` (5s) + reap slack so cancelling `bash`, `task`,
+// or `parallel_task` completes its own settlement instead of being dropped
+// mid-settle and booking permanent `Unknown` debt.
+const TOOL_CANCELLATION_SETTLE_GRACE: Duration = Duration::from_secs(7);
 
 fn cancelled_before_start(name: &str, message: String) -> ToolResult {
     let mut result = ToolResult::error_with_kind(
@@ -326,9 +326,9 @@ impl crate::agent::TurnEngine {
                 biased;
                 _ = cancellation.cancelled() => {
                     // Give the queued `ToolCommand` slightly more than its own
-                    // inner settle grace so scheduling jitter never causes the
-                    // outer waiter to drop settled cancellation evidence.
-                    let outer_grace = TOOL_CANCELLATION_SETTLE_GRACE + Duration::from_secs(1);
+                    // inner settle grace (7s) while staying strictly below
+                    // `executor_tools` (7.5s) and `RUN_CANCEL_GRACE` (8s).
+                    let outer_grace = TOOL_CANCELLATION_SETTLE_GRACE + Duration::from_millis(250);
                     match tokio::time::timeout(outer_grace, &mut rx).await {
                         Ok(result) => result,
                         Err(_) => {

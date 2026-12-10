@@ -529,7 +529,7 @@ impl ExecuteToolCallBlock {
             if content_width >= 100 { 2 } else { 1 }
         };
         let indent = " ".repeat(result_pad + 2);
-        let avail = content_width.saturating_sub(result_pad + 2).max(16);
+        let avail = content_width.saturating_sub(result_pad + 4).max(16);
 
         if ctx.is_running || self.error.is_none() {
             let Some(output) = self.output.as_deref().filter(|s| !s.trim().is_empty()) else {

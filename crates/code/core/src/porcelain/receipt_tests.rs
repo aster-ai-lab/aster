@@ -948,6 +948,19 @@ fn file_delta_short_circuits_without_rewalking_incomplete_or_budgeted_preimages(
     assert!(budgeted.paths.is_empty());
 }
 
+#[tokio::test]
+async fn watch_start_cancellable_aborts_immediately_when_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let watch = Watch::start_cancellable(root.path(), &cancel).await;
+    assert!(watch.is_non_git_unbounded());
+    let delta = watch
+        .finish_observed_with_revision(root.path(), false)
+        .await;
+    assert!(delta.incomplete);
+}
+
 #[test]
 #[cfg(unix)]
 fn an_oversized_sparse_file_is_refused_before_reading_any_bytes() {

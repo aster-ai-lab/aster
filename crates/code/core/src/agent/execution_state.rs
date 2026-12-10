@@ -112,6 +112,19 @@ impl ExecutionLoopState {
 
     pub(super) async fn bind_run_watch(&mut self, workspace: &std::path::Path) {
         let watch = crate::porcelain::RunWatch::start(workspace).await;
+        self.install_run_watch(watch);
+    }
+
+    pub(super) async fn bind_run_watch_cancellable(
+        &mut self,
+        workspace: &std::path::Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) {
+        let watch = crate::porcelain::RunWatch::start_cancellable(workspace, cancel).await;
+        self.install_run_watch(watch);
+    }
+
+    fn install_run_watch(&mut self, watch: crate::porcelain::RunWatch) {
         if !self.workspace_watch_bound {
             self.workspace_porcelain = watch.porcelain();
             self.workspace_head = watch.head();

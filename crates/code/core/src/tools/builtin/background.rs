@@ -1132,12 +1132,32 @@ async fn execute_background(
     run_cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<(), crate::capability::CapabilityEffectError> {
     let mut child_guard = crate::porcelain::WorkspaceChildGuard::new(&task.task_id);
-    let span = tokio::select! {
-        biased;
-        _ = run_cancellation.cancelled() => None,
-        _ = task.kill_switch.cancelled() => None,
-        span = super::bash::CommandSpan::begin(ctx.workspace.as_path()) => Some(span),
+    let watch_cancel = tokio_util::sync::CancellationToken::new();
+    let watch_cancel_guard = watch_cancel.clone();
+    let run_cancel_for_watch = run_cancellation.clone();
+    let kill_switch_for_watch = task.kill_switch.clone();
+    let cancel_forwarder = tokio::spawn(async move {
+        tokio::select! {
+            biased;
+            _ = run_cancel_for_watch.cancelled() => watch_cancel_guard.cancel(),
+            _ = kill_switch_for_watch.cancelled() => watch_cancel_guard.cancel(),
+            _ = watch_cancel_guard.cancelled() => {}
+        }
+    });
+    let span = if run_cancellation.is_cancelled() || task.kill_switch.is_cancelled() {
+        None
+    } else {
+        let span =
+            super::bash::CommandSpan::begin_cancellable(ctx.workspace.as_path(), &watch_cancel)
+                .await;
+        if run_cancellation.is_cancelled() || task.kill_switch.is_cancelled() {
+            None
+        } else {
+            Some(span)
+        }
     };
+    watch_cancel.cancel();
+    cancel_forwarder.abort();
     let (result, cancelled, deadline_reached) = match span.as_ref() {
         Some(span) => {
             let mut execution = Box::pin(sandbox.exec(crate::sandbox::SandboxCommandRequest {
@@ -1161,12 +1181,9 @@ async fn execute_background(
         None => (None, true, false),
     };
     // Keep post-exit observation strictly below `BG_GRACE` (2s) so `task.finish`
-    // always lands its `exited` fact with margin inside `BackgroundSettlementEffect::close`.
-    let observe_budget = if cancelled {
-        Duration::from_millis(500)
-    } else {
-        Duration::from_secs(1)
-    };
+    // always lands its `exited` fact with margin inside `BackgroundSettlementEffect::close`,
+    // while giving cancelled git repos >500ms so routine `git status` does not falsely lock.
+    let observe_budget = Duration::from_millis(1_200);
     let observed = match span {
         Some(span) => {
             match tokio::time::timeout(observe_budget, span.finish_observed(&ctx)).await {

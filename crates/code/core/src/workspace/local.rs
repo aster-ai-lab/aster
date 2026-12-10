@@ -1047,8 +1047,7 @@ impl WorkspaceGitWorktreeProvider for LocalWorkspaceBackend {
 #[async_trait]
 impl WorkspaceCommandRunner for LocalWorkspaceBackend {
     fn owns_command_deadline(&self) -> bool {
-        // shortcut: Windows HTTP compatibility lacks a deadline; opt in once it enforces one.
-        !cfg!(windows)
+        true
     }
 
     fn execution_target(&self) -> crate::sandbox::ShellExecutionTarget {
@@ -1095,6 +1094,14 @@ impl LocalWorkspaceBackend {
             )
             .await
         {
+            let timed_out = matches!(
+                output.error_kind,
+                Some(crate::tools::ToolErrorKind::Timeout { .. })
+            );
+            let cancelled = matches!(
+                output.error_kind,
+                Some(crate::tools::ToolErrorKind::Cancelled { .. })
+            );
             if let Some(observer) = request.output_observer.as_deref() {
                 if !output.content.is_empty() {
                     observer.on_output_delta(&output.content).await;
@@ -1104,7 +1111,7 @@ impl LocalWorkspaceBackend {
                         total_bytes: output.content.len(),
                         captured_bytes: output.content.len(),
                         truncated: false,
-                        timed_out: false,
+                        timed_out,
                     })
                     .await;
             }
@@ -1114,14 +1121,27 @@ impl LocalWorkspaceBackend {
                 .and_then(|m| m.get("exit_code"))
                 .and_then(|v| v.as_i64())
                 .map(|v| v as i32)
-                .unwrap_or(if output.success { 0 } else { -1 });
+                .unwrap_or(if output.success {
+                    0
+                } else if cancelled {
+                    130
+                } else {
+                    -1
+                });
+            let termination = if cancelled {
+                crate::tools::OwnedProcessTermination::Cancelled
+            } else if timed_out {
+                crate::tools::OwnedProcessTermination::TimedOut
+            } else {
+                crate::tools::OwnedProcessTermination::Completed
+            };
             return Ok((
                 CommandOutput {
                     output: output.content,
                     exit_code,
-                    timed_out: false,
+                    timed_out,
                 },
-                crate::tools::OwnedProcessTermination::Completed,
+                termination,
             ));
         }
 
