@@ -2077,16 +2077,17 @@ fn tui_mappings_cover_cards_catalog_and_questions() {
     assert!(tool_call_content("read", None, "").is_empty());
     let long = "x".repeat(4_001);
     assert_eq!(tool_call_content("read", None, &long).len(), 1);
+    // Line 1 is 3,985 chars + '\n' (3,986); the 4,000-char cap splits line 2
+    // mid-token and must snap back to the newline boundary.
     let multiline = format!(
-        "{}\n{}",
-        "     1\talpha".repeat(260),
-        "     2\t-webkit-font-smoothing"
+        "     1\t{}\n     2\t-webkit-font-smoothing: antialiased;",
+        "a".repeat(3_978),
     );
     let clipped = tool_call_content("read", None, &multiline);
     assert_eq!(clipped.len(), 1);
     let clipped_json = serde_json::to_string(&clipped[0]).unwrap();
     assert!(
-        !clipped_json.contains("-webkit-font-s"),
+        !clipped_json.contains("-webkit"),
         "read preview must break at a newline boundary: {clipped_json}"
     );
     assert!(edit_diff("read", Some(&edit)).is_none());
