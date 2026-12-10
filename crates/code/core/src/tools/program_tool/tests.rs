@@ -1378,3 +1378,61 @@ async fn program_stack_limit_fails_closed_without_crashing() {
 
     assert!(!output.success, "stack limit was not enforced: {output:?}");
 }
+
+#[tokio::test]
+async fn program_repo_map_executes_cleanly_after_timed_out_and_cancelled_programs() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("README.md"), "# fixture\n").unwrap();
+    std::fs::write(root.path().join("Cargo.toml"), "[package]\nname = \"fx\"\n").unwrap();
+    let executor = crate::tools::ToolExecutor::new(root.path().display().to_string());
+    let tool = ProgramTool::with_catalog(
+        Arc::clone(executor.registry()),
+        ProgramCatalog::with_builtin_programs(),
+    );
+
+    // 1. Timed-out script settles cleanly without poisoning later QuickJS VMs.
+    let timed_out = tool
+        .execute(
+            &serde_json::json!({
+                "type": "script",
+                "limits": { "timeoutMs": 50 },
+                "source": "async function run() { while (true) {} }",
+            }),
+            &ToolContext::new(root.path().to_path_buf()),
+        )
+        .await
+        .unwrap();
+    assert!(!timed_out.success, "{timed_out:?}");
+
+    // 2. Cancelled script settles cleanly.
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let cancelled = tool
+        .execute(
+            &serde_json::json!({
+                "type": "script",
+                "source": "async function run() { return { ok: true }; }",
+            }),
+            &ToolContext::new(root.path().to_path_buf()).with_cancellation(cancel),
+        )
+        .await
+        .unwrap();
+    assert!(!cancelled.success, "{cancelled:?}");
+
+    // 3. Built-in program_repo_map exercises nested QuickJS functions across all 7 steps.
+    let mapped = tool
+        .execute(
+            &serde_json::json!({
+                "type": "template",
+                "name": "program_repo_map",
+                "inputs": { "path": "." },
+            }),
+            &ToolContext::new(root.path().to_path_buf()),
+        )
+        .await
+        .unwrap();
+    assert!(mapped.success, "program_repo_map failed: {mapped:?}");
+    let program_meta = &mapped.metadata.as_ref().unwrap()["program"];
+    assert_eq!(program_meta["name"], "program_repo_map");
+    assert_eq!(program_meta["tool_calls"].as_array().unwrap().len(), 7);
+}

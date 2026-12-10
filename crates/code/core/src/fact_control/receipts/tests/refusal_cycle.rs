@@ -711,3 +711,175 @@ fn split_confirmation_batch_within_one_model_turn_allows_recovery_and_question_a
         Some(super::super::ExecutionControl::Replan { ref tool, .. }) if tool == "bash"
     ));
 }
+
+fn push_bash_wave_outcome(
+    facts: &mut Vec<Fact>,
+    cycle: u64,
+    id: &str,
+    command: &str,
+    outcome: ToolExecutionOutcome,
+    output_text: &str,
+    effects: ToolEffectObservationV1,
+) {
+    let digest = aster_effect::tool_args_digest(&json!({"command": command})).unwrap();
+    let prepared = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: 1,
+            cycle,
+            tool_call_id: id.into(),
+            batch_index: 0,
+            admission: Some(ToolAdmissionIdentityV1 {
+                run_id: "current".into(),
+                thread_id: "session".into(),
+                capability_binding_digest: binding(),
+            }),
+        },
+        tool_name: "bash".into(),
+        original_args_digest: digest.clone(),
+        effective_args_digest: digest,
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    let obs_digest = crate::content_digest::digest_bytes("obs-test", output_text.as_bytes());
+    let output = runner_result_value(
+        output_text,
+        outcome != ToolExecutionOutcome::Succeeded,
+        &[],
+        if outcome == ToolExecutionOutcome::Succeeded {
+            0
+        } else {
+            1
+        },
+        None,
+        Some(&obs_digest),
+        None,
+    );
+    let mut receipt = result_without_execution(&prepared, outcome, output_text.into()).unwrap();
+    receipt.exit_code = match outcome {
+        ToolExecutionOutcome::Succeeded => Some(0),
+        ToolExecutionOutcome::Failed => Some(1),
+        _ => None,
+    };
+    receipt.output = output;
+    receipt.effects = effects;
+    for mut item in [prepared_fact(&prepared), result_fact(&receipt)] {
+        item.seq = facts.len() as u64 + 1;
+        item.key = format!("budget-recovery-{}", item.seq);
+        facts.push(item);
+    }
+}
+
+#[test]
+fn budget_exceeded_successful_recovery_clears_refusal_while_stale_or_repeated_refusals_still_block()
+{
+    // Issue #372: large non-Git workspace hits observation budget on a successful
+    // alternative bash command after permission_denied.
+    let mut facts = Vec::new();
+    facts.push(fact(
+        "model.turn",
+        "wave-0-prior",
+        json!({"calls":[{"id":"b0","name":"bash"}]}),
+    ));
+    push_bash_wave_outcome(
+        &mut facts,
+        0,
+        "b0",
+        "npm install --dry-run",
+        ToolExecutionOutcome::Succeeded,
+        "up to date",
+        ToolEffectObservationV1::budget_exceeded(),
+    );
+
+    facts.push(fact(
+        "model.turn",
+        "wave-1-denied",
+        json!({"calls":[{"id":"b1","name":"bash"}]}),
+    ));
+    push_bash_model_wave_refusal(&mut facts, 1, "b1", "sudo chown -R user ~/.npm");
+    assert!(matches!(
+        super::super::execution_control(&facts, "session", "current", &binding(), 3),
+        Some(super::super::ExecutionControl::Replan { ref tool, .. }) if tool == "bash"
+    ));
+
+    // Control 1: re-running an already-seen command with no fresh output under
+    // budget_exceeded must still stall as run.tool_refusal_cycle.
+    let mut stale_facts = facts.clone();
+    stale_facts.push(fact(
+        "model.turn",
+        "wave-2-stale",
+        json!({"calls":[{"id":"b2-stale","name":"bash"}]}),
+    ));
+    push_bash_wave_outcome(
+        &mut stale_facts,
+        2,
+        "b2-stale",
+        "npm install --dry-run",
+        ToolExecutionOutcome::Succeeded,
+        "up to date",
+        ToolEffectObservationV1::budget_exceeded(),
+    );
+    assert!(matches!(
+        super::super::execution_control(&stale_facts, "session", "current", &binding(), 3),
+        Some(super::super::ExecutionControl::Refused(ref tool)) if tool == "bash"
+    ));
+
+    // Control 2: genuine non-budget incomplete execution evidence must still block.
+    let mut incomplete_facts = facts.clone();
+    incomplete_facts.push(fact(
+        "model.turn",
+        "wave-2-incomplete",
+        json!({"calls":[{"id":"b2-inc","name":"bash"}]}),
+    ));
+    push_bash_wave_outcome(
+        &mut incomplete_facts,
+        2,
+        "b2-inc",
+        "npm install --cache /tmp/npm-cache-miniprog",
+        ToolExecutionOutcome::Succeeded,
+        "added 190 packages in 2m",
+        ToolEffectObservationV1::incomplete("execution did not return complete evidence"),
+    );
+    assert!(matches!(
+        super::super::execution_control(&incomplete_facts, "session", "current", &binding(), 3),
+        Some(super::super::ExecutionControl::Refused(ref tool)) if tool == "bash"
+    ));
+
+    // Control 3: repeating the refused command must still block.
+    let mut repeated_refusal = facts.clone();
+    repeated_refusal.push(fact(
+        "model.turn",
+        "wave-2-repeat-deny",
+        json!({"calls":[{"id":"b2-deny","name":"bash"}]}),
+    ));
+    push_bash_model_wave_refusal(
+        &mut repeated_refusal,
+        2,
+        "b2-deny",
+        "sudo chown -R user ~/.npm",
+    );
+    assert!(matches!(
+        super::super::execution_control(&repeated_refusal, "session", "current", &binding(), 3),
+        Some(super::super::ExecutionControl::Refused(ref tool)) if tool == "bash"
+    ));
+
+    // Happy path: genuinely fresh successful recovery under budget_exceeded clears the refusal.
+    facts.push(fact(
+        "model.turn",
+        "wave-2-recover",
+        json!({"calls":[{"id":"b2-ok","name":"bash"}]}),
+    ));
+    push_bash_wave_outcome(
+        &mut facts,
+        2,
+        "b2-ok",
+        "npm install --cache /tmp/npm-cache-miniprog",
+        ToolExecutionOutcome::Succeeded,
+        "added 190 packages in 2m",
+        ToolEffectObservationV1::budget_exceeded(),
+    );
+    assert!(
+        super::super::execution_control(&facts, "session", "current", &binding(), 3).is_none(),
+        "fresh settled recovery under workspace budget overflow must not trigger run.tool_refusal_cycle"
+    );
+}

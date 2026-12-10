@@ -22,6 +22,11 @@ PT_DYNAMIC = 2
 PT_INTERP = 3
 PT_GNU_STACK = 0x6474E551
 PT_GNU_RELRO = 0x6474E552
+UBSAN_MARKERS = (
+    b"__ubsan_handle_",
+    b"null pointer returned from function declared to never return null",
+    b"execution reached an unreachable program point",
+)
 
 
 def check_elf(data: bytes, machine: int) -> None:
@@ -51,8 +56,16 @@ def check_no_glibc(version_info: str) -> None:
         raise ValueError(f"glibc version references remain: {', '.join(versions)}")
 
 
+def check_no_ubsan(data: bytes) -> None:
+    found = [marker.decode("ascii") for marker in UBSAN_MARKERS if marker in data]
+    if found:
+        raise ValueError(f"UBSan runtime embedded in release binary: {', '.join(found)}")
+
+
 def verify(binary: Path, machine: int, launch: bool) -> None:
-    check_elf(binary.read_bytes(), machine)
+    data = binary.read_bytes()
+    check_elf(data, machine)
+    check_no_ubsan(data)
     version_info = subprocess.run(
         ["readelf", "--version-info", str(binary)],
         check=True,
@@ -114,6 +127,12 @@ class ElfContractTest(unittest.TestCase):
         check_no_glibc("No version information available in this file.")
         with self.assertRaisesRegex(ValueError, "GLIBC_2.34"):
             check_no_glibc("Name: GLIBC_2.34 Flags: none")
+
+    def test_embedded_ubsan_runtime_is_refused(self):
+        check_no_ubsan(bytes(self.fixture()))
+        for marker in UBSAN_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "UBSan"):
+                check_no_ubsan(bytes(self.fixture()) + marker)
 
 
 if __name__ == "__main__":

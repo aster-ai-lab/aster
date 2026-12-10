@@ -248,16 +248,36 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                         legacy(fact, "question/form history requires legacy_history"),
                     )?),
                     ModelDecision::Tool { call, also } => {
-                        let calls = std::iter::once(call)
-                            .chain(also)
-                            .map(tool_call)
+                        let raw_calls = std::iter::once(call).chain(also).collect::<Vec<_>>();
+                        let needs_confirmation = raw_calls
+                            .iter()
+                            .map(|call| call.needs_confirmation)
                             .collect::<Vec<_>>();
+                        let calls = raw_calls.into_iter().map(tool_call).collect::<Vec<_>>();
                         let mut results = Vec::new();
+                        let mut prepared_ids = HashSet::new();
+                        let mut settled = 0usize;
                         let mut last = index;
                         let mut rich = false;
-                        while results.len() < calls.len() && last + 1 < facts.len() {
+                        while settled < calls.len() && last + 1 < facts.len() {
                             let next = &facts[last + 1];
                             if next.kind != "tool.result" {
+                                if next.kind == "tool.prepared" {
+                                    if let Some(id) = next
+                                        .payload
+                                        .pointer("/prepared/identity/tool_call_id")
+                                        .and_then(serde_json::Value::as_str)
+                                        .or_else(|| {
+                                            next.payload
+                                                .pointer("/identity/tool_call_id")
+                                                .and_then(serde_json::Value::as_str)
+                                        })
+                                    {
+                                        prepared_ids.insert(id);
+                                    }
+                                    last += 1;
+                                    continue;
+                                }
                                 if next.kind == "confirmation.answered"
                                     && next
                                         .payload
@@ -265,18 +285,18 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                                         .and_then(serde_json::Value::as_bool)
                                         == Some(false)
                                 {
-                                    let expected = &calls[results.len()];
-                                    if next
-                                        .payload
-                                        .get("tool_call_id")
-                                        .and_then(serde_json::Value::as_str)
-                                        == Some(expected.id.as_str())
+                                    let expected = &calls[settled];
+                                    if needs_confirmation[settled]
+                                        && !prepared_ids.contains(expected.id.as_str())
+                                        && next
+                                            .payload
+                                            .get("tool_call_id")
+                                            .and_then(serde_json::Value::as_str)
+                                            == Some(expected.id.as_str())
                                     {
-                                        results.push(TranscriptToolResult {
-                                            tool_call_id: expected.id.clone(),
-                                            ok: false,
-                                            output: "denied".to_string(),
-                                        });
+                                        // Denied confirmation settles the call without execution
+                                        // and without fabricating a synthetic tool result.
+                                        settled += 1;
                                         last += 1;
                                         continue;
                                     }
@@ -297,7 +317,7 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                                 continue;
                             }
                             let result = next;
-                            let expected = &calls[results.len()];
+                            let expected = &calls[settled];
                             let id = result
                                 .payload
                                 .get("toolCallId")
@@ -326,9 +346,10 @@ pub(crate) fn project_entries(facts: &[Fact]) -> Result<Vec<TranscriptEntry>> {
                                 ok,
                                 output,
                             });
+                            settled += 1;
                             last += 1;
                         }
-                        let complete = results.len() == calls.len();
+                        let complete = settled == calls.len();
                         entries.push(entry(
                             &facts[index..=last],
                             if rich {

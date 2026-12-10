@@ -142,8 +142,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/zig-link"
           {
             echo "CRATE_CC_NO_DEFAULTS=1"
-            echo "CC_${rust_env}=$zig_home/zig cc -target $zig_target"
-            echo "CXX_${rust_env}=$zig_home/zig c++ -target $zig_target"
+            echo "CC_${rust_env}=$zig_home/zig cc -target $zig_target -O2 -fno-sanitize=undefined"
+            echo "CXX_${rust_env}=$zig_home/zig c++ -target $zig_target -O2 -fno-sanitize=undefined"
             echo "${linker_var}=$RUNNER_TEMP/zig-link"
             echo "${linker_var%LINKER}RUSTFLAGS=-C force-unwind-tables=yes -C relro-level=full -C link-self-contained=no"
           } >> "$GITHUB_ENV"

@@ -1084,3 +1084,351 @@ async fn strict_resume_refuses_missing_corrupt_and_foreign_workspace_without_rep
     assert!(!fixture.store.exists("corrupt").await.unwrap());
     fixture.agent.close().await;
 }
+
+#[tokio::test]
+async fn prefix_fork_succeeds_after_denied_confirmation_in_parallel_and_single_tool_batches() {
+    for (label, bash_first, include_ls) in [
+        ("ls-then-denied-bash", false, true),
+        ("denied-bash-then-ls", true, true),
+        ("single-denied-bash", true, false),
+    ] {
+        let fixture = fixture(&format!("fork-denied-{label}")).await;
+        append(
+            &fixture,
+            "user.message",
+            "user-1",
+            serde_json::json!({"text": "Build news site"}),
+        );
+        let ls_call = serde_json::json!({
+            "id": "call-ls",
+            "name": "ls",
+            "args": {"path": "."},
+            "needs_confirmation": false,
+            "text": "Checking files",
+            "reasoning": null
+        });
+        let bash_call = serde_json::json!({
+            "id": "call-bash",
+            "name": "bash",
+            "args": {"command": "python3 --version"},
+            "needs_confirmation": true,
+            "text": null,
+            "reasoning": null
+        });
+        let model_payload = if !include_ls {
+            serde_json::json!({"kind": "tool", "tool_effect_protocol": 1, "call": bash_call, "also": []})
+        } else if bash_first {
+            serde_json::json!({"kind": "tool", "tool_effect_protocol": 1, "call": bash_call, "also": [ls_call]})
+        } else {
+            serde_json::json!({"kind": "tool", "tool_effect_protocol": 1, "call": ls_call, "also": [bash_call]})
+        };
+        let ls_args = serde_json::json!({"path": "."});
+        let ls_digest = aster_effect::tool_args_digest(&ls_args).unwrap();
+        let ls_prepared = aster_effect::ToolPreparedV1 {
+            schema: aster_effect::TOOL_PREPARED_SCHEMA.into(),
+            identity: aster_effect::ToolInvocationIdentityV1 {
+                turn: 1,
+                cycle: u64::from(bash_first),
+                tool_call_id: "call-ls".into(),
+                batch_index: 0,
+                admission: None,
+            },
+            tool_name: "ls".into(),
+            original_args_digest: ls_digest.clone(),
+            effective_args_digest: ls_digest,
+            recovery: aster_effect::ToolRecoveryPolicy::ReplaySafe,
+            baseline: None,
+        };
+        let ls_receipt = aster_effect::ToolExecutionResultV1 {
+            schema: aster_effect::TOOL_RESULT_SCHEMA.into(),
+            identity: ls_prepared.identity.clone(),
+            prepared_digest: ls_prepared.digest().unwrap(),
+            outcome: aster_effect::ToolExecutionOutcome::Succeeded,
+            exit_code: Some(0),
+            output: serde_json::Value::String("index.html".into()),
+            effects: aster_effect::ToolEffectObservationV1::complete(Vec::new()),
+        };
+        append(&fixture, "model.turn", "model:1:0", model_payload);
+        if bash_first {
+            append(
+                &fixture,
+                "confirmation.answered",
+                "confirm-deny",
+                serde_json::json!({"tool_call_id": "call-bash", "approved": false}),
+            );
+            if include_ls {
+                append(
+                    &fixture,
+                    "tool.prepared",
+                    "prepared-ls",
+                    serde_json::json!({"prepared": ls_prepared}),
+                );
+                append(
+                    &fixture,
+                    "tool.result",
+                    "tool-result:1:1:call-ls",
+                    serde_json::json!({
+                        "toolCallId": "call-ls",
+                        "ok": true,
+                        "output": "index.html",
+                        "receipt": ls_receipt
+                    }),
+                );
+            }
+        } else {
+            append(
+                &fixture,
+                "tool.prepared",
+                "prepared-ls",
+                serde_json::json!({"prepared": ls_prepared}),
+            );
+            append(
+                &fixture,
+                "tool.result",
+                "tool-result:1:0:call-ls",
+                serde_json::json!({
+                    "toolCallId": "call-ls",
+                    "ok": true,
+                    "output": "index.html",
+                    "receipt": ls_receipt
+                }),
+            );
+            append(
+                &fixture,
+                "confirmation.answered",
+                "confirm-deny",
+                serde_json::json!({"tool_call_id": "call-bash", "approved": false}),
+            );
+        }
+        append_complete(&fixture, "complete-1");
+        append_text_turn(&fixture, 2);
+
+        let parent_page = page(&fixture);
+        let tool_entry = parent_page
+            .entries
+            .iter()
+            .find(|entry| entry.kind == TranscriptEntryKind::Tool)
+            .expect("tool entry projected");
+        let TranscriptEntryPayload::Tool {
+            calls,
+            results,
+            complete,
+        } = &tool_entry.payload
+        else {
+            unreachable!()
+        };
+        assert!(*complete, "{label}: denied confirmation must settle batch");
+        assert_eq!(calls.len(), if include_ls { 2 } else { 1 }, "{label}");
+        assert_eq!(
+            results.len(),
+            usize::from(include_ls),
+            "{label}: must not fabricate a tool result for denied confirmation"
+        );
+        assert!(
+            results
+                .iter()
+                .all(|result| result.tool_call_id != "call-bash"),
+            "{label}: denied bash must not appear in results"
+        );
+
+        let source_facts = crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(fixture.session.id()),
+        )
+        .unwrap();
+        let boundary = parent_page
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.kind == TranscriptEntryKind::TurnComplete)
+            .unwrap()
+            .entry_id
+            .clone();
+        let child_id = format!("fork-denied-child-{label}");
+        let child = fixture
+            .agent
+            .fork_session_prefix_async(
+                &fixture.session,
+                fork_request(&fixture, boundary, &child_id),
+                options(&child_id, fixture.store.clone(), fixture.client.clone()),
+            )
+            .await
+            .unwrap_or_else(|err| panic!("{label}: prefix fork failed: {err}"));
+
+        // Parent log stays byte-identical and no LLM/tool execution happened.
+        assert_eq!(fixture.client.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            crate::fact_control::read_workspace_facts(
+                fixture.root.path(),
+                &crate::fact_control::thread_for_session(fixture.session.id()),
+            )
+            .unwrap(),
+            source_facts
+        );
+
+        // Child model history has paired ToolUse/ToolResult only, never the denied bash.
+        let child_history = child.history();
+        let tool_use_ids = child_history
+            .iter()
+            .flat_map(|msg| &msg.content)
+            .filter_map(|block| match block {
+                crate::llm::ContentBlock::ToolUse { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let tool_result_ids = child_history
+            .iter()
+            .flat_map(|msg| &msg.content)
+            .filter_map(|block| match block {
+                crate::llm::ContentBlock::ToolResult { tool_use_id, .. } => {
+                    Some(tool_use_id.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let expected_ids = if include_ls {
+            vec!["call-ls"]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(tool_use_ids, expected_ids, "{label}");
+        assert_eq!(tool_result_ids, expected_ids, "{label}");
+
+        let child_facts = crate::fact_control::read_workspace_facts(
+            fixture.root.path(),
+            &crate::fact_control::thread_for_session(child.id()),
+        )
+        .unwrap();
+        assert!(!crate::fact_control::has_unsettled_effects(&child_facts));
+
+        child.close().await;
+        drop(child);
+        fixture.session.close().await;
+        drop(fixture.session);
+
+        // Reopen child from disk and verify clean transcript projection.
+        let reopened = fixture
+            .agent
+            .resume_session_async(
+                &child_id,
+                options(&child_id, fixture.store.clone(), fixture.client.clone()),
+            )
+            .await
+            .unwrap();
+        let reopened_page = reopened
+            .transcript_page(TranscriptPageRequest::default())
+            .unwrap();
+        assert!(reopened_page.entries.iter().all(|entry| !matches!(
+            &entry.payload,
+            TranscriptEntryPayload::Tool {
+                complete: false,
+                ..
+            }
+        )));
+        reopened.close().await;
+        fixture.agent.close().await;
+    }
+}
+
+#[tokio::test]
+async fn prefix_fork_still_refuses_approved_prepared_or_nonconfirming_missing_tool_results() {
+    for scenario in [
+        "approved-no-result",
+        "prepared-then-denied",
+        "nonconfirming-spurious-deny",
+        "missing-result-no-deny",
+    ] {
+        let fixture = fixture(&format!("fork-unfinished-{scenario}")).await;
+        append(
+            &fixture,
+            "user.message",
+            "user-1",
+            serde_json::json!({"text": "run"}),
+        );
+        let needs_confirmation =
+            scenario != "nonconfirming-spurious-deny" && scenario != "missing-result-no-deny";
+        append(
+            &fixture,
+            "model.turn",
+            "model:1:0",
+            serde_json::json!({"kind": "tool", "tool_effect_protocol": 1, "call": {
+                "id": "call-ls", "name": "ls", "args": {}, "needs_confirmation": false,
+                "text": null, "reasoning": null
+            }, "also": [{
+                "id": "call-bash", "name": "bash", "args": {"command": "echo hi"},
+                "needs_confirmation": needs_confirmation, "text": null, "reasoning": null
+            }]}),
+        );
+        append(
+            &fixture,
+            "tool.result",
+            "tool-result:1:0:call-ls",
+            serde_json::json!({"toolCallId": "call-ls", "ok": true, "output": "ok"}),
+        );
+        match scenario {
+            "approved-no-result" => {
+                append(
+                    &fixture,
+                    "confirmation.answered",
+                    "confirm-approve",
+                    serde_json::json!({"tool_call_id": "call-bash", "approved": true}),
+                );
+            }
+            "prepared-then-denied" => {
+                append(
+                    &fixture,
+                    "tool.prepared",
+                    "prepared-bash",
+                    serde_json::json!({"prepared": {"identity": {"tool_call_id": "call-bash"}}}),
+                );
+                append(
+                    &fixture,
+                    "confirmation.answered",
+                    "confirm-deny-late",
+                    serde_json::json!({"tool_call_id": "call-bash", "approved": false}),
+                );
+            }
+            "nonconfirming-spurious-deny" => {
+                append(
+                    &fixture,
+                    "confirmation.answered",
+                    "confirm-spurious",
+                    serde_json::json!({"tool_call_id": "call-bash", "approved": false}),
+                );
+            }
+            "missing-result-no-deny" => {}
+            _ => unreachable!(),
+        }
+        append_complete(&fixture, "complete-1");
+        append_text_turn(&fixture, 2);
+
+        let boundary = page(&fixture)
+            .entries
+            .into_iter()
+            .rev()
+            .find(|entry| entry.kind == TranscriptEntryKind::TurnComplete)
+            .unwrap()
+            .entry_id;
+        let error = fixture
+            .agent
+            .fork_session_prefix_async(
+                &fixture.session,
+                fork_request(&fixture, boundary, "fork-should-fail"),
+                options(
+                    "fork-should-fail",
+                    fixture.store.clone(),
+                    fixture.client.clone(),
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("prefix fork refuses unfinished tool history"),
+            "{scenario}: unexpected error: {error}"
+        );
+        assert!(!fixture.store.exists("fork-should-fail").await.unwrap());
+        close(fixture).await;
+    }
+}

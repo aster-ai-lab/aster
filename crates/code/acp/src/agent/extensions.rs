@@ -90,7 +90,7 @@ fn transcript_replay_notifications(
         Payload::Tool {
             calls,
             results,
-            complete: _,
+            complete,
         } => {
             for call in calls {
                 if let Some(text) = &call.text {
@@ -115,6 +115,7 @@ fn transcript_replay_notifications(
                 let status = match result {
                     Some(result) if result.ok => acp::ToolCallStatus::Completed,
                     Some(_) => acp::ToolCallStatus::Failed,
+                    None if *complete => acp::ToolCallStatus::Failed,
                     None => acp::ToolCallStatus::InProgress,
                 };
                 let mut tool_call = acp::ToolCall::new(

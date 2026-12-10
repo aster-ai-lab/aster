@@ -69,13 +69,24 @@ pub(in crate::fact_control) fn novel_information(
     count
 }
 
+fn has_settled_tool_observation(result: &ToolExecutionResultV1) -> bool {
+    result.has_complete_observation()
+        || (matches!(
+            result.outcome,
+            ToolExecutionOutcome::Succeeded | ToolExecutionOutcome::Failed
+        ) && result.effects.budget_exceeded
+            && result.effects.unresolved_external_operations.is_empty())
+}
+
 // The raw observation excludes host repeat hints and caller-controlled metadata.
+// Workspace path-budget overflow omits filesystem diffs without invalidating a
+// settled tool's own output observation.
 pub(in crate::fact_control) fn information_identity(
     tool: &str,
     result: &ToolExecutionResultV1,
     args: &str,
 ) -> Result<Option<String>, ActorError> {
-    if !result.has_complete_observation() {
+    if !has_settled_tool_observation(result) {
         return Ok(None);
     }
     let Some(body) = result.output.as_str() else {

@@ -55,6 +55,33 @@ class MuslLinkerFlags(unittest.TestCase):
             with self.subTest(length=len(data)), self.assertRaises(ValueError):
                 program_headers(data)
 
+    def test_zig_musl_workflows_compile_c_crates_optimized_without_ubsan(self):
+        workflows = [
+            ".github/workflows/ci.yml",
+            ".github/workflows/release-aster-cli.yml",
+            ".github/workflows/release-code.yml",
+        ]
+        checked = 0
+        for rel in workflows:
+            lines = (ROOT / rel).read_text().splitlines()
+            for index, line in enumerate(lines, start=1):
+                is_zig_compiler = (
+                    "zig cc -target" in line
+                    or 'zig" cc -target' in line
+                    or "zig c++ -target" in line
+                    or 'zig" c++ -target' in line
+                )
+                preceding = "\n".join(lines[max(0, index - 3):index - 1])
+                if is_zig_compiler and 'cat > "$RUNNER_TEMP/zig-link"' not in preceding:
+                    checked += 1
+                    self.assertIn("-O2", line, f"{rel}:{index} missing -O2: {line}")
+                    self.assertIn(
+                        "-fno-sanitize=undefined",
+                        line,
+                        f"{rel}:{index} missing -fno-sanitize=undefined: {line}",
+                    )
+        self.assertGreaterEqual(checked, 8, "expected every musl zig cc/c++ invocation to be checked")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -490,16 +490,16 @@ jobs:
           exec "$zig_home/zig" cc -target "$zig_target" "\$@"
           EOF
           # sqlite-vec declares u_int8_t/u_int16_t/u_int64_t, which glibc
-          # provides but musl does not. Map them to stdint names in the
-          # compiler wrappers: a target-wide CFLAGS also reaches jemalloc's
-          # configure step, which calls the compiler without -target.
+          # provides but musl does not. Pass -O2 -fno-sanitize=undefined as well:
+          # CRATE_CC_NO_DEFAULTS=1 drops cc-rs's -O* flags, so zig cc otherwise
+          # builds C crates at -O0 with UBSan traps (aborts QuickJS offsetof).
           cat > "$RUNNER_TEMP/zig-cc" <<EOF
           #!/bin/sh
-          exec "$zig_home/zig" cc -target "$zig_target" -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t "\$@"
+          exec "$zig_home/zig" cc -target "$zig_target" -O2 -fno-sanitize=undefined -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t "\$@"
           EOF
           cat > "$RUNNER_TEMP/zig-cxx" <<EOF
           #!/bin/sh
-          exec "$zig_home/zig" c++ -target "$zig_target" -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t "\$@"
+          exec "$zig_home/zig" c++ -target "$zig_target" -O2 -fno-sanitize=undefined -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t "\$@"
           EOF
           chmod +x "$RUNNER_TEMP/zig-link" "$RUNNER_TEMP/zig-cc" "$RUNNER_TEMP/zig-cxx"
           {

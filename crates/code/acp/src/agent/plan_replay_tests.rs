@@ -663,3 +663,47 @@ fn replay_preserves_legacy_display_without_creating_an_executable_message() {
         json!(display)
     );
 }
+
+#[test]
+fn replay_marks_unexecuted_denied_calls_in_completed_batch_as_failed_without_fake_update() {
+    let entry = replay_entry(aster_core::store::TranscriptEntryPayload::Tool {
+        calls: vec![
+            aster_core::store::TranscriptToolCall {
+                id: "call-ls".into(),
+                name: "ls".into(),
+                args: json!({"path": "."}),
+                text: None,
+                reasoning: None,
+            },
+            aster_core::store::TranscriptToolCall {
+                id: "call-bash".into(),
+                name: "bash".into(),
+                args: json!({"command": "echo hi"}),
+                text: None,
+                reasoning: None,
+            },
+        ],
+        results: vec![aster_core::store::TranscriptToolResult {
+            tool_call_id: "call-ls".into(),
+            ok: true,
+            output: "README.md".into(),
+        }],
+        complete: true,
+    });
+    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), &entry)
+        .unwrap()
+        .into_iter()
+        .map(replay_json)
+        .collect::<Vec<_>>();
+    assert_eq!(notifications.len(), 3);
+    assert_eq!(notifications[0]["update"]["toolCallId"], "call-ls");
+    assert_eq!(notifications[0]["update"]["status"], "completed");
+    assert_eq!(
+        notifications[1]["update"]["sessionUpdate"],
+        "tool_call_update"
+    );
+    assert_eq!(notifications[1]["update"]["toolCallId"], "call-ls");
+    assert_eq!(notifications[2]["update"]["sessionUpdate"], "tool_call");
+    assert_eq!(notifications[2]["update"]["toolCallId"], "call-bash");
+    assert_eq!(notifications[2]["update"]["status"], "failed");
+}

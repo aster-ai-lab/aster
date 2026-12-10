@@ -17,12 +17,12 @@ from unittest.mock import patch
 try:
     from .acp_musl import (
         MACHINES, PT_DYNAMIC, PT_GNU_RELRO, PT_GNU_STACK, PT_INTERP,
-        check_elf, check_no_glibc,
+        check_elf, check_no_glibc, check_no_ubsan,
     )
 except ImportError:  # executed directly as `python3 tests/cli_musl.py`
     from acp_musl import (
         MACHINES, PT_DYNAMIC, PT_GNU_RELRO, PT_GNU_STACK, PT_INTERP,
-        check_elf, check_no_glibc,
+        check_elf, check_no_glibc, check_no_ubsan,
     )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +42,9 @@ def expected_versions() -> dict[str, str]:
 
 
 def verify_binary(binary: Path, machine: int, version: str, launch: bool) -> None:
-    check_elf(binary.read_bytes(), machine)
+    data = binary.read_bytes()
+    check_elf(data, machine)
+    check_no_ubsan(data)
     version_info = subprocess.run(
         ["readelf", "--version-info", str(binary)],
         check=True,
@@ -123,6 +125,10 @@ class CliMuslContractTest(unittest.TestCase):
                     (root / "aster").write_bytes(dynamic)
                     with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, message):
                         verify_pair(root, MACHINES["x86_64"], launch=False)
+
+            (root / "aster").write_bytes(self.static_elf() + b"__ubsan_handle_type_mismatch_v1")
+            with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, "UBSan"):
+                verify_pair(root, MACHINES["x86_64"], launch=False)
 
 
 if __name__ == "__main__":

@@ -72,9 +72,12 @@ jobs:
           exec "$zig_home/zig" cc -target "$zig_target" "\$@"
           EOF
             chmod +x "$RUNNER_TEMP/zig-link"
+            # CRATE_CC_NO_DEFAULTS drops cc-rs's -O* flags; without -O2 and
+            # -fno-sanitize=undefined, zig cc compiles C crates at -O0 with
+            # UBSan traps enabled (QuickJS musl offsetof aborts with SIGABRT).
             env CRATE_CC_NO_DEFAULTS=1 \
-              "CC_${rust_env}=$zig_home/zig cc -target $zig_target -Wno-nullability-completeness" \
-              "CXX_${rust_env}=$zig_home/zig c++ -target $zig_target -Wno-nullability-completeness" \
+              "CC_${rust_env}=$zig_home/zig cc -target $zig_target -O2 -fno-sanitize=undefined -Wno-nullability-completeness" \
+              "CXX_${rust_env}=$zig_home/zig c++ -target $zig_target -O2 -fno-sanitize=undefined -Wno-nullability-completeness" \
               "${linker_var}=$RUNNER_TEMP/zig-link" \
               "${linker_var%LINKER}RUSTFLAGS=-C force-unwind-tables=yes -C relro-level=full -C link-self-contained=no" \
               cargo build --locked --release --target "$guest_target" -p aster-acp --bin aster-acp
@@ -231,8 +234,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/zig-link"
           {
             echo "CRATE_CC_NO_DEFAULTS=1"
-            echo "CC_x86_64_unknown_linux_musl=$zig_home/zig cc -target x86_64-linux-musl"
-            echo "CXX_x86_64_unknown_linux_musl=$zig_home/zig c++ -target x86_64-linux-musl"
+            echo "CC_x86_64_unknown_linux_musl=$zig_home/zig cc -target x86_64-linux-musl -O2 -fno-sanitize=undefined"
+            echo "CXX_x86_64_unknown_linux_musl=$zig_home/zig c++ -target x86_64-linux-musl -O2 -fno-sanitize=undefined"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$RUNNER_TEMP/zig-link"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-C force-unwind-tables=yes -C relro-level=full -C link-self-contained=no"
           } >> "$GITHUB_ENV"
@@ -243,6 +246,8 @@ jobs:
           python3 tests/acp_musl.py --machine x86_64 target/x86_64-unknown-linux-musl/release/aster-acp
       - name: Test musl ACP wire conformance
         run: cargo test --locked --release --target x86_64-unknown-linux-musl -p aster-acp --test acp_conformance_stdio -- --test-threads=1
+      - name: Test musl QuickJS program_repo_map runtime
+        run: cargo test --locked --release --target x86_64-unknown-linux-musl -p aster-core --lib tools::program_tool::tests::program_repo_map -- --test-threads=1
 
   desktop-frontend:
     strategy:

@@ -49,6 +49,59 @@ fn information_identity_includes_images_and_exit_outcomes_but_rejects_incomplete
     )
     .unwrap()
     .is_none());
+
+    // Path-budget overflow omits workspace diffs without invalidating a settled tool output.
+    result.outcome = ToolExecutionOutcome::Succeeded;
+    result.exit_code = Some(0);
+    result.effects = ToolEffectObservationV1::budget_exceeded();
+    let budgeted = super::super::novelty::information_identity(
+        "bash",
+        &result,
+        &prepared.effective_args_digest,
+    )
+    .unwrap();
+    assert!(budgeted.is_some());
+    assert_eq!(
+        budgeted,
+        super::super::novelty::information_identity(
+            "bash",
+            &result,
+            &prepared.effective_args_digest,
+        )
+        .unwrap(),
+        "identical budget-exceeded observations must deduplicate"
+    );
+
+    // Unresolved external operations or non-settled outcomes remain ineligible even with budget_exceeded.
+    result
+        .effects
+        .unresolved_external_operations
+        .push("external:1".into());
+    assert!(super::super::novelty::information_identity(
+        "bash",
+        &result,
+        &prepared.effective_args_digest
+    )
+    .unwrap()
+    .is_none());
+    result.effects.unresolved_external_operations.clear();
+    for outcome in [
+        ToolExecutionOutcome::Denied,
+        ToolExecutionOutcome::Unknown,
+        ToolExecutionOutcome::Cancelled,
+    ] {
+        result.outcome = outcome;
+        assert!(
+            super::super::novelty::information_identity(
+                "bash",
+                &result,
+                &prepared.effective_args_digest
+            )
+            .unwrap()
+            .is_none(),
+            "{outcome:?} must not earn information credit under budget_exceeded"
+        );
+    }
 }
 
 #[test]
