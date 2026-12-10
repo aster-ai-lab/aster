@@ -33,6 +33,7 @@ pub(super) async fn settle_owned_capability_run(
         }
     }
     let closed = pinned.guard.close().await;
+    pinned.parts.shutdown_host_event_bridge().await;
     let incomplete = matches!(
         closed,
         Err(crate::capability::CapabilityRuntimeError::RunCloseIncomplete { .. })

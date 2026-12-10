@@ -1,4 +1,150 @@
 use super::*;
+use crate::agent_api::SessionPersistenceContext;
+
+pub(super) struct FactHostEventBridge {
+    stop: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl FactHostEventBridge {
+    pub(super) fn spawn(
+        agent_events: super::super::runtime_events::RunAgentEventReceiver,
+        run_store: Arc<crate::run::InMemoryRunStore>,
+        run_id: String,
+        persistence: Option<SessionPersistenceContext>,
+        events: Option<mpsc::Sender<AgentEvent>>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        let (mut lane_rx, mut barrier_rx) = agent_events.into_parts();
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut stop_rx => {
+                        drain_bridged_lane(
+                            &mut lane_rx,
+                            &run_store,
+                            &run_id,
+                            persistence.as_ref(),
+                            events.as_ref(),
+                            &cancel,
+                        )
+                        .await;
+                        break;
+                    }
+                    ack = barrier_rx.recv() => {
+                        drain_bridged_lane(
+                            &mut lane_rx,
+                            &run_store,
+                            &run_id,
+                            persistence.as_ref(),
+                            events.as_ref(),
+                            &cancel,
+                        )
+                        .await;
+                        match ack {
+                            Some(ack) => {
+                                let _ = ack.send(());
+                            }
+                            None => break,
+                        }
+                    }
+                    received = lane_rx.recv() => {
+                        match received {
+                            Ok(event) if crate::fact_control::host_bridge_event(&event) => {
+                                emit_bridged_host_event(
+                                    event,
+                                    &run_store,
+                                    &run_id,
+                                    persistence.as_ref(),
+                                    events.as_ref(),
+                                    &cancel,
+                                )
+                                .await;
+                            }
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            stop: std::sync::Mutex::new(Some(stop_tx)),
+            task: tokio::sync::Mutex::new(Some(task)),
+        }
+    }
+
+    pub(super) async fn shutdown(&self) {
+        if let Some(stop) = self
+            .stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            let _ = stop.send(());
+        }
+        let task = self.task.lock().await.take();
+        if let Some(task) = task {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for FactHostEventBridge {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.get_mut().take() {
+            task.abort();
+        }
+    }
+}
+
+async fn emit_bridged_host_event(
+    event: AgentEvent,
+    run_store: &crate::run::InMemoryRunStore,
+    run_id: &str,
+    persistence: Option<&SessionPersistenceContext>,
+    events: Option<&mpsc::Sender<AgentEvent>>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    if let AgentEvent::TaskUpdated { tasks, .. } = &event {
+        if let Some(persistence) = persistence {
+            persistence.replace_tasks(tasks.clone());
+        }
+    }
+    run_store.record_event(run_id, event.clone()).await;
+    if let Some(tx) = events {
+        tokio::select! {
+            biased;
+            _ = tx.send(event) => {},
+            _ = cancel.cancelled() => {},
+        }
+    }
+}
+
+async fn drain_bridged_lane(
+    lane_rx: &mut tokio::sync::broadcast::Receiver<AgentEvent>,
+    run_store: &crate::run::InMemoryRunStore,
+    run_id: &str,
+    persistence: Option<&SessionPersistenceContext>,
+    events: Option<&mpsc::Sender<AgentEvent>>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    loop {
+        match lane_rx.try_recv() {
+            Ok(event) if crate::fact_control::host_bridge_event(&event) => {
+                emit_bridged_host_event(event, run_store, run_id, persistence, events, cancel)
+                    .await;
+            }
+            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(
+                tokio::sync::broadcast::error::TryRecvError::Empty
+                | tokio::sync::broadcast::error::TryRecvError::Closed,
+            ) => break,
+        }
+    }
+}
 
 pub(super) struct OwnedPinnedFact {
     pub(super) run: crate::run::RunHandle,
@@ -183,13 +329,21 @@ pub(super) async fn prepare_owned_fact(
         }
     };
     prepared.run_control().update_turn(1).await;
-    let (lane, _) = tokio::sync::broadcast::channel::<AgentEvent>(1024);
-    agent = agent.with_agent_event_tx(lane);
-    // The fact actor relays the broadcast lane per tool call. There is no
-    // actual barrier receiver here. Select the final runtime lane before
-    // creating/binding the one invocation and its matched governed client.
-    let invocation = prepared.fact_invocation(&agent, event_tx.clone());
+    let (lane, barrier, agent_events) = super::super::runtime_events::run_agent_event_channel(1024);
+    // Keep one Run-scoped consumer on `lane` across tool calls, model
+    // generation, and capability Run close so late background `SubagentEnd`
+    // and `SubagentProgress` events reach `run_store` and the host stream
+    // without duplicating per-tool relay events.
+    let invocation = prepared.invocation(&agent, event_tx.clone(), lane, barrier);
     agent = invocation.bind_agent_loop(&agent);
+    parts.host_event_bridge = Some(FactHostEventBridge::spawn(
+        agent_events,
+        Arc::clone(&finish.run_store),
+        run_id.clone(),
+        Some(persistence.clone()),
+        event_tx.clone(),
+        cancellation.clone(),
+    ));
     parts.client =
         Some(agent.scoped_llm_client_for_parts(Some(&session_id), &event_tx, &cancellation));
     parts.executor = agent.tool_executor_handle();
@@ -414,6 +568,7 @@ pub(super) async fn fail_owned_components(
     mut primary: CodeError,
 ) -> CodeError {
     let closed = guard.close().await;
+    parts.shutdown_host_event_bridge().await;
     if let Err(error) = &closed {
         primary = CodeError::Session(format!(
             "{primary}; capability Run cleanup also failed: {error}"

@@ -190,7 +190,7 @@ pub(super) async fn next_host_event(
     }
 }
 
-pub(super) fn host_bridge_event(event: &crate::agent::AgentEvent) -> bool {
+pub(crate) fn host_bridge_event(event: &crate::agent::AgentEvent) -> bool {
     matches!(
         event,
         crate::agent::AgentEvent::SubagentStart { .. }
@@ -518,11 +518,15 @@ impl ToolRunner for ExecutorTools {
                     args: args.clone(),
                 })
                 .await;
-            let mut bridged = tools
-                .context
-                .agent_event_tx
-                .as_ref()
-                .map(|sender| sender.subscribe());
+            let mut bridged = if tools.context.has_agent_event_barrier() {
+                None
+            } else {
+                tools
+                    .context
+                    .agent_event_tx
+                    .as_ref()
+                    .map(|sender| sender.subscribe())
+            };
             let cancel = tools.context.cancellation_token();
             let host_cancel = host_cancel.clone();
             let started = std::time::Instant::now();
@@ -609,6 +613,11 @@ impl ToolRunner for ExecutorTools {
                         .is_some_and(|metadata| metadata["command_cancelled"] == true)
                         && tools.context.cancellation_settled(Some(result.exit_code)))
             }) {
+                if tools.context.has_agent_event_barrier() {
+                    tools.context.flush_agent_events_cancellable(&cancel).await;
+                } else {
+                    tools.forward_host_events(&mut bridged).await;
+                }
                 let message = "cancelled".to_string();
                 tools.emit(crate::agent::AgentEvent::ToolEnd {
                     id: call.id.clone(), name: call.name.clone(), args: Some(args.clone()),
@@ -621,7 +630,11 @@ impl ToolRunner for ExecutorTools {
                     serde_json::Value::String(message)
                 });
             }
-            tools.forward_host_events(&mut bridged).await;
+            if tools.context.has_agent_event_barrier() {
+                tools.context.flush_agent_events_cancellable(&cancel).await;
+            } else {
+                tools.forward_host_events(&mut bridged).await;
+            }
             let result = match executed {
                 Ok(result) => result,
                 Err(error) => {

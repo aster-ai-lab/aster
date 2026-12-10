@@ -32,6 +32,7 @@ mod compaction;
 #[cfg(test)]
 mod compaction_budget_tests;
 mod executor_tools;
+pub(crate) use executor_tools::host_bridge_event;
 mod fact_reads;
 mod goal_evidence;
 mod history_seed;

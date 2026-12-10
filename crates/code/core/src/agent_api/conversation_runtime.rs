@@ -686,6 +686,7 @@ pub(crate) struct FactSession {
     original_model: Option<super::OriginalModelCallPort>,
     fact_log: Arc<std::sync::Mutex<Option<Arc<aster_effect::FileLog>>>>,
     prompt_prefix_cache: crate::fact_control::PromptPrefixCache,
+    host_event_bridge: Option<owned_fact::FactHostEventBridge>,
 }
 
 impl FactSession {
@@ -718,6 +719,7 @@ impl FactSession {
             original_model: None,
             fact_log: session.run_admission.fact_log_slot(),
             prompt_prefix_cache: Arc::clone(&session.prompt_prefix_cache),
+            host_event_bridge: None,
         }
     }
 
@@ -759,7 +761,14 @@ impl FactSession {
         self
     }
 
+    pub(super) async fn shutdown_host_event_bridge(&self) {
+        if let Some(bridge) = &self.host_event_bridge {
+            bridge.shutdown().await;
+        }
+    }
+
     fn retire_fact_host_events(&mut self) {
+        self.host_event_bridge.take();
         self.client.take();
         if let Some(surface) = &mut self.surface {
             surface.agent.retire_fact_host_events();

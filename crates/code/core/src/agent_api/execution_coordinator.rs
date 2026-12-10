@@ -379,16 +379,6 @@ impl ExecutionCoordinator {
             .with_agent_events(agent_event_tx, agent_event_barrier)
     }
 
-    /// Fact tools retain their existing broadcast relay in the ToolContext.
-    /// That lane has no acknowledgement receiver; never invent a barrier.
-    pub(super) fn fact_invocation(
-        &self,
-        agent_loop: &AgentLoop,
-        runtime_tx: Option<mpsc::Sender<AgentEvent>>,
-    ) -> InvocationContext {
-        self.invocation_base(agent_loop, runtime_tx)
-    }
-
     fn invocation_base(
         &self,
         agent_loop: &AgentLoop,

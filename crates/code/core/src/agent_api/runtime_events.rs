@@ -27,6 +27,12 @@ pub(super) struct RunAgentEventReceiver {
     barriers: AgentEventBarrierReceiver,
 }
 
+impl RunAgentEventReceiver {
+    pub(super) fn into_parts(self) -> (broadcast::Receiver<AgentEvent>, AgentEventBarrierReceiver) {
+        (self.events, self.barriers)
+    }
+}
+
 pub(super) fn run_agent_event_channel(
     capacity: usize,
 ) -> (

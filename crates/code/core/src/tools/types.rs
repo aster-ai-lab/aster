@@ -555,6 +555,10 @@ impl ToolContext {
         self
     }
 
+    pub(crate) fn has_agent_event_barrier(&self) -> bool {
+        self.agent_event_barrier.is_some()
+    }
+
     /// Wait until the owning run sink has consumed every high-level agent
     /// event that the current tool enqueued before this call, or abort on cancel.
     pub(crate) async fn flush_agent_events_cancellable(

@@ -1,0 +1,8 @@
+# Core and ACP 9.4.4 and Aster CLI 0.5.4
+
+- Fix static musl `aster-acp` `SIGABRT` during `program_repo_map` / QuickJS script execution (#369): pass `-O2 -fno-sanitize=undefined` to all static musl `zig cc`/`zig c++` workflow builds, add `check_no_ubsan` release guards across `tests/acp_musl.py` and `tests/cli_musl.py`, and run musl QuickJS tests in CI.
+- Fix false refusal-stall aborts (`run.tool_refusal_cycle`) in large non-Git workspaces where workspace snapshot path budgets overflow (`budget_exceeded=true`) (#372): allow settled `Succeeded`/`Failed` tool observations with zero unresolved external operations to compute deduplicated output novelty without weakening workspace-mutation proofs or incomplete-evidence rejection.
+- Fix `/fork` (`prefix fork refuses unfinished tool history`) after refusing a `bash` confirmation inside a tool batch (#370): track settled calls independently of `tool.result` entries in `transcript.rs` without fabricating synthetic `"denied"` results, and replay unexecuted calls in completed batches as terminal `Failed` in ACP.
+- Fix missing background `SubagentEnd` and `SubagentProgress` events when background tasks settle after the last tool invocation or during capability Run close (#360): keep a single Run-scoped `FactHostEventBridge` consumer on the `agent_event_tx` broadcast lane with `AgentEventBarrier` ordering before `ToolEnd` and clean drain before `End` / `RunCloseBlocked`.
+
+Core 9.4.4 is the Rust SDK source at the `aster-acp-v9.4.4` tag and is embedded in ACP 9.4.4. CLI 0.5.4 ships the paired `aster` and `aster-acp` executables with offline embedding assets. [Release and update channels](../../../docs/release-governance.md)

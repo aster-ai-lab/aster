@@ -230,20 +230,6 @@ impl crate::agent::TurnEngine {
         self
     }
 
-    /// Bind the broadcast lane tools use to surface host-facing lifecycle
-    /// events (subagent start/progress/end, confirmations, questions).
-    /// Conversation fact streams inject one per stream so those events are
-    /// relayed to the host channel instead of being dropped; without it the
-    /// tool context carries no lane and delegated subagent telemetry never
-    /// reaches the stream consumer.
-    pub fn with_agent_event_tx(
-        mut self,
-        tx: tokio::sync::broadcast::Sender<crate::agent::AgentEvent>,
-    ) -> Self {
-        self.tool_context = self.tool_context.with_agent_event_tx(tx);
-        self
-    }
-
     /// Bind the run id used by per-tool-round checkpoints. Called per
     /// execution so a single `AgentLoop` (which is cheap to clone) can
     /// host successive runs.

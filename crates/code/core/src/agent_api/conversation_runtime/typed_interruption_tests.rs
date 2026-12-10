@@ -433,3 +433,307 @@ async fn budget_guard_denial_fails_without_cancelling_or_calling_provider() {
         .any(|event| matches!(event.event, AgentEvent::End { .. })));
     session.close().await;
 }
+
+#[tokio::test]
+async fn run_close_background_subagent_end_reaches_run_store_and_host_stream() {
+    struct BackgroundSettlementEffect {
+        lane: tokio::sync::broadcast::Sender<AgentEvent>,
+        task_id: String,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::capability::CapabilityEffect for BackgroundSettlementEffect {
+        fn name(&self) -> &str {
+            "background-process-settlement"
+        }
+
+        async fn close(
+            self: Box<Self>,
+        ) -> std::result::Result<(), crate::capability::CapabilityEffectError> {
+            let _ = self.lane.send(AgentEvent::SubagentProgress {
+                task_id: self.task_id.clone(),
+                session_id: self.task_id.clone(),
+                status: "finished".to_string(),
+                metadata: serde_json::json!({ "disposition": "cancelled" }),
+            });
+            let _ = self.lane.send(AgentEvent::SubagentEnd {
+                task_id: self.task_id.clone(),
+                session_id: self.task_id,
+                agent: "local_bash".to_string(),
+                output: "cancelled".to_string(),
+                success: false,
+                finished_ms: 42,
+            });
+            Ok(())
+        }
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    let session = session(workspace.path(), "unused").await;
+    let lease = ExecutionCoordinator::admit(&session, "bg close")
+        .await
+        .unwrap();
+    let mut captured = OwnedConversationCapture::capture(&session, false).unwrap();
+    let (handoff, start, original) = ExecutionCoordinator::prepare_original_handoff(
+        &session,
+        lease,
+        run_admission::ExecutionMode::Streaming,
+        captured.preparation.cancellation.clone(),
+    )
+    .unwrap();
+    captured.controls = captured.controls.bind_original(original.clone()).unwrap();
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+    let context = Arc::clone(&original);
+    let worker = tokio::spawn(async move {
+        assert!(start.wait().await.unwrap());
+        context
+            .record_scope_not_attempted(run_admission::OriginalScopeKind::Command)
+            .unwrap();
+        let mut pinned =
+            prepare_owned_fact(captured, context.clone(), "bg close", None, Some(event_tx))
+                .await
+                .unwrap();
+        let lane = pinned
+            .parts
+            .surface
+            .as_ref()
+            .unwrap()
+            .agent
+            .tool_context_handle()
+            .agent_event_tx
+            .clone()
+            .expect("owned fact run installs an active agent_event_tx lane");
+        let _ = lane.send(AgentEvent::SubagentStart {
+            task_id: "bg-http8000".to_string(),
+            session_id: "bg-http8000".to_string(),
+            parent_session_id: "typed-interruption".to_string(),
+            agent: "local_bash".to_string(),
+            description: "http8000".to_string(),
+            started_ms: 1,
+        });
+        pinned
+            .guard
+            .run_scope()
+            .register_effect(BackgroundSettlementEffect {
+                lane,
+                task_id: "bg-http8000".to_string(),
+            })
+            .unwrap();
+        let outcome = settle_owned_capability_run(&pinned, Ok(result("done"))).await;
+        assert!(outcome.is_ok(), "unexpected close error: {outcome:?}");
+        pinned.parts.retire_fact_host_events();
+        pinned.parts.retire_checkpoint_senders();
+        observe_owned_committer(&context).await.unwrap();
+        context.seal_original_controls().await.unwrap();
+        pinned
+            .finish
+            .publish_owned(&context, &outcome, false)
+            .await
+            .unwrap();
+        pinned.cleanup.finish_owned(&context).await.unwrap();
+    });
+    let (disposition, observed) = tokio::sync::oneshot::channel();
+    let proxy = handoff.supervise(worker, Vec::new(), disposition);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), observed)
+            .await
+            .unwrap()
+            .unwrap(),
+        run_admission::OwnerDisposition::Released
+    );
+    proxy.await.unwrap();
+
+    let mut streamed = Vec::new();
+    while let Some(event) = event_rx.recv().await {
+        streamed.push(event);
+    }
+    let start_pos = streamed
+        .iter()
+        .position(
+            |e| matches!(e, AgentEvent::SubagentStart { task_id, .. } if task_id == "bg-http8000"),
+        )
+        .expect("stream must include SubagentStart");
+    let end_pos = streamed
+        .iter()
+        .position(
+            |e| matches!(e, AgentEvent::SubagentEnd { task_id, .. } if task_id == "bg-http8000"),
+        )
+        .expect("stream must include SubagentEnd settled during Run close");
+    assert!(start_pos < end_pos);
+    assert_eq!(
+        streamed
+            .iter()
+            .filter(
+                |e| matches!(e, AgentEvent::SubagentEnd { task_id, .. } if task_id == "bg-http8000")
+            )
+            .count(),
+        1
+    );
+
+    let runs = session.run_store.list().await;
+    assert_eq!(runs.len(), 1);
+    let recorded = session.run_store.events(&runs[0].id).await;
+    assert_eq!(
+        recorded
+            .iter()
+            .filter(|e| matches!(&e.event, AgentEvent::SubagentStart { task_id, .. } if task_id == "bg-http8000"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        recorded
+            .iter()
+            .filter(|e| matches!(&e.event, AgentEvent::SubagentEnd { task_id, .. } if task_id == "bg-http8000"))
+            .count(),
+        1
+    );
+    session.close().await;
+}
+
+#[tokio::test]
+async fn failed_run_close_still_delivers_settled_subagent_end_before_blocked_close() {
+    struct SettledBackground {
+        lane: tokio::sync::broadcast::Sender<AgentEvent>,
+        task_id: String,
+    }
+    #[async_trait::async_trait]
+    impl crate::capability::CapabilityEffect for SettledBackground {
+        fn name(&self) -> &str {
+            "background-process-settlement"
+        }
+        async fn close(
+            self: Box<Self>,
+        ) -> std::result::Result<(), crate::capability::CapabilityEffectError> {
+            let _ = self.lane.send(AgentEvent::SubagentEnd {
+                task_id: self.task_id.clone(),
+                session_id: self.task_id,
+                agent: "local_bash".to_string(),
+                output: "cancelled".to_string(),
+                success: false,
+                finished_ms: 99,
+            });
+            Ok(())
+        }
+    }
+
+    struct FailingPeerEffect;
+    #[async_trait::async_trait]
+    impl crate::capability::CapabilityEffect for FailingPeerEffect {
+        fn name(&self) -> &str {
+            "unsettled-peer-effect"
+        }
+        async fn close(
+            self: Box<Self>,
+        ) -> std::result::Result<(), crate::capability::CapabilityEffectError> {
+            Err(crate::capability::CapabilityEffectError::new(
+                "peer resource did not acknowledge teardown",
+            ))
+        }
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    let session = session(workspace.path(), "unused").await;
+    let lease = ExecutionCoordinator::admit(&session, "bg blocked close")
+        .await
+        .unwrap();
+    let mut captured = OwnedConversationCapture::capture(&session, false).unwrap();
+    let (handoff, start, original) = ExecutionCoordinator::prepare_original_handoff(
+        &session,
+        lease,
+        run_admission::ExecutionMode::Streaming,
+        captured.preparation.cancellation.clone(),
+    )
+    .unwrap();
+    captured.controls = captured.controls.bind_original(original.clone()).unwrap();
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+    let context = Arc::clone(&original);
+    let worker = tokio::spawn(async move {
+        assert!(start.wait().await.unwrap());
+        context
+            .record_scope_not_attempted(run_admission::OriginalScopeKind::Command)
+            .unwrap();
+        let mut pinned = prepare_owned_fact(
+            captured,
+            context.clone(),
+            "bg blocked close",
+            None,
+            Some(event_tx),
+        )
+        .await
+        .unwrap();
+        let lane = pinned
+            .parts
+            .surface
+            .as_ref()
+            .unwrap()
+            .agent
+            .tool_context_handle()
+            .agent_event_tx
+            .clone()
+            .unwrap();
+        let _ = lane.send(AgentEvent::SubagentStart {
+            task_id: "bg-http8000-blocked".to_string(),
+            session_id: "bg-http8000-blocked".to_string(),
+            parent_session_id: "typed-interruption".to_string(),
+            agent: "local_bash".to_string(),
+            description: "http8000".to_string(),
+            started_ms: 1,
+        });
+        pinned
+            .guard
+            .run_scope()
+            .register_effect(SettledBackground {
+                lane,
+                task_id: "bg-http8000-blocked".to_string(),
+            })
+            .unwrap();
+        pinned
+            .guard
+            .run_scope()
+            .register_effect(FailingPeerEffect)
+            .unwrap();
+        let outcome = settle_owned_capability_run(&pinned, Ok(result("done"))).await;
+        assert!(outcome.is_err());
+        pinned.parts.retire_fact_host_events();
+        pinned.parts.retire_checkpoint_senders();
+        observe_owned_committer(&context).await.unwrap();
+        context.seal_original_controls().await.unwrap();
+        pinned
+            .finish
+            .publish_owned(&context, &outcome, false)
+            .await
+            .unwrap();
+        assert!(pinned.cleanup.finish_owned(&context).await.is_err());
+    });
+    let (disposition, observed) = tokio::sync::oneshot::channel();
+    let proxy = handoff.supervise(worker, Vec::new(), disposition);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), observed)
+            .await
+            .unwrap()
+            .unwrap(),
+        run_admission::OwnerDisposition::RetainedUnproved
+    );
+    drop(proxy);
+
+    let mut streamed = Vec::new();
+    while let Some(event) = event_rx.recv().await {
+        streamed.push(event);
+    }
+    assert!(streamed.iter().any(
+        |e| matches!(e, AgentEvent::SubagentEnd { task_id, .. } if task_id == "bg-http8000-blocked")
+    ));
+
+    let runs = session.run_store.list().await;
+    assert_eq!(runs.len(), 1);
+    let recorded = session.run_store.events(&runs[0].id).await;
+    let subagent_end_pos = recorded
+        .iter()
+        .position(|e| matches!(&e.event, AgentEvent::SubagentEnd { task_id, .. } if task_id == "bg-http8000-blocked"))
+        .expect("run_store must record SubagentEnd before RunCloseBlocked");
+    let blocked_pos = recorded
+        .iter()
+        .position(|e| matches!(&e.event, AgentEvent::RunCloseBlocked { .. }))
+        .expect("run_store must record RunCloseBlocked");
+    assert!(subagent_end_pos < blocked_pos);
+}
