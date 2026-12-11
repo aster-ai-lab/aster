@@ -1787,7 +1787,8 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
                     let complete = evidence_valid
                         && if kind == "subagent.settled" {
                             observation.as_ref().is_some_and(|effects| {
-                                effects.completeness == ToolObservationCompleteness::Complete
+                                (effects.completeness == ToolObservationCompleteness::Complete
+                                    || effects.budget_exceeded)
                                     && effects.unresolved_external_operations.is_empty()
                             })
                         } else {

@@ -2317,6 +2317,14 @@ impl TaskTool {
             return Ok(invalid_delegation_argument(message));
         }
 
+        if parent_cancellation.is_cancelled() {
+            return Ok(ToolOutput::error("Task cancelled before start")
+                .with_metadata(serde_json::json!({
+                    "success": false,
+                    "command_started": false,
+                }))
+                .with_error_kind(crate::tools::ToolErrorKind::Cancelled { op: "task".into() }));
+        }
         if params.background {
             let task_id = format!("task-{}", uuid::Uuid::new_v4());
             let binding =
@@ -2325,7 +2333,24 @@ impl TaskTool {
                     Err(error) => return Ok(invalid_delegation_argument(error.to_string())),
                 };
             crate::porcelain::reserve_workspace_child(&task_id);
-            crate::porcelain::begin_workspace_child(&task_id, ctx.workspace.as_path()).await;
+            crate::porcelain::begin_workspace_child_cancellable(
+                &task_id,
+                ctx.workspace.as_path(),
+                &parent_cancellation,
+            )
+            .await;
+            if parent_cancellation.is_cancelled() {
+                crate::porcelain::settle_workspace_child_paths(&task_id, Vec::new());
+                let _ = crate::porcelain::take_settled_workspace_child(&task_id);
+                return Ok(ToolOutput::error("Task cancelled before start")
+                    .with_metadata(serde_json::json!({
+                        "success": false,
+                        "command_started": false,
+                    }))
+                    .with_error_kind(crate::tools::ToolErrorKind::Cancelled {
+                        op: "task".into(),
+                    }));
+            }
             let launch = if let Some(admission) = &ctx.background_admission {
                 match background_settlement::start(
                     executor,
@@ -2378,8 +2403,19 @@ impl TaskTool {
         let watch = if !params.background && executor.is_native_read_only_specialty(&params.agent) {
             None
         } else {
-            Some(crate::porcelain::Watch::start(&ctx.workspace).await)
+            Some(
+                crate::porcelain::Watch::start_cancellable(&ctx.workspace, &parent_cancellation)
+                    .await,
+            )
         };
+        if parent_cancellation.is_cancelled() {
+            return Ok(ToolOutput::error("Task cancelled before start")
+                .with_metadata(serde_json::json!({
+                    "success": false,
+                    "command_started": false,
+                }))
+                .with_error_kind(crate::tools::ToolErrorKind::Cancelled { op: "task".into() }));
+        }
         let result = match executor
             .execute_with_task_id_and_parent_cancellation(
                 task_id.clone(),

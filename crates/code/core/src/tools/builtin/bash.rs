@@ -1531,7 +1531,15 @@ async fn observe_detached_job(args: &serde_json::Value, ctx: &ToolContext) -> Op
     if let Some(denied) = refuse_hidden_foreign_write(ctx) {
         return Some(denied);
     }
-    let watch = crate::porcelain::Watch::start(ctx.workspace.as_path()).await;
+    let cancellation = ctx.cancellation_token();
+    if cancellation.is_cancelled() {
+        return Some(settled_pre_spawn_cancelled(false, ctx.sandbox.is_some()));
+    }
+    let watch =
+        crate::porcelain::Watch::start_cancellable(ctx.workspace.as_path(), &cancellation).await;
+    if cancellation.is_cancelled() {
+        return Some(settled_pre_spawn_cancelled(false, ctx.sandbox.is_some()));
+    }
     match crate::shell_session::detach(session_id, command, shell_admission(ctx, command)) {
         Ok(job_id) => {
             crate::porcelain::install_workspace_child(&job_id, watch);

@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn cancel_timeout_hierarchy_is_strictly_monotonic() {
-        let bg_grace = Duration::from_secs(2);
+        let bg_grace = Duration::from_secs(4);
         let scope_close = Duration::from_secs(6);
         let sidecar_close = Duration::from_secs(15);
         assert!(bg_grace < scope_close);

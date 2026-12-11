@@ -321,6 +321,104 @@ fn a_settled_background_observation_gap_is_not_an_unresolved_execution() {
     }
 }
 
+#[test]
+fn background_budget_exceeded_with_aligned_empty_changed_paths_settles_without_locking() {
+    let mut facts = background_debt_fixture(false);
+    let budget_effects = ToolEffectObservationV1::budget_exceeded();
+    assert!(budget_effects.changes.is_empty());
+    facts[2].payload["effects"] = json!(budget_effects);
+    facts[2].payload["changed_paths"] = json!([]);
+    facts[2].payload["observation_incomplete"] = json!(false);
+    let debt = fold_debt(&facts);
+    assert!(
+        !debt.integrity_invalid,
+        "aligned budget_exceeded background fact must not invalidate evidence"
+    );
+    assert!(!debt.unresolved.contains("workspace-child:one"));
+    assert!(!debt.unresolved.contains("background-evidence:one"));
+    assert!(debt
+        .settled_workspace_children
+        .contains("workspace-child:one"));
+
+    // Contrast: mismatched raw changed_paths against empty budget_exceeded effects still fails closed.
+    facts[2].payload["changed_paths"] = json!(["a.txt", "b.txt"]);
+    let mismatched = fold_debt(&facts);
+    assert!(mismatched.integrity_invalid);
+    assert!(mismatched.unresolved.contains("background-evidence:one"));
+}
+
+#[test]
+fn subagent_settled_with_budget_exceeded_clears_workspace_child_debt() {
+    let mut prepared = preparation("task");
+    prepared.identity.admission = Some(ToolAdmissionIdentityV1 {
+        run_id: "source-sub".into(),
+        thread_id: "thread-sub".into(),
+        capability_binding_digest: aster_effect::tool_args_digest(&json!({"binding":1})).unwrap(),
+    });
+    let parent_key = prepared.identity.key().unwrap();
+    let task_id = "task-budget-1";
+    let child_binding = json!({
+        "parent_key": parent_key,
+        "task_id": task_id,
+        "child_session_id": format!("task-run-{task_id}"),
+    });
+    let mut terminal =
+        result_without_execution(&prepared, ToolExecutionOutcome::Succeeded, "started".into())
+            .unwrap();
+    terminal
+        .effects
+        .unresolved_external_operations
+        .push(format!("workspace-child:{task_id}"));
+    terminal.output = runner_result_value(
+        "started",
+        false,
+        &[],
+        0,
+        Some(&json!({
+            "task_id": task_id,
+            "workspace_child": task_id,
+            "background_subagent": child_binding,
+        })),
+        None,
+        None,
+    );
+    let budget_fact = fact(
+        "subagent.settled",
+        &format!("subagent-settled:{task_id}"),
+        json!({
+            "workspace_child": task_id,
+            "task_id": task_id,
+            "background_subagent": child_binding,
+            "child_terminal": "complete",
+            "child_log_cut": { "seq": 1, "digest": "a".repeat(64) },
+            "child_log_byte_len": 128,
+            "changed_paths": [],
+            "effects": ToolEffectObservationV1::budget_exceeded(),
+        }),
+    );
+    let facts = vec![
+        prepared_fact(&prepared),
+        result_fact(&terminal),
+        budget_fact,
+    ];
+    let debt = fold_debt(&facts);
+    assert!(!debt.integrity_invalid);
+    assert!(debt.unresolved.is_empty(), "{:?}", debt.unresolved);
+    assert!(debt
+        .settled_workspace_children
+        .contains(&format!("workspace-child:{task_id}")));
+
+    // Genuine incomplete observation (budget_exceeded=false) still remains unsettled.
+    let mut incomplete_facts = facts;
+    incomplete_facts[2].payload["effects"] = json!(ToolEffectObservationV1::incomplete(
+        "observation unavailable"
+    ));
+    let unsettled = fold_debt(&incomplete_facts);
+    assert!(unsettled
+        .unresolved
+        .contains(&format!("workspace-child:{task_id}")));
+}
+
 fn background_debt_fixture(cancelled: bool) -> Vec<Fact> {
     let mut prepared = preparation("background");
     prepared.identity.admission = Some(ToolAdmissionIdentityV1 {

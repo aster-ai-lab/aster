@@ -1270,3 +1270,89 @@ async fn host_access_sandbox_runs_and_settles_background_tasks_and_tail_waits_fo
     );
     owned.close().await;
 }
+
+struct BulkWriteBackgroundSandbox {
+    root: std::path::PathBuf,
+    file_count: usize,
+}
+
+#[async_trait]
+impl BashSandbox for BulkWriteBackgroundSandbox {
+    fn supports_background_execution(&self) -> bool {
+        true
+    }
+
+    async fn exec_command(
+        &self,
+        _command: &str,
+        _guest_workspace: &str,
+    ) -> anyhow::Result<SandboxOutput> {
+        unreachable!("background tool uses exec()")
+    }
+
+    async fn exec(&self, request: SandboxCommandRequest) -> anyhow::Result<SandboxExecutionOutput> {
+        let out_dir = self.root.join("bulk-out");
+        std::fs::create_dir_all(&out_dir)?;
+        for idx in 0..self.file_count {
+            std::fs::write(out_dir.join(format!("f{idx:05}.txt")), b"x")?;
+        }
+        if let Some(observer) = request.output_observer.as_deref() {
+            observer.on_output_delta("bulk build ok\n").await;
+            observer
+                .on_output_complete(&CommandOutputSummary {
+                    total_bytes: 14,
+                    captured_bytes: 14,
+                    truncated: false,
+                    timed_out: false,
+                })
+                .await;
+        }
+        Ok(SandboxExecutionOutput {
+            stdout: "bulk build ok\n".into(),
+            stderr: String::new(),
+            exit_code: 0,
+            timed_out: false,
+        })
+    }
+
+    async fn shutdown(&self) {}
+}
+
+#[tokio::test]
+async fn background_budget_exceeded_build_writes_aligned_changed_paths_and_settles() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().to_path_buf();
+    let sandbox: Arc<dyn BashSandbox> = Arc::new(BulkWriteBackgroundSandbox {
+        root,
+        file_count: aster_effect::MAX_TOOL_EFFECT_PATHS + 16,
+    });
+    let owned = TestRun::in_workspace(workspace, Some(sandbox));
+    let tool = BackgroundTool::default();
+
+    let started = start(&tool, &owned.ctx, "bulk-build", "build").await;
+    assert!(started.success, "{}", started.content);
+    let bg_task = task(&tool, &owned.ctx, "bulk-build");
+    wait_settled(&bg_task).await;
+    assert!(bg_task.failure().is_none(), "{:?}", bg_task.failure());
+
+    let facts = owned.facts();
+    let terminal = facts
+        .iter()
+        .find(|fact| fact.kind == "background.output" && fact.payload["event"] == "exited")
+        .expect("background exited fact");
+    let effects: aster_effect::ToolEffectObservationV1 =
+        serde_json::from_value(terminal.payload["effects"].clone()).unwrap();
+    assert!(effects.budget_exceeded);
+    assert!(effects.changes.is_empty());
+    assert_eq!(
+        terminal.payload["changed_paths"]
+            .as_array()
+            .expect("changed_paths array")
+            .len(),
+        0,
+        "changed_paths must align with effects.changes on budget_exceeded instead of dumping >4096 raw paths"
+    );
+    assert_eq!(terminal.payload["observation_incomplete"], false);
+    assert_eq!(terminal.payload["process_settled"], true);
+    owned.close().await;
+}

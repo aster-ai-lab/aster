@@ -356,7 +356,23 @@ impl Tool for SkillTool {
         // scope. Its Subtask token is derived from the invoking Turn, so parent
         // cancellation reaches every provider/tool call without allowing the
         // child to cancel its parent.
-        let watch = crate::porcelain::Watch::start(&ctx.workspace).await;
+        if cancellation.is_cancelled() {
+            let _ = close_skill_capability_subtask(capability_subtask.as_ref()).await;
+            return Ok(skill_prestart_error_output(
+                &skill.name,
+                format!("Skill '{}' cancelled before start", skill.name),
+            )
+            .with_error_kind(crate::tools::ToolErrorKind::Cancelled { op: "skill".into() }));
+        }
+        let watch = crate::porcelain::Watch::start_cancellable(&ctx.workspace, &cancellation).await;
+        if cancellation.is_cancelled() {
+            let _ = close_skill_capability_subtask(capability_subtask.as_ref()).await;
+            return Ok(skill_prestart_error_output(
+                &skill.name,
+                format!("Skill '{}' cancelled before start", skill.name),
+            )
+            .with_error_kind(crate::tools::ToolErrorKind::Cancelled { op: "skill".into() }));
+        }
         let child_id = format!("skill-run-{}", uuid::Uuid::new_v4());
         let _child_claims =
             crate::external_observation::ChildWriteClaimGuard::new(child_id.clone());

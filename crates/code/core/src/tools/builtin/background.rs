@@ -45,7 +45,8 @@ pub(crate) const BG_TAIL_MAX_WAIT_MS: u64 = 30_000;
 /// Upper bound the `tail` result text may occupy.
 pub(crate) const BG_TAIL_OUTPUT_CAP: usize = 16 * 1024;
 /// Grace for termination at settlement and at explicit `stop`.
-const BG_GRACE: Duration = Duration::from_secs(2);
+/// Strictly < `DEFAULT_SCOPE_CLOSE_TIMEOUT` (6s) while exceeding slow monorepo `git status`.
+const BG_GRACE: Duration = Duration::from_secs(4);
 /// Background commands are additionally bounded even if their Run remains open.
 const BG_EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
 
@@ -462,6 +463,19 @@ impl BackgroundTask {
         if let Some(fact) = partial {
             self.append_batch_async(vec![fact]).await;
         }
+    }
+
+    async fn finish_unstarted(&self, status: String) {
+        let status = truncate_utf8(&status, BG_MAX_LINE_BYTES);
+        self.process_settled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        *self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status.clone());
+        self.emit_end(BackgroundDisposition::Failed, None, &status)
+            .await;
+        self.notify.notify_waiters();
     }
 
     async fn finish(&self, status: String, mut metadata: serde_json::Value) {
@@ -947,21 +961,15 @@ impl BackgroundTool {
             .spawn_task(task_id.clone(), worker)
         {
             crate::porcelain::settle_workspace_child_paths(&task_id, Vec::new());
-            task.finish(
-                format!("worker admission refused: {error}"),
-                serde_json::json!({
-                    "workspace_child": task_id,
-                    "changed_paths": [],
-                    "disposition": BackgroundDisposition::Failed.as_str(),
-                    "exit_code": null,
-                }),
-            )
-            .await;
+            let _ = crate::porcelain::take_settled_workspace_child(&task_id);
+            task.finish_unstarted(format!("worker admission refused: {error}"))
+                .await;
             task.clear_canceller().await;
             self.runs.remove(run, name, &task_id);
             return Ok(ToolOutput::error(format!(
                 "background worker could not be registered to the Run: {error}"
-            )));
+            ))
+            .with_metadata(serde_json::json!({ "command_started": false })));
         }
 
         Ok(ToolOutput::success(format!(
@@ -1180,10 +1188,10 @@ async fn execute_background(
         }
         None => (None, true, false),
     };
-    // Keep post-exit observation strictly below `BG_GRACE` (2s) so `task.finish`
+    // Keep post-exit observation strictly below `BG_GRACE` (4s) so `task.finish`
     // always lands its `exited` fact with margin inside `BackgroundSettlementEffect::close`,
-    // while giving cancelled git repos >500ms so routine `git status` does not falsely lock.
-    let observe_budget = Duration::from_millis(1_200);
+    // while giving large monorepo `git status` sufficient headroom without falsely locking.
+    let observe_budget = Duration::from_millis(3_200);
     let observed = match span {
         Some(span) => {
             match tokio::time::timeout(observe_budget, span.finish_observed(&ctx)).await {
@@ -1208,6 +1216,13 @@ async fn execute_background(
         || (effects.completeness == aster_effect::ToolObservationCompleteness::Incomplete
             && !effects.budget_exceeded)
         || effects.validate().is_err();
+    // Derive fact `changed_paths` strictly from `effects.changes` (matching `subagent.settled`)
+    // so `budget_exceeded` builds (>MAX_TOOL_EFFECT_PATHS) never fail `paths_match` in receipts.
+    let effect_paths: Vec<String> = effects
+        .changes
+        .iter()
+        .map(|change| change.path.clone())
+        .collect();
     let paths = observed.paths;
     if observation_incomplete {
         task.remember_failure("background workspace observation is incomplete".to_string());
@@ -1310,7 +1325,7 @@ async fn execute_background(
         status,
         serde_json::json!({
             "workspace_child": task.task_id,
-            "changed_paths": paths,
+            "changed_paths": effect_paths,
             "observation_incomplete": observation_incomplete,
             "effects": effects,
             "exit_code": exit_code,

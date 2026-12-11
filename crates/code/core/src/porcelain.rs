@@ -1872,8 +1872,22 @@ pub(crate) fn request_workspace_child_settlement(task_id: &str) {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn begin_workspace_child(task_id: &str, root: &Path) {
     let watch = Watch::start(root).await;
+    bind_workspace_child_watch(task_id, watch);
+}
+
+pub(crate) async fn begin_workspace_child_cancellable(
+    task_id: &str,
+    root: &Path,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    let watch = Watch::start_cancellable(root, cancel).await;
+    bind_workspace_child_watch(task_id, watch);
+}
+
+fn bind_workspace_child_watch(task_id: &str, watch: Watch) {
     let Some(slot) = lock_slots().get(task_id).cloned() else {
         return;
     };
