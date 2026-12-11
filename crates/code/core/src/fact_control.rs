@@ -1393,9 +1393,16 @@ impl Completion for LiveCompletion {
             } else {
                 decision_from_response(&response, &policy, surface.as_ref()).await
             };
-            if matches!(decision, ModelDecision::Tool { .. }) {
-                if let Some(surface) = &surface {
-                    surface.agent.fact_observe_read_only_synthesis_tools();
+            if let ModelDecision::Tool { call, also } = &decision {
+                // Bookkeeping-only `update_plan` turns synchronize UI progress
+                // and must not consume read-only exploration synthesis budget.
+                let has_exploration_tool = std::iter::once(call)
+                    .chain(also.iter())
+                    .any(|tool| tool.name != "update_plan");
+                if has_exploration_tool {
+                    if let Some(surface) = &surface {
+                        surface.agent.fact_observe_read_only_synthesis_tools();
+                    }
                 }
             }
             Ok(decision)

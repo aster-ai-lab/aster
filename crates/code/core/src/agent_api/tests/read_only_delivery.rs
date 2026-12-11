@@ -559,3 +559,103 @@ async fn settled_workspace_change_skips_lazy_classification_for_its_run_only() {
     session.close().await;
     agent.close().await;
 }
+
+#[tokio::test]
+async fn update_plan_does_not_consume_read_only_synthesis_budget() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("README.md"), "# Knix Architecture\n").unwrap();
+    let client = Arc::new(ReadOnlyAnalysisClient::new(
+        "Explore",
+        vec![
+            scripted_tool_call_response("r1", "ls", serde_json::json!({"limit": 20})),
+            scripted_tool_call_response(
+                "p1",
+                "update_plan",
+                serde_json::json!({
+                    "plan": [
+                        {"id": "1", "step": "Read docs", "status": "in_progress"},
+                        {"id": "2", "step": "Summarize architecture", "status": "pending"}
+                    ]
+                }),
+            ),
+            scripted_tool_call_response(
+                "r2",
+                "read",
+                serde_json::json!({"file_path": "README.md"}),
+            ),
+            scripted_tool_call_response(
+                "p2",
+                "update_plan",
+                serde_json::json!({
+                    "plan": [
+                        {"id": "1", "step": "Read docs", "status": "completed"},
+                        {"id": "2", "step": "Summarize architecture", "status": "completed"}
+                    ]
+                }),
+            ),
+            scripted_text_response("Architecture summary grounded in README.md."),
+        ],
+    ));
+    let mut config = test_config();
+    config.memory = Some(crate::memory::MemoryConfig {
+        llm_extraction: false,
+        ..Default::default()
+    });
+    let agent = Agent::from_config(config).await.unwrap();
+    let session = agent
+        .session_async(
+            root.path().display().to_string(),
+            Some(
+                SessionOptions::new()
+                    .with_llm_client(client.clone())
+                    .with_planning_mode(PlanningMode::Disabled)
+                    .with_permission_policy(
+                        crate::permissions::PermissionPolicy::new()
+                            .allow("ls")
+                            .allow("read")
+                            .allow("update_plan"),
+                    )
+                    .with_read_only_synthesis_rounds(2)
+                    .with_auto_compact(false),
+            ),
+        )
+        .await
+        .unwrap();
+
+    let result = session
+        .send("Analyze the overall architecture of this repository.", None)
+        .await
+        .unwrap();
+
+    assert_eq!(result.text, "Architecture summary grounded in README.md.");
+    let requests = client.requests.lock().unwrap();
+    // Requests: 0 (ls), 1 (update_plan), 2 (read), 3 (Synthesize -> update_plan completed), 4 (final text)
+    assert_eq!(requests.len(), 5, "unexpected request count: {requests:?}");
+    assert!(
+        !requests[2].text.contains("interactive exploration budget"),
+        "update_plan must not burn the 2-round read-only exploration budget before the 2nd exploration call"
+    );
+    assert!(
+        requests[3].text.contains("interactive exploration budget"),
+        "Synthesize should trigger only after 2 real exploration rounds (ls + read)"
+    );
+    assert!(
+        requests[3].tool_count > 0,
+        "Synthesize must still expose update_plan so the model can mark steps completed"
+    );
+    assert!(
+        requests[4].tool_count > 0,
+        "Bookkeeping-only update_plan during Spent must not prematurely lock out tools into Finalize"
+    );
+    let tasks = session.plan_snapshot().await.unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert!(
+        tasks
+            .iter()
+            .all(|task| task.status == crate::planning::TaskStatus::Completed),
+        "all plan steps should be settled as Completed: {tasks:?}"
+    );
+    drop(requests);
+    session.close().await;
+    agent.close().await;
+}

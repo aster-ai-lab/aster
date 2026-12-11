@@ -28,9 +28,7 @@ pub(super) fn todo_panel_visible(
     if force {
         return true;
     }
-    todos
-        .iter()
-        .any(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+    agent.todo.has_live_active_todos()
 }
 
 /// Rows the todo panel will occupy, capped at [`MAX_TODO_ROWS`]; 0 when hidden or there are no todos (see [`todo_panel_visible`]).
@@ -281,6 +279,30 @@ mod tests {
             UnicodeWidthStr::width(truncated.as_str()) <= 64,
             "width {} exceeded 64: {truncated}",
             UnicodeWidthStr::width(truncated.as_str())
+        );
+    }
+
+    #[test]
+    fn ephemeral_unfinished_plan_hides_when_turn_finishes_unless_pinned() {
+        let mut a = agent();
+        a.todo.apply_plan_update_with_source(
+            vec![
+                todo("step 1", TodoStatus::InProgress),
+                todo("step 2", TodoStatus::Pending),
+            ],
+            false,
+            false,
+        );
+        assert!(todo_panel_visible(&a, false));
+
+        a.todo.on_turn_finished();
+        assert!(
+            !todo_panel_visible(&a, false),
+            "stale ephemeral checklist must auto-hide in minimal mode once turn ends"
+        );
+        assert!(
+            todo_panel_visible(&a, true),
+            "Ctrl+T force-show still reveals the honest unfinished items"
         );
     }
 }

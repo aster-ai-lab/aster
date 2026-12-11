@@ -1,6 +1,6 @@
 [package]
 name = "aster"
-version = "0.5.7"
+version = "0.5.8"
 license = "MIT"
 authors = ["Aster"]
 default-run = "aster"

@@ -278,12 +278,24 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                         if let Some(status) = goal_status {
                             agent.todo.goal_status = Some(status);
                         }
+                        let is_goal = goal_status.is_some()
+                            || plan.entries.iter().any(|entry| {
+                                entry
+                                    .meta
+                                    .as_ref()
+                                    .and_then(|meta| meta.get("source"))
+                                    .and_then(serde_json::Value::as_str)
+                                    == Some("goal")
+                            });
+                        let is_replay = meta.is_replay || agent.session.loading_replay;
                         let items: Vec<_> = plan
                             .entries
                             .into_iter()
                             .map(todo_item_from_plan_entry)
                             .collect();
-                        agent.todo.apply_plan_update(items);
+                        agent
+                            .todo
+                            .apply_plan_update_with_source(items, is_goal, is_replay);
                         agent.mark_reload_todo_update();
                         advance_reconnect_cursor(agent, &mut meta);
                         !meta.is_replay && !agent.session.loading_replay

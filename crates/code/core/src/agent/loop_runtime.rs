@@ -359,6 +359,7 @@ impl crate::agent::TurnEngine {
                 }
             }
 
+            let has_exploration_tool = tool_calls.iter().any(|call| call.name != "update_plan");
             let read_only_tool_response = self.tool_response_is_read_only(&tool_calls);
             let tool_dispatch_context = if verifier_role {
                 scoped_tool_context.clone().with_verifier_read_only(true)
@@ -404,10 +405,12 @@ impl crate::agent::TurnEngine {
                 }
                 return Err(state.finish_failed(e));
             }
-            state.observe_tool_response(
-                read_only_tool_response,
-                self.config.read_only_synthesis_rounds,
-            );
+            if has_exploration_tool {
+                state.observe_tool_response(
+                    read_only_tool_response,
+                    self.config.read_only_synthesis_rounds,
+                );
+            }
 
             if let Err(error) = close_capability_turn(capability_turn.as_ref()).await {
                 return Err(state.finish_failed(error));

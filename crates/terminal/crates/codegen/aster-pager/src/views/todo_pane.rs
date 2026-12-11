@@ -189,6 +189,12 @@ pub struct TodoPane {
     user_dismissed: bool,
     /// User explicitly pinned the pane open via Ctrl+T; keep visible even after all items finish.
     user_pinned: bool,
+    /// Whether the active plan came from a durable `/goal` (persists across turns) rather than an
+    /// ephemeral single-turn `update_plan` checklist.
+    plan_is_goal: bool,
+    /// True once a non-goal ephemeral plan's turn has finished (or was replayed from an idle
+    /// session), so stale `Pending`/`InProgress` items auto-hide without fabricating completion.
+    ephemeral_turn_ended: bool,
     /// Last theme kind seen; used to detect theme switches and restyle.
     last_theme: ThemeKind,
 }
@@ -224,6 +230,8 @@ impl TodoPane {
             overlay: OverlayState::hidden(),
             user_dismissed: false,
             user_pinned: false,
+            plan_is_goal: false,
+            ephemeral_turn_ended: false,
             last_theme: crate::theme::Theme::current_kind(),
         }
     }
@@ -234,23 +242,39 @@ impl TodoPane {
 
     /// Replace all todo items directly without changing overlay visibility.
     pub fn update_todos(&mut self, items: Vec<TodoItem>) {
+        self.ephemeral_turn_ended = false;
         self.todos = items;
     }
 
-    /// Apply a live or replayed ACP `Plan` update with automatic TodoList visibility.
+    /// Apply a live ACP `Plan` update with automatic TodoList visibility.
     ///
     /// - Shows the pane unfocused whenever an active (`Pending`/`InProgress`) task exists, unless
     ///   the user explicitly dismissed the current plan.
     /// - Resets dismissal when a new active plan arrives after an empty or completed state.
     /// - Auto-hides once every task is completed or cancelled, unless the user pinned it with Ctrl+T.
     pub fn apply_plan_update(&mut self, items: Vec<TodoItem>) {
-        let had_active = Self::has_active(&self.todos);
+        self.apply_plan_update_with_source(items, false, false);
+    }
+
+    /// Apply a live or replayed ACP `Plan` update, distinguishing durable `/goal` checklists from
+    /// ephemeral single-turn `update_plan` checklists.
+    pub fn apply_plan_update_with_source(
+        &mut self,
+        items: Vec<TodoItem>,
+        is_goal: bool,
+        is_replay: bool,
+    ) {
+        let had_live_active = self.has_live_active_todos();
         let has_active = Self::has_active(&items);
-        if !had_active && has_active {
+        if (!had_live_active || (!self.plan_is_goal && is_goal)) && has_active {
             self.user_dismissed = false;
         }
+        self.plan_is_goal = is_goal;
+        // Replayed ephemeral `update_plan` lists belong to completed turns; keep the honest
+        // items inspectable via Ctrl+T without auto-popping a stale banner on session reload.
+        self.ephemeral_turn_ended = !is_goal && is_replay;
         self.todos = items;
-        if has_active {
+        if has_active && !self.ephemeral_turn_ended {
             if !self.user_dismissed {
                 self.overlay.visible = true;
             }
@@ -258,6 +282,48 @@ impl TodoPane {
             self.overlay.hide();
             self.on_state_change();
         }
+    }
+
+    /// Auto-hide an unfinished ephemeral (`update_plan`) checklist when its turn ends.
+    /// Durable `/goal` checklists persist across turns; `Ctrl+T` pins stay open; items are never
+    /// fabricated as completed.
+    pub fn on_turn_finished(&mut self) {
+        if self.plan_is_goal {
+            return;
+        }
+        self.ephemeral_turn_ended = true;
+        if !self.user_pinned {
+            self.overlay.hide();
+            self.on_state_change();
+        }
+    }
+
+    /// Clear a stale ephemeral checklist when the user begins a brand-new turn.
+    pub fn clear_stale_ephemeral_on_new_turn(&mut self) {
+        if !self.plan_is_goal && self.ephemeral_turn_ended {
+            self.todos.clear();
+            self.ephemeral_turn_ended = false;
+            if !self.user_pinned {
+                self.overlay.hide();
+                self.on_state_change();
+            }
+        }
+    }
+
+    /// Re-arm an active replayed ephemeral checklist when adopting a still-running turn.
+    pub fn resume_adopted_turn(&mut self) {
+        if !self.plan_is_goal && self.ephemeral_turn_ended && Self::has_active(&self.todos) {
+            self.ephemeral_turn_ended = false;
+            if !self.user_dismissed {
+                self.overlay.visible = true;
+            }
+        }
+    }
+
+    /// Whether the pane currently holds active (`Pending`/`InProgress`) items that belong to a
+    /// live turn or durable `/goal` (used by minimal-mode auto-show).
+    pub fn has_live_active_todos(&self) -> bool {
+        Self::has_active(&self.todos) && (self.plan_is_goal || !self.ephemeral_turn_ended)
     }
 
     fn has_active(items: &[TodoItem]) -> bool {
@@ -731,5 +797,79 @@ mod tests {
         assert!(header.starts_with("   Tasks 0/2  ▶ 核"), "{header}");
         assert!(header.contains('…'), "{header}");
         assert!(header.trim_end().ends_with("Ctrl+T"), "{header}");
+    }
+
+    #[test]
+    fn ephemeral_plan_auto_hides_on_turn_finished_without_fabricating_completion() {
+        let mut pane = TodoPane::new();
+        pane.apply_plan_update_with_source(
+            vec![
+                item("读取项目入口", TodoStatus::InProgress),
+                item("归纳架构取舍", TodoStatus::Pending),
+            ],
+            false,
+            false,
+        );
+        assert!(pane.is_visible());
+        assert!(pane.has_live_active_todos());
+
+        pane.on_turn_finished();
+        assert!(
+            !pane.is_visible(),
+            "stale ephemeral update_plan must auto-hide when the turn completes"
+        );
+        assert!(!pane.has_live_active_todos());
+        assert_eq!(
+            pane.counts().completed,
+            0,
+            "must never fabricate completion"
+        );
+        assert_eq!(pane.counts().in_progress, 1);
+        assert_eq!(pane.counts().pending, 1);
+
+        // User can still inspect the honest state with Ctrl+T until the next turn starts.
+        pane.toggle_user();
+        assert!(pane.is_visible());
+        pane.toggle_user();
+        assert!(!pane.is_visible());
+
+        pane.clear_stale_ephemeral_on_new_turn();
+        assert!(pane.todos().is_empty());
+    }
+
+    #[test]
+    fn durable_goal_plan_stays_visible_across_turns_and_replay() {
+        let mut pane = TodoPane::new();
+        pane.apply_plan_update_with_source(
+            vec![
+                item("step 1", TodoStatus::Completed),
+                item("step 2", TodoStatus::InProgress),
+            ],
+            true,
+            true,
+        );
+        assert!(pane.is_visible(), "active durable goal must show on replay");
+        assert!(pane.has_live_active_todos());
+
+        pane.on_turn_finished();
+        assert!(
+            pane.is_visible(),
+            "durable goal must stay visible across slice/turn boundaries"
+        );
+        pane.clear_stale_ephemeral_on_new_turn();
+        assert_eq!(pane.todos().len(), 2);
+
+        // Replayed ephemeral plan stays hidden until an adopted in-flight turn resumes it.
+        let mut replayed = TodoPane::new();
+        replayed.apply_plan_update_with_source(
+            vec![item("stale step", TodoStatus::InProgress)],
+            false,
+            true,
+        );
+        assert!(!replayed.is_visible());
+        assert!(!replayed.has_live_active_todos());
+        replayed.resume_adopted_turn();
+        assert!(replayed.is_visible());
+        assert!(replayed.has_live_active_todos());
     }
 }

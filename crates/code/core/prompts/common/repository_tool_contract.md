@@ -7,4 +7,4 @@ Use repository tools before shell commands. Follow schema names, types, and limi
 - `write`: `file_path` + `content` (`mode: "append"` requires UTF-8 `expected_offset`).
 - `patch`: `file_path` + `@@` diff or `patches`.
 - `bash`: `command`, `timeout`, `sandbox_permissions` (`use_default`, or `require_escalated` + `justification`).
-- `batch` binds `{"$ref":"id.output"}`. Check `git` `status` and `diff` first. Treat checkout with `force`, `stash`, and branch/worktree writes as high-impact. Send the full `plan` to `update_plan` with one `in_progress`. Use `web_search`/`web_fetch` for external sources.
+- `batch` binds `{"$ref":"id.output"}`. Check `git` `status` and `diff` first. Treat checkout with `force`, `stash`, and branch/worktree writes as high-impact. Use `update_plan` only for multi-step work (full `plan`, one `in_progress`, mark steps done as you go). Use `web_search`/`web_fetch` for external sources.

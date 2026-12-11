@@ -505,6 +505,7 @@ impl AgentView {
         self.turn_start_ms_prompt = None;
         self.last_active_at = Some(now);
         self.completed_live_turn = true;
+        self.todo.on_turn_finished();
         self.note_prompt_ack(AckSignal::TurnEnded, now);
         if let Some(event) = self.settle_cancel(end, now) {
             aster_telemetry::session_ctx::log_event(event);
@@ -772,6 +773,7 @@ impl AgentView {
     /// Deliberately NOT used by server-initiated synthetic turns (auto-wake / actor runs): they never call `start_turn`.
     pub(crate) fn start_turn_boundary(&mut self, starting_prompt_id: Option<&str>) {
         self.reset_turn_boundary(starting_prompt_id);
+        self.todo.clear_stale_ephemeral_on_new_turn();
         self.session.start_turn(&mut self.scrollback);
     }
 
@@ -813,6 +815,7 @@ impl AgentView {
     /// No user-prompt block is pushed; the turn's prompt and prior chunks arrived via the replay.
     pub(crate) fn adopt_running_prompt(&mut self, prompt_id: String) {
         self.start_adopted_turn_boundary(&prompt_id);
+        self.todo.resume_adopted_turn();
         self.session.tracker.clear_user_echo_skip();
         self.front_message_committed = true;
         self.session.current_prompt_id = Some(prompt_id.clone());
