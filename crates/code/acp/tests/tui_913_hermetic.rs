@@ -699,7 +699,12 @@ impl PtySession {
 
     fn screen(&mut self) -> String {
         self.drain();
-        self.parser.screen().contents()
+        // Use physical viewport rows instead of `contents()` because Windows ConPTY
+        // pads full-width frames to the right margin and sets auto-wrap on every row,
+        // which causes `vt100::Screen::contents()` to collapse all rows into one line.
+        let screen = self.parser.screen();
+        let (_, cols) = screen.size();
+        screen.rows(0, cols).collect::<Vec<_>>().join("\n")
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) {
@@ -1310,9 +1315,8 @@ fn effort_slash_esc_clears_draft_before_prose() {
     pty.escape();
     let dismissed = {
         let deadline = Instant::now() + Duration::from_secs(4);
-        let mut last = String::new();
         loop {
-            last = pty.screen();
+            let last = pty.screen();
             let composer_has_effort = last.lines().any(|line| {
                 let trimmed = line.trim();
                 (trimmed.starts_with('→') || trimmed.contains('\u{276f}'))
