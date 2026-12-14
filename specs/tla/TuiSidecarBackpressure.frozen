@@ -1,0 +1,10 @@
+# model-check-design freeze: spec=TuiSidecarBackpressure.tla config=TuiSidecarBackpressure.cfg at 2026-12-11T13:30Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 3e1ce1cb6fda960737be104b13c4d8fe9cb9b6ded4b2b13049f91d97e11195af BoundedNotifications
+inv ee5352aa8365ec0be02755db651de95ed57df985e943894d1732ef4d9959727a OrderedResponse
+const Capacity 2
+action Admit
+action Apply
+action Done
+action ReadResponse
+deadlock on

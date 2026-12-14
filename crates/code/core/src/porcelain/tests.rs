@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn workspace_scope_keeps_git_presence_when_its_prefix_is_unreadable() {
+    assert_eq!(parse_workspace_git_scope(b"true\n\n"), (true, Some("")));
+    assert_eq!(
+        parse_workspace_git_scope("true\nnested work/说明/\n".as_bytes()),
+        (true, Some("nested work/说明/"))
+    );
+    assert_eq!(parse_workspace_git_scope(b"true\n\xff/\n"), (true, None));
+    assert_eq!(
+        parse_workspace_git_scope(b"true\nno suffix\n"),
+        (true, None)
+    );
+    assert_eq!(parse_workspace_git_scope(b"false\n\n"), (false, Some("")));
+    assert_eq!(parse_workspace_git_scope(b"invalid\n\n"), (false, None));
+}
+
+#[test]
 fn a_failed_reread_is_not_an_empty_mutation() {
     let before = vec!["?? guest.txt".to_string()];
     let observed = combine_delta(Some(&before), None, Some("abc"), None, None);

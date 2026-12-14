@@ -517,6 +517,7 @@ impl AsterCodeAgent {
                 return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
             }
             let mut last_report = bound.reply;
+            let mut consecutive_transient_recoveries: u32 = 0;
             loop {
                 if self.turn_was_cancelled(&key, generation).await {
                     return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
@@ -613,23 +614,86 @@ impl AsterCodeAgent {
                 // Restore `turn_permit` immediately BEFORE any fallible `?`
                 // return so `protocol.rs` always holds the permit through `finish_prompt()`.
                 *turn_permit = returned_permit;
-                // The automatic loop does not start another slice after a
-                // failure. Close a known-outcome orphan first so the status
-                // below is not stranded on "review the execution record".
-                // An unknown tool outcome fails closed and keeps the original
-                // error; this prompt still does not continue.
-                if response.is_err() {
-                    if let Err(error) = session.reconcile_goal_slices() {
-                        tracing::warn!(
-                            session_id = %key,
-                            %error,
-                            "goal slice failure left an open slice and reconciliation failed closed"
-                        );
+                // Close a known-outcome orphan before inspecting goal status so
+                // neither automatic recovery nor a user-visible report stalls on
+                // "review the execution record". An unknown tool outcome fails
+                // closed and disables automatic recovery.
+                let reconciled_clean = if response.is_err() {
+                    match session.reconcile_goal_slices() {
+                        Ok(_) => true,
+                        Err(error) => {
+                            tracing::warn!(
+                                session_id = %key,
+                                %error,
+                                "goal slice failure left an open slice and reconciliation failed closed"
+                            );
+                            false
+                        }
                     }
-                }
+                } else {
+                    consecutive_transient_recoveries = 0;
+                    true
+                };
+                let transient_failure = if response.is_err() && reconciled_clean {
+                    match run_id.as_deref() {
+                        Some(id) => session.run_provider_failure(id).await,
+                        None => None,
+                    }
+                } else {
+                    None
+                };
                 let report = crate::goal::bound_slice_report(session, run_id.as_deref(), language)
                     .await
                     .map_err(goal_error)?;
+                let should_auto_recover = response.is_err()
+                    && reconciled_clean
+                    && transient_failure.is_some()
+                    && turn_permit.is_some()
+                    && report.can_advance
+                    && consecutive_transient_recoveries < GOAL_TRANSIENT_RECOVERY_MAX
+                    && !self.turn_was_cancelled(&key, generation).await
+                    && self.sessions.lock().await.contains_key(&key);
+                if should_auto_recover {
+                    consecutive_transient_recoveries += 1;
+                    #[cfg(test)]
+                    let delay = self
+                        .goal_transient_recovery_delay_override
+                        .unwrap_or_else(|| {
+                            goal_transient_recovery_delay(consecutive_transient_recoveries)
+                        });
+                    #[cfg(not(test))]
+                    let delay = goal_transient_recovery_delay(consecutive_transient_recoveries);
+                    tracing::warn!(
+                        session_id = %key,
+                        attempt = consecutive_transient_recoveries,
+                        max_attempts = GOAL_TRANSIENT_RECOVERY_MAX,
+                        delay_ms = delay.as_millis() as u64,
+                        ?transient_failure,
+                        "goal slice hit transient provider/transport failure; scheduling automatic recovery"
+                    );
+                    self.emit_goal_plan(session_id, session, true).await;
+                    self.emit_text(
+                        session_id,
+                        goal_transient_recovery_notice(
+                            language,
+                            consecutive_transient_recoveries,
+                            GOAL_TRANSIENT_RECOVERY_MAX,
+                            delay,
+                        ),
+                        false,
+                    )
+                    .await;
+                    let cancelled = tokio::select! {
+                        biased;
+                        _ = self.wait_for_turn_cancel(&key, generation) => true,
+                        _ = tokio::time::sleep(delay) => false,
+                    };
+                    if cancelled || self.turn_was_cancelled(&key, generation).await {
+                        self.emit_goal_plan(session_id, session, false).await;
+                        return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
+                    }
+                    continue;
+                }
                 let will_continue = response.is_ok()
                     && response
                         .as_ref()
@@ -843,5 +907,29 @@ impl AsterCodeAgent {
             self.emit_goal_plan(&acp_session_id, &session, false).await;
         }
         Ok(acp::ExtResponse::new(raw.into()))
+    }
+}
+
+const GOAL_TRANSIENT_RECOVERY_MAX: u32 = 3;
+
+fn goal_transient_recovery_delay(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(2);
+    Duration::from_secs(5_u64.saturating_mul(1_u64 << shift))
+}
+
+fn goal_transient_recovery_notice(
+    language: GoalLanguage,
+    attempt: u32,
+    max_attempts: u32,
+    delay: Duration,
+) -> String {
+    let secs = delay.as_secs().max(1);
+    match language {
+        GoalLanguage::Chinese => format!(
+            "\n遇到瞬时网络或模型服务中断，{secs} 秒后自动续跑（第 {attempt}/{max_attempts} 次）…\n"
+        ),
+        GoalLanguage::English | GoalLanguage::UiEnglish => format!(
+            "\nTransient network or provider error interrupted this step; retrying automatically ({attempt}/{max_attempts}) in {secs}s…\n"
+        ),
     }
 }

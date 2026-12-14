@@ -66,6 +66,13 @@ class CodeReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("Core/ACP portable tests (windows-latest)", text)
         self.assertIn("agent::tests::unsupported_prompt_content_fails_closed_before_a_turn", text)
         self.assertEqual(text.count("uses: Swatinem/rust-cache@"), 2)
+        windows = text.split("\n  test-windows:\n", 1)[1]
+        self.assertIn("runs-on: windows-latest", windows)
+        self.assertIn("cargo build --locked -p aster -p aster-acp --bin aster --bin aster-acp", windows)
+        self.assertIn('Join-Path $pair "aster.exe"', windows)
+        self.assertIn('Join-Path $pair "aster-acp.exe"', windows)
+        self.assertIn("$cliBuild -cne $acpBuild", windows)
+        self.assertIn("cargo test --locked -p aster-acp --test tui_913_hermetic native_pty_lifecycle -- --test-threads=1", windows)
 
     def test_static_acp_is_built_and_exercised_before_release(self):
         for workflow in [WORKFLOW, CI]:

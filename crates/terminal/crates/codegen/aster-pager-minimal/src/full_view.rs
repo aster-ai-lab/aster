@@ -41,10 +41,10 @@ pub fn pump_transcript(app: &mut AppView) {
     // so a session switch mid-build must not re-target the snapshot at another agent's scrollback. The owner keeps
     // existing across view switches, so the build survives the user tabbing away; only a truly-removed agent drops it.
     let id = build.agent;
-    let appearance = super::commit::committed_appearance(&app.appearance);
-    {
+    if build.out.is_empty() && build.next < build.ids.len() {
+        let appearance = super::commit::committed_appearance(&app.appearance);
         let Some(agent) = app.agents.get(&id) else {
-            tracing::warn!("minimal: transcript build's agent removed; dropping the build");
+            minimal_api::set_minimal_transcript(app, None);
             return;
         };
         let theme = Theme::current();
@@ -78,44 +78,8 @@ pub fn pump_transcript(app: &mut AppView) {
         aster_pager::appearance::cache::set_show_thinking_blocks(prev_thinking);
     }
 
-    if build.next < build.ids.len() {
-        // More to do: resume next frame (ticks keep flowing via `needs_animation`; progress shows in the status row)
+    if !minimal_api::advance_minimal_transcript_file(app, &mut build) {
         minimal_api::set_minimal_transcript(app, Some(build));
-        return;
-    }
-
-    // Done: hand the file to the event loop's suspend-into-$PAGER path.
-    finish_transcript(app, id, build.out);
-}
-
-/// Write the finished transcript and set `pending_pager_path`; the ANSI flag makes the event loop add `-R` for `less`.
-/// Errors land as a system block on the build's owning agent, which may differ from the active view (the user can tab away while the build runs).
-fn finish_transcript(app: &mut AppView, id: aster_pager::app::agent::AgentId, out: String) {
-    if out.is_empty() {
-        if let Some(agent) = app.agents.get_mut(&id) {
-            agent
-                .scrollback
-                .push_block(aster_pager::scrollback::block::RenderBlock::system(
-                    "No conversation transcript to view yet",
-                ));
-        }
-        return;
-    }
-    let path = std::env::temp_dir().join(format!("grok-transcript-{}.ansi", uuid::Uuid::new_v4()));
-    match std::fs::write(&path, out) {
-        Ok(()) => {
-            app.pending_pager_path = Some(path);
-            app.pending_pager_ansi = true;
-        }
-        Err(e) => {
-            if let Some(agent) = app.agents.get_mut(&id) {
-                agent
-                    .scrollback
-                    .push_block(aster_pager::scrollback::block::RenderBlock::system(
-                        format!("Failed to write transcript: {e}"),
-                    ));
-            }
-        }
     }
 }
 

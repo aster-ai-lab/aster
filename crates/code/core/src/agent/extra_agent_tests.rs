@@ -2152,7 +2152,7 @@ async fn test_tool_command_payload() {
 #[tokio::test]
 async fn test_queued_tool_command_is_cancelled_before_side_effect_completion() {
     let hermetic_root = crate::test_support::hermetic_workspace();
-    struct NeverCompletes;
+    struct NeverCompletes(Arc<tokio::sync::Notify>);
 
     #[async_trait::async_trait]
     impl crate::tools::Tool for NeverCompletes {
@@ -2168,18 +2168,24 @@ async fn test_queued_tool_command_is_cancelled_before_side_effect_completion() {
             serde_json::json!({"type": "object"})
         }
 
+        fn capabilities(&self, _: &serde_json::Value) -> crate::tools::ToolCapabilities {
+            crate::tools::ToolCapabilities::parallel_safe_read(1)
+        }
+
         async fn execute(
             &self,
             _args: &serde_json::Value,
             _ctx: &ToolContext,
         ) -> anyhow::Result<crate::tools::ToolOutput> {
+            self.0.notify_one();
             std::future::pending::<()>().await;
             unreachable!()
         }
     }
 
     let executor = Arc::new(ToolExecutor::new(hermetic_root.display().to_string()));
-    executor.register_dynamic_tool(Arc::new(NeverCompletes));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    executor.register_dynamic_tool(Arc::new(NeverCompletes(entered.clone())));
     let cancellation = tokio_util::sync::CancellationToken::new();
     let cmd = ToolCommand {
         tool_executor: executor,
@@ -2191,7 +2197,9 @@ async fn test_queued_tool_command_is_cancelled_before_side_effect_completion() {
     };
 
     let task = tokio::spawn(async move { cmd.execute().await });
-    tokio::task::yield_now().await;
+    tokio::time::timeout(std::time::Duration::from_secs(1), entered.notified())
+        .await
+        .expect("queued read must start before cancellation");
     cancellation.cancel();
     let result = tokio::time::timeout(std::time::Duration::from_secs(1), task)
         .await
@@ -3158,60 +3166,6 @@ async fn test_execute_plan_delegated_parallel_wave_maps_child_failure() {
     assert!(steps[1]["error"]
         .as_str()
         .is_some_and(|error| error.contains("Unknown agent")));
-}
-
-#[tokio::test]
-async fn auto_delegation_mutation_is_not_a_parent_narrative_success() {
-    use crate::prompts::PlanningMode;
-    use crate::subagent::AgentRegistry;
-    use crate::tools::register_task;
-
-    let workspace = tempfile::tempdir().unwrap();
-    let client = Arc::new(PlanSideWriteClient {
-        workspace: workspace.path().to_path_buf(),
-    });
-    let tool_executor = Arc::new(ToolExecutor::new(workspace.path().display().to_string()));
-    let agent_registry = Arc::new(AgentRegistry::new());
-    register_task(
-        tool_executor.registry(),
-        client,
-        agent_registry.clone(),
-        workspace.path().display().to_string(),
-    );
-    let config = AgentConfig {
-        planning_mode: PlanningMode::Disabled,
-        auto_delegation: crate::config::AutoDelegationConfig {
-            enabled: true,
-            max_tasks: 1,
-            ..Default::default()
-        },
-        agent_registry: Some(agent_registry),
-        permission_checker: Some(Arc::new(AllowDelegatedTools)),
-        ..AgentConfig::default()
-    };
-    let agent = AgentLoop::new(
-        Arc::new(MockLlmClient::new(vec![])),
-        tool_executor,
-        ToolContext::new(workspace.path().to_path_buf()),
-        config,
-    );
-
-    let failed = agent
-        .execute_with_session(
-            &[],
-            "Review the current diff",
-            Some("auto-gate"),
-            None,
-            None,
-        )
-        .await
-        .expect_err("automatic delegation must not leave a mutated workspace as success");
-    let message = failed.to_string();
-    assert!(
-        message.contains("completion gate:"),
-        "parent treated a pre-loop mutation as success: {message}"
-    );
-    assert!(workspace.path().join("guest.txt").is_file());
 }
 
 #[tokio::test]

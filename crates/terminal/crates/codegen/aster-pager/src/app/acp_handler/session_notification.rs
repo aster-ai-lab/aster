@@ -1984,6 +1984,15 @@ pub(super) fn apply_retry_state(
                     crate::app::error_display::format_request_failure(None, Some(wire), message)
                         .into_session_event(),
                 ));
+                if matches!(
+                    wire,
+                    crate::app::error_display::WireErrorType::RunCloseBlocked
+                        | crate::app::error_display::WireErrorType::SessionBusy
+                ) {
+                    scrollback.push_block(RenderBlock::system(
+                        crate::app::error_display::SESSION_LOCKED_RECONCILE_HINT,
+                    ));
+                }
             }
         }
     }

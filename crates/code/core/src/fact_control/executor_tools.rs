@@ -542,7 +542,11 @@ impl ToolRunner for ExecutorTools {
             };
             tokio::pin!(deadline);
             let invocation_cancel = cancel.child_token();
-            let invocation_context = tools.context.clone().with_cancellation(invocation_cancel.clone());
+            let invocation_context = tools
+                .context
+                .clone()
+                .with_cancellation(invocation_cancel.clone())
+                .with_execution_deadline(remaining.map(|left| std::time::Instant::now() + left));
             let execution = async {
                 match &tools.agent {
                     Some(agent) => {
@@ -572,8 +576,12 @@ impl ToolRunner for ExecutorTools {
                     result = &mut execution => break result,
                     _ = &mut deadline => {
                         invocation_cancel.cancel();
+                        // Match the monotonic cancellation settlement ladder
+                        // (7.5s > 7.25s outer_grace > 7s TOOL_CANCELLATION_SETTLE_GRACE)
+                        // so a deadline-cancelled tool finishes process teardown
+                        // cleanly instead of being dropped mid-cleanup at 2s.
                         let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(2),
+                            std::time::Duration::from_millis(7_500),
                             &mut execution,
                         )
                         .await;

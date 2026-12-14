@@ -237,7 +237,7 @@ impl Tool for CountingTool {
     }
 }
 
-struct BlockingTool;
+struct BlockingTool(Arc<Notify>);
 
 #[async_trait]
 impl Tool for BlockingTool {
@@ -253,7 +253,12 @@ impl Tool for BlockingTool {
         serde_json::json!({ "type": "object" })
     }
 
+    fn capabilities(&self, _: &serde_json::Value) -> crate::tools::ToolCapabilities {
+        crate::tools::ToolCapabilities::parallel_safe_read(1)
+    }
+
     async fn execute(&self, _args: &serde_json::Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+        self.0.notify_one();
         std::future::pending::<()>().await;
         unreachable!()
     }
@@ -887,7 +892,7 @@ async fn host_direct_calls_still_sanitize_tool_output() {
 async fn host_direct_calls_still_obey_tool_timeout() {
     let dir = tempfile::tempdir().unwrap();
     let tool_executor = Arc::new(ToolExecutor::new(dir.path().to_string_lossy().to_string()));
-    tool_executor.register_dynamic_tool(Arc::new(BlockingTool));
+    tool_executor.register_dynamic_tool(Arc::new(BlockingTool(Arc::new(Notify::new()))));
     let runtime = direct_runtime_with_config(
         tool_executor,
         ToolContext::new(dir.path().to_path_buf()).with_session_id("session-timeout"),
@@ -910,7 +915,8 @@ async fn host_direct_calls_still_obey_tool_timeout() {
 async fn session_cancellation_interrupts_host_direct_tool_execution() {
     let dir = tempfile::tempdir().unwrap();
     let tool_executor = Arc::new(ToolExecutor::new(dir.path().to_string_lossy().to_string()));
-    tool_executor.register_dynamic_tool(Arc::new(BlockingTool));
+    let entered = Arc::new(Notify::new());
+    tool_executor.register_dynamic_tool(Arc::new(BlockingTool(entered.clone())));
     let runtime = Arc::new(direct_runtime(
         tool_executor,
         ToolContext::new(dir.path().to_path_buf()).with_session_id("session-cancel"),
@@ -918,7 +924,9 @@ async fn session_cancellation_interrupts_host_direct_tool_execution() {
 
     let caller = Arc::clone(&runtime);
     let task = tokio::spawn(async move { caller.call("blocking", serde_json::json!({})).await });
-    tokio::task::yield_now().await;
+    tokio::time::timeout(std::time::Duration::from_secs(1), entered.notified())
+        .await
+        .expect("host read must start before cancellation");
     runtime.session_cancel.cancel();
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(1), task)

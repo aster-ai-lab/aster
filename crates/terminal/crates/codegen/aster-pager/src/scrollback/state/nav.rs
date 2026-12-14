@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 /// Find the response anchor for a turn: the first AgentMessage of the trailing agent-message run within `range`.
 /// Everything else (session events, system messages, empty streaming placeholders) is skipped without breaking the
@@ -59,20 +60,41 @@ impl ScrollbackState {
             });
         }
 
-        // Update current_turn
-        self.current_turn = if self.turns.is_empty() {
-            None
-        } else if let Some(sel) = self.selected {
-            self.turn_containing(sel)
-        } else {
-            Some(self.turns.len() - 1)
+        self.update_current_turn();
+    }
+
+    pub(super) fn append_turn_entry(&mut self, index: usize, starts_turn: bool) {
+        if starts_turn {
+            if let Some(previous) = self.turns.last_mut() {
+                previous.status = TurnStatus::Completed;
+            }
+            self.turns.push(Turn {
+                prompt_index: index,
+                end_index: index + 1,
+                status: TurnStatus::Running,
+            });
+        } else if let Some(turn) = self.turns.last_mut() {
+            turn.end_index = index + 1;
+        }
+        self.update_current_turn();
+    }
+
+    fn update_current_turn(&mut self) {
+        self.current_turn = match self.selected {
+            Some(index) => self.turn_containing(index),
+            None => self.turns.len().checked_sub(1),
         };
     }
 
     pub fn turn_containing(&self, entry_index: usize) -> Option<usize> {
+        let position = self
+            .turns
+            .partition_point(|turn| turn.prompt_index <= entry_index)
+            .checked_sub(1)?;
         self.turns
-            .iter()
-            .position(|t| entry_index >= t.prompt_index && entry_index < t.end_index)
+            .get(position)
+            .filter(|turn| entry_index < turn.end_index)
+            .map(|_| position)
     }
 
     pub fn current_turn(&self) -> Option<usize> {
@@ -752,31 +774,39 @@ impl ScrollbackState {
     /// Build prompt descriptors relative to a visible range.
     /// Filters to only prompts in the range, adjusts y_virtual to be relative to the range start.
     /// This is needed because scroll_offset is relative to the visible range, not the full entry list.
-    pub(super) fn build_relative_prompt_descriptors(
+    pub(super) fn build_relative_prompt_descriptors<'a>(
         &self,
-        cache: &LayoutCache,
+        cache: &'a LayoutCache,
         visible_range: &Range<usize>,
-    ) -> Vec<PromptDescriptor> {
+    ) -> Cow<'a, [PromptDescriptor]> {
         if visible_range.is_empty() {
-            return Vec::new();
+            return Cow::Borrowed(&[]);
         }
 
         let Some(&base_y) = cache.virtual_y.get(visible_range.start) else {
-            return Vec::new();
+            return Cow::Borrowed(&[]);
         };
 
-        cache
+        let start = cache
             .prompt_descriptors
-            .iter()
-            .filter(|p| visible_range.contains(&p.entry_idx))
-            .map(|p| PromptDescriptor {
-                entry_idx: p.entry_idx, // Keep absolute index for lookup
-                y_virtual: p.y_virtual.saturating_sub(base_y), // Relative Y
-                full_height: p.full_height,
-                min_height: p.min_height,
-                sticky: p.sticky,
-            })
-            .collect()
+            .partition_point(|prompt| prompt.entry_idx < visible_range.start);
+        let end = cache
+            .prompt_descriptors
+            .partition_point(|prompt| prompt.entry_idx < visible_range.end);
+        let prompts = cache.prompt_descriptors.get(start..end).unwrap_or_default();
+        if base_y == 0 {
+            return Cow::Borrowed(prompts);
+        }
+
+        Cow::Owned(
+            prompts
+                .iter()
+                .map(|prompt| PromptDescriptor {
+                    y_virtual: prompt.y_virtual.saturating_sub(base_y),
+                    ..*prompt
+                })
+                .collect(),
+        )
     }
 
     /// Compute the current sticky header layout.
@@ -969,8 +999,7 @@ impl ScrollbackState {
             self.rebuild_layout();
             self.dirty_heights.clear();
         } else {
-            // rebuild_layout would have refreshed total_height; do the cheap O(visible-range) sum here. Skips only
-            // rebuild_layout's per-entry re-estimation.
+            // Refresh the extent for the selected view using the existing layout.
             self.compute_total_height_from_cache();
         }
 
@@ -1084,6 +1113,10 @@ impl ScrollbackState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "nav_append_tests.rs"]
+mod append_tests;
 
 #[cfg(test)]
 mod tests {

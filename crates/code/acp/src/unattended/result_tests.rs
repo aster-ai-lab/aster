@@ -338,3 +338,45 @@ async fn result_persistence_is_atomic_and_replaces_previous_report() {
         .expect("read result directory entries");
     assert_eq!(entries.len(), 1, "temporary file must not remain");
 }
+
+#[test]
+fn tool_effect_unresolved_failure_classifies_distinctly_from_worker_join_failed() {
+    let mut progress = RunProgress::new();
+    progress.phase = ExecutionPhase::Streaming;
+    progress.remember_error("earlier recoverable tool failure");
+    let error: anyhow::Error =
+        ToolEffectUnresolvedFailure(aster_core::harness_loop::ToolEffectUnresolved {
+            obligation_ids: vec!["1:0:0:auto-task".to_string()],
+        })
+        .into();
+    progress.remember_failure(&error);
+    let (outcome, reason) = classify_failure(&progress, &error);
+    let report = serde_json::to_value(progress.report(outcome, reason)).unwrap();
+    assert_eq!(report["outcome"], "failed");
+    assert_eq!(report["reason"], "tool_effect_unresolved");
+    assert_eq!(report["exitCode"], 1);
+    assert!(
+        report["lastError"]
+            .as_str()
+            .unwrap()
+            .contains("tool_effect_unresolved:"),
+        "lastError should carry exact unresolved detail: {report}"
+    );
+
+    // Also verify wrapped anyhow context chains carrying core ToolEffectUnresolved
+    // (such as pre-stream admission errors) classify identically.
+    let mut progress2 = RunProgress::new();
+    progress2.phase = ExecutionPhase::Startup;
+    let wrapped = anyhow::Error::new(aster_core::harness_loop::ToolEffectUnresolved {
+        obligation_ids: vec!["1:0:0:pre-stream".to_string()],
+    })
+    .context("start Aster Code stream");
+    progress2.remember_failure(&wrapped);
+    let (outcome2, reason2) = classify_failure(&progress2, &wrapped);
+    assert!(matches!(outcome2, ExecutionResultOutcomeV1::Failed));
+    assert!(matches!(reason2, TerminalReason::ToolEffectUnresolved));
+    assert_eq!(
+        unresolved_tool_effect(&wrapped).map(|u| u.obligation_ids.as_slice()),
+        Some(&["1:0:0:pre-stream".to_string()][..])
+    );
+}

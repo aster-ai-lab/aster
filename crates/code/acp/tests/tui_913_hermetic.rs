@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-//! Hermetic PTY cases for the shipped pager and ACP agent.
+//! Hermetic end-to-end cases for the shipped pager and ACP agent.
 //!
 //! The map of cases lives in `tui_913_inventory.md`. Nothing here calls a
 //! live provider. The model is a local OpenAI-compatible server, except
@@ -23,6 +23,8 @@ const ACL_MODEL: &str = "mock/gpt";
 const ALT_MODEL: &str = "mock/alt";
 const TURN_MARKER: &str = "TURN-MARKER-9c2e";
 const ASSISTANT_TEXT: &str = "ASSISTANT-TEXT-9c2e";
+const HISTORY_PROMPT: &str = "PTY-FULLSCREEN-HISTORY";
+const HISTORY_TAIL: &str = "HISTORY-LINE-095";
 const SWITCH_MARKER: &str = "AFTER-SWITCH-9c2e";
 const SWITCHED_TEXT: &str = "SWITCHED-TEXT-9c2e";
 const FIXTURE_KEY: &str = "hermetic-fixture-key";
@@ -349,7 +351,8 @@ fn task_reply(body: &str, counts: &mut TaskCounts) -> Option<String> {
         });
         return Some(reply_text(&analysis.to_string(), streaming));
     }
-    if body.contains("Quote the final line") {
+    // Title and follow-up lookups can quote the task while its streamed turn runs.
+    if streaming && body.contains("Quote the final line") {
         counts.long = counts.long.saturating_add(1);
         let seq = counts.long;
         let reply = match counts.long {
@@ -469,6 +472,12 @@ fn reply_for(raw: &str) -> String {
         ASSISTANT_TEXT
     } else if raw.contains(SWITCH_MARKER) {
         SWITCHED_TEXT
+    } else if streaming && raw.contains(HISTORY_PROMPT) {
+        let history = (0..96)
+            .map(|row| format!("HISTORY-LINE-{row:03} {}", "wrapping content ".repeat(7)))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        return reply_text(&history, streaming);
     } else {
         "ok"
     };
@@ -600,7 +609,7 @@ struct PtySession {
     raw: Vec<u8>,
     cpr_replied_through: usize,
     // On Windows, the master keeps the pseudoconsole alive.
-    _master: Box<dyn portable_pty::MasterPty + Send>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
 }
 
 fn open_pty_with_args(
@@ -655,7 +664,7 @@ fn open_pty_with_args(
         child,
         raw: Vec::new(),
         cpr_replied_through: 0,
-        _master: pair.master,
+        master: pair.master,
     }
 }
 
@@ -717,6 +726,15 @@ impl PtySession {
     }
 
     fn wait_for(&mut self, needle: &str, timeout: Duration) -> String {
+        self.wait_for_screen(needle, timeout, |screen| screen.contains(needle))
+    }
+
+    fn wait_for_screen(
+        &mut self,
+        description: &str,
+        timeout: Duration,
+        matches: impl Fn(&str) -> bool,
+    ) -> String {
         let deadline = Instant::now() + timeout;
         let mut last = String::new();
         while Instant::now() < deadline {
@@ -726,12 +744,43 @@ impl PtySession {
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             }
-            if last.contains(needle) {
+            if matches(&last) {
                 return last;
             }
             std::thread::sleep(Duration::from_millis(40));
         }
-        panic!("timed out waiting for {needle:?}\n{}", redact(&last));
+        panic!("timed out waiting for {description:?}\n{}", redact(&last));
+    }
+
+    fn resize_and_wait_for_repaint(&mut self, rows: u16, cols: u16, needle: &str) -> String {
+        self.drain();
+        let previous_frame_end = self.raw.len();
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        self.parser.set_size(rows, cols);
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let screen = self.screen();
+            let repainted = self.raw[previous_frame_end..]
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes());
+            if repainted && screen.contains(needle) {
+                return screen;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the resized terminal did not repaint {needle:?}\n{}",
+                redact(&screen)
+            );
+            std::thread::sleep(Duration::from_millis(40));
+        }
     }
 }
 
@@ -840,6 +889,20 @@ fn submit_line(pty: &mut PtySession, text: &str) {
     let typed = pty.wait_for(text, Duration::from_secs(3));
     assert_no_secret(&typed);
     pty.enter();
+}
+
+fn quit_and_wait(pty: &mut PtySession) {
+    submit_line(pty, "/quit");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        pty.drain();
+        if let Some(status) = pty.child.try_wait().unwrap() {
+            assert!(status.success(), "terminal exited with {status:?}");
+            return;
+        }
+        assert!(Instant::now() < deadline, "terminal did not finish exiting");
+        std::thread::sleep(Duration::from_millis(40));
+    }
 }
 
 /// Confirm the typed model ID, then accept the selected reasoning effort when shown.
@@ -991,6 +1054,175 @@ fn wide_file_search_previews_its_only_match() {
         redact(&screen)
     );
     assert_no_secret(&screen);
+}
+
+#[test]
+fn native_pty_lifecycle_preserves_pasted_draft_across_resize() {
+    let (addr, _) = spawn_mock();
+    let fixture = prepare(&catalog_acl(&format!("http://{addr}/v1")));
+    let mut pty = open_pty_with_args(
+        &require_tui(),
+        &fixture.workspace,
+        &fixture.env,
+        &["--fullscreen", "--no-plan"],
+    );
+    pty.wait_for("Type a message", Duration::from_secs(45));
+    #[cfg(unix)]
+    pty.write_bytes(format!("\x1b[200~{TURN_MARKER}\x1b[201~").as_bytes());
+    #[cfg(windows)]
+    pty.type_text(TURN_MARKER);
+    pty.wait_for(TURN_MARKER, Duration::from_secs(5));
+    pty.resize_and_wait_for_repaint(29, 84, TURN_MARKER);
+    pty.enter();
+    let reply = pty.wait_for(ASSISTANT_TEXT, Duration::from_secs(25));
+    assert_no_secret(&reply);
+    quit_and_wait(&mut pty);
+}
+
+fn first_visible_history_line(screen: &str) -> Option<&str> {
+    screen
+        .split_whitespace()
+        .find(|word| word.starts_with("HISTORY-LINE-"))
+}
+
+#[test]
+fn native_pty_lifecycle_pages_through_fullscreen_history_across_resize() {
+    let (addr, _) = spawn_mock();
+    let fixture = prepare(&catalog_acl(&format!("http://{addr}/v1")));
+    let mut pty = open_on_model_with_args(&fixture, ACL_MODEL, &["--fullscreen", "--no-plan"]);
+    pty.wait_for("Type a message", Duration::from_secs(10));
+    submit_line(&mut pty, HISTORY_PROMPT);
+    pty.wait_for(HISTORY_TAIL, Duration::from_secs(25));
+
+    pty.write_bytes(b"\x1b[5~");
+    let older = pty.wait_for_screen(
+        "an earlier history page",
+        Duration::from_secs(5),
+        |screen| !screen.contains(HISTORY_TAIL) && first_visible_history_line(screen).is_some(),
+    );
+    let anchor = first_visible_history_line(&older).unwrap();
+    let resized = pty.resize_and_wait_for_repaint(40, 90, anchor);
+    assert!(!resized.contains(HISTORY_TAIL), "{}", redact(&resized));
+
+    pty.write_bytes(b"\x1b[6~\x1b[6~\x1b[6~\x1b[6~");
+    pty.wait_for(HISTORY_TAIL, Duration::from_secs(5));
+
+    submit_line(&mut pty, "/find HISTORY-LINE-0");
+    pty.wait_for("search:", Duration::from_secs(5));
+    pty.type_text("[");
+    pty.wait_for("bad pattern", Duration::from_secs(5));
+    pty.type_text("07]1");
+    let has_counter = |screen: &str, count: &str| {
+        screen.lines().any(|line| {
+            line.contains("search: HISTORY-LINE-0[07]1") && line.trim_end().ends_with(count)
+        })
+    };
+    let current = pty.wait_for_screen(
+        "a settled search for history lines 001 and 071",
+        Duration::from_secs(5),
+        |screen| has_counter(screen, "1/2") || has_counter(screen, "2/2"),
+    );
+    let (current_line, next_count, next_line) = if has_counter(&current, "1/2") {
+        ("HISTORY-LINE-001", "2/2", "HISTORY-LINE-071")
+    } else {
+        ("HISTORY-LINE-071", "1/2", "HISTORY-LINE-001")
+    };
+    assert!(current.contains(current_line), "{}", redact(&current));
+    pty.write_bytes(b"\x1b[B");
+    pty.wait_for_screen(
+        "the next match on its own history page",
+        Duration::from_secs(5),
+        |screen| {
+            has_counter(screen, next_count)
+                && screen.contains(next_line)
+                && !screen.contains(current_line)
+        },
+    );
+    pty.escape();
+    pty.wait_for_screen("the closed search", Duration::from_secs(5), |screen| {
+        !screen.contains("search:")
+    });
+    pty.type_text("i");
+    submit_line(&mut pty, TURN_MARKER);
+    let reply = pty.wait_for(ASSISTANT_TEXT, Duration::from_secs(25));
+    assert_no_secret(&reply);
+    quit_and_wait(&mut pty);
+}
+
+#[test]
+fn cli_history_export_preserves_destination_and_markdown() {
+    let fixture = prepare("");
+    let aster_home = fixture._root.path().join("export-home");
+    let session = aster_home
+        .join("sessions")
+        .join("workspace")
+        .join("history");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::write(session.join("summary.json"), "{}\n").unwrap();
+    let updates = [
+        ("user_message_chunk", "Read the previous answer"),
+        ("agent_message_chunk", "**原始 Markdown**"),
+    ]
+    .into_iter()
+    .map(|(kind, text)| {
+        serde_json::json!({
+            "timestamp": 1,
+            "method": "session/update",
+            "params": {
+                "sessionId": "history",
+                "update": {
+                    "sessionUpdate": kind,
+                    "content": { "type": "text", "text": text }
+                }
+            }
+        })
+        .to_string()
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
+    std::fs::write(session.join("updates.jsonl"), updates).unwrap();
+
+    let directory = fixture.workspace.join("导出 记录");
+    std::fs::create_dir(&directory).unwrap();
+    #[cfg(target_os = "linux")]
+    let filename = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(b"history-\x80.md".to_vec())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let filename = OsString::from("历史.md");
+    let destination = directory.join(filename);
+    let other = directory.join("history-\u{fffd}.md");
+    std::fs::write(&other, "unrelated file").unwrap();
+
+    let binary = require_tui();
+    let export = || {
+        let mut cmd = Command::new(&binary);
+        cmd.env_clear()
+            .envs(fixture.env.iter().cloned())
+            .env("ASTER_HOME", &aster_home)
+            .current_dir(&fixture.workspace)
+            .args(["export", "history"]);
+        cmd
+    };
+    let expected = "## User\n\nRead the previous answer\n\n## Assistant\n\n**原始 Markdown**";
+    let file = export().arg(&destination).output().unwrap();
+    assert!(
+        file.status.success(),
+        "{}",
+        redact(&String::from_utf8_lossy(&file.stderr))
+    );
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "unrelated file");
+    assert_eq!(std::fs::read_to_string(destination).unwrap(), expected);
+    assert!(file.stdout.is_empty());
+
+    let stdout = export().output().unwrap();
+    assert!(
+        stdout.status.success(),
+        "{}",
+        redact(&String::from_utf8_lossy(&stdout.stderr))
+    );
+    assert_eq!(stdout.stdout, format!("{expected}\n").into_bytes());
 }
 
 /// A1: CLI `--model` outranks ACL / workspace `default_model`.

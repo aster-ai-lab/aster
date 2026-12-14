@@ -529,10 +529,13 @@ pub(super) fn emit_cancel_turn(
 }
 
 /// Grace before a still-cancelling pane re-sends its (fire-and-forget, loss-prone) `session/cancel`.
-pub(crate) const CANCEL_RESEND_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+/// Together with [`CANCEL_RESEND_MAX_ATTEMPTS`] (4 intervals = 16s), the resend window stays above
+/// ACP's detached cancel join hold (13s) and sidecar close grace (15s) so normal tool cleanup
+/// never exhausts retries early.
+pub(crate) const CANCEL_RESEND_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// Resend cap; past it a fresh gesture owns recovery.
-pub(crate) const CANCEL_RESEND_MAX_ATTEMPTS: u8 = 3;
+pub(crate) const CANCEL_RESEND_MAX_ATTEMPTS: u8 = 5;
 
 /// Re-send the (shell-idempotent) cancel for panes still in a cancelling state past [`CANCEL_RESEND_GRACE`].
 /// Returns `None` when nothing fired.

@@ -11,6 +11,7 @@ fn facts(gate_digest: Option<String>, tools: usize, failed: bool) -> AttemptFact
         failed,
         last_error: None,
         provider_failure: None,
+        reconciliation: None,
     }
 }
 
@@ -373,4 +374,39 @@ fn a_failed_tool_that_reports_http_401_is_a_provider_rejection() {
     let error = anyhow::anyhow!("Aster Code stream ended without a terminal event");
     let (_, reason) = result::classify_failure(&progress, &error);
     assert!(matches!(reason, result::TerminalReason::ProviderRejected));
+}
+
+#[test]
+fn note_event_preserves_typed_tool_effect_unresolved_reconciliation() {
+    let mut progress = RunProgress::new();
+    let mut attempt = AttemptFacts::default();
+    let unresolved = aster_core::harness_loop::ToolEffectUnresolved {
+        obligation_ids: vec!["1:0:0:auto-task".into()],
+    };
+    note_event(
+        &mut progress,
+        &mut attempt,
+        &AgentEvent::ToolEffectUnresolved {
+            error: unresolved.clone(),
+        },
+    );
+    assert!(attempt.failed);
+    assert_eq!(
+        attempt
+            .reconciliation
+            .as_ref()
+            .map(|e| e.obligation_ids.as_slice()),
+        Some(unresolved.obligation_ids.as_slice())
+    );
+    let error: anyhow::Error = result::ToolEffectUnresolvedFailure(unresolved).into();
+    progress.remember_failure(&error);
+    let (outcome, reason) = result::classify_failure(&progress, &error);
+    assert!(matches!(
+        outcome,
+        aster_core::execution_identity::ExecutionResultOutcomeV1::Failed
+    ));
+    assert!(matches!(
+        reason,
+        result::TerminalReason::ToolEffectUnresolved
+    ));
 }

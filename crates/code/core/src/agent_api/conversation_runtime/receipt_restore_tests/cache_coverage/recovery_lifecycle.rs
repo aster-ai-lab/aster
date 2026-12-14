@@ -580,3 +580,407 @@ async fn exact_target_publisher_cleanup_never_deletes_source_or_discharges_origi
         fixture.session.close().await;
     }
 }
+
+#[tokio::test]
+async fn reconcile_unresolved_effects_unlocks_session_and_preserves_audit_history() {
+    let mut fixture = CacheCoverageFixture::new().await;
+    fixture.seed();
+    let negative = negative_facts(&fixture);
+    assert_eq!(negative.len(), 1);
+
+    let client = Arc::new(DetachedAdmissionClient::new(false));
+    let fixture = fresh_surface(fixture, client).await;
+    fixture.pinned.close().await;
+
+    // Before reconciliation, actual send is refused by tool_effect_unresolved.
+    assert_send_refused(&fixture.session).await;
+
+    // Host/operator reconciliation appends an immutable effect.reconciled fact.
+    let report = fixture
+        .session
+        .reconcile_unresolved_effects()
+        .await
+        .expect("reconcile_unresolved_effects must succeed on idle locked session");
+    assert!(!report.already_clear);
+    assert!(
+        report.reconciled_obligations.contains(&negative[0].key),
+        "reconciled obligations must name the prior unresolved debt: {:?}",
+        report.reconciled_obligations
+    );
+    assert!(report
+        .workspace_digest
+        .as_deref()
+        .is_some_and(|d| d.starts_with("sha256:") && d.len() == 71));
+
+    // Historical negative fact remains intact in the immutable log.
+    let facts = FileLog::open(crate::session_folder::effect_log_dir(
+        fixture.workspace.path(),
+        fixture.session.session_id(),
+    ))
+    .unwrap()
+    .read(&fixture.thread)
+    .unwrap();
+    let retained_negatives: Vec<_> = facts
+        .iter()
+        .filter(|fact| fact.kind == "recovery.unproved")
+        .cloned()
+        .collect();
+    assert_eq!(retained_negatives, negative);
+    assert!(
+        facts.iter().any(|fact| fact.kind == "effect.reconciled"),
+        "effect.reconciled audit fact must be persisted"
+    );
+
+    // Second reconciliation call is idempotent.
+    let second = fixture
+        .session
+        .reconcile_unresolved_effects()
+        .await
+        .expect("second reconcile must succeed idempotently");
+    assert!(second.already_clear);
+    assert!(second.reconciled_obligations.is_empty());
+
+    // Subsequent send in the same session now succeeds!
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        fixture.session.send("continue after reconciliation", None),
+    )
+    .await
+    .expect("reconciled send has bounded terminal")
+    .expect("reconciled session must allow subsequent turns");
+    assert_eq!(result.text, "finished");
+
+    fixture.session.close().await;
+}
+
+#[tokio::test]
+async fn reconcile_unlocks_unknown_tool_result_and_subsequent_send_succeeds() {
+    use aster_effect::{
+        ModelDecision, NewFact, ToolCall, ToolEffectObservationV1, ToolExecutionOutcome,
+        ToolExecutionResultV1, ToolInvocationIdentityV1, ToolPreparedV1, ToolRecoveryPolicy,
+        TOOL_PREPARED_SCHEMA, TOOL_RESULT_SCHEMA,
+    };
+
+    let fixture = CacheCoverageFixture::new().await;
+    let client = Arc::new(DetachedAdmissionClient::new(false));
+    let fixture = fresh_surface(fixture, client).await;
+    fixture.pinned.close().await;
+
+    let log = FileLog::open(crate::session_folder::effect_log_dir(
+        fixture.workspace.path(),
+        fixture.session.session_id(),
+    ))
+    .unwrap();
+    let next_turn = log
+        .read(&fixture.thread)
+        .unwrap()
+        .iter()
+        .filter(|fact| fact.kind == "user.message")
+        .count() as u64
+        + 1;
+
+    let call = ToolCall {
+        id: "call-unk-e2e".into(),
+        name: "bash".into(),
+        args: json!({"command": "echo interrupted"}),
+        needs_confirmation: false,
+        text: None,
+        reasoning: None,
+    };
+    let d = aster_effect::tool_args_digest(&call.args).unwrap();
+    let prep = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: next_turn,
+            cycle: 0,
+            batch_index: 0,
+            tool_call_id: call.id.clone(),
+            admission: None,
+        },
+        tool_name: "bash".into(),
+        original_args_digest: d.clone(),
+        effective_args_digest: d,
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    let key = prep.identity.key().unwrap();
+    let res = ToolExecutionResultV1 {
+        schema: TOOL_RESULT_SCHEMA.into(),
+        identity: prep.identity.clone(),
+        prepared_digest: prep.digest().unwrap(),
+        outcome: ToolExecutionOutcome::Unknown,
+        exit_code: None,
+        output: json!("interrupted mid-command"),
+        effects: ToolEffectObservationV1::incomplete("interrupted mid-command"),
+    };
+    log.append(
+        &fixture.thread,
+        &[
+            NewFact {
+                kind: "user.message".into(),
+                key: "u-unk-e2e".into(),
+                payload: json!({"text": "run command"}),
+            },
+            NewFact {
+                kind: "model.turn".into(),
+                key: format!("model:{next_turn}:0"),
+                payload: serde_json::to_value(ModelDecision::Tool {
+                    call,
+                    also: Vec::new(),
+                })
+                .unwrap(),
+            },
+            NewFact {
+                kind: "tool.prepared".into(),
+                key: format!("prepared:{key}"),
+                payload: json!({"prepared": prep}),
+            },
+            NewFact {
+                kind: "tool.result".into(),
+                key: format!("result:{key}"),
+                payload: json!({
+                    "toolCallId": "call-unk-e2e",
+                    "ok": false,
+                    "output": "interrupted mid-command",
+                    "receipt": res,
+                }),
+            },
+            NewFact {
+                kind: "model.turn".into(),
+                key: format!("model:{next_turn}:1"),
+                payload: serde_json::to_value(ModelDecision::Text {
+                    text: "stopped".into(),
+                })
+                .unwrap(),
+            },
+        ],
+        None,
+    )
+    .unwrap();
+
+    assert_send_refused(&fixture.session).await;
+
+    let report = fixture
+        .session
+        .reconcile_unresolved_effects()
+        .await
+        .expect("reconcile must succeed on Unknown tool.result debt");
+    assert!(!report.already_clear);
+    assert!(report.reconciled_obligations.contains(&key));
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        fixture.session.send("continue after unknown tool", None),
+    )
+    .await
+    .expect("reconciled send has bounded terminal")
+    .expect("session must unlock after reconciling Unknown tool.result");
+    assert_eq!(result.text, "finished");
+    fixture.session.close().await;
+}
+
+#[tokio::test]
+async fn reconcile_unlocks_orphan_prepared_tool_and_resets_interrupted_turn_probe_to_idle() {
+    use aster_effect::{
+        ModelDecision, NewFact, ToolCall, ToolInvocationIdentityV1, ToolPreparedV1,
+        ToolRecoveryPolicy, TOOL_PREPARED_SCHEMA,
+    };
+
+    let fixture = CacheCoverageFixture::new().await;
+    let client = Arc::new(DetachedAdmissionClient::new(false));
+    let fixture = fresh_surface(fixture, client).await;
+    fixture.pinned.close().await;
+
+    let log = FileLog::open(crate::session_folder::effect_log_dir(
+        fixture.workspace.path(),
+        fixture.session.session_id(),
+    ))
+    .unwrap();
+    let next_turn = log
+        .read(&fixture.thread)
+        .unwrap()
+        .iter()
+        .filter(|fact| fact.kind == "user.message")
+        .count() as u64
+        + 1;
+
+    let call = ToolCall {
+        id: "call-orphan-e2e".into(),
+        name: "bash".into(),
+        args: json!({"command": "echo orphan"}),
+        needs_confirmation: false,
+        text: None,
+        reasoning: None,
+    };
+    let d = aster_effect::tool_args_digest(&call.args).unwrap();
+    let prep = ToolPreparedV1 {
+        schema: TOOL_PREPARED_SCHEMA.into(),
+        identity: ToolInvocationIdentityV1 {
+            turn: next_turn,
+            cycle: 0,
+            batch_index: 0,
+            tool_call_id: call.id.clone(),
+            admission: None,
+        },
+        tool_name: "bash".into(),
+        original_args_digest: d.clone(),
+        effective_args_digest: d,
+        recovery: ToolRecoveryPolicy::NeverReplay,
+        baseline: None,
+    };
+    let key = prep.identity.key().unwrap();
+    log.append(
+        &fixture.thread,
+        &[
+            NewFact {
+                kind: "user.message".into(),
+                key: "u-orphan-e2e".into(),
+                payload: json!({"text": "run orphan"}),
+            },
+            NewFact {
+                kind: "model.turn".into(),
+                key: format!("model:{next_turn}:0"),
+                payload: serde_json::to_value(ModelDecision::Tool {
+                    call,
+                    also: Vec::new(),
+                })
+                .unwrap(),
+            },
+            NewFact {
+                kind: "tool.prepared".into(),
+                key: format!("prepared:{key}"),
+                payload: json!({"prepared": prep}),
+            },
+        ],
+        None,
+    )
+    .unwrap();
+
+    let facts_before = log.read(&fixture.thread).unwrap();
+    assert_eq!(
+        crate::fact_control::inspect_interrupted_turn_from_facts(&facts_before).unwrap(),
+        crate::fact_control::InterruptedTurnState::UnresolvedTool
+    );
+
+    let report = fixture
+        .session
+        .reconcile_unresolved_effects()
+        .await
+        .expect("reconcile must clear orphan tool.prepared");
+    assert!(report.reconciled_obligations.contains(&key));
+
+    let facts_after = log.read(&fixture.thread).unwrap();
+    assert_eq!(
+        crate::fact_control::inspect_interrupted_turn_from_facts(&facts_after).unwrap(),
+        crate::fact_control::InterruptedTurnState::Idle
+    );
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        fixture.session.send("continue after orphan prep", None),
+    )
+    .await
+    .expect("send after orphan reconcile has bounded terminal")
+    .expect("session must unlock after reconciling orphan tool.prepared");
+    assert_eq!(result.text, "finished");
+    fixture.session.close().await;
+}
+
+#[tokio::test]
+async fn reconcile_refuses_when_run_is_active_and_succeeds_after_force_fenced_recover() {
+    let fixture = CacheCoverageFixture::new().await;
+    let client = Arc::new(DetachedAdmissionClient::new(true));
+    let fixture = fresh_surface(fixture, Arc::clone(&client)).await;
+    fixture.pinned.close().await;
+
+    let session = Arc::new(fixture.session);
+    let active_session = Arc::clone(&session);
+    let send_task = tokio::spawn(async move {
+        active_session
+            .send("hold active run in model call", None)
+            .await
+    });
+
+    tokio::time::timeout(Duration::from_secs(10), client.entered.notified())
+        .await
+        .expect("parked model call must start");
+
+    // While a run is active, reconcile_unresolved_effects MUST fail closed with SessionBusy.
+    let busy_err = session
+        .reconcile_unresolved_effects()
+        .await
+        .expect_err("reconcile while run active must return SessionBusy");
+    assert!(
+        matches!(busy_err, crate::error::CodeError::SessionBusy { .. }),
+        "expected SessionBusy, got {busy_err:?}"
+    );
+
+    // Host invokes force_fenced_recover to break out of the stuck run.
+    let recovered = session.force_fenced_recover(Duration::from_secs(3)).await;
+    assert!(recovered, "force_fenced_recover must release the stuck run");
+    let _ = tokio::time::timeout(Duration::from_secs(5), send_task).await;
+
+    // Now reconciliation succeeds and subsequent send succeeds!
+    let report = session
+        .reconcile_unresolved_effects()
+        .await
+        .expect("reconcile after force_fenced_recover must succeed");
+    assert!(report.already_clear || !report.reconciled_obligations.is_empty());
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        session.send("continue after fenced recover", None),
+    )
+    .await
+    .expect("send after fenced recover has bounded terminal")
+    .expect("session must accept turns after force_fenced_recover + reconcile");
+    assert_eq!(result.text, "finished");
+    session.close().await;
+}
+
+#[tokio::test]
+async fn reconcile_refuses_fail_closed_on_schema_error_and_send_surfaces_explicit_error() {
+    let fixture = CacheCoverageFixture::new().await;
+    let client = Arc::new(DetachedAdmissionClient::new(false));
+    let fixture = fresh_surface(fixture, client).await;
+    fixture.pinned.close().await;
+
+    let log = FileLog::open(crate::session_folder::effect_log_dir(
+        fixture.workspace.path(),
+        fixture.session.session_id(),
+    ))
+    .unwrap();
+    log.append(
+        &fixture.thread,
+        &[aster_effect::NewFact {
+            kind: "background.output".into(),
+            key: "bg:corrupt-schema-e2e".into(),
+            payload: json!({ "unexpected": true }),
+        }],
+        None,
+    )
+    .unwrap();
+
+    let rec_err = fixture
+        .session
+        .reconcile_unresolved_effects()
+        .await
+        .expect_err("schema_error log must refuse in-place reconciliation");
+    assert!(
+        rec_err.to_string().contains("fact_log_schema_error"),
+        "expected fact_log_schema_error, got {rec_err:?}"
+    );
+
+    let send_err = tokio::time::timeout(
+        Duration::from_secs(15),
+        fixture.session.send("try send on schema error log", None),
+    )
+    .await
+    .expect("schema error send has bounded terminal")
+    .expect_err("schema_error must surface an explicit error rather than silent empty text");
+    assert!(
+        send_err.to_string().contains("fact_log_schema_error"),
+        "expected explicit fact_log_schema_error from send, got {send_err:?}"
+    );
+    fixture.session.close().await;
+}

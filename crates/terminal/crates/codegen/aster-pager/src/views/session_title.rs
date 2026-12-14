@@ -146,14 +146,14 @@ pub(crate) fn last_agent_message_line(agent: &AgentView) -> Option<String> {
     None
 }
 
-/// Take the first `MAX_TITLE_CHARS` chars and append an ellipsis when truncated.
-/// Char-based (not byte-based) so multi-byte codepoints don't get split.
+/// Fit the title's content to the column budget and append an ellipsis when truncated.
 fn truncate_title(text: &str) -> String {
-    if text.chars().count() <= MAX_TITLE_CHARS {
-        return text.to_string();
+    let end = crate::util::byte_offset_at_width(text, MAX_TITLE_CHARS);
+    if end == text.len() {
+        text.to_owned()
+    } else {
+        format!("{}...", &text[..end])
     }
-    let head: String = text.chars().take(MAX_TITLE_CHARS).collect();
-    format!("{head}...")
 }
 
 /// Strip C0/C1 and bidi/format controls that could inject terminal escape sequences or spoof the

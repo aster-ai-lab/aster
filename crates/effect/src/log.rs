@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -31,13 +31,13 @@ fn same_payload(stored: &Fact, incoming: &NewFact) -> bool {
     stored.kind == incoming.kind && stored.payload == incoming.payload
 }
 
-fn commit(
+fn prepare_append(
     current: &[Fact],
     incoming: &[NewFact],
     cause: Option<&str>,
 ) -> Result<Vec<Fact>, ActorError> {
     if incoming.is_empty() {
-        return Ok(current.to_vec());
+        return Ok(Vec::new());
     }
     if incoming
         .iter()
@@ -57,7 +57,7 @@ fn commit(
             .any(|stored| stored.key == item.key && same_payload(stored, item))
     });
     if already {
-        return Ok(current.to_vec());
+        return Ok(Vec::new());
     }
     if let Some(conflict) = incoming
         .iter()
@@ -68,14 +68,14 @@ fn commit(
         });
     }
     let base_seq = current.last().map(|fact| fact.seq).unwrap_or(0);
-    let mut next = current.to_vec();
+    let mut added = Vec::with_capacity(incoming.len());
     for (index, item) in incoming.iter().enumerate() {
         let seq = u64::try_from(index)
             .ok()
             .and_then(|index| index.checked_add(1))
             .and_then(|offset| base_seq.checked_add(offset))
             .ok_or_else(|| ActorError::Schema("fact sequence overflow".into()))?;
-        next.push(Fact {
+        added.push(Fact {
             seq,
             kind: item.kind.clone(),
             key: item.key.clone(),
@@ -83,7 +83,7 @@ fn commit(
             payload: item.payload.clone(),
         });
     }
-    Ok(next)
+    Ok(added)
 }
 
 pub trait LogStore: Send + Sync {
@@ -128,10 +128,11 @@ impl LogStore for MemoryLog {
             .threads
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let current = threads.get(thread_id).cloned().unwrap_or_default();
-        let next = commit(&current, facts, cause)?;
-        threads.insert(thread_id.to_string(), next.clone());
-        Ok(next)
+        let current = threads.get(thread_id).map_or(&[][..], Vec::as_slice);
+        let added = prepare_append(current, facts, cause)?;
+        let stored = threads.entry(thread_id.to_string()).or_default();
+        stored.extend(added);
+        Ok(stored.clone())
     }
 }
 
@@ -343,23 +344,28 @@ impl FileLog {
         validate_regular(&before)?;
         let mut opened = self.open_regular(&name, writable)?;
         same_generation(&before, &opened.metadata)?;
-        let mut raw = Vec::new();
-        (&opened.file)
-            .take(MAX_LOG_BYTES + 1)
-            .read_to_end(&mut raw)
-            .map_err(storage_error)?;
-        if raw.len() as u64 > MAX_LOG_BYTES || raw.len() as u64 != opened.metadata.len() {
-            return Err(storage_error("fact log changed or exceeded its byte limit"));
-        }
-        same_generation(
-            &opened.metadata,
-            &opened.file.metadata().map_err(storage_error)?,
-        )?;
-        let text = std::str::from_utf8(&raw).map_err(storage_error)?;
+        let expected_len = opened.metadata.len();
+        let mut reader = BufReader::new((&opened.file).take(expected_len + 1));
+        let mut bytes_read = 0;
+        let mut record = Vec::new();
         let mut keys = HashSet::new();
-        // E2: never silently skip blank lines — a mid-file empty line fails closed
-        // so damaged separators cannot be treated as a contiguous seq stream.
-        for line in text.lines() {
+        loop {
+            record.clear();
+            // A maximum-size record can end in CRLF.
+            let count = reader
+                .by_ref()
+                .take((MAX_RECORD_BYTES + 2) as u64)
+                .read_until(b'\n', &mut record)
+                .map_err(storage_error)?;
+            bytes_read += count as u64;
+            if count == 0 || bytes_read > expected_len {
+                break;
+            }
+            let terminated = record.strip_suffix(b"\n");
+            opened.needs_separator = terminated.is_none();
+            let line = terminated
+                .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+                .unwrap_or(&record);
             if line.is_empty() {
                 return Err(storage_error("fact log contains an empty line"));
             }
@@ -370,13 +376,19 @@ impl FileLog {
             if line.len() > MAX_RECORD_BYTES {
                 return Err(storage_error(RECORD_LIMIT));
             }
-            let fact = parse_fact_json(line)?;
+            let fact = parse_fact_json(std::str::from_utf8(line).map_err(storage_error)?)?;
             if fact.seq != opened.facts.len() as u64 + 1 || !keys.insert(fact.key.clone()) {
                 return Err(storage_error("invalid fact log sequence or duplicate key"));
             }
             opened.facts.push(fact);
         }
-        opened.needs_separator = !raw.is_empty() && !raw.ends_with(b"\n");
+        if bytes_read != expected_len {
+            return Err(storage_error("fact log changed or exceeded its byte limit"));
+        }
+        same_generation(
+            &opened.metadata,
+            &opened.file.metadata().map_err(storage_error)?,
+        )?;
         Ok(Some(opened))
     }
 
@@ -643,12 +655,15 @@ impl FileLog {
     fn make_room(
         &self,
         thread_id: &str,
-        opened: &OpenedLog,
-        next: &[Fact],
+        mut opened: OpenedLog,
+        added: Vec<Fact>,
     ) -> Result<Vec<Fact>, ActorError> {
-        let added = &next[opened.facts.len()..];
-        let full = |reason: &str| byte_limit_diagnostic(&opened.facts, added, reason);
-        let retained = compacted_prefix(next)?.ok_or_else(|| {
+        let mut next = std::mem::take(&mut opened.facts);
+        let previous_len = next.len();
+        next.extend(added);
+        let (previous, added) = next.split_at(previous_len);
+        let full = |reason: &str| byte_limit_diagnostic(previous, added, reason);
+        let retained = compacted_prefix(&next)?.ok_or_else(|| {
             full("no transcript covered by a compaction summary is left to prune")
         })?;
         let capacity_error = |error| {
@@ -660,7 +675,7 @@ impl FileLog {
         };
         encode_facts(added, MAX_LOG_BYTES, false).map_err(capacity_error)?;
         let bytes = encode_facts(&retained, MAX_LOG_BYTES, false).map_err(capacity_error)?;
-        self.replace_log(thread_id, opened, &bytes)?;
+        self.replace_log(thread_id, &opened, &bytes)?;
         Ok(retained)
     }
 }
@@ -695,44 +710,40 @@ impl LogStore for FileLog {
         let opened = self.read_opened(thread_id, true)?;
         let current = opened
             .as_ref()
-            .map(|opened| opened.facts.clone())
-            .unwrap_or_default();
-        let next = commit(&current, facts, cause)?;
-        if next.len() == current.len() {
-            return Ok(next);
+            .map_or(&[][..], |opened| opened.facts.as_slice());
+        let added = prepare_append(current, facts, cause)?;
+        if added.is_empty() {
+            return Ok(opened.map_or_else(Vec::new, |opened| opened.facts));
         }
-        if next.len() > MAX_LOG_FACTS {
+        if current.len() + added.len() > MAX_LOG_FACTS {
             return Err(storage_error("fact log fact-count limit exceeded"));
         }
         let length = opened.as_ref().map_or(0, |opened| opened.metadata.len());
         let needs_separator = opened.as_ref().is_some_and(|opened| opened.needs_separator);
-        let bytes = match encode_facts(
-            &next[current.len()..],
-            MAX_LOG_BYTES - length,
-            needs_separator,
-        ) {
+        let bytes = match encode_facts(&added, MAX_LOG_BYTES - length, needs_separator) {
             Ok(bytes) => bytes,
             Err(error) if !is_byte_limit_error(&error) => return Err(error),
             Err(error) => {
-                let Some(full) = opened.as_ref() else {
+                let Some(full) = opened else {
                     return Err(error);
                 };
-                return self.make_room(thread_id, full, &next);
+                return self.make_room(thread_id, full, added);
             }
         };
-        let mut file = match opened {
+        let (mut file, mut committed) = match opened {
             Some(opened) => {
                 self.check_current(thread_id, &opened)?;
-                opened.file
+                (opened.file, opened.facts)
             }
-            None => self.create_new(&Self::name(thread_id))?,
+            None => (self.create_new(&Self::name(thread_id))?, Vec::new()),
         };
         // The exact handle used to read/validate is also the append handle.
         // A later path replacement can never redirect this write elsewhere.
         restrict_file_permissions(&file.try_clone().map_err(storage_error)?.into_std())?;
         file.write_all(&bytes).map_err(storage_error)?;
         file.sync_all().map_err(storage_error)?;
-        Ok(next)
+        committed.extend(added);
+        Ok(committed)
     }
 }
 

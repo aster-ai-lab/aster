@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::super::{WikiIndex, WikiSearchPhase, WIKI_PASSAGE_CHARS};
+use super::super::{WikiIndex, WikiSearchPhase, WikiSearchResult, WIKI_PASSAGE_CHARS};
 
 const JIA: &str = "jia.md";
 const YI: &str = "yi.md";
@@ -175,7 +175,7 @@ async fn workspace_wiki_index_waits_for_the_original_publication_lock_and_refuse
     aster_okf::cancel_workspace_knowledge_job(wiki, input.binding_revision(), &job.id).unwrap();
 }
 
-async fn wait_for(index: &WikiIndex, query: &str, needle: &str) -> bool {
+async fn wait_for(index: &WikiIndex, query: &str, needle: &str) -> Option<WikiSearchResult> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     while tokio::time::Instant::now() < deadline {
         let found = index.search(query).expect("poll");
@@ -186,11 +186,11 @@ async fn wait_for(index: &WikiIndex, query: &str, needle: &str) -> bool {
                 .iter()
                 .any(|hit| hit.passage.contains(needle) || hit.name == needle)
         {
-            return true;
+            return Some(found);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    false
+    None
 }
 
 fn jia_body() -> String {
@@ -409,7 +409,7 @@ async fn wiki_index_rebuilds_when_a_page_is_saved() {
     .unwrap();
     let index = WikiIndex::start(wiki).expect("auto wiki index");
     let published = wait_for(&index, "北城豆沙", "产品手册甲").await;
-    assert!(published, "the index did not build itself");
+    assert!(published.is_some(), "the index did not build itself");
 
     std::fs::write(
         wiki.join(YI),
@@ -417,15 +417,20 @@ async fn wiki_index_rebuilds_when_a_page_is_saved() {
     )
     .unwrap();
     let saw_new = wait_for(&index, "南城新增句子", "南城新增句子").await;
-    assert!(saw_new, "a saved page did not schedule its own build");
+    assert!(
+        saw_new.is_some(),
+        "a saved page did not schedule its own build"
+    );
 
     std::fs::write(
         wiki.join(YI),
         page("产品手册乙", "更新", "乙页换成全新内容。"),
     )
     .unwrap();
-    assert!(wait_for(&index, "全新内容", "乙页换成全新内容").await);
-    let revision = index.search("全新内容").unwrap().source_revision;
+    let revision = wait_for(&index, "全新内容", "乙页换成全新内容")
+        .await
+        .expect("updated page was not published")
+        .source_revision;
     std::fs::remove_file(wiki.join(YI)).unwrap();
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
@@ -469,11 +474,9 @@ async fn wiki_index_finds_a_nested_studio_note_without_waiting_on_the_caller() {
     if pending.phase == WikiSearchPhase::NotReady {
         assert!(pending.hits.is_empty());
     }
-    assert!(
-        wait_for(&index, "红烧排骨", "红烧排骨只写在个人笔记9f3a").await,
-        "a nested personal note was not published"
-    );
-    let found = index.search("红烧排骨").expect("published");
+    let found = wait_for(&index, "红烧排骨", "红烧排骨只写在个人笔记9f3a")
+        .await
+        .expect("a nested personal note was not published");
     assert_eq!(found.hits[0].path, "local/食谱.md");
     assert_eq!(found.lexical_engine, "aster_vec_fts_v1");
 }

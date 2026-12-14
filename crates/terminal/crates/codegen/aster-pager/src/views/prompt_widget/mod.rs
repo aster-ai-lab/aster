@@ -50,6 +50,7 @@ pub const KIND_IMAGE: ElementKind = ElementKind(3);
 
 /// Byte size at which a single-line paste is chipped (display only, not an offload threshold).
 const PASTE_CHIP_DISPLAY_BYTES: usize = 10_000;
+const PASTE_DRAFT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 
 pub use crate::prompt_images::PROMPT_IMAGES_TRACING_TARGET;
 
@@ -2394,6 +2395,19 @@ impl PromptWidget {
         // Requires exact byte equality after the original insertion's canonicalization (normalize_line_breaks above and the textarea's tab expansion)
         // E.g. a trailing-newline difference is a different paste and takes the normal path below.
         let expanded = self.textarea.expand_tabs(text);
+        let selected_bytes = self
+            .textarea
+            .selection_range()
+            .map_or(0, |range| range.len());
+        if self
+            .text()
+            .len()
+            .saturating_sub(selected_bytes)
+            .saturating_add(expanded.len())
+            > PASTE_DRAFT_LIMIT_BYTES
+        {
+            return PromptEvent::Ignored;
+        }
         if !replacing_selection
             && let Some(elem) = self.paste_element_near_cursor()
             && self.textarea.get_range(elem.range.clone()) == Some(expanded.as_ref())

@@ -78,6 +78,8 @@ mod queue_forwarder;
 mod telemetry_runtime;
 mod tool_completion_runtime;
 mod tool_execution_runtime;
+#[cfg(test)]
+pub(crate) use tool_execution_runtime::effective_tool_timeout_ms;
 pub(crate) use tool_execution_runtime::execute_tool_with_deadline;
 mod tool_guard_runtime;
 mod tool_invoker;

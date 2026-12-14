@@ -99,7 +99,7 @@ impl ScrollbackState {
         if !range.contains(&prompt_idx) || self.last_width == 0 {
             return;
         }
-        self.measure_span_and_rebuild(range.start, prompt_idx, self.last_width);
+        self.measure_span_exact(range.start, prompt_idx, self.last_width);
         if let Some(target) = self.pin_reserve_prompt_scroll_target() {
             self.pin_reserve_target = Some(target);
         }

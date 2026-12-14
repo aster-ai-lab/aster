@@ -55,7 +55,7 @@ pub use anthropic::AnthropicClient;
 pub use codex_login::CodexLoginClient;
 pub(crate) use error::{
     context_overflow_llm_error_message, non_retryable_llm_error_message,
-    tokenization_failure_llm_error_message,
+    tokenization_failure_llm_error_message, StreamEndedBeforeResponse,
 };
 pub use error::{LlmErrorRecoveryKind, NonRetryableLlmError, RetryableProviderFailure};
 pub use factory::{create_client_with_config, LlmConfig};
@@ -169,6 +169,22 @@ pub trait LlmClient: Send + Sync {
     /// observation. Unmanaged clients report zero.
     fn take_model_generation_queue_wait(&self) -> Duration {
         Duration::ZERO
+    }
+
+    /// Take a typed terminal error observed inside the most recent streaming
+    /// response body (for example an SSE `response.failed` carrying
+    /// `context_length_exceeded`), if any.
+    fn take_last_stream_error(&self) -> Option<anyhow::Error> {
+        None
+    }
+
+    /// Whether [`Self::complete_cancellable`] uses a distinct non-streaming
+    /// wire path worth trying as a fallback when [`Self::complete_streaming`]
+    /// fails to open. Protocols whose non-streaming method delegates directly
+    /// back to streaming (such as Codex Responses and Cursor duplex Run)
+    /// return `false` to avoid redundant same-endpoint replay.
+    fn has_distinct_non_streaming_fallback(&self) -> bool {
+        true
     }
 
     /// Derive a provider client bound to one logical agent session.
@@ -360,3 +376,6 @@ mod tests_file;
 
 #[cfg(test)]
 mod reasoning_contract_tests;
+
+#[cfg(test)]
+mod resilience_formal_verification;

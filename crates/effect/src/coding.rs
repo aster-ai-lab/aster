@@ -97,6 +97,15 @@ pub struct CompletionRequest {
     pub messages: Vec<String>,
 }
 
+/// Why the scheduler requested a completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionMode {
+    Standard,
+    /// The scheduler has withdrawn tools and exhausted its execution allowance.
+    /// A tool attempt can be returned for the scheduler to record its denial.
+    ToolBudgetExhausted,
+}
+
 /// Model call for the infer transition.
 ///
 /// Cancellation ownership: the harness passes the host token into
@@ -111,6 +120,17 @@ pub trait Completion: Send + Sync {
         request: CompletionRequest,
         cancel: CancellationToken,
     ) -> BoxFuture<Result<ModelDecision, ActorError>>;
+
+    /// Complete with the scheduler's mode. Providers that need no mode-specific
+    /// handling can implement [`Self::complete`] alone.
+    fn complete_with_mode(
+        &self,
+        request: CompletionRequest,
+        cancel: CancellationToken,
+        _mode: CompletionMode,
+    ) -> BoxFuture<Result<ModelDecision, ActorError>> {
+        self.complete(request, cancel)
+    }
 
     /// Provider-reported prompt tokens for the completion that just returned.
     /// `None` when the provider omitted usage. The infer transition copies this
@@ -1524,7 +1544,77 @@ fn step(mut state: SchedulerState, fact: &Fact, config: &HarnessConfig) -> Sched
             ..state
         },
         "background.output" => on_background_output(state, fact),
+        "effect.reconciled" => on_effect_reconciled(state, fact),
         _ => state,
+    }
+}
+
+fn on_effect_reconciled(mut state: SchedulerState, fact: &Fact) -> SchedulerState {
+    #[derive(Deserialize)]
+    struct EffectReconciledEnvelope {
+        schema: String,
+        operator_action: String,
+        reconciled_obligations: Vec<String>,
+    }
+    if state.schema_error.is_some() {
+        return state;
+    }
+    match serde_json::from_value::<EffectReconciledEnvelope>(fact.payload.clone()) {
+        Ok(payload)
+            if payload.schema == "aster.code.effect-reconciled.v1"
+                && payload.operator_action == "user_acknowledged_workspace_state"
+                && !payload.reconciled_obligations.is_empty()
+                && payload
+                    .reconciled_obligations
+                    .iter()
+                    .all(|key| !key.trim().is_empty()) =>
+        {
+            let reconciled: BTreeSet<&str> = payload
+                .reconciled_obligations
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let before_preps = state.preparations.len();
+            state.preparations.retain(|prepared| {
+                prepared
+                    .identity
+                    .key()
+                    .ok()
+                    .is_none_or(|key| !reconciled.contains(key.as_str()))
+            });
+            let removed_prep = state.preparations.len() < before_preps;
+            let batch_still_has_unreconciled_prep =
+                state.pending_call.as_ref().is_some_and(|call| {
+                    let batch = ready_tool_batch(call, &state.queued);
+                    state.preparations.iter().any(|prepared| {
+                        prepared.identity.turn == state.turn
+                            && batch
+                                .iter()
+                                .any(|batch_call| batch_call.id == prepared.identity.tool_call_id)
+                    })
+                });
+            if removed_prep && !batch_still_has_unreconciled_prep {
+                state.pending_call = None;
+                state.queued.clear();
+                state.legacy_pending = false;
+                if state.phase == CodingPhase::Tool {
+                    state.phase = CodingPhase::Idle;
+                }
+            }
+            state
+        }
+        Ok(_) => {
+            state.schema_error = Some(
+                "effect_reconciled_invalid: invalid schema, operator_action, or obligations".into(),
+            );
+            state.phase = CodingPhase::Done;
+            state
+        }
+        Err(error) => {
+            state.schema_error = Some(format!("effect_reconciled_invalid: {error}"));
+            state.phase = CodingPhase::Done;
+            state
+        }
     }
 }
 
@@ -1591,13 +1681,25 @@ fn transitions_of(
             }]
         }
         CodingPhase::Infer => {
-            let tools = match config.tool_round_cap {
-                Some(cap) if state.tool_runs >= cap => Vec::new(),
-                _ => config.tools.clone(),
+            let withdraw_tools = config
+                .tool_round_cap
+                .is_some_and(|cap| state.tool_runs >= cap);
+            let mode = if withdraw_tools
+                && config
+                    .budget
+                    .is_some_and(|budget| state.tool_runs >= budget)
+            {
+                CompletionMode::ToolBudgetExhausted
+            } else {
+                CompletionMode::Standard
             };
             let request = CompletionRequest {
                 system: config.system.clone(),
-                tools,
+                tools: if withdraw_tools {
+                    Vec::new()
+                } else {
+                    config.tools.clone()
+                },
                 summary: state.summary.clone(),
                 messages: state.messages.clone(),
             };
@@ -1632,7 +1734,10 @@ fn transitions_of(
                         if cancel.is_cancelled() {
                             return interrupted_model_turn(turn, cycle);
                         }
-                        let decided = services.completion.complete(request, cancel.clone()).await;
+                        let decided = services
+                            .completion
+                            .complete_with_mode(request, cancel.clone(), mode)
+                            .await;
                         let decided = match decided {
                             Ok(decided) => decided,
                             Err(ActorError::Defect(message)) => {
@@ -3052,6 +3157,259 @@ mod background_fold_tests {
         }]);
         assert!(state.schema_error.is_some());
         assert_eq!(state.phase, CodingPhase::Done);
+    }
+
+    #[test]
+    fn effect_reconciled_clears_orphaned_preparation_and_resets_phase_to_idle() {
+        let call = ToolCall {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: json!({"command": "echo hi"}),
+            needs_confirmation: false,
+            text: None,
+            reasoning: None,
+        };
+        let args_digest = tool_args_digest(&call.args).unwrap();
+        let prepared = ToolPreparedV1 {
+            schema: TOOL_PREPARED_SCHEMA.into(),
+            identity: ToolInvocationIdentityV1 {
+                turn: 1,
+                cycle: 0,
+                batch_index: 0,
+                tool_call_id: "call-1".into(),
+                admission: None,
+            },
+            tool_name: "bash".into(),
+            original_args_digest: args_digest.clone(),
+            effective_args_digest: args_digest,
+            recovery: ToolRecoveryPolicy::NeverReplay,
+            baseline: None,
+        };
+        let key = prepared.identity.key().unwrap();
+        let before = vec![
+            Fact {
+                seq: 1,
+                kind: "user.message".into(),
+                key: "u1".into(),
+                cause: None,
+                payload: json!({"text": "run"}),
+            },
+            Fact {
+                seq: 2,
+                kind: "model.turn".into(),
+                key: "m1".into(),
+                cause: None,
+                payload: serde_json::to_value(ModelDecision::Tool {
+                    call,
+                    also: Vec::new(),
+                })
+                .unwrap(),
+            },
+            Fact {
+                seq: 3,
+                kind: "tool.prepared".into(),
+                key: format!("prepared:{key}"),
+                cause: None,
+                payload: json!({"prepared": prepared}),
+            },
+        ];
+        let probe_before = inspect_coding_phase(&before).unwrap();
+        assert_eq!(probe_before.phase, CodingPhase::Tool);
+        assert!(probe_before.has_unresolved_preparation);
+
+        let mut after = before;
+        after.push(Fact {
+            seq: 4,
+            kind: "effect.reconciled".into(),
+            key: "effect-reconciled:test".into(),
+            cause: None,
+            payload: json!({
+                "schema": "aster.code.effect-reconciled.v1",
+                "operator_action": "user_acknowledged_workspace_state",
+                "reconciled_obligations": [key],
+            }),
+        });
+        let probe_after = inspect_coding_phase(&after).unwrap();
+        assert_eq!(probe_after.phase, CodingPhase::Idle);
+        assert!(!probe_after.has_unresolved_preparation);
+        assert!(!probe_after.has_legacy_pending);
+        assert!(!probe_after.schema_error);
+
+        // Even when a blocked user turn intervened between the orphan preparation
+        // and `effect.reconciled` (advancing phase to Done), reconciling clears
+        // `legacy_pending` and `preparations` so reload never flags UnresolvedTool.
+        let mut with_intervening_turn = after[..3].to_vec();
+        with_intervening_turn.push(Fact {
+            seq: 4,
+            kind: "user.message".into(),
+            key: "u-blocked".into(),
+            cause: None,
+            payload: json!({"text": "continue"}),
+        });
+        with_intervening_turn.push(Fact {
+            seq: 5,
+            kind: "model.turn".into(),
+            key: "model:2:0".into(),
+            cause: None,
+            payload: serde_json::to_value(ModelDecision::Text {
+                text: "blocked".into(),
+            })
+            .unwrap(),
+        });
+        with_intervening_turn.push(Fact {
+            seq: 6,
+            kind: "effect.reconciled".into(),
+            key: "effect-reconciled:after-blocked".into(),
+            cause: None,
+            payload: after[3].payload.clone(),
+        });
+        let probe_intervening = inspect_coding_phase(&with_intervening_turn).unwrap();
+        assert!(!probe_intervening.has_unresolved_preparation);
+        assert!(!probe_intervening.has_legacy_pending);
+        assert!(!probe_intervening.schema_error);
+    }
+
+    #[test]
+    fn effect_reconciled_partial_batch_keeps_remaining_preparation_blocked() {
+        let call1 = ToolCall {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: json!({"command": "echo 1"}),
+            needs_confirmation: false,
+            text: None,
+            reasoning: None,
+        };
+        let call2 = ToolCall {
+            id: "call-2".into(),
+            name: "bash".into(),
+            args: json!({"command": "echo 2"}),
+            needs_confirmation: false,
+            text: None,
+            reasoning: None,
+        };
+        let d1 = tool_args_digest(&call1.args).unwrap();
+        let d2 = tool_args_digest(&call2.args).unwrap();
+        let prep1 = ToolPreparedV1 {
+            schema: TOOL_PREPARED_SCHEMA.into(),
+            identity: ToolInvocationIdentityV1 {
+                turn: 1,
+                cycle: 0,
+                batch_index: 0,
+                tool_call_id: "call-1".into(),
+                admission: None,
+            },
+            tool_name: "bash".into(),
+            original_args_digest: d1.clone(),
+            effective_args_digest: d1,
+            recovery: ToolRecoveryPolicy::NeverReplay,
+            baseline: None,
+        };
+        let prep2 = ToolPreparedV1 {
+            schema: TOOL_PREPARED_SCHEMA.into(),
+            identity: ToolInvocationIdentityV1 {
+                turn: 1,
+                cycle: 0,
+                batch_index: 1,
+                tool_call_id: "call-2".into(),
+                admission: None,
+            },
+            tool_name: "bash".into(),
+            original_args_digest: d2.clone(),
+            effective_args_digest: d2,
+            recovery: ToolRecoveryPolicy::NeverReplay,
+            baseline: None,
+        };
+        let key1 = prep1.identity.key().unwrap();
+        let key2 = prep2.identity.key().unwrap();
+        let facts = vec![
+            Fact {
+                seq: 1,
+                kind: "user.message".into(),
+                key: "u1".into(),
+                cause: None,
+                payload: json!({"text": "run"}),
+            },
+            Fact {
+                seq: 2,
+                kind: "model.turn".into(),
+                key: "m1".into(),
+                cause: None,
+                payload: serde_json::to_value(ModelDecision::Tool {
+                    call: call1,
+                    also: vec![call2],
+                })
+                .unwrap(),
+            },
+            Fact {
+                seq: 3,
+                kind: "tool.prepared".into(),
+                key: format!("prepared:{key1}"),
+                cause: None,
+                payload: json!({"prepared": prep1}),
+            },
+            Fact {
+                seq: 4,
+                kind: "tool.prepared".into(),
+                key: format!("prepared:{key2}"),
+                cause: None,
+                payload: json!({"prepared": prep2}),
+            },
+            Fact {
+                seq: 5,
+                kind: "effect.reconciled".into(),
+                key: "effect-reconciled:partial".into(),
+                cause: None,
+                payload: json!({
+                    "schema": "aster.code.effect-reconciled.v1",
+                    "operator_action": "user_acknowledged_workspace_state",
+                    "reconciled_obligations": [key1],
+                }),
+            },
+        ];
+        let probe = inspect_coding_phase(&facts).unwrap();
+        assert_eq!(probe.phase, CodingPhase::Tool);
+        assert!(probe.has_unresolved_preparation);
+        assert!(!probe.schema_error);
+    }
+
+    #[test]
+    fn effect_reconciled_invalid_payload_fails_closed_and_never_clears_schema_error() {
+        let invalid = fold(vec![Fact {
+            seq: 1,
+            kind: "effect.reconciled".into(),
+            key: "effect-reconciled:bad".into(),
+            cause: None,
+            payload: json!({
+                "schema": "aster.code.effect-reconciled.v1",
+                "operator_action": "model_self_waive",
+                "reconciled_obligations": ["1:0:0:call-1"],
+            }),
+        }]);
+        assert!(invalid.schema_error.is_some());
+        assert_eq!(invalid.phase, CodingPhase::Done);
+
+        let after_schema_error = fold(vec![
+            Fact {
+                seq: 1,
+                kind: "background.output".into(),
+                key: "bg:bad".into(),
+                cause: None,
+                payload: json!({ "unexpected": true }),
+            },
+            Fact {
+                seq: 2,
+                kind: "effect.reconciled".into(),
+                key: "effect-reconciled:valid".into(),
+                cause: None,
+                payload: json!({
+                    "schema": "aster.code.effect-reconciled.v1",
+                    "operator_action": "user_acknowledged_workspace_state",
+                    "reconciled_obligations": ["1:0:0:call-1"],
+                }),
+            },
+        ]);
+        assert!(after_schema_error.schema_error.is_some());
+        assert_eq!(after_schema_error.phase, CodingPhase::Done);
     }
 }
 

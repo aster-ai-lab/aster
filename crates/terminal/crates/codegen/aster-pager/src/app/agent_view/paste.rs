@@ -63,7 +63,13 @@ impl AgentView {
                 }
                 (InputOutcome::Changed, ClipboardTextInsertion::Inserted)
             }
-            PromptEvent::Ignored => (InputOutcome::Changed, ClipboardTextInsertion::Failed),
+            PromptEvent::Ignored => {
+                self.scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::system(
+                        "Paste exceeds the 8 MiB text draft limit.",
+                    ));
+                (InputOutcome::Changed, ClipboardTextInsertion::Failed)
+            }
         }
     }
     fn reject_shared_queue_image_edit(

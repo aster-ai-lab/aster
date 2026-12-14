@@ -122,6 +122,28 @@
     }
 
     #[test]
+    fn explicit_tool_kind_controls_edit_permission_display() {
+        for (kind, label, expected_title) in [
+            (acp::ToolKind::Edit, "Autoriser", "Allow Edit to /tmp/x.rs?"),
+            (acp::ToolKind::Read, "Keep edit history", "Allow Inspect file?"),
+        ] {
+            let option = acp::PermissionOption::new(
+                acp::PermissionOptionId::new("remember"),
+                label.to_owned(),
+                acp::PermissionOptionKind::AllowAlways,
+            );
+            let mut req = hook_ask_permission_req(
+                serde_json::json!({"file_path": "/tmp/x.rs"}),
+                "Inspect file",
+                vec![option],
+            );
+            req.tool_call.fields.kind = Some(kind);
+            req.tool_call.fields.title = Some("Inspect file".to_owned());
+            assert_eq!(build_permission_display(&req, None, None, false).0, expected_title);
+        }
+    }
+
+    #[test]
     fn hook_ask_is_the_first_description_line_on_every_prompt_shape() {
         let ask_line = "hook 'guard' asks: confirm this";
         for (raw_input, acp_title, options, expected_title, expected_command) in [

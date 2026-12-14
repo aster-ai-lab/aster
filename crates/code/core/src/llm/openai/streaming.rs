@@ -22,6 +22,7 @@ impl OpenAiClient {
             );
             let request_headers = self.request_headers();
 
+            let reset_budget = crate::llm::http::TransientResetBudget::new();
             let streaming_resp = crate::retry::with_retry_cancellable(
                 &self.retry_config,
                 &cancel_token,
@@ -31,6 +32,7 @@ impl OpenAiClient {
                 let request_headers = request_headers.clone();
                 let request = &request;
                 let cancel_token = cancel_token.clone();
+                let reset_budget = &reset_budget;
                 async move {
                     let headers = request_headers
                         .iter()
@@ -49,15 +51,11 @@ impl OpenAiClient {
                             match result {
                                 Ok(r) => r,
                                 Err(e) => {
-                                    return if crate::llm::http::is_retryable_http_failure(&e) {
-                                        AttemptOutcome::Retryable {
-                                            status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                                            body: format!("network error: {e}"),
-                                            retry_after: None,
-                                        }
-                                    } else {
-                                        AttemptOutcome::Fatal(e.context("HTTP request failed"))
-                                    };
+                                    return reset_budget.classify_transport_error(
+                                        e,
+                                        &self.retry_config,
+                                        Some("HTTP request failed"),
+                                    );
                                 }
                             }
                         }

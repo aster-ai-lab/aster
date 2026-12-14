@@ -332,14 +332,34 @@ fn suspend_retry_permit() -> Option<std::sync::Arc<RetryPermitLease>> {
 
 /// Observe retries started directly within `future` without changing retry authority.
 ///
-/// Task-local scope keeps concurrent sessions isolated. Deliberately spawned child
-/// tasks do not inherit the observer; provider retry loops run before their stream
-/// worker is spawned and therefore remain inside this scope.
+/// Task-local scope keeps concurrent sessions isolated. Internal worker spawns
+/// that execute the same turn's provider calls forward this observer explicitly
+/// via [`current_retry_observer`] and [`maybe_with_retry_observer`].
 pub async fn with_retry_observer<F>(observer: RetryObserver, future: F) -> F::Output
 where
     F: std::future::Future,
 {
     RETRY_OBSERVER.scope(observer, future).await
+}
+
+/// Capture the active task-local [`RetryObserver`], if any, so an owned turn
+/// worker or governed model-call task can inherit it across `tokio::spawn`.
+pub(crate) fn current_retry_observer() -> Option<RetryObserver> {
+    RETRY_OBSERVER.try_with(std::sync::Arc::clone).ok()
+}
+
+/// Run `future` with `observer` installed when present, or directly otherwise.
+pub(crate) async fn maybe_with_retry_observer<F>(
+    observer: Option<RetryObserver>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    match observer {
+        Some(observer) => with_retry_observer(observer, future).await,
+        None => future.await,
+    }
 }
 
 fn notify_retry(notice: RetryNotice) {

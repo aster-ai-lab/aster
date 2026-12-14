@@ -655,6 +655,24 @@ impl MutationLedger {
         });
     }
 
+    /// Discharge exact obligation keys covered by a validated host-authorized
+    /// `effect.reconciled` fact whose fact index strictly follows the key's
+    /// latest uncertainty source (and only when `!integrity_invalid`).
+    pub(crate) fn apply_host_reconciled_obligations(
+        &mut self,
+        reconciled: &std::collections::BTreeSet<String>,
+    ) {
+        if reconciled.is_empty() {
+            return;
+        }
+        self.unresolved_tool_effects
+            .retain(|key| !reconciled.contains(key));
+        self.recorded_uncertainties
+            .retain(|key| !reconciled.contains(key));
+        self.open_children
+            .retain(|child| !reconciled.contains(&format!("workspace-child:{}", child.task_id)));
+    }
+
     /// Compare cached claims, including uncertainty, with a projection made
     /// only from validated original receipts. The caller owns log/admission
     /// validation and prefix selection; cached keys or current filesystem

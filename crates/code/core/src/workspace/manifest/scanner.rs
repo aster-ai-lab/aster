@@ -667,23 +667,41 @@ mod cancellation_tests {
     #[cfg(unix)]
     #[test]
     fn completed_command_cleans_up_surviving_descendants() {
+        use std::io::Read;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
         let directory = tempfile::tempdir().unwrap();
-        let leaked = directory.path().join("descendant-leak");
+        let ready = directory.path().join("descendant-ready");
+        let (mut observer, descendant) = UnixStream::pair().unwrap();
+        observer
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let mut command = Command::new("/bin/sh");
-        command.args([
-            "-c",
-            &format!("(sleep 0.30; touch '{}') &", leaked.display()),
-        ]);
-        let started = Instant::now();
+        // A background shell gets /dev/null on stdin, so preserve the socket on fd 3.
+        command
+            .stdin(Stdio::from(OwnedFd::from(descendant)))
+            .args([
+                "-c",
+                r#"exec 3<&0
+                   (: > "$1" && IFS= read -r line <&3) &
+                   until [ -f "$1" ]; do sleep 0.01; done
+                   printf 'leader completed\n'"#,
+                "manifest-cleanup-fixture",
+            ])
+            .arg(&ready);
 
-        let output = command_stdout_cancellable(command, &|| false, Duration::from_secs(1));
-
-        assert!(output.is_some());
-        assert!(started.elapsed() < Duration::from_millis(250));
-        thread::sleep(Duration::from_millis(400));
-        assert!(
-            !leaked.exists(),
-            "a completed manifest command must clean up helper descendants"
+        let (status, stdout) =
+            command_stdout_cancellable(command, &|| false, Duration::from_secs(5))
+                .expect("the surviving descendant must release the stdout pipe");
+        assert!(status.success());
+        assert_eq!(stdout, b"leader completed\n");
+        assert!(ready.is_file(), "the leader must leave a live descendant");
+        assert_eq!(
+            observer
+                .read(&mut [0])
+                .expect("the descendant socket must close"),
+            0
         );
     }
 }

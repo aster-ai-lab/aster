@@ -1405,6 +1405,9 @@ pub(in crate::app::dispatch) fn handle_session_load_failed(
         if let Some(pid) = agent.loading_placeholder_id.take() {
             agent.scrollback.remove_entry(pid);
         }
+        if agent.session.session_id.as_ref() == Some(&session_id) {
+            agent.unbind_session_id();
+        }
         agent.attached_as_viewer = false;
         agent.release_stale_execute_plan_prompt(None);
         agent.pending_extensions_fetch = false;

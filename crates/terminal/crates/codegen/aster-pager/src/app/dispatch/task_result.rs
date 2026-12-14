@@ -1508,6 +1508,54 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             }
             vec![]
         }
+        TaskResult::ReconcileSessionComplete {
+            agent_id,
+            recovered_run,
+            reconciled_count,
+            already_clear,
+        } => {
+            if let Some(agent) = app.agents.get_mut(&agent_id) {
+                if recovered_run && agent.session.state.is_busy() {
+                    agent.session.finish_turn(&mut agent.scrollback);
+                    super::turn::finish_turn_view(
+                        agent,
+                        crate::app::cancel_latency::TurnEnd::Aborted,
+                    );
+                    agent.pending_cancel_resend = None;
+                    agent.prompt_ack = None;
+                }
+                let message = match (recovered_run, already_clear, reconciled_count) {
+                    (false, true, _) => {
+                        "No unresolved effects found in this session. You can continue sending messages."
+                            .to_string()
+                    }
+                    (true, true, _) => {
+                        "Recovered stuck run and verified no unresolved effects remain. You can continue in this session."
+                            .to_string()
+                    }
+                    (true, false, count) => format!(
+                        "Recovered stuck run and reconciled {count} unresolved effect(s) against the current workspace. You can continue in this session."
+                    ),
+                    (false, false, count) => format!(
+                        "Reconciled {count} unresolved effect(s) against the current workspace. You can continue in this session."
+                    ),
+                };
+                agent
+                    .scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::system(message));
+            }
+            vec![]
+        }
+        TaskResult::ReconcileSessionFailed { agent_id, error } => {
+            if let Some(agent) = app.agents.get_mut(&agent_id) {
+                agent
+                    .scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::system(format!(
+                        "Couldn't reconcile session: {error}"
+                    )));
+            }
+            vec![]
+        }
         TaskResult::SessionAgentNameResolved {
             agent_id,
             agent_name,

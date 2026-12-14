@@ -1,0 +1,15 @@
+# model-check-design freeze: spec=CoreToolBudgetClosing.tla config=CoreToolBudgetClosing.cfg at 2026-12-11T14:48Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv d03c173a85d001106ea13b6c33c8b9b01584d20ac37366e510261b36daf4b49a ClosingHasBudgetAuthority
+inv 5a7add2712e3a1af66b968e9d8a78b63e3b0117b8f15fe9d6e67485981a1e027 ClosingToolBypassesRepair
+inv 2d3a4d272cee10156935980e236be9a5fa26d07769b481303c5217d21da904e7 PreparationRequiresAllowance
+const Bound 2
+action Cancel
+action Done
+action FoldTool
+action ReceiveText
+action ReceiveTool
+action RecordDenial
+action Repair
+action Request
+deadlock on

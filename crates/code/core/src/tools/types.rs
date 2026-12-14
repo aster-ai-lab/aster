@@ -341,6 +341,15 @@ pub struct ToolContext {
     /// instead of submitting back into the same lane and deadlocking a
     /// single-concurrency queue.
     inside_tool_queue: bool,
+    /// Remaining wall-clock deadline of the owning Run, propagated so composite
+    /// tools (`task`, `parallel_task`) and deadline-owning leaf tools (`bash`)
+    /// tighten inner budgets strictly below the outer deadline and settle cleanly
+    /// before outer cancellation fires.
+    execution_deadline: Option<std::time::Instant>,
+    /// Configured leaf tool timeout from the owning session, propagated to
+    /// deadline-owning leaf tools (`bash`) so they hit their own clean timeout
+    /// settlement before outer cancellation fires.
+    tool_timeout_ms: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -485,6 +494,8 @@ impl ToolContext {
             capability_context: None,
             invocation_stack: Vec::new(),
             inside_tool_queue: false,
+            execution_deadline: None,
+            tool_timeout_ms: None,
         }
     }
 
@@ -914,6 +925,30 @@ impl ToolContext {
     /// Whether the owning invocation has already been cancelled.
     pub fn is_cancelled(&self) -> bool {
         self.cancellation.is_cancelled()
+    }
+
+    pub(crate) fn with_execution_deadline(mut self, deadline: Option<std::time::Instant>) -> Self {
+        self.execution_deadline = deadline;
+        self
+    }
+
+    pub(crate) fn execution_deadline(&self) -> Option<std::time::Instant> {
+        self.execution_deadline
+    }
+
+    pub(crate) fn remaining_execution_ms(&self) -> Option<u64> {
+        let deadline = self.execution_deadline?;
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        Some(remaining.as_millis().min(u128::from(u64::MAX)) as u64)
+    }
+
+    pub(crate) fn with_tool_timeout_ms(mut self, timeout_ms: Option<u64>) -> Self {
+        self.tool_timeout_ms = timeout_ms;
+        self
+    }
+
+    pub(crate) fn tool_timeout_ms(&self) -> Option<u64> {
+        self.tool_timeout_ms
     }
 
     pub(crate) fn tool_invoker(&self) -> Option<Arc<dyn super::invocation::ToolInvoker>> {

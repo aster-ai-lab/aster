@@ -1,6 +1,61 @@
 use super::*;
 
 #[tokio::test]
+async fn auto_delegation_mutation_is_not_a_parent_narrative_success() {
+    let workspace = tempfile::tempdir().unwrap();
+    let policy = crate::permissions::PermissionPolicy::new().allow_all(&["task", "write"]);
+    let worker = crate::subagent::WorkerAgentSpec::implementer("writer", "Write the guest file")
+        .with_permissions(crate::permissions::PermissionPolicy::new().allow("write"));
+    let client = Arc::new(ScriptedStreamingClient::new(vec![
+        scripted_tool_call_response(
+            "child-write",
+            "write",
+            serde_json::json!({"file_path":"guest.txt", "content":"from the delegated worker"}),
+        ),
+        scripted_text_response("The file is written."),
+        scripted_text_response("The delegated work is complete."),
+    ]));
+    let mut config = test_config();
+    config.memory = Some(crate::memory::MemoryConfig {
+        llm_extraction: false,
+        ..Default::default()
+    });
+    let agent = Agent::from_config(config).await.unwrap();
+    let session = agent
+        .build_session(
+            workspace.path().display().to_string(),
+            client,
+            &SessionOptions::new()
+                .with_session_id("auto-gate")
+                .with_planning_mode(crate::prompts::PlanningMode::Disabled)
+                .with_auto_delegation_enabled(true)
+                .with_continuation(false)
+                .with_worker_agent(worker)
+                .with_permission_policy(policy)
+                .with_completion_policy(crate::harness_loop::CompletionPolicy::ContractEnforced),
+        )
+        .unwrap();
+
+    let result = session.send("Ask @writer to write guest.txt.", None).await;
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("guest.txt")).unwrap(),
+        "from the delegated worker"
+    );
+    let error = result.expect_err("a delegated write without verification must fail the gate");
+    assert!(error.to_string().contains("completion gate:"), "{error}");
+    let facts = crate::fact_control::read_workspace_facts(workspace.path(), session.id()).unwrap();
+    assert!(facts.iter().any(|fact| {
+        fact.kind == "tool.result"
+            && fact.payload["toolCallId"] == "auto-task"
+            && fact.payload["receipt"]["effects"]["changes"]
+                .as_array()
+                .is_some_and(|changes| changes.iter().any(|change| change["path"] == "guest.txt"))
+    }));
+    session.close().await;
+    agent.close().await;
+}
+
+#[tokio::test]
 async fn timed_out_foreground_verifier_allows_the_next_parent_write() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

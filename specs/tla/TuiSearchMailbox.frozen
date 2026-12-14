@@ -1,0 +1,16 @@
+# model-check-design freeze: spec=TuiSearchMailbox.tla config=TuiSearchMailbox.cfg at 2026-12-11T16:27Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 1544bcf6eb95329dd33f6f7932275773721d1e19722ddd40d5140fa78366eaed OnePendingRequest
+inv 74671cae1b748691519e72eb671afe6746fedb547d017decf229cf2aa94b360a PendingRequestHasWake
+inv 9922966a5665db49888bdcb7d920db530cfb628f34335bb66e087a7374971481 AppliedResultWasCurrent
+inv d139e431f2327082656c0a52664471ce60dda40eea447c6ac9a46e6e6d965df3 ClosedMailboxIsEmpty
+const Bound 2
+action ApplyResult
+action Close
+action Done
+action Notify
+action Publish
+action Receive
+action Submit
+action Take
+deadlock on

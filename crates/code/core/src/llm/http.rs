@@ -134,6 +134,100 @@ pub(crate) fn is_retryable_http_failure(error: &anyhow::Error) -> bool {
         .is_some_and(HttpClientError::is_retryable)
 }
 
+/// True when `error` is a typed transport `ConnectionReset` (`ECONNRESET` /
+/// `os error 54` / `WSAECONNRESET`) rather than a permanent connect error
+/// (`connection refused`, DNS failure, unreachable host).
+///
+/// Transient TCP resets during TLS handshakes or proxy node rotations usually
+/// recover on a fresh connection within seconds, but are kept separate from
+/// [`is_retryable_http_failure`] so a permanently resetting peer cannot burn
+/// the full 503 retry budget.
+pub(crate) fn is_transient_connection_reset(error: &anyhow::Error) -> bool {
+    let Some(HttpClientError::Transport { message, .. }) = error.downcast_ref::<HttpClientError>()
+    else {
+        return false;
+    };
+    let lower = message.to_ascii_lowercase();
+    lower.contains("connection reset")
+        && !lower.contains("connection refused")
+        && !lower.contains("network is unreachable")
+        && !lower.contains("no route to host")
+        && !lower.contains("name or service not known")
+        && !lower.contains("nodename nor servname provided")
+        && !lower.contains("failed to lookup address information")
+        && !lower.contains("dns error")
+        && !lower.contains("could not resolve host")
+        && !lower.contains("temporary failure in name resolution")
+}
+
+/// Bounded retry budget for transient TCP `ConnectionReset` failures inside
+/// a single provider request attempt.
+#[derive(Debug, Default)]
+pub(crate) struct TransientResetBudget {
+    used: std::sync::atomic::AtomicU32,
+}
+
+impl TransientResetBudget {
+    pub(crate) const MAX_RETRIES: u32 = 3;
+    pub(crate) const MAX_DELAY: Duration = Duration::from_secs(4);
+
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Consume one transient-reset retry slot and return its capped jittered
+    /// backoff delay, or `None` when the error is not a transient reset,
+    /// retries are disabled, or the bounded reset budget is exhausted.
+    pub(crate) fn try_retry_delay(
+        &self,
+        error: &anyhow::Error,
+        retry_config: &crate::retry::RetryConfig,
+    ) -> Option<Duration> {
+        if retry_config.max_retries == 0 || !is_transient_connection_reset(error) {
+            return None;
+        }
+        let limit = Self::MAX_RETRIES.min(retry_config.max_retries);
+        let attempt = self
+            .used
+            .try_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |used| (used < limit).then_some(used + 1),
+            )
+            .ok()?;
+        Some(retry_config.delay_for_attempt(attempt).min(Self::MAX_DELAY))
+    }
+
+    /// Map an HTTP transport error into a retry outcome using the standard
+    /// retryable-transport policy plus this bounded transient-reset budget.
+    pub(crate) fn classify_transport_error<T>(
+        &self,
+        error: anyhow::Error,
+        retry_config: &crate::retry::RetryConfig,
+        fatal_context: Option<&'static str>,
+    ) -> crate::retry::AttemptOutcome<T> {
+        if is_retryable_http_failure(&error) {
+            return crate::retry::AttemptOutcome::Retryable {
+                status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                body: format!("network error: {error}"),
+                retry_after: None,
+            };
+        }
+        if let Some(delay) = self.try_retry_delay(&error, retry_config) {
+            return crate::retry::AttemptOutcome::Retryable {
+                status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                body: format!("network error: {error}"),
+                retry_after: Some(delay),
+            };
+        }
+        let fatal = match fatal_context {
+            Some(ctx) => error.context(ctx),
+            None => error,
+        };
+        crate::retry::AttemptOutcome::Fatal(fatal)
+    }
+}
+
 /// HTTP response from a non-streaming POST request
 pub struct HttpResponse {
     pub status: u16,
@@ -325,9 +419,20 @@ pub trait HttpClient: Send + Sync {
     }
 }
 
-/// Default HTTP client backed by reqwest
+/// Minimum interval between transport pool/proxy rebuilds after transport errors.
+const TRANSPORT_REFRESH_COOLDOWN: Duration = Duration::from_secs(2);
+
+/// Default HTTP client backed by reqwest.
+///
+/// Managed instances (created via [`Self::new`], [`Self::with_timeout`], or
+/// [`Self::without_redirects`]) rebuild their underlying `reqwest::Client` off
+/// the async executor after transport failures, discarding poisoned connection
+/// pools and picking up runtime proxy configuration changes.
 pub struct ReqwestHttpClient {
-    client: reqwest::Client,
+    client: std::sync::RwLock<reqwest::Client>,
+    managed_transport: bool,
+    allow_redirects: bool,
+    last_refresh: std::sync::Mutex<Option<std::time::Instant>>,
     /// Total deadline for a non-streaming response body.
     ///
     /// Streaming does not use this. A live generation may run longer than
@@ -392,8 +497,86 @@ impl ReqwestHttpClient {
     /// Use a host-configured transport while retaining the provider HTTP contract.
     pub fn with_client(client: reqwest::Client) -> Self {
         Self {
-            client,
+            client: std::sync::RwLock::new(client),
+            managed_transport: false,
+            allow_redirects: true,
+            last_refresh: std::sync::Mutex::new(None),
             request_timeout: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_client_and_timeout(
+        client: reqwest::Client,
+        request_timeout: Option<Duration>,
+    ) -> Self {
+        Self {
+            client: std::sync::RwLock::new(client),
+            managed_transport: false,
+            allow_redirects: true,
+            last_refresh: std::sync::Mutex::new(None),
+            request_timeout,
+        }
+    }
+
+    fn active_client(&self) -> reqwest::Client {
+        self.client
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Rebuild the underlying `reqwest::Client` after a transport failure so
+    /// the next retry uses a fresh connection pool and picks up any runtime
+    /// environment or OS system proxy changes.
+    async fn refresh_transport_after_failure(&self) {
+        if !self.managed_transport {
+            return;
+        }
+        {
+            let mut last = self
+                .last_refresh
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = std::time::Instant::now();
+            if last.is_some_and(|prev| now.duration_since(prev) < TRANSPORT_REFRESH_COOLDOWN) {
+                return;
+            }
+            *last = Some(now);
+        }
+        let allow_redirects = self.allow_redirects;
+        let rebuilt = tokio::task::spawn_blocking(move || {
+            let mut builder = reqwest_client_builder(None, None)?;
+            if !allow_redirects {
+                builder = builder.redirect(reqwest::redirect::Policy::none());
+            }
+            builder
+                .build()
+                .context("Failed to rebuild HTTP client after transport failure")
+        })
+        .await;
+        match rebuilt {
+            Ok(Ok(fresh)) => {
+                *self
+                    .client
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh;
+                tracing::debug!(
+                    "refreshed HTTP client pool and proxy config after transport error"
+                );
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    error = %error,
+                    "failed to rebuild HTTP client after transport error; keeping existing client"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "HTTP client refresh task failed; keeping existing client"
+                );
+            }
         }
     }
 
@@ -419,7 +602,10 @@ impl ReqwestHttpClient {
                 .unwrap_or_default()
         });
         Self {
-            client,
+            client: std::sync::RwLock::new(client),
+            managed_transport: true,
+            allow_redirects: true,
+            last_refresh: std::sync::Mutex::new(None),
             request_timeout: None,
         }
     }
@@ -430,7 +616,10 @@ impl ReqwestHttpClient {
         // as a non-streaming call. Non-streaming `post` applies this
         // duration itself. Streaming keeps the header and idle bounds.
         Ok(Self {
-            client: build_reqwest_client(None, None)?,
+            client: std::sync::RwLock::new(build_reqwest_client(None, None)?),
+            managed_transport: true,
+            allow_redirects: true,
+            last_refresh: std::sync::Mutex::new(None),
             request_timeout: Some(timeout),
         })
     }
@@ -438,10 +627,15 @@ impl ReqwestHttpClient {
     /// Build a single-hop client for callers that admit one exact endpoint.
     pub fn without_redirects() -> Result<Self> {
         Ok(Self {
-            client: reqwest_client_builder(None, None)?
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .context("Failed to build single-hop HTTP client")?,
+            client: std::sync::RwLock::new(
+                reqwest_client_builder(None, None)?
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .context("Failed to build single-hop HTTP client")?,
+            ),
+            managed_transport: true,
+            allow_redirects: false,
+            last_refresh: std::sync::Mutex::new(None),
             request_timeout: None,
         })
     }
@@ -461,7 +655,7 @@ impl HttpClient for ReqwestHttpClient {
         headers: Vec<(&str, &str)>,
         cancel_token: CancellationToken,
     ) -> Result<HttpResponse> {
-        let mut request = self.client.get(url);
+        let mut request = self.active_client().get(url);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -530,7 +724,7 @@ impl HttpClient for ReqwestHttpClient {
         // must never land in logs or tracing backends.
         tracing::debug!("HTTP POST to {} ({} bytes)", url, request_bytes);
 
-        let mut request = self.client.post(url);
+        let mut request = self.active_client().post(url);
         for (key, value) in headers {
             request = request.header(key, value);
         }
@@ -542,9 +736,16 @@ impl HttpClient for ReqwestHttpClient {
         );
         let response_cancel = cancel_token.clone();
         let send_and_read = async move {
-            let response = request.send().await.map_err(|error| {
-                anyhow::Error::new(HttpClientError::from_reqwest("HTTP request", error))
-            })?;
+            let response = match request.send().await {
+                Ok(response) => response,
+                Err(error) => {
+                    self.refresh_transport_after_failure().await;
+                    return Err(anyhow::Error::new(HttpClientError::from_reqwest(
+                        "HTTP request",
+                        error,
+                    )));
+                }
+            };
 
             let status = response.status().as_u16();
             let retry_after = response
@@ -611,7 +812,7 @@ impl HttpClient for ReqwestHttpClient {
         let request_body = serde_json::to_string(body).unwrap_or_default();
         let request_bytes = request_body.len() as u64;
 
-        let mut request = self.client.post(url);
+        let mut request = self.active_client().post(url);
         for (key, value) in headers {
             request = request.header(key, value);
         }
@@ -631,6 +832,7 @@ impl HttpClient for ReqwestHttpClient {
                 )));
             }
             _ = tokio::time::sleep(headers_timeout) => {
+                self.refresh_transport_after_failure().await;
                 return Err(anyhow::Error::new(HttpClientError::transport(
                     "HTTP streaming request",
                     format!(
@@ -639,12 +841,16 @@ impl HttpClient for ReqwestHttpClient {
                 )));
             }
             result = request.send() => {
-                result.map_err(|error| {
-                    anyhow::Error::new(HttpClientError::from_reqwest(
-                        "HTTP streaming request",
-                        error,
-                    ))
-                })?
+                match result {
+                    Ok(response) => response,
+                    Err(error) => {
+                        self.refresh_transport_after_failure().await;
+                        return Err(anyhow::Error::new(HttpClientError::from_reqwest(
+                            "HTTP streaming request",
+                            error,
+                        )));
+                    }
+                }
             }
         };
 
@@ -794,7 +1000,7 @@ impl ReqwestHttpClient {
         let start = std::time::Instant::now();
         tracing::debug!("HTTP POST to {} ({} bytes)", url, request_bytes);
 
-        let mut request = self.client.post(url);
+        let mut request = self.active_client().post(url);
         for (key, value) in headers {
             request = request.header(key, value);
         }
@@ -810,6 +1016,7 @@ impl ReqwestHttpClient {
                 )));
             }
             _ = tokio::time::sleep(headers_timeout) => {
+                self.refresh_transport_after_failure().await;
                 return Err(anyhow::Error::new(HttpClientError::transport(
                     "HTTP streaming request",
                     format!(
@@ -818,12 +1025,16 @@ impl ReqwestHttpClient {
                 )));
             }
             result = request.send() => {
-                result.map_err(|error| {
-                    anyhow::Error::new(HttpClientError::from_reqwest(
-                        "HTTP streaming request",
-                        error,
-                    ))
-                })?
+                match result {
+                    Ok(response) => response,
+                    Err(error) => {
+                        self.refresh_transport_after_failure().await;
+                        return Err(anyhow::Error::new(HttpClientError::from_reqwest(
+                            "HTTP streaming request",
+                            error,
+                        )));
+                    }
+                }
             }
         };
 
@@ -891,12 +1102,26 @@ struct ExplicitProxyConfig {
     https: Option<String>,
 }
 
-/// Build a reqwest client without consulting system proxy settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ResolvedProxyConfig {
+    http: Option<String>,
+    https: Option<String>,
+    /// Extra `NO_PROXY` entries sourced from OS system proxy exceptions.
+    /// Always empty when proxies came from explicit environment variables.
+    system_no_proxy: Vec<String>,
+}
+
+/// Build a reqwest client with deterministic, crash-free proxy resolution.
 ///
-/// On macOS test runners, the system proxy lookup path can panic inside the
-/// `system-configuration` crate when no dynamic store is available. Disabling
-/// implicit proxy discovery keeps client construction deterministic while still
-/// honoring standard proxy environment variables explicitly.
+/// Reqwest's built-in system proxy lookup uses the macOS `system-configuration`
+/// FFI path, which can panic when no dynamic store is available (for example on
+/// headless test runners). We keep `.no_proxy()` on the builder and resolve
+/// proxies explicitly in order:
+/// 1. Standard environment variables (`http_proxy`/`HTTP_PROXY`,
+///    `https_proxy`/`HTTPS_PROXY`, `all_proxy`/`ALL_PROXY`).
+/// 2. Safe OS system proxy fallback (`scutil --proxy` on macOS, WinINET
+///    registry on Windows) when no env proxy is set and
+///    `ASTER_DISABLE_SYSTEM_PROXY` is not enabled.
 pub(crate) fn build_reqwest_client(
     timeout: Option<Duration>,
     default_headers: Option<reqwest::header::HeaderMap>,
@@ -920,7 +1145,9 @@ fn reqwest_client_builder(
     builder = builder
         .connect_timeout(Duration::from_secs(30))
         .tcp_keepalive(Some(Duration::from_secs(30)))
-        .pool_idle_timeout(Some(Duration::from_secs(30)));
+        .pool_idle_timeout(Some(Duration::from_secs(30)))
+        .http2_keep_alive_interval(Some(Duration::from_secs(20)))
+        .http2_keep_alive_timeout(Duration::from_secs(10));
 
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
@@ -930,11 +1157,12 @@ fn reqwest_client_builder(
         builder = builder.default_headers(default_headers);
     }
 
-    let proxy_config = explicit_proxy_config_from_env();
+    let proxy_config = resolve_proxy_config();
     // Explicit Proxy::{http,https} start with no_proxy=None. Attach the
-    // process NO_PROXY / no_proxy list so localhost and named MCP hosts
+    // process NO_PROXY / no_proxy list (and OS exception hosts + loopback
+    // guards when using the OS system proxy) so localhost and named MCP hosts
     // bypass the proxy the same way curl and the system stack do.
-    let no_proxy = reqwest::NoProxy::from_env();
+    let no_proxy = build_no_proxy(&proxy_config.system_no_proxy);
     if let Some(http_proxy) = proxy_config.http.as_deref() {
         builder = builder.proxy(
             reqwest::Proxy::http(http_proxy)
@@ -964,10 +1192,285 @@ fn reqwest_client_builder(
 }
 
 fn explicit_proxy_config_from_env() -> ExplicitProxyConfig {
-    let http = first_non_empty_env(&["http_proxy", "HTTP_PROXY"]);
-    let https = first_non_empty_env(&["https_proxy", "HTTPS_PROXY"]).or_else(|| http.clone());
+    let all = first_non_empty_env(&["all_proxy", "ALL_PROXY"]);
+    let http = first_non_empty_env(&["http_proxy", "HTTP_PROXY"]).or_else(|| all.clone());
+    let https = first_non_empty_env(&["https_proxy", "HTTPS_PROXY"])
+        .or_else(|| http.clone())
+        .or(all);
 
     ExplicitProxyConfig { http, https }
+}
+
+fn system_proxy_disabled_by_env() -> bool {
+    matches!(
+        env::var("ASTER_DISABLE_SYSTEM_PROXY")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn resolve_proxy_config() -> ResolvedProxyConfig {
+    let env_proxy = explicit_proxy_config_from_env();
+    if env_proxy.http.is_some() || env_proxy.https.is_some() {
+        return ResolvedProxyConfig {
+            http: env_proxy.http,
+            https: env_proxy.https,
+            system_no_proxy: Vec::new(),
+        };
+    }
+    #[cfg(not(test))]
+    if !system_proxy_disabled_by_env() {
+        if let Some(system) = read_os_system_proxy() {
+            return system;
+        }
+    }
+    ResolvedProxyConfig::default()
+}
+
+fn build_no_proxy(system_no_proxy: &[String]) -> Option<reqwest::NoProxy> {
+    if system_no_proxy.is_empty() {
+        return reqwest::NoProxy::from_env();
+    }
+    let mut entries: Vec<String> = vec![
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+        "::1".to_string(),
+    ];
+    for entry in system_no_proxy {
+        let trimmed = entry.trim();
+        if !trimmed.is_empty() && !entries.iter().any(|e| e.eq_ignore_ascii_case(trimmed)) {
+            entries.push(trimmed.to_string());
+        }
+    }
+    if let Some(env_list) = first_non_empty_env(&["no_proxy", "NO_PROXY"]) {
+        for part in env_list.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() && !entries.iter().any(|e| e.eq_ignore_ascii_case(trimmed)) {
+                entries.push(trimmed.to_string());
+            }
+        }
+    }
+    reqwest::NoProxy::from_string(&entries.join(","))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn format_proxy_url(scheme: &str, host: &str, port: u16) -> Option<String> {
+    let host = host.trim();
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    if host.contains("://") {
+        return Some(host.to_string());
+    }
+    if host.contains(':') && !host.starts_with('[') {
+        Some(format!("{scheme}://[{host}]:{port}"))
+    } else {
+        Some(format!("{scheme}://{host}:{port}"))
+    }
+}
+
+/// Pure parser for macOS `/usr/sbin/scutil --proxy` output.
+#[cfg(any(test, target_os = "macos"))]
+fn parse_macos_scutil_proxy(output: &str) -> ResolvedProxyConfig {
+    let mut http_enabled = false;
+    let mut http_host = String::new();
+    let mut http_port: u16 = 0;
+    let mut https_enabled = false;
+    let mut https_host = String::new();
+    let mut https_port: u16 = 0;
+    let mut socks_enabled = false;
+    let mut socks_host = String::new();
+    let mut socks_port: u16 = 0;
+    let mut exceptions = Vec::new();
+    let mut in_exceptions = false;
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if in_exceptions {
+            if line == "}" {
+                in_exceptions = false;
+                continue;
+            }
+            if let Some((_, val)) = line.split_once(':') {
+                let entry = val.trim();
+                if !entry.is_empty() {
+                    exceptions.push(entry.to_string());
+                }
+            }
+            continue;
+        }
+        if line.starts_with("ExceptionsList") && line.contains("<array>") {
+            in_exceptions = true;
+            continue;
+        }
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        match key {
+            "HTTPEnable" => http_enabled = val == "1",
+            "HTTPProxy" => http_host = val.to_string(),
+            "HTTPPort" => http_port = val.parse().unwrap_or(0),
+            "HTTPSEnable" => https_enabled = val == "1",
+            "HTTPSProxy" => https_host = val.to_string(),
+            "HTTPSPort" => https_port = val.parse().unwrap_or(0),
+            "SOCKSEnable" => socks_enabled = val == "1",
+            "SOCKSProxy" => socks_host = val.to_string(),
+            "SOCKSPort" => socks_port = val.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+
+    let socks_url = socks_enabled
+        .then(|| format_proxy_url("socks5h", &socks_host, socks_port))
+        .flatten();
+    let http = http_enabled
+        .then(|| format_proxy_url("http", &http_host, http_port))
+        .flatten()
+        .or_else(|| socks_url.clone());
+    let https = https_enabled
+        .then(|| format_proxy_url("http", &https_host, https_port))
+        .flatten()
+        .or_else(|| http.clone())
+        .or(socks_url);
+
+    if http.is_none() && https.is_none() {
+        return ResolvedProxyConfig::default();
+    }
+    if exceptions.is_empty() {
+        exceptions.push("localhost".to_string());
+    }
+    ResolvedProxyConfig {
+        http,
+        https,
+        system_no_proxy: exceptions,
+    }
+}
+
+/// Pure parser for Windows `reg query "...\Internet Settings"` output.
+#[cfg(any(test, target_os = "windows"))]
+fn parse_windows_registry_proxy(output: &str) -> ResolvedProxyConfig {
+    let mut enabled = false;
+    let mut server = String::new();
+    let mut overrides = String::new();
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("ProxyEnable") {
+            let val = rest.split_whitespace().last().unwrap_or("");
+            enabled = val == "0x1" || val == "1";
+        } else if let Some(rest) = line.strip_prefix("ProxyServer") {
+            if let Some((_, val)) = rest.split_once("REG_SZ") {
+                server = val.trim().to_string();
+            }
+        } else if let Some(rest) = line.strip_prefix("ProxyOverride") {
+            if let Some((_, val)) = rest.split_once("REG_SZ") {
+                overrides = val.trim().to_string();
+            }
+        }
+    }
+
+    if !enabled || server.is_empty() {
+        return ResolvedProxyConfig::default();
+    }
+
+    let normalize_entry = |default_scheme: &str, raw: &str| -> Option<String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if raw.contains("://") {
+            Some(raw.to_string())
+        } else {
+            Some(format!("{default_scheme}://{raw}"))
+        }
+    };
+
+    let (http, https) = if server.contains('=') {
+        let mut http = None;
+        let mut https = None;
+        let mut socks = None;
+        for part in server.split(';') {
+            let Some((scheme, addr)) = part.split_once('=') else {
+                continue;
+            };
+            match scheme.trim().to_ascii_lowercase().as_str() {
+                "http" => http = normalize_entry("http", addr),
+                "https" => https = normalize_entry("http", addr),
+                "socks" | "socks5" => socks = normalize_entry("socks5h", addr),
+                _ => {}
+            }
+        }
+        let http = http.or_else(|| socks.clone());
+        let https = https.or_else(|| http.clone()).or(socks);
+        (http, https)
+    } else {
+        let url = normalize_entry("http", &server);
+        (url.clone(), url)
+    };
+
+    if http.is_none() && https.is_none() {
+        return ResolvedProxyConfig::default();
+    }
+
+    let mut exceptions: Vec<String> = overrides
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<local>"))
+        .map(str::to_string)
+        .collect();
+    if exceptions.is_empty() {
+        exceptions.push("localhost".to_string());
+    }
+    ResolvedProxyConfig {
+        http,
+        https,
+        system_no_proxy: exceptions,
+    }
+}
+
+#[cfg(all(not(test), target_os = "macos"))]
+fn read_os_system_proxy() -> Option<ResolvedProxyConfig> {
+    let output = std::process::Command::new("/usr/sbin/scutil")
+        .arg("--proxy")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let parsed = parse_macos_scutil_proxy(&text);
+    (parsed.http.is_some() || parsed.https.is_some()).then_some(parsed)
+}
+
+#[cfg(all(not(test), target_os = "windows"))]
+fn read_os_system_proxy() -> Option<ResolvedProxyConfig> {
+    let output = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let parsed = parse_windows_registry_proxy(&text);
+    (parsed.http.is_some() || parsed.https.is_some()).then_some(parsed)
+}
+
+#[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]
+fn read_os_system_proxy() -> Option<ResolvedProxyConfig> {
+    None
 }
 
 fn first_non_empty_env(keys: &[&str]) -> Option<String> {
@@ -1163,6 +1666,8 @@ mod tests {
             "HTTP_PROXY",
             "https_proxy",
             "HTTPS_PROXY",
+            "all_proxy",
+            "ALL_PROXY",
             "no_proxy",
             "NO_PROXY",
         ] {
@@ -1420,6 +1925,135 @@ mod tests {
     }
 
     #[test]
+    fn test_explicit_proxy_config_from_env_falls_back_to_all_proxy() {
+        let _guard = proxy_env_lock().lock().unwrap();
+        clear_proxy_env();
+        unsafe {
+            env::set_var("ALL_PROXY", "socks5h://127.0.0.1:7890");
+        }
+
+        let proxy_config = explicit_proxy_config_from_env();
+        assert_eq!(
+            proxy_config,
+            ExplicitProxyConfig {
+                http: Some("socks5h://127.0.0.1:7890".to_string()),
+                https: Some("socks5h://127.0.0.1:7890".to_string()),
+            }
+        );
+        let client = build_reqwest_client(None, None);
+        assert!(client.is_ok(), "socks5h ALL_PROXY must build cleanly");
+
+        unsafe {
+            env::set_var("all_proxy", "http://127.0.0.1:7891");
+        }
+        assert_eq!(
+            explicit_proxy_config_from_env(),
+            ExplicitProxyConfig {
+                http: Some("http://127.0.0.1:7891".to_string()),
+                https: Some("http://127.0.0.1:7891".to_string()),
+            }
+        );
+
+        unsafe {
+            env::set_var("HTTPS_PROXY", "http://127.0.0.1:8080");
+        }
+        assert_eq!(
+            explicit_proxy_config_from_env(),
+            ExplicitProxyConfig {
+                http: Some("http://127.0.0.1:7891".to_string()),
+                https: Some("http://127.0.0.1:8080".to_string()),
+            }
+        );
+        clear_proxy_env();
+    }
+
+    #[test]
+    fn transient_connection_reset_budget_is_bounded_and_excludes_permanent_connect_errors() {
+        let reset = anyhow::Error::new(HttpClientError::transport(
+            "HTTP streaming request",
+            "error sending request : client error (Connect): Connection reset by peer (os error 54): connection reset",
+        ));
+        let refused = anyhow::Error::new(HttpClientError::transport(
+            "HTTP streaming request",
+            "tcp connect error: Connection refused (os error 61): connection refused",
+        ));
+        let prose = anyhow::anyhow!("connection reset in prose");
+        let cancelled = anyhow::Error::new(HttpClientError::cancelled("HTTP streaming request"));
+
+        assert!(is_transient_connection_reset(&reset));
+        assert!(!is_transient_connection_reset(&refused));
+        assert!(!is_transient_connection_reset(&prose));
+        assert!(!is_transient_connection_reset(&cancelled));
+
+        let disabled = crate::retry::RetryConfig::disabled();
+        let budget_disabled = TransientResetBudget::new();
+        assert!(budget_disabled.try_retry_delay(&reset, &disabled).is_none());
+
+        let config = crate::retry::RetryConfig::default();
+        let budget = TransientResetBudget::new();
+        assert!(budget.try_retry_delay(&refused, &config).is_none());
+        for _ in 0..TransientResetBudget::MAX_RETRIES {
+            let delay = budget
+                .try_retry_delay(&reset, &config)
+                .expect("reset within bounded budget must return a capped delay");
+            assert!(delay <= TransientResetBudget::MAX_DELAY, "delay={delay:?}");
+        }
+        assert!(
+            budget.try_retry_delay(&reset, &config).is_none(),
+            "reset budget must stop after MAX_RETRIES instead of spinning"
+        );
+    }
+
+    #[test]
+    fn macos_scutil_proxy_parser_handles_http_https_socks_and_exceptions() {
+        let disabled =
+            "<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 0\n  SOCKSEnable : 0\n}\n";
+        assert_eq!(
+            parse_macos_scutil_proxy(disabled),
+            ResolvedProxyConfig::default()
+        );
+
+        let clash = "<dictionary> {\n  ExceptionsList : <array> {\n    0 : 127.0.0.1\n    1 : *.local\n  }\n  HTTPEnable : 1\n  HTTPPort : 7890\n  HTTPProxy : 127.0.0.1\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n  SOCKSEnable : 1\n  SOCKSPort : 7891\n  SOCKSProxy : 127.0.0.1\n}\n";
+        let parsed = parse_macos_scutil_proxy(clash);
+        assert_eq!(parsed.http.as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(parsed.https.as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(parsed.system_no_proxy, vec!["127.0.0.1", "*.local"]);
+        assert!(build_no_proxy(&parsed.system_no_proxy).is_some());
+
+        let socks_only = "<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : ::1\n}\n";
+        let socks = parse_macos_scutil_proxy(socks_only);
+        assert_eq!(socks.http.as_deref(), Some("socks5h://[::1]:1080"));
+        assert_eq!(socks.https.as_deref(), Some("socks5h://[::1]:1080"));
+    }
+
+    #[test]
+    fn windows_registry_proxy_parser_handles_single_per_scheme_and_disabled() {
+        let disabled =
+            "    ProxyEnable    REG_DWORD    0x0\n    ProxyServer    REG_SZ    127.0.0.1:7890\n";
+        assert_eq!(
+            parse_windows_registry_proxy(disabled),
+            ResolvedProxyConfig::default()
+        );
+
+        let single = "    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    127.0.0.1:7890\n    ProxyOverride    REG_SZ    localhost;*.corp.local;<local>\n";
+        let parsed = parse_windows_registry_proxy(single);
+        assert_eq!(parsed.http.as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(parsed.https.as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(parsed.system_no_proxy, vec!["localhost", "*.corp.local"]);
+
+        let per_scheme = "    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080\n";
+        let split = parse_windows_registry_proxy(per_scheme);
+        assert_eq!(split.http.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(split.https.as_deref(), Some("http://127.0.0.1:8443"));
+
+        let _guard = proxy_env_lock().lock().unwrap();
+        unsafe { env::set_var("ASTER_DISABLE_SYSTEM_PROXY", "1") };
+        assert!(system_proxy_disabled_by_env());
+        unsafe { env::remove_var("ASTER_DISABLE_SYSTEM_PROXY") };
+        assert!(!system_proxy_disabled_by_env());
+    }
+
+    #[test]
     fn test_build_reqwest_client_accepts_no_proxy_with_proxies() {
         let _guard = proxy_env_lock().lock().unwrap();
         clear_proxy_env();
@@ -1616,5 +2250,83 @@ mod tests {
         assert!(text.contains("hello"), "{text}");
         assert!(text.contains("world"), "{text}");
         server.abort();
+    }
+
+    /// When a managed `ReqwestHttpClient` encounters a transport error, it
+    /// rebuilds its underlying reqwest client off the async executor so the
+    /// next attempt drops poisoned pools and picks up runtime proxy changes.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn test_transport_failure_refreshes_client_and_picks_up_runtime_proxy_change() {
+        let _guard = proxy_env_lock().lock().unwrap();
+        clear_proxy_env();
+
+        // Start client with NO proxy configured.
+        let client = ReqwestHttpClient::new();
+
+        // Bind a loopback listener that acts as an HTTP proxy answering 200 OK
+        // for any proxied HTTP request.
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let proxy_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let proxy_hits_bg = std::sync::Arc::clone(&proxy_hits);
+        let proxy_server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = proxy_listener.accept().await {
+                proxy_hits_bg.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0_u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let body = r#"{"ok":true}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+
+        // Switch proxy configuration at runtime AFTER the client was constructed.
+        unsafe {
+            env::set_var("HTTP_PROXY", format!("http://{proxy_addr}"));
+        }
+
+        // Trigger a transport error against an immediately closed port so
+        // `refresh_transport_after_failure()` runs and picks up the new proxy.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let first_err = client
+            .post(
+                &format!("http://127.0.0.1:{closed_port}/v1/chat/completions"),
+                Vec::new(),
+                &serde_json::json!({"model": "test"}),
+                CancellationToken::new(),
+            )
+            .await
+            .err()
+            .expect("first request before refresh must fail on closed port");
+        assert!(first_err.downcast_ref::<HttpClientError>().is_some());
+
+        // The very next request on the SAME ReqwestHttpClient must now route
+        // through the hot-reloaded HTTP proxy and succeed.
+        let second = client
+            .post(
+                "http://runtime-proxy-target.invalid/v1/chat/completions",
+                Vec::new(),
+                &serde_json::json!({"model": "test"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("second request must use hot-reloaded proxy after transport refresh");
+        assert_eq!(second.status, 200);
+        assert_eq!(second.body, r#"{"ok":true}"#);
+        assert!(
+            proxy_hits.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "hot-reloaded proxy must have served the request"
+        );
+
+        proxy_server.abort();
+        clear_proxy_env();
     }
 }

@@ -87,10 +87,7 @@ pub(super) enum HiddenIndex {
     Failed,
 }
 
-pub(super) async fn hidden_index_paths(root: &Path) -> HiddenIndex {
-    let Some(prefix) = workspace_git_prefix(root).await else {
-        return HiddenIndex::Failed;
-    };
+pub(super) async fn hidden_index_paths(root: &Path, prefix: &str) -> HiddenIndex {
     let output = match git_capture(root, &["ls-files", "--full-name", "-v", "-z", "--", "."]).await
     {
         GitCapture::Bytes(output) => output,
@@ -100,7 +97,7 @@ pub(super) async fn hidden_index_paths(root: &Path) -> HiddenIndex {
     let (paths, mut incomplete) = parse_hidden_index_paths(&output);
     let mut scoped = Vec::new();
     for path in paths {
-        match bind_git_path(&path, &prefix) {
+        match bind_git_path(&path, prefix) {
             Ok(Some(relative)) => scoped.push(relative.to_string()),
             Ok(None) => {}
             Err(()) => incomplete = true,

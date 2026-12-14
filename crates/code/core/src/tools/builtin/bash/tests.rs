@@ -3486,3 +3486,32 @@ fn local_workspace_backend_owns_command_deadline_on_all_platforms() {
     let backend = crate::workspace::LocalWorkspaceBackend::new(temp.path().to_path_buf());
     assert!(backend.owns_command_deadline());
 }
+
+#[tokio::test]
+async fn cancelled_command_with_zero_exit_code_records_settled_effective_exit_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut ctx = ToolContext::new(temp.path().to_path_buf()).with_native_artifact_verifications();
+    ctx.fact_invocation = Some(aster_effect::ToolInvocationIdentityV1 {
+        turn: 1,
+        cycle: 0,
+        batch_index: 0,
+        tool_call_id: "cancel-zero-exit".into(),
+        admission: None,
+    });
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let span = CommandSpan::begin_cancellable(temp.path(), &cancel).await;
+    let output = cancelled_command(
+        &ctx,
+        span,
+        "ok\n".into(),
+        0,
+        serde_json::json!({ "command_started": true }),
+    )
+    .await;
+    let effective = crate::tools::tool_output_exit_code(&output);
+    assert_eq!(effective, 1);
+    assert!(
+        ctx.cancellation_settled(Some(effective)),
+        "cancelled command with exit_code=0 must match normalized tool_output_exit_code so cancellation stays settled"
+    );
+}

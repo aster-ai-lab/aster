@@ -952,6 +952,14 @@ impl LlmClient for LlmInvoker {
         self.take_queue_wait()
     }
 
+    fn take_last_stream_error(&self) -> Option<anyhow::Error> {
+        self.inner.take_last_stream_error()
+    }
+
+    fn has_distinct_non_streaming_fallback(&self) -> bool {
+        self.inner.has_distinct_non_streaming_fallback()
+    }
+
     fn fork_for_session(&self, session_id: &str) -> Option<Arc<dyn LlmClient>> {
         self.inner
             .fork_for_session(session_id)

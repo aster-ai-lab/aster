@@ -5,6 +5,8 @@
 //! Keeping them outside `evaluation` lets Advanced evaluation stay optional
 //! without forcing digest callers into that module graph.
 
+use std::io::BufWriter;
+
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -16,18 +18,29 @@ pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
 
 /// Domain-separated SHA-256 digest encoded as `sha256:<hex>`.
 pub fn digest_bytes(domain: &str, bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(domain.as_bytes());
-    hasher.update([0]);
+    let mut hasher = domain_hasher(domain);
     hasher.update(bytes);
     let digest = hasher.finalize();
     format!("sha256:{digest:x}")
 }
 
-/// JSON-serialize `value` then digest the bytes under `domain`.
+/// Digest the compact JSON encoding of `value` under `domain`.
 pub fn digest_json<T: Serialize>(domain: &str, value: &T) -> Result<String, serde_json::Error> {
-    let bytes = serde_json::to_vec(value)?;
-    Ok(digest_bytes(domain, &bytes))
+    // Coalesce small serializer writes without retaining the whole document.
+    let mut writer = BufWriter::with_capacity(128, domain_hasher(domain));
+    serde_json::to_writer(&mut writer, value)?;
+    let digest = writer
+        .into_inner()
+        .map_err(|error| serde_json::Error::io(error.into_error()))?
+        .finalize();
+    Ok(format!("sha256:{digest:x}"))
+}
+
+fn domain_hasher(domain: &str) -> Sha256 {
+    let mut hasher = Sha256::new();
+    hasher.update(domain.as_bytes());
+    hasher.update([0]);
+    hasher
 }
 
 /// Reject digests that are not lowercase `sha256:` + 64 hex characters.
@@ -48,6 +61,10 @@ pub fn validate_digest(value: &str) -> Result<(), InvalidDigest> {
 /// Marker error for an ill-formed `sha256:<hex>` digest string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidDigest;
+
+#[cfg(test)]
+#[path = "content_digest_tests.rs"]
+mod compatibility_tests;
 
 #[cfg(test)]
 mod tests {

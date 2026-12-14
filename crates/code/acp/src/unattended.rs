@@ -327,6 +327,7 @@ pub(crate) struct AttemptFacts {
     pub(crate) failed: bool,
     pub(crate) last_error: Option<String>,
     pub(crate) provider_failure: Option<aster_core::llm::RetryableProviderFailure>,
+    pub(crate) reconciliation: Option<aster_core::harness_loop::ToolEffectUnresolved>,
 }
 
 /// Decide the next host-admission cycle from the stream that just ended.
@@ -423,9 +424,11 @@ pub(crate) fn note_event(progress: &mut RunProgress, facts: &mut AttemptFacts, e
         }
         AgentEvent::ToolEffectUnresolved { error } => {
             progress.error_count += 1;
-            progress.remember_error(&error.to_string());
+            let rendered = error.to_string();
+            progress.remember_error(&rendered);
             facts.failed = true;
-            facts.last_error = Some(error.to_string());
+            facts.last_error = Some(rendered);
+            facts.reconciliation = Some(error.clone());
         }
         AgentEvent::Error { message }
         | AgentEvent::RunCloseBlocked { message }

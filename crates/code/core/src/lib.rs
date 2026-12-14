@@ -295,6 +295,7 @@ pub use event_protocol::{
     run_event_envelope_v1, AgentEventProjectionV1, EventEnvelopeV1, EventProtocolError,
     AGENT_EVENT_TYPES_V1, EVENT_ENVELOPE_V1_VERSION,
 };
+pub use fact_control::EffectReconciliationReport;
 #[doc(hidden)]
 pub use harness_evidence::{
     HarnessEvidenceError, ModelInputKindV1, ModelInputSnapshotV1, ModelPresentationApplicationV1,

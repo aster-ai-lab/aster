@@ -9,6 +9,27 @@ pub(super) enum GoalStatusPresentation {
     Progress,
 }
 
+/// Non-blocking drain handle for a session's provider retry notification forwarder.
+///
+/// Signals completion via a oneshot so awaiting `finish()` flushes queued notices
+/// and exits promptly even if a detached child task is still unwinding its clone
+/// of the observer.
+pub(super) struct ProviderRetryForwarder {
+    done_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl ProviderRetryForwarder {
+    pub(super) async fn finish(self) {
+        if let Some(done_tx) = self.done_tx {
+            let _ = done_tx.send(());
+        }
+        if let Some(task) = self.task {
+            let _ = task.await;
+        }
+    }
+}
+
 impl AsterCodeAgent {
     pub(super) fn announce_session_usage(&self, session_id: &str, session: &AgentSession) {
         let Some(client) = self.client.borrow().as_ref().map(Rc::downgrade) else {
@@ -65,29 +86,61 @@ impl AsterCodeAgent {
     pub(super) fn provider_retry_forwarder(
         &self,
         session_id: &acp::SessionId,
-    ) -> (aster_core::llm::RetryObserver, tokio::task::JoinHandle<()>) {
+    ) -> (aster_core::llm::RetryObserver, ProviderRetryForwarder) {
+        let Some(client) = self.client.borrow().clone() else {
+            return (
+                std::sync::Arc::new(|_| {}),
+                ProviderRetryForwarder {
+                    done_tx: None,
+                    task: None,
+                },
+            );
+        };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
         let observer: aster_core::llm::RetryObserver = std::sync::Arc::new(move |notice| {
             let _ = sender.send(notice);
         });
-        let client = self.client.borrow().clone();
         let session_id = session_id.clone();
         let meta = self.notification_meta(&session_id);
-        let forwarder = tokio::task::spawn_local(async move {
-            while let Some(notice) = receiver.recv().await {
-                let Some(client) = client.as_ref() else {
-                    return;
-                };
-                send_session_update(
-                    client,
-                    &session_id,
-                    meta.clone(),
-                    provider_retry_update(notice),
-                )
-                .await;
+        let task = tokio::task::spawn_local(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    notice = receiver.recv() => {
+                        let Some(notice) = notice else {
+                            break;
+                        };
+                        send_session_update(
+                            &client,
+                            &session_id,
+                            meta.clone(),
+                            provider_retry_update(notice),
+                        )
+                        .await;
+                    }
+                    _ = &mut done_rx => {
+                        while let Ok(notice) = receiver.try_recv() {
+                            send_session_update(
+                                &client,
+                                &session_id,
+                                meta.clone(),
+                                provider_retry_update(notice),
+                            )
+                            .await;
+                        }
+                        break;
+                    }
+                }
             }
         });
-        (observer, forwarder)
+        (
+            observer,
+            ProviderRetryForwarder {
+                done_tx: Some(done_tx),
+                task: Some(task),
+            },
+        )
     }
 
     pub(super) async fn emit(&self, notification: acp::SessionNotification) {

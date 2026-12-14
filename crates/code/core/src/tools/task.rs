@@ -213,11 +213,32 @@ struct ScopedTaskExecution<'a> {
     parent_session_id: Option<&'a str>,
     emit_start: bool,
     parent_cancellation: Option<&'a CancellationToken>,
+    parent_execution_deadline: Option<std::time::Instant>,
     admitted_capability_subtask: Option<crate::capability::AgentCapabilitySubtask>,
     /// Pre-reserved A1 content lease (background path admits before Start).
     content_lease: Option<InFlightTaskContentLease>,
     parallel_lifecycle: Option<Arc<ParallelTaskLifecycle>>,
     terminal_persistence: Option<&'a crate::agent_api::SessionPersistenceContext>,
+}
+
+/// Tighten a child run's wall-clock budget strictly below the parent's
+/// remaining execution deadline so the child finishes its own tool settlement
+/// and fact log before the parent's outer deadline cancels it mid-flight.
+pub(crate) fn tighten_child_execution_budget_ms(
+    inherited_ms: Option<u64>,
+    parent_remaining_ms: Option<u64>,
+) -> Option<u64> {
+    let Some(rem) = parent_remaining_ms else {
+        return inherited_ms;
+    };
+    let child_cap = if rem > 20_000 {
+        rem - 10_000
+    } else if rem > 1_000 {
+        (rem * 3 / 4).max(1)
+    } else {
+        rem.saturating_sub(1).max(1)
+    };
+    Some(inherited_ms.map_or(child_cap, |inherited| inherited.min(child_cap)))
 }
 
 /// Coordinates terminal lifecycle events for one bounded parallel fan-out.
@@ -768,6 +789,7 @@ impl TaskExecutor {
             None,
             None,
             None,
+            None,
         )
         .await
     }
@@ -802,6 +824,7 @@ impl TaskExecutor {
         event_tx: Option<broadcast::Sender<AgentEvent>>,
         parent_session_id: Option<&str>,
         parent_cancellation: Option<&CancellationToken>,
+        parent_execution_deadline: Option<std::time::Instant>,
     ) -> Result<TaskResult> {
         self.execute_with_task_id_scoped(
             task_id,
@@ -811,6 +834,7 @@ impl TaskExecutor {
                 parent_session_id,
                 emit_start: true,
                 parent_cancellation,
+                parent_execution_deadline,
                 admitted_capability_subtask: None,
                 content_lease: None,
                 parallel_lifecycle: None,
@@ -834,6 +858,7 @@ impl TaskExecutor {
             event_tx,
             parent_session_id,
             parent_cancellation,
+            None,
         )
         .await
     }
@@ -858,6 +883,7 @@ impl TaskExecutor {
                 parent_session_id,
                 emit_start,
                 parent_cancellation: self.parent_cancellation.as_ref(),
+                parent_execution_deadline: None,
                 admitted_capability_subtask: None,
                 content_lease: None,
                 parallel_lifecycle: None,
@@ -878,6 +904,7 @@ impl TaskExecutor {
             parent_session_id,
             emit_start,
             parent_cancellation,
+            parent_execution_deadline,
             admitted_capability_subtask,
             content_lease,
             parallel_lifecycle,
@@ -934,6 +961,7 @@ impl TaskExecutor {
             parent_session_id,
             emit_start,
             cancel_token.clone(),
+            parent_execution_deadline,
             capability_runtime,
             parallel_lifecycle,
             terminal_persistence,
@@ -967,6 +995,7 @@ impl TaskExecutor {
         parent_session_id: Option<&str>,
         emit_start: bool,
         cancel_token: CancellationToken,
+        parent_execution_deadline: Option<std::time::Instant>,
         capability_runtime: Option<crate::capability::AgentCapabilityRuntime>,
         parallel_lifecycle: Option<Arc<ParallelTaskLifecycle>>,
         terminal_persistence: Option<&crate::agent_api::SessionPersistenceContext>,
@@ -990,6 +1019,7 @@ impl TaskExecutor {
             parent_session_id,
             emit_start,
             cancel_token,
+            parent_execution_deadline,
             capability_runtime,
             parallel_lifecycle,
             terminal_persistence,
@@ -1015,6 +1045,7 @@ impl TaskExecutor {
         parent_session_id: Option<&str>,
         emit_start: bool,
         cancel_token: CancellationToken,
+        parent_execution_deadline: Option<std::time::Instant>,
         capability_runtime: Option<crate::capability::AgentCapabilityRuntime>,
         parallel_lifecycle: Option<Arc<ParallelTaskLifecycle>>,
         terminal_persistence: Option<&crate::agent_api::SessionPersistenceContext>,
@@ -1314,6 +1345,19 @@ impl TaskExecutor {
         if let Some(ref parent_ctx) = self.parent_context {
             parent_ctx.apply_to(&mut child_config);
         }
+        // Propagate the parent's remaining run deadline with a settlement
+        // margin so the child finishes its own tool timeout and fact-log flush
+        // before the parent's outer execution deadline cancels it mid-flight.
+        let parent_remaining_ms = parent_execution_deadline.map(|deadline| {
+            deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .min(u128::from(u64::MAX)) as u64
+        });
+        child_config.max_execution_time_ms = tighten_child_execution_budget_ms(
+            child_config.max_execution_time_ms,
+            parent_remaining_ms,
+        );
         // An explicit role limit can equal the SDK default, which parent
         // inheritance cannot distinguish from an unset count. Restore only a
         // known positive role narrowing, retaining a tighter inherited limit.
@@ -1844,6 +1888,7 @@ impl TaskExecutor {
                         parent_session_id: parent_session_id.as_deref(),
                         emit_start: false,
                         parent_cancellation: parent_cancellation.as_ref(),
+                        parent_execution_deadline: None,
                         admitted_capability_subtask,
                         content_lease: Some(_content_lease),
                         parallel_lifecycle: None,
@@ -2423,6 +2468,7 @@ impl TaskTool {
                 ctx.agent_event_tx.clone(),
                 ctx.session_id.as_deref(),
                 Some(&parent_cancellation),
+                ctx.execution_deadline(),
             )
             .await
         {
@@ -2578,10 +2624,27 @@ impl TaskTool {
             );
         }
         crate::porcelain::attach(&mut metadata, &changed);
+        let cancelled_and_settled =
+            !result.success && parent_cancellation.is_cancelled() && !observation_incomplete;
+        if cancelled_and_settled {
+            if let Some(meta) = metadata.as_mut() {
+                meta["command_cancelled"] = serde_json::Value::Bool(true);
+            }
+        }
         let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
 
         if result.success {
             Ok(ToolOutput::success(content).with_metadata(metadata))
+        } else if cancelled_and_settled {
+            let output = ToolOutput::error(content)
+                .with_metadata(metadata)
+                .with_error_kind(crate::tools::ToolErrorKind::Cancelled { op: "task".into() });
+            // Child effects settled cleanly with complete observation and zero
+            // unresolved operations; prove settlement so outer cancellation
+            // does not manufacture a spurious `tool_effect_unresolved` lock.
+            let effective_exit_code = crate::tools::tool_output_exit_code(&output);
+            ctx.record_cancelled_command(effective_exit_code);
+            Ok(output)
         } else {
             Ok(ToolOutput::error(content).with_metadata(metadata))
         }
@@ -2712,5 +2775,7 @@ fn invalid_delegation_argument(message: String) -> ToolOutput {
         .with_error_kind(crate::tools::ToolErrorKind::InvalidArgument { message })
 }
 
+#[cfg(test)]
+mod deadline_formal_verification;
 #[cfg(test)]
 mod tests;

@@ -48,6 +48,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+const MAX_QUEUED_WRITE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_QUEUED_WRITE_PAYLOADS: usize = 1024;
 /// Defined here (beside [`TermWriter`]) so the `render` module does not depend on `app`.
 /// Re-exported from `app` as `crate::app::PagerTerminal` for existing call sites.
 pub type PagerTerminal = aster_ratatui_inline::Terminal<CrosstermBackend<TermWriter>>;
@@ -69,6 +73,8 @@ pub struct WriterSync {
     written: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
     writer_active: Arc<AtomicBool>,
+    payload_budget: Arc<Semaphore>,
+    byte_budget: Arc<Semaphore>,
     /// The one thread allowed to produce payloads, latched on first send (see [`send_payload`]).
     producer: Arc<OnceLock<ThreadId>>,
     event_tx: Option<tokio::sync::mpsc::UnboundedSender<WriterEvent>>,
@@ -85,6 +91,8 @@ impl WriterSync {
             written: Arc::new(AtomicU64::new(0)),
             failed: Arc::new(AtomicBool::new(false)),
             writer_active: Arc::new(AtomicBool::new(false)),
+            payload_budget: Arc::new(Semaphore::new(MAX_QUEUED_WRITE_PAYLOADS)),
+            byte_budget: Arc::new(Semaphore::new(MAX_QUEUED_WRITE_BYTES)),
             producer: Arc::new(OnceLock::new()),
             event_tx: None,
         }
@@ -153,6 +161,7 @@ impl WriterSync {
 pub struct WriterPayload {
     pub(crate) sequence: u64,
     pub(crate) data: Vec<u8>,
+    _budget: Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)>,
 }
 impl WriterPayload {
     /// The raw bytes this payload writes to the tty.
@@ -177,8 +186,38 @@ fn send_payload(tx: &WriterSender, sync: &WriterSync, data: Vec<u8>) -> std::io:
         "writer payloads must all come from the event-loop thread; a second producer thread \
          can reorder terminal output (see EscapeWriter)"
     );
+    if sync.failed() {
+        return Err(writer_exited_error());
+    }
+    let budget = sync
+        .payload_budget
+        .clone()
+        .try_acquire_owned()
+        .ok()
+        .and_then(|payload| {
+            let bytes = u32::try_from(data.len()).ok()?;
+            Some((
+                payload,
+                sync.byte_budget
+                    .clone()
+                    .try_acquire_many_owned(bytes)
+                    .ok()?,
+            ))
+        });
+    let Some(budget) = budget else {
+        let message = "terminal output backlog exceeded its limit";
+        sync.mark_failed(std::io::Error::other(message));
+        return Err(std::io::Error::other(message));
+    };
     let sequence = sync.reserve_sequence();
-    if tx.send(WriterPayload { sequence, data }).is_err() {
+    if tx
+        .send(WriterPayload {
+            sequence,
+            data,
+            _budget: Some(budget),
+        })
+        .is_err()
+    {
         sync.mark_failed(writer_exited_error());
         return Err(writer_exited_error());
     }
@@ -211,6 +250,11 @@ impl TermWriter {
     /// Drop the current frame's buffered bytes without sending them.
     pub fn discard(&mut self) {
         self.buf.clear();
+    }
+    /// Discard a partial frame and notify the event loop through the terminal failure path.
+    pub fn report_frame_error(&mut self, error: std::io::Error) {
+        self.discard();
+        self.sync.mark_failed(error);
     }
     /// Shared writer progress used by the suspend path to [`WriterSync::wait_drained`] before a child takes the tty.
     pub fn writer_sync(&self) -> &WriterSync {
@@ -392,11 +436,9 @@ fn spawn_writer_thread_with(spawn: WriterThreadSpawn) -> std::io::Result<WriterT
         Box::new(move || -> std::io::Result<()> {
             #[cfg(not(windows))]
             let mut writer: Box<dyn std::io::Write> = {
-                let tui_out = aster_tty_utils::dup_tui_stderr().unwrap_or_else(|_| {
-                    use std::os::unix::io::{AsRawFd, FromRawFd};
-                    let fd = unsafe { libc::dup(std::io::stderr().as_raw_fd()) };
-                    unsafe { std::fs::File::from_raw_fd(fd) }
-                });
+                let tui_out = aster_tty_utils::dup_tui_stderr().inspect_err(|error| {
+                    thread_sync.mark_failed(std::io::Error::new(error.kind(), error.to_string()));
+                })?;
                 Box::new(std::io::BufWriter::with_capacity(64 * 1024, tui_out))
             };
             #[cfg(windows)]
@@ -478,22 +520,26 @@ impl CursorState {
     }
     /// `queue!` not `execute!`: cursor commands must batch with the frame and flush atomically on the writer thread.
     pub fn apply<W: Write>(&mut self, action: CursorAction, w: &mut W) {
+        let _ = self.try_apply(action, w);
+    }
+    fn try_apply<W: Write>(&mut self, action: CursorAction, w: &mut W) -> std::io::Result<()> {
         match action {
             CursorAction::None => {}
             CursorAction::Reposition(x, y) => {
-                let _ = w.queue(cursor::MoveTo(x, y));
+                w.queue(cursor::MoveTo(x, y))?;
                 self.last_pos = Some((x, y));
             }
             CursorAction::Show(x, y) => {
-                let _ = w.queue(cursor::MoveTo(x, y));
-                let _ = w.queue(cursor::Show);
+                w.queue(cursor::MoveTo(x, y))?;
+                w.queue(cursor::Show)?;
                 self.last_pos = Some((x, y));
             }
             CursorAction::Hide => {
-                let _ = w.queue(cursor::Hide);
+                w.queue(cursor::Hide)?;
                 self.last_pos = None;
             }
         }
+        Ok(())
     }
 }
 /// Bypasses ratatui `try_draw()` so cursor management stays conditional. OSC 8 spans go out before the diff, in lockstep with cells.
@@ -513,11 +559,12 @@ pub fn draw_frame(
     ),
 ) {
     let synchronized = should_emit_synchronized_output(ctx);
-    if synchronized {
-        let _ = terminal.backend_mut().queue(BeginSynchronizedUpdate);
+    if let Err(error) = render_and_present(terminal, cursor, synchronized, true, render_fn) {
+        terminal
+            .backend_mut()
+            .writer_mut()
+            .report_frame_error(error);
     }
-    let _ = terminal.autoresize();
-    render_and_present(terminal, cursor, synchronized, render_fn);
 }
 /// [`draw_frame`] without the resize, for a caller that adopted the terminal size before opening the update (minimal mode).
 /// A terminal holds the inline resize's cursor-position reply until an open update ends.
@@ -534,15 +581,18 @@ pub fn draw_frame_at_adopted_size(
     ),
 ) {
     let synchronized = should_emit_synchronized_output(ctx);
-    if synchronized {
-        let _ = terminal.backend_mut().queue(BeginSynchronizedUpdate);
+    if let Err(error) = render_and_present(terminal, cursor, synchronized, false, render_fn) {
+        terminal
+            .backend_mut()
+            .writer_mut()
+            .report_frame_error(error);
     }
-    render_and_present(terminal, cursor, synchronized, render_fn);
 }
 fn render_and_present(
     terminal: &mut PagerTerminal,
     cursor: &mut CursorState,
     synchronized: bool,
+    adopt_size: bool,
     render_fn: impl FnOnce(
         &mut Frame,
         &mut Vec<LinkSpan>,
@@ -550,32 +600,41 @@ fn render_and_present(
         Option<(u16, u16)>,
         Option<crate::terminal::overlay::PostFlush>,
     ),
-) {
+) -> std::io::Result<()> {
+    if synchronized {
+        terminal.backend_mut().queue(BeginSynchronizedUpdate)?;
+    }
+    if adopt_size {
+        terminal.autoresize()?;
+    }
+
     let mut link_spans: Vec<LinkSpan> = Vec::new();
     let (cursor_pos, post_flush_escapes) = {
         let mut frame = terminal.get_frame();
         render_fn(&mut frame, &mut link_spans)
     };
     terminal.set_frame_links(&link_spans);
-    let has_changes = terminal.flush_with_links().unwrap_or(false);
-    terminal.swap_buffers();
+    let has_changes = terminal.flush_with_links()?;
     let post_flush_wrote_cursor = post_flush_escapes.is_some();
     let action = cursor.action(cursor_pos, has_changes || post_flush_wrote_cursor);
     if !has_changes && !post_flush_wrote_cursor && action == CursorAction::None {
         terminal.backend_mut().writer_mut().discard();
-        return;
+        terminal.swap_buffers();
+        return Ok(());
     }
     if let Some(post_flush) = post_flush_escapes {
-        let _ = post_flush.write_to(terminal.backend_mut());
+        post_flush.write_to(terminal.backend_mut())?;
     }
-    cursor.apply(action, terminal.backend_mut());
+    cursor.try_apply(action, terminal.backend_mut())?;
     if let CursorAction::Reposition(x, y) | CursorAction::Show(x, y) = action {
         terminal.record_cursor_position(Position::new(x, y));
     }
     if synchronized {
-        let _ = terminal.backend_mut().queue(EndSynchronizedUpdate);
+        terminal.backend_mut().queue(EndSynchronizedUpdate)?;
     }
-    let _ = terminal.backend_mut().flush();
+    terminal.backend_mut().flush()?;
+    terminal.swap_buffers();
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -696,13 +755,11 @@ mod tests {
         assert!(matches!(event_rx.try_recv(), Ok(WriterEvent::Failed(_))));
     }
     /// A fixed 80x24 terminal whose frames land on the returned channel instead of a PTY.
-    fn capturing_terminal() -> (PagerTerminal, mpsc::Receiver<WriterPayload>) {
+    fn capturing_terminal(sync: WriterSync) -> (PagerTerminal, mpsc::Receiver<WriterPayload>) {
         use ratatui::layout::Rect;
         use ratatui::{TerminalOptions, Viewport};
         let (tx, rx) = mpsc::channel::<WriterPayload>();
-        let backend = CrosstermBackend::new(
-            TermWriter::new(tx, WriterSync::new()).expect("single test writer"),
-        );
+        let backend = CrosstermBackend::new(TermWriter::new(tx, sync).expect("single test writer"));
         let terminal = aster_ratatui_inline::Terminal::with_options(
             backend,
             TerminalOptions {
@@ -728,7 +785,7 @@ mod tests {
     /// An unchanged frame must emit zero bytes to the PTY.
     #[test]
     fn idle_frame_emits_zero_bytes() {
-        let (mut terminal, rx) = capturing_terminal();
+        let (mut terminal, rx) = capturing_terminal(WriterSync::new());
         let mut cursor = CursorState::new();
         let ctx = TerminalContext::default();
         draw_frame(&mut terminal, &mut cursor, &ctx, render_hello);
@@ -742,6 +799,44 @@ mod tests {
             second.len(),
             String::from_utf8_lossy(&second),
         );
+    }
+    #[test]
+    fn failed_frame_submission_keeps_the_pending_buffer() {
+        let (sync, mut events) = WriterSync::new_for_test();
+        let (mut terminal, writer_rx) = capturing_terminal(sync);
+        drop(writer_rx);
+
+        draw_frame(
+            &mut terminal,
+            &mut CursorState::new(),
+            &TerminalContext::default(),
+            render_hello,
+        );
+
+        let Ok(WriterEvent::Failed(error)) = events.try_recv() else {
+            panic!("expected the frame failure to reach the event loop");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        let mut frame = terminal.get_frame();
+        assert_eq!(frame.buffer_mut().cell((0, 0)).unwrap().symbol(), "h");
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn slow_terminal_stops_accepting_payloads_when_the_byte_budget_is_full() {
+        let (mut sync, mut events) = WriterSync::new_for_test();
+        sync.byte_budget = Arc::new(Semaphore::new(4));
+        let (tx, rx) = mpsc::channel();
+        let mut writer = TermWriter::new(tx, sync.clone()).unwrap();
+        writer.write_all(b"full").unwrap();
+        writer.flush().unwrap();
+        writer.write_all(b"extra").unwrap();
+
+        assert!(writer.flush().is_err());
+        assert!(matches!(events.try_recv(), Ok(WriterEvent::Failed(_))));
+        assert_eq!(sync.queued(), 1);
+        assert_eq!(rx.try_recv().unwrap().data(), b"full");
+        assert_eq!(sync.byte_budget.available_permits(), 4);
     }
     /// Begin and End are emitted as a pair or not at all, decided by the terminal context.
     #[test]
@@ -767,7 +862,7 @@ mod tests {
             (editor_inside_tmux, true),
         ];
         for (ctx, wrapped) in &cases {
-            let (mut terminal, rx) = capturing_terminal();
+            let (mut terminal, rx) = capturing_terminal(WriterSync::new());
             let mut cursor = CursorState::new();
             draw_frame(&mut terminal, &mut cursor, ctx, render_hello);
             let frame: Vec<u8> = rx.try_iter().flat_map(|payload| payload.data).collect();
@@ -799,6 +894,7 @@ mod tests {
         let payload = WriterPayload {
             sequence,
             data: b"frame bytes".to_vec(),
+            _budget: None,
         };
         let mut sink = Vec::new();
         write_payload(&mut sink, &payload, &sync).expect("write payload");
@@ -832,6 +928,7 @@ mod tests {
         let payload = WriterPayload {
             sequence,
             data: b"frame bytes".to_vec(),
+            _budget: None,
         };
         let mut sink = FlushFailWriter { data: Vec::new() };
         assert!(write_payload(&mut sink, &payload, &sync).is_err());
@@ -856,6 +953,7 @@ mod tests {
         let payload = WriterPayload {
             sequence,
             data: b"frame bytes".to_vec(),
+            _budget: None,
         };
         assert!(write_payload(&mut FailingWriter, &payload, &sync).is_err());
         assert_eq!(sync.written(), 0);

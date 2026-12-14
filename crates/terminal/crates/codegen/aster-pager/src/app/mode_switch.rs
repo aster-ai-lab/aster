@@ -73,7 +73,7 @@ pub(crate) fn transition_terminal(
     minimal_live_rows: u16,
     input_paused: &AtomicBool,
     reader_parked: &AtomicBool,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<super::event_loop::TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<super::event_loop::TimedInputEvent>,
 ) -> ModeSwitchOutcome {
     if !super::event_loop::park_input_reader(
         input_paused,

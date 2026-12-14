@@ -109,6 +109,7 @@ impl ParallelTaskTool {
                     min_success_count: params.min_success_count,
                     allow_partial_failure: params.allow_partial_failure,
                     parent_cancellation: Some(&parent_cancellation),
+                    parent_execution_deadline: ctx.execution_deadline(),
                 },
             )
             .await;
@@ -283,6 +284,20 @@ impl ParallelTaskTool {
             executor.attach_verifier_report_if_read_only(&results, &changed, &mut metadata);
         }
         crate::porcelain::attach(&mut metadata, &changed);
+        let cancelled_and_settled =
+            !tool_success && parent_cancellation.is_cancelled() && !observation_incomplete;
+        if cancelled_and_settled {
+            if let Some(meta) = metadata.as_mut() {
+                meta["command_cancelled"] = serde_json::Value::Bool(true);
+            }
+            output.error_kind = Some(crate::tools::ToolErrorKind::Cancelled {
+                op: tool_name.to_string(),
+            });
+            let output = output.with_metadata(metadata.unwrap_or_else(|| serde_json::json!({})));
+            let effective_exit_code = crate::tools::tool_output_exit_code(&output);
+            ctx.record_cancelled_command(effective_exit_code);
+            return Ok(output);
+        }
         Ok(output.with_metadata(metadata.unwrap_or_else(|| serde_json::json!({}))))
     }
 }

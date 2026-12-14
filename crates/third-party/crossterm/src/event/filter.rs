@@ -52,6 +52,10 @@ pub(crate) struct EventFilter;
 impl Filter for EventFilter {
     #[cfg(unix)]
     fn eval(&self, event: &InternalEvent) -> bool {
+        #[cfg(feature = "bracketed-paste")]
+        if matches!(event, InternalEvent::PasteLimitExceeded) {
+            return true;
+        }
         matches!(*event, InternalEvent::Event(_))
     }
 

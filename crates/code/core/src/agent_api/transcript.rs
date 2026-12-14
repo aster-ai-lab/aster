@@ -672,6 +672,13 @@ impl AgentSession {
                 "page limit must be in 1..={MAX_PAGE_LIMIT}"
             )));
         }
+        if request
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.session_id != self.session_id)
+        {
+            return Err(transcript_error("cursor/session mismatch"));
+        }
         let facts = read_facts(self)?;
         let source_cut = TranscriptSourceCut::from(aster_effect::cut_log(&facts));
         if let Some(source) = self.saved_durable_source() {
@@ -679,21 +686,20 @@ impl AgentSession {
                 .verify(&self.session_id, &facts)
                 .map_err(transcript_error)?;
         }
+        if request
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.source_cut != source_cut)
+        {
+            return Err(transcript_error("source changed since cursor"));
+        }
         let entries = project_entries(&facts)?;
         let start = match request.cursor {
-            Some(cursor) => {
-                if cursor.session_id != self.session_id {
-                    return Err(transcript_error("cursor/session mismatch"));
-                }
-                if cursor.source_cut != source_cut {
-                    return Err(transcript_error("source changed since cursor"));
-                }
-                entries
-                    .iter()
-                    .position(|entry| entry.entry_id == cursor.after_entry_id)
-                    .map(|index| index + 1)
-                    .ok_or_else(|| transcript_error("cursor entry is missing"))?
-            }
+            Some(cursor) => entries
+                .iter()
+                .position(|entry| entry.entry_id == cursor.after_entry_id)
+                .map(|index| index + 1)
+                .ok_or_else(|| transcript_error("cursor entry is missing"))?,
             None => 0,
         };
         let end = start.saturating_add(request.limit).min(entries.len());
@@ -702,9 +708,11 @@ impl AgentSession {
             after_entry_id: entries[end - 1].entry_id.clone(),
             source_cut: source_cut.clone(),
         });
+        let mut page_entries = Vec::with_capacity(end - start);
+        page_entries.extend(entries.into_iter().skip(start).take(end - start));
         Ok(TranscriptPage {
             session_id: self.session_id.clone(),
-            entries: entries[start..end].to_vec(),
+            entries: page_entries,
             next_cursor,
             source_cut,
         })

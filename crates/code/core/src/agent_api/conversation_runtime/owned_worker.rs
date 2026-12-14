@@ -530,13 +530,21 @@ pub(super) async fn settle_owned_fact(
                 .saturating_add(checkpoint.total_usage.total_tokens);
         }
     }
-    let mut mapped = settled
-        .as_ref()
-        .map(|settled| agent_result(settled, messages, usage))
-        .map_err(|error| match error.downcast_ref::<CodeError>() {
+    let mut mapped = match settled.as_ref() {
+        Ok(settled) => {
+            if let Some(schema_error) = settled.view.schema_error.as_deref() {
+                Err(anyhow::anyhow!(
+                    "fact_log_schema_error: {schema_error}; run /recover to inspect the workspace in a fresh session"
+                ))
+            } else {
+                Ok(agent_result(settled, messages, usage))
+            }
+        }
+        Err(error) => Err(match error.downcast_ref::<CodeError>() {
             Some(CodeError::Internal(inner)) => anyhow::anyhow!("{inner:#}"),
             _ => anyhow::anyhow!("{error:#}"),
-        });
+        }),
+    };
     if ordinary {
         if let (Ok(result), Some(checkpoint)) = (&mut mapped, checkpoint.take()) {
             result.tool_calls_count = result

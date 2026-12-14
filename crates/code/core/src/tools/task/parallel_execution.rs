@@ -7,6 +7,7 @@ pub(super) struct ParallelToolOptions<'a> {
     pub(super) min_success_count: Option<usize>,
     pub(super) allow_partial_failure: bool,
     pub(super) parent_cancellation: Option<&'a CancellationToken>,
+    pub(super) parent_execution_deadline: Option<std::time::Instant>,
 }
 
 impl TaskExecutor {
@@ -28,6 +29,7 @@ impl TaskExecutor {
             event_tx,
             parent_session_id,
             self.parent_cancellation.as_ref(),
+            None,
         )
         .await
     }
@@ -38,6 +40,7 @@ impl TaskExecutor {
         event_tx: Option<broadcast::Sender<AgentEvent>>,
         parent_session_id: Option<&str>,
         parent_cancellation: Option<&CancellationToken>,
+        parent_execution_deadline: Option<std::time::Instant>,
     ) -> Vec<TaskResult> {
         let parent = parent_session_id.map(|s| s.to_string());
         let specs = tasks
@@ -57,6 +60,7 @@ impl TaskExecutor {
             Some(cancellation) => Arc::new(ScopedTaskExecutor {
                 executor: Arc::clone(self),
                 parent_cancellation: cancellation.clone(),
+                parent_execution_deadline,
                 parallel_lifecycle: None,
             }),
             None => Arc::<Self>::clone(self),
@@ -80,6 +84,7 @@ impl TaskExecutor {
             min_success_count,
             allow_partial_failure,
             parent_cancellation,
+            parent_execution_deadline,
         } = options;
         let parallel_cancellation = parent_cancellation
             .map(CancellationToken::child_token)
@@ -93,6 +98,7 @@ impl TaskExecutor {
                         event_tx,
                         parent_session_id,
                         Some(&parallel_cancellation),
+                        parent_execution_deadline,
                     )
                     .await,
                 timed_out: false,
@@ -130,6 +136,7 @@ impl TaskExecutor {
         let scoped_executor: Arc<dyn AgentExecutor> = Arc::new(ScopedTaskExecutor {
             executor: Arc::clone(self),
             parent_cancellation: parallel_cancellation.clone(),
+            parent_execution_deadline,
             parallel_lifecycle: Some(Arc::clone(&parallel_lifecycle)),
         });
         let mut pending = specs.into_iter().enumerate();
@@ -523,6 +530,7 @@ impl AgentExecutor for TaskExecutor {
             event_tx,
             self.parent_cancellation.as_ref(),
             None,
+            None,
         )
         .await
     }
@@ -538,6 +546,7 @@ impl TaskExecutor {
         spec: AgentStepSpec,
         event_tx: Option<broadcast::Sender<AgentEvent>>,
         parent_cancellation: Option<&CancellationToken>,
+        parent_execution_deadline: Option<std::time::Instant>,
         parallel_lifecycle: Option<Arc<ParallelTaskLifecycle>>,
     ) -> StepOutcome {
         let agent = spec.agent.clone();
@@ -563,6 +572,7 @@ impl TaskExecutor {
                     parent_session_id: spec.parent_session_id.as_deref(),
                     emit_start: true,
                     parent_cancellation,
+                    parent_execution_deadline,
                     admitted_capability_subtask: None,
                     content_lease: None,
                     parallel_lifecycle,
@@ -664,6 +674,7 @@ impl TaskExecutor {
 struct ScopedTaskExecutor {
     executor: Arc<TaskExecutor>,
     parent_cancellation: CancellationToken,
+    parent_execution_deadline: Option<std::time::Instant>,
     parallel_lifecycle: Option<Arc<ParallelTaskLifecycle>>,
 }
 
@@ -679,6 +690,7 @@ impl AgentExecutor for ScopedTaskExecutor {
                 spec,
                 event_tx,
                 Some(&self.parent_cancellation),
+                self.parent_execution_deadline,
                 self.parallel_lifecycle.clone(),
             )
             .await

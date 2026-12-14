@@ -580,6 +580,76 @@ impl AgentSession {
             .is_some()
     }
 
+    /// Explicitly reconcile unresolved tool or background effect obligations on
+    /// this session after an operator has inspected or acknowledged the live
+    /// workspace state.
+    ///
+    /// Appends a content-addressed `effect.reconciled` audit fact to the
+    /// session's immutable fact log while preserving all prior uncertainty
+    /// facts. Refuses fail-closed if a run is currently active or retained
+    /// (`CodeError::SessionBusy`), if the session is closed, or if the fact
+    /// log has integrity errors.
+    pub async fn reconcile_unresolved_effects(
+        &self,
+    ) -> Result<crate::fact_control::EffectReconciliationReport> {
+        let _lease =
+            super::execution_coordinator::ExecutionCoordinator::admit(self, "reconcile-effects")
+                .await?;
+        let log = {
+            let slot = self.run_admission.fact_log_slot();
+            let mut shared = slot
+                .lock()
+                .map_err(|_| CodeError::Session("original fact log slot is poisoned".into()))?;
+            match shared.as_ref() {
+                Some(log) => Some(std::sync::Arc::clone(log)),
+                None => {
+                    let directory =
+                        crate::session_folder::effect_log_dir(&self.workspace, &self.session_id);
+                    if directory
+                        .try_exists()
+                        .map_err(|error| CodeError::Session(error.to_string()))?
+                    {
+                        let log = std::sync::Arc::new(
+                            aster_effect::FileLog::open(directory)
+                                .map_err(|error| CodeError::Session(error.to_string()))?,
+                        );
+                        *shared = Some(std::sync::Arc::clone(&log));
+                        Some(log)
+                    } else {
+                        None
+                    }
+                }
+            }
+        };
+        let Some(log) = log else {
+            return Ok(crate::fact_control::EffectReconciliationReport {
+                reconciled_obligations: Vec::new(),
+                workspace_digest: None,
+                already_clear: true,
+            });
+        };
+        let snapshot = crate::porcelain::snapshot(&self.workspace).await;
+        let workspace_digest = crate::session_checkpoint::canonical_identity_digest(
+            "aster.code.effect-reconciled.workspace.v1",
+            &snapshot,
+        )
+        .map_err(|error| CodeError::Session(error.to_string()))?;
+        let reconciled_at_ms = self.config.host_env.now_ms();
+        self.close_handle.mutate_immediate(|| -> Result<_> {
+            let writer = log
+                .try_writer_fence()
+                .map_err(|error| CodeError::Session(error.to_string()))?;
+            crate::fact_control::append_effect_reconciled(
+                &log,
+                &writer,
+                &self.session_id,
+                workspace_digest,
+                reconciled_at_ms,
+            )
+            .map_err(|error| CodeError::Session(error.to_string()))
+        })?
+    }
+
     /// Return a snapshot of the session's conversation history.
     pub fn history(&self) -> Vec<Message> {
         SessionView::from_session(self).history()

@@ -99,6 +99,14 @@ fn queue_drains_three_follow_ups_in_order_once() {
     pty.wait_for(QUEUE_HOLD, Duration::from_secs(5));
     pty.enter();
     pty.wait_for("[stop]", Duration::from_secs(20));
+    let request_deadline = Instant::now() + Duration::from_secs(20);
+    while primary_prompts().is_empty() {
+        let screen = pty.pump(Duration::from_millis(40));
+        assert!(
+            Instant::now() < request_deadline,
+            "the initial prompt did not reach the provider\n{screen}"
+        );
+    }
     let follow_ups = ["QUEUE-FIRST", "QUEUE-SECOND", "QUEUE-THIRD"];
     for (index, prompt) in follow_ups.iter().enumerate() {
         pty.type_text(prompt);
@@ -177,8 +185,11 @@ fn resume_command_opens_and_restores_the_selected_session() {
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect::<Vec<_>>();
-    let marker = "RESUME-POPUP-PRIOR-TURN";
+    let marker = "QUEUE-RESUME-POPUP-PRIOR-TURN";
     let id = seed_marked_session(&env, &workspace, &state, marker);
+    let title = aster_core::session_folder::save_automatic_title(&workspace, &id, "Resume fixture")
+        .unwrap()
+        .unwrap();
     let mut pty = open_pty_cleared(
         &tui_binary(),
         &["--cwd", workspace.to_str().unwrap()],
@@ -186,17 +197,72 @@ fn resume_command_opens_and_restores_the_selected_session() {
         &workspace,
     );
     pty.wait_for_frame(Duration::from_secs(45));
+    select_marked_session(&mut pty, marker, &title);
+    pty.wait_for(&format!("{marker}-DONE"), Duration::from_secs(20));
+    let info = pty.open_session_info(Duration::from_secs(15));
+    assert_eq!(session_id_from_screen(&info), id, "{info}");
+}
+
+#[test]
+fn resume_retries_after_the_selected_session_fails_to_load() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let (address, state) = spawn_mock(&workspace.join("unused"), &workspace.join("late"));
+    let config = write_acl(&home, &workspace, &format!("http://{address}/v1"));
+    let owned = child_env(&binaries::acp_binary(), &config, &home);
+    let env = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    let marker = "QUEUE-RESUME-RETRY-MARKER";
+    let id = seed_marked_session(&env, &workspace, &state, marker);
+    let title = aster_core::session_folder::save_automatic_title(&workspace, &id, "Retry fixture")
+        .unwrap()
+        .unwrap();
+    let goal = aster_core::session_folder::find_session_dir(&workspace, &id)
+        .unwrap()
+        .unwrap()
+        .join("durable-goal.json");
+    std::fs::write(&goal, "{").unwrap();
+
+    let mut pty = open_pty_cleared(&tui_binary(), &["--fullscreen"], &env, &workspace);
+    pty.wait_for_frame(Duration::from_secs(45));
+    select_marked_session(&mut pty, marker, &title);
+    pty.wait_for("Couldn't load session", Duration::from_secs(20));
+
+    std::fs::remove_file(goal).unwrap();
+    select_marked_session(&mut pty, marker, &title);
+    let restored = pty.wait_for(&format!("{marker}-DONE"), Duration::from_secs(20));
+    assert_eq!(restored.matches(&format!("{marker}-DONE")).count(), 1);
+    let info = pty.open_session_info(Duration::from_secs(15));
+    assert_eq!(session_id_from_screen(&info), id, "{info}");
+}
+
+fn select_marked_session(pty: &mut PtySession, marker: &str, title: &str) {
     pty.focus_composer();
     pty.type_text("/resume");
+    pty.wait_for("/resume", Duration::from_secs(5));
     pty.enter();
     pty.wait_for("Resume session", Duration::from_secs(15));
     pty.type_text(marker);
-    pty.wait_for(marker, Duration::from_secs(15));
-    pty.pump(Duration::from_millis(500));
+    pty.wait_for(&format!("search: {marker}"), Duration::from_secs(15));
+    let collapsed = format!("› {title}");
+    let expanded = format!("◆ {title}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let screen = pty.pump(Duration::from_millis(40));
+        if screen.contains(&collapsed) || screen.contains(&expanded) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "matching session row was not rendered\n{screen}"
+        );
+    }
     pty.enter();
-    pty.wait_for(marker, Duration::from_secs(20));
-    let info = pty.open_session_info(Duration::from_secs(15));
-    assert_eq!(session_id_from_screen(&info), id, "{info}");
 }
 
 #[test]

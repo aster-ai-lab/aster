@@ -36,9 +36,7 @@ pub fn run(args: ExportArgs) -> Result<()> {
         tracker.handle_update(update, &replay_meta, &mut scrollback);
     }
 
-    let blocks: Vec<_> = (0..scrollback.len())
-        .filter_map(|i| scrollback.entry(i).map(|e| &e.block))
-        .collect();
+    let blocks = scrollback.iter_entries().map(|(_, entry)| &entry.block);
     let md = render_blocks_to_markdown(blocks);
 
     if md.is_empty() {
@@ -49,7 +47,7 @@ pub fn run(args: ExportArgs) -> Result<()> {
     }
 
     if let Some(path) = args.output {
-        let expanded = PathBuf::from(shellexpand::tilde(&path.to_string_lossy()).as_ref());
+        let expanded = expand_export_destination(path);
         if let Some(parent) = expanded.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("Failed to create {}", parent.display()))?;
@@ -83,4 +81,10 @@ pub fn run(args: ExportArgs) -> Result<()> {
     }
 
     Ok(())
+}
+
+pub(crate) fn expand_export_destination(path: PathBuf) -> PathBuf {
+    path.to_str()
+        .map(|text| PathBuf::from(shellexpand::tilde(text).as_ref()))
+        .unwrap_or(path)
 }

@@ -64,6 +64,7 @@ impl CsiFragmentFilter {
                             // Translate the reassembled report into its focus event
                             // Focus-driven features (prompt refocus, recap away-timer, /gboom key-release) then still fire over SSH
                             result.push(TimedInputEvent {
+                                _paste_charge: None,
                                 event: if ch == 'I' {
                                     Event::FocusGained
                                 } else {
@@ -189,6 +190,7 @@ mod tests {
 
     fn press_mods(code: KeyCode, modifiers: KeyModifiers) -> TimedInputEvent {
         TimedInputEvent {
+            _paste_charge: None,
             event: Event::Key(KeyEvent {
                 code,
                 modifiers,
@@ -321,11 +323,13 @@ mod tests {
     #[test]
     fn csi_filter_non_key_events_preserved() {
         let mut events = vec![TimedInputEvent {
+            _paste_charge: None,
             event: Event::Resize(80, 24),
             arrived_at: test_instant(),
         }];
         events.extend(sgr_fragment("35", "261", "67", 'M'));
         events.push(TimedInputEvent {
+            _paste_charge: None,
             event: Event::Resize(100, 30),
             arrived_at: test_instant(),
         });
@@ -590,14 +594,17 @@ mod tests {
         let complete = start + std::time::Duration::from_millis(7);
         let events = vec![
             TimedInputEvent {
+                _paste_charge: None,
                 event: press(KeyCode::Esc).event,
                 arrived_at: start,
             },
             TimedInputEvent {
+                _paste_charge: None,
                 event: press(KeyCode::Char('[')).event,
                 arrived_at: start + std::time::Duration::from_millis(3),
             },
             TimedInputEvent {
+                _paste_charge: None,
                 event: press_shift(KeyCode::Char('I')).event,
                 arrived_at: complete,
             },
@@ -622,6 +629,7 @@ mod tests {
         assert_eq!(
             CsiFragmentFilter::new().filter(events),
             vec![TimedInputEvent {
+                _paste_charge: None,
                 event: Event::FocusGained,
                 arrived_at: test_instant()
             }]
@@ -639,6 +647,7 @@ mod tests {
         assert_eq!(
             CsiFragmentFilter::new().filter(events),
             vec![TimedInputEvent {
+                _paste_charge: None,
                 event: Event::FocusLost,
                 arrived_at: test_instant()
             }]
@@ -702,6 +711,7 @@ mod tests {
             vec![
                 press(KeyCode::Char('a')),
                 TimedInputEvent {
+                    _paste_charge: None,
                     event: Event::FocusGained,
                     arrived_at: test_instant()
                 },

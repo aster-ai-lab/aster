@@ -109,6 +109,35 @@ pub fn load_logged_in_account() -> Result<Option<CodexAccountImport>> {
     load_from_home(&home)
 }
 
+/// Re-read `~/.codex/auth.json` after a 401 response to pick up a token
+/// refreshed externally by `codex login` during a long-running session.
+///
+/// Fails closed (returns `None`) when local account import is disabled,
+/// missing, malformed, belongs to a different account, expired, or identical
+/// to `current_token`. Never logs secret token material.
+pub(super) fn reload_fresh_token_for_account(
+    expected_account_id: &str,
+    current_token: &str,
+) -> Option<String> {
+    if disabled_by_env() {
+        return None;
+    }
+    let home = resolve_codex_home()?;
+    let auth_path = home.join("auth.json");
+    if !auth_path.is_file() {
+        return None;
+    }
+    let auth = read_auth_file(&auth_path).ok()?;
+    let (new_token, new_account_id) = auth_credentials(&auth).ok()?;
+    if !expected_account_id.is_empty() && new_account_id != expected_account_id {
+        return None;
+    }
+    if new_token == current_token || !token_usable(&new_token) {
+        return None;
+    }
+    Some(new_token)
+}
+
 fn resolve_codex_home() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("ASTERX_HOME") {
         if !explicit.is_empty() {
@@ -367,12 +396,12 @@ fn model_config(id: &str, name: &str, context_window: u32) -> ModelConfig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
 
     /// The env is process-global; env-touching tests take this lock.
-    static ENV_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(in super::super) static ENV_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     struct EnvVar(&'static str, Option<std::ffi::OsString>);
 
@@ -645,10 +674,10 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert_eq!(client.access_token, "synthetic-bearer");
+            assert_eq!(client.current_access_token(), "synthetic-bearer");
             assert_eq!(
                 import.provider.api_key.as_deref(),
-                Some(client.access_token.as_str())
+                Some(client.current_access_token().as_str())
             );
             assert_eq!(
                 import.provider.headers[ACCOUNT_ID_HEADER],

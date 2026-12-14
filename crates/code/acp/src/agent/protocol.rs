@@ -787,6 +787,10 @@ impl acp::Agent for AsterCodeAgent {
         let (prompt, attachments) = Self::prompt_content(&args.prompt)?;
         let goal_op = crate::goal::parse_goal_command(&prompt);
         let inspection = inspection_commands::parse(&prompt);
+        let core_command = goal_op.is_none()
+            && inspection.is_none()
+            && aster_core::commands::CommandRegistry::is_command(&prompt);
+        let generate_title = generate_title && !core_command;
         if !attachments.is_empty() {
             let sessions = self.sessions.lock().await;
             let live = sessions
@@ -854,6 +858,71 @@ impl acp::Agent for AsterCodeAgent {
                 )));
             }
         };
+        // Echo the client's prompt id on every notification (the ACP
+        // prompt-ack contract): the pager disarms its ack watch on the
+        // first update naming the prompt, including immediate queue entry
+        // while another turn or detached cancel hold owns `turn_queue`.
+        let client_prompt_id = args
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("promptId"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let queued_guard = if turn_queue.is_locked() {
+            if let Some(prompt_id) = client_prompt_id.as_deref() {
+                let (guard, queued_entries) =
+                    turn_queue.register_queued(prompt_id.to_owned(), prompt.clone());
+                let client = self.client.borrow().clone();
+                if let Some(client) = client {
+                    let running_prompt_id = self
+                        .turn_generation
+                        .lock()
+                        .await
+                        .get(&session_key)
+                        .and_then(|turn| turn.prompt_id.clone());
+                    let entries: Vec<serde_json::Value> = queued_entries
+                        .into_iter()
+                        .enumerate()
+                        .map(|(position, (id, text))| {
+                            serde_json::json!({
+                                "id": id,
+                                "version": 0,
+                                "kind": "prompt",
+                                "text": text,
+                                "position": position,
+                            })
+                        })
+                        .collect();
+                    let mut payload = serde_json::json!({
+                        "sessionId": session_key,
+                        "entries": entries,
+                    });
+                    if let Some(running_pid) = running_prompt_id {
+                        payload["runningPromptId"] = serde_json::Value::String(running_pid);
+                    }
+                    if let Ok(params) = serde_json::value::to_raw_value(&payload) {
+                        if let Err(error) = client
+                            .ext_notification(acp::ExtNotification::new(
+                                "aster/queue/changed",
+                                params.into(),
+                            ))
+                            .await
+                        {
+                            tracing::warn!(
+                                session_id = %session_key,
+                                %error,
+                                "failed to emit immediate queued aster/queue/changed ack"
+                            );
+                        }
+                    }
+                }
+                Some(guard)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if send_now {
             self.cancel(acp::CancelNotification::new(args.session_id.clone()))
                 .await?;
@@ -864,21 +933,14 @@ impl acp::Agent for AsterCodeAgent {
         // previous generation.
         let entry_cancel_epoch = turn_queue.cancel_all_epoch();
         let turn_permit = turn_queue.lock_reserved_with_priority(slot, send_now).await;
+        drop(queued_guard);
         let _active_prompt_guard = turn_queue.enter_prompt();
-        // Echo the client's prompt id on every notification (the ACP
-        // prompt-ack contract): the pager disarms its ack watch on the
-        // first update naming the prompt.
-        let client_prompt_id = args
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.get("promptId"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
         let terminal_user_text = if self.client_terminal_markdown.get()
             && self.unattended.is_none()
             && !resume_interrupted
             && output_schema.is_none()
             && inspection.is_none()
+            && !core_command
         {
             match &goal_op {
                 Some(crate::goal::GoalOp::Set(objective)) => Some(objective.as_str()),
@@ -973,13 +1035,32 @@ impl acp::Agent for AsterCodeAgent {
             if let (Some(prompt_id), Some(client)) = (client_prompt_id.as_deref(), client) {
                 // The pager adopts a queued turn from the running queue identity
                 // before accepting its deltas; the prompt response alone is too late.
-                let params = serde_json::value::to_raw_value(&serde_json::json!({
+                let remaining_queued = turn_queue.queued_snapshot();
+                let mut payload = serde_json::json!({
                     "sessionId": session_key,
                     "runningPromptId": prompt_id,
                     "runningText": prompt,
                     "runningKind": "prompt",
-                }))
-                .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+                });
+                if !remaining_queued.is_empty() {
+                    payload["entries"] = serde_json::Value::Array(
+                        remaining_queued
+                            .into_iter()
+                            .enumerate()
+                            .map(|(position, (id, text))| {
+                                serde_json::json!({
+                                    "id": id,
+                                    "version": 0,
+                                    "kind": "prompt",
+                                    "text": text,
+                                    "position": position,
+                                })
+                            })
+                            .collect(),
+                    );
+                }
+                let params = serde_json::value::to_raw_value(&payload)
+                    .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
                 client
                     .ext_notification(acp::ExtNotification::new(
                         "aster/queue/changed",
@@ -1074,7 +1155,7 @@ impl acp::Agent for AsterCodeAgent {
                     ),
                 )
                 .await;
-                let _ = retry_forwarder.await;
+                retry_forwarder.finish().await;
                 (response, returned_permit)
             }
         } else if let Some(op) = goal_op {
@@ -1083,16 +1164,20 @@ impl acp::Agent for AsterCodeAgent {
             }
             tracing::info!(target: "perf_probe", "goal_command_branch");
             let mut goal_permit = Some(turn_permit);
-            let result = self
-                .handle_goal(
+            let (retry_observer, retry_forwarder) = self.provider_retry_forwarder(&args.session_id);
+            let result = aster_core::llm::with_retry_observer(
+                retry_observer,
+                self.handle_goal(
                     &args.session_id,
                     &session,
                     op,
                     generation,
                     &mut goal_permit,
                     observation.as_ref(),
-                )
-                .await;
+                ),
+            )
+            .await;
+            retry_forwarder.finish().await;
             (result, goal_permit)
         } else if let Some(command) = inspection {
             let result = self.handle_inspection_command(&session, command).await;
@@ -1196,7 +1281,7 @@ impl acp::Agent for AsterCodeAgent {
                                         ),
                                     )
                                     .await;
-                                let _ = retry_forwarder.await;
+                                retry_forwarder.finish().await;
                                 (response, returned_permit)
                             }
                             Err(error) => (Err(error), Some(turn_permit)),

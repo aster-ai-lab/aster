@@ -293,9 +293,13 @@ where
         };
         let (viewport_area, cursor_pos) = match options.viewport {
             Viewport::Fullscreen => (area, Position::ORIGIN),
-            Viewport::Inline(height) => {
-                compute_inline_size(&mut backend, height, area.as_size(), 0)?
-            }
+            Viewport::Inline(height) => compute_inline_size(
+                &mut backend,
+                height,
+                area.as_size(),
+                0,
+                B::get_cursor_position,
+            )?,
             Viewport::Fixed(area) => (area, area.as_position()),
         };
         let link_len = (viewport_area.width as usize) * (viewport_area.height as usize);
@@ -449,6 +453,14 @@ where
     /// Updates the Terminal so that internal buffers match the requested area. Requested area will be saved to remain
     /// consistent when rendering. This leads to a full clear of the screen.
     pub fn resize(&mut self, area: Rect) -> io::Result<()> {
+        self.resize_with_cursor(area, B::get_cursor_position)
+    }
+
+    fn resize_with_cursor(
+        &mut self,
+        area: Rect,
+        cursor_position: impl FnOnce(&mut B) -> io::Result<Position>,
+    ) -> io::Result<()> {
         let next_area = match self.viewport {
             // This is how the viewport is used when the alternate screen is unavailable (e.g. under Zellij or tmux control mode, or
             // with `--no-alt-screen`): the whole terminal is one inline viewport standing in for a fullscreen app. On resize it must
@@ -467,6 +479,7 @@ where
                     self.viewport_area.height,
                     area.as_size(),
                     offset_in_previous_viewport,
+                    cursor_position,
                 )?
                 .0
             }
@@ -481,11 +494,20 @@ where
 
     /// Queries the backend for size and resizes if it doesn't match the previous size.
     pub fn autoresize(&mut self) -> io::Result<()> {
+        self.autoresize_with_cursor(B::get_cursor_position)
+    }
+
+    /// Resize as in [`Self::autoresize`], using the supplied cursor query if an inline viewport needs one.
+    /// If that query fails, the previous viewport geometry is kept.
+    pub fn autoresize_with_cursor(
+        &mut self,
+        cursor_position: impl FnOnce(&mut B) -> io::Result<Position>,
+    ) -> io::Result<()> {
         // fixed viewports do not get autoresized
         if matches!(self.viewport, Viewport::Fullscreen | Viewport::Inline(_)) {
             let area = Rect::from((Position::ORIGIN, self.size()?));
             if area != self.last_known_area {
-                self.resize(area)?;
+                self.resize_with_cursor(area, cursor_position)?;
             }
         };
         Ok(())
@@ -1211,8 +1233,9 @@ fn compute_inline_size<B: Backend>(
     height: u16,
     size: Size,
     offset_in_previous_viewport: u16,
+    cursor_position: impl FnOnce(&mut B) -> io::Result<Position>,
 ) -> io::Result<(Rect, Position)> {
-    let pos = backend.get_cursor_position()?;
+    let pos = cursor_position(backend)?;
     let mut row = pos.y;
 
     let max_height = size.height.min(height);
@@ -1297,9 +1320,13 @@ impl<B: Backend> Terminal<B> {
         };
         let (viewport_area, cursor_pos) = match viewport {
             Viewport::Fullscreen => (area, Position::ORIGIN),
-            Viewport::Inline(height) => {
-                compute_inline_size(&mut self.backend, height, area.as_size(), 0)?
-            }
+            Viewport::Inline(height) => compute_inline_size(
+                &mut self.backend,
+                height,
+                area.as_size(),
+                0,
+                B::get_cursor_position,
+            )?,
             Viewport::Fixed(area) => (area, area.as_position()),
         };
         let link_len = (viewport_area.width as usize) * (viewport_area.height as usize);

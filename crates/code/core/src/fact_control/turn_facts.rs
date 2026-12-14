@@ -258,7 +258,9 @@ pub(crate) fn collect_child_effects_from_log(
             }
         }
         for op in &effects.unresolved_external_operations {
-            if debt.settled_workspace_children.contains(op) {
+            if debt.settled_workspace_children.contains(op)
+                || debt.reconciled_obligations.contains(op)
+            {
                 continue;
             }
             if !unresolved.contains(op) {
@@ -657,6 +659,7 @@ pub(super) fn replay_unsettled_mutations_from_facts(
     let mut settled = debt.settled_workspace_children;
     settled.extend(debt.settled_observation_gaps.into_keys());
     ledger.restore_unresolved_tool_effects(debt.unresolved, &settled);
+    ledger.apply_host_reconciled_obligations(&debt.reconciled_obligations);
 }
 
 fn resolve_read_only_synthesis_from_receipts(

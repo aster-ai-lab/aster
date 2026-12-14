@@ -7,8 +7,32 @@ use super::*;
 use aster_pager::scrollback::block::RenderBlock;
 use aster_pager::scrollback::entry::ScrollbackEntry;
 use aster_pager::scrollback::state::ScrollbackState;
+use aster_pager::theme::cache as theme_cache;
 use aster_pager_diff::DiffLine;
 use ratatui::style::Color;
+
+struct NativeThemeGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: bool,
+}
+
+impl Drop for NativeThemeGuard {
+    fn drop(&mut self) {
+        theme_cache::set_terminal_native_lock(self.previous);
+    }
+}
+
+fn pin_native_theme() -> NativeThemeGuard {
+    let guard = theme_cache::test_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let previous = theme_cache::terminal_native_locked();
+    theme_cache::set_terminal_native_lock(true);
+    NativeThemeGuard {
+        _lock: guard,
+        previous,
+    }
+}
 
 fn test_cwd() -> &'static std::path::Path {
     std::path::Path::new("/test/session")
@@ -622,20 +646,9 @@ fn committed_blocks_fit_desired_height() {
 /// That washed out assistant/thinking markdown body text on light terminals; `highlight_bash_command` leaked raw syntect RGB.
 #[test]
 fn terminal_native_lock_paints_only_native_colors() {
-    use aster_pager::theme::cache as theme_cache;
     use ratatui::buffer::Buffer;
 
-    let _guard = theme_cache::test_lock()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    struct LockReset;
-    impl Drop for LockReset {
-        fn drop(&mut self) {
-            aster_pager::theme::cache::set_terminal_native_lock(false);
-        }
-    }
-    let _reset = LockReset;
-    theme_cache::set_terminal_native_lock(true);
+    let _theme = pin_native_theme();
     minimal_api::set_show_thinking_blocks(true);
 
     let md = "Intro paragraph with **bold**, _italic_, `inline code`, and a \
@@ -969,22 +982,11 @@ fn no_block_spends_the_accent_column() {
 
 #[test]
 fn committed_thinking_paints_a_dim_rail_under_the_bullet() {
-    use aster_pager::theme::cache as theme_cache;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::style::Modifier;
 
-    let _guard = theme_cache::test_lock()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    struct LockReset;
-    impl Drop for LockReset {
-        fn drop(&mut self) {
-            aster_pager::theme::cache::set_terminal_native_lock(false);
-        }
-    }
-    let _reset = LockReset;
-    theme_cache::set_terminal_native_lock(true);
+    let _theme = pin_native_theme();
     minimal_api::set_show_thinking_blocks(true);
 
     let theme = Theme::current();
@@ -1248,6 +1250,7 @@ fn dense_commit_grid_pads_short_yaml_rows() {
 
 #[test]
 fn paint_committed_trims_pads_and_semantic_copy_keeps_yaml_intact() {
+    let _theme = pin_native_theme();
     let width = 40u16;
     let (buf, h, wraps) = paint_yaml_agent(width, true);
     let mut saw_short_key = false;
@@ -1290,6 +1293,7 @@ fn semantic_copy_exact_width_hard_break_code_lines_stay_separate() {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
+    let _theme = pin_native_theme();
     let width = 40u16;
     let line_a = "A".repeat(usize::from(width));
     let line_b = "B".repeat(usize::from(width));

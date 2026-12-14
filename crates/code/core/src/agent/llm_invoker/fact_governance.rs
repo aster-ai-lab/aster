@@ -29,7 +29,7 @@ pub struct FactModelBinding {
 
 pub(crate) enum FactModelFrame {
     RawStream(StreamEvent),
-    ProviderFailure(crate::llm::RetryableProviderFailure),
+    ProviderFailure(Option<crate::llm::RetryableProviderFailure>),
     Capability {
         call_sequence: u64,
         snapshot: RunCapabilitySnapshotV1,
@@ -493,11 +493,10 @@ impl PreparedFactModelCall {
     ) -> Result<FactModelCallOutcome, ActorError> {
         let result = self.run_inner(&sender, &attempt, &accounting).await;
         if let Err(error) = &result {
-            if let Some(failure) = crate::llm::RetryableProviderFailure::from_error(error) {
-                let _ = self
-                    .send(&sender, FactModelFrame::ProviderFailure(failure), &attempt)
-                    .await;
-            }
+            let failure = crate::llm::RetryableProviderFailure::from_error(error);
+            let _ = self
+                .send(&sender, FactModelFrame::ProviderFailure(failure), &attempt)
+                .await;
         }
         result.map_err(crate::fact_control::model_error)
     }
@@ -546,7 +545,9 @@ impl PreparedFactModelCall {
                         _ = attempt.cancelled() => anyhow::bail!("Operation cancelled by user"),
                         _ = &mut progress, if enforce_idle => {
                             tracing::warn!(idle_ms = idle.as_millis(), "Model stream stopped making progress");
-                            anyhow::bail!("stream ended before a response");
+                            return Err(anyhow::Error::new(
+                                crate::llm::StreamEndedBeforeResponse,
+                            ));
                         }
                         event = stream.recv() => event,
                     };
@@ -574,7 +575,12 @@ impl PreparedFactModelCall {
                                 progress.as_mut().set(tokio::time::sleep(idle));
                             }
                         }
-                        None => anyhow::bail!("stream ended before a response"),
+                        None => {
+                            if let Some(error) = self.transport.take_last_stream_error() {
+                                return Err(error);
+                            }
+                            return Err(anyhow::Error::new(crate::llm::StreamEndedBeforeResponse));
+                        }
                     }
                 }
             }
@@ -583,7 +589,9 @@ impl PreparedFactModelCall {
                 if self.view.cancellation().is_cancelled() || attempt.is_cancelled() {
                     anyhow::bail!("Operation cancelled by user");
                 }
-                if crate::llm::non_retryable_llm_error_message(&error).is_some() {
+                if crate::llm::non_retryable_llm_error_message(&error).is_some()
+                    || !self.transport.has_distinct_non_streaming_fallback()
+                {
                     return Err(error);
                 }
                 // Failed-leg billing is unknown. The actual fallback re-enters

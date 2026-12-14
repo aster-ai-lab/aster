@@ -3314,6 +3314,24 @@ fn reconciliation_wire_kind_keeps_the_kernel_sentence() {
     let message = format_acp_error(&error, false);
     assert_eq!(message, raw);
     assert!(!message.contains("Try sending again"));
+
+    let with_ids = acp::Error::internal_error().data(serde_json::json!({
+        "kind": "tool_effect_unresolved",
+        "code": "tool_effect_unresolved",
+        "message": raw,
+        "retryable": false,
+        "recovery": {
+            "action": "manual_review",
+            "sameSession": true,
+            "obligationIds": ["workspace-child:task-1", "1:0:0:bash-2"]
+        }
+    }));
+    let rendered = format_acp_error(&with_ids, false);
+    assert!(rendered.starts_with(raw), "{rendered}");
+    assert!(
+        rendered.contains("Obligations: workspace-child:task-1, 1:0:0:bash-2"),
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -3329,4 +3347,74 @@ fn format_acp_error_renders_typed_goal_refusals_without_resend() {
     assert!(rendered.contains("/goal clear"), "{rendered}");
     assert!(!rendered.contains("Try sending again"), "{rendered}");
     assert!(!rendered.contains("Request failed"), "{rendered}");
+}
+
+#[tokio::test]
+async fn run_reconcile_session_handles_success_idempotent_and_errors() {
+    let cases = [
+        (
+            Ok(r#"{"schema":"aster.acp.session-reconcile-effects.v1","sessionId":"s-1","recoveredRun":true,"reconciledObligations":["1:0:0:c1","workspace-child:bg-1"],"workspaceDigest":"sha256:0000","alreadyClear":false}"#),
+            true,
+            2usize,
+            false,
+            None,
+        ),
+        (
+            Ok(r#"{"schema":"aster.acp.session-reconcile-effects.v1","sessionId":"s-1","recoveredRun":false,"reconciledObligations":[],"workspaceDigest":null,"alreadyClear":true}"#),
+            false,
+            0usize,
+            true,
+            None,
+        ),
+        (
+            Err(acp::Error::internal_error().data("fact_log_integrity_invalid: corrupt")),
+            false,
+            0usize,
+            false,
+            Some("fact_log_integrity_invalid"),
+        ),
+    ];
+
+    for (reply, expected_recovered, expected_count, expected_clear, expected_err) in cases {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let broker = tokio::spawn(async move {
+            let Some(aster_acp_lib::AcpAgentMessage::ExtMethod(args)) = rx.recv().await else {
+                panic!("expected ExtMethod");
+            };
+            assert_eq!(args.request.method.as_ref(), "aster/session/reconcile_effects/v1");
+            let params: serde_json::Value =
+                serde_json::from_str(args.request.params.get()).unwrap();
+            assert_eq!(params["sessionId"], "s-1");
+            assert_eq!(params["recoverRun"], true);
+            let response = reply.map(|body| {
+                let raw = serde_json::value::RawValue::from_string(body.to_owned()).unwrap();
+                acp::ExtResponse::new(Arc::from(raw))
+            });
+            let _ = args.response_tx.send(response);
+        });
+        let result =
+            run_reconcile_session(AgentId(0), acp::SessionId::new("s-1"), &tx).await;
+        broker.await.unwrap();
+        match (result, expected_err) {
+            (
+                TaskResult::ReconcileSessionComplete {
+                    agent_id,
+                    recovered_run,
+                    reconciled_count,
+                    already_clear,
+                },
+                None,
+            ) => {
+                assert_eq!(agent_id, AgentId(0));
+                assert_eq!(recovered_run, expected_recovered);
+                assert_eq!(reconciled_count, expected_count);
+                assert_eq!(already_clear, expected_clear);
+            }
+            (TaskResult::ReconcileSessionFailed { agent_id, error }, Some(needle)) => {
+                assert_eq!(agent_id, AgentId(0));
+                assert!(error.contains(needle), "expected {needle} in {error}");
+            }
+            (other, expected) => panic!("unexpected result {other:?} (expected err={expected:?})"),
+        }
+    }
 }

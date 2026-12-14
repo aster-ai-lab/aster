@@ -111,6 +111,14 @@ impl LlmClient for ZhipuClient {
         self.0.model_generation_pool()
     }
 
+    fn take_last_stream_error(&self) -> Option<anyhow::Error> {
+        self.0.take_last_stream_error()
+    }
+
+    fn has_distinct_non_streaming_fallback(&self) -> bool {
+        self.0.has_distinct_non_streaming_fallback()
+    }
+
     async fn complete(
         &self,
         messages: &[Message],

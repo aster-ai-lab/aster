@@ -35,6 +35,8 @@ There are two queues; only the first is visible to hosts.
 - `aster/session/prompt_status/v1` queries the running ACP instance for a terminal prompt receipt. The request supplies the exact `sessionId` and `promptId`. The response wraps the matching `prompt_complete` payload as `completion`. A null `completion` leaves the prompt state unresolved. The instance keeps one queue's worth of recent receipts per terminal session.
 - A `session/prompt` whose Core Run could not settle returns error data with `error_kind: "run_close_blocked"` and `retryable: false`. Its `message` includes the retained Run permit and the recorded cleanup failure. Hosts can end the prompt UI immediately while Core continues to retain that Run's permit.
 - When Core refuses prompt admission because another operation owns the session, ACP returns `error_kind: "session_busy"` and `retryable: false`. The `message` explains that the session already has an active operation.
+- `aster/session/recover_run/v1` invokes host-authorized epoch-fenced recovery (`AgentSession::force_fenced_recover`) for a live session stuck in a retained unproved run (`{ sessionId }` -> `{ schema, sessionId, recovered }`).
+- `aster/session/reconcile_effects/v1` appends a host-authorized `effect.reconciled` audit fact covering currently unresolved tool/background effect obligations (`{ sessionId, recoverRun?: bool }` -> `{ schema, sessionId, recoveredRun, reconciledObligations, workspaceDigest, alreadyClear }`). When `recoverRun` is `true` and admission reports `SessionBusy`, ACP first attempts fenced run recovery before reconciling. Models have no tool that can call either method.
 
 ## Initialize feature-switch admission (P7)
 

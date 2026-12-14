@@ -132,24 +132,28 @@ pub(super) fn launch_captured_conversation(
         captured.finish.session_id.clone(),
         (mode != run_admission::ExecutionMode::Blocking).then(|| events.clone()),
     ));
-    let worker = tokio::spawn(async move {
-        match start.wait().await {
-            Ok(true) => {
-                Box::pin(owned_conversation_worker(
-                    captured, request, mode, original, ready, result, events,
-                ))
-                .await
+    let retry_observer = crate::retry::current_retry_observer();
+    let worker = tokio::spawn(crate::retry::maybe_with_retry_observer(
+        retry_observer,
+        async move {
+            match start.wait().await {
+                Ok(true) => {
+                    Box::pin(owned_conversation_worker(
+                        captured, request, mode, original, ready, result, events,
+                    ))
+                    .await
+                }
+                Ok(false) => {
+                    let _ = ready.send(Err(CodeError::Session(
+                        "original worker start was cancelled".into(),
+                    )));
+                }
+                Err(error) => {
+                    let _ = ready.send(Err(error));
+                }
             }
-            Ok(false) => {
-                let _ = ready.send(Err(CodeError::Session(
-                    "original worker start was cancelled".into(),
-                )));
-            }
-            Err(error) => {
-                let _ = ready.send(Err(error));
-            }
-        }
-    });
+        },
+    ));
     // No await, fallible operation, or observer handoff between the real spawn
     // and the existing guardian taking this same actual JoinHandle/TaskLease.
     let aborts = if mode == run_admission::ExecutionMode::Blocking {

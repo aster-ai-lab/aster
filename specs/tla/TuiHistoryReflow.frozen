@@ -1,0 +1,10 @@
+# model-check-design freeze: spec=TuiHistoryReflow.tla config=TuiHistoryReflow.cfg at 2026-12-11T15:48Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 8d1fcd3ef1cb38daa36e3f91b18092712b7f18d1bf2d557629170c0a41919c53 ScrollOffsetStaysInRange
+inv acb2e1e26b02f35703dc71a4d6f28eaae99682cc6c30eda6055c7746c79802b9 ReflowKeepsVisibleLine
+const Bound 3
+size Widths 2
+action PageDown
+action PageUp
+action Reflow
+deadlock on

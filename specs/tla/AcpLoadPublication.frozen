@@ -1,0 +1,13 @@
+# model-check-design freeze: spec=AcpLoadPublication.tla config=AcpLoadPublication.cfg at 2026-12-11T13:28Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv b554846e1c2fa29edd95cff41366e64165384087cd08ed0d3e9158dfc65bc14d LateLookupSeesPublication
+const Readers 2
+action Begin
+action Done
+action Fail
+action Finish
+action Insert
+action Lookup
+action Resume
+action Signal
+deadlock on

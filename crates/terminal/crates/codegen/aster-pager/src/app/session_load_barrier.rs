@@ -42,8 +42,8 @@ pub(super) enum AcpDrainArm {
 }
 
 impl AcpDrainArm {
-    pub(super) fn from_input_rx_empty(input_rx_empty: bool) -> Self {
-        if input_rx_empty {
+    pub(super) fn from_eligibility(can_drain: bool) -> Self {
+        if can_drain {
             Self::CanDrain
         } else {
             Self::InputStarved

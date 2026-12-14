@@ -3627,6 +3627,10 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::ReconcileSession { agent_id, session_id } => {
+            let tx = acp_tx.clone();
+            tasks.spawn(async move { run_reconcile_session(agent_id, session_id, &tx).await });
+        }
         Effect::ShareSession { agent_id, session_id } => {
             use aster_shell::session::{ShareSessionRequest, ShareSessionResponse};
             let tx = acp_tx.clone();
@@ -5449,6 +5453,56 @@ pub(crate) async fn probe_prompt_completion(
         return Ok(Some(raw));
     }
     Ok(None)
+}
+
+/// Host-authorized reconciliation of unresolved effects (and stuck run recovery)
+/// via `aster/session/reconcile_effects/v1`.
+async fn run_reconcile_session(
+    agent_id: crate::app::agent::AgentId,
+    session_id: acp::SessionId,
+    tx: &AcpAgentTx,
+) -> TaskResult {
+    let params = match serde_json::value::to_raw_value(&serde_json::json!({
+        "sessionId": session_id.0.as_ref(),
+        "recoverRun": true,
+    })) {
+        Ok(raw) => raw,
+        Err(e) => {
+            return TaskResult::ReconcileSessionFailed {
+                agent_id,
+                error: format!("failed to serialize reconcile params: {e}"),
+            };
+        }
+    };
+    let request = acp::ExtRequest::new("aster/session/reconcile_effects/v1", params.into());
+    match acp_send(request, tx).await {
+        Ok(resp) => {
+            let parsed: serde_json::Value = serde_json::from_str(resp.0.get()).unwrap_or_default();
+            let inner = parsed.get("result").unwrap_or(&parsed);
+            let recovered_run = inner
+                .get("recoveredRun")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let already_clear = inner
+                .get("alreadyClear")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let reconciled_count = inner
+                .get("reconciledObligations")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            TaskResult::ReconcileSessionComplete {
+                agent_id,
+                recovered_run,
+                reconciled_count,
+                already_clear,
+            }
+        }
+        Err(e) => TaskResult::ReconcileSessionFailed {
+            agent_id,
+            error: unsupported_or_sanitized(e),
+        },
+    }
 }
 
 /// Fetch session info from ACP via `aster/session/info`.

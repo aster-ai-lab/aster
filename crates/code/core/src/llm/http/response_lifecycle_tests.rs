@@ -29,10 +29,10 @@ async fn stalled_response(
 async fn cancellation_after_headers(streaming: bool, raw: bool) {
     let _guard = super::tests::proxy_env_lock().lock().unwrap();
     let (url, received, server) = stalled_response(if streaming { 503 } else { 200 }).await;
-    let client = ReqwestHttpClient {
-        client: reqwest::Client::builder().no_proxy().build().unwrap(),
-        request_timeout: None,
-    };
+    let client = ReqwestHttpClient::with_client_and_timeout(
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        None,
+    );
     let cancel = CancellationToken::new();
     let request_cancel = cancel.clone();
     let request = async {
@@ -98,10 +98,10 @@ async fn stalled_retryable_error_body_has_a_deadline() {
     let _guard = super::tests::proxy_env_lock().lock().unwrap();
     for raw in [false, true] {
         let (url, _received, server) = stalled_response(503).await;
-        let client = ReqwestHttpClient {
-            client: reqwest::Client::builder().no_proxy().build().unwrap(),
-            request_timeout: Some(Duration::from_millis(50)),
-        };
+        let client = ReqwestHttpClient::with_client_and_timeout(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            Some(Duration::from_millis(50)),
+        );
         let result = tokio::time::timeout(Duration::from_secs(1), async {
             if raw {
                 client
@@ -140,10 +140,10 @@ async fn authorization_headers_return_before_an_outer_model_deadline() {
     for status in [401, 403] {
         for mode in 0..3 {
             let (url, _received, server) = stalled_response(status).await;
-            let client = ReqwestHttpClient {
-                client: reqwest::Client::builder().no_proxy().build().unwrap(),
-                request_timeout: None,
-            };
+            let client = ReqwestHttpClient::with_client_and_timeout(
+                reqwest::Client::builder().no_proxy().build().unwrap(),
+                None,
+            );
             let result = tokio::time::timeout(Duration::from_millis(200), async {
                 match mode {
                     0 => client
@@ -197,10 +197,10 @@ async fn complete_authorization_body_keeps_the_provider_diagnostic() {
         let body = r#"{"error":{"message":"fixture authorization detail"}}"#;
         socket.write_all(format!("HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
-    let client = ReqwestHttpClient {
-        client: reqwest::Client::builder().no_proxy().build().unwrap(),
-        request_timeout: None,
-    };
+    let client = ReqwestHttpClient::with_client_and_timeout(
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        None,
+    );
     let response = client
         .post_streaming(
             &format!("http://{address}"),

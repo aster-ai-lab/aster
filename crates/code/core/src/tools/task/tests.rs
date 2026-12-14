@@ -2412,6 +2412,7 @@ struct TransientThenSuccessLlmClient {
 
 struct SelectiveTransientLlmClient {
     attempts: Mutex<HashMap<&'static str, usize>>,
+    failures_before_success: usize,
 }
 
 struct BlockingCapacityLlmClient {
@@ -2457,9 +2458,10 @@ impl LimitedConcurrencyLlmClient {
 }
 
 impl SelectiveTransientLlmClient {
-    fn new() -> Self {
+    fn new(failures_before_success: usize) -> Self {
         Self {
             attempts: Mutex::new(HashMap::new()),
+            failures_before_success,
         }
     }
 
@@ -2620,7 +2622,7 @@ impl LlmClient for SelectiveTransientLlmClient {
             *attempt += 1;
             *attempt
         };
-        if branch == "flaky" && attempt <= 2 {
+        if branch == "flaky" && attempt <= self.failures_before_success {
             anyhow::bail!("provider overloaded: status 529; retry later");
         }
         Ok(text_response(format!("completed: {prompt}")))
@@ -3809,6 +3811,41 @@ async fn background_task_keeps_the_admitted_run_permission_snapshot_across_turn_
 #[tokio::test]
 async fn failed_background_task_does_not_persist_source_anchors() {
     use crate::subagent_task_tracker::{InMemorySubagentTaskTracker, SubagentStatus};
+    use aster_effect::LogStore;
+
+    struct ReadThenRejectClient(AtomicBool);
+
+    #[async_trait::async_trait]
+    impl LlmClient for ReadThenRejectClient {
+        async fn complete(
+            &self,
+            _: &[Message],
+            _: Option<&str>,
+            _: &[ToolDefinition],
+        ) -> Result<LlmResponse> {
+            if self.0.swap(true, Ordering::SeqCst) {
+                return Err(crate::llm::NonRetryableLlmError::new("terminal test refusal").into());
+            }
+            Ok(MockLlmClient::tool_call_response(
+                "read-source",
+                "read",
+                serde_json::json!({"file_path": "source.md"}),
+            ))
+        }
+
+        async fn complete_streaming(
+            &self,
+            messages: &[Message],
+            system: Option<&str>,
+            tools: &[ToolDefinition],
+            _: CancellationToken,
+        ) -> Result<mpsc::Receiver<StreamEvent>> {
+            let response = self.complete(messages, system, tools).await?;
+            let (tx, rx) = mpsc::channel(1);
+            tx.try_send(StreamEvent::Done(response)).unwrap();
+            Ok(rx)
+        }
+    }
 
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("source.md"), "verified source").unwrap();
@@ -3816,11 +3853,7 @@ async fn failed_background_task_does_not_persist_source_anchors() {
     let executor = Arc::new(
         TaskExecutor::new(
             test_registry_with_writer(),
-            Arc::new(MockLlmClient::new(vec![MockLlmClient::tool_call_response(
-                "read-source",
-                "read",
-                serde_json::json!({"file_path": "source.md"}),
-            )])),
+            Arc::new(ReadThenRejectClient(AtomicBool::new(false))),
             workspace.path().to_string_lossy().to_string(),
         )
         .with_subagent_tracker(Arc::clone(&tracker)),
@@ -3863,6 +3896,28 @@ async fn failed_background_task_does_not_persist_source_anchors() {
 
     assert_eq!(snapshot.status, SubagentStatus::Failed);
     assert_eq!(snapshot.success, Some(false));
+    assert!(snapshot
+        .output
+        .as_deref()
+        .is_some_and(|output| output.contains("terminal test refusal")));
+    let effect_dir =
+        crate::session_folder::child_effect_log_dir(workspace.path(), &snapshot.child_session_id)
+            .unwrap();
+    let facts = aster_effect::FileLog::open(&effect_dir)
+        .unwrap()
+        .read(&crate::fact_control::thread_for_session(
+            &snapshot.child_session_id,
+        ))
+        .unwrap();
+    assert!(
+        facts.iter().any(|fact| {
+            fact.kind == "tool.result"
+                && fact.payload["ok"] == true
+                && crate::fact_control::tool_result_fact_output(&fact.payload)
+                    .contains("verified source")
+        }),
+        "the child must finish reading the fixture before failing: {facts:#?}"
+    );
     assert!(snapshot.source_anchors.is_empty());
 }
 
@@ -4994,7 +5049,8 @@ async fn cancelling_a_batch_waiting_for_provider_capacity_returns_promptly() {
 #[tokio::test]
 async fn parallel_task_does_not_replay_a_read_only_branch_from_error_prose() {
     let workspace = tempfile::tempdir().unwrap();
-    let client = Arc::new(TransientThenSuccessLlmClient::new(2));
+    let child_attempts = crate::fact_control::DEFAULT_MODEL_ATTEMPTS as usize;
+    let client = Arc::new(TransientThenSuccessLlmClient::new(child_attempts));
     let executor = Arc::new(TaskExecutor::new(
         Arc::new(AgentRegistry::new()),
         client.clone(),
@@ -5030,13 +5086,14 @@ async fn parallel_task_does_not_replay_a_read_only_branch_from_error_prose() {
         "untyped failure must remain failed: {output:?}"
     );
     let metadata = output.metadata.expect("parallel metadata");
+    assert_eq!(metadata["results"][0]["success"], false);
     assert!(metadata.get("retry_attempt_count").is_none());
     assert!(metadata.get("retried_task_count").is_none());
     assert!(metadata.get("recovered_task_count").is_none());
     assert!(metadata["results"][0].get("retry_attempts").is_none());
     assert_eq!(
         client.calls(),
-        2,
+        child_attempts,
         "only the child LLM boundary may consume its configured attempt budget"
     );
 }
@@ -5044,7 +5101,8 @@ async fn parallel_task_does_not_replay_a_read_only_branch_from_error_prose() {
 #[tokio::test]
 async fn parallel_task_preserves_successful_siblings_without_prose_driven_replay() {
     let workspace = tempfile::tempdir().unwrap();
-    let client = Arc::new(SelectiveTransientLlmClient::new());
+    let child_attempts = crate::fact_control::DEFAULT_MODEL_ATTEMPTS as usize;
+    let client = Arc::new(SelectiveTransientLlmClient::new(child_attempts));
     let executor = Arc::new(TaskExecutor::new(
         Arc::new(AgentRegistry::new()),
         client.clone(),
@@ -5095,7 +5153,7 @@ async fn parallel_task_preserves_successful_siblings_without_prose_driven_replay
     );
     assert_eq!(
         client.attempts_for("flaky"),
-        2,
+        child_attempts,
         "the task layer must not create an extra attempt from rendered error text"
     );
 }
@@ -5103,7 +5161,8 @@ async fn parallel_task_preserves_successful_siblings_without_prose_driven_replay
 #[tokio::test]
 async fn parallel_task_does_not_retry_a_mutating_branch() {
     let workspace = tempfile::tempdir().unwrap();
-    let client = Arc::new(TransientThenSuccessLlmClient::new(2));
+    let child_attempts = crate::fact_control::DEFAULT_MODEL_ATTEMPTS as usize;
+    let client = Arc::new(TransientThenSuccessLlmClient::new(child_attempts));
     let executor = Arc::new(TaskExecutor::new(
         Arc::new(AgentRegistry::new()),
         client.clone(),
@@ -5135,14 +5194,15 @@ async fn parallel_task_does_not_retry_a_mutating_branch() {
 
     assert!(!output.success, "a mutating branch must not be replayed");
     let metadata = output.metadata.expect("parallel metadata");
+    assert_eq!(metadata["results"][0]["success"], false);
     assert!(metadata.get("retry_attempt_count").is_none());
     assert!(metadata.get("retried_task_count").is_none());
     assert!(metadata.get("recovered_task_count").is_none());
     assert!(metadata["results"][0].get("retry_attempts").is_none());
     assert_eq!(
         client.calls(),
-        2,
-        "only the child circuit breaker may retry"
+        child_attempts,
+        "only the child fact runner may retry model requests"
     );
 }
 

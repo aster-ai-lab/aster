@@ -76,6 +76,7 @@ use reader_thread::ReaderThread;
 pub mod signal_handler;
 mod teardown_fence;
 mod terminal_restore;
+pub(crate) mod transcript_io;
 use terminal_restore::{emit_terminal_teardown_sequences, restore_terminal, set_panic_hook};
 #[cfg(test)]
 pub(crate) mod agent_test_fixtures;
@@ -700,6 +701,11 @@ pub async fn run(
         tokio::sync::oneshot::Receiver<Option<aster_update::auto_update::UpdateAvailable>>,
     >,
 ) -> anyhow::Result<bool> {
+    if std::env::var_os("TERM").as_deref() == Some(std::ffi::OsStr::new("dumb")) {
+        anyhow::bail!(
+            "The interactive TUI requires a terminal with cursor controls. Use a supported terminal or run aster -p with a prompt."
+        );
+    }
     let screen_mode_override = screen_mode_relaunch::take_screen_mode_env_override();
     let cancel = CancellationToken::new();
     let startup_start = std::time::Instant::now();
@@ -1175,7 +1181,9 @@ pub async fn run(
     signal_handler::clear_quit_notify();
     let forced_exit_code = match &result {
         Ok(run_result) if run_result.quit_for_update || run_result.relaunch.is_some() => None,
-        Ok(run_result) => Some(i32::from(run_result.connection_closed)),
+        Ok(run_result) => Some(i32::from(
+            run_result.connection_closed || run_result.terminal_failure.is_some(),
+        )),
         Err(_) => Some(1),
     };
     if let Some(code) = forced_exit_code {
@@ -1221,6 +1229,12 @@ pub async fn run(
                 && terminal_reading
             {
                 let _ = writeln!(io::stderr(), "{msg}");
+            }
+            if let Some(error) = run_result.terminal_failure {
+                if let Err(save_error) = saved_input {
+                    tracing::warn!(error = %save_error, "could not save the unsent draft after terminal failure");
+                }
+                return Err(error);
             }
             if run_result.quit_for_update {
                 return Ok(true);

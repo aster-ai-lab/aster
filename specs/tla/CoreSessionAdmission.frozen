@@ -1,0 +1,14 @@
+# model-check-design freeze: spec=CoreSessionAdmission.tla config=CoreSessionAdmission.cfg at 2026-12-11T13:28Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv ea7c6381cfb24fe57293cc544965c98b78cfb5045731252b542fe0b312196f58 ExclusiveBuild
+inv f56c975f3dc985e6c545fdf1f84ac1a82f676617746e910b60966ce6a5732bff NoLateFinalize
+const Workers 2
+action Cancel
+action CancelAfterClose
+action Close
+action Done
+action Finalize
+action FinishClose
+action Reject
+action Reserve
+deadlock on

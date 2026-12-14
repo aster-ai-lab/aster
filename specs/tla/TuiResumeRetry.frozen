@@ -1,0 +1,10 @@
+# model-check-design freeze: spec=TuiResumeRetry.tla config=TuiResumeRetry.cfg at 2026-12-11T13:28Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 0008c0c680a6c534e5227306707dbea2a1ab95d60f6def4d4e965f37698b6760 FailedSessionIsRetryable
+const Picks 2
+action Begin
+action Done
+action Failed
+action Focus
+action Loaded
+deadlock on

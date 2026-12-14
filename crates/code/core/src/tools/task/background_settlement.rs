@@ -170,6 +170,7 @@ pub(super) async fn start(
                                 parent_session_id: Some(&parent),
                                 emit_start: false,
                                 parent_cancellation: Some(&cancellation),
+                                parent_execution_deadline: None,
                                 admitted_capability_subtask: Some(subtask),
                                 content_lease: Some(content_lease),
                                 parallel_lifecycle: None,

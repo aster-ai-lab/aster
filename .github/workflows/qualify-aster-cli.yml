@@ -95,7 +95,26 @@ jobs:
           python3 tests/release_governance.py
       - name: Build the CLI and ACP companion pair
         shell: bash
-        run: cargo build --locked -p aster -p aster-acp
+        run: cargo build --locked -p aster -p aster-acp --bin aster --bin aster-acp
+      - name: Test the CLI and ACP pair through a PTY
+        shell: bash
+        env:
+          RUST_MIN_STACK: "8388608"
+        run: |
+          set -euo pipefail
+          bin_dir="${CARGO_TARGET_DIR:-target}/debug"
+          pair_dir=$(mktemp -d "$RUNNER_TEMP/aster-pty.XXXXXX")
+          trap 'rm -rf -- "$pair_dir"' EXIT
+          cp "$bin_dir/aster" "$bin_dir/aster-acp" "$pair_dir/"
+          cli_build=$("$pair_dir/aster" --build-id)
+          acp_build=$("$pair_dir/aster-acp" --build-id)
+          if [[ "$cli_build" != aster-cli-pair-v1:* || "$cli_build" != "$acp_build" ]]; then
+            printf '%s\n' 'PTY qualification needs a matching CLI and ACP build ID.' >&2
+            exit 1
+          fi
+          printf 'PTY test pair %s\n' "$cli_build"
+          export ASTER_TUI_BIN="$pair_dir/aster" ASTER_ACP_BIN="$pair_dir/aster-acp"
+          cargo test --locked -p aster-acp --test shipped_tui_e2e --test tui_913_hermetic -- --test-threads=2
       - name: Test Aster CLI
         shell: bash
         run: cargo test --locked -p aster --bin aster -- --test-threads=4

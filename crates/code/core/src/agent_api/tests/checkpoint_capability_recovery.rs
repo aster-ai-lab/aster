@@ -73,6 +73,9 @@ async fn cutover_after_exact_preparation_cannot_change_the_pinned_recovery_gener
                     .with_session_id("prepared-capability-cutover")
                     .with_llm_client(client)
                     .with_session_checkpoint_export_sink(sink.clone())
+                    .with_permission_policy(
+                        crate::permissions::PermissionPolicy::new().allow("read"),
+                    )
                     .with_planning_mode(crate::prompts::PlanningMode::Disabled)
                     .with_continuation(false),
             ),
@@ -89,7 +92,7 @@ async fn cutover_after_exact_preparation_cannot_change_the_pinned_recovery_gener
         .lock()
         .unwrap()
         .pop()
-        .unwrap()
+        .expect("the admitted read must publish a checkpoint before final inference")
         .open()
         .unwrap()
         .logical_resume

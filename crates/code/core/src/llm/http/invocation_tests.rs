@@ -50,10 +50,10 @@ async fn provider_headers_keep_one_request_identity_across_retry_and_new_identit
                 max_delay_ms: 0,
                 ..Default::default()
             });
-        config.http_override = Some(Arc::new(ReqwestHttpClient {
-            client: reqwest::Client::builder().no_proxy().build().unwrap(),
-            request_timeout: Some(Duration::from_secs(5)),
-        }));
+        config.http_override = Some(Arc::new(ReqwestHttpClient::with_client_and_timeout(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            Some(Duration::from_secs(5)),
+        )));
         let client = create_client_with_config(config);
         for _ in 0..2 {
             if streaming {

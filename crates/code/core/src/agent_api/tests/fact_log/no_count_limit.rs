@@ -140,6 +140,89 @@ async fn explicit_positive_tool_count_still_refuses_the_next_call() {
 }
 
 #[tokio::test]
+async fn closing_inference_accepts_prose_and_denies_questions_at_the_tool_budget() {
+    for (closing, stopped) in [
+        (text_response("Observation complete."), false),
+        (
+            tool_response(
+                "late-question",
+                "ask_user",
+                serde_json::json!({"question":"Continue?", "options":["Yes", "No"]}),
+            ),
+            true,
+        ),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let mut config = test_config();
+        config.memory = Some(crate::memory::MemoryConfig {
+            llm_extraction: false,
+            ..Default::default()
+        });
+        let agent = crate::Agent::from_config(config).await.unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session = agent
+            .build_session(
+                workspace.path().display().to_string(),
+                Arc::new(ScriptedClient {
+                    seen: Arc::clone(&seen),
+                    responses: std::sync::Mutex::new(vec![
+                        tool_response("probe", "count_probe", serde_json::json!({"index":0})),
+                        closing,
+                    ]),
+                }),
+                &crate::SessionOptions::new()
+                    .with_session_id("closing-at-budget")
+                    .with_max_tool_rounds(1)
+                    .with_permission_policy(crate::permissions::PermissionPolicy::new().allow("*"))
+                    .with_auto_delegation_enabled(false)
+                    .with_manual_delegation_enabled(false)
+                    .with_continuation(false)
+                    .with_planning_mode(crate::PlanningMode::Disabled),
+            )
+            .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        session
+            .register_dynamic_tool(Arc::new(CountProbe(Arc::clone(&calls))))
+            .unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            session.send("Read the controlled observation, then report.", None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            result.forced_stop,
+            stopped.then_some(crate::harness_loop::ForcedStop::ToolBudget)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        if !stopped {
+            assert_eq!(result.text, "Observation complete.");
+        }
+        let facts = read_workspace_facts(workspace.path(), "closing-at-budget").unwrap();
+        let denied: Vec<_> = facts
+            .iter()
+            .filter(|fact| fact.kind == "budget.denied")
+            .collect();
+        assert_eq!(denied.len(), usize::from(stopped));
+        if let Some(denied) = denied.first() {
+            assert_eq!(denied.payload["toolCallId"], "late-question");
+        }
+        assert!(!facts
+            .iter()
+            .any(|fact| { fact.kind == "model.turn" && fact.payload["kind"] == "question" }));
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert!(seen[0].tools.iter().any(|tool| tool == "count_probe"));
+            assert!(seen[1].tools.is_empty());
+        }
+        session.close().await;
+        agent.close().await;
+    }
+}
+
+#[tokio::test]
 async fn stock_and_host_composition_preserve_an_absent_count_ceiling() {
     for components in [
         vec!["system", "tools", "budget", "compact", "infer"],

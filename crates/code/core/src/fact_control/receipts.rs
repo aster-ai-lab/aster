@@ -1227,9 +1227,14 @@ pub(super) struct ReceiptDebt {
     terminal_fact_indices: std::collections::BTreeMap<String, usize>,
     background_required_proof_indices: std::collections::BTreeMap<String, usize>,
     settled_child_proof_indices: std::collections::BTreeMap<String, usize>,
+    latest_uncertainty_indices: std::collections::BTreeMap<String, usize>,
     tool_fact_indices: Vec<usize>,
     background_fact_indices: Vec<usize>,
     pub settled_workspace_children: std::collections::BTreeSet<String>,
+    /// Exact obligation keys discharged by a validated host-authorized
+    /// `effect.reconciled` fact whose fact index strictly follows the key's
+    /// latest uncertainty source (and only when `!integrity_invalid`).
+    pub reconciled_obligations: std::collections::BTreeSet<String>,
     /// Legacy observation-only cache keys settled by an exact terminal and
     /// its original spawn binding. The value is the required terminal fact.
     pub settled_observation_gaps: std::collections::BTreeMap<String, (String, String)>,
@@ -1266,7 +1271,15 @@ struct ValidatedUncertaintySource {
 }
 
 impl ReceiptDebt {
+    fn note_uncertainty_index(&mut self, fact_index: usize, key: &str) {
+        self.latest_uncertainty_indices
+            .entry(key.to_owned())
+            .and_modify(|latest| *latest = (*latest).max(fact_index))
+            .or_insert(fact_index);
+    }
+
     fn add_validated_uncertainty(&mut self, fact_index: usize, key: String) {
+        self.note_uncertainty_index(fact_index, &key);
         self.unresolved.insert(key.clone());
         self.validated_uncertainty.insert(key.clone());
         self.validated_uncertainty_sources
@@ -1283,6 +1296,7 @@ impl ReceiptDebt {
         fact_key: &str,
         key: String,
     ) {
+        self.note_uncertainty_index(fact_index, &key);
         self.unresolved.insert(key.clone());
         self.validated_uncertainty.insert(key.clone());
         self.validated_uncertainty_sources
@@ -1477,8 +1491,22 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
     let mut background_bindings = BTreeMap::new();
     let mut background_proof_requirements = Vec::new();
     let mut settled_background_claims = BTreeSet::new();
+    let mut operator_reconciliations: Vec<(usize, Vec<String>)> = Vec::new();
     for (index, fact) in facts.iter().enumerate() {
         match fact.kind.as_str() {
+            super::effect_reconciled::EFFECT_RECONCILED_FACT_KIND => {
+                match super::effect_reconciled::EffectReconciledV1::validate_stored_fact(fact) {
+                    Ok(reconciled) => {
+                        operator_reconciliations
+                            .push((index, reconciled.into_reconciled_obligations()));
+                    }
+                    Err(error) => debt.invalidate_evidence(format!(
+                        "invalid-effect-reconciled:{}:{}",
+                        fact.seq,
+                        error.code()
+                    )),
+                }
+            }
             super::recovery_unproved::RECOVERY_UNPROVED_FACT_KIND => {
                 // A provenance gap is a host assertion, not execution or
                 // verification evidence. Fold it over the entire log; no
@@ -1903,6 +1931,9 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
         if !terminals.contains_key(key) && value.recovery != ToolRecoveryPolicy::ReplaySafe {
             // The final debt remains sticky, while prefix proof uses the
             // actual preparation/terminal interval rather than an assertion.
+            if let Some(&prepared_index) = debt.prepared_fact_indices.get(key) {
+                debt.note_uncertainty_index(prepared_index, key);
+            }
             debt.unresolved.insert(key.clone());
             debt.validated_uncertainty.insert(key.clone());
         }
@@ -1932,6 +1963,28 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
     for key in &settled_children {
         debt.unresolved.remove(key);
         debt.validated_uncertainty.remove(key);
+    }
+    if !debt.integrity_invalid {
+        for (reconcile_index, keys) in operator_reconciliations {
+            for key in keys {
+                if debt
+                    .latest_uncertainty_indices
+                    .get(&key)
+                    .is_some_and(|&source_index| reconcile_index > source_index)
+                {
+                    debt.unresolved.remove(&key);
+                    debt.validated_uncertainty.remove(&key);
+                    debt.reconciled_obligations.insert(key.clone());
+                    if key.starts_with("workspace-child:") {
+                        settled_children.insert(key.clone());
+                    }
+                    debt.settled_child_proof_indices
+                        .entry(key)
+                        .and_modify(|earlier| *earlier = (*earlier).min(reconcile_index))
+                        .or_insert(reconcile_index);
+                }
+            }
+        }
     }
     debt.settled_workspace_children = settled_children;
     // An original explicit external operation with the same opaque key wins.

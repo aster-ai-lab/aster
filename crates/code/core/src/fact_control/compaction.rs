@@ -13,10 +13,19 @@ impl Completion for UsageStamp {
         request: CompletionRequest,
         cancel: tokio_util::sync::CancellationToken,
     ) -> aster_effect::coding::BoxFuture<Result<ModelDecision, ActorError>> {
+        self.complete_with_mode(request, cancel, CompletionMode::Standard)
+    }
+
+    fn complete_with_mode(
+        &self,
+        request: CompletionRequest,
+        cancel: tokio_util::sync::CancellationToken,
+        mode: CompletionMode,
+    ) -> aster_effect::coding::BoxFuture<Result<ModelDecision, ActorError>> {
         let inner = Arc::clone(&self.inner);
         let prompt_tokens = Arc::clone(&self.prompt_tokens);
         Box::pin(async move {
-            let decision = inner.complete(request, cancel).await?;
+            let decision = inner.complete_with_mode(request, cancel, mode).await?;
             let reported = inner.reported_prompt_tokens().unwrap_or(0);
             prompt_tokens.store(reported, Ordering::SeqCst);
             Ok(decision)

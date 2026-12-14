@@ -343,16 +343,26 @@ fn exclusive_creation_refuses_a_planted_scratch_symlink() {
 fn a_valid_final_line_without_a_newline_can_be_extended_and_reopened() {
     let root = tempfile::tempdir().expect("workspace");
     let log = FileLog::open(root.path()).expect("log");
-    std::fs::write(
-        root.path().join("thread.jsonl"),
-        encoded(1, "one", "one").trim_end(),
-    )
-    .expect("fixture");
+    let path = root.path().join("thread.jsonl");
+    let text = "older message 内容\n".repeat(2048);
+    let fixture = format!(
+        "{}\r\n{}",
+        encoded(1, "one", &text).trim_end_matches('\n'),
+        encoded(2, "two", "two").trim_end_matches('\n')
+    );
+    std::fs::write(&path, &fixture).expect("fixture");
+    let before = log.read("thread").expect("read");
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].payload["text"].as_str(), Some(text.as_str()));
     let next = log
-        .append("thread", &[input("two", "two")], Some("one"))
+        .append("thread", &[input("three", "three")], Some("two"))
         .expect("append");
-    assert_eq!(next.len(), 2);
-    assert_eq!(next[1].cause.as_deref(), Some("one"));
+    assert_eq!(next.len(), 3);
+    assert_eq!(&next[..2], before.as_slice());
+    assert_eq!(next[2].cause.as_deref(), Some("two"));
+    assert!(std::fs::read(path)
+        .expect("bytes")
+        .starts_with(format!("{fixture}\n").as_bytes()));
     assert_eq!(
         FileLog::open(root.path())
             .expect("reopen")
@@ -395,7 +405,11 @@ fn exact_byte_limit_is_readable_but_growth_is_refused_without_rewriting() {
         log.append("thread", &facts, None).expect("idempotent"),
         next
     );
-    assert!(log.append("thread", &[input("new", "new")], None).is_err());
+    let error = log
+        .append("thread", &[input("new", "new")], None)
+        .unwrap_err();
+    assert!(matches!(error, ActorError::FactLogByteLimit { detail }
+            if detail.contains(&format!("{} facts, appending 1 facts", facts.len()))));
     assert_eq!(std::fs::read(&path).expect("bytes"), before);
     assert_eq!(
         log.truncate_after("thread", 0).expect("truncate"),

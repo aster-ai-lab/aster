@@ -5145,7 +5145,7 @@ mod status_line_draw_tests {
     fn short_terminal_keeps_script_usage_prompt_and_shortcuts() {
         let _guard = crate::theme::cache::pin_theme();
         let theme = crate::theme::Theme::current();
-        for (height, visible_script_rows) in [(14, 3), (16, 5)] {
+        for (height, visible_script_rows) in [(12, 3), (14, 5)] {
             let buf = draw_script(FIVE_ROW_SCRIPT, height);
             let screen = dump(&buf);
             for row in 1..=5 {
@@ -5207,11 +5207,11 @@ mod status_line_draw_tests {
         let painted = agent.last_status_line_size;
         assert_eq!(
             painted,
-            Some(crate::views::status_line::RowSize { cols: 76, lines: 1 }),
-            "the row fills the inner width of an 80-column area"
+            Some(crate::views::status_line::RowSize { cols: 78, lines: 1 }),
+            "the row fills the inner width of an 80-column compact area"
         );
         agent.prompt.set_text_preserving(&"line\n".repeat(20));
-        let buf = draw_script_for(&mut agent, ONE_ROW_SCRIPT, 20);
+        let buf = draw_script_for(&mut agent, ONE_ROW_SCRIPT, 12);
         assert!(
             find(&buf, ONE_ROW_SCRIPT).is_none(),
             "a prompt at its cap leaves no row to paint\n{}",

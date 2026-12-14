@@ -473,6 +473,7 @@ impl AnthropicClient {
                 .map(|(name, value)| (name.as_str(), value.as_str()))
                 .collect();
 
+            let reset_budget = crate::llm::http::TransientResetBudget::new();
             let response = crate::retry::with_retry_cancellable(
                 &self.retry_config,
                 &cancel_token,
@@ -482,6 +483,7 @@ impl AnthropicClient {
                     let headers = headers.clone();
                     let request_body = &request_body;
                     let cancel_token = cancel_token.clone();
+                    let reset_budget = &reset_budget;
                     async move {
                         match http.post(url, headers, request_body, cancel_token).await {
                             Ok(resp) => {
@@ -519,15 +521,7 @@ impl AnthropicClient {
                                 }
                             }
                             Err(e) => {
-                                if crate::llm::http::is_retryable_http_failure(&e) {
-                                    AttemptOutcome::Retryable {
-                                        status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                                        body: format!("network error: {e}"),
-                                        retry_after: None,
-                                    }
-                                } else {
-                                    AttemptOutcome::Fatal(e)
-                                }
+                                reset_budget.classify_transport_error(e, &self.retry_config, None)
                             }
                         }
                     }
@@ -775,6 +769,7 @@ impl AnthropicClient {
                 .map(|(name, value)| (name.as_str(), value.as_str()))
                 .collect();
 
+            let reset_budget = crate::llm::http::TransientResetBudget::new();
             let streaming_resp = crate::retry::with_retry_cancellable(
                 &self.retry_config,
                 &cancel_token,
@@ -784,6 +779,7 @@ impl AnthropicClient {
                 let headers = headers.clone();
                 let request_body = &request_body;
                 let cancel_token = cancel_token.clone();
+                let reset_budget = &reset_budget;
                 async move {
                     let resp = tokio::select! {
                         _ = cancel_token.cancelled() => {
@@ -797,15 +793,11 @@ impl AnthropicClient {
                             match result {
                                 Ok(r) => r,
                                 Err(e) => {
-                                    return if crate::llm::http::is_retryable_http_failure(&e) {
-                                        AttemptOutcome::Retryable {
-                                            status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                                            body: format!("network error: {e}"),
-                                            retry_after: None,
-                                        }
-                                    } else {
-                                        AttemptOutcome::Fatal(e.context("HTTP request failed"))
-                                    };
+                                    return reset_budget.classify_transport_error(
+                                        e,
+                                        &self.retry_config,
+                                        Some("HTTP request failed"),
+                                    );
                                 }
                             }
                         }

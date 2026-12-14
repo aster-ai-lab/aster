@@ -660,6 +660,34 @@ pub(super) fn tool_attempt_in_text_only_response(response: &LlmResponse) -> bool
                 .is_some_and(crate::llm::has_unquoted_tool_call))
 }
 
+pub(super) fn budget_denied_tool_call(response: &LlmResponse) -> Option<ToolCall> {
+    let (mut id, name) = response
+        .message
+        .content
+        .iter()
+        .find_map(|block| match block {
+            crate::llm::ContentBlock::ToolUse { id, name, .. } => Some((id.clone(), name.clone())),
+            _ => None,
+        })
+        .or_else(|| {
+            leaked_model_calls(response)
+                .into_iter()
+                .next()
+                .map(|(id, name, _)| (id, name))
+        })?;
+    if id.is_empty() {
+        id = "tool".into();
+    }
+    Some(ToolCall {
+        id,
+        name,
+        args: serde_json::json!({}),
+        needs_confirmation: false,
+        text: None,
+        reasoning: None,
+    })
+}
+
 pub(super) async fn decision_from_response(
     response: &LlmResponse,
     policy: &PermissionPolicy,

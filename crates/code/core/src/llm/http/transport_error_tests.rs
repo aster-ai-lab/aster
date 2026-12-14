@@ -53,13 +53,13 @@ async fn actual_loopback_reset_does_not_enter_provider_backoff() {
             .set_linger(Some(Duration::ZERO))
             .expect("reset on close");
     });
-    let client = ReqwestHttpClient {
-        client: reqwest::Client::builder()
+    let client = ReqwestHttpClient::with_client_and_timeout(
+        reqwest::Client::builder()
             .no_proxy()
             .build()
             .expect("local client"),
-        request_timeout: Some(Duration::from_secs(2)),
-    };
+        Some(Duration::from_secs(2)),
+    );
     let error = client
         .post(
             &format!("http://{address}/v1/chat/completions"),

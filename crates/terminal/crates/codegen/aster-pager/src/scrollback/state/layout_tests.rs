@@ -120,6 +120,68 @@ fn test_push_user_prompt_appends_prompt_descriptor() {
     assert_eq!(pd.y_virtual, at(&cache.virtual_y, prompt_idx));
 }
 
+#[test]
+fn sticky_prompt_between_growing_entries_uses_its_own_shift() {
+    let _theme = pin_theme();
+    let mut state = ScrollbackState::new();
+    state.push_block(user_block("First prompt"));
+    let first = state.start_streaming_agent();
+    assert!(state.push_chunk_to_agent(first, "First answer\n\n"));
+    let middle = state.push_block(user_block("Middle prompt"));
+    let second = state.start_streaming_agent();
+    assert!(state.push_chunk_to_agent(second, "Second answer\n\n"));
+    state.push_block(user_block("Last prompt"));
+    for _ in 0..60 {
+        state.push_block(stub_block("Tail"));
+    }
+    state.prepare_layout(80, 40);
+    state.set_scroll_offset(0);
+    state.prepare_layout(80, 40);
+    assert!(!state.gaps_may_be_dirty);
+
+    assert!(state.push_chunk_to_agent(first, "One additional line\n\n"));
+    assert!(state.push_chunk_to_agent(second, &"Several additional lines\n\n".repeat(6)));
+    state.prepare_layout(80, 40);
+
+    let index = state.index_of_id(middle).unwrap();
+    let prompt_y = at(state.get_cached_virtual_y().unwrap(), index);
+    let descriptor = at(state.get_cached_prompt_descriptors().unwrap(), 1);
+    assert_eq!(descriptor.entry_idx, index);
+    assert_eq!(descriptor.y_virtual, prompt_y);
+    state.set_scroll_offset(prompt_y + 1);
+    assert_eq!(
+        state.sticky_layout().unwrap().pinned_entry_idx(),
+        Some(index)
+    );
+}
+
+#[test]
+fn growth_outside_single_turn_keeps_its_scroll_extent() {
+    let _theme = pin_theme();
+    let mut state = ScrollbackState::new();
+    state.push_block(user_block("Earlier prompt"));
+    let earlier = state.start_streaming_agent();
+    assert!(state.push_chunk_to_agent(earlier, "Earlier answer\n\n"));
+    state.push_block(user_block("Visible prompt"));
+    for _ in 0..6 {
+        state.push_block(stub_block("Visible answer"));
+    }
+    state.prepare_layout(80, 40);
+    state.set_view_mode(ViewMode::SingleTurn);
+    state.set_scroll_offset(0);
+    state.prepare_layout(80, 40);
+
+    let index = state.index_of_id(earlier).unwrap();
+    assert!(!state.visible_entry_range().contains(&index));
+    let height = state.get_cached_entry_height(index).unwrap();
+    let extent = state.scroll_info().2;
+    assert!(state.push_chunk_to_agent(earlier, &"Earlier answer grows\n\n".repeat(6)));
+    assert!(state.prepare_layout(80, 40));
+
+    assert!(state.get_cached_entry_height(index).unwrap() > height);
+    assert_eq!(state.scroll_info().2, extent);
+}
+
 /// A collapsed turn marker keeps its blank row against collapsed tool and subagent rows on both sides.
 /// The incremental extend path and the full recompute must agree.
 #[test]
@@ -1996,6 +2058,67 @@ fn lazy_page_scroll_measures_revealed_entries() {
     assert!(
         state.entry(mid).unwrap().has_cached_output(),
         "page-up laid out the revealed region"
+    );
+}
+
+#[test]
+fn measuring_older_entries_reuses_expanded_tool_group_layout() {
+    let _theme = pin_theme();
+    crate::appearance::cache::set_group_tool_verbs(true);
+    let mut state = ScrollbackState::new();
+    state.begin_batch();
+    for _ in 0..40 {
+        state.push_block(stub_block("Earlier line"));
+    }
+    let header = state.len();
+    for index in 0..3 {
+        state.push_block(RenderBlock::read(format!("file-{index}.rs"), None));
+    }
+    for _ in 0..69 {
+        state.push_block(stub_block("Later line"));
+    }
+    let target = state.len();
+    state.push_block(RenderBlock::user_prompt("A short prompt"));
+    for _ in 0..70 {
+        state.push_block(stub_block("Later line"));
+    }
+    state.end_batch();
+    state.prepare_layout(80, 16);
+    state.set_selected(Some(header));
+    assert!(state.toggle_group_expansion());
+    state.prepare_layout(80, 16);
+    let groups = state.group_spans();
+    assert!(
+        groups
+            .iter()
+            .any(|span| span.range.start == header && span.expanded)
+    );
+    let group_storage = groups.as_ptr();
+    let header_layout = at(state.get_cached_entry_layouts().unwrap(), header);
+    assert!(header_layout.is_expanded_verb_header());
+
+    assert!(!measured_at(&state, target));
+    let estimated_height = state.get_cached_entry_height(target);
+    let estimated_min = at(state.get_cached_prompt_descriptors().unwrap(), 0).min_height;
+    state.measure_span_exact(target, target, 80);
+    assert!(measured_at(&state, target));
+    assert_eq!(state.get_cached_entry_height(target), estimated_height);
+    let prompt = at(state.get_cached_prompt_descriptors().unwrap(), 0);
+    assert_eq!(prompt.entry_idx, target);
+    assert!(prompt.min_height < estimated_min);
+    assert_eq!(
+        Some(prompt.min_height),
+        state.get_cached_truncated_height(target)
+    );
+    assert_eq!(state.group_spans().as_ptr(), group_storage);
+    let target_y = at(state.get_cached_virtual_y().unwrap(), target);
+    state.set_scroll_offset(target_y);
+    state.prepare_layout(80, 16);
+    assert_eq!(state.first_visible_entry(), Some(target));
+    assert_eq!(state.group_spans().as_ptr(), group_storage);
+    assert_eq!(
+        at(state.get_cached_entry_layouts().unwrap(), header).height,
+        header_layout.height
     );
 }
 

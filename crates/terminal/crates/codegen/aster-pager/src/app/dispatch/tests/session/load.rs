@@ -1609,7 +1609,13 @@ fn resume_after_load_failed_reissues_load() {
         &mut app,
     );
     assert!(!expect_agent(&app, agent_0).session.loading_replay);
-    assert!(expect_agent(&app, agent_0).loading_placeholder_id.is_some());
+    assert!(expect_agent(&app, agent_0).loading_placeholder_id.is_none());
+    assert!(expect_agent(&app, agent_0).session.session_id.is_none());
+    assert!(matches!(
+        &expect_agent(&app, agent_0).scrollback.last().unwrap().block,
+        RenderBlock::SessionEvent(event)
+            if matches!(&event.event, SessionEvent::TurnFailed { error, .. } if error.contains("transient"))
+    ));
     let count_before = app.agents.len();
     let effects = dispatch(
         Action::LoadSession("fail-then-retry".into(), None, false),

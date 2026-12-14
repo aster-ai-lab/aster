@@ -5,6 +5,7 @@
 //! Used by both [`AgentMessageBlock`](super::AgentMessageBlock) and [`ThinkingBlock`](super::ThinkingBlock).
 
 use std::cell::RefCell;
+use std::sync::{Arc, Weak};
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -27,6 +28,9 @@ use aster_markdown::{MermaidPreview, StreamingMarkdownRenderer};
 #[derive(Debug, Clone)]
 struct RenderState {
     renderer: StreamingMarkdownRenderer,
+    /// Search snapshots own the projected text. When the last one goes away,
+    /// the renderer's weak reference does not keep the text buffer alive.
+    search_text: Weak<String>,
     /// Cached word-wrap result keyed on `(width, generation, theme)`.
     cache_width: usize,
     cache_generation: u64,
@@ -40,13 +44,42 @@ struct RenderState {
     frozen_wrapped_count: usize,
 }
 
+impl RenderState {
+    fn rendered_plain_text(&self) -> String {
+        let view = self.renderer.view();
+        let mut result = String::new();
+        for (i, line) in view.lines.iter().enumerate() {
+            if i > 0 {
+                result.push('\n');
+            }
+            for span in &line.spans {
+                result.push_str(&span.content);
+            }
+        }
+        result
+    }
+}
+
 /// Shared markdown content with generation-tracked word-wrap cache. The wrap cache is keyed on `(width,
 /// generation)`, so scrolling (which doesn't change content) returns the cached result instantly.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct MarkdownContent {
     state: RefCell<RenderState>,
     current_raw: bool,
     generation: u64,
+}
+
+impl Clone for MarkdownContent {
+    fn clone(&self) -> Self {
+        let mut state = self.state.borrow().clone();
+        // Cloning the renderer can render source that was still deferred in the original.
+        state.search_text = Weak::new();
+        Self {
+            state: RefCell::new(state),
+            current_raw: self.current_raw,
+            generation: self.generation,
+        }
+    }
 }
 
 /// Borrowed view of cached wrapped lines and joiners.
@@ -100,6 +133,7 @@ impl MarkdownContent {
         Self {
             state: RefCell::new(RenderState {
                 renderer,
+                search_text: Weak::new(),
                 cache_width: 0,
                 cache_generation: 0,
                 cache_theme: theme_cache::current_kind(),
@@ -124,6 +158,7 @@ impl MarkdownContent {
         Self {
             state: RefCell::new(RenderState {
                 renderer,
+                search_text: Weak::new(),
                 cache_width: 0,
                 cache_generation: 0,
                 cache_theme: theme_cache::current_kind(),
@@ -140,6 +175,7 @@ impl MarkdownContent {
     pub(super) fn set_mermaid_preview(&self, preview: MermaidPreview) {
         let mut state = self.state.borrow_mut();
         if state.renderer.set_mermaid_preview(preview) {
+            state.search_text = Weak::new();
             state.cache_generation = u64::MAX;
             state.frozen_pre_wrap_count = 0;
             state.frozen_wrapped_count = 0;
@@ -149,8 +185,9 @@ impl MarkdownContent {
     /// Append a streaming chunk and re-render.
     pub fn push_chunk(&mut self, chunk: &str) {
         let expanded = aster_pager_render::appearance::expand_tabs(chunk);
-        self.state
-            .get_mut()
+        let state = self.state.get_mut();
+        state.search_text = Weak::new();
+        state
             .renderer
             .push_and_render(&expanded, Some(get_syntect()));
         self.generation += 1;
@@ -168,6 +205,7 @@ impl MarkdownContent {
     /// Finish streaming: full re-render for correctness.
     pub fn finish(&mut self) {
         let state = self.state.get_mut();
+        state.search_text = Weak::new();
         state.renderer.finish(Some(get_syntect()));
         // finish() does a full re-render; reset frozen tracking so the next ensure_wrapped re-wraps everything from the new output
         state.frozen_pre_wrap_count = 0;
@@ -195,18 +233,21 @@ impl MarkdownContent {
     ///
     /// Useful for copy-to-clipboard in pretty mode.
     pub fn rendered_plain_text(&self) -> String {
-        let state = self.state.borrow();
-        let view = state.renderer.view();
-        let mut result = String::new();
-        for (i, line) in view.lines.iter().enumerate() {
-            if i > 0 {
-                result.push('\n');
-            }
-            for span in &line.spans {
-                result.push_str(&span.content);
-            }
+        self.state.borrow().rendered_plain_text()
+    }
+
+    pub(in crate::scrollback) fn shared_search_text(&self) -> Option<Arc<String>> {
+        let mut state = self.state.borrow_mut();
+        if let Some(text) = state.search_text.upgrade() {
+            return Some(text);
         }
-        result
+        let text = state.rendered_plain_text();
+        if text.is_empty() {
+            return None;
+        }
+        let text = Arc::new(text);
+        state.search_text = Arc::downgrade(&text);
+        Some(text)
     }
 
     /// Get the line source map (rendered line index to source line number).
@@ -283,6 +324,7 @@ impl MarkdownContent {
         if self.current_raw != raw {
             self.current_raw = raw;
             let state = self.state.get_mut();
+            state.search_text = Weak::new();
             state.renderer.set_pretty(!raw);
             state.renderer.render(Some(get_syntect()));
             // set_pretty resets renderer frozen state
@@ -321,6 +363,7 @@ impl MarkdownContent {
         }
 
         // Update table width and re-render (only re-renders tail internally).
+        state.search_text = Weak::new();
         state.renderer.set_max_table_width(Some(width));
         state.renderer.render(Some(get_syntect()));
 

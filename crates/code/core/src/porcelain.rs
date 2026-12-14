@@ -7,8 +7,10 @@
 //! worktree moves HEAD while this command only reads git; those paths belong
 //! to that commit.
 
+mod git_scope;
 mod identity;
 
+use git_scope::{parse_workspace_git_prefix, parse_workspace_git_scope, OBSERVATION_PATH_BYTE_CAP};
 pub(crate) use identity::observe_file_identity;
 use identity::*;
 
@@ -461,10 +463,22 @@ fn observe_path_effects_within(
 }
 
 pub(crate) async fn snapshot(root: &Path) -> Snapshot {
-    let status = read_status(root).await;
+    let scope = git(
+        root,
+        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+    )
+    .await;
+    let (inside_worktree, prefix) = scope
+        .as_deref()
+        .map(parse_workspace_git_scope)
+        .unwrap_or_default();
+    let status = match prefix {
+        Some(prefix) => read_status(root, prefix).await,
+        None => StatusRead::default(),
+    };
     let porcelain = status.records;
     let status_budget = status.budget;
-    let git_worktree = porcelain.is_some() || status_budget || inside_work_tree(root).await;
+    let git_worktree = porcelain.is_some() || status_budget || inside_worktree;
     let ignored = if git_worktree {
         workspace_ignored(root).await
     } else {
@@ -486,8 +500,8 @@ pub(crate) async fn snapshot(root: &Path) -> Snapshot {
         || (porcelain.is_none() && !status_budget && git_worktree)
         || ignored.is_none();
     let mut hidden_index_budget = false;
-    if porcelain.is_some() {
-        match hidden_index_paths(root).await {
+    if let (Some(_), Some(prefix)) = (&porcelain, prefix) {
+        match hidden_index_paths(root, prefix).await {
             HiddenIndex::Listed(paths, parse_incomplete) => {
                 hidden_index_budget |= parse_incomplete && paths.len() == FILE_WALK_CAP;
                 stamp_read_failed |= parse_incomplete && !hidden_index_budget;
@@ -553,17 +567,12 @@ async fn workspace_ignored(root: &Path) -> Option<bool> {
     }
 }
 
-async fn inside_work_tree(root: &Path) -> bool {
-    let Some(output) = git(root, &["rev-parse", "--is-inside-work-tree"]).await else {
-        return false;
-    };
-    String::from_utf8_lossy(&output).trim() == "true"
-}
-
 pub(crate) async fn lines(root: &Path) -> Option<Vec<String>> {
-    read_status(root).await.records
+    let prefix = workspace_git_prefix(root).await?;
+    read_status(root, &prefix).await.records
 }
 
+#[derive(Default)]
 struct StatusRead {
     records: Option<Vec<String>>,
     budget: bool,
@@ -571,13 +580,7 @@ struct StatusRead {
 
 /// A complete status list, a known cap, or a failed read. A cap does not
 /// keep the parsed prefix: comparing prefixes invents paths.
-async fn read_status(root: &Path) -> StatusRead {
-    let Some(prefix) = workspace_git_prefix(root).await else {
-        return StatusRead {
-            records: None,
-            budget: false,
-        };
-    };
+async fn read_status(root: &Path, prefix: &str) -> StatusRead {
     match git_capture(root, &["status", "--porcelain", "-z", "-u", "--", "."]).await {
         GitCapture::Failed => StatusRead {
             records: None,
@@ -601,7 +604,7 @@ async fn read_status(root: &Path) -> StatusRead {
                 }
             } else {
                 StatusRead {
-                    records: scope_porcelain_records(parsed.records, &prefix),
+                    records: scope_porcelain_records(parsed.records, prefix),
                     budget: false,
                 }
             }
@@ -614,14 +617,7 @@ async fn read_status(root: &Path) -> StatusRead {
 /// never join a repository-relative path onto the smaller workspace root.
 async fn workspace_git_prefix(root: &Path) -> Option<String> {
     let output = git(root, &["rev-parse", "--show-prefix"]).await?;
-    let prefix = std::str::from_utf8(&output).ok()?.strip_suffix('\n')?;
-    if prefix.len() > OBSERVATION_PATH_BYTE_CAP
-        || prefix.contains('\n')
-        || (!prefix.is_empty() && !prefix.ends_with('/'))
-    {
-        return None;
-    }
-    Some(prefix.to_string())
+    parse_workspace_git_prefix(&output).map(str::to_owned)
 }
 
 fn bind_git_path<'a>(path: &'a str, prefix: &str) -> Result<Option<&'a str>, ()> {
@@ -854,7 +850,6 @@ pub(crate) const FILE_WALK_CAP: usize = 4_096;
 pub(crate) const STATUS_RECORD_CAP: usize = 65_536;
 /// Entries a non-git walk may stat. Stat-only, so a dependency tree fits.
 const NONGIT_WALK_CAP: usize = 1 << 18;
-const OBSERVATION_PATH_BYTE_CAP: usize = 4_096;
 /// Bytes a baseline may hash. Baselines run before every mutating call.
 ///
 /// Aligned with `aster_effect::MAX_RECORD_BYTES` (E3): hashing more than a

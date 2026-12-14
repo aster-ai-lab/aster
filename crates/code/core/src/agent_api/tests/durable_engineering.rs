@@ -134,7 +134,10 @@ fn reply(content: Vec<ContentBlock>) -> LlmResponse {
 }
 
 /// The host's independent source check, counting actual executions.
-struct Verify(Arc<AtomicUsize>);
+struct Verify {
+    executions: Arc<AtomicUsize>,
+    idempotent: bool,
+}
 
 #[async_trait::async_trait]
 impl Tool for Verify {
@@ -148,14 +151,17 @@ impl Tool for Verify {
         serde_json::json!({"type":"object","properties":{},"additionalProperties":false})
     }
     fn capabilities(&self, _: &serde_json::Value) -> ToolCapabilities {
-        ToolCapabilities::read_only_paginated(1)
+        ToolCapabilities {
+            idempotent: self.idempotent,
+            ..ToolCapabilities::read_only_paginated(1)
+        }
     }
     async fn execute(
         &self,
         _: &serde_json::Value,
         ctx: &ToolContext,
     ) -> anyhow::Result<ToolOutput> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.executions.fetch_add(1, Ordering::SeqCst);
         let observed = std::fs::read_to_string(ctx.workspace.join("source.txt"))?;
         let status = if observed == SOURCE {
             VerificationStatus::Passed
@@ -259,13 +265,25 @@ async fn open(
     root: &std::path::Path,
     options: crate::SessionOptions,
 ) -> (AgentSession, Arc<AtomicUsize>) {
+    open_with_verifier(agent, root, options, true).await
+}
+
+async fn open_with_verifier(
+    agent: &Agent,
+    root: &std::path::Path,
+    options: crate::SessionOptions,
+    idempotent: bool,
+) -> (AgentSession, Arc<AtomicUsize>) {
     let session = agent
         .session_async(root.display().to_string(), Some(options))
         .await
         .unwrap();
     let executed = Arc::new(AtomicUsize::new(0));
     session
-        .register_dynamic_tool(Arc::new(Verify(executed.clone())))
+        .register_dynamic_tool(Arc::new(Verify {
+            executions: Arc::clone(&executed),
+            idempotent,
+        }))
         .unwrap();
     (session, executed)
 }
@@ -274,7 +292,10 @@ async fn resume(agent: &Agent, options: crate::SessionOptions) -> (AgentSession,
     let session = agent.resume_session_async(SESSION, options).await.unwrap();
     let executed = Arc::new(AtomicUsize::new(0));
     session
-        .register_dynamic_tool(Arc::new(Verify(executed.clone())))
+        .register_dynamic_tool(Arc::new(Verify {
+            executions: Arc::clone(&executed),
+            idempotent: true,
+        }))
         .unwrap();
     (session, executed)
 }
@@ -640,7 +661,7 @@ async fn combined_unknown_receipt_stays_unknown_without_effect() {
     let storage = tempfile::tempdir().unwrap();
     let client = Arc::new(Client::default());
     let agent_a = agent(Some(limits(4))).await;
-    let (session, _) = open(
+    let (session, executed) = open_with_verifier(
         &agent_a,
         root.path(),
         options(
@@ -649,28 +670,41 @@ async fn combined_unknown_receipt_stays_unknown_without_effect() {
             Some(policy()),
             true,
         ),
+        false,
     )
     .await;
     bind_goal(&session, Some(policy().digest().unwrap()));
     client.slice();
     run_slice(&session, "wake-1").await;
+    assert_eq!(executed.load(Ordering::SeqCst), 1);
     session.close().await;
     agent_a.close().await;
-    let prepared = facts(root.path())
+    let completed = facts(root.path());
+    let prepared = completed
         .iter()
-        .find(|fact| fact.kind == "tool.prepared")
-        .unwrap()
-        .seq;
+        .find(|fact| {
+            fact.kind == "tool.prepared" && fact.payload["prepared"]["tool_name"] == "verify_source"
+        })
+        .unwrap();
+    let preparation: aster_effect::ToolPreparedV1 =
+        serde_json::from_value(prepared.payload["prepared"].clone()).unwrap();
+    assert_eq!(
+        preparation.recovery,
+        aster_effect::ToolRecoveryPolicy::NeverReplay
+    );
     let log =
         aster_effect::FileLog::open(crate::session_folder::effect_log_dir(root.path(), SESSION))
             .unwrap();
-    log.truncate_after(&crate::fact_control::thread_for_session(SESSION), prepared)
-        .unwrap();
+    log.truncate_after(
+        &crate::fact_control::thread_for_session(SESSION),
+        prepared.seq,
+    )
+    .unwrap();
     drop(log);
 
     let client = Arc::new(Client::default());
     let agent_b = agent(Some(limits(4))).await;
-    let (observer, executed) = open(
+    let (observer, executed) = open_with_verifier(
         &agent_b,
         root.path(),
         options(
@@ -679,6 +713,7 @@ async fn combined_unknown_receipt_stays_unknown_without_effect() {
             None,
             true,
         ),
+        false,
     )
     .await;
     let before = facts(root.path());

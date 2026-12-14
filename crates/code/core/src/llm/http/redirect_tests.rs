@@ -12,7 +12,9 @@ async fn single_hop_is_explicit_and_the_shared_mcp_builder_preserves_redirects()
         tests::clear_proxy_env();
         [
             (
-                ReqwestHttpClient::without_redirects().unwrap().client,
+                ReqwestHttpClient::without_redirects()
+                    .unwrap()
+                    .active_client(),
                 false,
             ),
             (build_reqwest_client(None, None).unwrap(), true),

@@ -9,6 +9,13 @@ use thiserror::Error;
 /// account quota, and not for ordinary transient rate limits.
 const MAX_PROVIDER_ERROR_MESSAGE_BYTES: usize = 4 * 1024;
 
+/// Typed marker emitted when a provider stream closes or stalls before a
+/// terminal completion event. Preserves the exact wire message while letting
+/// callers classify it without matching rendered prose.
+#[derive(Debug, Error)]
+#[error("stream ended before a response")]
+pub(crate) struct StreamEndedBeforeResponse;
+
 /// Transient provider exhaustion retained for the exact live Run.
 ///
 /// Contains only status and attempt count, never response bodies or credentials.
@@ -20,13 +27,28 @@ pub struct RetryableProviderFailure {
 
 impl RetryableProviderFailure {
     /// Classify a typed provider failure, including errors with anyhow context.
-    /// Permanent account/quota refusals are not transient rate limits.
+    /// Permanent account/quota refusals and hard connect errors (refused, DNS)
+    /// are not transient provider failures.
     pub fn from_error(error: &anyhow::Error) -> Option<Self> {
-        let error = error.downcast_ref::<crate::retry::RetryExhaustedError>()?;
-        matches!(error.status_code(), 408 | 429 | 500..=599).then_some(Self {
-            status: error.status_code(),
-            attempts: error.attempts(),
-        })
+        if let Some(error) = error.downcast_ref::<crate::retry::RetryExhaustedError>() {
+            return matches!(error.status_code(), 408 | 429 | 500..=599).then_some(Self {
+                status: error.status_code(),
+                attempts: error.attempts(),
+            });
+        }
+        if crate::llm::http::is_retryable_http_failure(error)
+            || crate::llm::http::is_transient_connection_reset(error)
+            || error.downcast_ref::<StreamEndedBeforeResponse>().is_some()
+            || error
+                .downcast_ref::<crate::llm::codex_login::CodexStreamClosedError>()
+                .is_some()
+        {
+            return Some(Self {
+                status: 503,
+                attempts: 1,
+            });
+        }
+        None
     }
 
     pub fn status_code(self) -> u16 {
@@ -35,6 +57,15 @@ impl RetryableProviderFailure {
 
     pub fn attempts(self) -> u32 {
         self.attempts
+    }
+
+    /// Construct a typed transient timeout failure (HTTP 504) when an outer
+    /// model idle deadline aborts a stalled provider stream before completion.
+    pub(crate) fn timeout() -> Self {
+        Self {
+            status: 504,
+            attempts: 1,
+        }
     }
 }
 

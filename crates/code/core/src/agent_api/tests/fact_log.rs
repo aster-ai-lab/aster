@@ -711,14 +711,33 @@ async fn fact_log_read_image_bytes_reach_the_next_request_and_restored_history()
         }),
         &crate::SessionOptions::new(),
     );
-    let error = seeded_session
+    let answer = seeded_session
         .send("what is in the image", Some(&history))
         .await
-        .expect_err(
-            "imported tool output without an invocation receipt is not completion authority",
-        );
-    assert!(error.to_string().contains("tool_effect_unresolved"));
+        .unwrap();
+    assert_eq!(answer.text, "from-history");
+    assert_eq!(answer.tool_calls_count, 0);
+    assert_eq!(
+        answer.completion,
+        crate::harness_loop::CompletionTerminal::Narrative
+    );
     assert_image_payload("seeded", &seeded.lock().unwrap(), &png);
+    let facts = read_workspace_facts(history_workspace.path(), "fact-image-seed").unwrap();
+    assert!(!facts.iter().any(|fact| fact.kind == "tool.prepared"));
+    let seeded_result = facts
+        .iter()
+        .find(|fact| fact.kind == "tool.result")
+        .unwrap();
+    assert_eq!(seeded_result.payload["toolCallId"], "call-img");
+    assert!(seeded_result.payload.get("receipt").is_none());
+    let completion_cuts: Vec<_> = facts
+        .iter()
+        .filter(|fact| fact.kind == crate::fact_control::TURN_COMPLETE_FACT_KIND)
+        .collect();
+    assert!(!completion_cuts.is_empty());
+    assert!(completion_cuts
+        .iter()
+        .all(|fact| fact.payload["receipt_keys"] == serde_json::json!([])));
 }
 
 struct WireErrorTool;

@@ -59,6 +59,7 @@ pub(crate) struct CursorAccountClient {
     base_url: String,
     headers: HashMap<String, String>,
     http: Arc<dyn HttpClient>,
+    retry_config: crate::retry::RetryConfig,
     /// `GetUsableModels` alias map. `None` until a successful lookup.
     catalog: Arc<Mutex<Option<HashMap<String, String>>>>,
     generation_timeout: Duration,
@@ -86,10 +87,16 @@ impl CursorAccountClient {
             base_url: DEFAULT_ENDPOINT.to_string(),
             headers: HashMap::new(),
             http: super::http::default_http_client(),
+            retry_config: crate::retry::RetryConfig::disabled(),
             catalog: Arc::new(Mutex::new(None)),
             generation_timeout: GENERATION_DEADLINE,
             reasoning_effort: None,
         }
+    }
+
+    pub(crate) fn with_retry_config(mut self, retry_config: crate::retry::RetryConfig) -> Self {
+        self.retry_config = retry_config;
+        self
     }
 
     pub(crate) fn with_base_url(mut self, base_url: String) -> Self {
@@ -271,14 +278,66 @@ impl CursorAccountClient {
         let _cancel_on_drop = cancel_token.clone().drop_guard();
         let body = connect_envelope(&run_request_json(&model, &prompt, tools));
         let owned_headers = self.request_headers();
-        let header_refs: Vec<(&str, &str)> = owned_headers
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        let (replies, reply_rx) = mpsc::channel(32);
-        let response = self
-            .http
-            .post_bytes_duplex(&url, header_refs, &body, reply_rx, cancel_token.clone())
+        let reset_budget = super::http::TransientResetBudget::new();
+        let (response, replies) =
+            crate::retry::with_retry_cancellable(&self.retry_config, &cancel_token, |_attempt| {
+                let http = &self.http;
+                let url = &url;
+                let owned_headers = &owned_headers;
+                let body = &body;
+                let cancel_token = cancel_token.clone();
+                let reset_budget = &reset_budget;
+                async move {
+                    let header_refs: Vec<(&str, &str)> = owned_headers
+                        .iter()
+                        .map(|(key, value)| (key.as_str(), value.as_str()))
+                        .collect();
+                    let (replies, reply_rx) = mpsc::channel(32);
+                    let response = tokio::select! {
+                        biased;
+                        _ = cancel_token.cancelled() => {
+                            return crate::retry::AttemptOutcome::Fatal(anyhow::Error::new(
+                                crate::llm::HttpClientError::cancelled("cursor duplex HTTP request"),
+                            ));
+                        }
+                        result = http.post_bytes_duplex(url, header_refs, body, reply_rx, cancel_token.clone()) => {
+                            match result {
+                                Ok(response) => response,
+                                Err(error) => {
+                                    return reset_budget.classify_transport_error(
+                                        error,
+                                        &self.retry_config,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    };
+                    if (200..300).contains(&response.status) {
+                        return crate::retry::AttemptOutcome::Success((response, replies));
+                    }
+                    let status = reqwest::StatusCode::from_u16(response.status)
+                        .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+                    if self.retry_config.max_retries > 0
+                        && self.retry_config.is_retryable_status(status)
+                        && !crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                            response.status,
+                            &response.error_body,
+                        )
+                    {
+                        let retry_after = crate::retry::RetryConfig::parse_retry_after(
+                            response.retry_after.as_deref(),
+                        );
+                        return crate::retry::AttemptOutcome::Retryable {
+                            status,
+                            body: response.error_body,
+                            retry_after,
+                        };
+                    }
+                    // Preserve existing Cursor Connect error formatting for non-retryable statuses.
+                    crate::retry::AttemptOutcome::Success((response, replies))
+                }
+            })
             .await?;
         let output = read_run_response(
             response,
@@ -821,6 +880,9 @@ fn redact(body: &str, secret: &str) -> String {
 
 #[async_trait]
 impl LlmClient for CursorAccountClient {
+    fn has_distinct_non_streaming_fallback(&self) -> bool {
+        false
+    }
     fn with_active_generation_timeout(&self, timeout: Duration) -> Option<Arc<dyn LlmClient>> {
         let mut client = self.clone();
         client.generation_timeout = timeout;
@@ -1422,5 +1484,134 @@ mod tests {
         assert!(transcript["messages"][1]["content"][0]
             .get("trust")
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn cursor_retries_transient_connection_reset_and_503_but_fails_fast_on_refused() {
+        struct SeqDuplexHttp {
+            outcomes: Mutex<std::collections::VecDeque<Result<u16, crate::llm::HttpClientError>>>,
+            calls: Arc<std::sync::atomic::AtomicUsize>,
+        }
+
+        #[async_trait]
+        impl HttpClient for SeqDuplexHttp {
+            async fn post(
+                &self,
+                _: &str,
+                _: Vec<(&str, &str)>,
+                _: &Value,
+                _: CancellationToken,
+            ) -> Result<super::super::http::HttpResponse> {
+                Ok(super::super::http::HttpResponse {
+                    status: 200,
+                    retry_after: None,
+                    body: json!({"models": []}).to_string(),
+                })
+            }
+
+            async fn post_streaming(
+                &self,
+                _: &str,
+                _: Vec<(&str, &str)>,
+                _: &Value,
+                _: CancellationToken,
+            ) -> Result<StreamingHttpResponse> {
+                unreachable!()
+            }
+
+            async fn post_bytes_duplex(
+                &self,
+                _: &str,
+                _: Vec<(&str, &str)>,
+                _: &[u8],
+                _: mpsc::Receiver<Vec<u8>>,
+                _: CancellationToken,
+            ) -> Result<StreamingHttpResponse> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let next = self.outcomes.lock().unwrap().pop_front().expect("outcome");
+                match next {
+                    Ok(200) => {
+                        let frame_json = json!({
+                            "interactionUpdate": {
+                                "textDelta": { "text": "cursor-recovered" }
+                            }
+                        })
+                        .to_string();
+                        let end_json = json!({
+                            "interactionUpdate": { "turnEnded": {} }
+                        })
+                        .to_string();
+                        let mut bytes = connect_envelope(frame_json.as_bytes());
+                        bytes.extend_from_slice(&connect_envelope(end_json.as_bytes()));
+                        Ok(StreamingHttpResponse {
+                            status: 200,
+                            retry_after: None,
+                            byte_stream: Box::pin(futures::stream::iter(vec![Ok(
+                                bytes::Bytes::from(bytes),
+                            )])),
+                            error_body: String::new(),
+                        })
+                    }
+                    Ok(status) => Ok(StreamingHttpResponse {
+                        status,
+                        retry_after: None,
+                        byte_stream: Box::pin(futures::stream::empty()),
+                        error_body: format!("status {status}"),
+                    }),
+                    Err(error) => Err(anyhow::Error::new(error)),
+                }
+            }
+        }
+
+        let retry = crate::retry::RetryConfig {
+            max_retries: 5,
+            base_delay_ms: 1,
+            max_delay_ms: 5,
+            ..Default::default()
+        };
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let http = Arc::new(SeqDuplexHttp {
+            outcomes: Mutex::new(std::collections::VecDeque::from([
+                Err(crate::llm::HttpClientError::transport(
+                    "HTTP duplex streaming request",
+                    "error sending request : client error (Connect): Connection reset by peer (os error 54): connection reset",
+                )),
+                Err(crate::llm::HttpClientError::transport(
+                    "HTTP duplex streaming request",
+                    "error sending request : client error (Connect): Connection reset by peer (os error 54): connection reset",
+                )),
+                Ok(503),
+                Ok(200),
+            ])),
+            calls: Arc::clone(&calls),
+        });
+        let client = CursorAccountClient::new("token".into(), "auto".into())
+            .with_http_client(http)
+            .with_retry_config(retry.clone());
+        let response = client
+            .complete(&[Message::user("hi")], None, &[])
+            .await
+            .expect("transient resets and 503 must recover");
+        assert_eq!(response.text(), "cursor-recovered");
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+        let refused_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let refused_http = Arc::new(SeqDuplexHttp {
+            outcomes: Mutex::new(std::collections::VecDeque::from([Err(
+                crate::llm::HttpClientError::transport(
+                    "HTTP duplex streaming request",
+                    "tcp connect error: Connection refused (os error 61): connection refused",
+                ),
+            )])),
+            calls: Arc::clone(&refused_calls),
+        });
+        let _ = CursorAccountClient::new("token".into(), "auto".into())
+            .with_http_client(refused_http)
+            .with_retry_config(retry)
+            .complete(&[Message::user("hi")], None, &[])
+            .await
+            .expect_err("connection refused must fail immediately");
+        assert_eq!(refused_calls.load(Ordering::SeqCst), 1);
     }
 }

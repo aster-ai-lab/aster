@@ -1,3 +1,5 @@
+use std::io::{BufWriter, Write};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -56,15 +58,26 @@ pub fn parse_fact_json(value: &str) -> Result<Fact, ActorError> {
 }
 
 pub fn digest_facts(facts: &[Fact]) -> String {
-    let mut hasher = Sha256::new();
+    // Preserve the persisted digest framing. Valid JSON values and the
+    // SHA-256 writer have no serialization or I/O failure path here.
+    let mut writer = BufWriter::with_capacity(512, Sha256::new());
     for fact in facts {
-        hasher.update(fact.seq.to_string());
-        hasher.update(fact.kind.as_bytes());
-        hasher.update(fact.key.as_bytes());
-        hasher.update(fact.cause.as_deref().unwrap_or(""));
-        hasher.update(fact.payload.to_string());
-        hasher.update([0xff]);
+        write!(
+            writer,
+            "{}{}{}{}",
+            fact.seq,
+            fact.kind,
+            fact.key,
+            fact.cause.as_deref().unwrap_or("")
+        )
+        .expect("writing metadata to SHA-256 cannot fail");
+        serde_json::to_writer(&mut writer, &fact.payload)
+            .expect("JSON values serialize into the infallible SHA-256 writer");
+        writer
+            .write_all(&[0xff])
+            .expect("writing a delimiter to SHA-256 cannot fail");
     }
+    let hasher = writer.into_inner().expect("flushing SHA-256 cannot fail");
     format!("{:x}", hasher.finalize())
 }
 

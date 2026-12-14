@@ -60,7 +60,7 @@ rand = {workspace = true}
 tokio = {version = "1", features = ["full", "sync", "rt", "macros", "rt-multi-thread", "signal", "io-util", "io-std", "process"]}
 tokio-stream = {workspace = true, optional = true}
 tokio-util = {version = "0.7", features = ["rt", "compat"]}
-tempfile = {workspace = true, optional = true}
+tempfile = {workspace = true}
 tracing = {workspace = true}
 tracing-subscriber = {workspace = true}
 

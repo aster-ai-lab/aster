@@ -844,12 +844,7 @@ pub(crate) fn build_content_entry_data(
             }
             let snippet_preview = h.snippet.as_deref().and_then(|s| {
                 let line = s.lines().find(|l| !l.trim().is_empty())?;
-                if line.chars().count() > 80 {
-                    let truncated: String = line.chars().take(77).collect();
-                    Some(format!("{truncated}..."))
-                } else {
-                    Some(line.to_string())
-                }
+                Some(crate::util::truncate_to_width(line, 80).into_owned())
             });
             SessionEntryData {
                 summary,

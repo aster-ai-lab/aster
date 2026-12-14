@@ -366,6 +366,7 @@ pub fn create_client_with_config(mut config: LlmConfig) -> Arc<dyn LlmClient> {
                 .unwrap_or_else(default_http_client);
             let mut client = CursorAccountClient::new(api_key, config.model)
                 .with_reasoning_effort(config.reasoning_effort)
+                .with_retry_config(retry)
                 .with_http_client(transport);
             if let Some(base_url) = config.base_url {
                 client = client.with_base_url(base_url);
@@ -399,6 +400,8 @@ pub fn create_client_with_config(mut config: LlmConfig) -> Arc<dyn LlmClient> {
                 reasoning_effort,
             )
             .with_reasoning_capabilities(config.reasoning_capabilities)
+            .with_retry_config(retry)
+            .with_local_auth_reload(true)
             .with_http_client(transport);
             Arc::new(client)
         }

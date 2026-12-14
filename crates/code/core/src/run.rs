@@ -544,6 +544,12 @@ impl InMemoryRunStore {
         }
     }
 
+    pub(crate) async fn clear_provider_failure(&self, run_id: &str) {
+        if let Some(events) = self.events.write().await.get_mut(run_id) {
+            events.provider_failure = None;
+        }
+    }
+
     pub(crate) async fn provider_failure(
         &self,
         run_id: &str,

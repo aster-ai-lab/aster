@@ -21,9 +21,29 @@ use agent_client_protocol as acp;
 use aster_acp_lib::AcpAgentTx;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use indexmap::IndexMap;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+pub(crate) struct PendingTranscriptPager {
+    pub(crate) file: tempfile::NamedTempFile,
+    pub(crate) ansi: bool,
+}
+
+impl PendingTranscriptPager {
+    pub(crate) fn new(content: &str, ansi: bool) -> std::io::Result<Self> {
+        let suffix = if ansi { ".ansi" } else { ".md" };
+        let mut file = tempfile::Builder::new()
+            .prefix("aster-transcript-")
+            .suffix(suffix)
+            .tempfile()?;
+        file.write_all(content.as_bytes())?;
+        Ok(Self { file, ansi })
+    }
+}
+
 /// State for the "New Worktree" popup dialog on the welcome screen.
 #[derive(Debug, Default)]
 pub struct NewWorktreeDialogState {
@@ -876,14 +896,9 @@ pub struct AppView {
     /// Typed `$EDITOR` work consumed by the event loop after the current cycle.
     /// Both configuration-file and prompt-draft edits share the existing leave-raw-mode / child / restore handoff.
     pub(crate) pending_editor: Option<crate::app::external_editor::PendingEditorRequest>,
-    /// Path to open in `$PAGER` (default `less`) after the current event cycle.
-    /// Set by `Action::OpenTranscriptPager` (`/transcript`).
-    /// Consumed by the event loop, which suspends the inline TUI, spawns the pager, then restores and deletes the temp file.
-    pub pending_pager_path: Option<std::path::PathBuf>,
-    /// Whether [`pending_pager_path`](Self::pending_pager_path) holds an ANSI-colored file (the minimal "full view" transcript).
-    /// When true the event loop ensures the pager renders raw control codes (`less -R`) so the colors show instead of literal escapes.
-    /// Plain-text transcripts (`/export` markdown) leave this false.
-    pub pending_pager_ansi: bool,
+    /// Owns the private transcript until the external pager finishes or the request is dropped.
+    pub(crate) pending_pager: Option<PendingTranscriptPager>,
+    pub(in crate::app) markdown_transcript: Option<crate::app::dispatch::MarkdownTranscriptBuild>,
     /// Minimal mode only: the Ctrl+T **force-show** pin for the todo panel.
     /// Minimal-mode-only per-session state, consolidated into a single field so the central `AppView` isn't peppered with loose minimal flags.
     /// Default-empty and inert outside `--minimal`; the `aster-pager-minimal` crate reads/mutates it through the `crate::minimal_api` accessors.
@@ -1584,8 +1599,8 @@ impl AppView {
             welcome_tip_typing_dismissed: false,
             pending_effects: Vec::new(),
             pending_editor: None,
-            pending_pager_path: None,
-            pending_pager_ansi: false,
+            pending_pager: None,
+            markdown_transcript: None,
             minimal_state: crate::minimal_api::MinimalState::default(),
             welcome_menu_index: None,
             welcome_menu_rects: Vec::new(),
@@ -5667,7 +5682,8 @@ impl AppView {
     /// Produces redraws when there are running entries with animated accents.
     pub fn tick(&mut self) -> bool {
         let mut needs_redraw = false;
-        needs_redraw |= self.minimal_state.needs_frames();
+        needs_redraw |= self.minimal_state.needs_frames() || self.markdown_transcript.is_some();
+        crate::app::dispatch::pump_markdown_transcript(self);
         needs_redraw |= self.poll_clipboard_focus_tip();
         if matches!(self.active_view, ActiveView::Welcome) {
             self.welcome_tick = self.welcome_tick.wrapping_add(1);
@@ -6024,7 +6040,7 @@ impl AppView {
         if self.pending_action.is_some() {
             return TickDemand::Fast;
         }
-        if self.minimal_state.needs_frames() {
+        if self.minimal_state.needs_frames() || self.markdown_transcript.is_some() {
             return TickDemand::Fast;
         }
         if self

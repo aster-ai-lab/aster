@@ -150,3 +150,25 @@ jobs:
       - name: Test unsupported prompt refusal
         shell: bash
         run: cargo test --locked -p aster-acp --lib agent::tests::unsupported_prompt_content_fails_closed_before_a_turn -- --test-threads=1
+      - name: Build the CLI and ACP companion pair
+        shell: bash
+        run: cargo build --locked -p aster -p aster-acp --bin aster --bin aster-acp
+      - name: Verify CLI history and resize under ConPTY
+        shell: pwsh
+        run: |
+          $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+          $bin = Join-Path $target "debug"
+          $pair = Join-Path $env:RUNNER_TEMP "aster-pty"
+          New-Item -ItemType Directory -Path $pair | Out-Null
+          Copy-Item -LiteralPath (Join-Path $bin "aster.exe"), (Join-Path $bin "aster-acp.exe") -Destination $pair
+          $env:ASTER_TUI_BIN = Join-Path $pair "aster.exe"
+          $env:ASTER_ACP_BIN = Join-Path $pair "aster-acp.exe"
+          $cliBuild = & $env:ASTER_TUI_BIN --build-id
+          if ($LASTEXITCODE -ne 0 -or $cliBuild -notlike "aster-cli-pair-v1:*") {
+            throw "aster.exe did not report a CLI build ID"
+          }
+          $acpBuild = & $env:ASTER_ACP_BIN --build-id
+          if ($LASTEXITCODE -ne 0 -or $cliBuild -cne $acpBuild) {
+            throw "aster.exe and aster-acp.exe have different build IDs"
+          }
+          cargo test --locked -p aster-acp --test tui_913_hermetic native_pty_lifecycle -- --test-threads=1

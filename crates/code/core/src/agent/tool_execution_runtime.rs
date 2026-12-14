@@ -18,6 +18,54 @@ use tokio::sync::mpsc;
 // mid-settle and booking permanent `Unknown` debt.
 const TOOL_CANCELLATION_SETTLE_GRACE: Duration = Duration::from_secs(7);
 
+// Settlement cushion added to the outer deadline of `bash` when `bash` owns a
+// timeout >= 1s so `bash`'s own `CaptureStop::TimedOut` kills, reaps, and
+// settles cleanly before the outer wrapper cancels the invocation mid-flight.
+const BASH_OUTER_TIMEOUT_CUSHION_MS: u64 = 5_000;
+
+/// Compute the outer per-tool deadline enforced by `execute_tool_with_deadline`.
+///
+/// Composite subagent orchestrators (`task`, `parallel_task`) are never wrapped
+/// in the single-leaf-tool `tool_timeout_ms`: their children already inherit
+/// tightened `max_execution_time_ms`, `max_tool_rounds`, `llm_api_timeout_ms`,
+/// leaf `tool_timeout_ms`, and caller cancellation. Wrapping `task` in the same
+/// leaf timeout guarantees parent-before-child deadline inversion.
+///
+/// For `bash`, an explicit caller `args.timeout` (e.g. `1800000` for a test
+/// suite) is honored up to `PROGRESS_HARD_CEILING_MS` and the remaining run
+/// budget, and any `bash` timeout >= 1s receives a settlement cushion so
+/// `bash`'s own `CaptureStop::TimedOut` settles cleanly before outer
+/// cancellation can fire.
+pub(crate) fn effective_tool_timeout_ms(
+    name: &str,
+    args: &serde_json::Value,
+    configured_timeout_ms: Option<u64>,
+    remaining_execution_ms: Option<u64>,
+) -> Option<u64> {
+    match name {
+        "task" | "parallel_task" => None,
+        "bash" => {
+            let declared_timeout_ms = args.get("timeout").and_then(Value::as_u64);
+            let inner_timeout_ms = match declared_timeout_ms {
+                Some(declared) => {
+                    let bounded = declared
+                        .clamp(1_000, crate::tools::builtin::bash::PROGRESS_HARD_CEILING_MS);
+                    Some(remaining_execution_ms.map_or(bounded, |rem| bounded.min(rem.max(1))))
+                }
+                None => configured_timeout_ms.map(|configured| {
+                    remaining_execution_ms.map_or(configured, |rem| configured.min(rem.max(1)))
+                }),
+            }?;
+            if inner_timeout_ms >= 1_000 {
+                Some(inner_timeout_ms.saturating_add(BASH_OUTER_TIMEOUT_CUSHION_MS))
+            } else {
+                Some(inner_timeout_ms)
+            }
+        }
+        _ => configured_timeout_ms,
+    }
+}
+
 fn cancelled_before_start(name: &str, message: String) -> ToolResult {
     let mut result = ToolResult::error_with_kind(
         name,
@@ -48,7 +96,10 @@ pub(crate) async fn execute_tool_with_deadline(
     let invocation_cancellation = parent_cancellation.child_token();
     let invocation_ctx = ctx
         .clone()
-        .with_cancellation(invocation_cancellation.clone());
+        .with_cancellation(invocation_cancellation.clone())
+        .with_tool_timeout_ms(timeout_ms);
+    let effective_timeout_ms =
+        effective_tool_timeout_ms(name, args, timeout_ms, ctx.remaining_execution_ms());
     let can_drop_on_cancel = tool_executor
         .registry()
         .capabilities(name, args)
@@ -61,7 +112,7 @@ pub(crate) async fn execute_tool_with_deadline(
         TimedOut(u64),
     }
 
-    let stop = match timeout_ms {
+    let stop = match effective_timeout_ms {
         Some(timeout_ms) => {
             tokio::select! {
                 biased;
@@ -516,5 +567,90 @@ impl crate::agent::TurnEngine {
             }
         }
         ctx
+    }
+}
+
+#[cfg(test)]
+mod deadline_hierarchy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn composite_task_tools_are_never_wrapped_in_leaf_tool_timeout() {
+        for tool in ["task", "parallel_task"] {
+            assert_eq!(
+                effective_tool_timeout_ms(tool, &json!({}), Some(120_000), Some(840_000)),
+                None,
+                "{tool} must not inherit leaf tool_timeout_ms"
+            );
+        }
+    }
+
+    #[test]
+    fn bash_honors_explicit_timeout_over_resilience_default_and_adds_settle_cushion() {
+        let declared = effective_tool_timeout_ms(
+            "bash",
+            &json!({ "command": "pytest", "timeout": 1_800_000 }),
+            Some(120_000),
+            Some(840_000),
+        );
+        assert_eq!(
+            declared,
+            Some(840_000 + BASH_OUTER_TIMEOUT_CUSHION_MS),
+            "explicit bash timeout must clamp to remaining run budget (not 120s tool_timeout_ms) with settle cushion"
+        );
+
+        let without_run_budget = effective_tool_timeout_ms(
+            "bash",
+            &json!({ "command": "pytest", "timeout": 1_800_000 }),
+            Some(120_000),
+            None,
+        );
+        assert_eq!(
+            without_run_budget,
+            Some(1_800_000 + BASH_OUTER_TIMEOUT_CUSHION_MS)
+        );
+    }
+
+    #[test]
+    fn bash_without_explicit_timeout_keeps_session_cap_with_cushion_for_long_budgets() {
+        assert_eq!(
+            effective_tool_timeout_ms(
+                "bash",
+                &json!({ "command": "sleep 5" }),
+                Some(120_000),
+                None
+            ),
+            Some(120_000 + BASH_OUTER_TIMEOUT_CUSHION_MS)
+        );
+        // Sub-second test budgets keep their exact value so fast unit tests remain fast.
+        assert_eq!(
+            effective_tool_timeout_ms("bash", &json!({ "command": "sleep 5" }), Some(50), None),
+            Some(50)
+        );
+        assert_eq!(
+            effective_tool_timeout_ms("read", &json!({ "file_path": "a.rs" }), Some(120_000), None),
+            Some(120_000)
+        );
+    }
+
+    #[test]
+    fn child_execution_budget_is_strictly_tighter_than_parent_remaining_budget() {
+        assert_eq!(
+            crate::tools::task::tighten_child_execution_budget_ms(Some(840_000), Some(840_000)),
+            Some(830_000)
+        );
+        assert_eq!(
+            crate::tools::task::tighten_child_execution_budget_ms(Some(840_000), Some(12_000)),
+            Some(9_000)
+        );
+        assert_eq!(
+            crate::tools::task::tighten_child_execution_budget_ms(None, Some(500)),
+            Some(499)
+        );
+        assert_eq!(
+            crate::tools::task::tighten_child_execution_budget_ms(Some(60_000), None),
+            Some(60_000)
+        );
     }
 }

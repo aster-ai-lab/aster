@@ -293,12 +293,35 @@ pub(super) fn format_acp_error(err: &acp::Error, is_api_key_auth: bool) -> Strin
     let raw = error_data_detail(err)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| err.to_string());
-    crate::app::error_display::format_request_failure(
+    let mut rendered = crate::app::error_display::format_request_failure(
         http_status_from_error(err),
         typed_wire,
         &raw,
     )
-    .message()
+    .message();
+    if typed_wire == Some(crate::app::error_display::WireErrorType::ToolEffectUnresolved)
+        && let Some(obligations) = err
+            .data
+            .as_ref()
+            .and_then(|data| data.get("recovery"))
+            .and_then(|recovery| recovery.get("obligationIds"))
+            .and_then(serde_json::Value::as_array)
+    {
+        let ids: Vec<&str> = obligations
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty() && !rendered.contains(id))
+            .take(8)
+            .collect();
+        if !ids.is_empty() {
+            rendered.push_str("\nObligations: ");
+            rendered.push_str(&ids.join(", "));
+            if obligations.len() > ids.len() {
+                rendered.push_str(&format!(" (+{} more)", obligations.len() - ids.len()));
+            }
+        }
+    }
+    rendered
 }
 
 pub(super) fn prompt_response_result(

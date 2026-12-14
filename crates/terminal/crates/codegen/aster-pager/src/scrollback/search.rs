@@ -1,13 +1,13 @@
 //! Full-text search over scrollback text, scanned on a background thread.
 //!
 //! [`ScrollbackSearchIndex`] caches each entry's [`searchable_text`], keyed by the scrollback's `content_generation`.
-//! The searchable text is rendered plain text for markdown blocks and the stored source for the rest.
-//! It holds one owned `String` per entry (never a per-rendered-line `Vec`).
+//! Unchanged markdown blocks share their rendered plain text across corpus snapshots.
 //! Memory therefore tracks total searchable-text size rather than rendered-line count.
 //!
 //! The cache is shared as an `Arc<[IndexedEntry]>` so it can be handed to a background [`SearchDaemon`] without re-cloning the strings.
-//! The daemon runs the regex scan off the input thread.
-//! Query mutations only enqueue the latest corpus and query (O(1) on the UI thread).
+//! The UI compiles the matcher for highlighting and shares it with the daemon, which scans off the input thread.
+//! Query mutations replace a single pending request and cancel scans of earlier requests.
+//! An unchanged corpus is shared by pointer.
 //! [`ScrollbackSearchState::poll`] picks up results once the scan completes.
 //! This keeps per-keystroke typing responsive on long sessions where a synchronous scan would stall the input thread.
 //!
@@ -16,12 +16,14 @@
 use std::ops::Range;
 use std::sync::{
     Arc, Mutex,
-    mpsc::{Receiver, Sender, channel},
+    atomic::{AtomicU64, Ordering},
+    mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
 };
 use std::thread::{self, JoinHandle};
 
 use crossterm::event::KeyEvent;
 
+use super::block::RenderBlock;
 use super::entry::EntryId;
 use super::state::ScrollbackState;
 use crate::input::line_editor::{LineEditOutcome, LineEditor};
@@ -50,7 +52,22 @@ pub struct ScrollbackSearchIndex {
 #[derive(Debug)]
 struct IndexedEntry {
     id: EntryId,
-    text: String,
+    text: SearchText,
+}
+
+#[derive(Debug)]
+enum SearchText {
+    Owned(String),
+    Shared(Arc<String>),
+}
+
+impl SearchText {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Owned(text) => text.as_str(),
+            Self::Shared(text) => text.as_str(),
+        }
+    }
 }
 
 impl ScrollbackSearchIndex {
@@ -67,10 +84,16 @@ impl ScrollbackSearchIndex {
         self.entries = state
             .iter_entries()
             .filter_map(|(id, entry)| {
-                entry
-                    .block
-                    .searchable_text()
-                    .map(|text| IndexedEntry { id, text })
+                let text = match &entry.block {
+                    RenderBlock::AgentMessage(block) => {
+                        block.content().shared_search_text().map(SearchText::Shared)
+                    }
+                    RenderBlock::Thinking(block) => {
+                        block.content().shared_search_text().map(SearchText::Shared)
+                    }
+                    block => block.searchable_text().map(SearchText::Owned),
+                }?;
+                Some(IndexedEntry { id, text })
             })
             .collect::<Vec<_>>()
             .into();
@@ -86,29 +109,40 @@ impl ScrollbackSearchIndex {
     /// All matches for `matcher`, in scrollback order. Call `sync` first so the cache reflects current content. An
     /// empty query yields nothing (an empty pattern would otherwise match at every byte).
     pub fn find(&self, matcher: &TextMatcher) -> Vec<ScrollbackMatch> {
-        scan_matches(&self.entries, matcher)
+        scan_matches(&self.entries, matcher, || false).unwrap_or_default()
     }
 }
 
 /// Scan `entries` for every match of `matcher`, in scrollback order.
 /// Shared by the synchronous [`ScrollbackSearchIndex::find`] and the background [`SearchDaemon`].
-/// An empty query yields nothing (an empty pattern would otherwise match at every byte); zero-width matches are skipped for the same reason.
-fn scan_matches(entries: &[IndexedEntry], matcher: &TextMatcher) -> Vec<ScrollbackMatch> {
-    if matcher.query().is_empty() {
-        return Vec::new();
+/// Returns no snapshot when superseded. Zero-width matches are skipped.
+fn scan_matches(
+    entries: &[IndexedEntry],
+    matcher: &TextMatcher,
+    mut is_superseded: impl FnMut() -> bool,
+) -> Option<Vec<ScrollbackMatch>> {
+    if matcher.query().is_empty() || matcher.is_error() {
+        return (!is_superseded()).then(Vec::new);
     }
     let regex = matcher.compiled_regex();
     let mut matches = Vec::new();
     for entry in entries {
+        if is_superseded() {
+            return None;
+        }
+        let text = entry.text.as_str();
         // Matches arrive in ascending byte order, so walk newlines forward once per entry to label each match's line instead of rescanning
         let mut line = 0usize;
         let mut counted_to = 0usize;
-        for m in regex.find_iter(&entry.text) {
+        for (index, m) in regex.find_iter(text).enumerate() {
+            // Check within dense entries too, including regex matches that have zero width.
+            if (index + 1).is_multiple_of(256) && is_superseded() {
+                return None;
+            }
             if m.start() == m.end() {
                 continue;
             }
-            line += entry
-                .text
+            line += text
                 .get(counted_to..m.start())
                 .map_or(0, |chunk| chunk.matches('\n').count());
             counted_to = m.start();
@@ -119,7 +153,7 @@ fn scan_matches(entries: &[IndexedEntry], matcher: &TextMatcher) -> Vec<Scrollba
             });
         }
     }
-    matches
+    (!is_superseded()).then_some(matches)
 }
 
 /// Latest scan results published by the daemon for the UI thread to pick up.
@@ -135,59 +169,73 @@ struct SearchSnapshot {
     query: String,
 }
 
-/// Work sent from the UI thread to the daemon. Each keystroke is one atomic `Update` carrying the latest query
-/// plus, only when content changed, the new corpus. Bundling them means the daemon can never wake having seen a new
-/// corpus but not yet the matching query. A split like that would publish one stale result before correcting.
-enum SearchMsg {
-    Update {
-        /// New corpus to scan, or `None` to keep the corpus the daemon holds.
-        corpus: Option<Arc<[IndexedEntry]>>,
-        /// Query to scan for.
-        query: String,
-        /// UI-owned request identity.
-        request_generation: u64,
-    },
-    /// Shut the daemon thread down.
-    Stop,
+/// The matcher and corpus must describe the same request regardless of which earlier requests were skipped.
+#[derive(Debug)]
+struct SearchRequest {
+    corpus: Arc<[IndexedEntry]>,
+    matcher: TextMatcher,
+    request_generation: u64,
 }
 
-/// The newest corpus and query coalesced from a burst of `Update`s.
-#[derive(Default)]
-struct DrainedUpdate {
-    corpus: Option<Arc<[IndexedEntry]>>,
-    query: Option<String>,
-    request_generation: Option<u64>,
-    stop: bool,
+#[derive(Debug)]
+struct SearchMailbox {
+    work: Arc<SearchWork>,
+    wake: SyncSender<()>,
 }
 
-/// Coalesce all currently-pending messages, keeping the newest corpus and the newest query. A later `None` corpus
-/// means "unchanged" and must not clobber a corpus carried by an earlier message in the burst. `Stop` always wins
-/// and ends draining immediately.
-fn drain_to_latest(first: SearchMsg, rx: &Receiver<SearchMsg>) -> DrainedUpdate {
-    let mut out = DrainedUpdate::default();
-    let mut msg = first;
-    loop {
-        match msg {
-            SearchMsg::Update {
-                corpus,
-                query,
-                request_generation,
-            } => {
-                if corpus.is_some() {
-                    out.corpus = corpus;
-                }
-                out.query = Some(query);
-                out.request_generation = Some(request_generation);
-            }
-            SearchMsg::Stop => {
-                out.stop = true;
-                return out;
-            }
+#[derive(Debug, Default)]
+struct SearchWork {
+    pending: Mutex<Option<SearchRequest>>,
+    /// Zero when idle before the first request or after the mailbox has closed.
+    latest_generation: AtomicU64,
+}
+
+impl SearchWork {
+    fn is_superseded(&self, request_generation: u64) -> bool {
+        // The generation only signals cancellation. The mutex publishes the request itself.
+        self.latest_generation.load(Ordering::Relaxed) != request_generation
+    }
+}
+
+impl SearchMailbox {
+    fn new() -> (Self, Receiver<()>) {
+        let (wake, receiver) = sync_channel(1);
+        (
+            Self {
+                work: Arc::default(),
+                wake,
+            },
+            receiver,
+        )
+    }
+
+    fn submit(&self, request: SearchRequest) {
+        let superseded = {
+            // Request swaps and takes do no fallible work while holding this lock.
+            let mut pending = self.work.pending.lock().unwrap();
+            self.work
+                .latest_generation
+                .store(request.request_generation, Ordering::Relaxed);
+            pending.replace(request)
+        };
+        // A full channel already holds a wakeup. The daemon reads the newest request after it wakes.
+        if let Err(TrySendError::Disconnected(())) = self.wake.try_send(()) {
+            tracing::debug!("scrollback search daemon unavailable");
         }
-        match rx.try_recv() {
-            Ok(next) => msg = next,
-            Err(_) => return out,
-        }
+        drop(superseded);
+    }
+}
+
+impl Drop for SearchMailbox {
+    fn drop(&mut self) {
+        // Clear queued work and invalidate a claimed generation before closing the wake channel.
+        let pending = {
+            // The lock is held only for infallible request swaps and takes.
+            let mut pending = self.work.pending.lock().unwrap();
+            self.work.latest_generation.store(0, Ordering::Relaxed);
+            pending.take()
+        };
+        drop(pending);
     }
 }
 
@@ -195,67 +243,50 @@ fn drain_to_latest(first: SearchMsg, rx: &Receiver<SearchMsg>) -> DrainedUpdate 
 #[derive(Debug)]
 struct SearchDaemon {
     shared: Arc<Mutex<SearchSnapshot>>,
-    tx: Sender<SearchMsg>,
+    mailbox: SearchMailbox,
     /// Deliberately detached, never joined: closing a search must not block the UI on an in-flight scan.
-    /// `Stop` and channel-disconnect both end the thread, and the worker owns its `Arc` clones, so dropping this is safe.
+    /// Closing the mailbox wakes the worker, which owns its `Arc` clones until it exits.
     _handle: JoinHandle<()>,
 }
 
 impl SearchDaemon {
     fn new() -> Self {
         let shared = Arc::new(Mutex::new(SearchSnapshot::default()));
-        // Unbounded so `update_query`'s send never blocks the input thread.
-        // A bounded channel could stall the 257th keystroke on a full buffer, and dropping on full (try_send) could lose the final query
-        // Messages are tiny (an Arc pointer and the query) and the daemon drains the whole queue on each wakeup, so it stays short in practice
-        let (tx, rx) = channel::<SearchMsg>();
-
+        let (mailbox, receiver) = SearchMailbox::new();
+        let work = Arc::clone(&mailbox.work);
         let out = shared.clone();
         let handle = thread::spawn(move || {
-            let mut corpus: Arc<[IndexedEntry]> = Arc::from([]);
-            let mut query = String::new();
-            while let Ok(msg) = rx.recv() {
-                let update = drain_to_latest(msg, &rx);
-                if update.stop {
-                    break;
-                }
-                if let Some(new_corpus) = update.corpus {
-                    corpus = new_corpus;
-                }
-                if let Some(new_query) = update.query {
-                    query = new_query;
-                }
-                let Some(request_generation) = update.request_generation else {
+            while receiver.recv().is_ok() {
+                // The lock is held only for infallible request swaps and takes.
+                let request = work.pending.lock().unwrap().take();
+                let Some(SearchRequest {
+                    corpus,
+                    matcher,
+                    request_generation,
+                }) = request
+                else {
                     continue;
                 };
 
-                // Every non-`Stop` burst carries a query, so rescan once here.
-                // Compile and scan off the lock; the mutex only guards the quick snapshot swap below, never the scan itself
-                let matcher = TextMatcher::new(query.as_str(), QueryKind::Regex);
-                let matches: Arc<[ScrollbackMatch]> = if query.is_empty() || matcher.is_error() {
-                    Arc::from([])
-                } else {
-                    scan_matches(&corpus, &matcher).into()
+                let Some(matches) =
+                    scan_matches(&corpus, &matcher, || work.is_superseded(request_generation))
+                else {
+                    continue;
                 };
-                *out.lock().unwrap() = SearchSnapshot {
-                    matches,
+                let snapshot = SearchSnapshot {
+                    matches: matches.into(),
                     request_generation,
-                    query: query.clone(),
+                    query: matcher.query().to_owned(),
                 };
+                *out.lock().unwrap() = snapshot;
             }
         });
 
         Self {
             shared,
-            tx,
+            mailbox,
             _handle: handle,
         }
-    }
-}
-
-impl Drop for SearchDaemon {
-    fn drop(&mut self) {
-        // Best-effort: a closed channel just means the thread already exited.
-        let _ = self.tx.send(SearchMsg::Stop);
     }
 }
 
@@ -302,41 +333,38 @@ impl ScrollbackSearchState {
     }
 
     /// Replace the canonical query, recompile its derived matcher, and enqueue the latest corpus/query snapshot for the background scan.
-    /// The corpus is only re-synced and re-sent when scrollback content changed since the last send.
-    /// Steady-state keystrokes therefore just push a query string.
+    /// The index reuses the corpus until scrollback content changes.
     pub fn update_query(&mut self, query: &str, state: &ScrollbackState) {
         self.editor.set_text(query);
         self.update_derived_query(state);
     }
 
     fn update_derived_query(&mut self, state: &ScrollbackState) {
-        let query = self.editor.text().to_owned();
-        // Compile UI-side: the render layer highlights from this matcher, and it backs `query` / `has_error`, all of which must update immediately
-        self.matcher = TextMatcher::new(query.as_str(), QueryKind::Regex);
+        self.matcher = TextMatcher::new(self.editor.text(), QueryKind::Regex);
+        let searchable = !self.matcher.query().is_empty() && !self.matcher.is_error();
         // Keep the last settled result navigable while the next scan is in flight
         // Empty and malformed queries are known synchronously to have no matches, so those can clear immediately
-        if query.is_empty() || self.matcher.is_error() {
+        if !searchable {
             self.matches = Arc::from([]);
             self.current = None;
         }
 
-        // Re-send the corpus only when `sync` actually rebuilt it (content changed)
-        // Otherwise `None` tells the daemon to keep the corpus it already holds
-        // The index itself guards the rebuild on `content_generation`, so no separate generation tracking is needed
-        let corpus = self.index.sync(state).then(|| self.index.entries_arc());
         let Some(request_generation) = self.request_generation.checked_add(1) else {
             tracing::debug!("scrollback search request generation exhausted; dropping update");
             return;
         };
+        let corpus = if searchable {
+            self.index.sync(state);
+            self.index.entries_arc()
+        } else {
+            Arc::from([])
+        };
         self.request_generation = request_generation;
-        if let Err(err) = self.daemon.tx.send(SearchMsg::Update {
+        self.daemon.mailbox.submit(SearchRequest {
             corpus,
-            query,
+            matcher: self.matcher.clone(),
             request_generation,
-        }) {
-            // A failed send means the daemon thread is gone (panicked or already stopped); search has silently stopped working, so leave a trace
-            tracing::debug!(%err, "scrollback search daemon unavailable; dropping query update");
-        }
+        });
     }
 
     pub(crate) fn apply_query_key(
@@ -464,9 +492,12 @@ impl ScrollbackSearchState {
 }
 
 #[cfg(test)]
+#[path = "search_query_tests.rs"]
+mod query_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scrollback::block::RenderBlock;
     use crate::search::QueryKind;
     use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -654,7 +685,11 @@ mod tests {
     /// Send a query and wait for the daemon to publish its result.
     /// One `update_query` is one atomic `Update`, so it yields exactly one snapshot bump; break on the first `poll` that observes it.
     /// Panics if the daemon never responds so a wedged daemon shows up here, not as a confusing downstream assertion.
-    fn update_and_wait(search: &mut ScrollbackSearchState, query: &str, state: &ScrollbackState) {
+    pub(super) fn update_and_wait(
+        search: &mut ScrollbackSearchState,
+        query: &str,
+        state: &ScrollbackState,
+    ) {
         search.update_query(query, state);
         for _ in 0..1000 {
             if search.poll() {
@@ -920,91 +955,65 @@ mod tests {
         assert_eq!(search.current_index(), Some(0));
     }
 
-    fn corpus_of(prompts: &[&str]) -> Arc<[IndexedEntry]> {
+    pub(super) fn corpus_of(prompts: &[&str]) -> Arc<[IndexedEntry]> {
         let mut index = ScrollbackSearchIndex::new();
         index.sync(&state_with(prompts));
         index.entries_arc()
     }
 
     #[test]
-    fn drain_to_latest_keeps_newest_corpus_and_query() {
-        let c1 = corpus_of(&["one"]);
-        let c2 = corpus_of(&["two", "three"]);
-        let (tx, rx) = std::sync::mpsc::channel::<SearchMsg>();
-        tx.send(SearchMsg::Update {
-            corpus: Some(c1),
-            query: "a".into(),
-            request_generation: 1,
-        })
-        .unwrap();
-        tx.send(SearchMsg::Update {
-            corpus: None,
-            query: "ab".into(),
-            request_generation: 2,
-        })
-        .unwrap();
-        tx.send(SearchMsg::Update {
-            corpus: Some(c2.clone()),
-            query: "abc".into(),
-            request_generation: 3,
-        })
-        .unwrap();
+    fn stalled_worker_keeps_one_pending_corpus_and_wakeup() {
+        let (mailbox, receiver) = SearchMailbox::new();
+        let mut corpora = Vec::new();
+        for generation in 1..=64 {
+            let query = format!("query-{generation}");
+            let corpus = corpus_of(&[&query]);
+            corpora.push(Arc::downgrade(&corpus));
+            mailbox.submit(SearchRequest {
+                corpus,
+                matcher: TextMatcher::new(query, QueryKind::Regex),
+                request_generation: generation,
+            });
+        }
 
-        let first = rx.recv().unwrap();
-        let out = drain_to_latest(first, &rx);
-
-        assert!(!out.stop);
-        assert_eq!(out.query.as_deref(), Some("abc"), "newest query wins");
-        assert_eq!(out.request_generation, Some(3));
-        assert!(
-            std::sync::Arc::ptr_eq(&out.corpus.unwrap(), &c2),
-            "newest Some(corpus) wins"
+        assert_eq!(
+            corpora
+                .iter()
+                .filter(|corpus| corpus.strong_count() > 0)
+                .count(),
+            1
         );
+        assert_eq!(receiver.try_recv(), Ok(()));
+        assert_eq!(
+            receiver.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        );
+        let latest = mailbox.work.pending.lock().unwrap().take().unwrap();
+        assert_eq!(latest.matcher.query(), "query-64");
+        assert_eq!(latest.request_generation, 64);
+        assert_eq!(latest.corpus[0].text.as_str(), latest.matcher.query());
     }
 
     #[test]
-    fn drain_to_latest_none_corpus_keeps_earlier_corpus() {
-        let c1 = corpus_of(&["one"]);
-        let (tx, rx) = std::sync::mpsc::channel::<SearchMsg>();
-        tx.send(SearchMsg::Update {
-            corpus: Some(c1.clone()),
-            query: "a".into(),
+    fn dropping_mailbox_releases_pending_work_before_disconnect() {
+        let (mailbox, receiver) = SearchMailbox::new();
+        let work = Arc::clone(&mailbox.work);
+        let corpus = corpus_of(&["text"]);
+        let retained = Arc::downgrade(&corpus);
+        mailbox.submit(SearchRequest {
+            corpus,
+            matcher: TextMatcher::new("text", QueryKind::Regex),
             request_generation: 1,
-        })
-        .unwrap();
-        tx.send(SearchMsg::Update {
-            corpus: None,
-            query: "ab".into(),
-            request_generation: 2,
-        })
-        .unwrap();
+        });
+        drop(mailbox);
 
-        let first = rx.recv().unwrap();
-        let out = drain_to_latest(first, &rx);
-
-        assert!(
-            std::sync::Arc::ptr_eq(&out.corpus.unwrap(), &c1),
-            "a later None corpus must not clobber the earlier corpus"
+        assert!(work.pending.lock().unwrap().is_none());
+        assert!(retained.upgrade().is_none());
+        assert_eq!(receiver.try_recv(), Ok(()));
+        assert_eq!(
+            receiver.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
         );
-        assert_eq!(out.query.as_deref(), Some("ab"));
-        assert_eq!(out.request_generation, Some(2));
-    }
-
-    #[test]
-    fn drain_to_latest_stop_wins() {
-        let (tx, rx) = std::sync::mpsc::channel::<SearchMsg>();
-        tx.send(SearchMsg::Update {
-            corpus: None,
-            query: "a".into(),
-            request_generation: 1,
-        })
-        .unwrap();
-        tx.send(SearchMsg::Stop).unwrap();
-
-        let first = rx.recv().unwrap();
-        let out = drain_to_latest(first, &rx);
-
-        assert!(out.stop);
     }
 
     #[test]
@@ -1082,9 +1091,7 @@ mod tests {
 
     #[test]
     fn coalesced_burst_carries_corpus_forward_to_last_query() {
-        // Settle once so the daemon holds the corpus, then fire a burst of queries back-to-back. No polling happens
-        // between sends, so the messages coalesce in the channel. None of the burst updates carry a corpus (content is
-        // unchanged), so the daemon must reuse the corpus it holds and settle on the LAST query.
+        // Fire the queries without polling. The last request must still search the shared corpus.
         let state = state_with(&["alpha", "alpha beta", "beta gamma"]);
         let mut search = ScrollbackSearchState::open();
         update_and_wait(&mut search, "alpha", &state);

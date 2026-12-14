@@ -26,6 +26,12 @@ enum ReplayNotification {
     Typed(acp::ExtNotification),
 }
 
+struct ReplayToolResult {
+    ok: bool,
+    output: String,
+    last_call: usize,
+}
+
 fn replay_meta(entry: &aster_core::store::TranscriptEntry) -> acp::Meta {
     let mut meta = acp::Meta::new();
     meta.insert("isReplay".into(), serde_json::json!(true));
@@ -66,24 +72,24 @@ fn replay_typed(
 
 fn transcript_replay_notifications(
     session_id: &acp::SessionId,
-    entry: &aster_core::store::TranscriptEntry,
+    entry: aster_core::store::TranscriptEntry,
 ) -> acp::Result<Vec<ReplayNotification>> {
     use aster_core::store::TranscriptEntryPayload as Payload;
 
-    let meta = replay_meta(entry);
+    let meta = replay_meta(&entry);
     let mut notifications = Vec::new();
-    match &entry.payload {
+    match entry.payload {
         Payload::User { text } => notifications.push(replay_session(
             session_id,
             acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
-                acp::TextContent::new(text.clone()),
+                acp::TextContent::new(text),
             ))),
             meta,
         )),
         Payload::Assistant { text } => notifications.push(replay_session(
             session_id,
             acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
-                acp::TextContent::new(text.clone()),
+                acp::TextContent::new(text),
             ))),
             meta,
         )),
@@ -92,38 +98,59 @@ fn transcript_replay_notifications(
             results,
             complete,
         } => {
-            for call in calls {
-                if let Some(text) = &call.text {
+            let mut by_call = HashMap::with_capacity(results.len());
+            for result in results {
+                // Retain the first matching result when recorded IDs repeat.
+                by_call
+                    .entry(result.tool_call_id)
+                    .or_insert(ReplayToolResult {
+                        ok: result.ok,
+                        output: result.output,
+                        last_call: 0,
+                    });
+            }
+            let mut notification_count = calls.len();
+            for (index, call) in calls.iter().enumerate() {
+                notification_count +=
+                    usize::from(call.text.is_some()) + usize::from(call.reasoning.is_some());
+                if let Some(result) = by_call.get_mut(&call.id) {
+                    result.last_call = index;
+                    notification_count += 1;
+                }
+            }
+            notifications.reserve_exact(notification_count);
+            for (index, call) in calls.into_iter().enumerate() {
+                if let Some(text) = call.text {
                     notifications.push(replay_session(
                         session_id,
                         acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(
-                            acp::ContentBlock::Text(acp::TextContent::new(text.clone())),
+                            acp::ContentBlock::Text(acp::TextContent::new(text)),
                         )),
                         meta.clone(),
                     ));
                 }
-                if let Some(reasoning) = &call.reasoning {
+                if let Some(reasoning) = call.reasoning {
                     notifications.push(replay_session(
                         session_id,
                         acp::SessionUpdate::AgentThoughtChunk(acp::ContentChunk::new(
-                            acp::ContentBlock::Text(acp::TextContent::new(reasoning.clone())),
+                            acp::ContentBlock::Text(acp::TextContent::new(reasoning)),
                         )),
                         meta.clone(),
                     ));
                 }
-                let result = results.iter().find(|result| result.tool_call_id == call.id);
-                let status = match result {
-                    Some(result) if result.ok => acp::ToolCallStatus::Completed,
-                    Some(_) => acp::ToolCallStatus::Failed,
-                    None if *complete => acp::ToolCallStatus::Failed,
-                    None => acp::ToolCallStatus::InProgress,
+                let result = by_call.get_mut(&call.id);
+                // The result update must close the call so replay consumers
+                // can attach the output to the same entry.
+                let start_status = if complete && result.is_none() {
+                    acp::ToolCallStatus::Failed
+                } else {
+                    acp::ToolCallStatus::InProgress
                 };
-                let mut tool_call = acp::ToolCall::new(
-                    acp::ToolCallId::new(call.id.as_str()),
-                    tool_title(&call.name),
-                )
-                .kind(tool_kind_for(&call.name))
-                .status(status);
+                let call_id = acp::ToolCallId::new(call.id);
+                let kind = tool_kind_for(&call.name);
+                let mut tool_call = acp::ToolCall::new(call_id.clone(), tool_title(&call.name))
+                    .kind(kind)
+                    .status(start_status);
                 if let Some(raw_input) = prepared_raw_input(&call.name, &call.args) {
                     tool_call = tool_call.raw_input(raw_input);
                 }
@@ -133,21 +160,26 @@ fn transcript_replay_notifications(
                     meta.clone(),
                 ));
                 if let Some(result) = result {
+                    let status = if result.ok {
+                        acp::ToolCallStatus::Completed
+                    } else {
+                        acp::ToolCallStatus::Failed
+                    };
+                    let output = if index == result.last_call {
+                        std::mem::take(&mut result.output)
+                    } else {
+                        result.output.clone()
+                    };
                     let fields = acp::ToolCallUpdateFields::new()
                         .title(tool_title(&call.name))
-                        .kind(tool_kind_for(&call.name))
+                        .kind(kind)
                         .status(status)
-                        .content(tool_call_content(
-                            &call.name,
-                            Some(&call.args),
-                            &result.output,
-                        ))
-                        .raw_output(serde_json::json!(result.output));
+                        .content(tool_call_content(&call.name, Some(&call.args), &output))
+                        .raw_output(serde_json::Value::String(output));
                     notifications.push(replay_session(
                         session_id,
                         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
-                            acp::ToolCallId::new(call.id.as_str()),
-                            fields,
+                            call_id, fields,
                         )),
                         meta.clone(),
                     ));
@@ -409,7 +441,7 @@ impl AsterCodeAgent {
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         for entry in entries {
-            for notification in transcript_replay_notifications(session_id, &entry)? {
+            for notification in transcript_replay_notifications(session_id, entry)? {
                 match notification {
                     ReplayNotification::Acp(notification) => self.emit(notification).await,
                     ReplayNotification::Typed(notification) => {

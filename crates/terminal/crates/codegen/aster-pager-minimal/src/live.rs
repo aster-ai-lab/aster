@@ -93,6 +93,8 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
     let pending_hint = minimal_pending_hint(&app.pending_action);
     let transcript_hint = if minimal_api::minimal_ctrl_o_opens_transcript(app) {
         "ctrl+o transcript"
+    } else if app.is_aster {
+        ""
     } else {
         "/transcript"
     };
@@ -750,7 +752,9 @@ fn render_prompt_info(
     if agent.prompt.prompt_suggestion_visible() {
         segs.push(("tab accept".to_string(), base));
     }
-    segs.push((transcript_hint.to_string(), base));
+    if !transcript_hint.is_empty() {
+        segs.push((transcript_hint.to_string(), base));
+    }
     let divider = Span::styled(" · ", sep);
     let status_width =
         segs.iter().map(|(text, _)| text.width()).sum::<usize>() + segs.len() * divider.width();

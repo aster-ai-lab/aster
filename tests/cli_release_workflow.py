@@ -454,6 +454,11 @@ esac
         self.assertNotIn("runs-on: macos-latest", text)
         self.assertNotIn("matrix:", text)
         self.assertIn("cargo build --locked -p aster -p aster-acp", text)
+        self.assertIn(
+            "run: cargo build --locked -p aster -p aster-acp --bin aster --bin aster-acp\n"
+            "      - name: Test the CLI and ACP pair through a PTY",
+            text,
+        )
         self.assertIn("cargo test --locked -p aster --bin aster -- --test-threads=4", text)
         self.assertIn("python3 tests/cli_pair_delivery.py", text)
         self.assertIn("python3 tests/aster_cli_linux.py", text)
@@ -461,6 +466,63 @@ esac
         self.assertIn("python3 tests/cli_release_workflow.py", text)
         self.assertIn("shared-key: aster-cli-qualify-ubuntu-latest", text)
         self.assertNotIn("CARGO_BUILD_JOBS", text)
+
+    def test_premerge_pty_suites_require_a_matching_staged_pair(self):
+        script = workflow_script("qualify-aster-cli.yml", "Test the CLI and ACP pair through a PTY")
+        build_id = "aster-cli-pair-v1:test:aarch64-unknown-linux-musl"
+        with tempfile.TemporaryDirectory(prefix="aster-pty-") as directory:
+            root = Path(directory)
+            commands = root / "commands"
+            runner_temp = root / "runner temp"
+            target = root / "target directory"
+            binaries = target / "debug"
+            commands.mkdir()
+            runner_temp.mkdir()
+            binaries.mkdir(parents=True)
+            cargo = commands / "cargo"
+            cargo.write_text(r'''#!/bin/sh
+set -eu
+test "$("$ASTER_TUI_BIN" --build-id)" = "$("$ASTER_ACP_BIN" --build-id)"
+printf '%s\n' "$ASTER_TUI_BIN" "$ASTER_ACP_BIN" "$*"
+''')
+            cargo.chmod(0o755)
+            env = os.environ | {
+                "PATH": str(commands) + os.pathsep + os.environ["PATH"],
+                "RUNNER_TEMP": str(runner_temp),
+                "CARGO_TARGET_DIR": str(target),
+            }
+            for cli, acp, accepted in [
+                (build_id, build_id, True),
+                (build_id, "aster-cli-pair-v1:other:aarch64-unknown-linux-musl", False),
+                ("", "", False),
+            ]:
+                with self.subTest(cli=cli, acp=acp):
+                    for name, identity in (("aster", cli), ("aster-acp", acp)):
+                        binary = binaries / name
+                        binary.write_text(f"#!/bin/sh\nprintf '%s\\n' '{identity}'\n")
+                        binary.chmod(0o755)
+                    result = subprocess.run(
+                        ["bash", "-c", script], cwd=root, env=env,
+                        text=True, capture_output=True, timeout=10,
+                    )
+                    if accepted:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        identity_log, tui, companion, cargo_args = result.stdout.splitlines()
+                        self.assertEqual(identity_log, f"PTY test pair {build_id}")
+                        pair_dir = Path(tui).parent
+                        self.assertEqual(pair_dir.parent, runner_temp)
+                        self.assertEqual(Path(tui), pair_dir / "aster")
+                        self.assertEqual(Path(companion), pair_dir / "aster-acp")
+                        self.assertEqual(
+                            cargo_args,
+                            "test --locked -p aster-acp --test shipped_tui_e2e "
+                            "--test tui_913_hermetic -- --test-threads=2",
+                        )
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("needs a matching CLI and ACP build ID", result.stderr)
+                        self.assertEqual(result.stdout, "")
+                    self.assertEqual(list(runner_temp.iterdir()), [])
 
 
 if __name__ == "__main__":

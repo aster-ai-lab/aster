@@ -35,6 +35,8 @@ pub(super) enum HostMethod {
     SessionTooling,
     SessionBackgroundTasks,
     SessionBackgroundTaskStop,
+    SessionRecoverRun,
+    SessionReconcileEffects,
     SubagentCancel,
     WorktreeList,
     WorktreeGc,
@@ -46,7 +48,7 @@ pub(super) enum HostMethod {
 
 impl HostMethod {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 32] = [
+    pub(super) const ALL: [Self; 34] = [
         Self::ModelsList,
         Self::FollowUp,
         Self::SuggestPrompt,
@@ -72,6 +74,8 @@ impl HostMethod {
         Self::SessionTooling,
         Self::SessionBackgroundTasks,
         Self::SessionBackgroundTaskStop,
+        Self::SessionRecoverRun,
+        Self::SessionReconcileEffects,
         Self::SubagentCancel,
         Self::WorktreeList,
         Self::WorktreeGc,
@@ -112,6 +116,8 @@ impl HostMethod {
             "aster/session/tooling/v1" => Self::SessionTooling,
             "aster/session/background-tasks/v1" => Self::SessionBackgroundTasks,
             "aster/session/background-tasks/stop/v1" => Self::SessionBackgroundTaskStop,
+            "aster/session/recover_run/v1" => Self::SessionRecoverRun,
+            "aster/session/reconcile_effects/v1" => Self::SessionReconcileEffects,
             "aster/subagent/cancel" => Self::SubagentCancel,
             "aster/git/worktree/list" => Self::WorktreeList,
             "aster/git/worktree/gc" => Self::WorktreeGc,
@@ -153,6 +159,8 @@ impl HostMethod {
             Self::SessionTooling => "aster/session/tooling/v1",
             Self::SessionBackgroundTasks => "aster/session/background-tasks/v1",
             Self::SessionBackgroundTaskStop => "aster/session/background-tasks/stop/v1",
+            Self::SessionRecoverRun => "aster/session/recover_run/v1",
+            Self::SessionReconcileEffects => "aster/session/reconcile_effects/v1",
             Self::SubagentCancel => "aster/subagent/cancel",
             Self::WorktreeList => "aster/git/worktree/list",
             Self::WorktreeGc => "aster/git/worktree/gc",
@@ -170,6 +178,23 @@ const TOOLING_SCHEMA: &str = "aster.acp.session-tooling.v1";
 const TOOLING_UPDATE_METHOD: &str = "aster/session/tooling/update";
 const WORKSPACE_SEARCH_SCHEMA: &str = "aster.acp.workspace-search.v1";
 const BACKGROUND_TASKS_SCHEMA: &str = "aster.acp.session-background-tasks.v1";
+const SESSION_RECOVER_RUN_SCHEMA: &str = "aster.acp.session-recover-run.v1";
+const SESSION_RECONCILE_EFFECTS_SCHEMA: &str = "aster.acp.session-reconcile-effects.v1";
+const RECOVER_RUN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionRecoverRunParams {
+    session_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionReconcileEffectsParams {
+    session_id: String,
+    #[serde(default)]
+    recover_run: bool,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -437,6 +462,10 @@ impl AsterCodeAgent {
             HostMethod::SessionTooling => self.handle_session_tooling(args).await,
             HostMethod::SessionBackgroundTasks => self.handle_background_tasks(args).await,
             HostMethod::SessionBackgroundTaskStop => self.handle_background_task_stop(args).await,
+            HostMethod::SessionRecoverRun => self.handle_session_recover_run(args).await,
+            HostMethod::SessionReconcileEffects => {
+                self.handle_session_reconcile_effects(args).await
+            }
             HostMethod::SubagentCancel => self.handle_subagent_cancel(args).await,
             HostMethod::WorktreeList => super::worktree_methods::list(args).await,
             HostMethod::WorktreeGc => super::worktree_methods::gc(args).await,
@@ -953,6 +982,84 @@ impl AsterCodeAgent {
         let raw = serde_json::value::to_raw_value(&preview)
             .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         Ok(acp::ExtResponse::new(raw.into()))
+    }
+
+    async fn handle_session_recover_run(
+        &self,
+        args: &acp::ExtRequest,
+    ) -> acp::Result<acp::ExtResponse> {
+        let request: SessionRecoverRunParams = serde_json::from_str(args.params.get())
+            .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
+        require_session_id(&request.session_id)?;
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(&request.session_id)
+            .map(|live| Arc::clone(&live.session))
+            .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
+        let recovered = session.force_fenced_recover(RECOVER_RUN_GRACE).await;
+        ext_json(serde_json::json!({
+            "schema": SESSION_RECOVER_RUN_SCHEMA,
+            "sessionId": request.session_id,
+            "recovered": recovered,
+        }))
+    }
+
+    async fn handle_session_reconcile_effects(
+        &self,
+        args: &acp::ExtRequest,
+    ) -> acp::Result<acp::ExtResponse> {
+        let request: SessionReconcileEffectsParams = serde_json::from_str(args.params.get())
+            .map_err(|error| acp::Error::invalid_params().data(error.to_string()))?;
+        require_session_id(&request.session_id)?;
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(&request.session_id)
+            .map(|live| Arc::clone(&live.session))
+            .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
+        let mut recovered_run = false;
+        let report = match session.reconcile_unresolved_effects().await {
+            Ok(report) => report,
+            Err(aster_core::CodeError::SessionBusy { .. }) if request.recover_run => {
+                recovered_run = session.force_fenced_recover(RECOVER_RUN_GRACE).await;
+                if !recovered_run {
+                    return Err(acp::Error::invalid_params().data(serde_json::json!({
+                        "error_kind": "session_busy",
+                        "retryable": false,
+                        "message": "session still has an active run that could not be fenced-recovered",
+                    })));
+                }
+                session
+                    .reconcile_unresolved_effects()
+                    .await
+                    .map_err(map_reconcile_error)?
+            }
+            Err(error) => return Err(map_reconcile_error(error)),
+        };
+        ext_json(serde_json::json!({
+            "schema": SESSION_RECONCILE_EFFECTS_SCHEMA,
+            "sessionId": request.session_id,
+            "recoveredRun": recovered_run,
+            "reconciledObligations": report.reconciled_obligations,
+            "workspaceDigest": report.workspace_digest,
+            "alreadyClear": report.already_clear,
+        }))
+    }
+}
+
+fn map_reconcile_error(error: aster_core::CodeError) -> acp::Error {
+    match error {
+        aster_core::CodeError::SessionBusy { .. } => {
+            acp::Error::invalid_params().data(serde_json::json!({
+                "error_kind": "session_busy",
+                "retryable": false,
+                "message": error.to_string(),
+            }))
+        }
+        other => acp::Error::internal_error().data(other.to_string()),
     }
 }
 

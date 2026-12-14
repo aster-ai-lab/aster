@@ -519,6 +519,35 @@ fn replay_json(notification: ReplayNotification) -> Value {
 }
 
 #[test]
+fn replay_hands_off_owned_message_text_to_the_notification() {
+    use aster_core::store::TranscriptEntryPayload as Payload;
+
+    for is_user in [true, false] {
+        let text = "restored conversation line\n".repeat(128);
+        let original_buffer = text.as_ptr();
+        let entry = replay_entry(if is_user {
+            Payload::User { text }
+        } else {
+            Payload::Assistant { text }
+        });
+        let notifications =
+            transcript_replay_notifications(&acp::SessionId::new("s"), entry).unwrap();
+        let [ReplayNotification::Acp(notification)] = notifications.as_slice() else {
+            panic!("expected one transcript message");
+        };
+        let chunk = match &notification.update {
+            acp::SessionUpdate::UserMessageChunk(chunk) if is_user => chunk,
+            acp::SessionUpdate::AgentMessageChunk(chunk) if !is_user => chunk,
+            _ => panic!("unexpected message role"),
+        };
+        let acp::ContentBlock::Text(content) = &chunk.content else {
+            panic!("expected a text chunk");
+        };
+        assert_eq!(content.text.as_ptr(), original_buffer);
+    }
+}
+
+#[test]
 fn replay_maps_tool_parts_without_dropping_text_or_entry_identity() {
     let entry = replay_entry(aster_core::store::TranscriptEntryPayload::Tool {
         calls: vec![aster_core::store::TranscriptToolCall {
@@ -535,7 +564,7 @@ fn replay_maps_tool_parts_without_dropping_text_or_entry_identity() {
         }],
         complete: true,
     });
-    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), &entry)
+    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), entry)
         .unwrap()
         .into_iter()
         .map(replay_json)
@@ -550,6 +579,7 @@ fn replay_maps_tool_parts_without_dropping_text_or_entry_identity() {
         "agent_thought_chunk"
     );
     assert_eq!(notifications[2]["update"]["sessionUpdate"], "tool_call");
+    assert_eq!(notifications[2]["update"]["status"], "in_progress");
     assert_eq!(
         notifications[2]["update"]["rawInput"]["file_path"],
         "lib.rs"
@@ -558,11 +588,102 @@ fn replay_maps_tool_parts_without_dropping_text_or_entry_identity() {
         notifications[3]["update"]["sessionUpdate"],
         "tool_call_update"
     );
+    assert_eq!(notifications[3]["update"]["status"], "completed");
     for notification in notifications {
         assert_eq!(notification["_meta"]["entryId"], "fact:7:digest");
         assert_eq!(notification["_meta"]["factSeq"], 7);
         assert_eq!(notification["_meta"]["origin"], "core.transcript_page");
         assert_eq!(notification["_meta"]["digest"], "entry-digest");
+    }
+}
+
+#[test]
+fn replay_keeps_tool_result_order_and_moves_the_last_use_of_each_output() {
+    use aster_core::store::{TranscriptEntryPayload, TranscriptToolCall, TranscriptToolResult};
+
+    let repeated = "First result\n".repeat(1024);
+    let repeated_buffer = repeated.as_ptr();
+    let single = "Other result\n".repeat(1024);
+    let single_buffer = single.as_ptr();
+    let entry = replay_entry(TranscriptEntryPayload::Tool {
+        calls: ["repeated", "single", "repeated", "pending"]
+            .into_iter()
+            .map(|id| TranscriptToolCall {
+                id: id.into(),
+                name: "read".into(),
+                args: json!({ "file_path": "lib.rs" }),
+                text: None,
+                reasoning: None,
+            })
+            .collect(),
+        results: vec![
+            TranscriptToolResult {
+                tool_call_id: "single".into(),
+                ok: false,
+                output: single,
+            },
+            TranscriptToolResult {
+                tool_call_id: "repeated".into(),
+                ok: true,
+                output: repeated,
+            },
+            TranscriptToolResult {
+                tool_call_id: "repeated".into(),
+                ok: false,
+                output: "Later duplicate".into(),
+            },
+        ],
+        complete: false,
+    });
+    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), entry).unwrap();
+    let [_, first, _, second, _, last, ReplayNotification::Acp(pending)] = notifications.as_slice()
+    else {
+        panic!("expected four calls and three result updates");
+    };
+    let acp::SessionUpdate::ToolCall(pending) = &pending.update else {
+        panic!("expected the last call to have no result");
+    };
+    assert_eq!(pending.tool_call_id.0.as_ref(), "pending");
+    assert_eq!(pending.status, acp::ToolCallStatus::InProgress);
+
+    for (notification, (id, status, text, owned_buffer)) in [first, second, last].into_iter().zip([
+        (
+            "repeated",
+            acp::ToolCallStatus::Completed,
+            "First result\n",
+            None,
+        ),
+        (
+            "single",
+            acp::ToolCallStatus::Failed,
+            "Other result\n",
+            Some(single_buffer),
+        ),
+        (
+            "repeated",
+            acp::ToolCallStatus::Completed,
+            "First result\n",
+            Some(repeated_buffer),
+        ),
+    ]) {
+        let ReplayNotification::Acp(notification) = notification else {
+            panic!("expected an ACP result update");
+        };
+        let acp::SessionUpdate::ToolCallUpdate(update) = &notification.update else {
+            panic!("expected a tool result update");
+        };
+        assert_eq!(update.tool_call_id.0.as_ref(), id);
+        assert_eq!(update.fields.status, Some(status));
+        let value = update
+            .fields
+            .raw_output
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap();
+        assert_eq!(value, text.repeat(1024));
+        if let Some(buffer) = owned_buffer {
+            assert_eq!(value.as_ptr(), buffer);
+        }
     }
 }
 
@@ -599,7 +720,7 @@ fn replay_exposes_compaction_turn_completion_and_legacy_as_typed_updates() {
         ),
     ] {
         let entry = replay_entry(payload);
-        let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), &entry)
+        let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), entry)
             .unwrap()
             .into_iter()
             .map(replay_json)
@@ -644,7 +765,7 @@ fn replay_preserves_legacy_display_without_creating_an_executable_message() {
         reason: "Display-only imported history".into(),
         display: Some(display.clone()),
     });
-    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), &entry)
+    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), entry)
         .unwrap()
         .into_iter()
         .map(replay_json)
@@ -690,19 +811,20 @@ fn replay_marks_unexecuted_denied_calls_in_completed_batch_as_failed_without_fak
         }],
         complete: true,
     });
-    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), &entry)
+    let notifications = transcript_replay_notifications(&acp::SessionId::new("s"), entry)
         .unwrap()
         .into_iter()
         .map(replay_json)
         .collect::<Vec<_>>();
     assert_eq!(notifications.len(), 3);
     assert_eq!(notifications[0]["update"]["toolCallId"], "call-ls");
-    assert_eq!(notifications[0]["update"]["status"], "completed");
+    assert_eq!(notifications[0]["update"]["status"], "in_progress");
     assert_eq!(
         notifications[1]["update"]["sessionUpdate"],
         "tool_call_update"
     );
     assert_eq!(notifications[1]["update"]["toolCallId"], "call-ls");
+    assert_eq!(notifications[1]["update"]["status"], "completed");
     assert_eq!(notifications[2]["update"]["sessionUpdate"], "tool_call");
     assert_eq!(notifications[2]["update"]["toolCallId"], "call-bash");
     assert_eq!(notifications[2]["update"]["status"], "failed");

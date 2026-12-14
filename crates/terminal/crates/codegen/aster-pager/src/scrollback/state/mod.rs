@@ -559,12 +559,13 @@ impl ScrollbackState {
             self.running.insert(id);
         }
 
+        let starts_turn = matches!(entry.block, RenderBlock::UserPrompt(_));
         self.entries.insert(id, entry);
         if self.batch_depth == 0 {
-            self.rebuild_turns();
+            let new_idx = self.entries.len() - 1;
+            self.append_turn_entry(new_idx, starts_turn);
             // Try to extend the cache incrementally. If extension isn't possible (no cache yet, or cache out of sync), fall
             // back to the full invalidation.
-            let new_idx = self.entries.len() - 1;
             if !self.extend_layout_cache_with_new_entry(new_idx) {
                 self.gaps_may_be_dirty = true;
                 self.invalidate_layout_cache();
@@ -1495,12 +1496,8 @@ impl ScrollbackState {
                     // Patch virtual_y in O(n-k) where k is the earliest dirty index.
                     // For streaming (dirty entry at end), this is O(1).
                     self.shift_pin_reserve_target_for_changes(&changes);
-                    let total_delta = self.patch_virtual_y_for_dirty(&changes);
-                    // Streamed growth must shrink the reserve rather than inflate max_offset.
-                    let content = self.total_height.saturating_sub(self.pin_reserve_pad);
-                    let new_content = (content as i64 + total_delta as i64).max(0) as usize;
-                    self.pin_reserve_pad = self.pin_reserve_pad_rows(new_content);
-                    self.total_height = new_content.saturating_add(self.pin_reserve_pad);
+                    self.patch_virtual_y_for_dirty(&changes);
+                    self.compute_total_height_from_cache();
                 }
             } else if self.gaps_may_be_dirty {
                 // Heights didn't change, but structural state is dirty (e.g., a new entry was pushed that extends a group needing truncation)
@@ -1528,9 +1525,7 @@ impl ScrollbackState {
             return !changes.is_empty();
         }
 
-        // Case 3: Nothing structurally changed, but total_height still depends on visible_entry_range()
-        // That range can change between renders (view mode switch, turn navigation).
-        // Recompute unconditionally; it's just summing a slice
+        // Case 3: Read the cached extent for the current view, which can change between frames.
         self.compute_total_height_from_cache();
         // Handle follow mode even when nothing changed structurally.
         // Needed after fold_selected_impl clears dirty_heights: the fold leaves the cache clean

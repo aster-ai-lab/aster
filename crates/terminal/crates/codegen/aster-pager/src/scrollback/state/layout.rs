@@ -544,7 +544,7 @@ impl ScrollbackState {
         // The rebuild reset every height to a cheap estimate, while `rows_into_span` was measured against the entry's
         // exact pre-mutation layout. Otherwise the span clamp in the re-pin would squeeze an exact row against a transient
         // under-estimate. The viewport would jump within an entry whose content never changed.
-        self.measure_span_and_rebuild(entry_idx, entry_idx, width);
+        self.measure_span_exact(entry_idx, entry_idx, width);
         self.repin_viewport_top_to_entry(entry_idx, anchor.rows_into_span);
     }
 
@@ -749,10 +749,7 @@ impl ScrollbackState {
                 // Everything visible is exact: render will match the layout.
                 return;
             }
-            // Estimates became exact: rebuild offsets (cheap arithmetic, no markdown) and re-pin the viewport
-            self.shift_pin_reserve_target_for_changes(&changes);
-            self.rebuild_virtual_y_from_heights();
-            self.compute_total_height_from_cache();
+            self.apply_exact_measurements(&changes);
             if self.follow_mode && follow_policy == SettlementFollowPolicy::Evaluate {
                 // Bottom-anchored: re-pin to the (now exact) bottom.
                 self.follow_scroll_to_bottom();
@@ -801,7 +798,7 @@ impl ScrollbackState {
         let Some(start) = self.entry_at_virtual_row(warm_top) else {
             return;
         };
-        self.measure_span_and_rebuild(start, first_visible, width);
+        self.measure_span_exact(start, first_visible, width);
         self.follow_scroll_to_bottom();
     }
 
@@ -836,8 +833,8 @@ impl ScrollbackState {
         self.entry_at_virtual_row(top)
     }
 
-    /// Measure exact heights for entries in `[start, end]` (clamped to the visible range) and rebuild cached offsets if anything was newly measured.
-    pub(super) fn measure_span_and_rebuild(&mut self, start: usize, end: usize, width: u16) {
+    /// Measure exact heights in `[start, end]`, clamped to the visible range, and update the cached geometry.
+    pub(super) fn measure_span_exact(&mut self, start: usize, end: usize, width: u16) {
         if self.viewport_height == 0 || self.layout_cache.is_none() {
             return;
         }
@@ -852,10 +849,18 @@ impl ScrollbackState {
         }
         let changes = self.measure_window_exact(width, start, end);
         if !changes.is_empty() {
-            self.shift_pin_reserve_target_for_changes(&changes);
-            self.rebuild_virtual_y_from_heights();
-            self.compute_total_height_from_cache();
+            self.apply_exact_measurements(&changes);
         }
+    }
+
+    fn apply_exact_measurements(&mut self, changes: &[(usize, i32)]) {
+        self.shift_pin_reserve_target_for_changes(changes);
+        if self.gaps_may_be_dirty {
+            self.rebuild_virtual_y_from_heights();
+        } else {
+            self.patch_virtual_y_for_dirty(changes);
+        }
+        self.compute_total_height_from_cache();
     }
 
     /// Measuring above the viewport therefore doesn't desync them. `ensure_selected_visible` calls this only for an
@@ -865,7 +870,7 @@ impl ScrollbackState {
             return;
         }
         let span = self.viewport_height as usize;
-        self.measure_span_and_rebuild(
+        self.measure_span_exact(
             entry_idx.saturating_sub(span),
             entry_idx.saturating_add(span),
             width,
@@ -879,7 +884,7 @@ impl ScrollbackState {
         self.measure_around_entry(target, width);
         if self.view_mode == ViewMode::SingleTurn {
             let start = self.visible_entry_range().start;
-            self.measure_span_and_rebuild(start, start, width);
+            self.measure_span_exact(start, start, width);
         }
     }
 
@@ -944,24 +949,28 @@ impl ScrollbackState {
         self.rebuild_layout_cache(width);
     }
 
-    /// Only sums heights for entries in `visible_entry_range()`. In SingleTurn mode only the current turn's entries are
-    /// counted, so scroll_down cannot scroll past the end of the visible content. `total_height`/`scroll_offset` are
-    /// `usize`, matching `virtual_y` (`Vec<usize>`), so the summed rows are never truncated.
+    /// Measure the visible range from its cached endpoints, including the final entry's gap.
+    /// SingleTurn mode counts only the selected turn's entries.
     pub(super) fn compute_total_height_from_cache(&mut self) {
         let Some(cache) = self.layout_cache.as_ref() else {
             return;
         };
         let range = self.visible_entry_range();
-        // Sum entry heights and gap_after in the visible range
-        // Per-entry heights are u16; accumulate into usize so a long session (many entries / tall content) is not truncated
-        // The last entry's gap_after (always 1) is the trailing gap for the selection box, so the sum is correct as-is
-        let Some(entries) = cache.entries.get(range) else {
+        let Some(entries) = cache.entries.get(range.clone()) else {
             return;
         };
-        let total: usize = entries
-            .iter()
-            .map(|e| e.height as usize + e.gap_after as usize)
-            .sum();
+        let total = if let Some(last) = entries.last() {
+            let Some((&start, &end)) = cache
+                .virtual_y
+                .get(range)
+                .and_then(|positions| positions.first().zip(positions.last()))
+            else {
+                return;
+            };
+            (end - start) + usize::from(last.height) + usize::from(last.gap_after)
+        } else {
+            0
+        };
         self.pin_reserve_pad = self.pin_reserve_pad_rows(total);
         self.total_height = total.saturating_add(self.pin_reserve_pad);
     }
@@ -1084,92 +1093,58 @@ impl ScrollbackState {
         }
     }
 
-    /// Incrementally patch virtual_y positions after height-only changes. This is the fast path for streaming, for when
-    /// only entry heights changed (no display_mode or structural changes).
-    pub(super) fn patch_virtual_y_for_dirty(&mut self, changes: &[(usize, i32)]) -> i32 {
-        if changes.is_empty() {
-            return 0;
-        }
-
+    /// Update cached rows and prompt heights when gaps and group membership are already current.
+    pub(super) fn patch_virtual_y_for_dirty(&mut self, changes: &[(usize, i32)]) {
         let Some(cache) = self.layout_cache.as_mut() else {
-            return 0;
+            return;
         };
-
-        // Find the earliest changed index
-        // All virtual_y entries after it need shifting by the cumulative delta up to that point
-        // For the common streaming case (one entry at the end), this loop touches zero virtual_y entries
-        let earliest_idx = changes.iter().map(|&(idx, _)| idx).min().unwrap_or(0);
-
-        // Build a cumulative delta: for each position from earliest_idx onward, the delta is the sum of all changes at or before that position
-        // Sort changes by index to apply them in order.
-        let mut sorted_changes = changes.to_vec();
-        sorted_changes.sort_unstable_by_key(|&(idx, _)| idx);
-
-        let total_delta: i32 = sorted_changes.iter().map(|&(_, d)| d).sum();
-
-        // Apply deltas to virtual_y
-        // Walk from earliest_idx+1 to the end, accumulating the delta as we pass each change point
-        let mut change_iter = sorted_changes.iter().peekable();
-        let mut cumulative_delta: i64 = 0;
-
-        // Skip changes before earliest_idx (shouldn't happen, but defensive)
-        while change_iter
-            .peek()
-            .is_some_and(|&&(idx, _)| idx < earliest_idx)
-        {
-            let &(_, d) = change_iter.next().unwrap();
-            cumulative_delta += d as i64;
-        }
-
-        // Apply the delta at earliest_idx itself (affects entries after it)
-        if change_iter
-            .peek()
-            .is_some_and(|&&(idx, _)| idx == earliest_idx)
-        {
-            let &(_, d) = change_iter.next().unwrap();
-            cumulative_delta += d as i64;
-        }
-
-        // Now shift virtual_y[earliest_idx+1..] and update prompt_descriptors
-        for idx in (earliest_idx + 1)..cache.virtual_y.len() {
-            // Check if this index has its own height change
-            if change_iter.peek().is_some_and(|&&(cidx, _)| cidx == idx) {
-                let &(_, d) = change_iter.next().unwrap();
-                // Apply delta from earlier changes first, then add this one
-                if let Some(slot) = cache.virtual_y.get_mut(idx) {
-                    *slot = (*slot as i64 + cumulative_delta) as usize;
-                }
-                cumulative_delta += d as i64;
-            } else if let Some(slot) = cache.virtual_y.get_mut(idx) {
-                *slot = (*slot as i64 + cumulative_delta) as usize;
-            }
-        }
-
-        // Update prompt_descriptors y_virtual values for affected prompts
-        for pd in cache.prompt_descriptors.iter_mut() {
-            if pd.entry_idx > earliest_idx {
-                pd.y_virtual = (pd.y_virtual as i64 + total_delta as i64) as usize;
-            } else if pd.entry_idx == earliest_idx {
-                // The prompt itself didn't move, but its full_height may have changed
-                // Update from the cache, which update_dirty_entry_heights already patched
-                if let Some(info) = cache.entries.get(pd.entry_idx) {
-                    pd.full_height = info.height;
-                }
-            }
-        }
-
-        // Also update full_height for any prompts at dirty indices
-        for &(idx, _) in changes {
-            for pd in cache.prompt_descriptors.iter_mut() {
-                if pd.entry_idx == idx
-                    && let Some(info) = cache.entries.get(idx)
+        let mut row_changes: Vec<_> = changes
+            .iter()
+            .copied()
+            .filter(|&(_, delta)| delta != 0)
+            .collect();
+        row_changes.sort_unstable_by_key(|&(index, _)| index);
+        if let Some(&(first, _)) = row_changes.first() {
+            // An entry's own height changes the positions of entries after it.
+            let mut remaining = row_changes.as_slice();
+            let mut cumulative_delta = 0i64;
+            for (index, position) in cache.virtual_y.iter_mut().enumerate().skip(first + 1) {
+                while let Some((&(changed, delta), rest)) = remaining.split_first()
+                    && changed < index
                 {
-                    pd.full_height = info.height;
+                    cumulative_delta += i64::from(delta);
+                    remaining = rest;
+                }
+                *position = (*position as i64 + cumulative_delta) as usize;
+            }
+
+            let first_prompt = cache
+                .prompt_descriptors
+                .partition_point(|prompt| prompt.entry_idx <= first);
+            for prompt in cache.prompt_descriptors.iter_mut().skip(first_prompt) {
+                if let Some(&position) = cache.virtual_y.get(prompt.entry_idx) {
+                    prompt.y_virtual = position;
                 }
             }
         }
 
-        total_delta
+        // A prompt's truncated height can become exact even when its full height stays the same.
+        for &(index, _) in changes {
+            let Ok(descriptor_index) = cache
+                .prompt_descriptors
+                .binary_search_by_key(&index, |prompt| prompt.entry_idx)
+            else {
+                continue;
+            };
+            if let (Some(prompt), Some(entry), Some(&truncated)) = (
+                cache.prompt_descriptors.get_mut(descriptor_index),
+                cache.entries.get(index),
+                cache.entry_truncated_heights.get(index),
+            ) {
+                prompt.full_height = entry.height;
+                prompt.min_height = truncated.min(MAX_TRUNCATED_HEADER_HEIGHT);
+            }
+        }
     }
 
     /// Returns false if the cache is missing or out of sync so the caller falls back to a full rebuild.
@@ -1346,6 +1321,7 @@ impl ScrollbackState {
         }
 
         self.layout_cache = Some(cache);
+        self.gaps_may_be_dirty = false;
     }
 
     /// Compute gap_after for all entries using the pairwise grouping rule ([`gap_after_between`]). The last entry

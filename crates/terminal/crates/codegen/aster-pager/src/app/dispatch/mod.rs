@@ -37,6 +37,8 @@ mod transcript;
 mod turn;
 mod voice;
 
+pub(in crate::app) use transcript::{MarkdownTranscriptBuild, pump_markdown_transcript};
+
 pub(crate) use auth::scrollback_has_recent_disk_full;
 pub(in crate::app) use auth::scrollback_has_recent_error_banner;
 pub(crate) use billing::{

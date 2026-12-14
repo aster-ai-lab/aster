@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{Sender, error::TrySendError};
 
 use crate::app::event_loop::TimedInputEvent;
 
+const INPUT_PASTE_QUEUE_BYTES: usize = 16 * 1024 * 1024;
 /// The reader notices a dropped `input_rx` within one [`POLL_TIMEOUT`]; ten of them cover a loaded machine.
 pub(crate) const READER_JOIN_GRACE: Duration = Duration::from_millis(250);
 
@@ -43,14 +44,17 @@ impl ReaderThread {
     /// The thread owns the sole strong sender and exits once `tx` is closed. `paused` is set around tty handoffs so it
     /// stops touching stdin; it acknowledges through `parked`.
     pub(crate) fn spawn(
-        tx: UnboundedSender<TimedInputEvent>,
+        tx: Sender<TimedInputEvent>,
+        failed: tokio::sync::oneshot::Sender<std::io::Error>,
+        paste_rejected: Arc<tokio::sync::Notify>,
+        paste_backlog_rejected: Arc<tokio::sync::Notify>,
         paused: Arc<AtomicBool>,
         parked: Arc<AtomicBool>,
-    ) -> Self {
-        let handle = std::thread::spawn(move || {
+    ) -> std::io::Result<Self> {
+        let handle = std::thread::Builder::new().name("aster-input".into()).spawn(move || {
             let mut consecutive_event_errors: u32 = 0;
+            let bytes = Arc::new(tokio::sync::Semaphore::new(INPUT_PASTE_QUEUE_BYTES));
             loop {
-                // Shutdown observed within one poll cycle in every state (idle or paused); the send() break below covers close-while-sending
                 if tx.is_closed() {
                     break;
                 }
@@ -64,6 +68,14 @@ impl ReaderThread {
                 }
                 // Active path: this thread owns crossterm again this iteration.
                 parked.store(false, Ordering::Release);
+                let permit = match tx.try_reserve() {
+                    Ok(permit) => permit,
+                    Err(TrySendError::Full(())) => {
+                        std::thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(TrySendError::Closed(())) => break,
+                };
                 // poll() then read() (not a bare blocking read) so the pause flag and a dropped receiver are observed within POLL_TIMEOUT
                 let event = match crossterm::event::poll(POLL_TIMEOUT) {
                     Ok(true) => crossterm::event::read(),
@@ -73,30 +85,45 @@ impl ReaderThread {
                 match event {
                     Ok(ev) => {
                         consecutive_event_errors = 0;
-                        let timed = TimedInputEvent::now(ev);
-                        if tx.send(timed).is_err() {
-                            break; // event loop has shut down
+                        let mut event = TimedInputEvent::now(ev);
+                        if let crossterm::event::Event::Paste(text) = &event.event {
+                            let charge = u32::try_from(text.len())
+                                .ok()
+                                .and_then(|byte_count| bytes.clone().try_acquire_many_owned(byte_count).ok());
+                            let Some(charge) = charge else {
+                                paste_backlog_rejected.notify_one();
+                                continue;
+                            };
+                            event._paste_charge = Some(Arc::new(charge));
                         }
+                        permit.send(event);
+                    }
+                    Err(e) if e.get_ref().is_some_and(|source| {
+                        source.is::<crossterm::event::PasteLimitExceeded>()
+                    }) => {
+                        consecutive_event_errors = 0;
+                        paste_rejected.notify_one();
                     }
                     Err(e) => {
                         // VTE terminals / SSH PTYs can emit garbage that crossterm's parser rejects
                         // Skip transient errors rather than kill the TUI (ratatui#1275), bailing only if they never stop
                         consecutive_event_errors += 1;
-                        if consecutive_event_errors >= 50 {
-                            tracing::error!(
-                                "crossterm read returned {consecutive_event_errors} \
-                                 consecutive errors, exiting reader: {e}"
-                            );
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe
+                        ) || consecutive_event_errors >= 50 {
+                            tracing::error!(consecutive_event_errors, error = %e, "terminal input reader stopped");
+                            let _ = failed.send(e);
                             break;
                         }
                         tracing::warn!("crossterm read error (skipping): {e}");
                     }
                 }
             }
-        });
-        ReaderThread {
+        })?;
+        Ok(ReaderThread {
             handle: Some(handle),
-        }
+        })
     }
 
     /// Never `join`s a thread that is still running: blocked in `read`, it would hang teardown.

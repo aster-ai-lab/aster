@@ -52,15 +52,31 @@ use aster_pager::app::app_view::AppView;
 pub fn draw(app: &mut AppView, terminal: &mut PagerTerminal) {
     let ctx = aster_pager::terminal::terminal_context();
     terminal.set_width_shrink(ctx.width_shrink());
-    let _ = terminal.autoresize();
-    if aster_pager::terminal::should_emit_synchronized_output(ctx) {
-        let _ = terminal.backend_mut().queue(BeginSynchronizedUpdate);
+    let prepare = aster_pager::minimal_api::adopt_minimal_size(app, terminal).and_then(|ready| {
+        if !ready {
+            return Ok(false);
+        }
+        if aster_pager::terminal::should_emit_synchronized_output(ctx) {
+            terminal.backend_mut().queue(BeginSynchronizedUpdate)?;
+        }
+        Ok(true)
+    });
+    match prepare {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            terminal
+                .backend_mut()
+                .writer_mut()
+                .report_frame_error(error);
+            return;
+        }
     }
     // Pending permission/question marks are synced ONCE, up front (see `commit::sync_pending_marks`)
     // The viewport sizing (`sync_viewport` / `tail_height` / `will_commit`) and the commit pass then judge committability against the same state
     commit::sync_pending_marks(app);
-    reprint::maybe_reprint(app, terminal);
-    // Advance any in-progress /transcript build by one time-budgeted slice (sets `pending_pager_path` when done; see `full_view::pump_transcript`)
+    // Committed rows belong to the terminal, which handles their reflow and scroll position.
+    // Advance the transcript build by one time-budgeted slice.
     full_view::pump_transcript(app);
     welcome::maybe_commit_welcome(app, terminal);
     plan::maybe_commit_plan(app);

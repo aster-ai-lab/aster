@@ -84,6 +84,9 @@ pub(super) async fn complete_detached(
             if cancel.is_cancelled() {
                 return Ok(interrupted_response());
             }
+            if let Some(error) = client.take_last_stream_error() {
+                return Err(model_error(error));
+            }
             Err(ActorError::Handler {
                 key: "infer".into(),
                 message: "stream ended before a response".into(),
@@ -96,7 +99,8 @@ pub(super) async fn complete_detached(
                 ActorError::Defect(_)
                     | ActorError::ContextOverflow(_)
                     | ActorError::TokenizationFailure(_)
-            ) {
+            ) || !client.has_distinct_non_streaming_fallback()
+            {
                 return Err(failure);
             }
             tokio::select! {
@@ -213,18 +217,22 @@ pub(super) async fn model_response(
         let attempt_for_task = attempt.clone();
         let activity = Arc::new(tokio::sync::Notify::new());
         let activity_for_task = Arc::clone(&activity);
-        let handle = tokio::spawn(async move {
-            read_model_response(
-                client.as_ref(),
-                &messages,
-                system.as_deref(),
-                &tools,
-                &surface,
-                &attempt_for_task,
-                activity_for_task.as_ref(),
-            )
-            .await
-        });
+        let retry_observer = crate::retry::current_retry_observer();
+        let handle = tokio::spawn(crate::retry::maybe_with_retry_observer(
+            retry_observer,
+            async move {
+                read_model_response(
+                    client.as_ref(),
+                    &messages,
+                    system.as_deref(),
+                    &tools,
+                    &surface,
+                    &attempt_for_task,
+                    activity_for_task.as_ref(),
+                )
+                .await
+            },
+        ));
         // A caller may drop this future (the run deadline does); the provider
         // read must not outlive it.
         let _abort_on_drop = AbortOnDrop(handle.abort_handle());
@@ -281,14 +289,18 @@ async fn governed_model_response(
     let child_attempt = attempt.clone();
     let (sender, mut frames) = tokio::sync::mpsc::channel(64);
     let (start, started) = tokio::sync::oneshot::channel();
-    let actual = runtime.spawn(async move {
-        if started.await.is_err() {
-            return Err(ActorError::Defect(
-                "original model start channel closed".into(),
-            ));
-        }
-        prepared.run(sender, child_attempt, child_accounting).await
-    });
+    let retry_observer = crate::retry::current_retry_observer();
+    let actual = runtime.spawn(crate::retry::maybe_with_retry_observer(
+        retry_observer,
+        async move {
+            if started.await.is_err() {
+                return Err(ActorError::Defect(
+                    "original model start channel closed".into(),
+                ));
+            }
+            prepared.run(sender, child_attempt, child_accounting).await
+        },
+    ));
     // No await between actual spawn, infallible install and original start.
     reservation.install_and_start(actual, attempt.clone(), Arc::clone(&accounting), start);
 
@@ -344,6 +356,14 @@ async fn governed_model_response(
                 let Some(idle_limit) = idle_limit else {
                     continue;
                 };
+                if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
+                    store
+                        .record_provider_failure(
+                            run_id,
+                            crate::llm::RetryableProviderFailure::timeout(),
+                        )
+                        .await;
+                }
                 return Err(llm_idle_timeout_error(idle_limit));
             }
         }
@@ -361,11 +381,17 @@ pub(super) async fn project_model_frame(
     let event = match frame {
         FactModelFrame::ProviderFailure(failure) => {
             if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
-                store.record_provider_failure(run_id, failure).await;
+                match failure {
+                    Some(failure) => store.record_provider_failure(run_id, failure).await,
+                    None => store.clear_provider_failure(run_id).await,
+                }
             }
             return Ok(None);
         }
         FactModelFrame::RawStream(crate::llm::StreamEvent::Done(response)) => {
+            if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
+                store.clear_provider_failure(run_id).await;
+            }
             record_usage(surface, &response);
             return Ok(Some(response));
         }
@@ -558,6 +584,14 @@ pub(super) async fn read_model_response(
                     // it must win over the deadline branch.
                     _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
                     _ = attempt.cancelled() => {
+                        if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
+                            store
+                                .record_provider_failure(
+                                    run_id,
+                                    crate::llm::RetryableProviderFailure::timeout(),
+                                )
+                                .await;
+                        }
                         return Err(ActorError::Handler {
                             key: "infer".into(),
                             message: "LLM call timed out".into(),
@@ -620,6 +654,9 @@ pub(super) async fn read_model_response(
                         }
                     }
                     crate::llm::StreamEvent::Done(response) => {
+                        if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
+                            store.clear_provider_failure(run_id).await;
+                        }
                         record_usage(surface, &response);
                         record_model_usage_event(surface, usage_binding.as_ref(), &response).await;
                         return Ok(response);
@@ -629,6 +666,9 @@ pub(super) async fn read_model_response(
             }
             if surface.cancel.is_cancelled() || attempt.is_cancelled() {
                 return Ok(interrupted_response());
+            }
+            if let Some(error) = client.take_last_stream_error() {
+                return Err(model_error(error));
             }
             Err(ActorError::Handler {
                 key: "infer".into(),
@@ -645,7 +685,8 @@ pub(super) async fn read_model_response(
                 ActorError::Defect(_)
                     | ActorError::ContextOverflow(_)
                     | ActorError::TokenizationFailure(_)
-            ) {
+            ) || !client.has_distinct_non_streaming_fallback()
+            {
                 return Err(failure);
             }
             let response = client

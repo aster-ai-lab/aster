@@ -315,6 +315,7 @@ impl GeminiClient {
             headers.push(("x-goog-api-key".into(), self.config.api_key.expose().into()));
         }
         let headers = crate::llm::http::invocation_headers(headers);
+        let reset_budget = crate::llm::http::TransientResetBudget::new();
         crate::retry::with_retry_cancellable(&retry, &cancel, |_| {
             let headers = headers
                 .iter()
@@ -322,6 +323,7 @@ impl GeminiClient {
                 .collect();
             let cancel = cancel.clone();
             let retry = &retry;
+            let reset_budget = &reset_budget;
             async move {
                     let response=tokio::select! {
                         biased;
@@ -373,7 +375,17 @@ impl GeminiClient {
                             retry_after: None,
                         }
                     }
-                    Err(error) => AttemptOutcome::Fatal(error),
+                    Err(error) => {
+                        if let Some(delay) = reset_budget.try_retry_delay(&error, retry) {
+                            AttemptOutcome::Retryable {
+                                status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                                body: "Gemini transport failed".into(),
+                                retry_after: Some(delay),
+                            }
+                        } else {
+                            AttemptOutcome::Fatal(error)
+                        }
+                    }
                 }
             }
         })

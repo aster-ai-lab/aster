@@ -208,6 +208,9 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 /// This function blocks until an [`Event`](enum.Event.html) is available. Combine it with the
 /// [`poll`](fn.poll.html) function to get non-blocking reads.
 ///
+/// On Unix, with bracketed paste enabled, an oversized paste is consumed and returned as
+/// an `InvalidData` error containing `PasteLimitExceeded`.
+///
 /// # Examples
 ///
 /// Blocking read:
@@ -247,10 +250,40 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 pub fn read() -> std::io::Result<Event> {
     match read_internal(&EventFilter)? {
         InternalEvent::Event(event) => Ok(event),
+        #[cfg(all(unix, feature = "bracketed-paste"))]
+        InternalEvent::PasteLimitExceeded => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            PasteLimitExceeded,
+        )),
         #[cfg(unix)]
         _ => unreachable!(),
     }
 }
+
+/// Maximum raw payload size accepted in one Unix bracketed paste, in bytes.
+#[cfg(feature = "bracketed-paste")]
+pub const MAX_BRACKETED_PASTE_BYTES: usize = 4 * 1024 * 1024;
+
+/// A bracketed paste exceeded the byte limit and was discarded.
+///
+/// The reader reports this error after consuming the closing delimiter. Subsequent
+/// events can be read normally.
+#[cfg(feature = "bracketed-paste")]
+#[derive(Debug)]
+pub struct PasteLimitExceeded;
+
+#[cfg(feature = "bracketed-paste")]
+impl fmt::Display for PasteLimitExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "bracketed paste exceeded {MAX_BRACKETED_PASTE_BYTES} bytes"
+        )
+    }
+}
+
+#[cfg(feature = "bracketed-paste")]
+impl std::error::Error for PasteLimitExceeded {}
 
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
 pub(crate) fn poll_internal<F>(timeout: Option<Duration>, filter: &F) -> std::io::Result<bool>
@@ -1174,6 +1207,9 @@ impl Display for KeyCode {
 pub(crate) enum InternalEvent {
     /// An event.
     Event(Event),
+    /// A complete bracketed paste exceeded the byte limit.
+    #[cfg(all(unix, feature = "bracketed-paste"))]
+    PasteLimitExceeded,
     /// A cursor position (`col`, `row`).
     #[cfg(unix)]
     CursorPosition(u16, u16),

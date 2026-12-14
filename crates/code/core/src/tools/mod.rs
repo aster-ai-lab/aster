@@ -527,7 +527,7 @@ impl From<ToolOutput> for ToolResult {
     }
 }
 
-fn tool_output_exit_code(output: &ToolOutput) -> i32 {
+pub(crate) fn tool_output_exit_code(output: &ToolOutput) -> i32 {
     output
         .metadata
         .as_ref()

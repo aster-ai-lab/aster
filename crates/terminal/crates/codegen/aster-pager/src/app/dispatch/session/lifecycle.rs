@@ -260,6 +260,33 @@ pub(in crate::app::dispatch) fn dispatch_recover_session(app: &mut AppView) -> V
     effects
 }
 
+pub(in crate::app::dispatch) fn dispatch_reconcile_session(app: &mut AppView) -> Vec<Effect> {
+    let ActiveView::Agent(agent_id) = app.active_view else {
+        app.show_toast("Open a session before using /reconcile.");
+        return vec![];
+    };
+    let Some(agent) = app.agents.get_mut(&agent_id) else {
+        app.show_toast("Open a session before using /reconcile.");
+        return vec![];
+    };
+    if agent.session.loading_replay {
+        agent.scrollback.push_block(RenderBlock::system(
+            "Wait for the session to finish loading before using /reconcile.",
+        ));
+        return vec![];
+    }
+    let Some(session_id) = agent.session.session_id.clone() else {
+        agent.scrollback.push_block(RenderBlock::system(
+            "Open a session before using /reconcile.",
+        ));
+        return vec![];
+    };
+    vec![Effect::ReconcileSession {
+        agent_id,
+        session_id,
+    }]
+}
+
 /// Open the local worktree question modal for `/new`.
 /// Mirrors [`open_fork_question`] but uses [`LocalQuestionKind::NewSession`].
 /// The answer routes to [`dispatch_new_session_inner`] or [`dispatch_new_worktree_session`].

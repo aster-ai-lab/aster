@@ -180,6 +180,18 @@ jobs:
           cargo test --locked -p aster-acp --test shipped_tui_e2e retrieval::shipped_retrieval_stdio -- --test-threads=1
       - name: Logo cache and rendering
         run: cargo test --locked -p aster-pager --lib views::welcome
+      - name: Terminal lifecycle and input batching
+        run: |
+          cargo test --locked -p aster-pager -p aster-pager-render --lib -- native_paste_tests appended_entries_extend_only_the_last_turn transcript_io::tests transcript_pager_owns_and_cleans_up_the_private_file explicit_tool_kind_controls_edit_permission_display terminal_notice_ failed_frame_submission_keeps_the_pending_buffer status_line_draw_tests acp::aster_spawn::transport_tests scrollback::search::
+          cargo test --locked -p crossterm --lib --features use-dev-tty -- event::source::unix::parser::tests closed_input_is_reported_as_eof
+          cargo build --locked -p aster -p aster-acp --bin aster --bin aster-acp
+          target_dir=${CARGO_TARGET_DIR:-target}
+          pair_dir=$(mktemp -d "$RUNNER_TEMP/aster-pty.XXXXXX")
+          cp "$target_dir/debug/aster" "$target_dir/debug/aster-acp" "$pair_dir"
+          test "$("$pair_dir/aster" --build-id)" = "$("$pair_dir/aster-acp" --build-id)"
+          export ASTER_TUI_BIN="$pair_dir/aster" ASTER_ACP_BIN="$pair_dir/aster-acp"
+          cargo test --locked -p aster-acp --test shipped_tui_e2e -- --test-threads=1 terminal_lifecycle session_controls::resume
+          cargo test --locked -p aster-acp --test tui_913_hermetic -- --test-threads=1 native_pty_lifecycle core_catalog_history_reaches_the_backend_instead_of_prompt_search
       - name: TUI invariant A1 (CLI --model outranks ACL default)
         run: cargo test --locked -p aster-acp --test tui_913_hermetic cli_model_override_outranks_workspace_default_model -- --test-threads=1
       - name: Current memory-retention contracts

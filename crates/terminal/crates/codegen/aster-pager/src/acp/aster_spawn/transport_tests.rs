@@ -6,6 +6,28 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+#[tokio::test]
+async fn notification_backlog_waits_for_both_budgets() {
+    let backlog = NotificationBacklog {
+        messages: Arc::new(tokio::sync::Semaphore::new(2)),
+        bytes: Arc::new(tokio::sync::Semaphore::new(8)),
+    };
+    let first = backlog.reserve(6).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::ZERO, backlog.reserve(3))
+            .await
+            .is_err()
+    );
+    let second = backlog.reserve(2).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::ZERO, backlog.reserve(0))
+            .await
+            .is_err()
+    );
+    drop((first, second));
+    assert!(backlog.reserve(8).await.is_ok());
+}
+
 async fn exercise(script: &str, must_refuse: bool) {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("external-agent");
@@ -136,6 +158,72 @@ exec /bin/cat
             "```\n\nTrailing prose.\n"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_full_notification_queue_waits_for_the_consumer_without_losing_the_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("external-agent");
+    let script = r#"#!/bin/sh
+IFS= read -r request || exit 1
+id=$(printf '%s' "$request" | sed -E 's/.*"id":([0-9]+).*/\1/')
+i=0
+while [ "$i" -lt 257 ]; do
+    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"stream","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$i"
+    i=$((i + 1))
+done
+printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+exec /bin/cat
+"#;
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cancel = CancellationToken::new();
+    let (mut client, channel) = acp_channels();
+    let bridge = spawn_bridge(bin, Vec::new(), cancel.clone(), channel).unwrap();
+    let prompt = acp::PromptRequest::new(acp::SessionId::new("stream"), vec![]);
+    let tx = client.tx.clone();
+    let send = tokio::spawn(async move { aster_acp_lib::acp_send(prompt, &tx).await });
+    let receive = async {
+        let mut pending: Vec<tokio::sync::oneshot::Sender<acp::Result<()>>> = Vec::new();
+        for expected in 0..257 {
+            let Some(aster_acp_lib::AcpClientMessage::SessionNotification(notification)) =
+                client.rx.recv().await
+            else {
+                return false;
+            };
+            let acp::SessionUpdate::AgentMessageChunk(chunk) = notification.request.update else {
+                return false;
+            };
+            let acp::ContentBlock::Text(content) = chunk.content else {
+                return false;
+            };
+            assert_eq!(content.text, expected.to_string());
+            if expected == 255 {
+                if tokio::time::timeout(Duration::from_millis(50), client.rx.recv())
+                    .await
+                    .is_ok()
+                {
+                    return false;
+                }
+                for response in pending.drain(..) {
+                    let _ = response.send(Ok(()));
+                }
+            } else {
+                pending.push(notification.response_tx);
+            }
+        }
+        true
+    };
+    let received = tokio::time::timeout(Duration::from_secs(5), receive).await;
+    let response = tokio::time::timeout(Duration::from_secs(5), send).await;
+    cancel.cancel();
+    let joined = tokio::task::spawn_blocking(move || bridge.join().unwrap()).await;
+    assert_eq!(received.ok(), Some(true));
+    assert_eq!(
+        response.unwrap().unwrap().unwrap().stop_reason,
+        acp::StopReason::EndTurn
+    );
+    joined.unwrap().unwrap();
 }
 
 /// Pager teardown cancels, then drops client channels. A bridge that sees the

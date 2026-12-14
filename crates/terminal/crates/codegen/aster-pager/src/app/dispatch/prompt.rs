@@ -1804,13 +1804,21 @@ pub(super) fn handle_prompt_response(
         };
         crate::app::turn_completion::push_turn_terminal_marker(agent, event);
 
-        if let Err(error) = &result
-            && crate::app::error_display::format_request_failure(http_status, None, error).wire
-                == crate::app::error_display::WireErrorType::ToolEffectUnresolved
-        {
-            agent.scrollback.push_block(RenderBlock::system(
-                crate::app::error_display::UNRESOLVED_TOOL_REVIEW_HINT,
-            ));
+        if let Err(error) = &result {
+            match crate::app::error_display::format_request_failure(http_status, None, error).wire {
+                crate::app::error_display::WireErrorType::ToolEffectUnresolved => {
+                    agent.scrollback.push_block(RenderBlock::system(
+                        crate::app::error_display::UNRESOLVED_TOOL_REVIEW_HINT,
+                    ));
+                }
+                crate::app::error_display::WireErrorType::RunCloseBlocked
+                | crate::app::error_display::WireErrorType::SessionBusy => {
+                    agent.scrollback.push_block(RenderBlock::system(
+                        crate::app::error_display::SESSION_LOCKED_RECONCILE_HINT,
+                    ));
+                }
+                _ => {}
+            }
         }
 
         let notification = match (&result, was_cancelling) {

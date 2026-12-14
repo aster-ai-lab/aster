@@ -1437,9 +1437,8 @@ fn render_agents_tab(
                 };
                 buf.set_string(x, row_y, status, status_style);
                 x += 2;
-                let name_w = entry.name.width();
                 let remaining = (content_area.x + content_area.width).saturating_sub(x) as usize;
-                let name_display: String = entry.name.chars().take(remaining).collect();
+                let name_display = crate::render::line_utils::truncate_str(&entry.name, remaining);
                 let mut name_style = Style::default()
                     .fg(theme.text_primary)
                     .add_modifier(Modifier::BOLD);
@@ -1447,7 +1446,7 @@ fn render_agents_tab(
                     name_style = name_style.bg(bg_color);
                 }
                 buf.set_string(x, row_y, &name_display, name_style);
-                x += name_w.min(remaining) as u16;
+                x += name_display.width() as u16;
                 let is_active = state
                     .active_agent
                     .as_deref()
@@ -1537,7 +1536,7 @@ fn render_agents_tab(
             }
             Some(FlatRow::Detail(text)) => {
                 let detail_style = Style::default().fg(theme.gray);
-                let display: String = text.chars().take(w).collect();
+                let display = crate::render::line_utils::truncate_str(text, w);
                 buf.set_string(content_area.x, row_y, &display, detail_style);
             }
             None => continue,
@@ -1708,7 +1707,8 @@ fn render_personas_tab(
                     continue;
                 };
                 let remaining = (content_area.x + content_area.width).saturating_sub(x) as usize;
-                let name_display: String = persona.name.chars().take(remaining).collect();
+                let name_display =
+                    crate::render::line_utils::truncate_str(&persona.name, remaining);
                 let mut name_style = Style::default()
                     .fg(theme.text_primary)
                     .add_modifier(Modifier::BOLD);
@@ -1742,7 +1742,7 @@ fn render_personas_tab(
                         x += sep.width() as u16;
                         let max_desc =
                             (content_area.x + content_area.width).saturating_sub(x) as usize;
-                        let truncated: String = desc.chars().take(max_desc).collect();
+                        let truncated = crate::render::line_utils::truncate_str(desc, max_desc);
                         buf.set_string(x, row_y, &truncated, desc_style);
                     }
                 }

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use agent_client_protocol as acp;
 use async_trait::async_trait;
-use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 const MODEL_ID: &str = "mock/gpt";
@@ -44,6 +44,8 @@ mod recovery;
 mod retrieval;
 #[path = "shipped_tui_e2e/session_controls.rs"]
 mod session_controls;
+#[path = "shipped_tui_e2e/terminal_lifecycle.rs"]
+mod terminal_lifecycle;
 const COMPACT_SUMMARY: &str = "COMPACT-SUMMARY-7f3a";
 const DURABLE_TOKEN: &str = "DURABLE-TOKEN-42";
 const GOAL_OBJECTIVE: &str = "准备好测试工作区 pty-goal-7b2e";
@@ -480,6 +482,23 @@ fn decide(raw: &str, state: &mut MockState) -> String {
         return reply_text(&"verbose prior work ".repeat(4000), streaming);
     }
     let tools = has_tools(&parsed);
+    if streaming && raw.contains("ROUND-BUDGET-ORACLE") && !raw.contains("QUEUE-BUDGET-RECOVERY") {
+        return if raw.contains("BUDGET-INPUT-BODY") {
+            reply_tool(
+                "write",
+                r#"{"file_path":"budget-overrun.txt","content":"must not run"}"#,
+                state,
+                streaming,
+            )
+        } else {
+            reply_tool(
+                "read",
+                r#"{"file_path":"budget-input.txt"}"#,
+                state,
+                streaming,
+            )
+        };
+    }
     if let Some(response) = retrieval::response(&parsed, state, streaming) {
         return response;
     }
@@ -2239,11 +2258,12 @@ fn shipped_tui_keeps_a_bounded_wait_for_a_running_unresponsive_agent() {
 struct PtySession {
     parser: vt100::Parser,
     rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    master: Box<dyn MasterPty>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     raw: Vec<u8>,
-    /// Raw offset already answered with a cursor-position report.
-    cpr_replied_through: usize,
+    /// Raw offset already answered with a cursor-position report. The fixture can also withhold replies.
+    cpr_replied_through: Option<usize>,
 }
 
 impl Drop for PtySession {
@@ -2321,10 +2341,11 @@ fn open_pty_inner(
     PtySession {
         parser: vt100::Parser::new(rows, cols, 1000),
         rx,
+        master: pair.master,
         writer,
         child,
         raw: Vec::new(),
-        cpr_replied_through: 0,
+        cpr_replied_through: Some(0),
     }
 }
 
@@ -2337,16 +2358,16 @@ impl PtySession {
         // Inline mode asks the terminal where the cursor is (`CSI 6 n`).
         // A real terminal answers; this PTY has to do the same or the switch aborts.
         let query = b"\x1b[6n";
-        if let Some(at) = self
-            .raw
+        let Some(replied_through) = self.cpr_replied_through else {
+            return;
+        };
+        if self.raw[replied_through..]
             .windows(query.len())
-            .rposition(|window| window == query)
+            .any(|window| window == query)
         {
-            if at >= self.cpr_replied_through {
-                self.cpr_replied_through = self.raw.len();
-                let _ = self.writer.write_all(b"\x1b[12;1R");
-                let _ = self.writer.flush();
-            }
+            self.cpr_replied_through = Some(self.raw.len());
+            let _ = self.writer.write_all(b"\x1b[12;1R");
+            let _ = self.writer.flush();
         }
     }
 
@@ -2918,6 +2939,28 @@ fn launch_resumed(
     (resumed_id, resumed)
 }
 
+fn write_trace_relay(relay: &Path) {
+    let proxy = relay.with_extension("py");
+    std::fs::write(
+        &proxy,
+        include_str!("../../../../apps/aster/tests/tui_913_real_llm/acp_trace_proxy.py"),
+    )
+    .expect("ACP trace proxy");
+    std::fs::write(
+        relay,
+        format!(
+            "#!/bin/sh\nexec '{}' '{}' \"$@\"\n",
+            python::executable()
+                .display()
+                .to_string()
+                .replace('\'', "'\\''"),
+            proxy.display().to_string().replace('\'', "'\\''")
+        ),
+    )
+    .expect("ACP trace relay");
+    std::fs::set_permissions(relay, std::fs::Permissions::from_mode(0o700)).expect("relay mode");
+}
+
 fn exercise_marker_navigation(
     env: &[(&str, &str)],
     cwd: &Path,
@@ -2936,16 +2979,7 @@ fn exercise_marker_navigation(
     );
     let relay = home.join("navigation-acp-relay");
     let trace = home.join("navigation-acp-trace.jsonl");
-    std::fs::write(
-        &relay,
-        include_str!("../../../../apps/aster/tests/tui_913_real_llm/acp_trace_proxy.py").replacen(
-            "#!/usr/bin/python3",
-            &format!("#!{}", python::executable().display()),
-            1,
-        ),
-    )
-    .expect("ACP relay");
-    std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o700)).expect("relay mode");
+    write_trace_relay(&relay);
     let real_acp = env
         .iter()
         .find(|(key, _)| *key == "ASTER_ACP_AGENT_BIN")
@@ -3479,23 +3513,8 @@ fn shipped_tui_launch_resume_and_visible_commands() {
     );
     exercise_marker_navigation(&env, &resume_ws, &seeded_id, resume_marker, &state);
 
-    let proxy = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../apps/aster/tests/tui_913_real_llm/acp_trace_proxy.py");
     let relay = home.join("interactive-acp-relay");
-    std::fs::write(
-        &relay,
-        format!(
-            "#!/bin/sh\nexec '{}' '{}' \"$@\"\n",
-            python::executable()
-                .display()
-                .to_string()
-                .replace('\'', "'\\''"),
-            proxy.display().to_string().replace('\'', "'\\''")
-        ),
-    )
-    .expect("trace relay");
-    std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o755))
-        .expect("relay executable");
+    write_trace_relay(&relay);
     let trace = home.join("interactive-acp-trace.jsonl");
     let mut interactive_owned = owned.clone();
     interactive_owned.retain(|(key, _)| key != "ASTER_ACP_AGENT_BIN");
@@ -4442,8 +4461,10 @@ fn shipped_tui_launch_resume_and_visible_commands() {
         "delete left {}\n{delete_screen}",
         created_summary.display()
     );
+    pty.wait_for("Describe your task", Duration::from_secs(6));
     pty.write_bytes(b"\x15");
     pty.type_text("/session-info");
+    pty.wait_for("/session-info", Duration::from_secs(5));
     pty.enter();
     let deleted = pty.wait_for("No active session", Duration::from_secs(6));
     assert!(

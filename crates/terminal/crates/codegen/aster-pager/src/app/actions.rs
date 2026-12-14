@@ -50,6 +50,8 @@ pub enum Action {
     NewSession,
     /// Start a fresh same-workspace session with a review draft.
     RecoverSession,
+    /// Acknowledge live workspace state to reconcile unresolved effects (and recover a stuck run) in this session.
+    ReconcileSession,
     /// Leave the welcome screen for the optimistic home session, or create one if none exists.
     LeaveHome,
     /// Ask whether the new session should use a git worktree.
@@ -336,7 +338,7 @@ pub enum Action {
     },
     /// Render the active (sub)agent's full transcript to a temp Markdown file and open it in `$PAGER` (default `less`).
     /// The inline TUI is suspended for the duration.
-    /// The dispatch handler renders and writes the file and arms `AppView::pending_pager_path`; the event loop does the suspend/restore.
+    /// The dispatch handler queues the transcript; the event loop owns the suspend and restore.
     OpenTranscriptPager,
     /// Minimal mode (`aster --minimal`): re-print the last committed folded block, fully expanded, into native scrollback below the conversation.
     /// Folded means collapsed reasoning or truncated tool output.
@@ -1980,6 +1982,11 @@ pub enum Effect {
         agent_id: AgentId,
         session_id: acp::SessionId,
     },
+    /// Host-authorized reconciliation of unresolved effects (and optional stuck run recovery) via `aster/session/reconcile_effects/v1`.
+    ReconcileSession {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+    },
     /// Fetch and display session info via aster/session/info.
     /// Auth lines are derived in the effect from SessionFlags and env (not Effect fields).
     ShowSessionInfo {
@@ -2926,6 +2933,18 @@ pub enum TaskResult {
     },
     /// Share session failed.
     ShareSessionFailed {
+        agent_id: AgentId,
+        error: String,
+    },
+    /// Session reconciliation completed.
+    ReconcileSessionComplete {
+        agent_id: AgentId,
+        recovered_run: bool,
+        reconciled_count: usize,
+        already_clear: bool,
+    },
+    /// Session reconciliation failed.
+    ReconcileSessionFailed {
         agent_id: AgentId,
         error: String,
     },

@@ -1425,6 +1425,10 @@ async fn fresh_goal_shrink_only_ratchet_skips_legacy_files_and_refuses_legacy_wr
 
 #[tokio::test]
 async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     let root = tempfile::tempdir().unwrap();
@@ -1434,8 +1438,13 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
     launch.config.providers[0].base_url =
         Some(format!("http://{}/v1", listener.local_addr().unwrap()));
 
-    let fail_turn = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_turn = Arc::new(AtomicBool::new(false));
     let fail_turn_srv = fail_turn.clone();
+    let (title_arrived, _) = tokio::sync::watch::channel(false);
+    let (turn_arrived, _) = tokio::sync::watch::channel(false);
+    let (failed_title_arrived, _) = tokio::sync::watch::channel(false);
+    let failed_title_closed = Arc::new(tokio::sync::Notify::new());
+    let failed_title_closed_srv = failed_title_closed.clone();
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         loop {
@@ -1447,6 +1456,10 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
                 break;
             };
             let fail_turn_req = fail_turn_srv.clone();
+            let title_arrived = title_arrived.clone();
+            let turn_arrived = turn_arrived.clone();
+            let failed_title_arrived = failed_title_arrived.clone();
+            let failed_title_closed = failed_title_closed_srv.clone();
             tokio::spawn(async move {
                 let mut reader = BufReader::new(&mut socket);
                 let mut line = String::new();
@@ -1466,13 +1479,30 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
                 }
                 let req_text = String::from_utf8_lossy(&body_buf);
                 let is_title = req_text.contains("session_title");
-                let failing = fail_turn_req.load(std::sync::atomic::Ordering::SeqCst);
+                let failing = fail_turn_req.load(Ordering::SeqCst);
+
+                if !failing {
+                    // Hold both replies until the requests are concurrently in flight.
+                    let (arrived, other) = if is_title {
+                        (&title_arrived, &turn_arrived)
+                    } else {
+                        (&turn_arrived, &title_arrived)
+                    };
+                    arrived.send_replace(true);
+                    let _ = other.subscribe().wait_for(|arrived| *arrived).await;
+                }
 
                 if is_title {
                     if failing {
-                        tokio::time::sleep(std::time::Duration::from_millis(5_000)).await;
-                    } else {
-                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                        failed_title_arrived.send_replace(true);
+                        let closed = match socket.read(&mut [0]).await {
+                            Ok(read) => read == 0,
+                            Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+                        };
+                        if closed {
+                            failed_title_closed.notify_one();
+                        }
+                        return;
                     }
                     let reply_body = serde_json::json!({
                         "content": [{
@@ -1493,6 +1523,10 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
                     let _ = socket.write_all(response.as_bytes()).await;
                     let _ = socket.shutdown().await;
                 } else if failing {
+                    let _ = failed_title_arrived
+                        .subscribe()
+                        .wait_for(|arrived| *arrived)
+                        .await;
                     let err_body = serde_json::json!({
                         "type": "error",
                         "error": {"type": "invalid_request_error", "message": "bad request"}
@@ -1506,7 +1540,6 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
                     let _ = socket.write_all(response.as_bytes()).await;
                     let _ = socket.shutdown().await;
                 } else {
-                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                     let reply_body = serde_json::json!({
                         "content": [{"type": "text", "text": "Turn 1 completed"}],
                         "stop_reason": "end_turn",
@@ -1533,21 +1566,22 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
                 .unwrap()
                 .clone();
 
-            // (a) Title request (350ms) and Turn 1 (350ms) overlap -> total < 650ms.
             let id_ok = host
                 .new_session(acp::NewSessionRequest::new(root.path()))
                 .await
                 .unwrap()
                 .session_id;
-            let start = std::time::Instant::now();
-            let outcome = acp::Agent::prompt(
-                &host,
-                acp::PromptRequest::new(id_ok.clone(), vec!["summarize repository".into()])
-                    .meta(meta.clone()),
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                acp::Agent::prompt(
+                    &host,
+                    acp::PromptRequest::new(id_ok, vec!["summarize repository".into()])
+                        .meta(meta.clone()),
+                ),
             )
             .await
+            .expect("title and first-turn requests must overlap before the server replies")
             .unwrap();
-            let ok_elapsed = start.elapsed();
             assert_eq!(outcome.stop_reason, acp::StopReason::EndTurn);
             assert_eq!(
                 outcome
@@ -1557,31 +1591,29 @@ async fn turn_1_session_title_overlaps_concurrently_and_cancels_on_failure() {
                     .and_then(|v| v.as_str()),
                 Some("Concurrent Fast Title")
             );
-            assert!(
-                ok_elapsed < std::time::Duration::from_millis(650),
-                "expected concurrent title + Turn 1 to overlap (< 650ms), took {ok_elapsed:?}"
-            );
-
-            // (b) Turn 1 HTTP 400 failure cancels the 5s in-flight title request immediately.
-            fail_turn.store(true, std::sync::atomic::Ordering::SeqCst);
+            fail_turn.store(true, Ordering::SeqCst);
             let id_fail = host
                 .new_session(acp::NewSessionRequest::new(root.path()))
                 .await
                 .unwrap()
                 .session_id;
-            let fail_start = std::time::Instant::now();
-            let err = acp::Agent::prompt(
-                &host,
-                acp::PromptRequest::new(id_fail, vec!["fail turn 1".into()]).meta(meta),
+            let err = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                acp::Agent::prompt(
+                    &host,
+                    acp::PromptRequest::new(id_fail, vec!["fail turn 1".into()]).meta(meta),
+                ),
             )
             .await
+            .expect("the failed turn must return while the title response is held")
             .unwrap_err();
-            let fail_elapsed = fail_start.elapsed();
             assert!(!err.to_string().is_empty());
-            assert!(
-                fail_elapsed < std::time::Duration::from_millis(1_500),
-                "Turn 1 failure must cancel slow title task without waiting 5s, took {fail_elapsed:?}"
-            );
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                failed_title_closed.notified(),
+            )
+            .await
+            .expect("the failed turn must close its in-flight title connection");
 
             let _ = stop_tx.send(());
             server.await.unwrap();
@@ -2253,6 +2285,244 @@ async fn goal_status_and_typed_plan_emit_todolist_plan_and_structured_steps() {
             session.close().await;
             agent_task.abort();
             client_task.abort();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn goal_auto_recovers_from_transient_provider_failure_and_fails_closed_on_401() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let root = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut launch = test_launch(Some(root.path().join("store")));
+    launch.workspace = root.path().into();
+    launch.config.providers[0].base_url =
+        Some(format!("http://{}/v1", listener.local_addr().unwrap()));
+
+    // First 11 execution calls return 503 with Retry-After: 0.01 so slice 1
+    // exhausts provider retries cleanly in ~0.1s and records a typed
+    // RetryableProviderFailure; slice 2 then succeeds and completes the Goal.
+    let fail_budget = Arc::new(AtomicUsize::new(11));
+    let exec_calls = Arc::new(AtomicUsize::new(0));
+    let server_fail_budget = Arc::clone(&fail_budget);
+    let server_exec_calls = Arc::clone(&exec_calls);
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let server = tokio::spawn(async move {
+        let plan_json = serde_json::json!({
+            "intent": "plan",
+            "requires_planning": true,
+            "goal": {"description": "Recover transient network drop", "success_criteria": ["Done"]},
+            "execution_plan": {
+                "complexity": "Simple",
+                "stages": [{"id": "s1", "description": "Finish task", "success_criteria": "Passed"}]
+            },
+            "optimized_input": "Recover transient network drop"
+        })
+        .to_string();
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => res,
+            };
+            let Ok((mut socket, _)) = accepted else {
+                break;
+            };
+            let fail_budget = Arc::clone(&server_fail_budget);
+            let exec_calls = Arc::clone(&server_exec_calls);
+            let plan_json = plan_json.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                let mut content_length = 0usize;
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = val.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body_buf = vec![0u8; content_length];
+                let _ = reader.read_exact(&mut body_buf).await;
+                let req_text = String::from_utf8_lossy(&body_buf);
+                let is_planning = req_text.contains("pre_analysis")
+                    || req_text.contains("Analyze this user request");
+
+                if !is_planning {
+                    exec_calls.fetch_add(1, Ordering::SeqCst);
+                    let remaining =
+                        fail_budget
+                            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+                    if remaining.is_ok() {
+                        let body = r#"{"type":"error","error":{"type":"overloaded_error","message":"transient 503"}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 0.01\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                        let _ = socket.shutdown().await;
+                        return;
+                    }
+                }
+
+                let body_text = if is_planning {
+                    plan_json.as_str()
+                } else {
+                    "Goal step completed after transient failure"
+                };
+                let reply_body = serde_json::json!({
+                    "content": [{"type": "text", "text": body_text}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 5, "output_tokens": 5}
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply_body.len(),
+                    reply_body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let host = AsterCodeAgent::new(launch)
+        .with_goal_transient_recovery_delay(std::time::Duration::from_millis(1));
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let id = host
+                .new_session(acp::NewSessionRequest::new(root.path()))
+                .await
+                .unwrap()
+                .session_id;
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                prompt(&host, &id, "/goal Finish task reliably"),
+            )
+            .await
+            .expect("goal transient recovery must finish promptly")
+            .expect("goal must auto-recover after slice 1 transient provider failure");
+            assert_eq!(outcome.stop_reason, acp::StopReason::EndTurn);
+            assert!(
+                exec_calls.load(Ordering::SeqCst) >= 12,
+                "slice 1 exhausted 11 transient attempts and slice 2 completed"
+            );
+            let _ = stop_tx.send(());
+            server.await.unwrap();
+        })
+        .await;
+
+    // Non-retryable 401 must still fail closed immediately without auto-recovery.
+    let auth_root = tempfile::tempdir().unwrap();
+    let auth_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut auth_launch = test_launch(Some(auth_root.path().join("store")));
+    auth_launch.workspace = auth_root.path().into();
+    auth_launch.config.providers[0].base_url =
+        Some(format!("http://{}/v1", auth_listener.local_addr().unwrap()));
+    let auth_exec_calls = Arc::new(AtomicUsize::new(0));
+    let server_auth_calls = Arc::clone(&auth_exec_calls);
+    let (auth_stop_tx, mut auth_stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let auth_server = tokio::spawn(async move {
+        let plan_json = serde_json::json!({
+            "intent": "plan",
+            "requires_planning": true,
+            "goal": {"description": "Auth fail closed", "success_criteria": ["Done"]},
+            "execution_plan": {
+                "complexity": "Simple",
+                "stages": [{"id": "s1", "description": "Stop on 401", "success_criteria": "Passed"}]
+            },
+            "optimized_input": "Auth fail closed"
+        })
+        .to_string();
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut auth_stop_rx => break,
+                res = auth_listener.accept() => res,
+            };
+            let Ok((mut socket, _)) = accepted else {
+                break;
+            };
+            let calls = Arc::clone(&server_auth_calls);
+            let plan_json = plan_json.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                let mut content_length = 0usize;
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = val.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body_buf = vec![0u8; content_length];
+                let _ = reader.read_exact(&mut body_buf).await;
+                let req_text = String::from_utf8_lossy(&body_buf);
+                let is_planning = req_text.contains("pre_analysis")
+                    || req_text.contains("Analyze this user request");
+                if !is_planning {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let body = r#"{"type":"error","error":{"type":"authentication_error","message":"invalid key"}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                    return;
+                }
+                let reply_body = serde_json::json!({
+                    "content": [{"type": "text", "text": plan_json}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 5, "output_tokens": 5}
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply_body.len(),
+                    reply_body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let auth_host = AsterCodeAgent::new(auth_launch)
+        .with_goal_transient_recovery_delay(std::time::Duration::from_millis(1));
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let id = auth_host
+                .new_session(acp::NewSessionRequest::new(auth_root.path()))
+                .await
+                .unwrap()
+                .session_id;
+            let err = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                prompt(&auth_host, &id, "/goal Stop on 401"),
+            )
+            .await
+            .expect("401 must fail immediately")
+            .expect_err("non-retryable 401 must not auto-recover");
+            assert!(!err.to_string().is_empty());
+            assert_eq!(
+                auth_exec_calls.load(Ordering::SeqCst),
+                1,
+                "401 must execute exactly once with zero auto-recovery slices"
+            );
+            let _ = auth_stop_tx.send(());
+            auth_server.await.unwrap();
         })
         .await;
 }

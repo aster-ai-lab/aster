@@ -537,7 +537,7 @@ async fn close_preserves_accepted_controls_and_run_slots_and_drains_memory_befor
     for (store, files) in stores().await {
         let hook = CloseHook::new(false);
         let f = fixture(store, "close-original-only", Some(hook.clone())).await;
-        let (release, observed, proxy, actual_token, handle, inbox) =
+        let (_release, observed, proxy, actual_token, handle, inbox) =
             entered_control_owner(&f.session).await;
         let request = crate::run_control::RunControlRequest::steer(
             handle.id(),
@@ -565,7 +565,11 @@ async fn close_preserves_accepted_controls_and_run_slots_and_drains_memory_befor
         assert!(!f.session.session_cancel.is_cancelled());
         assert!(!actual_token.is_cancelled());
         drop(ticket);
-        close.await;
+        tokio::select! {
+            biased;
+            () = actual_token.cancelled() => {}
+            () = close.as_mut() => panic!("close must request the original cancellation before retiring it"),
+        }
         assert!(f.session.session_cancel.is_cancelled());
         assert!(actual_token.is_cancelled());
         assert_eq!(handle.status().await, Some(crate::run::RunStatus::Created));
@@ -584,9 +588,16 @@ async fn close_preserves_accepted_controls_and_run_slots_and_drains_memory_befor
         );
         assert_eq!(inbox.submit(request, 102).await.unwrap(), accepted);
         assert_eq!(hook.cancelled.load(Ordering::SeqCst), 0);
-        release.send(()).unwrap();
-        assert_eq!(observed.await.unwrap(), OwnerDisposition::RetainedUnproved);
-        assert!(!proxy.is_finished());
+        close.await;
+        assert_eq!(observed.await.unwrap(), OwnerDisposition::FencedReleased);
+        proxy.await.unwrap();
+        assert_eq!(
+            handle.status().await,
+            Some(crate::run::RunStatus::Cancelled)
+        );
+        assert!(f.session.current_run_id.lock().await.is_none());
+        assert!(f.session.active_run_control.lock().await.is_none());
+        assert!(f.session.cancel_token.lock().await.is_none());
         assert_eq!(f.model.0.load(Ordering::SeqCst), 0);
         readback(&f.store, &files, f.session.session_id()).await;
     }

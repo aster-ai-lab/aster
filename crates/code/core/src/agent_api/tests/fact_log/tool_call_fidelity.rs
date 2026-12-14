@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::llm::TranscriptVisibility;
 use serde_json::json;
 
 #[tokio::test]
@@ -62,6 +63,7 @@ async fn diagnostic_calls_keep_literal_arguments_and_runtime_refusals_in_model_h
                         .messages
                         .iter()
                         .filter(|message| message.role == "user"
+                            && message.transcript_visibility == TranscriptVisibility::Product
                             && message.content.iter().any(|block| matches!(
                                 block,
                                 crate::llm::ContentBlock::Text { .. }
@@ -70,6 +72,24 @@ async fn diagnostic_calls_keep_literal_arguments_and_runtime_refusals_in_model_h
                         .collect::<Vec<_>>(),
                     vec![prompt]
                 );
+            }
+            let recovery_hints = coding[1]
+                .messages
+                .iter()
+                .filter(|message| {
+                    message.role == "user"
+                        && message.transcript_visibility == TranscriptVisibility::Wire
+                })
+                .map(Message::text)
+                .filter(|text| text.starts_with("[host tool recovery]"))
+                .collect::<Vec<_>>();
+            if name == "write" {
+                assert_eq!(recovery_hints.len(), 1);
+                assert!(recovery_hints[0].starts_with(
+                    "[host tool recovery] The host refused 'write' before execution (permission_denied)."
+                ));
+            } else {
+                assert!(recovery_hints.is_empty());
             }
             let calls = coding[1]
                 .messages

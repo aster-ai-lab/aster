@@ -3,7 +3,6 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use agent_client_protocol as acp;
-use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
@@ -106,35 +105,30 @@ pub type AcpAgentGatewaySender = AcpGatewaySender<acp::AgentSide>;
 pub type AcpClientGatewayReceiver = AcpGatewayReceiver<acp::ClientSide, acp::ClientSideConnection>;
 pub type AcpClientGatewaySender = AcpGatewaySender<acp::ClientSide>;
 
-fn before_request<T: AcpRequest>(args: &AcpArgs<T>, tracing: bool) -> Option<String> {
+fn before_request<T: AcpRequest>(
+    args: &AcpArgs<T>,
+    tracing: bool,
+) -> Option<(&'static str, std::time::Instant)> {
     tracing.then(|| {
-        let method = crate::common::compact_json(&args.method_name());
-        tracing::debug!(
-            "sending {method} request: {}",
-            crate::common::compact_json(&args.request)
-        );
-        method
+        let method = args.method_name();
+        tracing::debug!(method, "sending ACP request");
+        (method, std::time::Instant::now())
     })
 }
 
-fn after_request<T: Serialize>(
+fn after_request<T>(
     response_tx: oneshot::Sender<AcpResult<T>>,
     response: AcpResult<T>,
-    method: Option<String>,
+    request: Option<(&'static str, std::time::Instant)>,
 ) -> bool {
-    if let Some(method) = method {
-        match response {
-            Ok(ref response) => {
-                tracing::debug!(
-                    "received {method} response: {}",
-                    crate::common::compact_json(&response)
-                );
-            }
-            Err(ref err) => {
-                // Log at debug level - errors are handled visually in the TUI status bar
-                tracing::debug!("received {method} error: {err}");
-            }
-        }
+    if let Some((method, started_at)) = request {
+        let error_code = response.as_ref().err().map(|error| error.code);
+        tracing::debug!(
+            method,
+            elapsed_ms = started_at.elapsed().as_millis() as u64,
+            ?error_code,
+            "received ACP response"
+        );
     }
     response_tx.send(response).is_ok()
 }
@@ -372,11 +366,7 @@ impl<S: AcpSide> AcpGatewaySender<S> {
         S::OutMessage: From<AcpArgs<T>>,
     {
         if self.tracing {
-            let method = crate::common::compact_json(&request.method_name());
-            tracing::debug!(
-                "received {method} request: {}",
-                crate::common::compact_json(&request)
-            );
+            tracing::debug!(method = request.method_name(), "received ACP request");
         }
         acp_send(request, &self.tx).await
     }

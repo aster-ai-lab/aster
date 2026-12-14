@@ -31,23 +31,35 @@ impl CodexHttpError {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("codex stream closed before a terminal response")]
+pub(crate) struct CodexStreamClosedError;
+
+type StreamErrorSlot = Arc<std::sync::Mutex<Option<crate::llm::NonRetryableLlmError>>>;
+const MAX_TRACKED_STREAM_ERROR_SLOTS: usize = 16;
+
 /// Codex account-backed Responses client used by local evaluation adapters.
 ///
 /// The client reads a short-lived auth snapshot supplied by the caller and never
 /// writes credentials to the workspace or session store.
 pub struct CodexLoginClient {
-    access_token: String,
+    access_token: Arc<std::sync::RwLock<String>>,
     account_id: String,
     model: String,
     reasoning_effort: Option<String>,
     reasoning_capabilities: Option<crate::config::ReasoningCapabilities>,
     session_id: String,
     http: Arc<dyn HttpClient>,
+    retry_config: crate::retry::RetryConfig,
+    reload_local_auth: bool,
     api: Option<ResponsesApi>,
     /// One encrypted reasoning item per assistant tool-call turn. The
     /// Responses API requires the items to be replayed in their original
     /// order when a tool result is followed by another model request.
     encrypted_reasoning: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    /// Per-stream terminal error slots so concurrent streams on the same
+    /// client instance never clobber one another's terminal SSE error.
+    stream_error_slots: Arc<std::sync::Mutex<std::collections::VecDeque<StreamErrorSlot>>>,
 }
 
 #[derive(Clone)]
@@ -76,7 +88,7 @@ impl CodexLoginClient {
         reasoning_effort: Option<String>,
     ) -> Self {
         Self {
-            access_token,
+            access_token: Arc::new(std::sync::RwLock::new(access_token)),
             account_id,
             model: model.to_string(),
             reasoning_capabilities: crate::config::documented_reasoning(
@@ -87,9 +99,88 @@ impl CodexLoginClient {
                 .filter(|effort| !effort.trim().is_empty() && effort != "default"),
             session_id: session_id.to_string(),
             http: default_http_client(),
+            retry_config: crate::retry::RetryConfig::disabled(),
+            reload_local_auth: false,
             api: None,
             encrypted_reasoning: Arc::new(std::sync::Mutex::new(Vec::new())),
+            stream_error_slots: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
         }
+    }
+
+    /// Configure provider-level HTTP retries (including bounded transient
+    /// connection-reset recovery). Direct probes using [`Self::from_parts`]
+    /// default to disabled retries; factory-built agent clients enable them.
+    pub fn with_retry_config(mut self, retry_config: crate::retry::RetryConfig) -> Self {
+        self.retry_config = retry_config;
+        self
+    }
+
+    /// Allow a single-shot reload of `~/.codex/auth.json` when an account-backed
+    /// Codex request returns HTTP 401 after a short-lived OAuth JWT expires mid-session.
+    pub fn with_local_auth_reload(mut self, enabled: bool) -> Self {
+        self.reload_local_auth = enabled;
+        self
+    }
+
+    fn current_access_token(&self) -> String {
+        self.access_token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn update_access_token(&self, fresh: String) {
+        *self
+            .access_token
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh;
+    }
+
+    fn register_stream_error_slot(&self) -> StreamErrorSlot {
+        let slot: StreamErrorSlot = Arc::new(std::sync::Mutex::new(None));
+        let mut slots = self
+            .stream_error_slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Prune finished streams that completed without an error before enforcing the cap.
+        slots.retain(|existing| {
+            Arc::strong_count(existing) > 1
+                || existing
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_some()
+        });
+        while slots.len() >= MAX_TRACKED_STREAM_ERROR_SLOTS {
+            slots.pop_front();
+        }
+        slots.push_back(Arc::clone(&slot));
+        slot
+    }
+
+    fn take_codex_stream_error(&self) -> Option<crate::llm::NonRetryableLlmError> {
+        let mut slots = self
+            .stream_error_slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut found = None;
+        slots.retain(|slot| {
+            if found.is_none() {
+                if let Some(error) = slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    found = Some(error);
+                    return false;
+                }
+            }
+            Arc::strong_count(slot) > 1
+                || slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_some()
+        });
+        found
     }
 
     pub(crate) fn with_reasoning_capabilities(
@@ -167,6 +258,7 @@ impl CodexLoginClient {
             },
         });
         client.http = http;
+        client.retry_config = config.retry_config.unwrap_or_default();
         client
     }
 
@@ -263,16 +355,27 @@ impl LlmClient for CodexLoginClient {
 
     fn fork_for_session(&self, session_id: &str) -> Option<Arc<dyn LlmClient>> {
         Some(Arc::new(Self {
-            access_token: self.access_token.clone(),
+            access_token: Arc::clone(&self.access_token),
             account_id: self.account_id.clone(),
             model: self.model.clone(),
             reasoning_effort: self.reasoning_effort.clone(),
             reasoning_capabilities: self.reasoning_capabilities.clone(),
             session_id: session_id.to_string(),
             http: Arc::clone(&self.http),
+            retry_config: self.retry_config.clone(),
+            reload_local_auth: self.reload_local_auth,
             api: self.api.clone(),
             encrypted_reasoning: Arc::new(std::sync::Mutex::new(Vec::new())),
+            stream_error_slots: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
         }))
+    }
+
+    fn take_last_stream_error(&self) -> Option<anyhow::Error> {
+        self.take_codex_stream_error().map(anyhow::Error::new)
+    }
+
+    fn has_distinct_non_streaming_fallback(&self) -> bool {
+        false
     }
 
     async fn complete(
@@ -294,8 +397,15 @@ impl LlmClient for CodexLoginClient {
     ) -> Result<LlmResponse> {
         let cancel = cancel_token.child_token();
         let _cancel_on_drop = cancel.clone().drop_guard();
+        let error_slot: StreamErrorSlot = Arc::new(std::sync::Mutex::new(None));
         let mut rx = self
-            .complete_streaming(messages, system, tools, cancel.clone())
+            .open_streaming(
+                messages,
+                system,
+                tools,
+                cancel.clone(),
+                Arc::clone(&error_slot),
+            )
             .await?;
         loop {
             let next = tokio::select! {
@@ -313,7 +423,14 @@ impl LlmClient for CodexLoginClient {
                 None => break,
             }
         }
-        Err(anyhow!("codex stream closed before a terminal response"))
+        if let Some(error) = error_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            return Err(anyhow::Error::new(error));
+        }
+        Err(anyhow::Error::new(CodexStreamClosedError))
     }
 
     async fn complete_streaming(
@@ -322,6 +439,25 @@ impl LlmClient for CodexLoginClient {
         system: Option<&str>,
         tools: &[ToolDefinition],
         cancel_token: CancellationToken,
+    ) -> Result<mpsc::Receiver<StreamEvent>> {
+        let error_slot = self.register_stream_error_slot();
+        self.open_streaming(messages, system, tools, cancel_token, error_slot)
+            .await
+    }
+
+    fn native_structured_support(&self) -> structured::NativeStructuredSupport {
+        structured::NativeStructuredSupport::None
+    }
+}
+
+impl CodexLoginClient {
+    async fn open_streaming(
+        &self,
+        messages: &[Message],
+        system: Option<&str>,
+        tools: &[ToolDefinition],
+        cancel_token: CancellationToken,
+        last_stream_error: StreamErrorSlot,
     ) -> Result<mpsc::Receiver<StreamEvent>> {
         super::gemini::refuse_foreign_state(messages)?;
         super::effort::validate_selection(
@@ -339,56 +475,139 @@ impl LlmClient for CodexLoginClient {
         } else {
             "codex"
         };
-        let bearer = format!("Bearer {}", self.access_token);
-        let mut headers = vec![
-            ("Authorization", bearer.as_str()),
-            ("Accept", "text/event-stream"),
-        ];
+        let mut base_headers: Vec<(String, String)> =
+            vec![("Accept".to_string(), "text/event-stream".to_string())];
         if let Some(api) = &self.api {
             for (name, value) in &api.headers {
-                headers.retain(|(existing, _)| !name.eq_ignore_ascii_case(existing));
-                headers.push((name.as_str(), value.as_str()));
+                base_headers.retain(|(existing, _)| !name.eq_ignore_ascii_case(existing));
+                base_headers.push((name.clone(), value.clone()));
             }
         } else {
-            headers.extend(Self::account_protocol_headers());
-            headers.push(("session_id", self.session_id.as_str()));
+            for (name, value) in Self::account_protocol_headers() {
+                base_headers.push((name.to_string(), value.to_string()));
+            }
+            base_headers.push(("session_id".to_string(), self.session_id.clone()));
         }
         // `from_parts` permits an empty account id (explicit provider block
         // without one); the API then answers per request instead of this
         // client guessing an identity.
         if !self.account_id.is_empty() {
-            headers.push(("chatgpt-account-id", self.account_id.as_str()));
+            base_headers.push(("chatgpt-account-id".to_string(), self.account_id.clone()));
         }
+        let has_explicit_auth = base_headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
 
-        let response = self
-            .http
-            .post_streaming(&url, headers, &body, cancel_token.clone())
+        let reset_budget = crate::llm::http::TransientResetBudget::new();
+        let auth_reloaded = std::sync::atomic::AtomicBool::new(false);
+        let response =
+            crate::retry::with_retry_cancellable(&self.retry_config, &cancel_token, |_attempt| {
+                let http = &self.http;
+                let url = &url;
+                let base_headers = &base_headers;
+                let body = &body;
+                let cancel_token = cancel_token.clone();
+                let reset_budget = &reset_budget;
+                let auth_reloaded = &auth_reloaded;
+                async move {
+                    let current_token = self.current_access_token();
+                    let bearer = format!("Bearer {current_token}");
+                    let mut headers = Vec::with_capacity(base_headers.len() + 1);
+                    if !has_explicit_auth {
+                        headers.push(("Authorization", bearer.as_str()));
+                    }
+                    for (k, v) in base_headers {
+                        headers.push((k.as_str(), v.as_str()));
+                    }
+                    let response = tokio::select! {
+                        biased;
+                        _ = cancel_token.cancelled() => {
+                            return crate::retry::AttemptOutcome::Fatal(anyhow::Error::new(
+                                crate::llm::HttpClientError::cancelled(
+                                    "codex streaming HTTP request",
+                                ),
+                            ));
+                        }
+                        result = http.post_streaming(url, headers, body, cancel_token.clone()) => {
+                            match result {
+                                Ok(response) => response,
+                                Err(error) => {
+                                    return reset_budget.classify_transport_error(
+                                        error,
+                                        &self.retry_config,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    };
+                    if (200..300).contains(&response.status) {
+                        return crate::retry::AttemptOutcome::Success(response);
+                    }
+                    if response.status == 401
+                        && self.api.is_none()
+                        && self.reload_local_auth
+                        && self.retry_config.max_retries > 0
+                        && !auth_reloaded.swap(true, std::sync::atomic::Ordering::AcqRel)
+                    {
+                        if let Some(fresh) = account::reload_fresh_token_for_account(
+                            &self.account_id,
+                            &current_token,
+                        ) {
+                            self.update_access_token(fresh);
+                            tracing::info!(
+                                provider,
+                                "reloaded refreshed Codex account token from local auth snapshot after 401"
+                            );
+                            return crate::retry::AttemptOutcome::Retryable {
+                                status: reqwest::StatusCode::UNAUTHORIZED,
+                                body: "reloaded local Codex auth token".to_string(),
+                                retry_after: Some(std::time::Duration::ZERO),
+                            };
+                        }
+                    }
+                    // Authentication, authorization, request-shape, and billing
+                    // failures cannot be repaired by replaying the same Responses
+                    // request. Preserve the status as a typed terminal error so the
+                    // outer Agent loop does not turn a 402/401 into repeated calls.
+                    if matches!(response.status, 400..=404 | 413 | 422)
+                        || crate::llm::NonRetryableLlmError::is_non_retryable_body(
+                            response.status,
+                            &response.error_body,
+                        )
+                    {
+                        return crate::retry::AttemptOutcome::Fatal(anyhow::Error::new(
+                            crate::llm::NonRetryableLlmError::from_status(
+                                provider,
+                                response.status,
+                                response.error_body,
+                            ),
+                        ));
+                    }
+                    let status = reqwest::StatusCode::from_u16(response.status)
+                        .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+                    if self.retry_config.max_retries > 0
+                        && self.retry_config.is_retryable_status(status)
+                    {
+                        let retry_after = crate::retry::RetryConfig::parse_retry_after(
+                            response.retry_after.as_deref(),
+                        );
+                        return crate::retry::AttemptOutcome::Retryable {
+                            status,
+                            body: response.error_body,
+                            retry_after,
+                        };
+                    }
+                    crate::retry::AttemptOutcome::Fatal(
+                        CodexHttpError {
+                            status: response.status,
+                            body: response.error_body,
+                        }
+                        .into(),
+                    )
+                }
+            })
             .await?;
-        if !(200..300).contains(&response.status) {
-            // Authentication, authorization, request-shape, and billing
-            // failures cannot be repaired by replaying the same Responses
-            // request. Preserve the status as a typed terminal error so the
-            // outer Agent loop does not turn a 402/401 into repeated calls.
-            if matches!(response.status, 400..=404 | 413 | 422)
-                || crate::llm::NonRetryableLlmError::is_non_retryable_body(
-                    response.status,
-                    &response.error_body,
-                )
-            {
-                return Err(anyhow::Error::new(
-                    crate::llm::NonRetryableLlmError::from_status(
-                        provider,
-                        response.status,
-                        response.error_body,
-                    ),
-                ));
-            }
-            return Err(CodexHttpError {
-                status: response.status,
-                body: response.error_body,
-            }
-            .into());
-        }
 
         let (tx, rx) = mpsc::channel(128);
         let model = self.model.clone();
@@ -415,9 +634,23 @@ impl LlmClient for CodexLoginClient {
             } {
                 let chunk = match chunk {
                     Ok(chunk) => chunk,
-                    Err(_) => break,
+                    Err(error) => {
+                        tracing::warn!(
+                            provider,
+                            model = %model,
+                            error = %error,
+                            "Codex SSE byte stream failed before completion"
+                        );
+                        break;
+                    }
                 };
-                if decoder.push_to(&chunk, &mut buffer).is_err() {
+                if let Err(error) = decoder.push_to(&chunk, &mut buffer) {
+                    tracing::warn!(
+                        provider,
+                        model = %model,
+                        error = %error,
+                        "Codex SSE stream emitted invalid UTF-8"
+                    );
                     break;
                 }
 
@@ -617,10 +850,20 @@ impl LlmClient for CodexLoginClient {
                                 return;
                             }
                             "response.failed" | "error" => {
+                                let code = extract_sse_error_field(&event, "code");
                                 tracing::warn!(
+                                    provider,
+                                    model = %model,
                                     event_type,
-                                    "Codex SSE stream reported terminal failure"
+                                    code = code.as_deref().unwrap_or(""),
+                                    "Codex SSE stream reported failure"
                                 );
+                                if let Some(terminal) = classify_codex_sse_error(provider, &event) {
+                                    *last_stream_error
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                        Some(terminal);
+                                }
                                 return;
                             }
                             _ => {}
@@ -632,10 +875,6 @@ impl LlmClient for CodexLoginClient {
 
         Ok(rx)
     }
-
-    fn native_structured_support(&self) -> structured::NativeStructuredSupport {
-        structured::NativeStructuredSupport::None
-    }
 }
 
 #[derive(Debug)]
@@ -643,6 +882,62 @@ struct PendingToolCall {
     call_id: String,
     name: String,
     arguments: String,
+}
+
+fn extract_sse_error_field(event: &Value, field: &str) -> Option<String> {
+    let nested = format!("/response/error/{field}");
+    let top = format!("/error/{field}");
+    let direct = format!("/{field}");
+    for pointer in [nested.as_str(), top.as_str(), direct.as_str()] {
+        if let Some(val) = event
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            return Some(val.to_string());
+        }
+    }
+    None
+}
+
+/// Classify a Codex / Responses SSE `response.failed` or `error` frame.
+///
+/// Terminal or recovery-specific codes (`context_length_exceeded`, quota,
+/// authentication, invalid request) map to a typed [`NonRetryableLlmError`] so
+/// the runtime compacts context or fails fast instead of replaying the same
+/// request blindly. Transient server/rate-limit SSE failures return `None` so
+/// the caller retries cleanly.
+fn classify_codex_sse_error(
+    provider: &str,
+    event: &Value,
+) -> Option<crate::llm::NonRetryableLlmError> {
+    let code = extract_sse_error_field(event, "code")
+        .or_else(|| extract_sse_error_field(event, "type"))
+        .unwrap_or_default();
+    let message = extract_sse_error_field(event, "message").unwrap_or_default();
+    let code_lower = code.to_ascii_lowercase();
+    let detail = match (code.is_empty(), message.is_empty()) {
+        (false, false) => format!("{code}: {message}"),
+        (false, true) => code,
+        (true, false) => message,
+        (true, true) => return None,
+    };
+
+    let status = match code_lower.as_str() {
+        "context_length_exceeded"
+        | "invalid_request_error"
+        | "invalid_prompt"
+        | "model_not_found" => Some(400),
+        "invalid_api_key" | "authentication_error" | "unauthorized" => Some(401),
+        "insufficient_quota" | "billing_hard_limit_reached" => Some(402),
+        _ if crate::llm::NonRetryableLlmError::is_non_retryable_body(400, &detail) => Some(400),
+        _ => None,
+    }?;
+
+    Some(crate::llm::NonRetryableLlmError::from_status(
+        provider, status, detail,
+    ))
 }
 
 fn parse_sse_frame(frame: &str) -> Vec<Value> {

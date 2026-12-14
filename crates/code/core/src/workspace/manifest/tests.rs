@@ -118,17 +118,13 @@ fn workspace_wiki_source_discovery_prunes_excluded_trees_before_its_budget() {
         &root.path().join("wiki-sources/reference.md"),
         b"Admitted reference\n",
     );
+    let generated = root.path().join("wiki/workspace/history");
+    let private = root.path().join("state/private");
+    std::fs::create_dir_all(&generated).unwrap();
+    std::fs::create_dir_all(&private).unwrap();
     for index in 0..5000 {
-        write(
-            &root
-                .path()
-                .join(format!("wiki/workspace/history/{index}.md")),
-            b"Generated\n",
-        );
-        write(
-            &root.path().join(format!("state/private/{index}.txt")),
-            b"Private\n",
-        );
+        std::fs::write(generated.join(format!("{index}.md")), b"Generated\n").unwrap();
+        std::fs::write(private.join(format!("{index}.txt")), b"Private\n").unwrap();
     }
     let started = std::time::Instant::now();
     let files = scan_workspace_source_files_excluding(

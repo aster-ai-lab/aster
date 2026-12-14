@@ -19,6 +19,7 @@
 //!   The wrappers return their extracted data (a `Rect`, a tuple of `Vec`s) so those types stay `pub(crate)`.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -131,19 +132,53 @@ pub(crate) struct MinimalState {
     pub(crate) pending_expand: Vec<EntryId>,
     /// In-progress `/transcript` build, pumped one slice per frame.
     pub(crate) transcript: Option<TranscriptBuild>,
+    transcript_writer: Option<crate::app::transcript_io::TranscriptWriter>,
     /// `tool_call_id` of the plan already emitted into native scrollback.
     /// Minimal prints the whole plan as a normal committed block (rather than under the prompt), so this de-dupes the per-frame push.
     /// Each revision is a fresh ExitPlanMode with a new id, so every revised plan still commits as its own block.
     pub(crate) committed_plan_tool_call_id: Option<String>,
     /// Layout the history was printed in, and a pending reprint after a resize.
     pub(crate) reprint: crate::minimal_reprint::ReprintState,
+    resize_retry_at: Option<Instant>,
 }
 
 impl MinimalState {
-    /// The sliced `/transcript` build and a waiting reprint advance only inside a draw.
-    /// Ticks keep drawing while either is pending.
+    /// Pending transcript work and resize retries are driven by draw ticks.
     pub(crate) fn needs_frames(&self) -> bool {
-        self.transcript.is_some() || self.reprint.is_waiting()
+        self.transcript.is_some() || self.reprint.is_waiting() || self.resize_retry_at.is_some()
+    }
+}
+
+/// Adopt a changed terminal size before committing any rows. A lost cursor reply
+/// defers the frame until the live viewport can be placed safely.
+pub fn adopt_minimal_size(
+    app: &mut AppView,
+    terminal: &mut crate::app::PagerTerminal,
+) -> std::io::Result<bool> {
+    if app
+        .minimal_state
+        .resize_retry_at
+        .is_some_and(|retry_at| Instant::now() < retry_at)
+    {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    let resized = terminal.autoresize_with_cursor(|_| {
+        let (col, row) = crossterm::cursor::position_with_timeout(Duration::from_millis(150))?;
+        Ok(ratatui::layout::Position::new(col, row))
+    });
+    #[cfg(not(unix))]
+    let resized = terminal.autoresize();
+    match resized {
+        Ok(()) => {
+            app.minimal_state.resize_retry_at = None;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            app.minimal_state.resize_retry_at = Some(Instant::now() + Duration::from_millis(250));
+            Ok(false)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -182,7 +217,7 @@ pub fn requeue_minimal_pending_expand(app: &mut AppView, mut ids: Vec<EntryId>) 
 
 /// Start the incremental minimal `/transcript` build from the active agent's conversation. No-op when a build is
 /// already running; the in-flight one wins. Pushes the "nothing to show" system block when the conversation is
-/// empty. The minimal draw loop pumps the build a slice per frame and sets `pending_pager_path` on completion.
+/// empty. The minimal draw loop pumps the build a slice per frame and queues the pager on completion.
 pub fn request_minimal_transcript(app: &mut AppView) {
     if app.minimal_state.transcript.is_some() {
         return;
@@ -214,6 +249,18 @@ pub fn request_minimal_transcript(app: &mut AppView) {
     });
 }
 
+/// Queue an ANSI transcript for the external pager.
+///
+/// # Errors
+///
+/// Returns the I/O error if the private transcript cannot be created or written.
+pub fn queue_minimal_transcript_pager(app: &mut AppView, content: &str) -> std::io::Result<()> {
+    app.pending_pager = Some(crate::app::app_view::PendingTranscriptPager::new(
+        content, true,
+    )?);
+    Ok(())
+}
+
 /// Take the in-progress transcript build out of the state for one pump slice.
 /// The pump needs `&AgentView` and the build simultaneously; taking avoids a double `&mut AppView` borrow.
 /// Put it back via [`set_minimal_transcript`] unless the slice finished it.
@@ -223,7 +270,37 @@ pub fn take_minimal_transcript(app: &mut AppView) -> Option<TranscriptBuild> {
 
 /// Store the (still unfinished) transcript build back after a pump slice.
 pub fn set_minimal_transcript(app: &mut AppView, build: Option<TranscriptBuild>) {
+    if build.is_none() {
+        app.minimal_state.transcript_writer = None;
+    }
     app.minimal_state.transcript = build;
+}
+
+/// Yield a bounded ANSI slice to the transcript writer. Returns whether the
+/// build finished and delivered its pager request or error.
+pub fn advance_minimal_transcript_file(app: &mut AppView, build: &mut TranscriptBuild) -> bool {
+    use crate::app::transcript_io::{TranscriptWriter, report_transcript_result};
+
+    if app.minimal_state.transcript_writer.is_none() {
+        match TranscriptWriter::new(true, None) {
+            Ok(writer) => app.minimal_state.transcript_writer = Some(writer),
+            Err(error) => {
+                report_transcript_result(app, build.agent, Err(error));
+                return true;
+            }
+        }
+    }
+    let Some(writer) = app.minimal_state.transcript_writer.as_mut() else {
+        return true;
+    };
+    let result = match writer.advance(&mut build.out, build.next >= build.ids.len()) {
+        Ok(None) => return false,
+        Ok(Some(output)) => Ok(output),
+        Err(error) => Err(error),
+    };
+    app.minimal_state.transcript_writer = None;
+    report_transcript_result(app, build.agent, result);
+    true
 }
 
 /// Progress of the in-flight transcript build (`rendered`, `total`), for the status row.

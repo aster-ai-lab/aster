@@ -49,6 +49,7 @@ impl X10ReassemblyFilter {
                         continue;
                     }
                     _ => result.push(TimedInputEvent {
+                        _paste_charge: None,
                         event: Event::Mouse(held.mouse),
                         arrived_at: held.arrived_at,
                     }),
@@ -107,6 +108,7 @@ fn reconstruct(held: &HeldReport, row_byte: u16) -> TimedInputEvent {
     let continuation = held.mouse.row + 33;
     let column_byte = ((lead & 0x03) << 6) | (continuation & 0x3F);
     TimedInputEvent {
+        _paste_charge: None,
         event: Event::Mouse(MouseEvent {
             kind: held.mouse.kind,
             column: column_byte - 33,
@@ -139,6 +141,7 @@ mod tests {
 
     fn timed(event: Event) -> TimedInputEvent {
         TimedInputEvent {
+            _paste_charge: None,
             event,
             arrived_at: test_instant(),
         }
@@ -264,6 +267,7 @@ mod tests {
         let mut f = X10ReassemblyFilter::new();
         assert!(f.filter(vec![mangled_c2_col100()]).is_empty());
         let late_key = TimedInputEvent {
+            _paste_charge: None,
             arrived_at: test_instant() + Duration::from_millis(200),
             ..press_mods(KeyCode::Char('q'), KeyModifiers::NONE)
         };

@@ -62,6 +62,20 @@ pub(crate) const IDLE_TIMEOUT_MS: u64 = 300_000;
 /// forever still cannot hold a turn indefinitely.
 pub(crate) const PROGRESS_HARD_CEILING_MS: u64 = 3_600_000;
 
+/// Clamp a bash command's inner timeout strictly below the owning Run's
+/// remaining wall-clock deadline so the sandbox's own `CaptureStop::TimedOut`
+/// kills, reaps, and settles cleanly before outer cancellation fires.
+pub(crate) fn bash_remaining_cap_ms(remaining_ms: Option<u64>) -> Option<u64> {
+    let rem = remaining_ms?;
+    if rem > 10_000 {
+        Some(rem - 5_000)
+    } else if rem > 1 {
+        Some((rem * 3 / 4).max(1).min(rem - 1))
+    } else {
+        Some(1)
+    }
+}
+
 /// How much of the no-output budget is still left. Pure so the watchdog
 /// decision can be unit-tested without spawning a process.
 fn idle_remaining_ms(now_ms: u64, last_output_ms: u64, idle_ms: u64) -> u64 {
@@ -434,7 +448,11 @@ async fn cancelled_command(
     let result = ToolOutput::error(format!("{output}\n\n[Command cancelled]"))
         .with_metadata(with_changed_paths(metadata, &paths))
         .with_error_kind(ToolErrorKind::Cancelled { op: "bash".into() });
-    ctx.record_cancelled_command(exit_code);
+    // Record the exact normalized exit code that `ToolResult` will carry so an
+    // edge race where the child exited 0 right as cancellation landed never
+    // fails `cancellation_settled` and falsely locks the session.
+    let effective_exit_code = crate::tools::tool_output_exit_code(&result);
+    ctx.record_cancelled_command(effective_exit_code);
     result
 }
 
@@ -1029,8 +1047,14 @@ impl Tool for BashTool {
         }
 
         let declared_timeout_ms = args.get("timeout").and_then(|v| v.as_u64());
-        let requested_timeout_ms = declared_timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-        let timeout_ms = requested_timeout_ms.max(MIN_TIMEOUT_MS);
+        let remaining_cap_ms = bash_remaining_cap_ms(ctx.remaining_execution_ms());
+        let session_tool_cap_ms = ctx.tool_timeout_ms().filter(|&ms| ms >= MIN_TIMEOUT_MS);
+        let requested_timeout_ms = match declared_timeout_ms {
+            Some(declared) => declared.max(MIN_TIMEOUT_MS),
+            None => session_tool_cap_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
+        };
+        let timeout_ms =
+            remaining_cap_ms.map_or(requested_timeout_ms, |cap| requested_timeout_ms.min(cap));
         let event_observer = Arc::new(ToolEventObserver {
             tx: ctx.event_tx.clone(),
             summary: Mutex::new(None),
@@ -1117,12 +1141,15 @@ impl Tool for BashTool {
                 // same token. ksandbox still performs its owned cleanup because
                 // we never drop the execution future on the owned-deadline path.
                 let command_cancellation = ctx.cancellation_token().child_token();
-                let sandbox_timeout_ms = if timeout_declared {
+                let sandbox_timeout_ms = if timeout_declared || session_tool_cap_ms.is_some() {
                     timeout_ms
                 } else {
-                    // Without a model estimate, ksandbox only holds the absolute
-                    // ceiling; output progress, not wall clock, decides stalls.
-                    PROGRESS_HARD_CEILING_MS
+                    // Without a model estimate or session tool cap, ksandbox holds
+                    // the absolute ceiling (clamped to the remaining run budget);
+                    // output progress, not wall clock, decides stalls.
+                    remaining_cap_ms.map_or(PROGRESS_HARD_CEILING_MS, |cap| {
+                        PROGRESS_HARD_CEILING_MS.min(cap)
+                    })
                 };
                 let idle_timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let watchdog = if timeout_declared {
@@ -1161,8 +1188,12 @@ impl Tool for BashTool {
                     // The sandbox owns its deadline and cleanup; the watchdog
                     // cancels the token when the command goes silent.
                     Ok(execution.await)
-                } else if timeout_declared {
-                    // The model estimated a duration: honour that estimate exactly.
+                } else if timeout_declared
+                    || session_tool_cap_ms.is_some()
+                    || remaining_cap_ms.is_some()
+                {
+                    // Honor the model's explicit estimate, session tool cap, or
+                    // remaining run budget on sandboxes without an owned deadline.
                     tokio::time::timeout(Duration::from_millis(wall_ms), execution)
                         .await
                         .map_err(|_| ())

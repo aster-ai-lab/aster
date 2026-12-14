@@ -224,7 +224,7 @@ pub(super) fn build_permission_display(
         return (title, description, None);
     }
 
-    let is_bash = bash_highlights.is_some();
+    let kind = req.tool_call.fields.kind;
 
     let bash_input = req.tool_call.fields.raw_input.as_ref().and_then(|v| {
         serde_json::from_value::<aster_tools::implementations::BashToolInput>(v.clone()).ok()
@@ -250,9 +250,10 @@ pub(super) fn build_permission_display(
 
     let bash_description = bash_input.map(|b| b.description);
 
-    let is_execute = is_bash
-        || req.tool_call.fields.kind == Some(acp::ToolKind::Execute)
-        || raw_command.is_some();
+    let is_execute = match kind {
+        Some(kind) => kind == acp::ToolKind::Execute,
+        None => bash_highlights.is_some() || raw_command.is_some(),
+    };
 
     let title = if is_execute {
         bash_description
@@ -291,7 +292,6 @@ pub(super) fn build_permission_display(
         )
     } else {
         match req.tool_call.fields.kind {
-            Some(acp::ToolKind::Edit) => "Allow Edit?".to_string(),
             Some(acp::ToolKind::Execute) => "Allow Execute?".to_string(),
             Some(acp::ToolKind::Delete) => "Allow Delete?".to_string(),
             _ => "Allow?".to_string(),
@@ -396,9 +396,14 @@ pub(super) fn mcp_args_lines(req: &acp::RequestPermissionRequest) -> Vec<String>
 }
 
 fn is_edit_permission(req: &acp::RequestPermissionRequest) -> bool {
-    req.options.iter().any(|o| {
-        o.kind == acp::PermissionOptionKind::AllowAlways && o.name.to_lowercase().contains("edit")
-    })
+    match req.tool_call.fields.kind {
+        Some(kind) => kind == acp::ToolKind::Edit,
+        None => req.options.iter().any(|option| {
+            option.kind == acp::PermissionOptionKind::AllowAlways
+                && option.option_id.0.as_ref()
+                    == aster_workspace::permission::ALLOW_EDITS_SESSION_OPTION_ID
+        }),
+    }
 }
 
 fn cancel_permission(perm: aster_acp_lib::AcpArgs<acp::RequestPermissionRequest>) {

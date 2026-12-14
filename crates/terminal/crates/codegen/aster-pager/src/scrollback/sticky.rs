@@ -253,9 +253,10 @@ pub fn compute_sticky_layout(
 
     // Find the last sticky prompt that's been scrolled past (y_virtual < scroll_offset).
     // Non-sticky prompts (e.g. expanded user prompts) are skipped for pinning but still participate in push calculations below.
+    let before_viewport = prompts.partition_point(|prompt| prompt.y_virtual < scroll_offset);
     let pinned_idx = match prompts
-        .iter()
-        .rposition(|p| p.sticky && p.y_virtual < scroll_offset)
+        .get(..before_viewport)
+        .and_then(|preceding| preceding.iter().rposition(|p| p.sticky))
     {
         Some(idx) => idx,
         None => {

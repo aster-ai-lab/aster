@@ -20,10 +20,10 @@ async fn canceling_a_duplex_request_drops_the_open_upload() {
         seen.send(()).unwrap();
         while socket.read(&mut bytes).await.unwrap() > 0 {}
     });
-    let client = ReqwestHttpClient {
-        client: reqwest::Client::builder().no_proxy().build().unwrap(),
-        request_timeout: None,
-    };
+    let client = ReqwestHttpClient::with_client_and_timeout(
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        None,
+    );
     let cancel = CancellationToken::new();
     let request_cancel = cancel.clone();
     let (replies, receiver) = tokio::sync::mpsc::channel(1);

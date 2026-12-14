@@ -32,21 +32,30 @@ pub(crate) fn should_create_home_on_authenticated_startup(app: &AppView) -> bool
         && !app.is_access_blocked()
 }
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(16);
+const INPUT_QUEUE_CAPACITY: usize = 1_024;
+pub(super) const INPUT_BATCH_CAPACITY: usize = 5_000;
 /// A resize queues a forced status-line re-run, and the script is told the width the debounced draw recorded.
 const _: () = assert!(
     RESIZE_DEBOUNCE.as_millis() < crate::app::app_view::SLOW_TICK_INTERVAL.as_millis(),
     "the debounced draw must record the new width before the forced re-run reads it"
 );
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct TimedInputEvent {
     pub(super) event: Event,
     pub(super) arrived_at: std::time::Instant,
+    pub(super) _paste_charge: Option<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
+}
+impl PartialEq for TimedInputEvent {
+    fn eq(&self, other: &Self) -> bool {
+        self.event == other.event && self.arrived_at == other.arrived_at
+    }
 }
 impl TimedInputEvent {
     pub(super) fn now(event: Event) -> Self {
         Self {
             event,
             arrived_at: std::time::Instant::now(),
+            _paste_charge: None,
         }
     }
 }
@@ -135,7 +144,7 @@ fn drain_pending_events_with(
 ) -> Vec<TimedInputEvent> {
     let deadline = std::time::Instant::now() + poll_timeout;
     let mut kept = Vec::new();
-    loop {
+    for _ in 0..INPUT_BATCH_CAPACITY {
         let remaining = if absolute_deadline && !poll_timeout.is_zero() {
             deadline.saturating_duration_since(std::time::Instant::now())
         } else {
@@ -200,7 +209,7 @@ pub(super) fn capture_startup_typeahead(poll_timeout: Duration) -> Vec<TimedInpu
 /// Replay captured startup type-ahead into the input channel, in order, before the reader thread starts, so it lands ahead of live keystrokes.
 /// Drains `pending` and logs the count (no contents).
 fn replay_startup_typeahead(
-    input_tx: &tokio::sync::mpsc::UnboundedSender<TimedInputEvent>,
+    input_tx: &tokio::sync::mpsc::Sender<TimedInputEvent>,
     pending: &mut Vec<TimedInputEvent>,
 ) {
     if pending.is_empty() {
@@ -208,7 +217,7 @@ fn replay_startup_typeahead(
     }
     let count = pending.len();
     for event in pending.drain(..) {
-        let _ = input_tx.send(event);
+        let _ = input_tx.try_send(event);
     }
     crate::unified_log::debug(
         "startup type-ahead replayed",
@@ -236,6 +245,7 @@ pub(crate) struct TerminalState {
 pub(crate) struct RunResult {
     pub exit_info: Option<super::ExitInfo>,
     pub connection_closed: bool,
+    pub terminal_failure: Option<anyhow::Error>,
     pub unsent_input: Vec<super::input_recovery::Snapshot>,
     pub quit_for_update: bool,
     /// stderr line to print after the TUI is restored (failed Welcome trust save).
@@ -715,14 +725,18 @@ pub(super) fn park_input_reader(
 /// Suspend the TUI, let a blocking child own the tty, then restore it.
 /// Input is parked before the asynchronous frame writer is drained with a bounded wait, so neither the reader nor a queued frame can race the child.
 /// A park or drain timeout returns without starting the child; the caller keeps the request pending and retries it later.
-fn suspend_for_child(
+async fn suspend_for_child(
     screen_mode: crate::app::ScreenMode,
     terminal: &mut PagerTerminal,
     input_paused: &std::sync::atomic::AtomicBool,
     reader_parked: &std::sync::atomic::AtomicBool,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
-    run_child: impl FnOnce(),
-) -> std::io::Result<Option<(u16, u16)>> {
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
+    command: &mut tokio::process::Command,
+    quit_notify: &tokio::sync::Notify,
+) -> std::io::Result<(
+    Option<(u16, u16)>,
+    std::io::Result<std::process::ExitStatus>,
+)> {
     use std::sync::atomic::Ordering;
     if !park_input_reader(input_paused, reader_parked, Duration::from_millis(500)) {
         input_paused.store(false, Ordering::Release);
@@ -752,45 +766,58 @@ fn suspend_for_child(
         .flatten();
     let kitty_pushed = crate::app::kitty_flags_pushed();
     let mouse_captured = crate::app::MOUSE_CAPTURE_ENABLED.load(Ordering::Acquire);
-    aster_shell::util::with_locked_stderr(|stderr| {
+    let prepare_child = aster_shell::util::with_locked_stderr(|stderr| {
         if kitty_pushed {
-            let _ = crossterm::execute!(stderr, crossterm::event::PopKeyboardEnhancementFlags);
+            crossterm::execute!(stderr, crossterm::event::PopKeyboardEnhancementFlags)?;
         }
-        let _ = crossterm::execute!(
+        crossterm::execute!(
             stderr,
             crossterm::event::DisableFocusChange,
             crossterm::event::DisableBracketedPaste,
-        );
+        )?;
         if mouse_captured {
-            let _ = crossterm::execute!(stderr, crossterm::event::DisableMouseCapture);
+            crossterm::execute!(stderr, crossterm::event::DisableMouseCapture)?;
         }
+        if screen_mode.is_fullscreen() {
+            crossterm::execute!(stderr, crossterm::terminal::LeaveAlternateScreen)?;
+        }
+        crossterm::execute!(stderr, crossterm::cursor::Show)
     });
-    let _ = crossterm::terminal::disable_raw_mode();
-    run_child();
-    let _ = crossterm::terminal::enable_raw_mode();
-    if screen_mode.is_fullscreen() {
-        aster_shell::util::with_locked_stderr(|stderr| {
-            let _ = crossterm::execute!(stderr, crossterm::terminal::EnterAlternateScreen);
-        });
+    if let Err(error) = prepare_child.and_then(|()| crossterm::terminal::disable_raw_mode()) {
+        input_paused.store(false, Ordering::Release);
+        return Err(error);
     }
-    aster_shell::util::with_locked_stderr(|stderr| {
+    let child_result = wait_for_tty_child(command, quit_notify).await;
+    if let Err(error) = crossterm::terminal::enable_raw_mode() {
+        input_paused.store(false, Ordering::Release);
+        return Err(error);
+    }
+    let restore_modes = aster_shell::util::with_locked_stderr(|stderr| {
+        if screen_mode.is_fullscreen() {
+            crossterm::execute!(stderr, crossterm::terminal::EnterAlternateScreen)?;
+        }
         if kitty_pushed {
-            let _ = crossterm::execute!(
+            crossterm::execute!(
                 stderr,
                 crossterm::event::PushKeyboardEnhancementFlags(
                     crate::terminal::pushed_kitty_flags()
                 )
-            );
+            )?;
         }
-        let _ = crossterm::execute!(
+        crossterm::execute!(
             stderr,
             crossterm::event::EnableFocusChange,
             crossterm::event::EnableBracketedPaste,
-        );
+        )?;
         if mouse_captured {
-            let _ = crossterm::execute!(stderr, crossterm::event::EnableMouseCapture);
+            crossterm::execute!(stderr, crossterm::event::EnableMouseCapture)?;
         }
+        Ok(())
     });
+    if let Err(error) = restore_modes {
+        input_paused.store(false, Ordering::Release);
+        return Err(error);
+    }
     while crossterm::event::poll(Duration::from_millis(0)).unwrap_or(false) {
         let _ = crossterm::event::read();
     }
@@ -800,7 +827,28 @@ fn suspend_for_child(
     });
     while input_rx.try_recv().is_ok() {}
     input_paused.store(false, Ordering::Release);
-    Ok(moved_cursor)
+    Ok((moved_cursor, child_result))
+}
+
+async fn wait_for_tty_child(
+    command: &mut tokio::process::Command,
+    quit_notify: &tokio::sync::Notify,
+) -> std::io::Result<std::process::ExitStatus> {
+    // The child shares our foreground process group so it can read from the controlling terminal.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the foreground child must inherit the terminal process group"
+    )]
+    let mut child = command.kill_on_drop(true).spawn()?;
+    tokio::select! {
+        biased;
+        _ = quit_notify.notified() => {
+            let result = child.kill().await;
+            quit_notify.notify_one();
+            result.and(Err(std::io::ErrorKind::Interrupted.into()))
+        }
+        status = child.wait() => status,
+    }
 }
 /// How long the writer thread may sit on unwritten payloads before it is reported blocked.
 /// Healthy writes land in milliseconds; seconds mean the terminal stopped reading the pty.
@@ -1016,23 +1064,22 @@ fn defer_suspend_retry(
 const EDITOR_SUSPEND_WAIT: &str = "Editor is waiting for a safe terminal handoff";
 const TRANSCRIPT_SUSPEND_WAIT: &str = "Transcript is waiting for a safe terminal handoff";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SuspendWaitSink {
+enum TerminalNoticeSink {
     Toast,
     SystemBlock,
 }
-fn suspend_wait_sink(screen_mode: crate::app::ScreenMode) -> SuspendWaitSink {
+fn terminal_notice_sink(screen_mode: crate::app::ScreenMode) -> TerminalNoticeSink {
     if screen_mode.is_minimal() {
-        SuspendWaitSink::SystemBlock
+        TerminalNoticeSink::SystemBlock
     } else {
-        SuspendWaitSink::Toast
+        TerminalNoticeSink::Toast
     }
 }
-/// Report a handoff wait through the sink visible in the current screen mode.
-/// The caller deduplicates reports across retries per handoff request.
-fn report_suspend_wait(app: &mut AppView, message: &str) {
-    match suspend_wait_sink(app.screen_mode) {
-        SuspendWaitSink::Toast => app.show_toast(message),
-        SuspendWaitSink::SystemBlock => {
+/// Report a terminal notice in the current screen mode.
+fn report_terminal_notice(app: &mut AppView, message: &str) {
+    match terminal_notice_sink(app.screen_mode) {
+        TerminalNoticeSink::Toast => app.show_toast(message),
+        TerminalNoticeSink::SystemBlock => {
             if let ActiveView::Agent(id) = app.active_view
                 && let Some(agent) = app.agents.get_mut(&id)
             {
@@ -1080,18 +1127,19 @@ fn restore_after_child(
 /// A timeout leaves the one-shot request pending and reports once.
 /// It also gates the next attempt behind a deferred timer so the feedback frame cannot trigger an immediate blocking retry.
 #[allow(clippy::too_many_arguments)]
-fn run_pending_suspends(
+async fn run_pending_suspends(
     app: &mut AppView,
     terminal: &mut PagerTerminal,
     input_paused: &std::sync::atomic::AtomicBool,
     reader_parked: &std::sync::atomic::AtomicBool,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
     presenter: &mut Presenter,
     suspend_retry_after: &mut Option<Instant>,
     suspend_wait_reports: &mut SuspendWaitReports,
+    quit_notify: &tokio::sync::Notify,
 ) -> anyhow::Result<()> {
     let editor_pending = app.pending_editor.is_some();
-    let pager_pending = app.pending_pager_path.is_some();
+    let pager_pending = app.pending_pager.is_some();
     suspend_wait_reports.reset_missing(editor_pending, pager_pending);
     if !suspend_retry_ready(*suspend_retry_after, Instant::now()) {
         return Ok(());
@@ -1106,30 +1154,23 @@ fn run_pending_suspends(
         match crate::app::external_editor::prepare(app, request) {
             Ok(Some(prepared)) => {
                 let launch = prepared.launch();
-                let mut editor_result = Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "invalid editor command",
-                ));
-                let moved_cursor = match suspend_for_child(
+                let Some((program, args)) = launch.argv.split_first() else {
+                    anyhow::bail!("external editor command has no executable");
+                };
+                let mut command = tokio::process::Command::new(program);
+                command.args(args).arg(&launch.path);
+                let (moved_cursor, editor_result) = match suspend_for_child(
                     app.screen_mode,
                     terminal,
                     input_paused,
                     reader_parked,
                     input_rx,
-                    || {
-                        editor_result = match launch.argv.split_first() {
-                            Some((program, args)) => std::process::Command::new(program)
-                                .args(args)
-                                .arg(&launch.path)
-                                .status(),
-                            None => Err(std::io::Error::new(
-                                std::io::ErrorKind::InvalidInput,
-                                "invalid editor command",
-                            )),
-                        };
-                    },
-                ) {
-                    Ok(moved_cursor) => moved_cursor,
+                    &mut command,
+                    quit_notify,
+                )
+                .await
+                {
+                    Ok(result) => result,
                     Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                         drop(prepared);
                         requeue_after_suspend_timeout(&mut app.pending_editor, retry_request);
@@ -1139,15 +1180,21 @@ fn run_pending_suspends(
                             Instant::now(),
                         );
                         if first_timeout {
-                            report_suspend_wait(app, EDITOR_SUSPEND_WAIT);
+                            report_terminal_notice(app, EDITOR_SUSPEND_WAIT);
                             presenter.request_presentation(app, terminal, false);
                         }
                         return Ok(());
                     }
                     Err(error) => return Err(error.into()),
                 };
-                crate::app::external_editor::finish(app, prepared, editor_result);
+                let interrupted = editor_result
+                    .as_ref()
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::Interrupted);
                 restore_after_child(terminal, app.screen_mode, moved_cursor);
+                if interrupted {
+                    return Ok(());
+                }
+                crate::app::external_editor::finish(app, prepared, editor_result);
                 presenter.request_presentation(app, terminal, true);
                 suspend_wait_reports.editor_reported = false;
             }
@@ -1162,70 +1209,116 @@ fn run_pending_suspends(
             }
         }
     }
-    if let Some(path) = app.pending_pager_path.take() {
-        let ansi = std::mem::take(&mut app.pending_pager_ansi);
-        let pager = std::env::var("PAGER")
-            .ok()
-            .filter(|p| !p.trim().is_empty())
-            .unwrap_or_else(|| "less".to_string());
-        let moved_cursor = match suspend_for_child(
+    if let Some(pending) = app.pending_pager.take() {
+        let pager = std::env::var_os("PAGER");
+        let mut command = match transcript_pager_command(pager.as_deref(), &pending) {
+            Ok(command) => command,
+            Err(error) => {
+                report_terminal_notice(app, &format!("Could not open transcript: {error}"));
+                presenter.request_presentation(app, terminal, false);
+                return Ok(());
+            }
+        };
+        let (moved_cursor, pager_result) = match suspend_for_child(
             app.screen_mode,
             terminal,
             input_paused,
             reader_parked,
             input_rx,
-            || {
-                let mut parts = pager.split_whitespace();
-                if let Some(prog) = parts.next() {
-                    let mut args: Vec<String> = parts.map(str::to_string).collect();
-                    let is_less = std::path::Path::new(prog)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        == Some("less");
-                    if ansi
-                        && is_less
-                        && !args.iter().any(|a| {
-                            matches!(
-                                a.as_str(),
-                                "-R" | "-r" | "--RAW-CONTROL-CHARS" | "--raw-control-chars"
-                            )
-                        })
-                    {
-                        args.push("-R".to_string());
-                    }
-                    if ansi && is_less && !args.iter().any(|a| a == "+G") {
-                        args.push("+G".to_string());
-                    }
-                    let _ = std::process::Command::new(prog)
-                        .args(&args)
-                        .arg(&path)
-                        .status();
-                }
-            },
-        ) {
-            Ok(moved_cursor) => moved_cursor,
+            &mut command,
+            quit_notify,
+        )
+        .await
+        {
+            Ok(result) => result,
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                app.pending_pager_ansi = ansi;
-                requeue_after_suspend_timeout(&mut app.pending_pager_path, path);
+                requeue_after_suspend_timeout(&mut app.pending_pager, pending);
                 let first_timeout = defer_suspend_retry(
                     suspend_retry_after,
                     &mut suspend_wait_reports.pager_reported,
                     Instant::now(),
                 );
                 if first_timeout {
-                    report_suspend_wait(app, TRANSCRIPT_SUSPEND_WAIT);
+                    report_terminal_notice(app, TRANSCRIPT_SUSPEND_WAIT);
                     presenter.request_presentation(app, terminal, false);
                 }
                 return Ok(());
             }
             Err(error) => return Err(error.into()),
         };
-        let _ = std::fs::remove_file(&path);
+        match pager_result {
+            Err(error) if error.kind() != std::io::ErrorKind::Interrupted => {
+                report_terminal_notice(app, &format!("Could not open transcript: {error}"));
+            }
+            Ok(status) if !status.success() => {
+                report_terminal_notice(app, &format!("Transcript pager exited with {status}"));
+            }
+            _ => {}
+        }
         restore_after_child(terminal, app.screen_mode, moved_cursor);
         presenter.request_presentation(app, terminal, true);
         suspend_wait_reports.pager_reported = false;
     }
     Ok(())
+}
+
+fn transcript_pager_command(
+    pager: Option<&std::ffi::OsStr>,
+    pending: &super::app_view::PendingTranscriptPager,
+) -> std::io::Result<tokio::process::Command> {
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+
+    let argv: Vec<OsString> = match pager {
+        Some(pager) if Path::new(pager).is_absolute() && Path::new(pager).is_file() => {
+            vec![pager.to_owned()]
+        }
+        Some(pager) if !pager.is_empty() => {
+            let setting = pager.to_str().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid $PAGER encoding")
+            })?;
+            if setting.trim().is_empty() {
+                vec!["less".into()]
+            } else {
+                shlex::split(setting)
+                    .map(|parts| parts.into_iter().map(Into::into).collect())
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "invalid $PAGER quoting",
+                        )
+                    })?
+            }
+        }
+        _ => vec!["less".into()],
+    };
+    let (program, args) = argv
+        .split_first()
+        .filter(|(program, _)| !program.is_empty())
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "$PAGER has no executable")
+        })?;
+    let mut command = tokio::process::Command::new(program);
+    command.args(args.iter());
+    if pending.ansi
+        && matches!(
+            Path::new(program).file_name().and_then(OsStr::to_str),
+            Some("less" | "less.exe")
+        )
+    {
+        if !args.iter().any(|arg| {
+            ["-R", "-r", "--RAW-CONTROL-CHARS", "--raw-control-chars"]
+                .iter()
+                .any(|flag| arg == *flag)
+        }) {
+            command.arg("-R");
+        }
+        if !args.iter().any(|arg| arg == "+G") {
+            command.arg("+G");
+        }
+    }
+    command.arg(pending.file.path());
+    Ok(command)
 }
 /// Consume a pending in-process switch between `/minimal` and `/fullscreen`.
 /// Returns `true` when the caller must quit (exec fallback armed on `app.relaunch`).
@@ -1236,7 +1329,7 @@ fn run_pending_mode_switch(
     minimal_live_rows: u16,
     input_paused: &std::sync::atomic::AtomicBool,
     reader_parked: &std::sync::atomic::AtomicBool,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
     presenter: &mut Presenter,
     tasks: &mut JoinSet<TaskResult>,
     progress_tx: &tokio::sync::mpsc::UnboundedSender<effects::RestoreProgressMsg>,
@@ -1942,7 +2035,6 @@ pub(crate) async fn run(
     app.apply_effective_compact();
     app.scroll_config = crate::input::mouse::ScrollConfig::from_settings();
     crate::terminal::xtversion::probe_at_startup();
-    let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel::<TimedInputEvent>();
     seed_trust_state(&mut app, remote_settings.as_ref());
     seed_consent_state_from_gate(
         &mut app,
@@ -1951,6 +2043,8 @@ pub(crate) async fn run(
             .and_then(|s| s.consent_gate.as_ref()),
     );
     let mut startup_typeahead = std::mem::take(&mut term_state.startup_typeahead);
+    let input_capacity = INPUT_QUEUE_CAPACITY.max(startup_typeahead.len());
+    let (input_tx, mut input_rx) = tokio::sync::mpsc::channel::<TimedInputEvent>(input_capacity);
     if app.ready_for_startup_typeahead() {
         replay_startup_typeahead(&input_tx, &mut startup_typeahead);
     } else if !startup_typeahead.is_empty() {
@@ -1963,7 +2057,21 @@ pub(crate) async fn run(
     let live_input_started_at = std::time::Instant::now();
     let input_paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reader_parked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    *reader_thread = ReaderThread::spawn(input_tx, input_paused.clone(), reader_parked.clone());
+    let (reader_failed_tx, mut reader_failed_rx) = tokio::sync::oneshot::channel();
+    let paste_rejected = std::sync::Arc::new(tokio::sync::Notify::new());
+    let paste_backlog_rejected = std::sync::Arc::new(tokio::sync::Notify::new());
+    *reader_thread = ReaderThread::spawn(
+        input_tx,
+        reader_failed_tx,
+        paste_rejected.clone(),
+        paste_backlog_rejected.clone(),
+        input_paused.clone(),
+        reader_parked.clone(),
+    )
+    .context("could not start terminal input reader")?;
+    let mut terminal_failure = None;
+    let mut acp_owed_after_input = false;
+    let mut native_paste_tail = None;
     let mut acp_rx = connection.rx;
     let connection_cancel = connection.cancel;
     // Declared after `app` / `acp_rx` so reverse drop order cancels the bridge
@@ -2232,7 +2340,9 @@ pub(crate) async fn run(
             },
             SessionLoadAcpTick {
                 head: acp_peek.as_ref(),
-                drain_arm: AcpDrainArm::from_input_rx_empty(input_rx.is_empty()),
+                drain_arm: AcpDrainArm::from_eligibility(
+                    input_rx.is_empty() || acp_owed_after_input,
+                ),
                 now: std::time::Instant::now(),
             },
         );
@@ -2271,10 +2381,13 @@ pub(crate) async fn run(
             &mut presenter,
             &mut suspend_retry_after,
             &mut suspend_wait_reports,
-        ) {
+            &quit_notify,
+        )
+        .await
+        {
             app.finish_startup(aster_telemetry::startup::StartupOutcome::Error);
-            flush_pending_stall(&mut stall_rollup);
-            return Err(e);
+            terminal_failure = Some(e.context("terminal handoff failed"));
+            break;
         }
         if run_pending_mode_switch(
             &mut app,
@@ -2393,7 +2506,7 @@ pub(crate) async fn run(
                 None => std::future::pending().await,
             }
         };
-        let suspend_retry_at = if app.pending_editor.is_some() || app.pending_pager_path.is_some() {
+        let suspend_retry_at = if app.pending_editor.is_some() || app.pending_pager.is_some() {
             suspend_retry_after
         } else {
             None
@@ -2521,8 +2634,8 @@ pub(crate) async fn run(
             writer_event = writer_event_rx.recv() => {
                 let Some(writer_event) = writer_event else {
                     app.finish_startup(aster_telemetry::startup::StartupOutcome::Error);
-                    flush_pending_stall(&mut stall_rollup);
-                    return Err(anyhow::anyhow!("terminal writer stopped"));
+                    terminal_failure = Some(anyhow::anyhow!("terminal writer stopped"));
+                    break;
                 };
                 let sequence = match writer_event_sequence(writer_event)
                     .context("terminal output failed")
@@ -2530,8 +2643,8 @@ pub(crate) async fn run(
                     Ok(sequence) => sequence,
                     Err(e) => {
                         app.finish_startup(aster_telemetry::startup::StartupOutcome::Error);
-                        flush_pending_stall(&mut stall_rollup);
-                        return Err(e);
+                        terminal_failure = Some(e);
+                        break;
                     }
                 };
                 if presenter.acknowledge(sequence) {
@@ -2566,15 +2679,15 @@ pub(crate) async fn run(
             // Biased order: cancellation/quit, writer acks/failures, blocked-writer report, ACP, task/progress results, updates, input, and render/poll timers
             // All of them precede the deliberately-last voice STT arm (see its note below)
 
-            // Without the gate, buffered wheel/key events sat in input_rx until the stream went quiet
-            // Gating, not reordering: moving input above ACP would flip the starvation direction (streaming redraws starving behind held keys)
-            // Cancel/quit must stay above the firehose regardless
+            // When both queues are busy, give ACP one message between input batches.
+            // Cancellation and writer failures retain priority over both queues.
             msg = async {
                 match acp_peek.take() {
                     Some(msg) => Some(msg),
                     None => acp_rx.recv().await,
                 }
-            }, if input_rx.is_empty() && acp_batch_limit > 0 => {
+            }, if (input_rx.is_empty() || acp_owed_after_input) && acp_batch_limit > 0 => {
+                acp_owed_after_input = false;
                 let Some(msg) = msg else {
                     let mut result = finish_run_with_stall_flush(&mut app, &mut stall_rollup);
                     result.connection_closed = true;
@@ -2678,7 +2791,7 @@ pub(crate) async fn run(
                             agent_loading,
                             SessionLoadAcpTick {
                                 head: acp_peek.as_ref(),
-                                drain_arm: AcpDrainArm::from_input_rx_empty(input_rx.is_empty()),
+                                drain_arm: AcpDrainArm::from_eligibility(input_rx.is_empty() || acp_owed_after_input),
                                 now: std::time::Instant::now(),
                             },
                         ) else {
@@ -2749,16 +2862,34 @@ pub(crate) async fn run(
                 }
             }
 
+            () = paste_rejected.notified() => {
+                let max_mib = crossterm::event::MAX_BRACKETED_PASTE_BYTES / (1024 * 1024);
+                report_terminal_notice(&mut app, &format!("Paste discarded. Limit: {max_mib} MiB per paste."));
+                presenter.request(false);
+            }
+
+            () = paste_backlog_rejected.notified() => {
+                report_terminal_notice(&mut app, "Input queue is full. Paste discarded.");
+                presenter.request(false);
+            }
+
             maybe_ev = input_rx.recv() => {
-                // `None` means the dedicated terminal reader thread has ended.
-                let Some(ev) = maybe_ev else { break };
+                let Some(ev) = maybe_ev else {
+                    app.finish_startup(aster_telemetry::startup::StartupOutcome::Error);
+                    let source = reader_failed_rx.try_recv().unwrap_or_else(|_| {
+                        std::io::Error::other("terminal input reader stopped unexpectedly")
+                    });
+                    terminal_failure = Some(anyhow::Error::new(source).context("terminal input failed"));
+                    break;
+                };
+                acp_owed_after_input = true;
                 let handled_at = std::time::Instant::now();
                 let waited =
                     super::event_loop_stall::input_wait(ev.arrived_at, handled_at, loop_entry);
                 let stall_activity = super::event_loop_stall::StallActivity::read();
                 let result = drain_and_process(
                     ev, &mut input_rx, &mut app, &mut tasks, &progress_tx,
-                    &mut csi_filter, &mut x10_filter, &mut xt_filter,
+                    &mut csi_filter, &mut x10_filter, &mut xt_filter, &mut native_paste_tail,
                     live_input_started_at,
                 ).await;
                 if let Some(window) =
@@ -3249,7 +3380,7 @@ pub(crate) async fn run(
                             agent_loading,
                             SessionLoadAcpTick {
                                 head: acp_peek.as_ref(),
-                                drain_arm: AcpDrainArm::from_input_rx_empty(input_rx.is_empty()),
+                                drain_arm: AcpDrainArm::from_eligibility(input_rx.is_empty() || acp_owed_after_input),
                                 now: std::time::Instant::now(),
                             },
                         ) {
@@ -3341,7 +3472,9 @@ pub(crate) async fn run(
     .await;
     flush_pending_stall(&mut stall_rollup);
     app.notification_service.shutdown();
-    Ok(finish_run(&mut app))
+    let mut result = finish_run(&mut app);
+    result.terminal_failure = terminal_failure;
+    Ok(result)
 }
 /// `[ui]` as it was on disk at startup, or the default if it could not be read.
 /// Read once for the process: the status line capability is advertised from this at connect and the row is rendered from it later.
@@ -3636,6 +3769,7 @@ fn finish_run(app: &mut AppView) -> RunResult {
     RunResult {
         exit_info,
         connection_closed: false,
+        terminal_failure: None,
         unsent_input: app
             .agents
             .values_mut()
@@ -3668,13 +3802,15 @@ struct RoutedInputEvent {
     is_startup_replay: bool,
 }
 fn tty_suspend_armed(app: &AppView) -> bool {
-    app.pending_editor.is_some() || app.pending_pager_path.is_some()
+    app.pending_editor.is_some() || app.pending_pager.is_some()
 }
 fn normalize_input_event(
     timed: TimedInputEvent,
     live_input_started_at: std::time::Instant,
 ) -> RoutedInputEvent {
-    let TimedInputEvent { event, arrived_at } = timed;
+    let TimedInputEvent {
+        event, arrived_at, ..
+    } = timed;
     let is_startup_replay = arrived_at < live_input_started_at;
     #[cfg(target_os = "linux")]
     {
@@ -3709,13 +3845,14 @@ fn normalize_input_event(
 /// Before processing, [`coalesce_rapid_keys`] fixes paste on terminals without bracketed paste (e.g. Windows PowerShell).
 async fn drain_and_process(
     first: TimedInputEvent,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
     app: &mut AppView,
     tasks: &mut JoinSet<TaskResult>,
     progress_tx: &tokio::sync::mpsc::UnboundedSender<effects::RestoreProgressMsg>,
     csi_filter: &mut super::csi_filter::CsiFragmentFilter,
     x10_filter: &mut super::x10_filter::X10ReassemblyFilter,
     xt_filter: &mut super::xt_filter::XtversionFilter,
+    paste_tail: &mut Option<NativePasteTail>,
     live_input_started_at: std::time::Instant,
 ) -> DrainResult {
     let mut needs_draw = false;
@@ -3731,13 +3868,15 @@ async fn drain_and_process(
         live_events =
             super::xt_filter::filter_with_fragment_wait(xt_filter, live_events, input_rx).await;
     }
+    let mut batch_cutoff = live_events.len() >= INPUT_BATCH_CAPACITY;
     if should_extend_for_paste(&live_events) && detect_paste(&mut live_events, input_rx).await {
-        collect_remaining_paste(&mut live_events, input_rx).await;
+        batch_cutoff |= collect_remaining_paste(&mut live_events, input_rx).await;
         if xt_filter.armed() {
             live_events =
                 super::xt_filter::filter_with_fragment_wait(xt_filter, live_events, input_rx).await;
         }
     }
+    batch_cutoff |= live_events.len() >= INPUT_BATCH_CAPACITY;
     let mut coalesced = startup_events;
     let preserve_keys = app.gboom_active()
         || matches!(app.active_view, ActiveView::Agent(id)
@@ -3752,8 +3891,10 @@ async fn drain_and_process(
                 Some(crate::views::modal::ActiveModal::SessionPicker { .. })
             )
         });
-    coalesced.extend(coalesce_live_keys_with_single_line(
+    coalesced.extend(coalesce_bounded_input(
         live_events,
+        paste_tail,
+        batch_cutoff,
         preserve_keys,
         app.voice_hold_owned(),
         merge_single_line,
@@ -3963,10 +4104,9 @@ async fn drain_and_process(
 const PASTE_DETECT_TIMEOUT: Duration = PASTE_CONTINUE_TIMEOUT;
 /// Timeout for subsequent rounds once paste has been detected.
 const PASTE_CONTINUE_TIMEOUT: Duration = Duration::from_millis(10);
-/// Safety cap on events accumulated in one extension pass.
-const PASTE_EXTEND_MAX_EVENTS: usize = 5_000;
-/// Returns `true` when the batch contains pasteable key events but no `Event::Paste` (i.e. bracketed paste is not handling it).
-/// `Event::Paste` (i.e. bracketed paste is not handling it).
+/// The main loop must return to its cancel, render, and ACP branches during a continuous input stream.
+const PASTE_MAX_HOLD: Duration = Duration::from_millis(80);
+/// Bracketed paste is already a single event and does not need timing-based detection.
 fn should_extend_for_paste(events: &[TimedInputEvent]) -> bool {
     !events.iter().any(|e| matches!(e.event, Event::Paste(_)))
         && events.iter().any(|e| is_pasteable_key_event(&e.event))
@@ -3976,10 +4116,10 @@ fn should_extend_for_paste(events: &[TimedInputEvent]) -> bool {
 /// Non-key events (mouse, focus, releases) are collected but do not count as paste evidence.
 async fn detect_paste(
     batch: &mut Vec<TimedInputEvent>,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
 ) -> bool {
     let deadline = tokio::time::Instant::now() + PASTE_DETECT_TIMEOUT;
-    loop {
+    while batch.len() < INPUT_BATCH_CAPACITY {
         match tokio::time::timeout_at(deadline, input_rx.recv()).await {
             Ok(Some(ev)) => {
                 let prev_len = batch.len();
@@ -3996,42 +4136,44 @@ async fn detect_paste(
             _ => return false,
         }
     }
+    false
 }
 /// Collect remaining paste events using [`PASTE_CONTINUE_TIMEOUT`].
 /// Only pasteable key events extend the timeout; non-key events are collected but do not keep the loop alive.
 async fn collect_remaining_paste(
     batch: &mut Vec<TimedInputEvent>,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
-) {
-    let mut extended = 0usize;
-    loop {
-        if extended >= PASTE_EXTEND_MAX_EVENTS {
-            break;
-        }
-        match tokio::time::timeout(PASTE_CONTINUE_TIMEOUT, input_rx.recv()).await {
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
+) -> bool {
+    let deadline = Instant::now() + PASTE_MAX_HOLD;
+    let mut quiet_deadline = Instant::now() + PASTE_CONTINUE_TIMEOUT;
+    while batch.len() < INPUT_BATCH_CAPACITY && Instant::now() < deadline {
+        match tokio::time::timeout_at(quiet_deadline.min(deadline), input_rx.recv()).await {
             Ok(Some(ev)) => {
                 let prev_len = batch.len();
                 batch.push(ev);
-                extended += 1;
                 drain_immediate(batch, input_rx);
-                if !batch
+                if batch
                     .iter()
                     .skip(prev_len)
                     .any(|e| is_pasteable_key_event(&e.event))
                 {
-                    continue;
+                    quiet_deadline = Instant::now() + PASTE_CONTINUE_TIMEOUT;
                 }
             }
             _ => break,
         }
     }
+    batch.len() >= INPUT_BATCH_CAPACITY
+        || (Instant::now() >= deadline && deadline <= quiet_deadline)
 }
-/// Non-blocking drain of all immediately available events.
+/// Drain a bounded batch without waiting, leaving the remaining events in order.
 pub(super) fn drain_immediate(
     batch: &mut Vec<TimedInputEvent>,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
 ) {
-    while let Ok(ev) = input_rx.try_recv() {
+    while batch.len() < INPUT_BATCH_CAPACITY
+        && let Ok(ev) = input_rx.try_recv()
+    {
         batch.push(ev);
     }
 }
@@ -4142,6 +4284,7 @@ fn coalesce_rapid_keys_since(
     events.extend(coalesce_live_keys(live_events, false, false));
     events
 }
+#[cfg(test)]
 fn coalesce_live_keys(
     events: Vec<TimedInputEvent>,
     preserve_keys: bool,
@@ -4150,13 +4293,76 @@ fn coalesce_live_keys(
     coalesce_live_keys_with_single_line(events, preserve_keys, voice_hold_owned, false)
 }
 
+#[cfg(test)]
 fn coalesce_live_keys_with_single_line(
     events: Vec<TimedInputEvent>,
     preserve_keys: bool,
     voice_hold_owned: bool,
     merge_single_line: bool,
 ) -> Vec<TimedInputEvent> {
-    if preserve_keys || events.len() < PASTE_COALESCE_THRESHOLD {
+    coalesce_bounded_input(
+        events,
+        &mut None,
+        false,
+        preserve_keys,
+        voice_hold_owned,
+        merge_single_line,
+    )
+}
+
+struct NativePasteTail {
+    arrived_at: std::time::Instant,
+    ends_with_cr: bool,
+}
+
+fn coalesce_bounded_input(
+    mut events: Vec<TimedInputEvent>,
+    paste_tail: &mut Option<NativePasteTail>,
+    batch_cutoff: bool,
+    preserve_keys: bool,
+    voice_hold_owned: bool,
+    merge_single_line: bool,
+) -> Vec<TimedInputEvent> {
+    let previous_tail = paste_tail.take();
+    if preserve_keys {
+        return events;
+    }
+    let framed_paste = events
+        .iter()
+        .any(|event| matches!(event.event, Event::Paste(_)));
+    let mut continues = false;
+    if !framed_paste {
+        let is_release = |event: &TimedInputEvent| matches!(event.event, Event::Key(key) if key.kind == KeyEventKind::Release);
+        if let Some(tail) = previous_tail
+            && let Some((index, first)) = events
+                .iter()
+                .enumerate()
+                .find(|(_, event)| !is_release(event))
+            && first.arrived_at.saturating_duration_since(tail.arrived_at) <= PASTE_CONTINUE_TIMEOUT
+        {
+            if tail.ends_with_cr && is_paste_lf(&first.event) {
+                events.remove(index);
+                continues = true;
+            } else {
+                continues = is_pasteable_key_event(&first.event);
+            }
+        }
+        if batch_cutoff {
+            let mut trailing = events.iter().rev().filter(|event| !is_release(event));
+            if let Some(last) = trailing.next() {
+                let is_enter = |event: &TimedInputEvent| matches!(event.event, Event::Key(key) if key.code == KeyCode::Enter);
+                if is_pasteable_key_event(&last.event)
+                    || (is_paste_lf(&last.event) && trailing.next().is_some_and(is_enter))
+                {
+                    *paste_tail = Some(NativePasteTail {
+                        arrived_at: last.arrived_at,
+                        ends_with_cr: is_enter(last),
+                    });
+                }
+            }
+        }
+    }
+    if events.len() < PASTE_COALESCE_THRESHOLD && !continues && paste_tail.is_none() {
         return events;
     }
     // Only an owned voice hold or a voice press in this batch needs its release.
@@ -4249,6 +4455,8 @@ fn coalesce_live_keys_with_single_line(
             if multiline_paste
                 || path_shaped_drop
                 || (merge_single_line && run_len >= PASTE_COALESCE_THRESHOLD)
+                || (continues && run_start == 0)
+                || (paste_tail.is_some() && i == events.len())
             {
                 tracing::debug!(
                     run_len,
@@ -4257,6 +4465,7 @@ fn coalesce_live_keys_with_single_line(
                     "coalesced rapid key events into paste"
                 );
                 result.push(TimedInputEvent {
+                    _paste_charge: None,
                     event: Event::Paste(text),
                     arrived_at,
                 });
@@ -4314,6 +4523,7 @@ fn merge_paste_fragments(events: Vec<TimedInputEvent>) -> Vec<TimedInputEvent> {
             _ => {
                 if !merged_text.is_empty() {
                     result.push(TimedInputEvent {
+                        _paste_charge: None,
                         event: Event::Paste(std::mem::take(&mut merged_text)),
                         arrived_at: merged_arrived_at
                             .take()
@@ -4326,6 +4536,7 @@ fn merge_paste_fragments(events: Vec<TimedInputEvent>) -> Vec<TimedInputEvent> {
     }
     if !merged_text.is_empty() {
         result.push(TimedInputEvent {
+            _paste_charge: None,
             event: Event::Paste(merged_text),
             arrived_at: merged_arrived_at.expect("non-empty merged paste has an arrival time"),
         });
@@ -4974,18 +5185,22 @@ mod tests {
         let start = std::time::Instant::now();
         let mut mixed = vec![
             TimedInputEvent {
+                _paste_charge: None,
                 event: Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)),
                 arrived_at: start,
             },
             TimedInputEvent {
+                _paste_charge: None,
                 event: Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
                 arrived_at: start + Duration::from_millis(2),
             },
             TimedInputEvent {
+                _paste_charge: None,
                 event: Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                 arrived_at: start + Duration::from_millis(3),
             },
             TimedInputEvent {
+                _paste_charge: None,
                 event: Event::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE)),
                 arrived_at: start + Duration::from_millis(4),
             },
@@ -5184,7 +5399,7 @@ mod tests {
         let mut app = crate::app::app_view::tests::test_app();
         let (acp_tx, mut acp_rx) = tokio::sync::mpsc::unbounded_channel();
         app.acp_tx = acp_tx;
-        let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (input_tx, mut input_rx) = tokio::sync::mpsc::channel(INPUT_QUEUE_CAPACITY);
         drop(input_tx);
         let (progress_tx, _progress_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
@@ -5200,6 +5415,7 @@ mod tests {
             &mut csi_filter,
             &mut x10_filter,
             &mut xt_filter,
+            &mut None,
             std::time::Instant::now(),
         )
         .await;
@@ -5229,9 +5445,9 @@ mod tests {
         );
         let (acp_tx, _acp_rx) = tokio::sync::mpsc::unbounded_channel();
         app.acp_tx = acp_tx;
-        let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel();
-        let _ = input_tx.send(press(KeyCode::Char('b')));
-        let _ = input_tx.send(press(KeyCode::Char('c')));
+        let (input_tx, mut input_rx) = tokio::sync::mpsc::channel(INPUT_QUEUE_CAPACITY);
+        let _ = input_tx.try_send(press(KeyCode::Char('b')));
+        let _ = input_tx.try_send(press(KeyCode::Char('c')));
         drop(input_tx);
         let (progress_tx, _progress_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
@@ -5247,6 +5463,7 @@ mod tests {
             &mut csi_filter,
             &mut x10_filter,
             &mut xt_filter,
+            &mut None,
             std::time::Instant::now(),
         )
         .await;
@@ -5534,7 +5751,11 @@ mod tests {
         assert!(!get_agent_map(&agents, id).scrollback.is_follow_mode());
     }
     fn timed(event: Event, arrived_at: std::time::Instant) -> TimedInputEvent {
-        TimedInputEvent { event, arrived_at }
+        TimedInputEvent {
+            event,
+            arrived_at,
+            _paste_charge: None,
+        }
     }
     fn key_event(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> TimedInputEvent {
         TimedInputEvent::now(Event::Key(KeyEvent {
@@ -5672,22 +5893,22 @@ mod tests {
         ));
     }
     #[test]
-    fn suspend_wait_sink_is_mode_appropriate() {
+    fn terminal_notice_sink_is_mode_appropriate() {
         assert_eq!(
-            suspend_wait_sink(crate::app::ScreenMode::Minimal),
-            SuspendWaitSink::SystemBlock
+            terminal_notice_sink(crate::app::ScreenMode::Minimal),
+            TerminalNoticeSink::SystemBlock
         );
         assert_eq!(
-            suspend_wait_sink(crate::app::ScreenMode::Inline),
-            SuspendWaitSink::Toast
+            terminal_notice_sink(crate::app::ScreenMode::Inline),
+            TerminalNoticeSink::Toast
         );
         assert_eq!(
-            suspend_wait_sink(crate::app::ScreenMode::Fullscreen),
-            SuspendWaitSink::Toast
+            terminal_notice_sink(crate::app::ScreenMode::Fullscreen),
+            TerminalNoticeSink::Toast
         );
     }
     #[test]
-    fn suspend_wait_report_uses_system_block_in_minimal_mode() {
+    fn terminal_notice_uses_system_block_in_minimal_mode() {
         use crate::scrollback::block::RenderBlock;
         let mut app = crate::app::app_view::tests::test_app();
         let id = crate::app::agent::AgentId(0);
@@ -5695,7 +5916,7 @@ mod tests {
         app.agents.insert(id, agent);
         app.active_view = ActiveView::Agent(id);
         app.screen_mode = crate::app::ScreenMode::Minimal;
-        report_suspend_wait(&mut app, EDITOR_SUSPEND_WAIT);
+        report_terminal_notice(&mut app, EDITOR_SUSPEND_WAIT);
         let agent = app.agents.get(&id).expect("active agent");
         let entry = agent.scrollback.last().expect("system block");
         assert!(matches!(
@@ -5705,14 +5926,14 @@ mod tests {
         assert!(agent.toast.is_none());
     }
     #[test]
-    fn suspend_wait_report_uses_toast_outside_minimal_mode() {
+    fn terminal_notice_uses_toast_outside_minimal_mode() {
         let mut app = crate::app::app_view::tests::test_app();
         let id = crate::app::agent::AgentId(0);
         let agent = crate::test_util::make_agent_view(Some("session"), "/tmp");
         app.agents.insert(id, agent);
         app.active_view = ActiveView::Agent(id);
         app.screen_mode = crate::app::ScreenMode::Inline;
-        report_suspend_wait(&mut app, EDITOR_SUSPEND_WAIT);
+        report_terminal_notice(&mut app, EDITOR_SUSPEND_WAIT);
         let agent = app.agents.get(&id).expect("active agent");
         assert_eq!(
             agent.toast.as_ref().map(|(message, _)| message.as_str()),

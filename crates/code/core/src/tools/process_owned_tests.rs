@@ -158,21 +158,24 @@ async fn successful_exit_also_retires_background_group_members() {
 }
 
 #[tokio::test]
-async fn input_failure_still_stops_the_process() {
+async fn early_stdin_close_preserves_exit_status_and_retires_background_writers() {
     let root = tempfile::tempdir().unwrap();
     let mut command = shell(
         root.path(),
-        "exec 0<&-; touch started; sleep 0.40; touch leaked",
+        "exec 0<&-; (exec 1>&- 2>&-; touch started; sleep 0.40; touch leaked) & while [ ! -f started ]; do :; done; printf result; printf failure >&2; exit 7",
     );
-    let error = execute_owned_process(
+    let output = execute_owned_process(
         &mut command,
         &vec![b'i'; 128 * 1024],
         Duration::from_secs(2),
         &CancellationToken::new(),
     )
     .await
-    .unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    .unwrap();
+    assert_eq!(output.termination, OwnedProcessTermination::Completed);
+    assert_eq!(output.status.and_then(|status| status.code()), Some(7));
+    assert_eq!(output.stdout, "result");
+    assert_eq!(output.stderr, "failure");
     assert_no_later_write(root.path()).await;
 }
 

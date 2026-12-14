@@ -1,3 +1,5 @@
+mod parser;
+
 #[cfg(feature = "use-dev-tty")]
 pub(crate) mod tty;
 
@@ -9,3 +11,7 @@ pub(crate) use self::tty::UnixInternalEventSource;
 
 #[cfg(not(feature = "use-dev-tty"))]
 pub(crate) use self::mio::UnixInternalEventSource;
+
+#[cfg(test)]
+#[path = "unix_tests.rs"]
+mod tests;

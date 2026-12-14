@@ -12,8 +12,9 @@ use anyhow::Result;
 use aster_effect::{
     answer_fact, confirm_fact, ingest_coding_with_optional_limit, message_fact,
     resume_coding_with_cancel, resume_coding_with_optional_limit, ActorError, CodingPhase,
-    CodingServices, CodingView, Compactor, Completion, CompletionRequest, Exit, FileLog,
-    HarnessConfig, HarnessGraph, LogStore, ModelDecision, NewFact, ToolCall, ToolRunner, ToolSpec,
+    CodingServices, CodingView, Compactor, Completion, CompletionMode, CompletionRequest, Exit,
+    FileLog, HarnessConfig, HarnessGraph, LogStore, ModelDecision, NewFact, ToolCall, ToolRunner,
+    ToolSpec,
 };
 
 use crate::ask_user::{self, AskUserError};
@@ -31,6 +32,7 @@ mod checkpoints;
 mod compaction;
 #[cfg(test)]
 mod compaction_budget_tests;
+mod effect_reconciled;
 mod executor_tools;
 pub(crate) use executor_tools::host_bridge_event;
 mod fact_reads;
@@ -50,6 +52,8 @@ pub(crate) use checkpoints::{
 #[cfg(test)]
 use compaction::compact_handoff;
 use compaction::{bounded_summary, SessionCompact, UsageStamp};
+pub(crate) use effect_reconciled::append_effect_reconciled;
+pub use effect_reconciled::EffectReconciliationReport;
 #[cfg(test)]
 use executor_tools::{batch_can_run_in_parallel, is_parallel_safe_write};
 use executor_tools::{is_parallel_safe_read, CheckpointState, ExecutorTools, NoopCompact};
@@ -91,10 +95,10 @@ pub use tool_results::admit_tool_call;
 use tool_results::attachments_from_fact_tool_images;
 pub(crate) use tool_results::exposed_tool_specs;
 use tool_results::{
-    confirmation_parked, decision_from_response, decode_fact_tool_result, definitions_for,
-    fact_tool_runner_value, latest_user_text, message_from_folded_tool, model_text_decision,
-    run_permission, skill_denial, split_folded_message, tool_attempt_in_text_only_response,
-    verified_turn_text, FACT_TOOL_RESULT_KIND,
+    budget_denied_tool_call, confirmation_parked, decision_from_response, decode_fact_tool_result,
+    definitions_for, fact_tool_runner_value, latest_user_text, message_from_folded_tool,
+    model_text_decision, run_permission, skill_denial, split_folded_message,
+    tool_attempt_in_text_only_response, verified_turn_text, FACT_TOOL_RESULT_KIND,
 };
 #[cfg(test)]
 use turn_facts::append_steer_input;
@@ -249,10 +253,19 @@ impl Completion for CappedCompletion {
         request: CompletionRequest,
         cancel: tokio_util::sync::CancellationToken,
     ) -> aster_effect::coding::BoxFuture<Result<ModelDecision, ActorError>> {
+        self.complete_with_mode(request, cancel, CompletionMode::Standard)
+    }
+
+    fn complete_with_mode(
+        &self,
+        request: CompletionRequest,
+        cancel: tokio_util::sync::CancellationToken,
+        mode: CompletionMode,
+    ) -> aster_effect::coding::BoxFuture<Result<ModelDecision, ActorError>> {
         let inner = Arc::clone(&self.inner);
         let run_id = self.run_id.clone();
         Box::pin(async move {
-            let decision = inner.complete(request, cancel).await?;
+            let decision = inner.complete_with_mode(request, cancel, mode).await?;
             if let ModelDecision::Question { .. } = &decision {
                 if matches!(
                     ask_user::consume_budget_slot(&run_id),
@@ -631,6 +644,15 @@ impl Completion for LiveCompletion {
         &self,
         request: CompletionRequest,
         cancel: tokio_util::sync::CancellationToken,
+    ) -> aster_effect::coding::BoxFuture<Result<ModelDecision, ActorError>> {
+        self.complete_with_mode(request, cancel, CompletionMode::Standard)
+    }
+
+    fn complete_with_mode(
+        &self,
+        request: CompletionRequest,
+        cancel: tokio_util::sync::CancellationToken,
+        mode: CompletionMode,
     ) -> aster_effect::coding::BoxFuture<Result<ModelDecision, ActorError>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let client = Arc::clone(&self.client);
@@ -1093,7 +1115,7 @@ impl Completion for LiveCompletion {
             let mut active_client = Arc::clone(&client);
             let mut reasoning_truncation_recovered = false;
             let mut tokenization_sanitized = false;
-            let (response, text_only) = loop {
+            let (response, text_only, denied_tool_call) = loop {
                 use crate::harness_evidence::ModelPresentationApplicationV1;
                 use crate::tools::deferred_catalog;
 
@@ -1261,7 +1283,7 @@ impl Completion for LiveCompletion {
                             let prior_count = messages.len();
                             apply_run_controls(surface, &mut messages).await?;
                             if surface.cancel.is_cancelled() || cancel.is_cancelled() {
-                                break (response, true);
+                                break (response, true, None);
                             }
                             let valid_lookup = !response.output_truncated()
                                 && calls.len() == 1
@@ -1309,7 +1331,7 @@ impl Completion for LiveCompletion {
                     if let Some(surface) = &surface {
                         apply_run_controls(surface, &mut messages).await?;
                         if surface.cancel.is_cancelled() {
-                            break (response, text_only);
+                            break (response, text_only, None);
                         }
                     }
                     messages.push(Message::user_wire(
@@ -1324,7 +1346,14 @@ impl Completion for LiveCompletion {
                         .is_some_and(|surface| surface.cancel.is_cancelled())
                     || !tool_attempt_in_text_only_response(&response)
                 {
-                    break (response, text_only);
+                    break (response, text_only, None);
+                }
+                if mode == CompletionMode::ToolBudgetExhausted {
+                    if let Some(call) = budget_denied_tool_call(&response) {
+                        // The scheduler owns this denial. Keep permission checks and
+                        // question conversion out of the path for unavailable tools.
+                        break (response, text_only, Some(call));
+                    }
                 }
                 if repaired {
                     return Err(ActorError::Defect(
@@ -1335,7 +1364,7 @@ impl Completion for LiveCompletion {
                 if let Some(surface) = &surface {
                     apply_run_controls(surface, &mut messages).await?;
                     if surface.cancel.is_cancelled() {
-                        break (response, text_only);
+                        break (response, text_only, None);
                     }
                 }
                 // Another governed model entry, with actionable guidance and no
@@ -1368,14 +1397,15 @@ impl Completion for LiveCompletion {
                     .fact_observe_model(&surface.session_id, prompt, &response)
                     .await;
                 let mut transcript = messages.clone();
-                if response.tool_calls().is_empty() {
+                let answered = denied_tool_call.is_none() && response.tool_calls().is_empty();
+                if answered {
                     transcript.push(Message::assistant(&response.text()));
                 }
                 *surface
                     .transcript
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = transcript;
-                if response.tool_calls().is_empty() {
+                if answered {
                     surface
                         .agent
                         .fact_post_response(
@@ -1388,6 +1418,12 @@ impl Completion for LiveCompletion {
                 }
             }
             prompt_tokens.store(response.usage.prompt_tokens as u64, Ordering::SeqCst);
+            if let Some(call) = denied_tool_call {
+                return Ok(ModelDecision::Tool {
+                    call,
+                    also: Vec::new(),
+                });
+            }
             let decision = if text_only {
                 model_text_decision(&response, surface.as_ref())
             } else {

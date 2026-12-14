@@ -1,0 +1,16 @@
+# Core and ACP 9.4.8 and Aster CLI 0.5.9
+
+- **Transport, Provider, Observability & Goal Resilience**:
+  - Enable `reqwest` `socks` support with `ALL_PROXY` / `all_proxy` fallback and crash-free OS system proxy detection (macOS `scutil --proxy` and Windows WinINET registry, protecting loopback and exception hosts without FFI crashes), HTTP/2 keepalive, and self-healing transport pool/proxy refresh (`refresh_transport_after_failure`) after transport errors.
+  - Unify `RetryConfig`, `with_retry_cancellable`, and bounded `TransientResetBudget` (max 3 retries, capped backoff with jitter) across every provider client (`codex`, `openai-responses`, `cursor`, `openai`, `anthropic`, `gemini`), add Codex SSE `response.failed` / `error` classification with per-stream error isolation and single-shot 401 local `~/.codex/auth.json` hot-reload, and eliminate redundant same-protocol Leg-2 streaming→streaming fallback on `CodexLoginClient` and `CursorAccountClient`.
+  - Propagate `RetryObserver` across worker spawns and `/goal` slices so live `retry_state` updates stream cleanly to TUI/Studio; add bounded cancellable Goal auto-recovery on transient provider failures while keeping permanent errors (e.g. 401) strictly fail-closed.
+- **Hierarchical Task Deadline, Cancellation Settlement & Issue #373 Remediation**:
+  - Exclude composite subagent orchestrators (`task`, `parallel_task`) from leaf `tool_timeout_ms`, tighten child `max_execution_time_ms` strictly below parent remaining execution budgets, and honor explicit `bash` `timeout` arguments with a settlement cushion so `CaptureStop::TimedOut` settles cleanly before outer cancellation fires.
+  - Preserve clean cancellation settlement for cancelled `task` / `parallel_task` runs with complete child observations while keeping mid-flight `ProcessHostBashSandbox` cancellations strictly fail-closed.
+  - Preserve typed `ToolEffectUnresolved` across unattended ACP (`TerminalReason::ToolEffectUnresolved` + structured `reconciliation_error` with `obligationIds` instead of spurious `worker_join_failed` or generic `Internal error`) and display unresolved `Obligations:` IDs in `aster-pager` TUI.
+- **TUI Session-Lock Remediation, History/Scrollback & Terminal Lifecycle**:
+  - Add `/reconcile` and `_aster/session/reconcile_effects/v1` / `_aster/session/recover_run/v1` recovery contracts with fail-closed integrity checks, immediate `_aster/queue/changed` enqueue acknowledgement, streamed fact-log/history replay, search/scrollback/paste/render/permission-view improvements, and PTY terminal lifecycle hardening.
+- **Formal Verification & E2E Coverage**:
+  - Add TLA+ specs and exhaustive Rust BFS + Kahn DAG + implementation-bisimulation formal verifiers covering session lock reconciliation, transport/fallback/Goal resilience (11 invariants), and hierarchical task deadline/cancellation settlement (9 invariants + 150-point real-function bisimulation), backed by real-binary ACP E2E suites (`transport_resilience_e2e`, `session_lock_recovery_e2e`, `task_deadline_settlement_regression`).
+
+Core 9.4.8 is the Rust SDK source at the `aster-acp-v9.4.8` tag and is embedded in ACP 9.4.8. CLI 0.5.9 ships the paired `aster` and `aster-acp` executables with offline embedding assets. [Release and update channels](../../../docs/release-governance.md)

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use crate::actor::{component, Actor, ErasedComponent, Transition};
 use crate::coding::{
-    merge_coding_view, CodingServices, CodingView, Completion, CompletionRequest, HarnessConfig,
-    ModelDecision, ToolSpec,
+    merge_coding_view, CodingServices, CodingView, Completion, CompletionMode, CompletionRequest,
+    HarnessConfig, ModelDecision, ToolSpec,
 };
 use crate::error::ActorError;
 
@@ -307,11 +307,20 @@ struct ProjectedCompletion {
 impl Completion for ProjectedCompletion {
     fn complete(
         &self,
-        mut request: CompletionRequest,
+        request: CompletionRequest,
         cancel: tokio_util::sync::CancellationToken,
     ) -> crate::coding::BoxFuture<Result<ModelDecision, ActorError>> {
+        self.complete_with_mode(request, cancel, CompletionMode::Standard)
+    }
+
+    fn complete_with_mode(
+        &self,
+        mut request: CompletionRequest,
+        cancel: tokio_util::sync::CancellationToken,
+        mode: CompletionMode,
+    ) -> crate::coding::BoxFuture<Result<ModelDecision, ActorError>> {
         request.system = self.system.as_ref().clone();
-        self.inner.complete(request, cancel)
+        self.inner.complete_with_mode(request, cancel, mode)
     }
 
     fn reported_prompt_tokens(&self) -> Option<u64> {

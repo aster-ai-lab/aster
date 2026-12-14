@@ -323,8 +323,25 @@ async fn queued_plain_prompt_announces_start_before_the_first_model_output() {
         let mut prompt = Box::pin(fixture.host.prompt(request));
         assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(prompt.as_mut().poll(cx).is_pending())).await);
         assert_eq!(fixture.model.calls.load(Ordering::SeqCst), calls_before);
-        drop(previous);
         let mut reader = tokio::io::BufReader::new(client_end);
+        // Immediate enqueue ack arrives while the previous turn still owns `turn_queue`.
+        let enqueued = async {
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                let message: Value = serde_json::from_str(&line).unwrap();
+                if message["method"] == "_aster/queue/changed" || message["method"] == "aster/queue/changed" {
+                    assert_eq!(message["params"]["entries"][0]["id"], "queued-plain");
+                    assert!(message["params"].get("runningPromptId").is_none());
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            result = &mut prompt => panic!("the previous permit has not been released: {result:?}"),
+            result = tokio::time::timeout(std::time::Duration::from_secs(2), enqueued) => result.expect("queued enqueue ack must arrive while waiting for turn_queue"),
+        }
+        drop(previous);
         let started = async {
             loop {
                 let mut line = String::new();
@@ -1177,4 +1194,50 @@ async fn text_only_model_refuses_images_before_a_model_or_run_is_admitted() {
         .to_string()
         .contains("does not support image input"));
     assert_eq!(fixture.model.calls.load(Ordering::SeqCst), calls_before);
+}
+
+#[tokio::test]
+async fn session_recover_run_and_reconcile_effects_host_methods() {
+    let fixture = wire_fixture().await;
+    // Unknown session fails closed.
+    assert!(ext(
+        &fixture.host,
+        "aster/session/recover_run/v1",
+        json!({"sessionId": "missing-session"}),
+    )
+    .await
+    .is_err());
+    assert!(ext(
+        &fixture.host,
+        "aster/session/reconcile_effects/v1",
+        json!({"sessionId": "missing-session", "recoverRun": true}),
+    )
+    .await
+    .is_err());
+
+    // Idle clean session reports recovered=true (no active run) and alreadyClear=true.
+    let recover = ext(
+        &fixture.host,
+        "aster/session/recover_run/v1",
+        json!({"sessionId": fixture.session_id}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recover["schema"], SESSION_RECOVER_RUN_SCHEMA);
+    assert_eq!(recover["sessionId"], fixture.session_id);
+    assert_eq!(recover["recovered"], true);
+
+    let reconcile = ext(
+        &fixture.host,
+        "aster/session/reconcile_effects/v1",
+        json!({"sessionId": fixture.session_id, "recoverRun": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reconcile["schema"], SESSION_RECONCILE_EFFECTS_SCHEMA);
+    assert_eq!(reconcile["sessionId"], fixture.session_id);
+    assert_eq!(reconcile["recoveredRun"], false);
+    assert_eq!(reconcile["alreadyClear"], true);
+    assert_eq!(reconcile["reconciledObligations"], json!([]));
+    fixture.source.close().await;
 }

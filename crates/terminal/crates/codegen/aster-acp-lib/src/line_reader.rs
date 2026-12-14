@@ -12,8 +12,10 @@
 //! suspending, and can never be cancelled mid-read by `select_biased!`.
 
 use std::{
+    future::Future,
     io,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
 };
 
@@ -21,23 +23,38 @@ use futures::{
     AsyncBufRead, AsyncBufReadExt as _, AsyncRead, SinkExt as _, StreamExt as _, channel::mpsc,
     io::BufReader,
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// Maximum size of a single NDJSON line (64 MiB).
-/// Prevents unbounded growth if a peer sends data without newlines.
-const MAX_LINE_SIZE: usize = 64 * 1024 * 1024;
+mod line_limit;
+use line_limit::{MAX_LINE_SIZE, frame_fits};
 
-type LineFilter = Box<dyn FnMut(&[u8]) -> bool + Send + Sync>;
+const BUFFERED_LINE_BYTES: usize = 2 * MAX_LINE_SIZE;
+
+type PendingFilter = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
+type LineFilter = Box<dyn FnMut(&[u8]) -> LineAction + Send + Sync>;
+
+enum LineAction {
+    Pass,
+    Consume,
+    Wait(PendingFilter),
+}
+
+struct BufferedLine {
+    bytes: Vec<u8>,
+    _bytes_permit: OwnedSemaphorePermit,
+}
 
 /// An [`AsyncRead`] that only yields complete `\n`-delimited lines.
 /// `poll_read` returns `Pending` only between lines, so `read_line` inside `select!` is cancel-safe.
 pub struct LineBufferedRead {
     /// Buffered bytes from the current line being served.
-    buf: Vec<u8>,
+    buf: Option<BufferedLine>,
     /// Read cursor within `buf`.
     pos: usize,
     /// Receives complete lines (or an IO error) from the reader task.
-    rx: mpsc::Receiver<io::Result<Vec<u8>>>,
+    rx: mpsc::Receiver<io::Result<BufferedLine>>,
     filter: Option<LineFilter>,
+    pending_filter: Option<(PendingFilter, BufferedLine)>,
 }
 
 impl LineBufferedRead {
@@ -53,10 +70,36 @@ impl LineBufferedRead {
     /// Return true from `consume` for a frame already handled by the caller.
     pub fn spawn_local_filter(
         source: impl AsyncRead + Unpin + 'static,
-        consume: impl FnMut(&[u8]) -> bool + Send + Sync + 'static,
+        mut consume: impl FnMut(&[u8]) -> bool + Send + Sync + 'static,
     ) -> Self {
         let mut reader = Self::spawn_local(source);
-        reader.filter = Some(Box::new(consume));
+        reader.filter = Some(Box::new(move |line| {
+            if consume(line) {
+                LineAction::Consume
+            } else {
+                LineAction::Pass
+            }
+        }));
+        reader
+    }
+
+    /// Wait for capacity before consuming a filtered frame.
+    ///
+    /// A returned future owns the frame's processing. While it is pending,
+    /// subsequent frames remain queued in wire order. `None` passes the frame
+    /// through to the RPC reader.
+    pub fn spawn_local_waiting_filter<F>(
+        source: impl AsyncRead + Unpin + 'static,
+        mut consume: impl FnMut(&[u8]) -> Option<F> + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: Future<Output = io::Result<()>> + Send + 'static,
+    {
+        let mut reader = Self::spawn_local(source);
+        reader.filter = Some(Box::new(move |line| match consume(line) {
+            Some(future) => LineAction::Wait(Box::pin(future)),
+            None => LineAction::Pass,
+        }));
         reader
     }
 
@@ -69,13 +112,23 @@ impl LineBufferedRead {
         let (mut tx, rx) = mpsc::channel(64);
 
         spawn(Box::pin(async move {
+            let budget = Arc::new(Semaphore::new(BUFFERED_LINE_BYTES));
             let mut reader = BufReader::new(source);
             let mut line = Vec::new();
             loop {
                 match read_line_capped(&mut reader, &mut line).await {
                     Ok(0) => break,
                     Ok(_) => {
-                        if tx.send(Ok(line.split_off(0))).await.is_err() {
+                        let Ok(bytes_permit) =
+                            budget.clone().acquire_many_owned(line.len() as u32).await
+                        else {
+                            break;
+                        };
+                        let buffered = BufferedLine {
+                            bytes: std::mem::take(&mut line),
+                            _bytes_permit: bytes_permit,
+                        };
+                        if tx.send(Ok(buffered)).await.is_err() {
                             break;
                         }
                     }
@@ -88,10 +141,11 @@ impl LineBufferedRead {
         }));
 
         Self {
-            buf: Vec::new(),
+            buf: None,
             pos: 0,
             rx,
             filter: None,
+            pending_filter: None,
         }
     }
 }
@@ -108,19 +162,19 @@ impl AsyncRead for LineBufferedRead {
         let this = self.get_mut();
 
         // Serve remaining bytes from the current line.
-        if this.pos < this.buf.len() {
-            let avail = this.buf.len() - this.pos;
+        if let Some(line) = &this.buf {
+            let avail = line.bytes.len() - this.pos;
             let n = avail.min(buf.len());
             let Some(dst) = buf.get_mut(..n) else {
                 return Poll::Ready(Ok(0));
             };
-            let Some(src) = this.buf.get(this.pos..this.pos + n) else {
+            let Some(src) = line.bytes.get(this.pos..this.pos + n) else {
                 return Poll::Ready(Ok(0));
             };
             dst.copy_from_slice(src);
             this.pos += n;
-            if this.pos >= this.buf.len() {
-                this.buf.clear();
+            if this.pos >= line.bytes.len() {
+                this.buf = None;
                 this.pos = 0;
             }
             return Poll::Ready(Ok(n));
@@ -129,22 +183,41 @@ impl AsyncRead for LineBufferedRead {
         // Filter at the consuming boundary. Running it in the pre-reader would
         // dispatch a notification ahead of earlier responses still in its queue.
         for _ in 0..32 {
+            if let Some((pending, _line)) = &mut this.pending_filter {
+                match pending.as_mut().poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(result) => {
+                        this.pending_filter = None;
+                        result?;
+                    }
+                }
+            }
             match this.rx.poll_next_unpin(cx) {
                 Poll::Ready(Some(Ok(line))) => {
-                    if this.filter.as_mut().is_some_and(|filter| filter(&line)) {
-                        continue;
+                    match this
+                        .filter
+                        .as_mut()
+                        .map(|filter| filter(&line.bytes))
+                        .unwrap_or(LineAction::Pass)
+                    {
+                        LineAction::Pass => {}
+                        LineAction::Consume => continue,
+                        LineAction::Wait(future) => {
+                            this.pending_filter = Some((future, line));
+                            continue;
+                        }
                     }
-                    let n = line.len().min(buf.len());
+                    let n = line.bytes.len().min(buf.len());
                     let Some(dst) = buf.get_mut(..n) else {
                         return Poll::Ready(Ok(0));
                     };
-                    let Some(src) = line.get(..n) else {
+                    let Some(src) = line.bytes.get(..n) else {
                         return Poll::Ready(Ok(0));
                     };
                     dst.copy_from_slice(src);
-                    if n < line.len() {
+                    if n < line.bytes.len() {
                         // Stash the remainder for subsequent poll_read calls.
-                        this.buf = line;
+                        this.buf = Some(line);
                         this.pos = n;
                     }
                     return Poll::Ready(Ok(n));
@@ -161,7 +234,7 @@ impl AsyncRead for LineBufferedRead {
 }
 
 /// Read a single `\n`-delimited line into `buf`, capped at [`MAX_LINE_SIZE`].
-/// Unlike `read_line`, size is checked after each fill so a missing newline stays bounded.
+/// Check each chunk before extending the line buffer.
 async fn read_line_capped(
     reader: &mut (impl AsyncBufRead + Unpin),
     buf: &mut Vec<u8>,
@@ -173,30 +246,21 @@ async fn read_line_capped(
             if available.is_empty() {
                 return Ok(buf.len()); // EOF
             }
-            match available.iter().position(|&b| b == b'\n') {
-                Some(pos) => {
-                    if let Some(src) = available.get(..=pos) {
-                        buf.extend_from_slice(src);
-                    }
-                    (pos + 1, true)
-                }
-                None => {
-                    buf.extend_from_slice(available);
-                    (available.len(), false)
-                }
+            let newline = available.iter().position(|&b| b == b'\n');
+            let consumed = newline.map_or(available.len(), |pos| pos + 1);
+            if !frame_fits(buf.len(), consumed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("ACP message exceeds {MAX_LINE_SIZE} byte limit"),
+                ));
             }
+            let chunk = available.get(..consumed).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid ACP frame byte range")
+            })?;
+            buf.extend_from_slice(chunk);
+            (consumed, newline.is_some())
         };
         reader.consume_unpin(consumed);
-        if buf.len() > MAX_LINE_SIZE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "ACP message exceeds {} byte limit ({} bytes read)",
-                    MAX_LINE_SIZE,
-                    buf.len()
-                ),
-            ));
-        }
         if done {
             return Ok(buf.len());
         }

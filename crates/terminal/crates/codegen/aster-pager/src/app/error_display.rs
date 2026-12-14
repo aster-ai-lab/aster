@@ -2,7 +2,9 @@
 //!
 //! Turns raw ACP / `RetryState` dumps (`API error (status 500): {"error":…}`) into the same kind of short warning banner used for 401 re-auth.
 
-pub(crate) const UNRESOLVED_TOOL_REVIEW_HINT: &str = "Use /recover to draft a workspace review in a new session. This session keeps the unconfirmed effects.";
+pub(crate) const UNRESOLVED_TOOL_REVIEW_HINT: &str = "Use /recover to draft a workspace review in a new session, or /reconcile after verifying the workspace to unlock and continue in this session. This session keeps the unconfirmed effects.";
+
+pub(crate) const SESSION_LOCKED_RECONCILE_HINT: &str = "Use /reconcile to recover a stuck run and unlock this session, or /recover to draft a workspace review in a new session.";
 
 pub(crate) fn unresolved_tool_restore_notice() -> String {
     format!(
@@ -274,6 +276,14 @@ pub(crate) fn format_request_failure(
             headline: "Tool progress blocked".into(),
             detail: blocked.unwrap_or(raw).to_owned(),
             wire: WireErrorType::ToolProgressBlocked,
+        };
+    }
+    if raw.starts_with("fact_log_schema_error:") || raw.starts_with("fact_log_integrity_invalid:") {
+        return FormattedRequestFailure {
+            status: None,
+            headline: crate::app::effects::sanitize_user_error(raw),
+            detail: String::new(),
+            wire: WireErrorType::Other,
         };
     }
     let untyped = error_type.is_none();

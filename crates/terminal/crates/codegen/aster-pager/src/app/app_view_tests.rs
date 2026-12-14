@@ -9,6 +9,27 @@ use crate::test_util::test_terminal;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+
+#[test]
+fn transcript_pager_owns_and_cleans_up_the_private_file() {
+    let request = PendingTranscriptPager::new("fixture transcript", true).unwrap();
+    let path = request.file.path().to_owned();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fixture transcript"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let permissions = request.file.as_file().metadata().unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o077, 0);
+    }
+
+    drop(request);
+    assert!(!path.exists());
+}
+
 #[test]
 fn welcome_show_toast_scrubs_control_chars() {
     let mut app = test_app();
@@ -287,8 +308,8 @@ pub(crate) fn test_app() -> AppView {
         pending_screen_mode_switch: None,
         pending_effects: Vec::new(),
         pending_editor: None,
-        pending_pager_path: None,
-        pending_pager_ansi: false,
+        pending_pager: None,
+        markdown_transcript: None,
         minimal_state: crate::minimal_api::MinimalState::default(),
         reconnect_pending: false,
         show_resolved_model: true,

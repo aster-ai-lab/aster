@@ -170,3 +170,497 @@ fn api_responses_keep_their_own_endpoint_parameters_and_leave_account_auth_fixed
     assert!(client.account_id.is_empty());
     assert!(codex_client(Arc::new(RefusedHttp(401))).api.is_none());
 }
+
+struct SequenceCodexHttp {
+    outcomes:
+        std::sync::Mutex<std::collections::VecDeque<Result<u16, crate::llm::HttpClientError>>>,
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl HttpClient for SequenceCodexHttp {
+    async fn post(
+        &self,
+        _: &str,
+        _: Vec<(&str, &str)>,
+        _: &Value,
+        _: CancellationToken,
+    ) -> Result<crate::llm::HttpResponse> {
+        unreachable!("Codex must use post_streaming")
+    }
+
+    async fn post_streaming(
+        &self,
+        _: &str,
+        _: Vec<(&str, &str)>,
+        _: &Value,
+        _: CancellationToken,
+    ) -> Result<crate::llm::StreamingHttpResponse> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let next = self
+            .outcomes
+            .lock()
+            .expect("outcomes lock")
+            .pop_front()
+            .expect("scripted outcome");
+        match next {
+            Ok(200) => {
+                let wire = format!(
+                    "data: {}\n\ndata: {}\n\n",
+                    json!({"type":"response.output_text.delta","delta":"recovered"}),
+                    json!({"type":"response.completed","response":{"id":"resp-ok","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}})
+                );
+                Ok(crate::llm::StreamingHttpResponse {
+                    status: 200,
+                    retry_after: None,
+                    byte_stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from(
+                        wire,
+                    ))])),
+                    error_body: String::new(),
+                })
+            }
+            Ok(status) => Ok(crate::llm::StreamingHttpResponse {
+                status,
+                retry_after: None,
+                byte_stream: Box::pin(futures::stream::empty()),
+                error_body: format!("status {status}"),
+            }),
+            Err(error) => Err(anyhow::Error::new(error)),
+        }
+    }
+}
+
+fn fast_retry_config(max_retries: u32) -> crate::retry::RetryConfig {
+    crate::retry::RetryConfig {
+        max_retries,
+        base_delay_ms: 1,
+        max_delay_ms: 5,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn codex_retries_transient_connection_reset_and_503_then_succeeds() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let http = Arc::new(SequenceCodexHttp {
+        outcomes: std::sync::Mutex::new(std::collections::VecDeque::from([
+            Err(crate::llm::HttpClientError::transport(
+                "HTTP streaming request",
+                "error sending request : client error (Connect): Connection reset by peer (os error 54): connection reset",
+            )),
+            Err(crate::llm::HttpClientError::transport(
+                "HTTP streaming request",
+                "error sending request : client error (Connect): Connection reset by peer (os error 54): connection reset",
+            )),
+            Ok(503),
+            Ok(200),
+        ])),
+        calls: Arc::clone(&calls),
+    });
+    let client = codex_client(http).with_retry_config(fast_retry_config(5));
+    let forked = client.fork_for_session("child").expect("fork");
+    let response = forked
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect("transient resets and 503 must recover");
+    assert_eq!(response.text(), "recovered");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn codex_caps_permanent_connection_reset_and_does_not_retry_refused_or_401() {
+    // Permanent resets stop at 1 initial + MAX_RETRIES (3) = 4 attempts even when max_retries = 10.
+    let reset_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reset_http = Arc::new(SequenceCodexHttp {
+        outcomes: std::sync::Mutex::new(
+            (0..10)
+                .map(|_| {
+                    Err(crate::llm::HttpClientError::transport(
+                        "HTTP streaming request",
+                        "error sending request : client error (Connect): Connection reset by peer (os error 54): connection reset",
+                    ))
+                })
+                .collect(),
+        ),
+        calls: Arc::clone(&reset_calls),
+    });
+    let err = codex_client(reset_http)
+        .with_retry_config(fast_retry_config(10))
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("permanent reset must fail once bounded budget is exhausted");
+    assert!(err.downcast_ref::<crate::llm::HttpClientError>().is_some());
+    assert_eq!(
+        reset_calls.load(std::sync::atomic::Ordering::SeqCst),
+        (crate::llm::http::TransientResetBudget::MAX_RETRIES + 1) as usize
+    );
+
+    // Permanent connection refused fails on attempt 1 with 0 retries.
+    let refused_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let refused_http = Arc::new(SequenceCodexHttp {
+        outcomes: std::sync::Mutex::new(std::collections::VecDeque::from([Err(
+            crate::llm::HttpClientError::transport(
+                "HTTP streaming request",
+                "tcp connect error: Connection refused (os error 61): connection refused",
+            ),
+        )])),
+        calls: Arc::clone(&refused_calls),
+    });
+    let _ = codex_client(refused_http)
+        .with_retry_config(fast_retry_config(10))
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("refused must fail immediately");
+    assert_eq!(refused_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // 401 fails on attempt 1 as NonRetryableLlmError.
+    let auth_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let auth_http = Arc::new(SequenceCodexHttp {
+        outcomes: std::sync::Mutex::new(std::collections::VecDeque::from([Ok(401)])),
+        calls: Arc::clone(&auth_calls),
+    });
+    let err = codex_client(auth_http)
+        .with_retry_config(fast_retry_config(10))
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("401 must fail immediately");
+    assert_eq!(
+        err.downcast_ref::<crate::llm::NonRetryableLlmError>()
+            .and_then(crate::llm::NonRetryableLlmError::status),
+        Some(401)
+    );
+    assert_eq!(auth_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn codex_sse_response_failed_classifies_context_overflow_quota_and_transient_errors() {
+    struct SseErrorHttp(&'static str);
+
+    #[async_trait]
+    impl HttpClient for SseErrorHttp {
+        async fn post(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::HttpResponse> {
+            unreachable!()
+        }
+
+        async fn post_streaming(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::StreamingHttpResponse> {
+            Ok(crate::llm::StreamingHttpResponse {
+                status: 200,
+                retry_after: None,
+                byte_stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from(
+                    self.0.to_string(),
+                ))])),
+                error_body: String::new(),
+            })
+        }
+    }
+
+    // 1. context_length_exceeded -> NonRetryableLlmError with ContextOverflow recovery kind
+    let overflow_wire = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"Your input exceeds the context window\"}}}\n\n";
+    let err = codex_client(Arc::new(SseErrorHttp(overflow_wire)))
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("context overflow SSE must fail");
+    let non_retryable = err
+        .downcast_ref::<crate::llm::NonRetryableLlmError>()
+        .expect("context_length_exceeded must surface as typed NonRetryableLlmError");
+    assert_eq!(
+        non_retryable.recovery_kind(),
+        crate::llm::LlmErrorRecoveryKind::ContextOverflow
+    );
+
+    // 2. insufficient_quota -> NonRetryableLlmError(402)
+    let quota_wire = "data: {\"type\":\"error\",\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota\"}}\n\n";
+    let err = codex_client(Arc::new(SseErrorHttp(quota_wire)))
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("quota SSE must fail");
+    assert_eq!(
+        err.downcast_ref::<crate::llm::NonRetryableLlmError>()
+            .and_then(crate::llm::NonRetryableLlmError::status),
+        Some(402)
+    );
+
+    // 3. Transient server_error -> CodexStreamClosedError (retryable!)
+    let server_err_wire = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"temporary backend issue\"}}}\n\n";
+    let err = codex_client(Arc::new(SseErrorHttp(server_err_wire)))
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("server_error SSE must fail");
+    assert!(err.downcast_ref::<CodexStreamClosedError>().is_some());
+    assert!(crate::llm::RetryableProviderFailure::from_error(&err).is_some());
+}
+
+#[allow(clippy::await_holding_lock)] // serialized process-global ASTERX_HOME test critical section
+#[tokio::test]
+async fn codex_reloads_refreshed_local_auth_token_once_on_401_and_shares_with_fork() {
+    use base64::Engine as _;
+
+    struct TokenCheckingHttp {
+        expected_fresh: String,
+        seen_auth: std::sync::Mutex<Vec<String>>,
+        always_401: bool,
+    }
+
+    #[async_trait]
+    impl HttpClient for TokenCheckingHttp {
+        async fn post(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::HttpResponse> {
+            unreachable!()
+        }
+
+        async fn post_streaming(
+            &self,
+            _: &str,
+            headers: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::StreamingHttpResponse> {
+            let auth = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .map(|(_, v)| (*v).to_string())
+                .unwrap_or_default();
+            self.seen_auth.lock().unwrap().push(auth.clone());
+            if !self.always_401 && auth == format!("Bearer {}", self.expected_fresh) {
+                let wire = format!(
+                    "data: {}\n\ndata: {}\n\n",
+                    json!({"type":"response.output_text.delta","delta":"refreshed-ok"}),
+                    json!({"type":"response.completed","response":{"id":"resp-refreshed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}})
+                );
+                return Ok(crate::llm::StreamingHttpResponse {
+                    status: 200,
+                    retry_after: None,
+                    byte_stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from(
+                        wire,
+                    ))])),
+                    error_body: String::new(),
+                });
+            }
+            Ok(crate::llm::StreamingHttpResponse {
+                status: 401,
+                retry_after: None,
+                byte_stream: Box::pin(futures::stream::empty()),
+                error_body: "token expired".into(),
+            })
+        }
+    }
+
+    let make_jwt = |exp: i64, sub: &str| {
+        let header = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"alg":"none","typ":"JWT"}"#);
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"exp":{exp},"sub":"{sub}"}}"#));
+        format!("{header}.{payload}.sig")
+    };
+
+    let future_exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 3600;
+    let stale_token = make_jwt(1_000, "old");
+    let fresh_token = make_jwt(future_exp, "fresh");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("auth.json"),
+        json!({
+            "tokens": {
+                "access_token": fresh_token,
+                "account_id": "acct"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Serialize env mutation using the shared Codex account env lock.
+    let _env_guard = super::account::tests::ENV_TEST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev_asterx_home = std::env::var_os("ASTERX_HOME");
+    let prev_disable = std::env::var_os("ASTER_DISABLE_CODEX_ACCOUNT");
+    unsafe {
+        std::env::set_var("ASTERX_HOME", dir.path());
+        std::env::remove_var("ASTER_DISABLE_CODEX_ACCOUNT");
+    }
+
+    let http = Arc::new(TokenCheckingHttp {
+        expected_fresh: fresh_token.clone(),
+        seen_auth: std::sync::Mutex::new(Vec::new()),
+        always_401: false,
+    });
+    let client =
+        CodexLoginClient::from_parts(stale_token.clone(), "acct".into(), "gpt-test", "sess", None)
+            .with_http_client(Arc::clone(&http) as Arc<dyn HttpClient>)
+            .with_retry_config(fast_retry_config(3))
+            .with_local_auth_reload(true);
+    let forked = client.fork_for_session("child").expect("fork");
+
+    let response = client
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect("401 must hot-reload fresh local auth token and succeed");
+    assert_eq!(response.text(), "refreshed-ok");
+    assert_eq!(http.seen_auth.lock().unwrap().len(), 2);
+
+    // Forked sibling immediately uses the updated token on its first call.
+    let child_response = forked
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect("forked client shares refreshed token");
+    assert_eq!(child_response.text(), "refreshed-ok");
+    assert_eq!(http.seen_auth.lock().unwrap().len(), 3);
+
+    // If the refreshed token ALSO gets 401, single-shot reload stops after 2 attempts.
+    let always_fail_http = Arc::new(TokenCheckingHttp {
+        expected_fresh: fresh_token,
+        seen_auth: std::sync::Mutex::new(Vec::new()),
+        always_401: true,
+    });
+    let err = CodexLoginClient::from_parts(stale_token, "acct".into(), "gpt-test", "sess", None)
+        .with_http_client(Arc::clone(&always_fail_http) as Arc<dyn HttpClient>)
+        .with_retry_config(fast_retry_config(5))
+        .with_local_auth_reload(true)
+        .complete(&[Message::user("go")], None, &[])
+        .await
+        .expect_err("second 401 must fail closed");
+    assert_eq!(
+        err.downcast_ref::<crate::llm::NonRetryableLlmError>()
+            .and_then(crate::llm::NonRetryableLlmError::status),
+        Some(401)
+    );
+    assert_eq!(always_fail_http.seen_auth.lock().unwrap().len(), 2);
+
+    unsafe {
+        match prev_asterx_home {
+            Some(v) => std::env::set_var("ASTERX_HOME", v),
+            None => std::env::remove_var("ASTERX_HOME"),
+        }
+        match prev_disable {
+            Some(v) => std::env::set_var("ASTER_DISABLE_CODEX_ACCOUNT", v),
+            None => std::env::remove_var("ASTER_DISABLE_CODEX_ACCOUNT"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn codex_concurrent_streams_isolate_terminal_sse_errors_and_disable_redundant_fallback() {
+    struct ConcurrentCodexHttp {
+        call_index: std::sync::atomic::AtomicUsize,
+        overflow_gate: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl HttpClient for ConcurrentCodexHttp {
+        async fn post(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::HttpResponse> {
+            unreachable!()
+        }
+
+        async fn post_streaming(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::StreamingHttpResponse> {
+            let idx = self
+                .call_index
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if idx == 0 {
+                let gate = Arc::clone(&self.overflow_gate);
+                let stream = futures::stream::once(async move {
+                    gate.notified().await;
+                    Ok(bytes::Bytes::from_static(
+                        b"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too long\"}}}\n\n",
+                    ))
+                });
+                Ok(crate::llm::StreamingHttpResponse {
+                    status: 200,
+                    retry_after: None,
+                    byte_stream: Box::pin(stream),
+                    error_body: String::new(),
+                })
+            } else {
+                let wire = format!(
+                    "data: {}\n\ndata: {}\n\n",
+                    json!({"type":"response.output_text.delta","delta":"sibling-ok"}),
+                    json!({"type":"response.completed","response":{"id":"resp-sibling","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}})
+                );
+                Ok(crate::llm::StreamingHttpResponse {
+                    status: 200,
+                    retry_after: None,
+                    byte_stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from(
+                        wire,
+                    ))])),
+                    error_body: String::new(),
+                })
+            }
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let client = Arc::new(codex_client(Arc::new(ConcurrentCodexHttp {
+        call_index: std::sync::atomic::AtomicUsize::new(0),
+        overflow_gate: Arc::clone(&gate),
+    })));
+    assert!(
+        !client.has_distinct_non_streaming_fallback(),
+        "Codex Responses must not trigger redundant Leg-2 same-protocol fallback"
+    );
+
+    // Open Stream A (will fail with context_length_exceeded after Stream B opens & completes)
+    let mut rx_a = client
+        .complete_streaming(
+            &[Message::user("stream-a")],
+            None,
+            &[],
+            CancellationToken::new(),
+        )
+        .await
+        .expect("stream A opened");
+
+    // Concurrently run Stream B on the SAME unforked CodexLoginClient instance.
+    let res_b = client
+        .complete(&[Message::user("stream-b")], None, &[])
+        .await
+        .expect("stream B must succeed concurrently");
+    assert_eq!(res_b.text(), "sibling-ok");
+
+    // Release Stream A's SSE error frame and drain to EOF.
+    gate.notify_one();
+    while rx_a.recv().await.is_some() {}
+
+    let err_a = client
+        .take_last_stream_error()
+        .expect("stream B must not clobber stream A's terminal SSE error");
+    assert_eq!(
+        err_a
+            .downcast_ref::<crate::llm::NonRetryableLlmError>()
+            .map(crate::llm::NonRetryableLlmError::recovery_kind),
+        Some(crate::llm::LlmErrorRecoveryKind::ContextOverflow)
+    );
+}

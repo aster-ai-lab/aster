@@ -225,20 +225,20 @@ enum XtAdvance {
 pub(super) async fn filter_with_fragment_wait(
     xt_filter: &mut XtversionFilter,
     mut raw_events: Vec<TimedInputEvent>,
-    input_rx: &mut tokio::sync::mpsc::UnboundedReceiver<TimedInputEvent>,
+    input_rx: &mut tokio::sync::mpsc::Receiver<TimedInputEvent>,
 ) -> Vec<TimedInputEvent> {
     raw_events = xt_filter.filter(raw_events);
     let hold_deadline = Instant::now() + XT_MAX_HOLD;
     while xt_filter.holding() {
-        if Instant::now() > hold_deadline {
+        if Instant::now() > hold_deadline
+            || raw_events.len() >= super::event_loop::INPUT_BATCH_CAPACITY
+        {
             raw_events.extend(xt_filter.resolve_dead_hold());
             break;
         }
         match tokio::time::timeout(XT_FRAGMENT_TIMEOUT, input_rx.recv()).await {
             Ok(Some(ev)) => {
-                let mut more = vec![ev];
-                super::event_loop::drain_immediate(&mut more, input_rx);
-                raw_events.extend(xt_filter.filter(more));
+                raw_events.extend(xt_filter.filter(vec![ev]));
             }
             _ => {
                 raw_events.extend(xt_filter.resolve_dead_hold());
@@ -322,6 +322,7 @@ mod tests {
 
     fn press_mods(code: KeyCode, modifiers: KeyModifiers) -> TimedInputEvent {
         TimedInputEvent {
+            _paste_charge: None,
             event: Event::Key(KeyEvent {
                 code,
                 modifiers,
@@ -375,10 +376,12 @@ mod tests {
         let mut filter = XtversionFilter::with_armed(true);
         let events = vec![
             TimedInputEvent {
+                _paste_charge: None,
                 event: press(KeyCode::Esc).event,
                 arrived_at: start,
             },
             TimedInputEvent {
+                _paste_charge: None,
                 event: Event::Resize(80, 24),
                 arrived_at: resize_at,
             },
@@ -403,6 +406,7 @@ mod tests {
         events.insert(
             4,
             TimedInputEvent {
+                _paste_charge: None,
                 event: Event::Resize(80, 24),
                 arrived_at: resize_at,
             },
@@ -424,6 +428,7 @@ mod tests {
         let tail = reply.split_off(2);
         let mut events = reply;
         events.push(TimedInputEvent {
+            _paste_charge: None,
             event: Event::Resize(80, 24),
             arrived_at: start,
         });
@@ -577,10 +582,12 @@ mod tests {
         let focus_at = test_instant() + Duration::from_millis(4);
         let mut first = a.to_vec();
         first.push(TimedInputEvent {
+            _paste_charge: None,
             event: Event::Resize(80, 24),
             arrived_at: resize_at,
         });
         first.push(TimedInputEvent {
+            _paste_charge: None,
             event: Event::FocusGained,
             arrived_at: focus_at,
         });

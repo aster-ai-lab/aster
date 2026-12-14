@@ -612,6 +612,7 @@ impl OpenAiClient {
             let url = join_chat_completions_url(&self.base_url, &self.chat_completions_path);
             let request_headers = self.request_headers();
 
+            let reset_budget = crate::llm::http::TransientResetBudget::new();
             let response = crate::retry::with_retry_cancellable(
                 &self.retry_config,
                 &cancel_token,
@@ -621,6 +622,7 @@ impl OpenAiClient {
                     let request_headers = request_headers.clone();
                     let request = &request;
                     let cancel_token = cancel_token.clone();
+                    let reset_budget = &reset_budget;
                     async move {
                         let headers = request_headers
                             .iter()
@@ -658,15 +660,7 @@ impl OpenAiClient {
                             }
                             Err(e) => {
                                 tracing::error!("HTTP error: {e:?}");
-                                if crate::llm::http::is_retryable_http_failure(&e) {
-                                    AttemptOutcome::Retryable {
-                                        status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                                        body: format!("network error: {e}"),
-                                        retry_after: None,
-                                    }
-                                } else {
-                                    AttemptOutcome::Fatal(e)
-                                }
+                                reset_budget.classify_transport_error(e, &self.retry_config, None)
                             }
                         }
                     }

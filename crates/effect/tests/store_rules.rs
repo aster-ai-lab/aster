@@ -90,6 +90,7 @@ fn assert_append_rules(log: &dyn LogStore, jsonl: Option<&Path>) {
         .append("thread-1", &[message("hi")], None)
         .expect("replay");
     assert_eq!(first, second);
+    assert_eq!(log.append("thread-1", &[], None).unwrap(), first);
     let stored = log.read("thread-1").unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].seq, 1);
@@ -100,12 +101,23 @@ fn assert_append_rules(log: &dyn LogStore, jsonl: Option<&Path>) {
 
     let error = log.append("thread-1", &[message("no")], None).unwrap_err();
     assert_eq!(error, ActorError::DuplicateFact { key: "m1".into() });
+    let mut new = message("new");
+    new.key = "m2".into();
+    let error = log
+        .append("thread-1", &[new.clone(), message("hi")], None)
+        .unwrap_err();
+    assert_eq!(error, ActorError::DuplicateFact { key: "m1".into() });
     let stored = log.read("thread-1").unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].payload, serde_json::json!({ "text": "hi" }));
     if let (Some(path), Some(before)) = (jsonl, before.as_ref()) {
         assert_eq!(&std::fs::read(path).unwrap(), before);
     }
+    let appended = log.append("thread-1", &[new], Some("infer:1:0")).unwrap();
+    assert_eq!(&appended[..1], first.as_slice());
+    assert_eq!(appended[1].seq, 2);
+    assert_eq!(appended[1].cause.as_deref(), Some("infer:1:0"));
+    assert_eq!(log.read("thread-1").unwrap(), appended);
 }
 
 fn assert_bad_thread_ids(log: &dyn LogStore, dir: Option<&Path>) {
@@ -146,6 +158,56 @@ fn identical_append_is_a_noop_and_changed_payload_is_duplicate() {
     let bad_dir = RemovedDir::new("bad-thread");
     let bad = aster_effect::FileLog::open(&bad_dir.0).unwrap();
     assert_bad_thread_ids(&bad, Some(&bad_dir.0));
+}
+
+#[test]
+fn cut_log_preserves_existing_digests_for_json_and_record_boundaries() {
+    let facts = [
+        fact(
+            1,
+            "user.message",
+            "中文/alpha",
+            None,
+            serde_json::json!({"text": "UTF-8 星🌟\n\"\\", "values": [true, false, null, 2, -3, 1.25]}),
+        ),
+        fact(
+            9001,
+            "tool.result",
+            "read:beta",
+            Some("infer:1:0"),
+            serde_json::json!({"a": "buffer boundary\n".repeat(300), "z": {"quoted": "\u{0001}"}}),
+        ),
+        fact(
+            u64::MAX,
+            "turn.complete",
+            "last",
+            Some(""),
+            serde_json::Value::Null,
+        ),
+    ];
+    let expected = [
+        (
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ),
+        (
+            1,
+            "44674bfb02737bc5f3164ebd98f6055b2d39c05a609c8adff445256ebf34d666",
+        ),
+        (
+            9001,
+            "ae93087fef48aa562d75180409a6425d96919b2bab2566b4be452b0dd2f149ef",
+        ),
+        (
+            u64::MAX,
+            "8b82d772d66f59c525f757d1e3b672e603cdc98a9d378020a14cf4229b766803",
+        ),
+    ];
+    for (size, (seq, digest)) in expected.into_iter().enumerate() {
+        let cut = cut_log(&facts[..size]);
+        assert_eq!(cut.seq, seq);
+        assert_eq!(cut.digest, digest);
+    }
 }
 
 #[test]

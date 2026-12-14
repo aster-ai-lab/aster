@@ -6,7 +6,7 @@ fn goal_setup_reports_progress_and_resumes_after_cancellation() {
 }
 
 #[test]
-#[ignore = "holds a provider request for the 120-second interactive setup deadline"]
+#[ignore = "holds a provider request for the configured 120-second setup deadline"]
 fn goal_setup_deadline_returns_control_and_preserves_the_goal() {
     interrupt_planning(false);
 }
@@ -52,7 +52,10 @@ fn interrupt_planning(cancel: bool) {
     let config = write_acl(&home, &workspace, &format!("http://{addr}/v1"));
     let source = std::fs::read_to_string(&config).unwrap();
     std::fs::write(&config, source + "\nmemory { llm_extraction = false }\n").unwrap();
-    let owned = child_env(&binaries::acp_binary(), &config, &home);
+    let mut owned = child_env(&binaries::acp_binary(), &config, &home);
+    if !cancel {
+        owned.push(("ASTER_GOAL_PLANNING_MAX_TIMEOUT_MS".into(), "120000".into()));
+    }
     let env: Vec<_> = owned
         .iter()
         .filter(|(key, _)| key != "ASTER_ACP_AGENT_BIN")

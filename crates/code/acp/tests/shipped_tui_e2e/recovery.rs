@@ -13,6 +13,9 @@ const CRASH_COMMAND: &str = "if test -f first.pid; then printf \"%s\\n\" \"$$\" 
 const CRASH_CHANGED_COMMAND: &str =
     "printf \"%s\\n\" \"$$\" > blocked-changed.pid; printf changed >> interrupted.txt";
 const CRASH_JUSTIFICATION: &str = "Inject interruption after writing the synthetic marker";
+const HISTORY_CASE: &str = "TOOL-HISTORY-REPLAY-ORACLE";
+const HISTORY_RESULT: &str = "TOOL-HISTORY-OUTPUT-b37e";
+const HISTORY_DONE: &str = "TOOL-HISTORY-TURN-COMPLETED";
 
 pub(super) fn response(
     request: &serde_json::Value,
@@ -29,6 +32,7 @@ pub(super) fn response(
                     || content == CRASH_FOLLOWUP_SAME
                     || content == CRASH_FOLLOWUP_CHANGED
                     || content == CRASH_FOLLOWUP_OTHER
+                    || content == HISTORY_CASE
                     || BASH_CASES.contains(&content)
             })
     })?;
@@ -37,6 +41,13 @@ pub(super) fn response(
     }
     let turn = serde_json::Value::Array(messages[start..].to_vec());
     let case = messages[start]["content"].as_str().unwrap();
+    if case == HISTORY_CASE {
+        return Some(if turn.to_string().contains(HISTORY_RESULT) {
+            reply_text(HISTORY_DONE, streaming)
+        } else {
+            reply_tool("read", r#"{"file_path":"history.txt"}"#, state, streaming)
+        });
+    }
     if case == CRASH_FOLLOWUP_READ {
         if messages[start..]
             .iter()
@@ -143,6 +154,61 @@ pub(super) fn response(
     ))
 }
 
+#[test]
+fn shipped_tui_finds_historical_tool_output_after_reopening() {
+    let root = tempfile::tempdir().expect("history fixture");
+    let workspace = root.path().join("workspace");
+    let home = root.path().join("home");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(workspace.join("history.txt"), format!("{HISTORY_RESULT}\n")).unwrap();
+    let (addr, _) = spawn_mock(&workspace.join("unused"), &workspace.join("unused-late"));
+    let config = write_acl(&home, &workspace, &format!("http://{addr}/v1"));
+    let owned = child_env(&binaries::acp_binary(), &config, &home);
+    let env: Vec<_> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let binary = tui_binary();
+    let cwd = workspace.to_str().unwrap();
+    let mut pty = open_pty(&binary, &["--cwd", cwd, "--fullscreen"], &env, &workspace);
+    pty.wait_for_frame(Duration::from_secs(45));
+    pty.type_text(HISTORY_CASE);
+    pty.enter();
+    pty.wait_for(HISTORY_DONE, Duration::from_secs(30));
+    let info = pty.open_session_info(Duration::from_secs(15));
+    let session = session_id_from_screen(&info);
+    assert!(!session.is_empty(), "{info}");
+    pty.focus_composer();
+    pty.type_text("/quit");
+    pty.enter();
+    assert!(pty.child.wait().unwrap().success());
+    drop(pty);
+    assert!(log_text(&workspace).contains(HISTORY_RESULT));
+
+    let mut reopened = open_pty(
+        &binary,
+        &["--cwd", cwd, "--fullscreen", "--resume", &session],
+        &env,
+        &workspace,
+    );
+    reopened.wait_for(HISTORY_DONE, Duration::from_secs(30));
+    reopened.focus_composer();
+    reopened.type_text(&format!("/find {HISTORY_RESULT}"));
+    reopened.enter();
+    let found = reopened.wait_for("1/1", Duration::from_secs(6));
+    assert!(
+        found.lines().any(|line| {
+            line.contains(&format!("search: {HISTORY_RESULT}")) && line.trim_end().ends_with("1/1")
+        }),
+        "{found}"
+    );
+    reopened.focus_composer();
+    reopened.type_text("/quit");
+    reopened.enter();
+    assert!(reopened.child.wait().unwrap().success());
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn shipped_agent_reloads_a_write_without_a_terminal_receipt() {
     crash_after_write(false).await;
@@ -179,8 +245,9 @@ fn cleanup_verified_crash_child(pid_file: &Path) {
         && pgid == pid
         && (cmd.contains("sleep 25") || cmd.contains("interrupted.txt"))
     {
+        // procps kill can truncate a negative group operand without the option terminator.
         let _ = std::process::Command::new("kill")
-            .args(["-TERM", &format!("-{pgid}")])
+            .args(["-TERM", "--", &format!("-{pgid}")])
             .status();
     }
 }

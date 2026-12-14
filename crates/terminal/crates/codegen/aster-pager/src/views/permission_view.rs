@@ -12,6 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::theme::Theme;
@@ -53,24 +54,31 @@ impl PatternEditState {
     pub fn insert_char(&mut self, ch: char) {
         self.buffer.insert(self.cursor, ch);
         self.cursor += ch.len_utf8();
+        // Insertion can join the clusters on either side of the cursor.
+        self.cursor = self
+            .buffer
+            .grapheme_indices(true)
+            .map(|(offset, _)| offset)
+            .find(|&offset| offset >= self.cursor)
+            .unwrap_or(self.buffer.len());
         self.dirty = true;
     }
 
     pub fn backspace(&mut self) {
-        if let Some(ch) = self
-            .buffer
-            .get(..self.cursor)
-            .and_then(|s| s.chars().next_back())
-        {
-            self.cursor -= ch.len_utf8();
-            self.buffer.remove(self.cursor);
+        let end = self.cursor;
+        self.move_left();
+        if self.cursor != end {
+            self.buffer.replace_range(self.cursor..end, "");
             self.dirty = true;
         }
     }
 
     pub fn delete(&mut self) {
-        if self.cursor < self.buffer.len() {
-            self.buffer.remove(self.cursor);
+        let start = self.cursor;
+        self.move_right();
+        if self.cursor != start {
+            self.buffer.replace_range(start..self.cursor, "");
+            self.cursor = start;
             self.dirty = true;
         }
     }
@@ -79,9 +87,9 @@ impl PatternEditState {
         if let Some(ch) = self
             .buffer
             .get(..self.cursor)
-            .and_then(|s| s.chars().next_back())
+            .and_then(|s| s.graphemes(true).next_back())
         {
-            self.cursor -= ch.len_utf8();
+            self.cursor -= ch.len();
         }
     }
 
@@ -89,9 +97,9 @@ impl PatternEditState {
         if let Some(ch) = self
             .buffer
             .get(self.cursor..)
-            .and_then(|s| s.chars().next())
+            .and_then(|s| s.graphemes(true).next())
         {
-            self.cursor += ch.len_utf8();
+            self.cursor += ch.len();
         }
     }
 
@@ -844,13 +852,23 @@ fn render_pattern_editor_line(
         return;
     }
 
-    let chars: Vec<char> = edit.buffer.chars().collect();
-    let cursor_idx = edit
-        .buffer
-        .get(..edit.cursor)
-        .map(|s| s.chars().count())
-        .unwrap_or(0);
-    let start = (cursor_idx + 1).saturating_sub(window);
+    let Some(before_cursor) = edit.buffer.get(..edit.cursor) else {
+        return;
+    };
+    let at_cursor = edit.buffer[edit.cursor..]
+        .graphemes(true)
+        .next()
+        .unwrap_or(" ");
+    let budget_before_cursor = window.saturating_sub(at_cursor.width().max(1));
+    let mut left_width = 0;
+    let mut start = edit.cursor;
+    for (offset, grapheme) in before_cursor.grapheme_indices(true).rev() {
+        left_width += grapheme.width();
+        if left_width > budget_before_cursor {
+            break;
+        }
+        start = offset;
+    }
 
     let text_style = Style::default().fg(theme.text_primary);
     // Accent-colored block on RGB themes; reverse video on the bandless
@@ -861,20 +879,30 @@ fn render_pattern_editor_line(
         Style::default().fg(theme.bg_light).bg(theme.accent_user)
     };
 
-    let end = (start + window).min(chars.len());
-    let mut col: u16 = 0;
-    for (offset, ch) in chars.get(start..end).unwrap_or(&[]).iter().enumerate() {
-        let idx = start + offset;
-        let style = if idx == cursor_idx {
+    let mut col = 0;
+    for (offset, grapheme) in edit.buffer[start..].grapheme_indices(true) {
+        let width = grapheme.width();
+        if col + width > window {
+            if start + offset == edit.cursor {
+                buf.set_span(text_x + col as u16, y, &Span::styled(" ", caret_style), 1);
+            }
+            break;
+        }
+        let style = if start + offset == edit.cursor {
             caret_style
         } else {
             text_style
         };
-        buf.set_span(text_x + col, y, &Span::styled(ch.to_string(), style), 1);
-        col += 1;
+        buf.set_span(
+            text_x + col as u16,
+            y,
+            &Span::styled(grapheme, style),
+            width as u16,
+        );
+        col += width;
     }
-    if cursor_idx >= chars.len() && (col as usize) < window {
-        buf.set_span(text_x + col, y, &Span::styled(" ", caret_style), 1);
+    if edit.cursor == edit.buffer.len() && col < window {
+        buf.set_span(text_x + col as u16, y, &Span::styled(" ", caret_style), 1);
     }
 }
 

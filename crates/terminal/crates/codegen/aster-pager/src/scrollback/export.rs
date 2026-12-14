@@ -12,63 +12,72 @@ use super::{RenderBlock, ToolCallBlock};
 /// under a single header. Thinking / system / subagent / credit / etc. blocks are skipped.
 pub fn render_blocks_to_markdown<'a>(blocks: impl IntoIterator<Item = &'a RenderBlock>) -> String {
     let mut out = String::new();
-    let mut last_was_agent = false;
-    let mut in_tools_section = false;
+    let mut encoder = MarkdownTranscriptEncoder::default();
+    for block in blocks {
+        encoder.append(block, &mut out);
+    }
+    let trimmed_len = out.trim_end().len();
+    out.truncate(trimmed_len);
+    out
+}
 
-    for b in blocks {
-        match b {
+#[derive(Default)]
+pub(crate) struct MarkdownTranscriptEncoder {
+    last_was_agent: bool,
+    in_tools_section: bool,
+}
+
+impl MarkdownTranscriptEncoder {
+    pub(crate) fn append(&mut self, block: &RenderBlock, out: &mut String) {
+        match block {
             RenderBlock::UserPrompt(u) => {
-                if in_tools_section {
+                if self.in_tools_section {
                     out.push('\n');
-                    in_tools_section = false;
+                    self.in_tools_section = false;
                 }
                 out.push_str("## User\n\n");
-                out.push_str(&u.copy_text());
+                out.push_str(&u.text);
                 out.push_str("\n\n");
-                last_was_agent = false;
+                self.last_was_agent = false;
             }
             RenderBlock::AgentMessage(a) => {
-                if !last_was_agent {
-                    if in_tools_section {
+                if !self.last_was_agent {
+                    if self.in_tools_section {
                         out.push('\n');
-                        in_tools_section = false;
+                        self.in_tools_section = false;
                     }
                     out.push_str("## Assistant\n\n");
                 }
                 // Prefer raw source Markdown for fidelity in the exported .md
-                out.push_str(&a.copy_text(true));
+                a.content().with_source(|source| out.push_str(source));
                 out.push_str("\n\n");
-                last_was_agent = true;
+                self.last_was_agent = true;
             }
             RenderBlock::ToolCall(tc) => {
-                if !in_tools_section {
+                if !self.in_tools_section {
                     out.push_str("## Tools\n\n");
-                    in_tools_section = true;
+                    self.in_tools_section = true;
                 }
                 out.push_str("- ");
                 out.push_str(&tool_summary(tc));
                 out.push('\n');
-                last_was_agent = false;
+                self.last_was_agent = false;
             }
             RenderBlock::GoalStatus(goal) => {
-                if in_tools_section {
+                if self.in_tools_section {
                     out.push('\n');
-                    in_tools_section = false;
+                    self.in_tools_section = false;
                 }
                 out.push_str("## Goal\n\n");
                 out.push_str(goal.text());
                 out.push_str("\n\n");
-                last_was_agent = false;
+                self.last_was_agent = false;
             }
             // Skip all non-conversation chrome: Thinking, System, SessionEvent, BgTask, Subagent, Btw, Stub, etc
-            // A skipped Thinking block leaves `last_was_agent` set, so agent messages around it share one header
+            // A skipped Thinking block leaves `self.last_was_agent` set, so agent messages around it share one header
             _ => {}
         }
     }
-
-    let trimmed_len = out.trim_end().len();
-    out.truncate(trimmed_len);
-    out
 }
 
 fn tool_summary(tc: &ToolCallBlock) -> String {

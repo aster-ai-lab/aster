@@ -144,6 +144,25 @@ struct TurnQueue {
     priority_done: tokio::sync::Notify,
     cancel_all_epoch: std::sync::atomic::AtomicU64,
     active_prompt: std::sync::atomic::AtomicBool,
+    queued: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+struct QueuedPromptGuard<'a> {
+    queue: &'a TurnQueue,
+    prompt_id: String,
+}
+
+impl Drop for QueuedPromptGuard<'_> {
+    fn drop(&mut self) {
+        let mut queued = self
+            .queue
+            .queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pos) = queued.iter().position(|(id, _)| id == &self.prompt_id) {
+            queued.remove(pos);
+        }
+    }
 }
 
 struct ActivePromptGuard<'a> {
@@ -182,6 +201,35 @@ impl TurnQueue {
 
     fn is_locked(&self) -> bool {
         self.lock.try_lock().is_err()
+    }
+
+    fn register_queued(
+        &self,
+        prompt_id: String,
+        text: String,
+    ) -> (QueuedPromptGuard<'_>, Vec<(String, String)>) {
+        let snapshot = {
+            let mut queued = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            queued.push((prompt_id.clone(), text));
+            queued.clone()
+        };
+        (
+            QueuedPromptGuard {
+                queue: self,
+                prompt_id,
+            },
+            snapshot,
+        )
+    }
+
+    fn queued_snapshot(&self) -> Vec<(String, String)> {
+        self.queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn is_prompt_active(&self) -> bool {
@@ -330,7 +378,7 @@ impl InflightSessionLoads {
     fn publish(&self, session_id: &str) {
         let open = self.open.lock().unwrap_or_else(|err| err.into_inner());
         if let Some(sender) = open.get(session_id) {
-            let _ = sender.send(true);
+            sender.send_replace(true);
         }
     }
 
@@ -764,6 +812,8 @@ pub struct AsterCodeAgent {
     first_run_config: bool,
     #[cfg(test)]
     goal_planning_idle_timeout_override: Option<std::time::Duration>,
+    #[cfg(test)]
+    goal_transient_recovery_delay_override: Option<std::time::Duration>,
 }
 
 fn model_picker_label(provider_name: &str, display_name: &str) -> String {
@@ -838,12 +888,20 @@ impl AsterCodeAgent {
             first_run_config: false,
             #[cfg(test)]
             goal_planning_idle_timeout_override: None,
+            #[cfg(test)]
+            goal_transient_recovery_delay_override: None,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_goal_planning_idle_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.goal_planning_idle_timeout_override = Some(timeout);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_goal_transient_recovery_delay(mut self, delay: std::time::Duration) -> Self {
+        self.goal_transient_recovery_delay_override = Some(delay);
         self
     }
 
@@ -1352,6 +1410,18 @@ mod lifecycle_tests;
 #[cfg(test)]
 mod inflight_session_load_tests {
     use super::InflightSessionLoads;
+
+    #[tokio::test]
+    async fn late_session_info_observes_publication_before_replay_finishes() {
+        let loads = InflightSessionLoads::new();
+        let loading = loads.begin("sess-a").expect("load owns the slot");
+        loading.ready();
+
+        tokio::time::timeout(std::time::Duration::ZERO, loads.wait("sess-a"))
+            .await
+            .expect("published session must be visible while the load guard remains active");
+        assert!(loads.begin("sess-a").is_err());
+    }
 
     #[test]
     fn concurrent_begin_for_same_session_fails_closed() {

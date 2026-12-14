@@ -4,7 +4,7 @@
 use super::*;
 use crate::unattended::result::{
     classify_failure, persist_result, ExecutionDeadline, ExecutionPhase, RetryableExternalFailure,
-    RunProgress, TerminalReason,
+    RunProgress, TerminalReason, ToolEffectUnresolvedFailure,
 };
 use crate::unattended::{
     bind_continuation, first_prompt, host_admission_step, host_verification_report,
@@ -93,7 +93,14 @@ impl AsterCodeAgent {
             {
                 Ok(acp::PromptResponse::new(acp::StopReason::EndTurn))
             }
-            Some(error) => Err(agent_failure_error(&format!("{error:#}"))),
+            Some(error) => {
+                if let Some(unresolved) = crate::unattended::result::unresolved_tool_effect(&error)
+                {
+                    Err(turn::reconciliation_error(unresolved))
+                } else {
+                    Err(agent_failure_error(&format!("{error:#}")))
+                }
+            }
         }
     }
 
@@ -219,6 +226,9 @@ impl AsterCodeAgent {
                 continue;
             }
             budget.provider_failures = 0;
+            if let Some(unresolved) = facts.reconciliation.clone() {
+                return Err(ToolEffectUnresolvedFailure(unresolved).into());
+            }
             if unattended.goal_continuation {
                 if facts
                     .last_error
@@ -409,8 +419,8 @@ impl AsterCodeAgent {
         if let Some(run_id) = run_id {
             facts.provider_failure = session.run_provider_failure(&run_id).await;
         }
-        progress.phase = ExecutionPhase::Joining;
         if let Some(failure) = &join_failure {
+            progress.phase = ExecutionPhase::Joining;
             progress.remember_error(failure);
             facts.failed = true;
         }

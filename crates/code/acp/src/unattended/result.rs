@@ -29,6 +29,31 @@ pub(crate) enum TerminalReason {
     ProviderExhausted,
     RetryableExternal,
     DeadlineExceeded,
+    ToolEffectUnresolved,
+}
+
+#[derive(Debug)]
+pub(crate) struct ToolEffectUnresolvedFailure(
+    pub(crate) aster_core::harness_loop::ToolEffectUnresolved,
+);
+
+impl std::fmt::Display for ToolEffectUnresolvedFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
+impl std::error::Error for ToolEffectUnresolvedFailure {}
+
+pub(crate) fn unresolved_tool_effect(
+    error: &anyhow::Error,
+) -> Option<&aster_core::harness_loop::ToolEffectUnresolved> {
+    if let Some(wrapped) = error.downcast_ref::<ToolEffectUnresolvedFailure>() {
+        return Some(&wrapped.0);
+    }
+    error
+        .chain()
+        .find_map(|source| source.downcast_ref::<aster_core::harness_loop::ToolEffectUnresolved>())
 }
 
 #[derive(Debug)]
@@ -176,6 +201,7 @@ impl RunProgress {
             || error
                 .downcast_ref::<crate::goal::GoalContinuationStopped>()
                 .is_some()
+            || unresolved_tool_effect(error).is_some()
         {
             // A recoverable tool error from an earlier slice must not hide
             // the host's terminal refusal to continue this unfinished goal.
@@ -342,6 +368,12 @@ pub(crate) fn classify_failure(
         return (
             ExecutionResultOutcomeV1::TimedOut,
             TerminalReason::DeadlineExceeded,
+        );
+    }
+    if unresolved_tool_effect(error).is_some() {
+        return (
+            ExecutionResultOutcomeV1::Failed,
+            TerminalReason::ToolEffectUnresolved,
         );
     }
     if error

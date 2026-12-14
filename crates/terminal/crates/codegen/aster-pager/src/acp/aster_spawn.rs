@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 
@@ -191,6 +192,44 @@ struct ChildGenerationOutcome {
 const SIDECAR_CLOSE_GRACE: Duration = Duration::from_secs(15);
 const SIDECAR_CANCEL_CLOSE_GRACE: Duration = Duration::from_secs(5);
 
+#[derive(Clone)]
+struct NotificationBacklog {
+    messages: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+}
+
+impl Default for NotificationBacklog {
+    fn default() -> Self {
+        Self {
+            messages: Arc::new(Semaphore::new(256)),
+            bytes: Arc::new(Semaphore::new(128 * 1024 * 1024)),
+        }
+    }
+}
+
+impl NotificationBacklog {
+    async fn reserve(
+        &self,
+        bytes: usize,
+    ) -> std::io::Result<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
+        let closed = |_| std::io::Error::other("ACP notification backlog closed");
+        let message = self
+            .messages
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(closed)?;
+        // The wire reader rejects single frames over 64 MiB.
+        let bytes = self
+            .bytes
+            .clone()
+            .acquire_many_owned(bytes as u32)
+            .await
+            .map_err(closed)?;
+        Ok((message, bytes))
+    }
+}
+
 struct SidecarGroupGuard(Option<Arc<aster_tty_utils::ProcessGroup>>);
 
 impl SidecarGroupGuard {
@@ -219,6 +258,7 @@ async fn run_child_generation(
     arguments: &[std::ffi::OsString],
     bridge_cancel: &CancellationToken,
     outbound_tx: AcpClientTx,
+    backlog: NotificationBacklog,
     child_rx: tokio::sync::mpsc::UnboundedReceiver<AcpAgentMessage>,
     heartbeat: Option<(
         Duration,
@@ -286,12 +326,12 @@ async fn run_child_generation(
     let last_activity_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let activity_cb = Arc::clone(&last_activity_ms);
     let notification_tx = gw_tx.clone();
-    let incoming = LineBufferedRead::spawn_local_filter(
+    let incoming = LineBufferedRead::spawn_local_waiting_filter(
         aster_acp_lib::RetryTransientRead::new(child_stdout.compat()),
         move |line| {
             let elapsed_ms = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
             activity_cb.store(elapsed_ms, std::sync::atomic::Ordering::Relaxed);
-            forward_wire_notification(line, &notification_tx)
+            forward_wire_notification(line, &notification_tx, &backlog)
         },
     );
     let gen_tasks: Rc<RefCell<Vec<tokio::task::AbortHandle>>> = Rc::new(RefCell::new(Vec::new()));
@@ -481,6 +521,7 @@ fn spawn_bridge(
                     &arguments,
                     &bridge_cancel,
                     agent_channel.tx,
+                    NotificationBacklog::default(),
                     agent_channel.rx,
                     None,
                     || {},
@@ -576,6 +617,7 @@ pub(crate) fn spawn_supervised_bridge(
             let local = tokio::task::LocalSet::new();
             local.block_on(&rt, async move {
                 let outbound_tx = agent_channel.tx;
+                let backlog = NotificationBacklog::default();
                 let mut client_rx = agent_channel.rx;
                 let active_child_tx: Rc<
                     RefCell<Option<tokio::sync::mpsc::UnboundedSender<AcpAgentMessage>>>,
@@ -646,6 +688,7 @@ pub(crate) fn spawn_supervised_bridge(
                         &arguments,
                         &bridge_cancel,
                         outbound_tx.clone(),
+                        backlog.clone(),
                         child_rx,
                         heartbeat,
                         move || {
@@ -782,7 +825,11 @@ struct WireNotification<'a> {
     params: Option<&'a RawValue>,
 }
 
-fn forward_wire_notification(line: &[u8], gateway: &AcpGatewaySender<acp::AgentSide>) -> bool {
+fn forward_wire_notification(
+    line: &[u8],
+    gateway: &AcpGatewaySender<acp::AgentSide>,
+    backlog: &NotificationBacklog,
+) -> Option<impl Future<Output = std::io::Result<()>> + Send + use<>> {
     // The RPC connection dispatches notifications on spawned callbacks but
     // resolves responses inline. Enqueue notifications while reading their
     // frames so a prompt response cannot overtake its own updates.
@@ -792,18 +839,36 @@ fn forward_wire_notification(line: &[u8], gateway: &AcpGatewaySender<acp::AgentS
         params,
     }) = serde_json::from_slice(line)
     else {
-        return false;
+        return None;
     };
-    match <acp::ClientSide as acp::Side>::decode_notification(&method, params) {
-        Ok(acp::AgentNotification::SessionNotification(update)) => {
-            gateway.forward_fire_and_forget(update);
-        }
-        Ok(acp::AgentNotification::ExtNotification(update)) => {
-            gateway.forward_fire_and_forget(update);
-        }
-        _ => return false,
+    let notification = <acp::ClientSide as acp::Side>::decode_notification(&method, params).ok()?;
+    if !matches!(
+        notification,
+        acp::AgentNotification::SessionNotification(_) | acp::AgentNotification::ExtNotification(_)
+    ) {
+        return None;
     }
-    true
+
+    let bytes = line.len();
+    let backlog = backlog.clone();
+    let gateway = gateway.clone();
+    Some(async move {
+        let budget = backlog.reserve(bytes).await?;
+        let applied = match notification {
+            acp::AgentNotification::SessionNotification(update) => {
+                gateway.forward_with_completion(update)
+            }
+            acp::AgentNotification::ExtNotification(update) => {
+                gateway.forward_with_completion(update)
+            }
+            _ => unreachable!(),
+        };
+        tokio::task::spawn_local(async move {
+            let _ = applied.await;
+            drop(budget);
+        });
+        Ok(())
+    })
 }
 
 const STDERR_TAIL_LIMIT: usize = 2048;
