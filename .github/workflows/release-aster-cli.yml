@@ -155,7 +155,7 @@ jobs:
           path: ${{ env.CLI_ASSET_NAME }}
           if-no-files-found: error
 
-  # macOS CLI binaries only. Process isolation is ksandbox-in-Core; no sandbox
+  # macOS CLI binaries only. Shell execution uses Core's built-in host runner; no sandbox
   # companions ship inside aster-cli archives.
   build-macos-bins:
     needs: preflight

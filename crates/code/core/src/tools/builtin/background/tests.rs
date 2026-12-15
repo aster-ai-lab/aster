@@ -175,9 +175,9 @@ async fn assert_native_start_is_unsupported(
     assert!(owned.session.close().await.unwrap().is_clean());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[tokio::test]
-async fn native_macos_background_runs_under_ksandbox() {
+async fn native_local_background_runs_and_settles_cleanly() {
     let owned = TestRun::native();
     let tool = BackgroundTool::default();
     assert!(owned
@@ -186,15 +186,9 @@ async fn native_macos_background_runs_under_ksandbox() {
         .as_ref()
         .unwrap()
         .supports_background_execution());
-    let output = start(
-        &tool,
-        &owned.ctx,
-        "ksandbox-bg",
-        "printf '%s' ok > sentinel",
-    )
-    .await;
+    let output = start(&tool, &owned.ctx, "local-bg", "printf '%s' ok > sentinel").await;
     assert!(output.success, "{}", output.content);
-    let task = task(&tool, &owned.ctx, "ksandbox-bg");
+    let task = task(&tool, &owned.ctx, "local-bg");
     wait_settled(&task).await;
     assert!(task.failure().is_none(), "{:?}", task.failure());
     assert_eq!(
@@ -204,50 +198,46 @@ async fn native_macos_background_runs_under_ksandbox() {
     owned.close().await;
 }
 
-#[cfg(target_os = "macos")]
 #[tokio::test]
-async fn macos_native_background_scan_refusal_closes_run_without_starting_command() {
-    use std::os::unix::fs::PermissionsExt;
+async fn typed_native_pre_spawn_refusal_closes_background_run_without_starting_command() {
+    struct RefusingNativeSandbox;
 
-    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
-    impl Drop for RestorePermissions {
-        fn drop(&mut self) {
-            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+    #[async_trait]
+    impl BashSandbox for RefusingNativeSandbox {
+        fn supports_background_execution(&self) -> bool {
+            true
         }
+
+        async fn exec_command(&self, _: &str, _: &str) -> anyhow::Result<SandboxOutput> {
+            unreachable!("background tool uses exec()")
+        }
+
+        async fn exec(
+            &self,
+            _request: SandboxCommandRequest,
+        ) -> anyhow::Result<SandboxExecutionOutput> {
+            Err(crate::sandbox::native::native_pre_spawn_refused(
+                anyhow::anyhow!("pre-spawn admission refused"),
+            ))
+        }
+
+        async fn shutdown(&self) {}
     }
 
-    let owned = TestRun::native();
+    let owned = TestRun::new(Some(Arc::new(RefusingNativeSandbox)));
     let workspace = owned.workspace.path();
-    assert!(std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(workspace)
-        .status()
-        .unwrap()
-        .success());
-    // Keep the independent Git observation readable while the sandbox scan refuses.
-    std::fs::write(workspace.join(".gitignore"), "denied-scan-entry/\n").unwrap();
-    let denied = workspace.join("denied-scan-entry");
-    std::fs::create_dir(&denied).unwrap();
-    let original = std::fs::metadata(&denied).unwrap().permissions();
-    let _restore = RestorePermissions(denied.clone(), original);
-    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(
-        std::fs::read_dir(&denied).unwrap_err().kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
-
     let tool = BackgroundTool::default();
     let result = start(
         &tool,
         &owned.ctx,
-        "scan-refusal",
-        "printf started > scan-refusal-sentinel",
+        "pre-spawn-refusal",
+        "printf started > pre-spawn-refusal-sentinel",
     )
     .await;
     assert!(result.success, "{}", result.content);
-    let task = task(&tool, &owned.ctx, "scan-refusal");
+    let task = task(&tool, &owned.ctx, "pre-spawn-refusal");
     wait_settled(&task).await;
-    assert!(!workspace.join("scan-refusal-sentinel").exists());
+    assert!(!workspace.join("pre-spawn-refusal-sentinel").exists());
     assert!(task.failure().is_none(), "{:?}", task.failure());
     let terminal = owned
         .facts()
@@ -888,75 +878,6 @@ async fn failed_command_still_records_and_folds_workspace_changes() {
     );
     assert!(ledger.paths().any(|path| path == "changed.txt"));
     assert!(!ledger.has_open_children());
-    owned.close().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn native_background_denies_outside_and_control_metadata_writes() {
-    let owned = TestRun::native();
-    let outside = tempfile::tempdir().unwrap();
-    let external = outside.path().join("host-leak");
-    let tool = BackgroundTool::default();
-    let command = format!(
-        "printf 'sandbox-ready\n'; printf leaked > {}; printf protected > .aster/host-leak",
-        shell_words::quote(external.to_str().unwrap())
-    );
-    let output = start(&tool, &owned.ctx, "denied", &command).await;
-    assert!(output.success, "{}", output.content);
-    let task = task(&tool, &owned.ctx, "denied");
-    wait_settled(&task).await;
-    assert!(task.failure().is_none(), "{:?}", task.failure());
-    assert!(!external.exists());
-    assert!(
-        owned
-            .facts()
-            .iter()
-            .any(|fact| fact.payload["line"] == "sandbox-ready"),
-        "the sandboxed shell must run before its denial counts as evidence"
-    );
-    assert!(!owned.workspace.path().join(".aster/host-leak").exists());
-    assert!(owned
-        .facts()
-        .iter()
-        .any(|fact| fact.payload["event"] == "exited" && fact.payload["exit_code"] != 0));
-    owned.close().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn native_background_denies_ungranted_network_egress() {
-    let owned = TestRun::native();
-    assert!(
-        std::path::Path::new("/usr/bin/curl").is_file(),
-        "network proof requires the real curl executable"
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let tool = BackgroundTool::default();
-    let command = format!(
-        "printf 'sandbox-ready\n'; /usr/bin/curl --noproxy '*' --connect-timeout 1 --max-time 2 http://127.0.0.1:{port}/"
-    );
-    let output = start(&tool, &owned.ctx, "network-denied", &command).await;
-    assert!(output.success, "{}", output.content);
-    let task = task(&tool, &owned.ctx, "network-denied");
-    wait_settled(&task).await;
-    assert!(task.failure().is_none(), "{:?}", task.failure());
-    assert!(owned
-        .facts()
-        .iter()
-        .any(|fact| fact.payload["line"] == "sandbox-ready"));
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), listener.accept())
-            .await
-            .is_err()
-    );
-    let terminal = owned
-        .facts()
-        .into_iter()
-        .find(|fact| fact.payload["event"] == "exited")
-        .unwrap();
-    assert_eq!(terminal.payload["exit_code"], 7);
     owned.close().await;
 }
 

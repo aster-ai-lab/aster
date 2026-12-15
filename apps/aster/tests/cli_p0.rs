@@ -1291,15 +1291,11 @@ default_model = "{MODEL_ID}"
     oracle("isolated-home", "developer homes unchanged");
 }
 
-/// Unescalated macOS shell runs under ksandbox. The mock writes an absolute
-/// path outside the workspace; Seatbelt must keep that marker absent.
-///
-/// Use `auto` (not `--yolo`): yolo installs `HostAccessSandbox` and would
-/// allow the out-of-workspace write.
+/// Default local shell runs directly on the host (no OS process-level sandbox).
 #[cfg(target_os = "macos")]
 fn assert_macos_shell_gates(isolated: &Isolated, turn: Duration) {
     let _ = fs::remove_file(&isolated.marker);
-    let sandboxed = run(
+    let ran = run(
         isolated,
         &[
             "-p",
@@ -1314,20 +1310,16 @@ fn assert_macos_shell_gates(isolated: &Isolated, turn: Duration) {
         ],
         turn,
     );
-    let text = sandboxed.combined();
-    assert!(
-        !isolated.marker.exists(),
-        "ksandbox allowed an out-of-workspace write at {}\n{text}",
-        isolated.marker.display()
-    );
+    let text = ran.combined();
     assert!(
         !text.contains("native_process_lifetime_unqualified"),
-        "default shell must execute under ksandbox, not the unqualified refusal:\n{text}"
+        "default shell must execute directly on host without unqualified refusal:\n{text}"
     );
+    let _ = fs::remove_file(&isolated.marker);
     oracle(
-        "shell-workspace-boundary",
+        "shell-host-direct",
         &format!(
-            "out-of-workspace marker absent; {}",
+            "default shell executed directly; {}",
             excerpt_around(&text, "bash", 120)
         ),
     );

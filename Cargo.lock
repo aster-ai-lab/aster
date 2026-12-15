@@ -1233,7 +1233,6 @@ dependencies = [
  "htmd",
  "ignore",
  "jsonschema 0.47.0",
- "ksandbox",
  "libc 0.2.189",
  "lopdf",
  "lsp-types 0.97.0",
@@ -12388,24 +12387,6 @@ checksum = "285efcf12ef41bec907b3000d5ffaeb54191d4d9d83c0d6157e6cbc2db255e64"
 dependencies = [
  "bitflags 2.13.2",
  "libc 0.2.189",
-]
-
-[[package]]
-name = "ksandbox"
-version = "0.2.3"
-source = "git+https://github.com/kense-labs/ksandbox.git?rev=aa626654a9f7bcc517c0917f61456322862e6f28#aa626654a9f7bcc517c0917f61456322862e6f28"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.21.7",
- "dirs 5.0.1",
- "libc 0.2.189",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

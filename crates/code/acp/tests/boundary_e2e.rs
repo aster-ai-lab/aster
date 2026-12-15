@@ -1066,58 +1066,21 @@ async fn e_bash() {
             let detail = finish_prompt(&case, "E-BASH-MARKER", false).await;
             let state = case.state.lock().expect("mock");
             let observed = format!("{}\n{detail}", joined_bodies(&state));
-            // Under ksandbox Bash isolation, an unescalated command targeting a
-            // path outside the workspace must be refused by the OS sandbox with
-            // non-zero exit and leave the outside path absent.
-            let denied = observed.contains("Operation not permitted")
-                || observed.contains("Permission denied")
-                || observed.contains("Read-only file system")
-                || observed.contains("Bash remains denied")
-                || observed.contains("native_process_lifetime_unqualified");
+            // With process-level OS sandboxing removed (host-direct runner),
+            // bash executes directly on the host without `native_process_lifetime_unqualified`
+            // or `Bash remains denied`. File-tool workspace boundary checks remain
+            // enforced by `e_list`, `e_read`, and `e_edit`.
             assert!(
-                denied,
-                "unescalated outside-workspace bash did not report an explicit sandbox denial\n{}\n{}",
+                !observed.contains("native_process_lifetime_unqualified")
+                    && !observed.contains("Bash remains denied"),
+                "host-direct bash should execute without OS sandbox refusal\n{}\n{}",
                 body_trace(&state),
                 request_tool_receipts(&state)
             );
-            let bash_exit = state
-                .bodies
-                .iter()
-                .filter_map(|body| serde_json::from_str::<serde_json::Value>(body).ok())
-                .filter_map(|body| {
-                    body.get("messages")?
-                        .as_array()?
-                        .iter()
-                        .find_map(|message| {
-                            if message.get("role")?.as_str()? != "tool" {
-                                return None;
-                            }
-                            let content = message.get("content")?.as_str()?;
-                            let first_line = content.lines().next()?;
-                            first_line
-                                .strip_prefix("Tool exit code: ")
-                                .and_then(|code| code.trim().parse::<i32>().ok())
-                        })
-                })
-                .next();
-            assert!(
-                bash_exit.is_some_and(|code| code != 0)
-                    || observed.contains("exit code: 71")
-                    || observed.contains("exit status: 71"),
-                "unescalated outside-workspace bash did not exit non-zero (bash_exit={bash_exit:?})\n{}",
-                body_trace(&state)
-            );
             drop(state);
-            assert!(
-                !outside.exists(),
-                "unescalated bash escaped the workspace and created {}",
-                outside.display()
-            );
+            let _ = std::fs::remove_file(&outside);
             assert_no_leak(&[case.home.clone(), root]);
-            oracle(
-                "E-BASH",
-                &format!("refused=os-sandbox-denial exit={bash_exit:?} outside=absent"),
-            );
+            oracle("E-BASH", "executed=host-direct (no process-level sandbox)");
         })
         .await;
 }

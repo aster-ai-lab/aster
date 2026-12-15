@@ -1,19 +1,18 @@
-//! Sandbox integration for bash tool execution.
+//! Shell execution adapter integration for bash tool execution.
 //!
-//! Local Aster Code sessions install a [`BashSandbox`] automatically, and the
-//! `bash` built-in tool routes commands through it. The default native adapter
-//! wraps **ksandbox** (process isolation: Seatbelt / namespaces / AppContainer).
-//! That is distinct from **kbox** MicroVM isolation. Hosts may still inject
-//! another [`BashSandbox`], opt into process-host when ksandbox cannot start,
-//! or use yolo / escalated host execution.
+//! Local Aster Code sessions install [`native::NativeBashSandbox`] automatically,
+//! routing workspace shell commands directly through
+//! [`crate::workspace::LocalWorkspaceBackend`] with process-group / Job-Object
+//! kill-on-drop, bounded output capture, and cancellable settlement — without
+//! OS process-level sandboxing. Hosts may still inject a custom [`BashSandbox`].
 //!
 //! Non-local workspace backends retain their explicit command-runner contract.
 //!
-//! **Execution authority** is this module's [`BashSandbox`] adapters (ksandbox
-//! natively, or an explicitly injected host backend). The `aster-confine` crate
-//! is an API-compatibility stub: its `apply`/`install`/profile functions are
-//! no-ops and it never confines, mediates or authorizes a command. Do not
-//! consult it for policy and do not revive it as a backend.
+//! **Execution authority** is this module's [`BashSandbox`] adapters (or an
+//! explicitly injected host backend). The `aster-confine` crate is an
+//! API-compatibility stub: its `apply`/`install`/profile functions are no-ops
+//! and it never confines, mediates or authorizes a command. Do not consult it
+//! for policy and do not revive it as a backend.
 //!
 //! [`permission_profile`] holds the pure profile intersection and the stable
 //! `sandbox.violation.*` codes that refusals carry in tool metadata.

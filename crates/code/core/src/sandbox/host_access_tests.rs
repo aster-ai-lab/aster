@@ -71,7 +71,7 @@ async fn yolo_runs_actual_host_tools_and_git_while_normal_keeps_its_sandbox() {
     #[cfg(target_os = "macos")]
     assert!(output.content.contains("Darwin"));
     let normal = base.with_run_governance(Some(Arc::new(policy_for_posture("default"))), None);
-    assert!(normal.sandbox.as_ref().unwrap().is_isolated());
+    assert!(!normal.sandbox.as_ref().unwrap().is_isolated());
     assert!(Arc::ptr_eq(normal.sandbox.as_ref().unwrap(), &sandbox));
     assert!(yolo
         .sandbox

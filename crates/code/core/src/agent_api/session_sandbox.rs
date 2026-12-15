@@ -1,4 +1,8 @@
-//! Default process-isolation binding for local sessions.
+//! Default local shell execution binding for sessions.
+//!
+//! Commands run directly on the local host via [`NativeBashSandbox`] (backed by
+//! `LocalWorkspaceBackend` with process-group kill-on-drop and bounded output
+//! capture), without OS process-level sandboxing.
 
 use super::SessionOptions;
 use crate::sandbox::process_host::ProcessHostBashSandbox;
@@ -10,20 +14,16 @@ use std::sync::Arc;
 /// initialize (Harbor / Terminal-Bench containers without bubblewrap).
 pub const ALLOW_PROCESS_HOST_SANDBOX_ENV: &str = "ASTER_ALLOW_PROCESS_HOST_SANDBOX";
 
-/// Bind the built-in ksandbox native adapter before capabilities are assembled
+/// Bind the built-in local host command runner before capabilities are assembled
 /// so the top-level Bash tool, workflows, and delegated child runs all inherit
-/// the same process-isolation boundary.
+/// the same workspace command runner.
 ///
 /// A host-provided sandbox remains authoritative. Non-local workspace services
 /// retain their own command runner because they do not expose a local root. If
-/// ksandbox cannot initialize on this host, the default remains fail-closed
+/// the local workspace cannot be initialized, the default remains fail-closed
 /// (`UnavailableDefaultSandbox`) unless the host opts into
 /// [`SessionOptions::with_allow_process_host_sandbox`] /
-/// [`ALLOW_PROCESS_HOST_SANDBOX_ENV`], which installs a process-host runner
-/// suitable when an outer container already isolates the job. The fallback
-/// only ever serves a deny posture: a mediated request degrades to
-/// unavailable (with an error-level log) rather than silently dropping the
-/// mediation the host asked for.
+/// [`ALLOW_PROCESS_HOST_SANDBOX_ENV`].
 pub(super) fn install_default_local_sandbox(workspace: &Path, opts: &mut SessionOptions) {
     if opts.sandbox_handle.is_some() {
         return;
@@ -73,9 +73,8 @@ pub(crate) fn select_default_local_sandbox(
     allow_process_host: bool,
     native: anyhow::Result<crate::sandbox::native::NativeBashSandbox>,
 ) -> Arc<dyn BashSandbox> {
-    // Default path: ksandbox NativeSandbox via NativeBashSandbox. process-host
-    // remains an explicit outer-container opt-in when construction fails.
-    // MicroVM isolation (kbox) is orthogonal and not wired here.
+    // Default path: direct local host execution via NativeBashSandbox.
+    // Process-level OS sandboxing is disabled.
     let _ = local_root;
     match native {
         Ok(sandbox) => Arc::new(sandbox),
@@ -97,7 +96,7 @@ pub(crate) fn select_default_local_sandbox(
                 let message = format!(
                     "the default Aster native sandbox is unavailable for '{}': {error:#}; the \
                      process-host fallback was NOT installed because it cannot honor the \
-                     requested '{}' network posture — fix the ksandbox backend or drop \
+                     requested '{}' network posture — fix the workspace runner or drop \
                      the mediated posture",
                     local_root.display(),
                     requested.as_str(),
@@ -225,7 +224,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_native_adapter_executes_via_ksandbox() {
+    async fn default_native_adapter_executes_directly_on_host() {
         let workspace = tempfile::tempdir().unwrap();
         let native = crate::sandbox::native::NativeBashSandbox::new(workspace.path()).unwrap();
         let sandbox = select_default_local_sandbox(
@@ -237,21 +236,19 @@ mod tests {
         let output = sandbox
             .exec_command("printf session-ok", "/workspace")
             .await
-            .expect("default native adapter must execute via ksandbox");
+            .expect("default local adapter must execute directly on host");
         assert_eq!(output.exit_code, 0);
         assert_eq!(output.stdout, "session-ok");
     }
 
     #[tokio::test]
-    async fn installed_default_sandbox_enforces_workspace_and_aster_boundary() {
+    async fn installed_default_sandbox_runs_directly_without_process_isolation() {
         let workspace = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let external = outside.path().join("host-leak");
         let mut opts = SessionOptions::new();
         install_default_local_sandbox(workspace.path(), &mut opts);
         let sandbox = opts.sandbox_handle.as_ref().expect("default sandbox");
-        assert!(sandbox.is_isolated());
-        assert!(sandbox.policy_digest().is_some());
+        assert!(!sandbox.is_isolated());
+        assert!(sandbox.supports_background_execution());
 
         let ok = sandbox
             .exec_command("printf boundary-ok > in-workspace.txt", "/workspace")
@@ -262,29 +259,5 @@ mod tests {
             std::fs::read_to_string(workspace.path().join("in-workspace.txt")).unwrap(),
             "boundary-ok"
         );
-
-        let denied_aster = sandbox
-            .exec_command("printf leak > .aster/host-leak", "/workspace")
-            .await
-            .expect("aster deny command starts");
-        assert_ne!(denied_aster.exit_code, 0, "stderr={}", denied_aster.stderr);
-        assert!(!workspace.path().join(".aster/host-leak").exists());
-
-        let denied_external = sandbox
-            .exec_command(
-                &format!(
-                    "printf leak > {}",
-                    shell_words::quote(external.to_str().unwrap())
-                ),
-                "/workspace",
-            )
-            .await
-            .expect("external deny command starts");
-        assert_ne!(
-            denied_external.exit_code, 0,
-            "stderr={}",
-            denied_external.stderr
-        );
-        assert!(!external.exists());
     }
 }

@@ -2086,12 +2086,12 @@ async fn lifetime_refusal_text_without_the_type_stays_a_tool_error() {
 }
 
 #[tokio::test]
-#[cfg(target_os = "macos")]
-async fn macos_native_ksandbox_executes_workspace_writes() {
+#[cfg(unix)]
+async fn native_host_direct_bash_executes_workspace_writes() {
     let tool = BashTool;
     let temp = tempfile::tempdir().unwrap();
     let sandbox = crate::sandbox::native::NativeBashSandbox::new(temp.path()).unwrap();
-    let sentinel = temp.path().join("ksandbox-ran");
+    let sentinel = temp.path().join("host-direct-ran");
     let ctx = ToolContext::new(temp.path().to_path_buf()).with_sandbox(Arc::new(sandbox));
     let result = tool
         .execute(
@@ -2101,33 +2101,53 @@ async fn macos_native_ksandbox_executes_workspace_writes() {
             &ctx,
         )
         .await
-        .expect("macOS ksandbox bash is a completed tool result");
+        .expect("host-direct bash is a completed tool result");
     assert!(result.success, "{}", result.content);
     assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "started");
 }
 
 #[tokio::test]
-#[cfg(target_os = "macos")]
-async fn macos_native_workspace_scan_refusal_settles_without_starting_command() {
-    use std::os::unix::fs::PermissionsExt;
+async fn typed_native_pre_spawn_refusal_settles_without_starting_command() {
+    struct TogglePreSpawnSandbox {
+        refuse: std::sync::atomic::AtomicBool,
+    }
 
-    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
-    impl Drop for RestorePermissions {
-        fn drop(&mut self) {
-            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+    #[async_trait::async_trait]
+    impl crate::sandbox::BashSandbox for TogglePreSpawnSandbox {
+        async fn exec_command(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> anyhow::Result<crate::sandbox::SandboxOutput> {
+            unreachable!("bash tool uses exec_cancellable")
         }
+
+        async fn exec(
+            &self,
+            _: crate::sandbox::SandboxCommandRequest,
+        ) -> anyhow::Result<crate::sandbox::SandboxExecutionOutput> {
+            if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::sandbox::native::native_pre_spawn_refused(
+                    anyhow::anyhow!("typed pre-spawn refusal"),
+                ));
+            }
+            Ok(crate::sandbox::SandboxExecutionOutput {
+                stdout: "recovered".to_string(),
+                stderr: String::new(),
+                exit_code: 0,
+                timed_out: false,
+            })
+        }
+
+        async fn shutdown(&self) {}
     }
 
     let temp = tempfile::tempdir().unwrap();
-    let denied = temp.path().join("denied-scan-entry");
-    std::fs::create_dir(&denied).unwrap();
-    let sandbox = crate::sandbox::native::NativeBashSandbox::new(temp.path()).unwrap();
-    let ctx = ToolContext::new(temp.path().to_path_buf()).with_sandbox(Arc::new(sandbox));
-    let original = std::fs::metadata(&denied).unwrap().permissions();
-    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let _restore = RestorePermissions(denied.clone(), original);
-    let error = std::fs::read_dir(&denied).expect_err("fixture must deny the workspace scan");
-    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    let sandbox = Arc::new(TogglePreSpawnSandbox {
+        refuse: std::sync::atomic::AtomicBool::new(true),
+    });
+    let ctx = ToolContext::new(temp.path().to_path_buf())
+        .with_sandbox(Arc::clone(&sandbox) as Arc<dyn crate::sandbox::BashSandbox>);
 
     let sentinel = temp.path().join("scan-refusal-sentinel");
     let result = BashTool
@@ -2136,30 +2156,27 @@ async fn macos_native_workspace_scan_refusal_settles_without_starting_command() 
             &ctx,
         )
         .await
-        .expect("a policy-compile scan refusal is a settled non-execution");
+        .expect("a typed pre-spawn refusal is a settled non-execution");
     assert!(!result.success);
     assert!(
-        result
-            .content
-            .contains("failed to scan native sandbox workspace"),
+        result.content.contains("typed pre-spawn refusal"),
         "{}",
         result.content
     );
-    let metadata = result.metadata.expect("scan refusal metadata");
+    let metadata = result.metadata.expect("pre-spawn refusal metadata");
     assert_eq!(metadata["command_started"], false);
     assert!(metadata.get("observation_incomplete").is_none());
     assert!(!sentinel.exists());
 
-    drop(_restore);
+    sandbox
+        .refuse
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     let recovered = BashTool
-        .execute(
-            &serde_json::json!({"command": "printf recovered > scan-refusal-sentinel"}),
-            &ctx,
-        )
+        .execute(&serde_json::json!({"command": "printf recovered"}), &ctx)
         .await
-        .expect("the same sandbox remains usable after a scan refusal");
+        .expect("the same sandbox remains usable after a pre-spawn refusal");
     assert!(recovered.success, "{}", recovered.content);
-    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "recovered");
+    assert_eq!(recovered.content, "recovered");
 }
 
 #[tokio::test]
@@ -2614,7 +2631,7 @@ exit 1
     committer.await.unwrap();
     assert!(result.success, "{result:?}");
     let metadata = result.metadata.as_ref().unwrap();
-    assert_eq!(metadata["sandboxed"], true, "{metadata}");
+    assert_eq!(metadata["sandboxed"], false, "{metadata}");
     let paths = changed_path_list(result.metadata.as_ref());
     eprintln!("ORACLE sandboxed-readonly-no-write-paths={paths:?}");
     assert!(
@@ -2669,7 +2686,7 @@ git check-ignore -q -- guest.txt || true
     committer.await.unwrap();
     assert!(result.success, "{result:?}");
     let metadata = result.metadata.as_ref().unwrap();
-    assert_eq!(metadata["sandboxed"], true, "{metadata}");
+    assert_eq!(metadata["sandboxed"], false, "{metadata}");
     let paths = changed_path_list(result.metadata.as_ref());
     eprintln!("ORACLE sandboxed-readonly-git-paths={}", paths.join(","));
     assert!(

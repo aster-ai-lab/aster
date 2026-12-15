@@ -137,8 +137,7 @@ aster-durable-memory = {path = "../../memory"}
 aster-common = {path = "../../common"}
 aster-effect = {path = "../../effect"}
 # Process-isolation boundary for BashSandbox (Seatbelt / namespaces / AppContainer).
-# Pinned public kense-labs/ksandbox — not kbox (MicroVM).
-ksandbox = { git = "https://github.com/kense-labs/ksandbox.git", rev = "aa626654a9f7bcc517c0917f61456322862e6f28" }
+# Local workspace path dependencies.
 
 [target.'cfg(unix)'.dependencies]
 libc = {workspace = true}

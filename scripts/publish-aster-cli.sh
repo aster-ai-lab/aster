@@ -135,7 +135,7 @@ printf '{"version":"%s","tag":"%s","assets":{"macos":{"name":"%s-macos.tar.gz","
 cat > notes.md <<EOF
 aster-cli v${version} — Core / ACP ${acp_version}
 
-Aster CLI ships the aster + aster-acp pair plus the offline Model2Vec embedding assets under embedding/. Process isolation uses the locked ksandbox dependency in Core, not companions or kbox MicroVM inside this archive.
+Aster CLI ships the aster + aster-acp pair plus the offline Model2Vec embedding assets under embedding/. Shell execution uses Core's built-in host runner without process-level sandboxing, sandbox companions, or kbox MicroVM.
 Each archive contains the locked release build of Aster ${version} and ACP ${acp_version} from this repository, with their shared BUILD_ID and SHA256SUMS. The binaries are unsigned.
 Linux glibc archives use 2.31: \`linux\` is x86_64 and \`linux-arm64\` is aarch64.
 When published, \`linux-musl\` and \`linux-musl-arm64\` are fully static pairs that need no host glibc; the installer prefers them, while \`aster update\` keeps the channel of the running binary.

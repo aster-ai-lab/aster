@@ -1,8 +1,7 @@
 //! Permission profile intersection and stable sandbox violation codes.
 //!
 //! This module is pure policy arithmetic. It starts no process and grants no
-//! authority: the only execution backend is the ksandbox-backed adapter in
-//! [`super::native`]. An intersection that cannot be proven fails closed with a
+//! authority: local command execution runs through [`super::native`]. An intersection that cannot be proven fails closed with a
 //! [`ProfileIntersectError`]; callers must refuse the request, never fall back
 //! to a wider profile.
 //!

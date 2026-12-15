@@ -1,5 +1,7 @@
 # Core and ACP 9.4.10 and Aster CLI 0.5.11
 
+- **Remove `ksandbox` Dependency & Process-Level OS Sandboxing**:
+  - Removed the external `kense-labs/ksandbox` git dependency from `aster-core` and replaced `NativeBashSandbox`'s OS process-level sandbox wrapper with Core's built-in cross-platform host runner (`LocalWorkspaceBackend`, preserving process-group / Job-Object kill-on-drop, bounded output capture, cancellable settlement, and background task execution without Seatbelt/bubblewrap/AppContainer).
 - **Background Task Timeout Settlement & Renewable Lifetime (#374)**:
   - Separate outer execution deadline expiry (`drop(execution)` under opted-in `BackendDropContract` + complete workspace observation) from unproven inner sandbox timeouts: clean outer deadline expiry now commits `BackgroundDisposition::TimedOut` with `ProcessSettlementBasis::BackendDropContract` (`process_settled: true`, `timed_out: true`, `output_complete: false`, `exit_code: null`), discharging both `background-evidence:<id>` and `workspace-child:<id>` without locking the session while keeping `observation_incomplete`, lost output facts, and inner sandbox timeouts strictly fail-closed (`Unproven`).
   - Add configurable `execution_timeout_ms` on `background start` (`1_000..=28_800_000` ms, default 1h, ceiling 8h), live `background extend` deadline renewal, `remaining_ms` + pre-expiry warning in `background tail`, and safe reuse of task names after a cleanly settled background task exits.

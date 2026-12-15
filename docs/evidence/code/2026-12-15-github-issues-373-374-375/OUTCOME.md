@@ -15,24 +15,35 @@
 3. **Issue #373 (`[ACP] 自动 verification 的父子超时冲突导致 tool_effect_unresolved 和 worker_join_failed`)**
    - Re-verified the existing hierarchical deadline, cancellation settlement, and unattended terminal classification fix (`TaskDeadlineSettlement.tla`, `deadline_formal_verification`, `task_deadline_settlement_regression`, and unattended ACP stdio E2E suites).
 
-## Verification Commands & Observed Results
+4. **Removal of `ksandbox` External Dependency & OS Process-Level Sandbox**
+   - Removed `kense-labs/ksandbox` from `crates/code/core/Cargo.toml` and `Cargo.lock` (verified zero `ksandbox` entries in `Cargo.lock`).
+   - Replaced `NativeBashSandbox` with Core's built-in cross-platform direct host runner (`LocalWorkspaceBackend`, preserving process-group / Job-Object kill-on-drop, bounded output capture, cancellable settlement, and background task execution without OS process-level sandboxing).
+   - Updated unit/E2E tests (`sandbox::`, `session_sandbox::`, `session_construction::`, `background::`, `bash::`, `pre_spawn::`, `boundary_e2e`, `cli_p0`) and release docs.
+
+## Verification Commands & Observed Results (Post-`ksandbox` Removal)
 
 | Check | Command | Observed Result |
 | --- | --- | --- |
+| Lockfile clean | `grep -q 'name = "ksandbox"' Cargo.lock` | Exit 1 (0 `ksandbox` entries) |
 | Format | `cargo fmt --all -- --check` | Pass |
 | Diff hygiene | `git diff --check` | Pass |
 | Release governance | `python3 tests/release_governance.py` | 20 passed, 0 failed |
 | Paired build | `cargo build --locked -p aster -p aster-acp` | Pass (`aster 0.5.11`, `aster-acp 9.4.10`) |
-| Clippy (`aster-core`, `aster-acp`) | `cargo clippy --locked -p aster-core --all-targets --no-deps` & `-p aster-acp` | Pass, 0 new warnings in touched files |
-| Background + Formal BFS (#374) | `cargo test --locked -p aster-core --lib "tools::builtin::background::"` | 37 passed, 0 failed (includes `timeout_formal_verification`: exhaustive BFS + adversarial cross-product) |
-| Stdio Settlement Formal BFS (#375) | `cargo test --locked -p aster-core --lib "fact_control::stdio_settlement_formal_verification::"` | 2 passed, 0 failed (exhaustive BFS + fact-log bisimulation) |
+| Clippy (`aster-core`, `aster-acp`) | `cargo clippy --locked -p aster-core --lib --no-deps` & `-p aster-acp --lib --no-deps` | Pass, 0 new warnings in touched files |
+| `aster` CLI P0 compile check | `cargo test --locked -p aster --test cli_p0 --no-run` | Pass |
+| Sandbox + Session Sandbox + Session Construction | `cargo test --locked -p aster-core --lib "sandbox::"` / `"agent_api::session_sandbox::"` / `"agent_api::tests::session_construction::"` | 43 + 5 + 22 passed, 0 failed |
+| Background + Formal BFS (#374) | `cargo test --locked -p aster-core --lib "tools::builtin::background::"` | 35 passed, 0 failed (includes `timeout_formal_verification`) |
+| Bash unit tests | `cargo test --locked -p aster-core --lib "tools::builtin::bash::tests::"` | 87 passed (86 + rerun of `bash_diff_and_show_do_not_take_a_parallel_commit`), 0 failed, 1 ignored |
+| Pre-spawn receipts | `cargo test --locked -p aster-core --lib "fact_control::receipts::tests::pre_spawn::"` | 8 passed, 0 failed |
+| Stdio Settlement Formal BFS (#375) | `cargo test --locked -p aster-core --lib "fact_control::stdio_settlement_formal_verification::"` | 2 passed, 0 failed |
 | Fact Receipts & Debt Fold | `cargo test --locked -p aster-core --lib "fact_control::receipts::tests::"` | 135 passed, 0 failed |
 | Effect Reconciliation Formal | `cargo test --locked -p aster-core --lib "fact_control::effect_reconciled::formal_verification::"` | 3 passed, 0 failed |
 | Task Deadline Formal (#373) | `cargo test --locked -p aster-core --lib "tools::task::deadline_formal_verification::"` | 2 passed, 0 failed |
 | Memory Retention Close Ordering | `cargo test --locked -p aster-core --lib "agent_api::conversation_runtime::memory_retention_tests::"` | 17 passed, 0 failed |
 | Task Deadline Regression (#373) | `cargo test --locked -p aster-core --test task_deadline_settlement_regression` | 3 passed, 0 failed |
 | ACP Unit Tests | `cargo test --locked -p aster-acp --lib "permission_state_tests::"` / `"host_methods::"` / `"unattended::"` | 9 + 18 + 36 passed, 0 failed |
-| ACP Stdio E2E (#373 & #375) | `cargo test --locked -p aster-acp --test session_lock_recovery_e2e` | 7 passed, 0 failed (includes graceful stdio EOF & hard `SIGKILL` mid-`never_replay` Bash E2E) |
+| ACP Stdio E2E (#373 & #375) | `cargo test --locked -p aster-acp --test session_lock_recovery_e2e` | 7 passed, 0 failed |
+| ACP Boundary E2E | `cargo test --locked -p aster-acp --test boundary_e2e` | 12 passed, 0 failed |
 | TUI PTY E2E | `cargo test --locked -p aster-acp --test tui_mouse_scroll_recovery_e2e` | 1 passed, 0 failed |
 
 ## Formal Artifacts
@@ -47,4 +58,4 @@
 - Linux and Windows runtime behavior were not natively executed on this macOS `arm64` host.
 - `tests/workspace_dependencies.py` requires Python 3.11+ (`tomllib`); this host only has system Python without `tomllib`.
 - Desktop/Studio UI issues (`#311`, `#324–#327`, `#335–#336`, `#338`, `#340`, `#347`, `#354–#358`) belong to `apps/studio` / `apps/desktop` submodules and are outside this main-repo Core/ACP/CLI change.
-- GitHub Actions release workflows depend on the locked `https://github.com/kense-labs/ksandbox.git` repository; see release status reported to the user.
+- Process-level OS sandboxing is intentionally disabled by user directive (`ksandbox` removed); shell commands execute directly on the host with process-group/Job-Object kill-on-drop and bounded output capture.

@@ -18,11 +18,7 @@ async fn test_local_session_installs_native_sandbox_by_default() {
     assert!(session.tool_context.sandbox.is_some());
 
     let sandbox = Arc::clone(session.tool_context.sandbox.as_ref().unwrap());
-    let digest = sandbox.policy_digest();
-    assert!(
-        digest.is_some(),
-        "ksandbox-backed default sandbox exposes a policy digest"
-    );
+    assert!(!sandbox.is_isolated());
     assert!(sandbox.supports_background_execution());
 
     #[cfg(not(windows))]
@@ -34,56 +30,7 @@ async fn test_local_session_installs_native_sandbox_by_default() {
         assert_eq!(output, "core-default-sandbox");
         let selected = session.tool_context.sandbox.as_ref().unwrap();
         assert!(Arc::ptr_eq(&sandbox, selected));
-        assert_eq!(selected.policy_digest(), digest);
     }
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn local_session_continues_after_a_native_workspace_scan_refusal() {
-    use std::os::unix::fs::PermissionsExt;
-
-    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
-    impl Drop for RestorePermissions {
-        fn drop(&mut self) {
-            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
-        }
-    }
-
-    let workspace = tempfile::tempdir().unwrap();
-    let denied = workspace.path().join("denied-scan-entry");
-    std::fs::create_dir(&denied).unwrap();
-    let agent = Agent::from_config(test_config()).await.unwrap();
-    let session = agent
-        .session_async(
-            workspace.path().display().to_string(),
-            Some(
-                SessionOptions::new()
-                    .with_memory(Arc::new(aster_durable_memory::InMemoryStore::new())),
-            ),
-        )
-        .await
-        .unwrap();
-    let original = std::fs::metadata(&denied).unwrap().permissions();
-    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o0)).unwrap();
-    let restore = RestorePermissions(denied.clone(), original);
-    assert_eq!(
-        std::fs::read_dir(&denied).unwrap_err().kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
-
-    let refused = session
-        .bash("printf must-not-run > scan-refusal-sentinel")
-        .await
-        .expect("the pre-start scan refusal is an observable tool failure");
-    assert!(refused.contains("failed to scan native sandbox workspace"));
-    assert!(!workspace.path().join("scan-refusal-sentinel").exists());
-
-    drop(restore);
-    let recovered = session.bash("printf next-turn-ok").await.unwrap();
-    assert_eq!(recovered, "next-turn-ok");
-    session.close().await;
-    agent.close().await;
 }
 
 #[tokio::test]

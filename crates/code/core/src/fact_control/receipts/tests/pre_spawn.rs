@@ -89,33 +89,53 @@ async fn a_shell_that_never_starts_does_not_block_a_later_tool() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[tokio::test]
-async fn native_workspace_scan_refusal_settles_receipt_and_allows_later_execution() {
-    use std::os::unix::fs::PermissionsExt;
+async fn native_pre_spawn_refusal_settles_receipt_and_allows_later_execution() {
+    struct TogglePreSpawnSandbox {
+        refuse: std::sync::atomic::AtomicBool,
+    }
 
-    struct RestorePermissions(std::path::PathBuf, std::fs::Permissions);
-    impl Drop for RestorePermissions {
-        fn drop(&mut self) {
-            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+    #[async_trait::async_trait]
+    impl crate::sandbox::BashSandbox for TogglePreSpawnSandbox {
+        async fn exec_command(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> anyhow::Result<crate::sandbox::SandboxOutput> {
+            unreachable!()
         }
+
+        async fn exec(
+            &self,
+            request: crate::sandbox::SandboxCommandRequest,
+        ) -> anyhow::Result<crate::sandbox::SandboxExecutionOutput> {
+            if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::sandbox::native::native_pre_spawn_refused(
+                    anyhow::anyhow!("typed pre-spawn refusal"),
+                ));
+            }
+            Ok(crate::sandbox::SandboxExecutionOutput {
+                stdout: format!("ran: {}", request.command),
+                stderr: String::new(),
+                exit_code: 0,
+                timed_out: false,
+            })
+        }
+
+        async fn shutdown(&self) {}
     }
 
     let root = tempfile::tempdir().unwrap();
-    let denied = root.path().join("denied-scan-entry");
-    std::fs::create_dir(&denied).unwrap();
-    let sandbox = crate::sandbox::native::NativeBashSandbox::new(root.path()).unwrap();
-    let (tools, _) = executor_tools_with(root.path(), Some(Arc::new(sandbox)));
-    let original = std::fs::metadata(&denied).unwrap().permissions();
-    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o0)).unwrap();
-    let restore = RestorePermissions(denied.clone(), original);
-    assert_eq!(
-        std::fs::read_dir(&denied).unwrap_err().kind(),
-        std::io::ErrorKind::PermissionDenied
+    let sandbox = Arc::new(TogglePreSpawnSandbox {
+        refuse: std::sync::atomic::AtomicBool::new(true),
+    });
+    let (tools, _) = executor_tools_with(
+        root.path(),
+        Some(Arc::clone(&sandbox) as Arc<dyn crate::sandbox::BashSandbox>),
     );
 
     let mut refused = request(
-        "native-scan-refusal",
+        "native-pre-spawn-refusal",
         json!({"command": "printf must-not-run > scan-refusal-sentinel"}),
     );
     refused.call.name = "bash".into();
@@ -142,9 +162,11 @@ async fn native_workspace_scan_refusal_settles_receipt_and_allows_later_executio
         .unwrap()
         .has_uncertain_tool_invocations());
 
-    drop(restore);
+    sandbox
+        .refuse
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     let mut next = request(
-        "native-after-scan-refusal",
+        "native-after-pre-spawn-refusal",
         json!({"command": "printf next-turn-ok"}),
     );
     next.call.name = "bash".into();
