@@ -293,7 +293,7 @@ class SiteTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nonlocal"):
             check_site(self.public)
         self.css.write_text(self.original_css, encoding="utf-8")
-        self.rewrite('./tenant/aster/logo.svg', '../../../private-source.svg')
+        self.rewrite('./tenant/aster/desktop.svg', '../../../private-source.svg')
         with self.assertRaisesRegex(ValueError, "escapes"):
             check_site(self.public)
         self.rewrite('</body>', '<svg><use href="https://cdn.example/sprite.svg#icon"></use></svg></body>')

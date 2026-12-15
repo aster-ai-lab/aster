@@ -16,7 +16,7 @@ const staticFiles = [
   'screenshots/tui-model.png', 'screenshots/tui-context.png', 'screenshots/tui-resume.png',
   'screenshots/tui-home.png',
   'fonts/ubuntu-latin-400-normal.woff2', 'fonts/ubuntu-latin-500-normal.woff2', 'fonts/ubuntu-latin-700-normal.woff2', 'fonts/Ubuntu-LICENSE.txt',
-  'tenant/aster/logo.svg', 'tenant/aster/mark-light.png', 'tenant/aster/favicon.png',
+  'tenant/aster/desktop.svg', 'tenant/aster/desktop-favicon.svg',
   'home.css', 'home.js', 'cosmic.js', 'transitions.css', 'legal/styles.css',
   'docs/styles.css', 'docs/harness-demo.css', 'docs/search.js',
 ];

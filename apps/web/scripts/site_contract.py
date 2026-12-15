@@ -117,9 +117,8 @@ FONT_FILES = (
     "fonts/Ubuntu-LICENSE.txt",
 )
 BRAND_FILES = (
-    "tenant/aster/logo.svg",
-    "tenant/aster/mark-light.png",
-    "tenant/aster/favicon.png",
+    "tenant/aster/desktop.svg",
+    "tenant/aster/desktop-favicon.svg",
 )
 LEGAL_FILES = (
     "terms/index.html",

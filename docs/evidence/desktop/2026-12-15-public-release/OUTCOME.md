@@ -43,3 +43,20 @@ upgrade to a future Desktop version was tested.
   1440 and 390 decoded all four images, switched all four tabs and verified the
   three DMG links, absence of Studio downloads and no horizontal overflow.
 - The five GitHub draft digests matched local release files before publication.
+
+## Public distribution and branding
+
+Anonymous HTTPS downloads of the five v0.7.0 assets matched local bytes.
+The public desktop-updates manifest signature verified against the public
+tarball. The previous desktop-stable endpoint returned HTTP 404 after the
+release was unpublished. GitHub Latest returned v0.7.0 and its CLI manifest
+matched aster-cli-stable. Refreshing the site snapshot from live GitHub
+metadata gave an identical file.
+
+The first Pages install failed on missing optional esbuild packages after a
+local npm 11.19 lockfile refresh. Regenerating with the workflow's npm 11.6.2
+reproduced the original lockfile exactly. An isolated npm 11.6.2 ci installed
+306 packages. The newer npm still expects two additional optional emnapi
+entries. Use the website's documented npm version. With the Desktop SVG and
+favicon copied byte for byte from Desktop, the site built 222 pages and
+`node --test tests/home.test.cjs tests/releases.test.mjs` passed all 21 tests.

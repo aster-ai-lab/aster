@@ -225,7 +225,7 @@ def check_home_page(root):
     for match in re.finditer(r"url\(\s*(['\"]?)(.*?)\1\s*\)", css, flags=re.I):
         local_url(match.group(2))
     required_assets = (set(HOME_FILES + SCREENSHOT_FILES + FONT_FILES) |
-                       {"tenant/aster/logo.svg", "tenant/aster/mark-light.png", "tenant/aster/favicon.png"}) - {"index.html"}
+                       {"tenant/aster/desktop.svg", "tenant/aster/desktop-favicon.svg"}) - {"index.html"}
     if not required_assets.issubset(seen_assets):
         missing = sorted(required_assets - seen_assets)
         raise ValueError(f"homepage does not reference required public assets: {missing}")
