@@ -6,3 +6,7 @@
 	path = plugins
 	url = https://github.com/aster-ai-lab/plugins.git
 	branch = main
+[submodule "desktop"]
+	path = apps/desktop
+	url = git@github.com:aster-ai-lab/desktop.git
+	branch = main
