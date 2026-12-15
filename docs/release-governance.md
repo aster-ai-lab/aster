@@ -9,7 +9,7 @@
 | Aster 桌面版 | `vX.Y.Z` | 桌面安装包；通用 `v*` 命名空间只属于 Aster 应用 |
 | Aster CLI | `aster-cli-vX.Y.Z` | 同源码构建的 `aster` 与 `aster-acp` 成对归档及 `latest.json` |
 | Core／ACP | `aster-acp-vX.Y.Z` | Core／ACP 源码版本与 ACP 平台归档；标签与归档前缀一致 |
-| 桌面滚动通道 | `desktop-stable` | `desktop-latest.json` 与桌面更新归档 |
+| 桌面滚动通道 | `desktop-updates` | `desktop-latest.json` 指向版本化的签名更新归档 |
 | CLI 滚动通道 | `aster-cli-stable` | 指向当前版本化 CLI Release 的 `latest.json` |
 
 历史标签 `a3s-code-v*` 与短暂使用的 `aster-v*`（Core／ACP）不再接收新发布；既有归档可按「已发布内容的修正」迁到 `aster-acp-v*`，且必须保持同一提交与同一 SHA-256。迁移完成后删除旧 Release 与旧 tag，不得并存两套同版本地址。
@@ -22,14 +22,14 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 ## 保留与清理
 
-每个产品线的**版本化** Release 默认只保留当前版与上一版（共 2 个），便于回滚；更早的版本化 Release 与对应 tag 应删除。滚动通道 tag（`desktop-stable`、`aster-cli-stable`）永久保留，但通道上的历史二进制同样只保留当前与上一版所引用的归档。
+每个产品线的**版本化** Release 默认只保留当前版与上一版（共 2 个），便于回滚；更早的版本化 Release 与对应 tag 应删除。滚动通道 tag（`desktop-updates`、`aster-cli-stable`）永久保留，但通道上的历史二进制同样只保留当前与上一版所引用的归档。
 
 | 保留 | 删除 |
 | --- | --- |
 | 当前与上一版 `vX.Y.Z`（桌面，含仓库 Latest） | 更早的桌面版本化 Release／tag |
 | 当前与上一版 `aster-cli-vX.Y.Z` | 更早的 CLI 版本化 Release／tag |
 | 当前与上一版 `aster-acp-vX.Y.Z` | 更早的 Core／ACP 版本化 Release／tag；全部 `a3s-code-v*`／`aster-v*`（Core／ACP） |
-| `desktop-stable`、`aster-cli-stable` 及各自当前清单 | 字面 tag／Release `latest`；通道内超出保留窗口的旧归档 |
+| `desktop-updates`、`aster-cli-stable` 及各自当前清单 | 字面 tag／Release `latest`；通道内超出保留窗口的旧归档 |
 
 清理顺序：先确认通道清单与仓库 Latest 仍指向保留窗口内的版本与 SHA-256，再删 Release，最后删远程 tag。清理后必须复核公开下载地址、Latest 归属和两个更新通道。
 
@@ -39,7 +39,7 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 - CLI 的 `aster` 与 `aster-acp` 必须从同一干净提交构建、验证并成对发布；归档同时携带共享 `BUILD_ID` 和 `SHA256SUMS`。
 - CLI Linux 归档按架构拆分：`linux` 为 x86_64，`linux-arm64` 为 aarch64；二者均以 glibc 2.31 为基线。同时发布静态 musl 配对归档 `linux-musl`（x86_64）与 `linux-musl-arm64`（aarch64）：两者与 glibc 归档来自同一提交、携带同一 `BUILD_ID`，但不依赖宿主机 glibc。发布前用 `tests/cli_musl.py` 验证两个二进制均无 `PT_INTERP`、动态依赖表与 `GLIBC_*` 引用，保留 RELRO 和不可执行栈，并真实启动 `--version`／`--help`。
 - `kylin-x86_64` 是银河麒麟桌面 V10 SP1 x86_64 的具名分发通道，不是第二种二进制：由 `release-aster-cli.yml` 从同一 `linux` 归档字节级复制产生，`publish-aster-cli.sh` 校验两者 SHA-256 相同，禁止在该名称下发布不同 ABI 或不同构建身份的产物。`scripts/install.sh` 在麒麟 x86_64 上优先选择该键，清单不含该键时回退 `linux`，以便继续安装旧版 Release。
-- 桌面版通过 `release-aster-desktop.yml` 构建并更新 `desktop-stable`；安装包版本与 Core／ACP 版本相互独立。
+- 桌面版从 `apps/desktop` 构建并更新 `desktop-updates`；安装包版本与 Core／ACP 版本相互独立。
 - Core／ACP 通过 `release-code.yml` 构建。只有 `aster-acp-vX.Y.Z` tag 可以触发该流程，tag 版本必须与两个 Cargo 包版本一致，并存在对应的 `crates/code/manual/RELEASE_X.Y.Z.md`。归档文件名使用同一前缀（`aster-acp-vX.Y.Z-<platform>.*`）。
 - Core／ACP 的 `linux` 归档保留 x86_64 glibc 构建作为兼容回退；`linux-musl` 与 `linux-musl-arm64` 分别是 x86_64、aarch64 的静态 musl 产物，不依赖宿主机 glibc。发布前必须验证产物没有 `PT_INTERP`、动态依赖表或 `GLIBC_*` 版本引用，保留 RELRO 和不可执行栈，并在对应架构的 Linux 上真实运行 `--version` 与 `--help`。
 - 不得从有未提交修改或未完成指定平台验证的工作树发布。发布记录必须能定位到准确源码提交。
@@ -75,34 +75,13 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 ### Aster 桌面版
 
-桌面运行组件的 AIX 兼容锁包含 `aster/aster-document`、`aster/aster-office` 和 `aster/aster-ocr`。OCR 包包含 ONNX Runtime。外部进程隔离沙箱独立分发。平台是发布变体，包 ID 保持一致。AIX 组件通过 `aster-ai-lab/plugins` 关联的 GitHub Packages（GHCR）发布，由受信 TUF 目录绑定 OCI manifest、AIX blob 和原生包摘要。轻量底座从已发布的组件锁（`ASTER_RUNTIME_COMPONENTS_LOCK`）生成 `runtime-components.json`。该文件保留三个组件的兼容记录供旧版更新器校验。新宿主以桌面包版本标识随包提供的 Office。
+从 v0.7.0 开始，桌面版基于 `apps/desktop`，使用本机已安装的智能体。Studio 的 `desktop-stable` 通道和 `release-aster-desktop.yml` 发布工作流已停用。不要从旧通道回退或把新包发送给旧客户端。
 
-完整包与轻量包都内置 PDFium、`NotoSansHans-Regular.otf`、配套许可证、文档资产清单和 Office 伴随程序。macOS 的签名、封装和更新归档验收校验这些文件的成员及摘要。DMG 原样封装 `package:host` 生成的 Developer ID 签名应用，保留签名后的组件文件与摘要。DMG 在输出前以只读方式挂载，核验镜像内应用的文档资产和代码签名。文档预览可从应用内直接读取资源并使用 Office。完整包在后台登记随包的 Office 和 OCR。轻量包直接使用随包的 Office，按需从 Registry 获取可选的 OCR。两种包首次启动均直接进入工作台。
-
-完整包构建使用现有 `aster-use` CLI，并通过 `registry package build/check/prepare` 生成 AIX、OCI manifest 和发布证据。这些组件构建产物单独由 `plugins` 的包发布流程与受信目录分发。桌面 Release 上传完整的应用安装包和更新归档。
-
-完整 macOS 安装包默认从固定版本的官方分发包校验并暂存 PP-OCRv6 模型、PaddleOCR 许可证和 ONNX Runtime 1.25.1 许可文件。有已验证的本地输入时，可以同时设置 `ASTER_OCR_MODELS` 和 `ASTER_OCR_NOTICES`。
-
-从 `apps/studio` 运行 `ASTERSIGN_IDENTITY=- ASTER_DEFER_RUNTIME_COMPONENTS=0 pnpm package:host` 可用临时签名构建本地完整验收包。脚本会验证 ZIP 成品的文档资产和伴随程序，公证流程仍要求 Developer ID Application 身份。
-
-GitHub 托管的 macOS 作业使用临时钥匙串。仓库 Actions secrets 中配置证书的完整 Developer ID Application 名称 `ASTERSIGN_IDENTITY`、公证 profile 名称 `ASTER_NOTARY_PROFILE`、Base64 编码的签名 P12 `ASTER_SIGNING_P12_BASE64` 及其口令 `ASTER_SIGNING_P12_PASSWORD`。公证使用 App Store Connect 团队 API 密钥，分别配置 Base64 编码的 `.p8` 文件 `ASTER_NOTARY_KEY_BASE64`、密钥 ID `ASTER_NOTARY_KEY_ID` 和签发方 ID `ASTER_NOTARY_ISSUER_ID`。构建前校验证书与公证凭据，作业结束后删除临时钥匙串。[GitHub 托管签名文档](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications) · [Apple 公证文档](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
-
-首次迁移先通过发行工作流发布完整过渡包（工作流默认 `ASTER_DEFER_RUNTIME_COMPONENTS=0`），让客户端具备 AIX 组件与轻量更新包能力。官方 GHCR 包、匿名读取、TUF 签名根与目录接入完成后，才能提供已发布组件锁和 `ASTER_PLUGIN_ROOT_SHA256`，启用 `ASTER_DEFER_RUNTIME_COMPONENTS=1` 生成轻量底座。轻量构建使用临时配置，通过原生 SDK CLI 校验完整组件锁与受信目录，并真实匿名安装 Office 和 OCR。私有包、摘要漂移或安装失败均阻断稳定通道发布。仍被保留底座引用的 OCI digest 不得删除或替换。组件内容版本沿用 64 字符选择器上限，归档、原生包和 manifest 使用完整 SHA-256 校验。
-
-1. 用桌面发布流程完成签名、公证和平台验证。
-2. 发布版本化 `vX.Y.Z` 安装包、安装包校验文件和更新 ZIP，并将其标记为仓库 Latest。新 Release 携带上一 Latest 的 CLI 兼容 `latest.json`。
-3. 核对新 Latest 的各文件摘要，再将更新 ZIP 放入 `desktop-stable`。同名归档只复用摘要一致的字节。核对 ZIP 摘要后更新 `desktop-latest.json`。
-4. 复核安装包下载、桌面更新清单和旧 CLI 入口。新版本化 Release 已发布而通道更新失败时，重新运行同一次构建的发布作业，复用已发布的归档。
-
-Windows x64 NSIS 候选包从同一组干净的父仓库和 Studio 提交构建。以下命令在具备仓库固定的 MSVC Rust 工具链及 `wasm32-unknown-unknown` 目标、Node 和 pnpm，以及 Python 和 7-Zip 的 Windows x64 环境中运行。
-
-```powershell
-cd apps/studio
-pnpm install --frozen-lockfile
-pnpm package:windows
-```
-
-7-Zip 未加入 PATH 时，用 `pnpm package:windows -SevenZip <7z.exe 路径>` 指定它。发布构建通过 `-SigningConfig <Tauri Windows 签名配置>` 在打包时签名并验证 Authenticode。打包入口解包核对租户文件、原生伴随程序及内置文档资产，并在最终安装包旁写入 SHA-256 和 `studio-windows-candidate.json`。发布前还需完成 Windows 原生快捷方式验收。验收脚本在运行 NSIS 前复核安装包的 SHA-256 和 Authenticode 签名。安装后按候选包清单逐项校验文档资产、主程序和两个伴随程序，再通过快捷方式打开工作台。[Windows 原生验收脚本](../scripts/verify-studio-windows.ps1)
+1. 在签名机上核对干净的 Desktop 提交及父仓库 gitlink。在子模块运行 Rust 检查、前端检查及构建。在子模块的 `apps/desktop` 下运行 `pnpm dlx @tauri-apps/cli@2.12.6 build --bundles app --ci -- --locked`。
+2. 核对版本、架构、Aster 主程序、Assets.car、icon.icns、麦克风权限和前端入口。使用 Developer ID、时间戳、hardened runtime 和项目 entitlements 签名，公证并装订应用。以该应用制作带 Applications 链接的 DMG，再单独签名、公证并装订。只读挂载验证签名、Gatekeeper、主程序一致性后计算最终 SHA-256。
+3. 将同一应用以 `Aster.app` 为唯一根目录打包为 `Aster-X.Y.Z-macos-arm64.app.tar.gz`。解包校验签名、票据和主程序。用本机私钥执行 Tauri 的 `signer sign --app-version X.Y.Z -f "$KEY_PATH" "$ARCHIVE"`，用应用内置的 `updater.pub` 校验签名。私钥不进入仓库和发布资产。
+4. 在父仓库对应提交创建 `vX.Y.Z` 草稿，上传 DMG、其 .sha256、更新归档、.sig 和来自 `aster-cli-stable` 的 CLI 兼容 `latest.json`。逐一比对资产摘要后发布为 Latest。
+5. 公开下载验证后，最后更新 `desktop-updates` 的 `desktop-latest.json`，保持 `--latest=false`。清单含 `version`（无 v）、`notes`、`pub_date`（UTC）和 `platforms.darwin-aarch64`。平台记录的 `url` 指向版本化 Release 中的 .app.tar.gz，`signature` 使用 .sig 文件文本。复核线上清单、签名和 CLI 兼容入口，再刷新官网快照。通道失败时重用已发布字节。
 
 ## 已发布内容的修正
 
