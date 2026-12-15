@@ -75,3 +75,27 @@ paths. No changes to the website theme or the TUI captures.
   passed 21 tests with the isolated jsdom dependency.
 - At 1440 and 390 pixels, headless Chromium decoded the hero and four scenario
   images, verified five distinct URLs and the hero link, and switched each tab.
+
+## Desktop screenshots by color scheme
+
+The old homepage forced light colors but always loaded dark Desktop images.
+Used the same checkout's isolated `target/debug/aster-client serve --port 0`
+and headless Chromium with `?lang=zh&theme=light` to capture five light
+views at 1920×1200. Existing dark captures are used for the dark scheme.
+The TUI images remain original terminal captures.
+
+- `JS_DOM_MODULE=/tmp/aster-site-test-deps/node_modules/jsdom npm --prefix apps/web test`
+  passed 23 Python tests and 110 Node tests. The homepage checker accepts
+  individual allowlisted dark sources and rejected remote and multiple URLs.
+- After removing duplicate event registration and adjusting tab borders,
+  `npm --prefix apps/web run build` built 222 pages, `python3 apps/web/scripts/check_site.py`
+  passed and `node --test apps/web/tests/home.test.cjs` passed 17 tests with jsdom.
+- Headless Chromium switched between light and dark in each direction at
+  1440 and 390 pixels. All 20 combinations of preview, theme and width had
+  matching decoded image and zoom URLs without horizontal page overflow.
+
+### Explicitly not claimed
+
+No changes to terminal captures or documentation themes. Browser checks used
+Chromium with scripting enabled. With JavaScript disabled the picture element
+still selects by theme but the link destination defaults to the light image.

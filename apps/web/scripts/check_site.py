@@ -173,8 +173,14 @@ def check_home_page(root):
     for node in nodes:
         if node.tag in {"select", "datalist", "base", "style", "iframe", "object", "embed"}:
             raise ValueError(f"unsupported homepage element: {node.tag}")
-        if any(key.startswith("on") or key in {"style", "srcset"} for key in node.attrs):
-            raise ValueError(f"inline homepage behavior/style or unsupported srcset: {node.tag}")
+        if any(key.startswith("on") or key == "style" for key in node.attrs):
+            raise ValueError(f"inline homepage behavior/style: {node.tag}")
+        if "srcset" in node.attrs:
+            # Only a single, allowlisted screenshot may override the light image.
+            if (node.tag != "source" or node.attrs.get("media") != "(prefers-color-scheme: dark)"
+                    or node.attrs["srcset"] not in {f"./{name}" for name in SCREENSHOT_FILES}):
+                raise ValueError("unsupported homepage srcset")
+            seen_images.add(local_url(node.attrs["srcset"]))
         if node.tag == "button":
             labelled_by = node.attrs.get("aria-labelledby", "").split()
             if any(identifier not in ids for identifier in labelled_by):

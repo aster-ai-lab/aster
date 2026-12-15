@@ -172,10 +172,17 @@ class SiteTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'PNG|oversize'):
                     check_site(self.public)
 
+    def test_theme_source_rejects_external_or_multiple_candidates(self):
+        original = 'srcset="./screenshots/models.png"'
+        for value in ('https://example.com/tracker.png', './screenshots/models.png, ./screenshots/tasks.png 2x'):
+            self.rewrite(original, f'srcset="{value}"')
+            with self.assertRaisesRegex(ValueError, 'unsupported homepage srcset'):
+                check_site(self.public)
+
     def test_each_screenshot_is_an_explicit_html_image_and_font_assets_are_referenced(self):
-        original = '<img src="./screenshots/models.png" alt="Aster 模型供应商与默认模型设置" width="1920" height="1200" loading="lazy" />'
+        original = '<img src="./screenshots/models-light.png" alt="Aster 模型供应商与默认模型设置" width="1920" height="1200" loading="lazy" />'
         self.assertIn(original, self.html)
-        for replacement in ('', '<a href="./screenshots/models.png">Screenshot</a>'):
+        for replacement in ('', '<a href="./screenshots/models-light.png">Screenshot</a>'):
             with self.subTest(replacement=replacement):
                 self.rewrite(original, replacement)
                 with self.assertRaisesRegex(ValueError, 'all PNG'):

@@ -100,6 +100,11 @@ DOCS_REFERENCE_URLS = frozenset((
     "https://arxiv.org/abs/2505.22954",
 ))
 SCREENSHOT_FILES = (
+    "screenshots/desktop-home-light.png",
+    "screenshots/workspace-light.png",
+    "screenshots/models-light.png",
+    "screenshots/tasks-light.png",
+    "screenshots/skills-light.png",
     "screenshots/desktop-home-bbfd2b11.png",
     "screenshots/desktop-workspace-08cd22ed.png",
     "screenshots/models.png",

@@ -142,14 +142,45 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
   assert.equal(/workbuddy/i.test(document.body.textContent), false);
 });
 
+test('each Desktop preview links to its corresponding original in both themes', (t) => {
+  const { document, window } = page(t, { execute: false });
+  const preference = new window.EventTarget();
+  preference.matches = true;
+  const matchMedia = window.matchMedia;
+  window.matchMedia = (query) => query === '(prefers-color-scheme: dark)' ? preference : matchMedia(query);
+  window.eval(script);
+  const pairs = [
+    ['desktop-home-light.png', 'desktop-home-bbfd2b11.png'],
+    ['workspace-light.png', 'desktop-workspace-08cd22ed.png'],
+    ['models-light.png', 'models.png'],
+    ['tasks-light.png', 'tasks.png'],
+    ['skills-light.png', 'skills.png'],
+  ];
+  for (const [light, dark] of pairs) {
+    const image = document.querySelector(`picture img[src="./screenshots/${light}"]`);
+    const source = image.parentElement.querySelector('source');
+    assert.equal(source.media, '(prefers-color-scheme: dark)');
+    assert.equal(source.srcset, `./screenshots/${dark}`);
+    const link = image.closest('a');
+    assert.equal(link.getAttribute('href'), source.srcset);
+    assert.deepEqual(fs.readFileSync(path.join(publicRoot, source.srcset)),
+      fs.readFileSync(path.join(root, 'apps/web/public', source.srcset)));
+  }
+  preference.matches = false;
+  preference.dispatchEvent(new window.Event('change'));
+  for (const image of document.querySelectorAll('picture img')) {
+    assert.equal(image.closest('a').href, image.src);
+  }
+});
+
 test('Desktop and TUI use original real captures and all homepage links resolve without JavaScript', (t) => {
   const { document } = page(t, { execute: false });
   const captures = [
-    ['.product-window img[src$="/desktop-home-bbfd2b11.png"]', 'apps/web/public/screenshots/desktop-home-bbfd2b11.png'],
-    ['#desktop-panels img[src$="/desktop-workspace-08cd22ed.png"]', 'apps/web/public/screenshots/desktop-workspace-08cd22ed.png'],
-    ['#desktop-panels img[src$="/models.png"]', 'apps/web/public/screenshots/models.png'],
-    ['#desktop-panels img[src$="/tasks.png"]', 'apps/web/public/screenshots/tasks.png'],
-    ['#desktop-panels img[src$="/skills.png"]', 'apps/web/public/screenshots/skills.png'],
+    ['.product-window img[src$="/desktop-home-light.png"]', 'apps/web/public/screenshots/desktop-home-light.png'],
+    ['#desktop-panels img[src$="/workspace-light.png"]', 'apps/web/public/screenshots/workspace-light.png'],
+    ['#desktop-panels img[src$="/models-light.png"]', 'apps/web/public/screenshots/models-light.png'],
+    ['#desktop-panels img[src$="/tasks-light.png"]', 'apps/web/public/screenshots/tasks-light.png'],
+    ['#desktop-panels img[src$="/skills-light.png"]', 'apps/web/public/screenshots/skills-light.png'],
     ['#tui img[src$="/tui-home.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/21-fixed-welcome-native.png'],
     ['#tui img[src$="/tui.png"]', 'docs/evidence/code/2026-11-10-tui-visual-controls/screens/16-real-model-completed.png'],
     ['#tui img[src$="/tui-model.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/02-effort-menu.png'],

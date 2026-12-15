@@ -1,6 +1,19 @@
 (() => {
   "use strict";
 
+  const darkTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const previews = document.querySelectorAll("a > picture");
+  function syncPreviewLinks() {
+    for (const picture of previews) {
+      const path = darkTheme.matches
+        ? picture.querySelector("source").getAttribute("srcset")
+        : picture.querySelector("img").getAttribute("src");
+      picture.parentElement.setAttribute("href", path);
+    }
+  }
+  syncPreviewLinks();
+  darkTheme.addEventListener("change", syncPreviewLinks);
+
   const header = document.querySelector(".site-header");
   const progress = document.querySelector(".scroll-progress span");
   const backToTop = document.querySelector(".back-to-top");

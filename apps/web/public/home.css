@@ -2969,3 +2969,87 @@ ul {
     font-size: clamp(24px, 7.5vw, 32px);
   }
 }
+
+.product-window picture,
+.scenario-visual picture {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #101012;
+    --surface: #19191d;
+    --surface-raised: #242429;
+    --ink: #f5f5f7;
+    --ink-soft: #d7d7dc;
+    --muted: #aaaab4;
+    --line: #34343c;
+    --line-soft: #29292f;
+    --shadow-window: 0 32px 90px rgba(0, 0, 0, 0.42);
+  }
+
+  .site-header, .site-header.is-scrolled, .mobile-nav {
+    background: rgba(16, 16, 18, 0.94);
+    border-color: var(--line);
+  }
+
+  .hero, .scenarios, .security, .product-window, .scenario-visual figure > a {
+    background: var(--canvas);
+  }
+
+  .hero-glow { opacity: 0.12; }
+  .product-window::after { box-shadow: none; }
+  .button { color: var(--canvas); }
+  .button:hover { background: var(--ink-soft); }
+
+  .product-window, .mobile-nav a, .footer-bottom, .scenario-tabs, .scenario-replay,
+  .replay-toggle, .orbit-badge, .product-window figcaption, .back-to-top,
+  .download-popover, .connector-card, .security-card, .security-shell, .site-footer {
+    border-color: var(--line);
+  }
+
+  .scenario-panel, .scenario-tabs, .site-footer, .security-shell, .download-popover,
+  .product-window figcaption, .orbit-badge, .back-to-top, .scenario-replay {
+    background: var(--surface);
+  }
+
+  .scenario-tab-indicator, .scenario-tabs button[aria-selected="true"],
+  .connector-card, .security-card, .panel-points .icon, .platform-current,
+  .download-option:hover, .replay-track, .replay-toggle, .replay-step:hover,
+  .connector-icon, .security-icon, .replay-step.is-current, .back-to-top:hover {
+    background: var(--surface-raised);
+  }
+
+  .replay-progress, .replay-toggle:hover { background: var(--line); }
+  .scenario-visual, .connections {
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--line) 0.8px, transparent 0.8px);
+    background-size: 16px 16px;
+  }
+
+  .scenario-visual::before, .connections::before {
+    background: radial-gradient(ellipse, transparent, var(--surface));
+  }
+
+  .desktop-nav a, .mobile-nav a, .hero-description, .text-link, .panel-points,
+  .scenario-tabs button, .download-all, .capability-strip li, .replay-step,
+  .replay-step.is-complete, .replay-event, .security-icon, .connector-icon,
+  .panel-points .icon, .download-option-icon, .download-option-text strong {
+    color: var(--ink-soft);
+  }
+
+  .product-window figcaption, .scenario-visual figcaption, .scenario-copy > p:not(.panel-label),
+  .replay-count, .replay-label, .platform-current, .connection-note, .connector-card p,
+  .security-card > p, .security-footnote, .footer-nav a, .footer-bottom {
+    color: var(--muted);
+  }
+
+  .scenario-copy h3, .replay-toggle, .replay-step:hover, .replay-step.is-current,
+  .footer-nav a:hover, .footer-bottom a:hover { color: var(--ink); }
+
+  .tui-story { --tui-accent: #d4c2ff; }
+  .tui-story .scenario-tab-indicator, .tui-story .panel-points .icon { background: #362e4a; }
+  .tui-story .scenario-visual { background-color: #211e2e; }
+  .tui-story .scenario-visual::before { background: linear-gradient(135deg, #33284388, #20284099); }
+}
