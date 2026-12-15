@@ -199,7 +199,7 @@ fn terminal_lifecycle_rejects_oversized_paste_and_accepts_the_next_turn() {
 fn terminal_lifecycle_resize_repaints_both_modes_and_preserves_the_draft() {
     for (mode, ready, resize_sequence) in [
         ("--minimal", "ctrl+o transcript", &b"\x1b[6n"[..]),
-        ("--fullscreen", "mock/gpt", &b"\x1b[2J"[..]),
+        ("--fullscreen", "mock/gpt", &b"\x1b[1;1H\x1b[J"[..]),
     ] {
         let root = tempfile::tempdir().unwrap();
         let mut pty = open_terminal(root.path(), &[mode], &[]);
