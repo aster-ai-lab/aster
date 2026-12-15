@@ -400,6 +400,7 @@ just code --cwd /path/to/project
 
 | 开发任务 | 命令或入口 |
 | --- | --- |
+| 启动独立的 Aster 桌面客户端（首次运行自动初始化 `apps/desktop`） | `just desktop` |
 | 构建 Studio、ACP 与 Office companion | `just build-studio` |
 | 启动当前源码的桌面开发环境 | `just dev` |
 | 指定桌面租户 | `just dev toyou` |

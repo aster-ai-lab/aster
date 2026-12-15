@@ -69,6 +69,11 @@ code *args: build
     & $executable @args
     if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
 
+# Launch the standalone Aster desktop client.
+desktop:
+    @test -f apps/desktop/justfile || git submodule update --init -- apps/desktop
+    just apps/desktop/dev
+
 # Build the two companion executables shared by Studio from this workspace.
 build-companions:
     #!/usr/bin/env bash
