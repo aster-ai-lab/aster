@@ -30,3 +30,16 @@ with `gh workflow disable release-aster-desktop.yml`.
 
 No native Windows, Intel Mac or Linux release, upgrade from Studio, or live
 upgrade to a future Desktop version was tested.
+
+## Website
+
+- Used headless Chromium against a local `target/debug/aster-client serve --port 0`
+  with an isolated temporary home, loopback example responses and sample project.
+  Captured four actual product views. No user windows, credentials or existing
+  conversations were used. This checks rendering with example data, not provider quality.
+- `JS_DOM_MODULE=/tmp/aster-site-test-deps/node_modules/jsdom npm --prefix apps/web test`
+  passed 22 Python and 109 Node tests. The 222 pages included seven distinct
+  release links using a candidate v0.7.0 snapshot. Headless Chromium at widths
+  1440 and 390 decoded all four images, switched all four tabs and verified the
+  three DMG links, absence of Studio downloads and no horizontal overflow.
+- The five GitHub draft digests matched local release files before publication.

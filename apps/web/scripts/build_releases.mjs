@@ -7,18 +7,9 @@ const webRoot = fileURLToPath(new URL('../', import.meta.url));
 export const repository = 'https://github.com/aster-ai-lab/aster';
 // These artifact names are the existing desktop/CLI publishers' contracts.
 export const targets = [
-  // Desktop Linux installers are not published yet; the site shows 敬请期待 for that platform.
   {
     key: 'desktop.macos', product: 'desktop', platform: 'macos', arch: 'aarch64',
-    formats: [
-      ['Aster-', '-macos-arm64.dmg', 'DMG'],
-      ['aster_', '_aarch64.dmg', 'DMG'],
-      ['Aster-darwin-aarch64-v', '.zip', 'ZIP', 'desktop-stable'],
-    ],
-  },
-  {
-    key: 'desktop.windows', product: 'desktop', platform: 'windows', arch: 'x64',
-    formats: [['Aster_', '_x64-setup.exe', 'EXE'], ['aster_', '_x64-setup.exe', 'EXE']],
+    formats: [['Aster-', '-macos-arm64.dmg', 'DMG']],
   },
   { key: 'cli.macos', product: 'cli', platform: 'macos', arch: 'release archive', formats: [['aster-cli-v', '-macos.tar.gz', 'TAR.GZ']] },
   { key: 'cli.linux-musl', product: 'cli', platform: 'linux-musl', arch: 'x86_64 static musl', formats: [['aster-cli-v', '-linux-musl.tar.gz', 'TAR.GZ']] },
@@ -46,18 +37,17 @@ export function selectDownloads(releases) {
     let selectedVersion;
     for (const release of releases) {
       if (release.draft !== false || release.prerelease !== false || !release.published_at) continue;
-      for (const [prefix, suffix, format, channel] of target.formats) {
+      for (const [prefix, suffix, format] of target.formats) {
         for (const asset of release.assets) {
           if (!asset.name.startsWith(prefix) || !asset.name.endsWith(suffix)) continue;
           const version = asset.name.slice(prefix.length, -suffix.length);
           const parts = versionParts(version);
-          if (!parts) continue;
+          if (!parts || (target.product === 'desktop' && newer([0, 7, 0], parts))) continue;
           const versionTag = `${target.product === 'cli' ? 'aster-cli-v' : 'v'}${version}`;
-          if (release.tag_name !== versionTag && (!channel || release.tag_name !== channel)) continue;
+          if (release.tag_name !== versionTag) continue;
           const url = `${repository}/releases/download/${release.tag_name}/${asset.name}`;
           if (asset.state !== 'uploaded' || !(asset.size > 0) || asset.browser_download_url !== url) throw new Error(`Invalid published asset: ${target.key}: ${asset.name}`);
-          const preferInstaller = selected?.version === version && selected.format === 'ZIP' && format === 'DMG';
-          if (!selected || newer(parts, selectedVersion) || preferInstaller) {
+          if (!selected || newer(parts, selectedVersion)) {
             selectedVersion = parts;
             selected = { key: target.key, product: target.product, platform: target.platform, arch: target.arch, version, format, tag: release.tag_name, asset: asset.name, url };
           }

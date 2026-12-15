@@ -173,9 +173,9 @@ class SiteTest(unittest.TestCase):
                     check_site(self.public)
 
     def test_each_screenshot_is_an_explicit_html_image_and_font_assets_are_referenced(self):
-        original = '<img src="./screenshots/office.png" alt="Aster 中打开的表格编辑界面" width="1080" height="675" loading="lazy" />'
+        original = '<img src="./screenshots/models.png" alt="Aster 模型供应商与默认模型设置" width="1920" height="1200" loading="lazy" />'
         self.assertIn(original, self.html)
-        for replacement in ('', '<a href="./screenshots/office.png">Screenshot</a>'):
+        for replacement in ('', '<a href="./screenshots/models.png">Screenshot</a>'):
             with self.subTest(replacement=replacement):
                 self.rewrite(original, replacement)
                 with self.assertRaisesRegex(ValueError, 'all PNG'):
@@ -221,7 +221,7 @@ class SiteTest(unittest.TestCase):
             check_site(self.public)
 
     def test_home_scenario_tabs_require_their_own_product_panels(self):
-        self.page.write_text(self.html.replace('aria-controls="panel-tui-model"', 'aria-controls="panel-document"'), encoding='utf-8')
+        self.page.write_text(self.html.replace('aria-controls="panel-tui-model"', 'aria-controls="panel-models"'), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'own panel'):
             check_site(self.public)
         self.page.write_text(self.html.replace('id="tui-tabs"', 'id="unknown-tabs"'), encoding='utf-8')

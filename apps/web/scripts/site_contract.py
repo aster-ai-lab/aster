@@ -101,9 +101,9 @@ DOCS_REFERENCE_URLS = frozenset((
 ))
 SCREENSHOT_FILES = (
     "screenshots/workspace.png",
-    "screenshots/office.png",
-    "screenshots/review.png",
-    "screenshots/lineage.png",
+    "screenshots/models.png",
+    "screenshots/tasks.png",
+    "screenshots/skills.png",
     "screenshots/tui-home.png",
     "screenshots/tui.png",
     "screenshots/tui-model.png",

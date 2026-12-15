@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f6f6f6" />
     <meta
       name="description"
-      content="Aster Studio 提供桌面工作区，Aster TUI 用于终端编程。使用自己的模型，读取项目文件、编辑文档、修改代码和运行测试。"
+      content="Aster 桌面端 提供桌面工作区，Aster TUI 用于终端编程。使用自己的模型，读取项目文件、编辑文档、修改代码和运行测试。"
     />
     <meta property="og:title" content="Aster：让想法落地" />
     <meta
@@ -143,11 +143,10 @@
                 <span class="download-option-text"><strong>Mac</strong><small>Apple 芯片 / v{{download.desktop.macos.version}} / {{download.desktop.macos.format}}</small></span>
                 <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
               </a>
-              <a class="download-option" data-download-platform="windows" href="{{download.desktop.windows.url}}">
+              <div class="download-option is-soon" data-download-platform="windows" aria-disabled="true">
                 <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-windows" /></svg></span>
-                <span class="download-option-text"><strong>Windows</strong><small>Windows x64 / v{{download.desktop.windows.version}} / {{download.desktop.windows.format}}</small></span>
-                <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
-              </a>
+                <span class="download-option-text"><strong>Windows</strong><small>敬请期待</small></span>
+              </div>
               <div class="download-option is-soon" data-download-platform="linux" aria-disabled="true">
                 <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-linux" /></svg></span>
                 <span class="download-option-text"><strong>Linux</strong><small>敬请期待</small></span>
@@ -178,7 +177,7 @@
 
             <h1 id="hero-title" aria-label="Aster，让想法落地" data-typing-title>Aster<span class="hero-title-tail"><span class="hero-comma">，</span>让想法落地</span></h1>
             <p class="hero-description">
-              用自己的模型，在 Studio 里处理文件和文档，在 TUI 里改代码、运行测试。
+              在桌面端切换模型、处理项目文件、安排定时任务，也能在终端里改代码、运行测试。
             </p>
             <div class="hero-actions">
               <div class="download-dropdown download-dropdown-hero">
@@ -194,11 +193,10 @@
                     <span class="download-option-text"><strong>Mac</strong><small>Apple 芯片 / v{{download.desktop.macos.version}} / {{download.desktop.macos.format}}</small></span>
                     <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
                   </a>
-                  <a class="download-option" data-download-platform="windows" href="{{download.desktop.windows.url}}">
+                  <div class="download-option is-soon" data-download-platform="windows" aria-disabled="true">
                     <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-windows" /></svg></span>
-                    <span class="download-option-text"><strong>Windows</strong><small>Windows x64 / v{{download.desktop.windows.version}} / {{download.desktop.windows.format}}</small></span>
-                    <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
-                  </a>
+                    <span class="download-option-text"><strong>Windows</strong><small>敬请期待</small></span>
+                  </div>
                   <div class="download-option is-soon" data-download-platform="linux" aria-disabled="true">
                     <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-linux" /></svg></span>
                     <span class="download-option-text"><strong>Linux</strong><small>敬请期待</small></span>
@@ -223,8 +221,8 @@
                   class="product-screenshot"
                   src="./screenshots/workspace.png"
                   alt="Aster 真实工作台：任务对话与文档工作区"
-                  width="1080"
-                  height="675"
+                  width="1920"
+                  height="1200"
                   fetchpriority="high"
                 />
               </a>
@@ -236,7 +234,7 @@
             <li>本地文件</li>
             <li>自选模型</li>
             <li>MCP 工具</li>
-            <li>Skills</li>
+            <li>技能</li>
           </ul>
         </div>
       </section>
@@ -246,104 +244,104 @@
           <div class="section-heading">
             <div>
 
-              <h2 id="scenarios-title">Aster Studio，<br />查资料、写文档、改代码</h2>
+              <h2 id="scenarios-title">Aster 桌面端，<br />从对话到执行</h2>
             </div>
             <p>打开项目，说明要做的事。Aster 可以读取文件、调用已配置的工具，把生成的文件留在工作区，方便你查看和修改。</p>
           </div>
 
-          <div class="scenario-tabs" id="studio-tabs" role="tablist" aria-label="Aster Studio 任务场景">
+          <div class="scenario-tabs" id="desktop-tabs" role="tablist" aria-label="Aster 桌面端 任务场景">
             <span class="scenario-tab-indicator" aria-hidden="true"></span>
-            <button id="tab-research" type="button" role="tab" aria-selected="true" aria-controls="panel-research">研究</button>
-            <button id="tab-document" type="button" role="tab" aria-selected="false" aria-controls="panel-document" tabindex="-1">文档</button>
-            <button id="tab-data" type="button" role="tab" aria-selected="false" aria-controls="panel-data" tabindex="-1">数据</button>
-            <button id="tab-development" type="button" role="tab" aria-selected="false" aria-controls="panel-development" tabindex="-1">开发</button>
+            <button id="tab-workspace" type="button" role="tab" aria-selected="true" aria-controls="panel-workspace">工作区</button>
+            <button id="tab-models" type="button" role="tab" aria-selected="false" aria-controls="panel-models" tabindex="-1">模型</button>
+            <button id="tab-skills" type="button" role="tab" aria-selected="false" aria-controls="panel-skills" tabindex="-1">技能</button>
+            <button id="tab-tasks" type="button" role="tab" aria-selected="false" aria-controls="panel-tasks" tabindex="-1">定时任务</button>
           </div>
 
-          <div class="scenario-panels" id="studio-panels">
-            <article class="scenario-panel is-active" id="panel-research" role="tabpanel" aria-labelledby="tab-research" tabindex="0">
+          <div class="scenario-panels" id="desktop-panels">
+            <article class="scenario-panel is-active" id="panel-workspace" role="tabpanel" aria-labelledby="tab-workspace" tabindex="0">
               <div class="scenario-copy">
 
-                <h3>查资料，<br />整理带来源的报告</h3>
-                <p>配置检索工具后，让 Aster 查资料、对照来源，再把结论整理成报告，保存到项目里。</p>
+                <h3>边聊边看，<br />对照项目里的文件</h3>
+                <p>让 Aster 分析运营数据，在对话旁打开原始报告，核对每个结论。需要进一步验证时，可以直接打开终端。</p>
                 <ul class="panel-points">
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>列出研究步骤</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>保留资料和引用</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>报告保存到项目</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>向 Aster 提问</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>对照原始文件</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>编辑并保存修改</li>
                 </ul>
               </div>
               <div class="scenario-visual">
 
                 <figure>
-                  <a href="./screenshots/workspace.png" target="_blank" rel="noopener" aria-label="查看研究工作区大图（新窗口）">
-                    <img src="./screenshots/workspace.png" alt="Aster 中的研究任务与分析报告" width="1080" height="675" loading="lazy" />
+                  <a href="./screenshots/workspace.png" target="_blank" rel="noopener" aria-label="查看工作区大图（新窗口）">
+                    <img src="./screenshots/workspace.png" alt="Aster 任务对话与运营复盘预览" width="1920" height="1200" loading="lazy" />
                   </a>
-                  <figcaption>研究工作区 · 真实界面，演示数据</figcaption>
+                  <figcaption>工作区 · 真实界面，演示数据</figcaption>
                 </figure>
               </div>
             </article>
 
-            <article class="scenario-panel" id="panel-document" role="tabpanel" aria-labelledby="tab-document" tabindex="0">
+            <article class="scenario-panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" tabindex="0">
               <div class="scenario-copy">
 
-                <h3>打开文件，<br />直接修改内容</h3>
-                <p>在对话旁边编辑 DOCX、XLSX、PPTX，也可以阅读 Markdown 和 PDF。修改后保存文件，继续检查内容。</p>
+                <h3>一个对话框，<br />切换不同模型</h3>
+                <p>在设置中管理多个供应商，选择默认模型。回到对话，按任务需要切换模型，为支持的模型调整推理强度。</p>
                 <ul class="panel-points">
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>Office 文件对应编辑界面</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>对话与文件并排查看</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>修改后继续审阅与打磨</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>配置连接与模型</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>设置默认模型</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>在对话中切换模型</li>
                 </ul>
               </div>
               <div class="scenario-visual">
 
                 <figure>
-                  <a href="./screenshots/office.png" target="_blank" rel="noopener" aria-label="查看 Aster Office 大图（新窗口）">
-                    <img src="./screenshots/office.png" alt="Aster 中打开的表格编辑界面" width="1080" height="675" loading="lazy" />
+                  <a href="./screenshots/models.png" target="_blank" rel="noopener" aria-label="查看模型大图（新窗口）">
+                    <img src="./screenshots/models.png" alt="Aster 模型供应商与默认模型设置" width="1920" height="1200" loading="lazy" />
                   </a>
-                  <figcaption>Office 协作 · 真实界面，演示文档</figcaption>
+                  <figcaption>模型 · 真实界面，演示数据</figcaption>
                 </figure>
               </div>
             </article>
 
-            <article class="scenario-panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" tabindex="0">
+            <article class="scenario-panel" id="panel-skills" role="tabpanel" aria-labelledby="tab-skills" tabindex="0">
               <div class="scenario-copy">
 
-                <h3>处理数据，<br />留下脚本和结果</h3>
-                <p>运行脚本整理数据，保存处理结果和执行记录。开启产物追溯后，可以查看文件快照、版本和内容摘要。</p>
+                <h3>把常用方法，<br />留给下次任务</h3>
+                <p>在技能市场查找现成的工作方法，或创建自己的技能。需要访问外部工具时，可以在连接器页面配置 MCP 服务。</p>
                 <ul class="panel-points">
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>保留执行记录</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>查看文件版本和摘要</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>核对处理结果</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>按类别筛选</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>查看技能详情</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>安装需要的技能</li>
                 </ul>
               </div>
               <div class="scenario-visual">
 
                 <figure>
-                  <a href="./screenshots/lineage.png" target="_blank" rel="noopener" aria-label="查看 Aster 产物追溯大图（新窗口）">
-                    <img src="./screenshots/lineage.png" alt="Aster 产物追溯界面中的版本和证据" width="1080" height="675" loading="lazy" />
+                  <a href="./screenshots/skills.png" target="_blank" rel="noopener" aria-label="查看技能大图（新窗口）">
+                    <img src="./screenshots/skills.png" alt="Aster 技能市场与分类筛选" width="1920" height="1200" loading="lazy" />
                   </a>
-                  <figcaption>产物追溯 · 真实界面，演示快照</figcaption>
+                  <figcaption>技能 · 真实界面，演示数据</figcaption>
                 </figure>
               </div>
             </article>
 
-            <article class="scenario-panel" id="panel-development" role="tabpanel" aria-labelledby="tab-development" tabindex="0">
+            <article class="scenario-panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0">
               <div class="scenario-copy">
 
-                <h3>修改代码，<br />跑完测试再检查</h3>
-                <p>在现有项目中查找代码、修改相关文件，并运行测试。你可以查看改动，也可以按需开启独立审查。</p>
+                <h3>交给 Aster，<br />按计划重复执行</h3>
+                <p>每天汇总订单，每周整理项目进度。设好任务和重复时间，保持桌面端运行，每次执行都会创建新对话。</p>
                 <ul class="panel-points">
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>需要确认的操作先询问</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>代码、终端与变更同场</li>
-                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>查看审查发现并继续修改</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>填写任务说明</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>选择重复时间</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>查看运行记录</li>
                 </ul>
               </div>
               <div class="scenario-visual">
 
                 <figure>
-                  <a href="./screenshots/review.png" target="_blank" rel="noopener" aria-label="查看 Aster 自动审查大图（新窗口）">
-                    <img src="./screenshots/review.png" alt="Aster 自动审查界面中的发现和处理状态" width="1080" height="675" loading="lazy" />
+                  <a href="./screenshots/tasks.png" target="_blank" rel="noopener" aria-label="查看定时任务大图（新窗口）">
+                    <img src="./screenshots/tasks.png" alt="Aster 定时任务列表与下次运行时间" width="1920" height="1200" loading="lazy" />
                   </a>
-                  <figcaption>自动审查 · 真实界面，演示记录</figcaption>
+                  <figcaption>定时任务 · 真实界面，演示数据</figcaption>
                 </figure>
               </div>
             </article>
@@ -440,12 +438,12 @@
             </a>
             <article class="connector-card">
               <span class="connector-icon"><svg aria-hidden="true" class="icon"><use href="#i-file" /></svg></span>
-              <h3>Office 文档</h3>
-              <p>编辑与阅读</p>
+              <h3>任务工作区</h3>
+              <p>编辑文件与运行命令</p>
             </article>
             <a class="connector-card" href="./docs/use/0.3.3/aix/">
               <span class="connector-icon"><svg aria-hidden="true" class="icon"><use href="#i-terminal" /></svg></span>
-              <h3>Skills</h3>
+              <h3>技能</h3>
               <p>复用工作方法</p>
             </a>
             <article class="connector-card">
@@ -508,7 +506,8 @@
 
           <div class="download-group">
             <div class="download-group-heading">
-              <h3>Studio 桌面端</h3>
+              <h3>Aster 桌面端</h3>
+              <span>使用 Aster 智能体需另装下方 CLI 与 ACP</span>
             </div>
             <div class="download-grid">
               <a class="download-card" data-platform="macos" href="{{download.desktop.macos.url}}">
@@ -517,12 +516,12 @@
                 <span class="platform-meta">Apple 芯片 / v{{download.desktop.macos.version}}</span>
                 <span class="download-action">下载 {{download.desktop.macos.format}} <svg aria-hidden="true" class="icon"><use href="#i-arrow" /></svg></span>
               </a>
-              <a class="download-card" data-platform="windows" href="{{download.desktop.windows.url}}">
+              <div class="download-card is-soon" data-platform="windows" aria-disabled="true">
                 <span class="platform-icon"><svg aria-hidden="true" class="icon"><use href="#i-windows" /></svg></span>
                 <span class="platform-name">Windows</span>
-                <span class="platform-meta">Windows x64 / v{{download.desktop.windows.version}}</span>
-                <span class="download-action">下载 {{download.desktop.windows.format}} <svg aria-hidden="true" class="icon"><use href="#i-arrow" /></svg></span>
-              </a>
+                <span class="platform-meta">桌面安装包尚未发布</span>
+                <span class="download-action">敬请期待</span>
+              </div>
               <div class="download-card is-soon" data-platform="linux" aria-disabled="true">
                 <span class="platform-icon"><svg aria-hidden="true" class="icon"><use href="#i-linux" /></svg></span>
                 <span class="platform-name">Linux</span>

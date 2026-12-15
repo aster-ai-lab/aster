@@ -12,7 +12,7 @@ const check = args.includes('--check');
 if (args.some((argument) => argument !== '--check')) throw new Error('Usage: prepare_astro.mjs [--check]');
 
 const staticFiles = [
-  'screenshots/workspace.png', 'screenshots/office.png', 'screenshots/review.png', 'screenshots/lineage.png', 'screenshots/tui.png',
+  'screenshots/workspace.png', 'screenshots/models.png', 'screenshots/tasks.png', 'screenshots/skills.png', 'screenshots/tui.png',
   'screenshots/tui-model.png', 'screenshots/tui-context.png', 'screenshots/tui-resume.png',
   'screenshots/tui-home.png',
   'fonts/ubuntu-latin-400-normal.woff2', 'fonts/ubuntu-latin-500-normal.woff2', 'fonts/ubuntu-latin-700-normal.woff2', 'fonts/Ubuntu-LICENSE.txt',

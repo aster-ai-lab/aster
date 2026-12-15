@@ -24,7 +24,7 @@ apps/web/
 
 首页使用 `content/home.html`、`public/home.css`、`public/home.js` 和 `public/cosmic.js`，并内含完整 `#download` 平台下载区（已下线早期的独立 `/download/` 页面）。首屏保留「Aster，让想法落地」的原位逐字输入，下载区保留紫色双旋臂星系、分层穿行星点、循环聚散、半透明玻璃卡片、指针视差、Canvas 2D 回退和减少动态模式。
 
-首页保留线上版的首屏、场景排版、连接能力、安全与星系下载布局。截图直接使用原图（位于 `public/screenshots/`），场景标题说明各端的用途。Studio 有四个场景；TUI 默认展示启动首页，另有执行、模型、上下文和恢复四个场景。每端只显示一张主画面，通过独立标签切换；两段图文左右交错，手机上回到单列。两组复用原有标签交互，支持方向键、Home、End 和减少动态模式。Studio 使用现有工作区、Office、审查和追溯截图；TUI 使用 `docs/evidence/code/2026-11-10-tui-visual-controls/` 与 `2026-11-10-deepseek-visual-e2e/` 中留存的原生终端截图，展示启动首页、任务执行、推理选项、上下文和会话恢复。首页测试逐字节核对九张构建产物与截图来源，并验证两个产品切换时互不干扰。关闭脚本后仍可阅读全部场景和打开原图，不用 HTML 仿制界面。Studio 的步骤说明只由点击切换，不定时轮播，也不暗示截图正在播放。MCP 与 Skills 入口连接固定版本文档；功能以所用版本和配置为准。首页只通过相对路径引用公开资源，兼容 GitHub Pages 的 `/aster/` 项目路径。
+首页保留线上版的首屏、场景排版、连接能力、安全与星系下载布局。截图直接使用原图（位于 `public/screenshots/`），场景标题说明各端的用途。桌面端有四个场景；TUI 默认展示启动首页，另有执行、模型、上下文和恢复四个场景。每端只显示一张主画面，通过独立标签切换；两段图文左右交错，手机上回到单列。两组复用原有标签交互，支持方向键、Home、End 和减少动态模式。桌面端使用新版工作区、模型设置、技能市场和定时任务截图；TUI 使用 `docs/evidence/code/2026-11-10-tui-visual-controls/` 与 `2026-11-10-deepseek-visual-e2e/` 中留存的原生终端截图，展示启动首页、任务执行、推理选项、上下文和会话恢复。首页测试逐字节核对九张构建产物与截图来源，并验证两个产品切换时互不干扰。关闭脚本后仍可阅读全部场景和打开原图，不用 HTML 仿制界面。桌面端的步骤说明只由点击切换，不定时轮播，也不暗示截图正在播放。MCP 与 Skills 入口连接固定版本文档；功能以所用版本和配置为准。首页只通过相对路径引用公开资源，兼容 GitHub Pages 的 `/aster/` 项目路径。
 
 安装包地址使用 `content/releases.json` 中的 `{{download.*}}` 占位符。Astro 在构建时调用 `renderDownloadDocument` 渲染 `content/home.html`。
 
@@ -35,7 +35,7 @@ node apps/web/scripts/build_releases.mjs --refresh
 npm --prefix apps/web run check
 ```
 
-刷新命令只更新 `content/releases.json` 并验证模板，不写旧静态产物。选择逻辑排除草稿、预发布和未完成上传的资产，并保持桌面与 CLI 目标的顺序和版本一致（含 Linux 静态无 glibc 的 `linux-musl` / `linux-musl-arm64` 以及 glibc 2.31 的 `linux` / `linux-arm64`）。首页下载区将桌面端和 CLI 分开展示；已发布的 macOS Apple Silicon 与 Windows x64 桌面版提供直链，尚未发布的 Linux 桌面版显示「敬请期待」，不再用 CLI 包顶替。
+刷新命令只更新 `content/releases.json` 并验证模板，不写旧静态产物。选择逻辑排除草稿、预发布和未完成上传的资产，并保持桌面与 CLI 目标的顺序和版本一致（含 Linux 静态无 glibc 的 `linux-musl` / `linux-musl-arm64` 以及 glibc 2.31 的 `linux` / `linux-arm64`）。首页下载区将桌面端和 CLI 分开展示；桌面端只选择 v0.7.0 起的 macOS Apple Silicon DMG，Windows 和 Linux 显示「敬请期待」。不回退到旧 Studio 安装包。
 
 ## 文档站
 

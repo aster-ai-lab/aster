@@ -84,7 +84,7 @@ function page(t, { execute = true, reducedMotion = false, platform = 'MacIntel',
   };
 }
 
-function selectedScenario(ui, id, tablistId = 'studio-tabs') {
+function selectedScenario(ui, id, tablistId = 'desktop-tabs') {
   const tablist = ui.document.getElementById(tablistId);
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   assert.equal(tabs.length, tablistId === 'tui-tabs' ? 5 : 4);
@@ -113,8 +113,8 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
   const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);
   assert.equal(ids.length, new Set(ids).size);
   const releaseLinks = [...document.querySelectorAll('a[href*="/releases/download/"]')];
-  assert.equal(releaseLinks.length, 12);
-  assert.equal(new Set(releaseLinks.map((link) => link.href)).size, 8);
+  assert.equal(releaseLinks.length, 9);
+  assert.equal(new Set(releaseLinks.map((link) => link.href)).size, 7);
   assert.deepEqual(
     [...document.querySelectorAll('.desktop-nav a')].map((link) => link.textContent.trim()),
     ['首页', '场景', '能力', '安全', '文档']
@@ -132,7 +132,7 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
     [...document.querySelectorAll('.download-grid .platform-name')].map((element) => element.textContent.trim()),
     ['macOS', 'Windows', 'Linux']
   );
-  assert.equal(document.querySelectorAll('.download-grid .download-card.is-soon').length, 1);
+  assert.equal(document.querySelectorAll('.download-grid .download-card.is-soon').length, 2);
   assert.match(document.querySelector('.download-grid .download-card.is-soon .download-action').textContent, /敬请期待/);
   assert.equal(document.body.textContent.includes('麒麟'), false);
   assert.ok(document.querySelector('#cli-downloads'));
@@ -142,20 +142,20 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
   assert.equal(/workbuddy/i.test(document.body.textContent), false);
 });
 
-test('Studio and TUI use original real captures and all homepage links resolve without JavaScript', (t) => {
+test('Desktop and TUI use original real captures and all homepage links resolve without JavaScript', (t) => {
   const { document } = page(t, { execute: false });
   const captures = [
-    ['#studio-panels img[src$="/workspace.png"]', 'apps/web/public/screenshots/workspace.png'],
-    ['#studio-panels img[src$="/office.png"]', 'apps/web/public/screenshots/office.png'],
-    ['#studio-panels img[src$="/review.png"]', 'apps/web/public/screenshots/review.png'],
-    ['#studio-panels img[src$="/lineage.png"]', 'apps/web/public/screenshots/lineage.png'],
+    ['#desktop-panels img[src$="/workspace.png"]', 'apps/web/public/screenshots/workspace.png'],
+    ['#desktop-panels img[src$="/models.png"]', 'apps/web/public/screenshots/models.png'],
+    ['#desktop-panels img[src$="/tasks.png"]', 'apps/web/public/screenshots/tasks.png'],
+    ['#desktop-panels img[src$="/skills.png"]', 'apps/web/public/screenshots/skills.png'],
     ['#tui img[src$="/tui-home.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/21-fixed-welcome-native.png'],
     ['#tui img[src$="/tui.png"]', 'docs/evidence/code/2026-11-10-tui-visual-controls/screens/16-real-model-completed.png'],
     ['#tui img[src$="/tui-model.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/02-effort-menu.png'],
     ['#tui img[src$="/tui-context.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/26-context-followup.png'],
     ['#tui img[src$="/tui-resume.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/22-resume-popup.png']
   ];
-  assert.equal(document.querySelectorAll('#studio-panels img').length, 4);
+  assert.equal(document.querySelectorAll('#desktop-panels img').length, 4);
   assert.equal(document.querySelectorAll('#tui-panels img').length, 5);
   for (const [selector, source] of captures) {
     const image = document.querySelector(selector);
@@ -181,15 +181,15 @@ test('Studio and TUI use original real captures and all homepage links resolve w
 
 test('scenario tabs switch panels and support arrow, Home and End keys', (t) => {
   const ui = page(t);
-  selectedScenario(ui, 'research');
-  for (const id of ['document', 'data', 'development', 'research']) {
+  selectedScenario(ui, 'workspace');
+  for (const id of ['models', 'skills', 'tasks', 'workspace']) {
     ui.document.querySelector(`#tab-${id}`).click();
     selectedScenario(ui, id);
   }
-  ui.document.querySelector('#tab-research').focus();
+  ui.document.querySelector('#tab-workspace').focus();
   for (const [key, expected] of [
-    ['ArrowLeft', 'development'], ['ArrowRight', 'research'], ['End', 'development'],
-    ['Home', 'research'], ['ArrowRight', 'document'], ['ArrowRight', 'data']
+    ['ArrowLeft', 'tasks'], ['ArrowRight', 'workspace'], ['End', 'tasks'],
+    ['Home', 'workspace'], ['ArrowRight', 'models'], ['ArrowRight', 'skills']
   ]) {
     assert.equal(ui.key(ui.document.activeElement, key).defaultPrevented, true);
     selectedScenario(ui, expected);
@@ -203,13 +203,13 @@ test('scenario selection carries a sliding indicator and directional panel motio
   const indicator = ui.document.querySelector('.scenario-tab-indicator');
   assert.equal(ui.document.querySelector('.scenario-tabs').classList.contains('is-enhanced'), true);
 
-  ui.document.querySelector('#tab-data').click();
-  assert.equal(indicator.dataset.activeTab, 'tab-data');
-  assert.equal(ui.document.querySelector('#panel-data').style.getPropertyValue('--panel-direction'), '1');
+  ui.document.querySelector('#tab-skills').click();
+  assert.equal(indicator.dataset.activeTab, 'tab-skills');
+  assert.equal(ui.document.querySelector('#panel-skills').style.getPropertyValue('--panel-direction'), '1');
 
-  ui.document.querySelector('#tab-research').click();
-  assert.equal(indicator.dataset.activeTab, 'tab-research');
-  assert.equal(ui.document.querySelector('#panel-research').style.getPropertyValue('--panel-direction'), '-1');
+  ui.document.querySelector('#tab-workspace').click();
+  assert.equal(indicator.dataset.activeTab, 'tab-workspace');
+  assert.equal(ui.document.querySelector('#panel-workspace').style.getPropertyValue('--panel-direction'), '-1');
 });
 
 test('tab indicators use the final layout after page resources finish loading', (t) => {
@@ -230,25 +230,25 @@ test('tab indicators use the final layout after page resources finish loading', 
   }
 });
 
-test('Studio and TUI each show one main image and their keyboard navigation stays independent', (t) => {
+test('Desktop and TUI each show one main image and their keyboard navigation stays independent', (t) => {
   const ui = page(t);
-  selectedScenario(ui, 'research');
+  selectedScenario(ui, 'workspace');
   selectedScenario(ui, 'tui-home', 'tui-tabs');
   assert.equal(ui.document.querySelectorAll('.scenario-panel:not([hidden])').length, 2);
   for (const id of ['tui-run', 'tui-model', 'tui-context', 'tui-resume', 'tui-home']) {
     ui.document.getElementById(`tab-${id}`).click();
     selectedScenario(ui, id, 'tui-tabs');
-    selectedScenario(ui, 'research');
+    selectedScenario(ui, 'workspace');
   }
   ui.document.getElementById('tab-tui-home').focus();
   for (const [key, expected] of [['ArrowLeft', 'tui-resume'], ['Home', 'tui-home'], ['ArrowRight', 'tui-run'], ['End', 'tui-resume']]) {
     assert.equal(ui.key(ui.document.activeElement, key).defaultPrevented, true);
     selectedScenario(ui, expected, 'tui-tabs');
-    selectedScenario(ui, 'research');
+    selectedScenario(ui, 'workspace');
     assert.equal(ui.document.activeElement.id, `tab-${expected}`);
   }
-  ui.document.getElementById('tab-document').click();
-  selectedScenario(ui, 'document');
+  ui.document.getElementById('tab-models').click();
+  selectedScenario(ui, 'models');
   selectedScenario(ui, 'tui-resume', 'tui-tabs');
   assert.equal(ui.document.querySelectorAll('#tui .scenario-replay').length, 0);
   assert.equal(ui.document.querySelectorAll('.scenario-panel:not([hidden])').length, 2);
@@ -256,7 +256,7 @@ test('Studio and TUI each show one main image and their keyboard navigation stay
 
 test('scenario explanations advance manually and never autoplay the static screenshot', (t) => {
   const ui = page(t, { fakeTimers: true });
-  const root = ui.document.querySelector('#panel-research .scenario-replay');
+  const root = ui.document.querySelector('#panel-workspace .scenario-replay');
   const toggle = root.querySelector('.replay-toggle');
   assert.equal(root.querySelectorAll('.replay-step').length, 4);
   assert.equal(root.querySelector('.replay-count').textContent, '1 / 4');
@@ -270,8 +270,8 @@ test('scenario explanations advance manually and never autoplay the static scree
   toggle.click();
   toggle.click();
   assert.equal(root.querySelector('.replay-count').textContent, '4 / 4');
-  assert.equal(root.querySelector('.replay-event').textContent, '保存研究报告');
-  assert.equal(root.querySelector('.replay-step[aria-current="step"]').textContent, '保存研究报告');
+  assert.equal(root.querySelector('.replay-event').textContent, '编辑并保存修改');
+  assert.equal(root.querySelector('.replay-step[aria-current="step"]').textContent, '编辑并保存修改');
   assert.equal(toggle.textContent, '下一步');
   toggle.click();
   assert.equal(root.querySelector('.replay-count').textContent, '1 / 4');
@@ -279,16 +279,16 @@ test('scenario explanations advance manually and never autoplay the static scree
 
 test('direct step selection uses real action labels and survives panel and visibility changes', (t) => {
   const ui = page(t, { fakeTimers: true });
-  const root = ui.document.querySelector('#panel-research .scenario-replay');
+  const root = ui.document.querySelector('#panel-workspace .scenario-replay');
   const toggle = root.querySelector('.replay-toggle');
   const steps = root.querySelectorAll('.replay-step');
 
   toggle.click();
   steps[2].click();
   assert.equal(root.querySelector('.replay-count').textContent, '3 / 4');
-  assert.equal(steps[2].textContent, '整理引用和结论');
+  assert.equal(steps[2].textContent, '对照原始文件');
   toggle.click();
-  ui.document.querySelector('#tab-document').click();
+  ui.document.querySelector('#tab-models').click();
   assert.equal(root.querySelector('.replay-count').textContent, '4 / 4');
   assert.equal(toggle.textContent, '下一步');
 
@@ -301,7 +301,7 @@ test('direct step selection uses real action labels and survives panel and visib
 
 test('reduced motion keeps the same manual step navigation', (t) => {
   const ui = page(t, { fakeTimers: true, reducedMotion: true });
-  const root = ui.document.querySelector('#panel-research .scenario-replay');
+  const root = ui.document.querySelector('#panel-workspace .scenario-replay');
   const toggle = root.querySelector('.replay-toggle');
   assert.equal(toggle.textContent, '下一步');
   toggle.click();
