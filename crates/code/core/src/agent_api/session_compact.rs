@@ -26,7 +26,17 @@ impl AgentSession {
     /// transcript. A session with fewer than two visible messages returns an
     /// error and leaves the log unchanged.
     pub async fn compact_conversation(&self, focus: Option<&str>) -> Result<()> {
-        self.compact_conversation_with_cancel(focus, &self.session_cancel)
+        self.compact_conversation_inner(focus, &self.session_cancel, false)
+            .await
+    }
+
+    /// Summarize the current conversation for host-driven lifecycle transitions
+    /// (such as `/goal` setup on a long session), falling back to a bounded
+    /// deterministic handoff if summary generation fails due to a transient
+    /// provider/stream failure, timeout, or context overflow. Cancellation,
+    /// corrupt policy, budget refusal, and auth/billing errors still fail closed.
+    pub async fn compact_conversation_with_fallback(&self, focus: Option<&str>) -> Result<()> {
+        self.compact_conversation_inner(focus, &self.session_cancel, true)
             .await
     }
 
@@ -39,6 +49,16 @@ impl AgentSession {
         &self,
         focus: Option<&str>,
         cancellation: &CancellationToken,
+    ) -> Result<()> {
+        self.compact_conversation_inner(focus, cancellation, false)
+            .await
+    }
+
+    async fn compact_conversation_inner(
+        &self,
+        focus: Option<&str>,
+        cancellation: &CancellationToken,
+        allow_deterministic_fallback: bool,
     ) -> Result<()> {
         let cancelled = || CodeError::TaskAdmissionCancelled {
             session_id: self.session_id.clone(),
@@ -108,16 +128,29 @@ impl AgentSession {
                 }
                 None => None,
             };
-            crate::compaction::compact_messages(
-                &self.session_id,
-                &messages,
-                &client,
-                budget,
-                focus,
-                source.as_ref(),
-                original,
-            )
-            .await
+            if allow_deterministic_fallback {
+                crate::compaction::compact_messages_or_fallback(
+                    &self.session_id,
+                    &messages,
+                    &client,
+                    budget,
+                    focus,
+                    source.as_ref(),
+                    original,
+                )
+                .await
+            } else {
+                crate::compaction::compact_messages(
+                    &self.session_id,
+                    &messages,
+                    &client,
+                    budget,
+                    focus,
+                    source.as_ref(),
+                    original,
+                )
+                .await
+            }
             .map_err(|error| CodeError::Session(format!("{error:#}")))
         };
         let compacted = tokio::select! {

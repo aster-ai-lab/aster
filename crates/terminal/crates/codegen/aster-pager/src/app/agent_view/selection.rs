@@ -428,6 +428,29 @@ impl AgentView {
         self.last_drag_mouse = None;
     }
 
+    /// Release any held mouse drag/press latch when terminal focus leaves the pane.
+    /// Split-pane focus changes can drop the matching `Up(Left)`, which would otherwise keep drag/scrollbar state latched.
+    pub(crate) fn clear_mouse_drag_latches_on_focus_lost(&mut self) -> bool {
+        let mut changed = false;
+        if self.scrollback_drag_latched() {
+            self.finish_stuck_drag_as_lost_up();
+            changed = true;
+        }
+        if self.question_scrollbar_dragging {
+            self.question_scrollbar_dragging = false;
+            changed = true;
+        }
+        if self.plan_prompt_mouse_drag {
+            self.plan_prompt_mouse_drag = false;
+            changed = true;
+        }
+        self.clear_pointer_hover();
+        for child in self.subagent_views.values_mut() {
+            changed |= child.clear_mouse_drag_latches_on_focus_lost();
+        }
+        changed
+    }
+
     /// Toggling reporting off and on resets the tracker so the next gesture gets clean reports.
     /// Callers must know the button is UP (bare `Moved`, an unpaired release).
     /// Gated to xterm.js embeds: other terminals don't have the wedge, and some (VTE) emit spurious events on mouse-mode churn.

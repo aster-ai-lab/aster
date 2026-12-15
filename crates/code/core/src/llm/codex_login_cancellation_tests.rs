@@ -664,3 +664,195 @@ async fn codex_concurrent_streams_isolate_terminal_sse_errors_and_disable_redund
         Some(crate::llm::LlmErrorRecoveryKind::ContextOverflow)
     );
 }
+
+#[tokio::test]
+async fn codex_complete_cancellable_retries_mid_stream_close_and_flushes_eof_completed_frame() {
+    struct ScriptedSseHttp {
+        wires: std::sync::Mutex<std::collections::VecDeque<String>>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl HttpClient for ScriptedSseHttp {
+        async fn post(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::HttpResponse> {
+            unreachable!()
+        }
+
+        async fn post_streaming(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::StreamingHttpResponse> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let wire = self.wires.lock().unwrap().pop_front().unwrap_or_default();
+            Ok(crate::llm::StreamingHttpResponse {
+                status: 200,
+                retry_after: None,
+                byte_stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from(wire))])),
+                error_body: String::new(),
+            })
+        }
+    }
+
+    // 1. Premature EOF -> transient server_error -> response.completed WITHOUT trailing blank line.
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let completed_without_blank_line = format!(
+        "data: {}\n\ndata: {}",
+        json!({"type":"response.output_text.delta","delta":"eof-recovered"}),
+        json!({"type":"response.completed","response":{"id":"resp-eof","usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}})
+    );
+    let http = Arc::new(ScriptedSseHttp {
+        wires: std::sync::Mutex::new(std::collections::VecDeque::from([
+            "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n".to_string(),
+            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"temporary backend drop\"}}}\n\n".to_string(),
+            completed_without_blank_line,
+        ])),
+        calls: Arc::clone(&calls),
+    });
+    let client = codex_client(http).with_retry_config(fast_retry_config(10));
+    let response = client
+        .complete(&[Message::user("summarize")], None, &[])
+        .await
+        .expect("transient mid-stream closes must recover and flush trailing EOF frame");
+    assert_eq!(response.text(), "eof-recovered");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+    // 2. Permanent premature EOF stops at 1 + MAX_CODEX_STREAM_CLOSED_RETRIES and preserves CodexStreamClosedError.
+    let perm_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let perm_http = Arc::new(ScriptedSseHttp {
+        wires: std::sync::Mutex::new(
+            (0..10)
+                .map(|_| "data: {\"type\":\"response.created\"}\n\n".to_string())
+                .collect(),
+        ),
+        calls: Arc::clone(&perm_calls),
+    });
+    let err = codex_client(perm_http)
+        .with_retry_config(fast_retry_config(10))
+        .complete(&[Message::user("summarize")], None, &[])
+        .await
+        .expect_err("permanent mid-stream EOF must exhaust bounded retry budget");
+    assert!(err.downcast_ref::<CodexStreamClosedError>().is_some());
+    assert_eq!(
+        perm_calls.load(std::sync::atomic::Ordering::SeqCst),
+        (MAX_CODEX_STREAM_CLOSED_RETRIES + 1) as usize
+    );
+
+    // 3. Non-retryable SSE context_length_exceeded fails immediately on attempt 1 with 0 retries.
+    let fatal_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fatal_http = Arc::new(ScriptedSseHttp {
+        wires: std::sync::Mutex::new(std::collections::VecDeque::from([
+            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too long\"}}}\n\n".to_string(),
+        ])),
+        calls: Arc::clone(&fatal_calls),
+    });
+    let err = codex_client(fatal_http)
+        .with_retry_config(fast_retry_config(10))
+        .complete(&[Message::user("summarize")], None, &[])
+        .await
+        .expect_err("context_length_exceeded must not retry");
+    assert_eq!(
+        err.downcast_ref::<crate::llm::NonRetryableLlmError>()
+            .map(crate::llm::NonRetryableLlmError::recovery_kind),
+        Some(crate::llm::LlmErrorRecoveryKind::ContextOverflow)
+    );
+    assert_eq!(fatal_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn codex_with_minimal_reasoning_drops_to_lowest_supported_effort_and_preserves_retry() {
+    struct CapturingCodexHttp {
+        bodies: Arc<std::sync::Mutex<Vec<Value>>>,
+    }
+
+    #[async_trait]
+    impl HttpClient for CapturingCodexHttp {
+        async fn post(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            _: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::HttpResponse> {
+            unreachable!()
+        }
+
+        async fn post_streaming(
+            &self,
+            _: &str,
+            _: Vec<(&str, &str)>,
+            body: &Value,
+            _: CancellationToken,
+        ) -> Result<crate::llm::StreamingHttpResponse> {
+            let attempt = {
+                let mut guard = self.bodies.lock().unwrap();
+                guard.push(body.clone());
+                guard.len()
+            };
+            let wire = if attempt == 1 {
+                // First attempt drops mid-stream to prove minimal clone preserves retry_config.
+                "data: {\"type\":\"response.created\"}\n\n".to_string()
+            } else {
+                format!(
+                    "data: {}\n\ndata: {}\n\n",
+                    json!({"type":"response.output_text.delta","delta":"minimal-ok"}),
+                    json!({"type":"response.completed","response":{"id":"resp-min","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}})
+                )
+            };
+            Ok(crate::llm::StreamingHttpResponse {
+                status: 200,
+                retry_after: None,
+                byte_stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from(wire))])),
+                error_body: String::new(),
+            })
+        }
+    }
+
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let caps = crate::config::ReasoningCapabilities::new(
+        crate::config::ReasoningMode::Effort,
+        vec![
+            crate::config::ReasoningEffort::Low,
+            crate::config::ReasoningEffort::Medium,
+            crate::config::ReasoningEffort::High,
+        ],
+    )
+    .expect("valid reasoning capabilities");
+    let client = CodexLoginClient::from_parts(
+        "token".into(),
+        "acct".into(),
+        "gpt-6.3-astra",
+        "sess",
+        Some("medium".into()),
+    )
+    .with_reasoning_capabilities(Some(caps))
+    .with_retry_config(fast_retry_config(3))
+    .with_http_client(Arc::new(CapturingCodexHttp {
+        bodies: Arc::clone(&bodies),
+    }));
+
+    let minimal = client
+        .with_minimal_reasoning()
+        .expect("medium reasoning must step down to lowest supported effort");
+    assert!(
+        minimal.with_minimal_reasoning().is_none(),
+        "already-minimal client should not re-clone"
+    );
+    let response = minimal
+        .complete(&[Message::user("compact")], None, &[])
+        .await
+        .expect("minimal clone must preserve retry_config and recover from mid-stream drop");
+    assert_eq!(response.text(), "minimal-ok");
+    let seen = bodies.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].pointer("/reasoning/effort"), Some(&json!("low")));
+    assert_eq!(seen[1].pointer("/reasoning/effort"), Some(&json!("low")));
+}

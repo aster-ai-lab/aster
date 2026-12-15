@@ -2823,3 +2823,122 @@ async fn test_generate_streaming_with_liveness_times_out_on_stall() {
         "expected StructuredStreamIdleTimeout, got: {err:#}"
     );
 }
+
+#[tokio::test]
+async fn test_generate_streaming_with_liveness_retries_drop_and_surfaces_terminal_stream_error() {
+    struct FlakyStructuredStreamClient {
+        attempts: Arc<std::sync::atomic::AtomicUsize>,
+        terminal_error: Mutex<Option<anyhow::Error>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmClient for FlakyStructuredStreamClient {
+        fn take_last_stream_error(&self) -> Option<anyhow::Error> {
+            self.terminal_error.lock().unwrap().take()
+        }
+
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+        ) -> anyhow::Result<LlmResponse> {
+            anyhow::bail!("unused")
+        }
+
+        async fn complete_streaming(
+            &self,
+            _messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+            _cancel_token: CancellationToken,
+        ) -> anyhow::Result<mpsc::Receiver<StreamEvent>> {
+            let attempt = self
+                .attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = mpsc::channel(4);
+            let has_terminal = self.terminal_error.lock().unwrap().is_some();
+            tokio::spawn(async move {
+                if has_terminal || attempt == 0 {
+                    // Drop stream without Done.
+                    return;
+                }
+                let payload = r#"{"color":"green","count":7}"#;
+                let _ = tx.send(StreamEvent::TextDelta(payload.to_string())).await;
+                let _ = tx
+                    .send(StreamEvent::Done(LlmResponse {
+                        message: Message::assistant(payload),
+                        usage: TokenUsage::default(),
+                        stop_reason: Some("stop".to_string()),
+                        token_logprobs: Vec::new(),
+                        meta: None,
+                    }))
+                    .await;
+            });
+            Ok(rx)
+        }
+    }
+
+    let req = StructuredRequest {
+        prompt: "test".to_string(),
+        system: None,
+        schema: serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["color", "count"],
+            "properties": {
+                "color": {"type": "string"},
+                "count": {"type": "integer"}
+            }
+        }),
+        schema_name: "result".to_string(),
+        schema_description: None,
+        mode: StructuredMode::Prompt,
+        max_repair_attempts: 0,
+    };
+
+    // 1. Transient mid-stream drop recovers on retry.
+    let retry_attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let retry_client = FlakyStructuredStreamClient {
+        attempts: Arc::clone(&retry_attempts),
+        terminal_error: Mutex::new(None),
+    };
+    let ok = generate_streaming_with_liveness(
+        &retry_client,
+        &req,
+        Box::new(|_| {}),
+        &mut || {},
+        Some(std::time::Duration::from_secs(5)),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("transient stream drop during structured generation must recover");
+    assert_eq!(ok.object["color"], "green");
+    assert_eq!(ok.object["count"], 7);
+    assert_eq!(retry_attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // 2. Non-retryable terminal SSE error surfaces immediately on attempt 1 with zero retries.
+    let fatal_attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fatal_client = FlakyStructuredStreamClient {
+        attempts: Arc::clone(&fatal_attempts),
+        terminal_error: Mutex::new(Some(anyhow::Error::new(
+            crate::llm::NonRetryableLlmError::from_status("codex", 402, "insufficient_quota"),
+        ))),
+    };
+    let err = generate_streaming_with_liveness(
+        &fatal_client,
+        &req,
+        Box::new(|_| {}),
+        &mut || {},
+        Some(std::time::Duration::from_secs(5)),
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("terminal SSE error must fail fast");
+    assert_eq!(
+        err.downcast_ref::<crate::llm::NonRetryableLlmError>()
+            .and_then(crate::llm::NonRetryableLlmError::status),
+        Some(402)
+    );
+    assert_eq!(fatal_attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

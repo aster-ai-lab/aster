@@ -719,3 +719,42 @@ async fn goal_planning_context_drops_workspace_snapshot_when_budget_is_tight() {
     session.close().await;
     agent.close().await;
 }
+
+#[test]
+fn generated_goal_plan_normalizes_oversized_cjk_criteria_blank_fields_and_cycles() {
+    let goal = crate::planning::AgentGoal::new("按规划完成k3s的优化和修复")
+        .with_criteria(vec!["所有端到端测试与形式化验证通过".into()]);
+
+    let huge_cjk_criteria = "验证所有k3s阶段端到端测试100%通过且形式化模型无反例；".repeat(30);
+    assert!(huge_cjk_criteria.len() > 1024);
+    let mut plan = crate::planning::ExecutionPlan::new(
+        format!("目标\0{}", "长描述".repeat(1500)),
+        crate::planning::Complexity::Complex,
+    );
+    plan.add_step(
+        crate::planning::Task::new("stage-1", "阶段一：完成k3s核心优化\0并验证")
+            .with_success_criteria(huge_cjk_criteria)
+            .with_dependencies(vec![
+                "stage-2".into(),
+                "nonexistent".into(),
+                "stage-1".into(),
+            ]),
+    );
+    plan.add_step(
+        crate::planning::Task::new("stage-2", "阶段二：完成形式化验证")
+            .with_success_criteria("   \n\t ")
+            .with_dependencies(vec!["stage-1".into(), "stage-1".into()]),
+    );
+
+    assert!(crate::goal_control::validate_goal_plan(&plan).is_err());
+
+    crate::agent_api::goal_facade::normalize_generated_goal_plan(&mut plan, &goal);
+
+    crate::goal_control::validate_goal_plan(&plan)
+        .expect("normalized LLM goal plan must always satisfy durable Goal bounds");
+    let c0 = plan.steps[0].success_criteria.as_deref().unwrap();
+    assert!(c0.len() <= 1024 && c0.ends_with('…'));
+    let c1 = plan.steps[1].success_criteria.as_deref().unwrap();
+    assert!(!c1.trim().is_empty() && c1.len() <= 1024);
+    assert!(!plan.goal.contains('\0') && plan.goal.len() <= 4096);
+}

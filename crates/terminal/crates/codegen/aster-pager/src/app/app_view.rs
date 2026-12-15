@@ -5944,6 +5944,14 @@ impl AppView {
             }
         }
     }
+    /// Release held mouse drag/press latches across all agents when focus leaves the terminal pane.
+    pub(crate) fn clear_mouse_drag_latches_on_focus_lost(&mut self) -> bool {
+        let mut changed = self.last_mouse_pos.take().is_some();
+        for agent in self.agents.values_mut() {
+            changed |= agent.clear_mouse_drag_latches_on_focus_lost();
+        }
+        changed
+    }
     /// Only the active game receives release events.
     /// That would leave the backgrounded game walking or turning with no key down when it is next reopened.
     /// It thus holds regardless of which view becomes active or whether the shared keyboard layer stays pushed.

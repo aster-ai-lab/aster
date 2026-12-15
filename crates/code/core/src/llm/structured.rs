@@ -481,44 +481,8 @@ pub(crate) async fn generate_streaming_with_liveness(
     let tools = build_tools(req, mode);
     let directive = build_directive(req, mode);
 
-    let provider_cancellation = cancellation.child_token();
-    let _cancel_provider_on_drop = provider_cancellation.clone().drop_guard();
-    let connect = client.complete_streaming_structured(
-        &messages,
-        Some(&system),
-        &tools,
-        &directive,
-        provider_cancellation.clone(),
-    );
-    let mut rx = match bounded_idle {
-        Some(limit) => {
-            tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-                _ = tokio::time::sleep(limit) => {
-                    provider_cancellation.cancel();
-                    return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
-                        idle_ms: limit.as_millis(),
-                    }));
-                }
-                response = connect => response,
-            }
-        }
-        None => {
-            tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-                response = connect => response,
-            }
-        }
-    }
-    .context("LLM streaming call failed during structured generation")?;
-
-    let mut json_buffer = String::new();
-    let mut last_valid_partial: Option<Value> = None;
-    let mut final_response: Option<super::LlmResponse> = None;
-    let mut last_parse_len: usize = 0;
-    let mut complete_candidate: Option<(Value, String, tokio::time::Instant)> = None;
+    const MAX_STRUCTURED_STREAM_RETRIES: u32 = 3;
+    const STRUCTURED_STREAM_RETRY_BASE_MS: u64 = 500;
     // Minimum bytes of new data before attempting a partial parse (reduces CPU)
     const PARSE_THRESHOLD: usize = 8;
     // Well-behaved providers send Done immediately after the complete object.
@@ -526,140 +490,241 @@ pub(crate) async fn generate_streaming_with_liveness(
     // otherwise valid result from hanging on a compatible endpoint that never
     // terminates its stream.
     const DONE_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
-    loop {
-        let event = if let Some((_, _, deadline)) = complete_candidate.as_ref() {
-            tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-                event = rx.recv() => event,
-                _ = tokio::time::sleep_until(*deadline) => {
-                    let Some(candidate) = complete_candidate.take() else {
-                        continue;
-                    };
-                    let (value, raw_text, _) = candidate;
-                    provider_cancellation.cancel();
-                    on_partial(&value);
-                    return Ok(StructuredResult {
-                        object: value,
-                        raw_text: Some(raw_text),
-                        usage: TokenUsage::default(),
-                        repair_rounds: 0,
-                        mode_used: mode,
-                    });
+
+    let mut resp = {
+        let mut final_response: Option<super::LlmResponse> = None;
+        for stream_attempt in 0..=MAX_STRUCTURED_STREAM_RETRIES {
+            let provider_cancellation = cancellation.child_token();
+            let _cancel_provider_on_drop = provider_cancellation.clone().drop_guard();
+            let connect = client.complete_streaming_structured(
+                &messages,
+                Some(&system),
+                &tools,
+                &directive,
+                provider_cancellation.clone(),
+            );
+            let rx_result = match bounded_idle {
+                Some(limit) => {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                        _ = tokio::time::sleep(limit) => {
+                            provider_cancellation.cancel();
+                            return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
+                                idle_ms: limit.as_millis(),
+                            }));
+                        }
+                        response = connect => response,
+                    }
                 }
-            }
-        } else if let Some(limit) = bounded_idle {
-            tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-                _ = tokio::time::sleep(limit) => {
-                    provider_cancellation.cancel();
-                    return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
-                        idle_ms: limit.as_millis(),
-                    }));
+                None => {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                        response = connect => response,
+                    }
                 }
-                event = rx.recv() => event,
-            }
-        } else {
-            tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
-                event = rx.recv() => event,
-            }
-        };
-        let Some(event) = event else {
-            if let Some((value, raw_text, _)) = complete_candidate.take() {
-                provider_cancellation.cancel();
-                on_partial(&value);
-                return Ok(StructuredResult {
-                    object: value,
-                    raw_text: Some(raw_text),
-                    usage: TokenUsage::default(),
-                    repair_rounds: 0,
-                    mode_used: mode,
-                });
-            }
-            break;
-        };
-        match event {
-            StreamEvent::ReasoningDelta(_) | StreamEvent::ToolUseStart { .. } => {
-                on_activity();
-            }
-            StreamEvent::ToolUseInputDelta { delta, .. } => {
-                on_activity();
-                if mode != StructuredMode::Tool || final_response.is_some() {
-                    continue;
-                }
-                json_buffer.push_str(&delta);
-                if json_buffer.len() - last_parse_len >= PARSE_THRESHOLD {
-                    if let Some(partial) = parse_partial_json(&json_buffer) {
-                        if let Some(projected) =
-                            envelope.project_partial(&partial.value, partial.repaired)
-                        {
-                            if last_valid_partial.as_ref() != Some(&projected) {
-                                on_partial(&projected);
-                                last_valid_partial = Some(projected);
-                            }
+            };
+            let mut rx = match rx_result {
+                Ok(rx) => rx,
+                Err(error) => {
+                    let retryable = crate::llm::RetryableProviderFailure::from_error(&error)
+                        .is_some()
+                        && crate::llm::non_retryable_llm_error_message(&error).is_none()
+                        && error
+                            .downcast_ref::<crate::retry::RetryExhaustedError>()
+                            .is_none();
+                    if retryable && stream_attempt < MAX_STRUCTURED_STREAM_RETRIES {
+                        let delay = std::time::Duration::from_millis(
+                            STRUCTURED_STREAM_RETRY_BASE_MS.saturating_mul(1u64 << stream_attempt),
+                        );
+                        tracing::warn!(
+                            attempt = stream_attempt + 1,
+                            max_attempts = MAX_STRUCTURED_STREAM_RETRIES + 1,
+                            delay_ms = delay.as_millis() as u64,
+                            error = %error,
+                            "Structured streaming connect failed transiently; retrying"
+                        );
+                        tokio::select! {
+                            biased;
+                            _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                            _ = tokio::time::sleep(delay) => continue,
                         }
                     }
-                    last_parse_len = json_buffer.len();
+                    return Err(error)
+                        .context("LLM streaming call failed during structured generation");
                 }
-                if complete_candidate.is_none() && (delta.contains('}') || delta.contains(']')) {
-                    complete_candidate = resolve_structured(
-                        std::slice::from_ref(&json_buffer),
-                        &req.schema,
-                        envelope,
-                    )
-                    .valid
-                    .map(|(value, raw_text)| {
-                        (value, raw_text, tokio::time::Instant::now() + DONE_GRACE)
-                    });
-                }
-            }
-            StreamEvent::TextDelta(delta) => {
-                on_activity();
-                if mode == StructuredMode::Tool || final_response.is_some() {
-                    continue;
-                }
-                json_buffer.push_str(&delta);
-                if json_buffer.len() - last_parse_len >= PARSE_THRESHOLD {
-                    if let Some(json_start) = find_json_start(&json_buffer) {
-                        let candidate = &json_buffer[json_start..];
-                        if let Some(partial) = parse_partial_json(candidate) {
-                            if let Some(projected) =
-                                envelope.project_partial(&partial.value, partial.repaired)
-                            {
-                                if last_valid_partial.as_ref() != Some(&projected) {
-                                    on_partial(&projected);
-                                    last_valid_partial = Some(projected);
+            };
+
+            let mut json_buffer = String::new();
+            let mut last_valid_partial: Option<Value> = None;
+            let mut last_parse_len: usize = 0;
+            let mut complete_candidate: Option<(Value, String, tokio::time::Instant)> = None;
+            loop {
+                let event = if let Some((_, _, deadline)) = complete_candidate.as_ref() {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                        event = rx.recv() => event,
+                        _ = tokio::time::sleep_until(*deadline) => {
+                            let Some(candidate) = complete_candidate.take() else {
+                                continue;
+                            };
+                            let (value, raw_text, _) = candidate;
+                            provider_cancellation.cancel();
+                            on_partial(&value);
+                            return Ok(StructuredResult {
+                                object: value,
+                                raw_text: Some(raw_text),
+                                usage: TokenUsage::default(),
+                                repair_rounds: 0,
+                                mode_used: mode,
+                            });
+                        }
+                    }
+                } else if let Some(limit) = bounded_idle {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                        _ = tokio::time::sleep(limit) => {
+                            provider_cancellation.cancel();
+                            return Err(anyhow::Error::new(StructuredStreamIdleTimeout {
+                                idle_ms: limit.as_millis(),
+                            }));
+                        }
+                        event = rx.recv() => event,
+                    }
+                } else {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                        event = rx.recv() => event,
+                    }
+                };
+                let Some(event) = event else {
+                    if let Some((value, raw_text, _)) = complete_candidate.take() {
+                        provider_cancellation.cancel();
+                        on_partial(&value);
+                        return Ok(StructuredResult {
+                            object: value,
+                            raw_text: Some(raw_text),
+                            usage: TokenUsage::default(),
+                            repair_rounds: 0,
+                            mode_used: mode,
+                        });
+                    }
+                    break;
+                };
+                match event {
+                    StreamEvent::ReasoningDelta(_) | StreamEvent::ToolUseStart { .. } => {
+                        on_activity();
+                    }
+                    StreamEvent::ToolUseInputDelta { delta, .. } => {
+                        on_activity();
+                        if mode != StructuredMode::Tool || final_response.is_some() {
+                            continue;
+                        }
+                        json_buffer.push_str(&delta);
+                        if json_buffer.len() - last_parse_len >= PARSE_THRESHOLD {
+                            if let Some(partial) = parse_partial_json(&json_buffer) {
+                                if let Some(projected) =
+                                    envelope.project_partial(&partial.value, partial.repaired)
+                                {
+                                    if last_valid_partial.as_ref() != Some(&projected) {
+                                        on_partial(&projected);
+                                        last_valid_partial = Some(projected);
+                                    }
                                 }
                             }
+                            last_parse_len = json_buffer.len();
+                        }
+                        if complete_candidate.is_none()
+                            && (delta.contains('}') || delta.contains(']'))
+                        {
+                            complete_candidate = resolve_structured(
+                                std::slice::from_ref(&json_buffer),
+                                &req.schema,
+                                envelope,
+                            )
+                            .valid
+                            .map(|(value, raw_text)| {
+                                (value, raw_text, tokio::time::Instant::now() + DONE_GRACE)
+                            });
                         }
                     }
-                    last_parse_len = json_buffer.len();
-                }
-                if complete_candidate.is_none() && (delta.contains('}') || delta.contains(']')) {
-                    complete_candidate = resolve_structured(
-                        std::slice::from_ref(&json_buffer),
-                        &req.schema,
-                        envelope,
-                    )
-                    .valid
-                    .map(|(value, raw_text)| {
-                        (value, raw_text, tokio::time::Instant::now() + DONE_GRACE)
-                    });
+                    StreamEvent::TextDelta(delta) => {
+                        on_activity();
+                        if mode == StructuredMode::Tool || final_response.is_some() {
+                            continue;
+                        }
+                        json_buffer.push_str(&delta);
+                        if json_buffer.len() - last_parse_len >= PARSE_THRESHOLD {
+                            if let Some(json_start) = find_json_start(&json_buffer) {
+                                let candidate = &json_buffer[json_start..];
+                                if let Some(partial) = parse_partial_json(candidate) {
+                                    if let Some(projected) =
+                                        envelope.project_partial(&partial.value, partial.repaired)
+                                    {
+                                        if last_valid_partial.as_ref() != Some(&projected) {
+                                            on_partial(&projected);
+                                            last_valid_partial = Some(projected);
+                                        }
+                                    }
+                                }
+                            }
+                            last_parse_len = json_buffer.len();
+                        }
+                        if complete_candidate.is_none()
+                            && (delta.contains('}') || delta.contains(']'))
+                        {
+                            complete_candidate = resolve_structured(
+                                std::slice::from_ref(&json_buffer),
+                                &req.schema,
+                                envelope,
+                            )
+                            .valid
+                            .map(|(value, raw_text)| {
+                                (value, raw_text, tokio::time::Instant::now() + DONE_GRACE)
+                            });
+                        }
+                    }
+                    StreamEvent::Done(resp) => {
+                        on_activity();
+                        final_response = Some(resp);
+                        break;
+                    }
                 }
             }
-            StreamEvent::Done(resp) => {
-                on_activity();
-                final_response = Some(resp);
+
+            provider_cancellation.cancel();
+            if final_response.is_some() {
                 break;
             }
+            if let Some(stream_error) = client.take_last_stream_error() {
+                return Err(stream_error);
+            }
+            if cancellation.is_cancelled() {
+                bail!("Operation cancelled by user");
+            }
+            if stream_attempt < MAX_STRUCTURED_STREAM_RETRIES {
+                let delay = std::time::Duration::from_millis(
+                    STRUCTURED_STREAM_RETRY_BASE_MS.saturating_mul(1u64 << stream_attempt),
+                );
+                tracing::warn!(
+                    attempt = stream_attempt + 1,
+                    max_attempts = MAX_STRUCTURED_STREAM_RETRIES + 1,
+                    delay_ms = delay.as_millis() as u64,
+                    "Structured streaming call ended without Done event; retrying"
+                );
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => bail!("Operation cancelled by user"),
+                    _ = tokio::time::sleep(delay) => continue,
+                }
+            }
         }
-    }
-
-    provider_cancellation.cancel();
-    let mut resp = final_response.context("Stream ended without Done event")?;
+        final_response.context("Stream ended without Done event")?
+    };
     let mut total_usage = TokenUsage::default();
     accumulate_usage(&mut total_usage, &resp.usage);
     let mut repair_rounds = 0u8;

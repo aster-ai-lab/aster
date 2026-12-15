@@ -218,7 +218,7 @@ impl AgentSession {
                 .downcast::<CodeError>()
                 .unwrap_or_else(CodeError::Internal)
         })?;
-        let plan = if analysis.requires_planning {
+        let mut plan = if analysis.requires_planning {
             analysis.execution_plan
         } else {
             let mut plan = crate::planning::ExecutionPlan::new(
@@ -231,6 +231,7 @@ impl AgentSession {
             );
             plan
         };
+        normalize_generated_goal_plan(&mut plan, &goal.goal);
         self.close_handle.mutate_immediate(|| plan)
     }
 
@@ -1414,6 +1415,207 @@ fn latest_goal_scope_compaction<'a>(
         }
     }
     Ok(None)
+}
+
+fn truncate_utf8_with_ellipsis(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    const ELLIPSIS: &str = "…";
+    if max_bytes <= ELLIPSIS.len() {
+        let mut end = max_bytes;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return text[..end].to_string();
+    }
+    let mut end = max_bytes - ELLIPSIS.len();
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = text[..end].trim_end();
+    if prefix.is_empty() {
+        return text[..end].to_string();
+    }
+    format!("{prefix}{ELLIPSIS}")
+}
+
+fn normalize_durable_text(raw: &str, max_bytes: usize, fallback: &str) -> String {
+    let cleaned = raw.replace('\0', "");
+    let trimmed = cleaned.trim();
+    let candidate = if trimmed.is_empty() {
+        fallback
+    } else {
+        trimmed
+    };
+    let candidate = candidate.replace('\0', "");
+    let candidate = candidate.trim();
+    if candidate.is_empty() {
+        return "complete".to_string();
+    }
+    truncate_utf8_with_ellipsis(candidate, max_bytes)
+}
+
+fn normalize_durable_id(raw: &str, max_bytes: usize, fallback: &str) -> String {
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    let candidate = if trimmed.is_empty() {
+        fallback
+    } else {
+        trimmed
+    };
+    if candidate.len() <= max_bytes {
+        return candidate.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !candidate.is_char_boundary(end) {
+        end -= 1;
+    }
+    let truncated = candidate[..end].trim();
+    if truncated.is_empty() {
+        fallback.to_string()
+    } else {
+        truncated.to_string()
+    }
+}
+
+/// Normalize an LLM-generated `ExecutionPlan` so every durable Goal invariant
+/// (`validate_goal_plan`) holds: nonblank NUL-free bounded UTF-8 text fields
+/// (including multi-byte CJK `step.success_criteria` <= 1024 bytes), unique
+/// bounded IDs, valid deduplicated dependencies, and an acyclic step graph.
+pub(crate) fn normalize_generated_goal_plan(
+    plan: &mut crate::planning::ExecutionPlan,
+    goal: &crate::planning::AgentGoal,
+) {
+    const MAX_GOAL_BYTES: usize = 4096;
+    const MAX_STEP_CONTENT_BYTES: usize = 4096;
+    const MAX_STEP_CRITERIA_BYTES: usize = 1024;
+    const MAX_EXECUTION_CONTEXT_BYTES: usize = 32768;
+    const MAX_ID_BYTES: usize = 128;
+    const MAX_STEPS: usize = 64;
+    const MAX_REQUIRED_TOOLS: usize = 64;
+    const MAX_DEPENDENCIES: usize = 64;
+
+    let default_criterion = goal.success_criteria.join("; ");
+    plan.goal = normalize_durable_text(&plan.goal, MAX_GOAL_BYTES, &goal.description);
+    plan.execution_context = plan.execution_context.take().and_then(|ctx| {
+        let cleaned = ctx.replace('\0', "");
+        let trimmed = cleaned.trim();
+        (!trimmed.is_empty())
+            .then(|| truncate_utf8_with_ellipsis(trimmed, MAX_EXECUTION_CONTEXT_BYTES))
+    });
+
+    let mut seen_tools = std::collections::BTreeSet::new();
+    let mut tools = Vec::new();
+    for tool in std::mem::take(&mut plan.required_tools) {
+        let cleaned: String = tool.chars().filter(|ch| !ch.is_control()).collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let bounded = normalize_durable_id(trimmed, MAX_ID_BYTES, "tool");
+        if seen_tools.insert(bounded.clone()) {
+            tools.push(bounded);
+            if tools.len() >= MAX_REQUIRED_TOOLS {
+                break;
+            }
+        }
+    }
+    plan.required_tools = tools;
+
+    plan.steps.truncate(MAX_STEPS);
+    if plan.steps.is_empty() {
+        plan.add_step(
+            crate::planning::Task::new("task", &goal.description)
+                .with_success_criteria(default_criterion.clone()),
+        );
+    }
+
+    let mut used_ids = std::collections::BTreeSet::new();
+    let mut id_remap = std::collections::HashMap::new();
+    for (idx, step) in plan.steps.iter_mut().enumerate() {
+        let raw_id = step.id.clone();
+        let fallback_id = format!("step-{}", idx + 1);
+        let base_id = normalize_durable_id(&raw_id, MAX_ID_BYTES, &fallback_id);
+        let mut unique_id = base_id.clone();
+        let mut suffix = 2usize;
+        while !used_ids.insert(unique_id.clone()) {
+            let tag = format!("-{suffix}");
+            let prefix_max = MAX_ID_BYTES.saturating_sub(tag.len());
+            let prefix = normalize_durable_id(&base_id, prefix_max, "s");
+            unique_id = format!("{prefix}{tag}");
+            suffix += 1;
+        }
+        id_remap.entry(raw_id).or_insert_with(|| unique_id.clone());
+        step.id = unique_id;
+
+        step.content = normalize_durable_text(&step.content, MAX_STEP_CONTENT_BYTES, &step.id);
+        let criteria_fallback = if default_criterion.trim().is_empty() {
+            step.content.as_str()
+        } else {
+            default_criterion.as_str()
+        };
+        let raw_criteria = step.success_criteria.as_deref().unwrap_or("");
+        step.success_criteria = Some(normalize_durable_text(
+            raw_criteria,
+            MAX_STEP_CRITERIA_BYTES,
+            criteria_fallback,
+        ));
+        step.tool = step.tool.take().and_then(|tool| {
+            let cleaned: String = tool.chars().filter(|ch| !ch.is_control()).collect();
+            let trimmed = cleaned.trim();
+            (!trimmed.is_empty()).then(|| normalize_durable_id(trimmed, MAX_ID_BYTES, "tool"))
+        });
+    }
+
+    // Remap and deduplicate dependencies against known step IDs.
+    for step in &mut plan.steps {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut deps = Vec::new();
+        for dep in std::mem::take(&mut step.dependencies) {
+            let mapped = id_remap.get(&dep).cloned().unwrap_or(dep);
+            if mapped == step.id || !used_ids.contains(&mapped) || !seen.insert(mapped.clone()) {
+                continue;
+            }
+            deps.push(mapped);
+            if deps.len() >= MAX_DEPENDENCIES {
+                break;
+            }
+        }
+        step.dependencies = deps;
+    }
+
+    // Break any model-hallucinated dependency cycle deterministically by
+    // keeping only edges that advance a valid topological order.
+    let mut resolved = std::collections::BTreeSet::new();
+    let mut remaining: Vec<usize> = (0..plan.steps.len()).collect();
+    while !remaining.is_empty() {
+        let ready: Vec<usize> = remaining
+            .iter()
+            .copied()
+            .filter(|&i| {
+                plan.steps[i]
+                    .dependencies
+                    .iter()
+                    .all(|dep| resolved.contains(dep))
+            })
+            .collect();
+        if ready.is_empty() {
+            // Every remaining step is in or blocked by a cycle: drop unresolved
+            // back-edges on the earliest remaining step to break the cycle.
+            let break_idx = remaining[0];
+            plan.steps[break_idx]
+                .dependencies
+                .retain(|dep| resolved.contains(dep));
+            resolved.insert(plan.steps[break_idx].id.clone());
+            remaining.remove(0);
+        } else {
+            for idx in ready {
+                resolved.insert(plan.steps[idx].id.clone());
+                remaining.retain(|&r| r != idx);
+            }
+        }
+    }
 }
 
 fn goal_error(error: impl std::fmt::Display) -> CodeError {

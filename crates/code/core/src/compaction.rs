@@ -158,6 +158,38 @@ pub(crate) async fn compact_messages(
     source: Option<&crate::store::SessionFactSourceV1>,
     original: Option<CompactionSource>,
 ) -> Result<Option<CompactedMessages>> {
+    compact_messages_inner(
+        session_id, messages, llm_client, budget, focus, source, original, false,
+    )
+    .await
+}
+
+pub(crate) async fn compact_messages_or_fallback(
+    session_id: &str,
+    messages: &[Message],
+    llm_client: &Arc<dyn LlmClient>,
+    budget: CompactionBudget,
+    focus: Option<&str>,
+    source: Option<&crate::store::SessionFactSourceV1>,
+    original: Option<CompactionSource>,
+) -> Result<Option<CompactedMessages>> {
+    compact_messages_inner(
+        session_id, messages, llm_client, budget, focus, source, original, true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn compact_messages_inner(
+    session_id: &str,
+    messages: &[Message],
+    llm_client: &Arc<dyn LlmClient>,
+    budget: CompactionBudget,
+    focus: Option<&str>,
+    source: Option<&crate::store::SessionFactSourceV1>,
+    original: Option<CompactionSource>,
+    allow_deterministic_fallback: bool,
+) -> Result<Option<CompactedMessages>> {
     if messages.len() < MIN_MESSAGES_FOR_COMPACTION {
         tracing::debug!(
             "Session {} has {} messages, no compaction needed (threshold: {})",
@@ -249,10 +281,28 @@ pub(crate) async fn compact_messages(
 
     // Call LLM to generate summary
     let summary_message = Message::user(&summarization_prompt);
-    let response = complete_compaction_summary(llm_client.as_ref(), summary_message).await?;
+    let summary_result = match complete_compaction_summary(llm_client.as_ref(), summary_message)
+        .await
+        .and_then(|response| validated_summary_text(&response))
+    {
+        Ok(text) => text,
+        Err(error) if allow_deterministic_fallback && should_fallback_compaction_error(&error) => {
+            tracing::warn!(
+                session_id,
+                error = %error,
+                "Compaction summary generation failed; falling back to deterministic bounded handoff"
+            );
+            crate::compaction_carry::cap_fallback_goals(&mut carried);
+            let mut body = truncate_middle(&conversation_text, 32_000);
+            if let Some(focus) = focus.map(str::trim).filter(|focus| !focus.is_empty()) {
+                body = format!("Focus: {focus}\n\n{body}");
+            }
+            body
+        }
+        Err(error) => return Err(error),
+    };
 
-    let summary_text = validated_summary_text(&response)?;
-    let summary_text = crate::compaction_carry::strip_model_sections(&summary_text);
+    let summary_text = crate::compaction_carry::strip_model_sections(&summary_result);
     // Seal after truncation so a token trim cannot drop the obligation, and so
     // summary prose cannot replace a revision, an unrevoked constraint, or an
     // open step.
@@ -818,6 +868,40 @@ pub(crate) async fn summarize_folded_prefix(
     ))
 }
 
+const MAX_COMPACTION_SUMMARY_TRANSIENT_RETRIES: u32 = 2;
+const COMPACTION_TRANSIENT_RETRY_BASE_MS: u64 = 500;
+
+/// True when a summary-generation error is eligible for deterministic bounded
+/// fallback during automatic `/goal` preparation (transient provider/stream
+/// drop, timeout, context overflow, or truncated/empty summary — never
+/// cancellation, budget refusal, or auth/billing rejection).
+pub(crate) fn should_fallback_compaction_error(error: &anyhow::Error) -> bool {
+    if error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<crate::error::CodeError>(),
+            Some(
+                crate::error::CodeError::BudgetExhausted { .. }
+                    | crate::error::CodeError::TaskAdmissionCancelled { .. }
+            )
+        ) || matches!(
+            cause.downcast_ref::<crate::llm::HttpClientError>(),
+            Some(crate::llm::HttpClientError::Cancelled { .. })
+        )
+    }) {
+        return false;
+    }
+    if let Some(non_retryable) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<crate::llm::NonRetryableLlmError>())
+    {
+        return matches!(
+            non_retryable.recovery_kind(),
+            crate::llm::LlmErrorRecoveryKind::ContextOverflow
+        );
+    }
+    true
+}
+
 async fn complete_compaction_summary(
     client: &dyn LlmClient,
     summary_message: Message,
@@ -828,38 +912,91 @@ async fn complete_compaction_summary(
     let _cancel_on_drop = cancel.clone().drop_guard();
     let deadline =
         tokio::time::Instant::now() + crate::llm::http::DEFAULT_NON_STREAMING_HTTP_TIMEOUT;
-    let response = tokio::time::timeout_at(
+    let response = complete_compaction_summary_once(
+        active,
+        std::slice::from_ref(&summary_message),
         deadline,
-        active.complete_cancellable(
-            std::slice::from_ref(&summary_message),
-            Some(compaction_system_prompt()),
-            &[],
-            cancel.clone(),
-        ),
+        &cancel,
+        "Compaction summary timed out",
     )
-    .await
-    .map_err(|_| anyhow::anyhow!("Compaction summary timed out"))?
-    .context("Failed to generate conversation summary")?;
+    .await?;
     if response.output_truncated() && response.text().trim().is_empty() {
-        return tokio::time::timeout_at(
+        let retry_messages = [
+            summary_message,
+            Message::user(
+                "[host] The previous compaction summary exhausted the output token limit during reasoning before emitting a summary. Keep reasoning brief and immediately emit the concise summary.",
+            ),
+        ];
+        return complete_compaction_summary_once(
+            active,
+            &retry_messages,
+            deadline,
+            &cancel,
+            "Compaction summary retry timed out",
+        )
+        .await;
+    }
+    Ok(response)
+}
+
+async fn complete_compaction_summary_once(
+    active: &dyn LlmClient,
+    messages: &[Message],
+    deadline: tokio::time::Instant,
+    cancel: &tokio_util::sync::CancellationToken,
+    timeout_message: &'static str,
+) -> Result<crate::llm::LlmResponse> {
+    let mut transient_attempt = 0u32;
+    loop {
+        let attempt_cancel = cancel.child_token();
+        let _attempt_guard = attempt_cancel.clone().drop_guard();
+        let result = tokio::time::timeout_at(
             deadline,
             active.complete_cancellable(
-                &[
-                    summary_message,
-                    Message::user(
-                        "[host] The previous compaction summary exhausted the output token limit during reasoning before emitting a summary. Keep reasoning brief and immediately emit the concise summary.",
-                    ),
-                ],
+                messages,
                 Some(compaction_system_prompt()),
                 &[],
-                cancel,
+                attempt_cancel,
             ),
         )
         .await
-        .map_err(|_| anyhow::anyhow!("Compaction summary retry timed out"))?
-        .context("Failed to generate conversation summary");
+        .map_err(|_| anyhow::anyhow!(timeout_message))?;
+        match result {
+            Ok(response) => return Ok(response),
+            Err(error) => {
+                let retryable = crate::llm::RetryableProviderFailure::from_error(&error).is_some()
+                    && crate::llm::non_retryable_llm_error_message(&error).is_none()
+                    && error
+                        .downcast_ref::<crate::retry::RetryExhaustedError>()
+                        .is_none();
+                if retryable && transient_attempt < MAX_COMPACTION_SUMMARY_TRANSIENT_RETRIES {
+                    let delay = std::time::Duration::from_millis(
+                        COMPACTION_TRANSIENT_RETRY_BASE_MS
+                            .saturating_mul(1u64 << transient_attempt),
+                    );
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining > delay {
+                        transient_attempt += 1;
+                        tracing::warn!(
+                            attempt = transient_attempt,
+                            max_retries = MAX_COMPACTION_SUMMARY_TRANSIENT_RETRIES,
+                            delay_ms = delay.as_millis() as u64,
+                            error = %error,
+                            "Compaction summary hit transient provider failure; retrying"
+                        );
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => {
+                                return Err(error).context("Failed to generate conversation summary");
+                            }
+                            _ = tokio::time::sleep(delay) => continue,
+                        }
+                    }
+                }
+                return Err(error).context("Failed to generate conversation summary");
+            }
+        }
     }
-    Ok(response)
 }
 
 pub(crate) fn public_compaction_transcript(messages: &[Message]) -> String {

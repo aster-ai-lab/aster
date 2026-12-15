@@ -1608,3 +1608,154 @@ async fn compaction_uses_minimal_reasoning_and_recovers_once_from_reasoning_only
     );
     assert_eq!(*seen_minimal_fail.lock().unwrap(), vec![true, true]);
 }
+
+#[tokio::test]
+async fn compact_messages_retries_transient_stream_drop_and_fallback_handles_persistent_failure() {
+    use crate::llm::{LlmClient, LlmResponse, StreamEvent, ToolDefinition};
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+
+    enum Outcome {
+        StreamDrop,
+        AuthFailure,
+        BudgetDenied,
+        Text(&'static str),
+    }
+
+    struct ScriptedCompactionClient {
+        outcomes: Arc<Mutex<std::collections::VecDeque<Outcome>>>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmClient for ScriptedCompactionClient {
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+        ) -> anyhow::Result<LlmResponse> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match self
+                .outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Outcome::StreamDrop)
+            {
+                Outcome::StreamDrop => {
+                    Err(anyhow::Error::new(crate::llm::StreamEndedBeforeResponse))
+                }
+                Outcome::AuthFailure => Err(anyhow::Error::new(
+                    crate::llm::NonRetryableLlmError::from_status("codex", 401, "unauthorized"),
+                )),
+                Outcome::BudgetDenied => Err(anyhow::Error::new(
+                    crate::error::CodeError::BudgetExhausted {
+                        resource: "tokens".into(),
+                        reason: "summary budget refused".into(),
+                    },
+                )),
+                Outcome::Text(text) => Ok(crate::agent::tests::MockLlmClient::text_response(text)),
+            }
+        }
+
+        async fn complete_streaming(
+            &self,
+            _messages: &[Message],
+            _system: Option<&str>,
+            _tools: &[ToolDefinition],
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<mpsc::Receiver<StreamEvent>> {
+            anyhow::bail!("unused")
+        }
+    }
+
+    let messages = vec![
+        Message::user("Complete the k3s optimization and verify 100% E2E coverage."),
+        Message::assistant("Verified supervisor ACK recovery and recorded test scripts."),
+    ];
+    let budget = CompactionBudget::for_auto_compaction(16_384, 0.8, 1_000);
+
+    // 1. Transient StreamEndedBeforeResponse recovers on retry inside compact_messages.
+    let retry_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let retry_client: Arc<dyn LlmClient> = Arc::new(ScriptedCompactionClient {
+        outcomes: Arc::new(Mutex::new(std::collections::VecDeque::from([
+            Outcome::StreamDrop,
+            Outcome::Text("Recovered summary after transient stream drop."),
+        ]))),
+        calls: Arc::clone(&retry_calls),
+    });
+    let compacted = compact_messages(
+        "compact-transient-ok",
+        &messages,
+        &retry_client,
+        budget,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("transient stream drop should retry and succeed")
+    .expect("compacted messages");
+    assert!(compacted
+        .summary
+        .contains("Recovered summary after transient stream drop."));
+    assert_eq!(retry_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // 2. Persistent stream drop falls back deterministically in compact_messages_or_fallback.
+    let fallback_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fallback_client: Arc<dyn LlmClient> = Arc::new(ScriptedCompactionClient {
+        outcomes: Arc::new(Mutex::new(std::collections::VecDeque::from([
+            Outcome::StreamDrop,
+            Outcome::StreamDrop,
+            Outcome::StreamDrop,
+        ]))),
+        calls: Arc::clone(&fallback_calls),
+    });
+    let fallback = compact_messages_or_fallback(
+        "compact-fallback-ok",
+        &messages,
+        &fallback_client,
+        budget,
+        Some("Preserve k3s plan"),
+        None,
+        None,
+    )
+    .await
+    .expect("persistent transient failure should degrade to deterministic fallback")
+    .expect("fallback compacted messages");
+    assert!(fallback.summary.contains("Preserve k3s plan"));
+    assert!(fallback.summary.contains("k3s optimization"));
+    assert_eq!(
+        fallback_calls.load(std::sync::atomic::Ordering::SeqCst),
+        (MAX_COMPACTION_SUMMARY_TRANSIENT_RETRIES + 1) as usize
+    );
+
+    // 3. Budget refusal and 401 auth errors still fail closed even with fallback enabled.
+    for (outcome, expected) in [
+        (Outcome::BudgetDenied, "summary budget refused"),
+        (Outcome::AuthFailure, "unauthorized"),
+    ] {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let client: Arc<dyn LlmClient> = Arc::new(ScriptedCompactionClient {
+            outcomes: Arc::new(Mutex::new(std::collections::VecDeque::from([outcome]))),
+            calls: Arc::clone(&calls),
+        });
+        let err = match compact_messages_or_fallback(
+            "compact-fail-closed",
+            &messages,
+            &client,
+            budget,
+            None,
+            None,
+            None,
+        )
+        .await
+        {
+            Ok(_) => panic!("budget refusal and auth errors must fail closed"),
+            Err(error) => error,
+        };
+        assert!(format!("{err:#}").contains(expected), "{err:#}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}

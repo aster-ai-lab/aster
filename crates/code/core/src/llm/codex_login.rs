@@ -37,6 +37,9 @@ pub(crate) struct CodexStreamClosedError;
 
 type StreamErrorSlot = Arc<std::sync::Mutex<Option<crate::llm::NonRetryableLlmError>>>;
 const MAX_TRACKED_STREAM_ERROR_SLOTS: usize = 16;
+/// Bounded mid-stream retries for `complete_cancellable` when Codex closes an
+/// HTTP 200 SSE stream before a terminal response without a non-retryable error.
+const MAX_CODEX_STREAM_CLOSED_RETRIES: u32 = 4;
 
 /// Codex account-backed Responses client used by local evaluation adapters.
 ///
@@ -353,6 +356,30 @@ impl LlmClient for CodexLoginClient {
         .ok()
     }
 
+    fn with_minimal_reasoning(&self) -> Option<Arc<dyn LlmClient>> {
+        let level = self
+            .reasoning_capabilities
+            .as_ref()
+            .and_then(|caps| caps.lowest_effort())?;
+        if self.reasoning_effort.as_deref() == Some(level) {
+            return None;
+        }
+        Some(Arc::new(Self {
+            access_token: Arc::clone(&self.access_token),
+            account_id: self.account_id.clone(),
+            model: self.model.clone(),
+            reasoning_effort: Some(level.to_string()),
+            reasoning_capabilities: self.reasoning_capabilities.clone(),
+            session_id: self.session_id.clone(),
+            http: Arc::clone(&self.http),
+            retry_config: self.retry_config.clone(),
+            reload_local_auth: self.reload_local_auth,
+            api: self.api.clone(),
+            encrypted_reasoning: Arc::new(std::sync::Mutex::new(Vec::new())),
+            stream_error_slots: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
+        }))
+    }
+
     fn fork_for_session(&self, session_id: &str) -> Option<Arc<dyn LlmClient>> {
         Some(Arc::new(Self {
             access_token: Arc::clone(&self.access_token),
@@ -397,40 +424,74 @@ impl LlmClient for CodexLoginClient {
     ) -> Result<LlmResponse> {
         let cancel = cancel_token.child_token();
         let _cancel_on_drop = cancel.clone().drop_guard();
-        let error_slot: StreamErrorSlot = Arc::new(std::sync::Mutex::new(None));
-        let mut rx = self
-            .open_streaming(
-                messages,
-                system,
-                tools,
-                cancel.clone(),
-                Arc::clone(&error_slot),
-            )
-            .await?;
-        loop {
-            let next = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => {
-                    return Err(anyhow::Error::new(
-                        crate::llm::HttpClientError::cancelled("codex completion"),
-                    ));
+        let max_stream_retries = self
+            .retry_config
+            .max_retries
+            .min(MAX_CODEX_STREAM_CLOSED_RETRIES);
+        let mut stream_retry_config = self.retry_config.clone();
+        stream_retry_config.max_retries = max_stream_retries;
+        crate::retry::with_retry_cancellable(&stream_retry_config, &cancel, |attempt| {
+            let cancel = cancel.clone();
+            async move {
+                let attempt_cancel = cancel.child_token();
+                let _attempt_guard = attempt_cancel.clone().drop_guard();
+                let error_slot: StreamErrorSlot = Arc::new(std::sync::Mutex::new(None));
+                let mut rx = match self
+                    .open_streaming(
+                        messages,
+                        system,
+                        tools,
+                        attempt_cancel.clone(),
+                        Arc::clone(&error_slot),
+                    )
+                    .await
+                {
+                    Ok(rx) => rx,
+                    // `open_streaming` already executed its own HTTP retry loop.
+                    Err(error) => return crate::retry::AttemptOutcome::Fatal(error),
+                };
+                loop {
+                    let next = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            return crate::retry::AttemptOutcome::Fatal(anyhow::Error::new(
+                                crate::llm::HttpClientError::cancelled("codex completion"),
+                            ));
+                        }
+                        ev = rx.recv() => ev,
+                    };
+                    match next {
+                        Some(StreamEvent::Done(response)) => {
+                            return crate::retry::AttemptOutcome::Success(response);
+                        }
+                        Some(_) => {}
+                        None => break,
+                    }
                 }
-                ev = rx.recv() => ev,
-            };
-            match next {
-                Some(StreamEvent::Done(response)) => return Ok(response),
-                Some(_) => {}
-                None => break,
+                if let Some(error) = error_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    return crate::retry::AttemptOutcome::Fatal(anyhow::Error::new(error));
+                }
+                if attempt < max_stream_retries {
+                    tracing::warn!(
+                        model = %self.model,
+                        attempt = attempt + 1,
+                        max_attempts = max_stream_retries + 1,
+                        "Codex SSE stream closed before a terminal response; retrying completion"
+                    );
+                    return crate::retry::AttemptOutcome::Retryable {
+                        status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                        body: "codex stream closed before a terminal response".to_string(),
+                        retry_after: None,
+                    };
+                }
+                crate::retry::AttemptOutcome::Fatal(anyhow::Error::new(CodexStreamClosedError))
             }
-        }
-        if let Some(error) = error_slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
-            return Err(anyhow::Error::new(error));
-        }
-        Err(anyhow::Error::new(CodexStreamClosedError))
+        })
+        .await
     }
 
     async fn complete_streaming(
@@ -626,15 +687,26 @@ impl CodexLoginClient {
             let mut tool_calls: Vec<(String, PendingToolCall)> = Vec::new();
             let mut response_encrypted_reasoning: Option<String> = None;
 
-            while let Some(chunk) = tokio::select! {
-                biased;
-                _ = cancel_token.cancelled() => None,
-                _ = tx.closed() => None,
-                chunk = stream.next() => chunk,
-            } {
-                let chunk = match chunk {
-                    Ok(chunk) => chunk,
-                    Err(error) => {
+            loop {
+                let eof = match tokio::select! {
+                    biased;
+                    _ = cancel_token.cancelled() => break,
+                    _ = tx.closed() => break,
+                    chunk = stream.next() => chunk,
+                } {
+                    Some(Ok(chunk)) => {
+                        if let Err(error) = decoder.push_to(&chunk, &mut buffer) {
+                            tracing::warn!(
+                                provider,
+                                model = %model,
+                                error = %error,
+                                "Codex SSE stream emitted invalid UTF-8"
+                            );
+                            break;
+                        }
+                        false
+                    }
+                    Some(Err(error)) => {
                         tracing::warn!(
                             provider,
                             model = %model,
@@ -643,20 +715,24 @@ impl CodexLoginClient {
                         );
                         break;
                     }
+                    None => {
+                        if decoder.finish().is_err() {
+                            break;
+                        }
+                        true
+                    }
                 };
-                if let Err(error) = decoder.push_to(&chunk, &mut buffer) {
-                    tracing::warn!(
-                        provider,
-                        model = %model,
-                        error = %error,
-                        "Codex SSE stream emitted invalid UTF-8"
-                    );
-                    break;
-                }
 
                 // Same blank-line splitter as the other model streams. A
                 // trailing CR is not a frame: the next chunk may complete CRLF.
-                for frame in crate::sse::take_sse_events(&mut buffer, false) {
+                // On clean EOF, also parse any complete trailing `data:` frame
+                // that lacked a final blank line (truncated JSON is ignored by
+                // `parse_sse_frame`).
+                let mut frames = crate::sse::take_sse_events(&mut buffer, eof);
+                if eof && !buffer.trim().is_empty() {
+                    frames.push(std::mem::take(&mut buffer));
+                }
+                for frame in frames {
                     for event in parse_sse_frame(&frame) {
                         let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
                         match event_type {
@@ -869,6 +945,9 @@ impl CodexLoginClient {
                             _ => {}
                         }
                     }
+                }
+                if eof {
+                    break;
                 }
             }
         });

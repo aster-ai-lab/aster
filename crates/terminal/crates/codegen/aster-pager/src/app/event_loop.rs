@@ -1030,6 +1030,38 @@ fn reassert_mouse_capture_on_focus(escape_writer: &EscapeWriter) {
         escape_writer.emit_command(crossterm::event::EnableMouseCapture);
     }
 }
+/// Re-assert active TUI terminal modes through the writer queue after `SIGCONT` (suspend/resume).
+/// A job-control stop (`SIGTSTP`/`SIGSTOP`) lets the shell reset raw mode, leave the alternate
+/// screen, and turn off mouse/focus/paste reporting; without restoring them on resume, subsequent
+/// draws paint fullscreen frames onto the main screen and scrollback/button mouse events stop working.
+#[cfg(any(unix, test))]
+fn restore_terminal_modes_on_resume(
+    escape_writer: &EscapeWriter,
+    screen_mode: crate::app::ScreenMode,
+) {
+    let mut seq = Vec::new();
+    if screen_mode.is_fullscreen() {
+        let _ = crossterm::queue!(seq, crossterm::terminal::EnterAlternateScreen);
+    }
+    if crate::app::MOUSE_CAPTURE_ENABLED.load(std::sync::atomic::Ordering::Acquire) {
+        let _ = crossterm::queue!(seq, crossterm::event::EnableMouseCapture);
+    }
+    let _ = crossterm::queue!(
+        seq,
+        crossterm::event::EnableFocusChange,
+        crossterm::event::EnableBracketedPaste,
+        crossterm::cursor::Hide,
+    );
+    if crate::app::kitty_flags_pushed() {
+        let _ = crossterm::queue!(
+            seq,
+            crossterm::event::PushKeyboardEnhancementFlags(crate::terminal::pushed_kitty_flags()),
+        );
+    }
+    if !seq.is_empty() {
+        escape_writer.emit(seq);
+    }
+}
 const SUSPEND_RETRY_DELAY: Duration = Duration::from_millis(250);
 fn suspend_retry_ready(retry_after: Option<Instant>, now: Instant) -> bool {
     retry_after.is_none_or(|deadline| now >= deadline)
@@ -2117,6 +2149,9 @@ pub(crate) async fn run(
     const RECAP_POLL_INTERVAL: Duration = Duration::from_secs(20);
     let mut recap_poll_at: Option<Instant> = Some(Instant::now() + RECAP_POLL_INTERVAL);
     let mut presenter = Presenter::new();
+    #[cfg(unix)]
+    let mut sigcont =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::from_raw(libc::SIGCONT)).ok();
     let mut suspend_retry_after: Option<Instant> = None;
     let mut suspend_wait_reports = SuspendWaitReports::default();
     presenter.request_presentation(&mut app, terminal, false);
@@ -2614,6 +2649,16 @@ pub(crate) async fn run(
             .map_or(ACP_DRAIN_BATCH_MAX, |(_, remaining)| {
                 (*remaining).min(ACP_DRAIN_BATCH_MAX)
             });
+        #[cfg(unix)]
+        let sigcont_recv = async {
+            if let Some(signal) = sigcont.as_mut() {
+                signal.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        #[cfg(not(unix))]
+        let sigcont_recv = std::future::pending::<()>();
         tokio::select! {
             biased;
 
@@ -2629,6 +2674,18 @@ pub(crate) async fn run(
                 let effs = dispatch::dispatch(Action::Quit, &mut app);
                 let _ = process_effects(effs, &mut tasks, &mut app, &progress_tx);
                 break;
+            }
+
+            // Resume after job-control stop (`SIGSTOP`/`SIGTSTP` -> `SIGCONT`): re-assert raw mode,
+            // alternate screen, mouse capture, focus/paste reporting, and force a clean repaint.
+            _ = sigcont_recv => {
+                #[cfg(unix)]
+                {
+                    let _ = crossterm::terminal::enable_raw_mode();
+                    restore_terminal_modes_on_resume(&app.escape_writer, app.screen_mode);
+                    let _ = app.clear_mouse_drag_latches_on_focus_lost();
+                    presenter.request_presentation(&mut app, terminal, true);
+                }
             }
 
             writer_event = writer_event_rx.recv() => {
@@ -3967,6 +4024,9 @@ async fn drain_and_process(
             }
             Event::FocusLost => {
                 app.notification_service.focus_tracker.on_focus_lost();
+                if app.clear_mouse_drag_latches_on_focus_lost() {
+                    needs_draw = true;
+                }
                 if app.gboom_active() {
                     app.gboom_release_all_games();
                     needs_draw = true;
@@ -4015,6 +4075,9 @@ async fn drain_and_process(
             return false;
         }
         let is_resize = matches!(ev, Event::Resize(_, _));
+        if is_resize {
+            reassert_mouse_capture_on_focus(&app.escape_writer);
+        }
         let _rescue_guard = routed
             .is_startup_replay
             .then(crate::input::suppress_os_modifier_rescue);
@@ -6091,6 +6154,72 @@ mod tests {
             rx.try_recv().is_err(),
             "refocus must not undo a deliberate capture-off"
         );
+    }
+    #[cfg(not(windows))]
+    #[serial_test::serial(MOUSE_CAPTURE_ENABLED)]
+    #[test]
+    fn sigcont_resume_restores_fullscreen_alt_screen_mouse_and_focus_modes() {
+        use std::sync::atomic::Ordering;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let writer = EscapeWriter::new(tx, WriterSync::new());
+        let was = crate::app::MOUSE_CAPTURE_ENABLED.swap(true, Ordering::AcqRel);
+        super::restore_terminal_modes_on_resume(&writer, crate::app::ScreenMode::Fullscreen);
+        let payload = rx.try_recv().expect("resume modes queued");
+        let bytes = String::from_utf8_lossy(payload.data()).into_owned();
+        assert!(
+            bytes.contains("\x1b[?1049h"),
+            "fullscreen must re-enter alt screen: {bytes:?}"
+        );
+        assert!(
+            bytes.contains("\x1b[?1000h"),
+            "mouse tracking must be restored: {bytes:?}"
+        );
+        assert!(
+            bytes.contains("\x1b[?1006h"),
+            "SGR mouse must be restored: {bytes:?}"
+        );
+        assert!(
+            bytes.contains("\x1b[?1004h"),
+            "focus reporting must be restored: {bytes:?}"
+        );
+        assert!(
+            bytes.contains("\x1b[?2004h"),
+            "bracketed paste must be restored: {bytes:?}"
+        );
+
+        crate::app::MOUSE_CAPTURE_ENABLED.store(false, Ordering::Release);
+        super::restore_terminal_modes_on_resume(&writer, crate::app::ScreenMode::Minimal);
+        crate::app::MOUSE_CAPTURE_ENABLED.store(was, Ordering::Release);
+        let minimal_payload = rx.try_recv().expect("minimal resume modes queued");
+        let minimal_bytes = String::from_utf8_lossy(minimal_payload.data()).into_owned();
+        assert!(
+            !minimal_bytes.contains("\x1b[?1049h"),
+            "minimal resume must stay on main screen: {minimal_bytes:?}"
+        );
+        assert!(
+            !minimal_bytes.contains("\x1b[?1000h"),
+            "minimal resume must not enable mouse capture: {minimal_bytes:?}"
+        );
+    }
+    #[test]
+    fn focus_lost_clears_stuck_mouse_drag_and_scrollbar_latches() {
+        let mut app = crate::app::app_view::tests::test_app();
+        let id = crate::app::agent::AgentId(0);
+        let mut agent = crate::test_util::make_agent_view(Some("session"), "/tmp");
+        agent.left_mouse_down = true;
+        agent.scrollbar_dragging = true;
+        agent.question_scrollbar_dragging = true;
+        agent.plan_prompt_mouse_drag = true;
+        app.agents.insert(id, agent);
+        app.last_mouse_pos = Some((10, 5));
+
+        assert!(app.clear_mouse_drag_latches_on_focus_lost());
+        assert_eq!(app.last_mouse_pos, None);
+        let agent = app.agents.get(&id).expect("agent");
+        assert!(!agent.left_mouse_down);
+        assert!(!agent.scrollbar_dragging);
+        assert!(!agent.question_scrollbar_dragging);
+        assert!(!agent.plan_prompt_mouse_drag);
     }
     /// An escape-only backlog (frame ack gate open) must still gate draws: the render
     /// path's residual inline stderr writers would otherwise deadlock on the lock.

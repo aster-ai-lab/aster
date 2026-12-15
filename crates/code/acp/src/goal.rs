@@ -881,7 +881,7 @@ pub(crate) async fn bind_task_goal_with_activity(
         let mut scope_fact_sequences = session.goal_scope_sequences()?;
         if scope_fact_sequences.len() > 32 {
             report_progress(GoalSetupPhase::Compacting).await;
-            session.compact_conversation(Some("Preserve the authorized plan, original requirements, constraints, unfinished work and failures. Checklist completion is not accepted Goal progress.")).await?;
+            session.compact_conversation_with_fallback(Some("Preserve the authorized plan, original requirements, constraints, unfinished work and failures. Checklist completion is not accepted Goal progress.")).await?;
             scope_fact_sequences = session.goal_scope_sequences()?;
         }
         anyhow::ensure!(

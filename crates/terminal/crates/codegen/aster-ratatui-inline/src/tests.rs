@@ -115,6 +115,7 @@ mod links {
         cursor_sets: u16,
         /// `\r\n` or xenl consume (` \r`) on the last screen row — extra-scroll.
         extra_scrolls: u16,
+        clear_regions: Vec<ratatui::backend::ClearType>,
     }
 
     impl Write for RecordingBackend {
@@ -169,7 +170,8 @@ mod links {
         fn clear(&mut self) -> io::Result<()> {
             Ok(())
         }
-        fn clear_region(&mut self, _clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+        fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+            self.clear_regions.push(clear_type);
             Ok(())
         }
         fn append_lines(&mut self, n: u16) -> io::Result<()> {
@@ -912,6 +914,21 @@ mod links {
         assert!(
             out.contains("\x1b]8;id=1;https://github.com/aster-ai-lab/aster\x07AB\x1b]8;;\x07"),
             "non-origin mapping: {out:?}"
+        );
+    }
+
+    #[test]
+    fn fullscreen_clear_uses_home_and_after_cursor_without_ed2() {
+        let mut t = Terminal::new(RecordingBackend::default()).unwrap();
+        t.clear().unwrap();
+        assert_eq!(
+            t.backend().clear_regions,
+            vec![ratatui::backend::ClearType::AfterCursor]
+        );
+        let out = String::from_utf8(t.backend().buf.clone()).unwrap();
+        assert!(
+            out.starts_with("\x1b[1;1H"),
+            "fullscreen clear must home cursor before ED 0: {out:?}"
         );
     }
 }

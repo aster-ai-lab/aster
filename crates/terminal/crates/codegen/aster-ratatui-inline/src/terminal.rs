@@ -620,7 +620,11 @@ where
     /// Clear the terminal and force a full redraw on the next draw call.
     pub fn clear(&mut self) -> io::Result<()> {
         match self.viewport {
-            Viewport::Fullscreen => self.backend.clear_region(ClearType::All)?,
+            // Home + ED 0 erases in place; ED 2 (`ClearType::All`) scrolls the current frame into iTerm2's native scrollback buffer.
+            Viewport::Fullscreen => {
+                self.backend.set_cursor_position(Position::ORIGIN)?;
+                self.backend.clear_region(ClearType::AfterCursor)?;
+            }
             Viewport::Inline(_) => {
                 self.backend
                     .set_cursor_position(self.viewport_area.as_position())?;

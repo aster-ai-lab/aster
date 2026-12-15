@@ -393,10 +393,30 @@ impl LlmPlanner {
                     .into();
             stages["items"]["required"] =
                 serde_json::json!(["id", "description", "success_criteria"]);
-            stages["items"]["properties"]
+            let item_props = stages["items"]["properties"]
                 .as_object_mut()
-                .expect("the literal task schema has object properties")
-                .remove("tool");
+                .expect("the literal task schema has object properties");
+            item_props.remove("tool");
+            if let Some(criteria) = item_props
+                .get_mut("success_criteria")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                criteria.insert(
+                    "description".into(),
+                    "Concise, nonblank verification criterion within 1024 UTF-8 bytes (~300 CJK characters)".into(),
+                );
+                criteria.insert("minLength".into(), serde_json::json!(1));
+            }
+            if let Some(desc) = item_props
+                .get_mut("description")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                desc.insert(
+                    "description".into(),
+                    "Concise, nonblank stage summary within 4096 UTF-8 bytes".into(),
+                );
+                desc.insert("minLength".into(), serde_json::json!(1));
+            }
             properties.insert("stages".into(), stages);
             plan["required"] = serde_json::json!(["complexity", "stages"]);
         }
