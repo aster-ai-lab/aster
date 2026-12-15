@@ -514,6 +514,48 @@ fn cancelled_background_can_settle_without_inventing_complete_output() {
 }
 
 #[test]
+fn timed_out_outer_deadline_background_settles_without_inventing_complete_output() {
+    let mut facts = background_debt_fixture(true);
+    facts[2].payload["cancelled"] = json!(false);
+    facts[2].payload["timed_out"] = json!(true);
+    facts[2].payload["disposition"] = json!("timed_out");
+    facts[2].payload["process_settlement_basis"] = json!("backend_drop_contract");
+    facts[2].payload["exit_code"] = json!(null);
+    facts[2].payload["output_complete"] = json!(false);
+    let debt = fold_debt(&facts);
+    assert!(
+        !debt.unresolved.contains("background-evidence:one"),
+        "clean outer deadline timeout must clear background-evidence: {:?}",
+        debt.unresolved
+    );
+    assert!(
+        !debt.unresolved.contains("workspace-child:one"),
+        "clean outer deadline timeout must clear workspace-child: {:?}",
+        debt.unresolved
+    );
+    assert!(debt
+        .settled_workspace_children
+        .contains("workspace-child:one"));
+
+    // Fail-closed: observation_incomplete=true must refuse settlement.
+    let mut incomplete_facts = facts.clone();
+    incomplete_facts[2].payload["observation_incomplete"] = json!(true);
+    let incomplete_debt = fold_debt(&incomplete_facts);
+    assert!(incomplete_debt
+        .unresolved
+        .contains("background-evidence:one"));
+    assert!(incomplete_debt.unresolved.contains("workspace-child:one"));
+
+    // Fail-closed: inner unproven timeout must refuse settlement.
+    let mut unproven_facts = facts;
+    unproven_facts[2].payload["process_settlement_basis"] = json!("unproven");
+    unproven_facts[2].payload["process_settled"] = json!(false);
+    let unproven_debt = fold_debt(&unproven_facts);
+    assert!(unproven_debt.unresolved.contains("background-evidence:one"));
+    assert!(unproven_debt.unresolved.contains("workspace-child:one"));
+}
+
+#[test]
 fn background_evidence_does_not_clear_wrong_run_or_incomplete_terminals() {
     for (field, value) in [
         ("source_run", json!("other-source")),

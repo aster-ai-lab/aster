@@ -90,6 +90,8 @@ use model_wait::{
     await_model_task_with_idle, execution_time_left, execution_timeout, llm_idle_timeout_error,
     model_idle_sleep, AbortOnDrop,
 };
+#[cfg(test)]
+pub(crate) use receipts::background_terminal_settled;
 pub use tool_results::admit_tool_call;
 #[cfg(test)]
 use tool_results::attachments_from_fact_tool_images;
@@ -157,6 +159,29 @@ pub fn inspect_interrupted_turn(
     let thread = thread_for_session(session_id);
     let facts = read_workspace_facts(workspace, &thread)?;
     inspect_interrupted_turn_from_facts(&facts)
+}
+
+/// Inspect the durable session fact log and return the sorted identity-bound
+/// obligation keys that currently require reconciliation.
+///
+/// # Errors
+/// Returns an error if the log cannot be read.
+pub fn inspect_unresolved_effect_obligations(
+    workspace: &Path,
+    session_id: &str,
+) -> Result<Vec<String>> {
+    let thread = thread_for_session(session_id);
+    let facts = read_workspace_facts(workspace, &thread)?;
+    Ok(inspect_unresolved_effect_obligations_from_facts(&facts))
+}
+
+pub(crate) fn inspect_unresolved_effect_obligations_from_facts(
+    facts: &[aster_effect::Fact],
+) -> Vec<String> {
+    if facts.is_empty() {
+        return Vec::new();
+    }
+    receipts::fold_debt(facts).unresolved.into_iter().collect()
 }
 
 pub(crate) fn inspect_interrupted_turn_from_facts(
@@ -2448,3 +2473,6 @@ mod approval_identity_tests;
 
 #[cfg(test)]
 mod no_count_limit_tests;
+
+#[cfg(test)]
+mod stdio_settlement_formal_verification;

@@ -495,6 +495,30 @@ impl AgentSession {
             .map_err(|error| CodeError::Session(error.to_string()))
     }
 
+    /// Return the sorted identity-bound obligation keys currently unresolved on
+    /// this session's durable fact log without mutating the log.
+    pub fn unresolved_effect_obligations(&self) -> Result<Vec<String>> {
+        let cached_log = self
+            .run_admission
+            .fact_log_slot()
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        if let Some(log) = cached_log {
+            let thread = crate::fact_control::thread_for_session(&self.session_id);
+            let facts = aster_effect::LogStore::read(log.as_ref(), &thread)
+                .map_err(|error| CodeError::Session(error.to_string()))?;
+            return Ok(
+                crate::fact_control::inspect_unresolved_effect_obligations_from_facts(&facts),
+            );
+        }
+        crate::fact_control::inspect_unresolved_effect_obligations(
+            &self.workspace,
+            &self.session_id,
+        )
+        .map_err(|error| CodeError::Session(error.to_string()))
+    }
+
     /// Resume a cleanly interrupted turn directly from the durable fact log
     /// without appending a duplicate `user.message`.
     pub async fn stream_resume_interrupted_turn(&self) -> Result<AgentRunStream> {

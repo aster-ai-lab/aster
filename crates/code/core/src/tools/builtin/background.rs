@@ -49,10 +49,20 @@ pub(crate) const BG_TAIL_OUTPUT_CAP: usize = 16 * 1024;
 const BG_GRACE: Duration = Duration::from_secs(4);
 /// Background commands are additionally bounded even if their Run remains open.
 const BG_EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
+/// Lower bound for an explicit `execution_timeout_ms` on `start` / `extend`.
+const BG_MIN_EXECUTION_TIMEOUT_MS: u64 = 1_000;
+/// Upper ceiling for initial or extended background execution lifetime (8 hours).
+const BG_MAX_EXECUTION_TIMEOUT_MS: u64 = 28_800_000;
+/// Headroom added to the sandbox's internal timeout so the outer deadline in
+/// `execute_background` always runs `drop(execution)` under `BackendDropContract`
+/// strictly before the sandbox's own timer fires.
+const BG_SANDBOX_TIMEOUT_HEADROOM_MS: u64 = 60_000;
+/// Warn in `tail` output when fewer than 5 minutes remain before expiry.
+const BG_EXPIRY_WARNING_MS: u64 = 300_000;
 
 /// Durable terminal classification. Failed, timed-out, and unknown effects
 /// never gain a successful settlement proof from their display text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum BackgroundDisposition {
     Completed,
     Cancelled,
@@ -89,7 +99,7 @@ impl BackgroundDisposition {
 /// The bounded evidence used to acknowledge the process lifetime. The drop
 /// contract is explicitly opted into by the host backend; no OS wait status
 /// or complete pipe drain is invented for a cancelled execution future.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ProcessSettlementBasis {
     ExecutionReturned,
     BackendDropContract,
@@ -161,9 +171,16 @@ struct BackgroundTask {
     truncated_noted: std::sync::atomic::AtomicBool,
     /// Signalled on every recorded line and at exit.
     notify: tokio::sync::Notify,
+    /// Renewable execution deadline enforced by `execute_background`.
+    deadline: std::sync::Mutex<tokio::time::Instant>,
+    /// Absolute ceiling that `extend` may never push `deadline` past.
+    max_deadline: tokio::time::Instant,
+    /// Signalled when `extend` advances `deadline`.
+    deadline_notify: tokio::sync::Notify,
 }
 
 impl BackgroundTask {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         name: String,
         task_id: String,
@@ -175,7 +192,12 @@ impl BackgroundTask {
         command: String,
         events: Option<tokio::sync::broadcast::Sender<crate::agent::AgentEvent>>,
         tracker: Option<Arc<crate::subagent_task_tracker::InMemorySubagentTaskTracker>>,
+        initial_timeout_ms: u64,
+        max_execution_ms: u64,
     ) -> Self {
+        let now = tokio::time::Instant::now();
+        let initial_deadline = now + Duration::from_millis(initial_timeout_ms);
+        let max_deadline = now + Duration::from_millis(max_execution_ms.max(initial_timeout_ms));
         Self {
             name,
             task_id,
@@ -201,7 +223,51 @@ impl BackgroundTask {
             emitted: std::sync::atomic::AtomicU64::new(0),
             truncated_noted: std::sync::atomic::AtomicBool::new(false),
             notify: tokio::sync::Notify::new(),
+            deadline: std::sync::Mutex::new(initial_deadline),
+            max_deadline,
+            deadline_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    fn current_deadline(&self) -> tokio::time::Instant {
+        *self
+            .deadline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn remaining_ms(&self) -> u64 {
+        let now = tokio::time::Instant::now();
+        let remaining = self.current_deadline().saturating_duration_since(now);
+        u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn extend_deadline(&self, additional_ms: u64) -> Result<u64, String> {
+        if self.status().is_some() {
+            return Err(format!(
+                "background task '{}' has already exited and cannot be extended",
+                self.name
+            ));
+        }
+        let now = tokio::time::Instant::now();
+        let mut guard = self
+            .deadline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let base = (*guard).max(now);
+        let requested = base
+            .checked_add(Duration::from_millis(additional_ms))
+            .unwrap_or(self.max_deadline);
+        let updated = requested.min(self.max_deadline);
+        *guard = updated;
+        drop(guard);
+        self.deadline_notify.notify_waiters();
+        let remaining = updated.saturating_duration_since(now);
+        Ok(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    fn is_settled_exited(&self) -> bool {
+        self.status().is_some() && self.is_process_settled() && self.failure().is_none()
     }
 
     async fn emit_start(&self) {
@@ -627,8 +693,23 @@ impl BackgroundRuns {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tasks = runs.entry(run).or_default();
-        if tasks.len() >= BG_PER_RUN_CEILING || tasks.contains_key(&task.name) {
-            return false;
+        if let Some(existing) = tasks.get(&task.name) {
+            if !existing.is_settled_exited() {
+                return false;
+            }
+            tasks.remove(&task.name);
+        }
+        if tasks.len() >= BG_PER_RUN_CEILING {
+            // Reclaim one cleanly settled exited slot before enforcing the live ceiling.
+            if let Some(reclaimable) = tasks
+                .iter()
+                .find(|(_, candidate)| candidate.is_settled_exited())
+                .map(|(name, _)| name.clone())
+            {
+                tasks.remove(&reclaimable);
+            } else {
+                return false;
+            }
         }
         tasks.insert(task.name.clone(), task);
         true
@@ -728,7 +809,7 @@ impl Tool for BackgroundTool {
     }
 
     fn description(&self) -> &str {
-        "Sandboxed background cmd (<=4/Run, 256 lines, 1h): start (streams next turn, stops on Run end), tail, or stop."
+        "Sandboxed background cmd (<=4/Run, 256 lines, default 1h, max 8h): start (streams next turn, stops on Run end), tail, extend, or stop."
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -738,7 +819,7 @@ impl Tool for BackgroundTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["start", "tail", "stop"]
+                    "enum": ["start", "tail", "extend", "stop"]
                 },
                 "name": {
                     "type": "string",
@@ -747,6 +828,10 @@ impl Tool for BackgroundTool {
                 "command": {
                     "type": "string",
                     "description": "Shell cmd (start)."
+                },
+                "execution_timeout_ms": {
+                    "type": "integer",
+                    "description": "Execution lifetime (start) or extension increment (extend) in ms (default 3600000, min 1000, max 28800000)."
                 },
                 "wait_for": {
                     "type": "string",
@@ -813,9 +898,10 @@ impl Tool for BackgroundTool {
         match action {
             "start" => self.start(args, name, ctx).await,
             "tail" => self.tail(args, name, ctx).await,
+            "extend" => self.extend(args, name, ctx).await,
             "stop" => self.stop(name, ctx).await,
             other => Ok(ToolOutput::error(format!(
-                "unknown action '{other}': the closed set is start, tail, stop"
+                "unknown action '{other}': the closed set is start, tail, extend, stop"
             ))),
         }
     }
@@ -897,18 +983,59 @@ impl BackgroundTool {
                 )));
             }
         };
+        let requested_timeout_ms = match parse_execution_timeout_ms(args) {
+            Ok(ms) => ms,
+            Err(message) => return Ok(ToolOutput::error(message)),
+        };
+        let requested_sandbox_ceiling =
+            BG_MAX_EXECUTION_TIMEOUT_MS.saturating_add(BG_SANDBOX_TIMEOUT_HEADROOM_MS);
+        let sandbox_timeout_ms = match sandbox.effective_timeout_ms(requested_sandbox_ceiling) {
+            Ok(cap) if cap > 0 => cap,
+            Ok(_) => requested_sandbox_ceiling,
+            Err(error) => {
+                return Ok(ToolOutput::error(format!(
+                    "background execution timeout policy refused request: {error}"
+                )));
+            }
+        };
+        // Keep the outer renewable deadline strictly below the sandbox's own
+        // timer whenever the sandbox has a finite cap, so deadline expiry runs
+        // `drop(execution)` under `BackendDropContract` rather than racing the
+        // inner sandbox timeout.
+        let max_execution_ms = if sandbox_timeout_ms > BG_SANDBOX_TIMEOUT_HEADROOM_MS {
+            (sandbox_timeout_ms - BG_SANDBOX_TIMEOUT_HEADROOM_MS).min(BG_MAX_EXECUTION_TIMEOUT_MS)
+        } else {
+            sandbox_timeout_ms
+                .saturating_sub(1_000)
+                .clamp(1, BG_MAX_EXECUTION_TIMEOUT_MS)
+        };
+        let execution_timeout_ms = requested_timeout_ms.min(max_execution_ms);
+
         let existing = self.runs.names_for(run);
-        if existing.iter().any(|item| item == name) {
-            return Ok(ToolOutput::error(format!(
-                "a background task named '{name}' already exists in this Run; names are unique per Run"
-            )));
+        if let Some(prev) = self.runs.get(run, name) {
+            if !prev.is_settled_exited() {
+                return Ok(ToolOutput::error(format!(
+                    "a background task named '{name}' already exists in this Run; names are unique per Run"
+                )));
+            }
         }
-        if existing.len() >= BG_PER_RUN_CEILING {
+        let active_names: Vec<String> = existing
+            .iter()
+            .filter(|candidate| {
+                candidate.as_str() != name
+                    && self
+                        .runs
+                        .get(run, candidate)
+                        .is_some_and(|candidate_task| !candidate_task.is_settled_exited())
+            })
+            .cloned()
+            .collect();
+        if active_names.len() >= BG_PER_RUN_CEILING {
             return Ok(ToolOutput::error(format!(
                 "this Run already owns {}/{} background tasks ({}); the per-Run ceiling is a bound, not a queue — stop one before starting another",
-                existing.len(),
+                active_names.len(),
                 BG_PER_RUN_CEILING,
-                existing.join(", ")
+                active_names.join(", ")
             )));
         }
 
@@ -924,6 +1051,8 @@ impl BackgroundTool {
             command.to_string(),
             ctx.agent_event_tx.clone(),
             self.tracker.clone(),
+            execution_timeout_ms,
+            max_execution_ms,
         ));
 
         if !self.runs.insert(run, Arc::clone(&task)) {
@@ -955,6 +1084,7 @@ impl BackgroundTool {
             command.to_string(),
             ctx.clone(),
             run_cancellation,
+            sandbox_timeout_ms,
         );
         if let Err(error) = capability
             .background_scope()
@@ -973,9 +1103,18 @@ impl BackgroundTool {
         }
 
         Ok(ToolOutput::success(format!(
-            "Started background task '{name}'. Output lines arrive as facts and reach you on your next turn; call background tail (name: {name}) to read the retained window or wait for a pattern. The task is terminated when this Run completes."
+            "Started background task '{name}' (timeout {}ms, max {}ms). Output lines arrive as facts and reach you on your next turn; call background tail (name: {name}) to read the retained window or wait for a pattern, or background extend (name: {name}) to renew before expiry. The task is terminated when this Run completes.",
+            execution_timeout_ms,
+            max_execution_ms
         ))
-        .with_metadata(serde_json::json!({ "name": name, "run": run.to_string(), "source_run": source_run, "workspace_child": task_id })))
+        .with_metadata(serde_json::json!({
+            "name": name,
+            "run": run.to_string(),
+            "source_run": source_run,
+            "workspace_child": task_id,
+            "execution_timeout_ms": execution_timeout_ms,
+            "max_execution_timeout_ms": max_execution_ms,
+        })))
     }
 
     async fn tail(
@@ -1072,16 +1211,71 @@ impl BackgroundTool {
                 if found { "seen" } else { "not seen" }
             ));
         }
+        let remaining_ms = status.is_none().then(|| task.remaining_ms());
         match status {
             Some(status) => output.push_str(&format!("\nstatus: {status}")),
-            None => output.push_str("\nstatus: running"),
+            None => {
+                let remaining = remaining_ms.unwrap_or(0);
+                output.push_str(&format!(
+                    "\nstatus: running (remaining: {}s)",
+                    remaining / 1_000
+                ));
+                if remaining <= BG_EXPIRY_WARNING_MS {
+                    output.push_str(&format!(
+                        "\nwarning: background task '{name}' is nearing its execution deadline; call background extend (name: {name}) to renew before expiry"
+                    ));
+                }
+            }
         }
         let result = if let Some(failure) = task.failure() {
             ToolOutput::error(format!("{output}\nevidence failure: {failure}"))
         } else {
             ToolOutput::success(output)
         };
-        Ok(result.with_metadata(serde_json::json!({ "name": name, "found": found })))
+        Ok(result.with_metadata(serde_json::json!({
+            "name": name,
+            "found": found,
+            "remaining_ms": remaining_ms,
+        })))
+    }
+
+    async fn extend(
+        &self,
+        args: &serde_json::Value,
+        name: &str,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<ToolOutput> {
+        let Some(run) = ctx.capability_run_instance_id().ok() else {
+            return Ok(ToolOutput::error(
+                "background extend requires a Run-owned capability context",
+            ));
+        };
+        let Some(task) = self.runs.get(run, name) else {
+            let names = self.runs.names_for(run);
+            return Ok(ToolOutput::error(format!(
+                "no background task named '{name}' in this Run{}",
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    format!("; live tasks: {}", names.join(", "))
+                }
+            )));
+        };
+        let additional_ms = match parse_execution_timeout_ms(args) {
+            Ok(ms) => ms,
+            Err(message) => return Ok(ToolOutput::error(message)),
+        };
+        match task.extend_deadline(additional_ms) {
+            Ok(remaining_ms) => Ok(ToolOutput::success(format!(
+                "Extended background task '{name}' deadline; remaining: {}ms.",
+                remaining_ms
+            ))
+            .with_metadata(serde_json::json!({
+                "name": name,
+                "remaining_ms": remaining_ms,
+            }))),
+            Err(message) => Ok(ToolOutput::error(message)),
+        }
     }
 
     async fn stop(&self, name: &str, ctx: &ToolContext) -> anyhow::Result<ToolOutput> {
@@ -1138,6 +1332,7 @@ async fn execute_background(
     command: String,
     ctx: ToolContext,
     run_cancellation: tokio_util::sync::CancellationToken,
+    sandbox_timeout_ms: u64,
 ) -> Result<(), crate::capability::CapabilityEffectError> {
     let mut child_guard = crate::porcelain::WorkspaceChildGuard::new(&task.task_id);
     let watch_cancel = tokio_util::sync::CancellationToken::new();
@@ -1171,16 +1366,27 @@ async fn execute_background(
             let mut execution = Box::pin(sandbox.exec(crate::sandbox::SandboxCommandRequest {
                 command: super::bash::command_for_sandbox(&command),
                 guest_workspace: "/workspace".to_string(),
-                timeout_ms: BG_EXECUTION_TIMEOUT_MS,
+                timeout_ms: sandbox_timeout_ms,
                 output_observer: Some(Arc::clone(&task) as Arc<dyn CommandOutputObserver>),
                 env: span.env(ctx.command_env.clone()),
             }));
-            let outcome = tokio::select! {
-                biased;
-                _ = run_cancellation.cancelled() => (None, true, false),
-                _ = task.kill_switch.cancelled() => (None, true, false),
-                _ = tokio::time::sleep(Duration::from_millis(BG_EXECUTION_TIMEOUT_MS)) => (None, false, true),
-                result = &mut execution => (Some(result), false, false),
+            let outcome = loop {
+                let deadline_notified = task.deadline_notify.notified();
+                tokio::pin!(deadline_notified);
+                deadline_notified.as_mut().enable();
+                let current_deadline = task.current_deadline();
+                tokio::select! {
+                    biased;
+                    _ = run_cancellation.cancelled() => break (None, true, false),
+                    _ = task.kill_switch.cancelled() => break (None, true, false),
+                    _ = tokio::time::sleep_until(current_deadline) => {
+                        if tokio::time::Instant::now() >= task.current_deadline() {
+                            break (None, false, true);
+                        }
+                    }
+                    _ = deadline_notified => continue,
+                    result = &mut execution => break (Some(result), false, false),
+                }
             };
             // Release the native process-group guard before observing final paths.
             drop(execution);
@@ -1297,7 +1503,11 @@ async fn execute_background(
             "background execution timed out".to_string(),
             None,
             deadline_reached,
-            BackgroundDisposition::TimedOut,
+            if observation_incomplete {
+                BackgroundDisposition::Unknown
+            } else {
+                BackgroundDisposition::TimedOut
+            },
         ),
     };
     let settlement_basis = if refused_before_start && !observation_incomplete {
@@ -1306,6 +1516,13 @@ async fn execute_background(
         match disposition {
             BackgroundDisposition::Completed => ProcessSettlementBasis::ExecutionReturned,
             BackgroundDisposition::Cancelled => ProcessSettlementBasis::BackendDropContract,
+            // Only the outer renewable deadline invokes `drop(execution)` under
+            // the opted-in backend's explicit drop contract (and when workspace
+            // observation is incomplete, `disposition` is already `Unknown`).
+            // An inner sandbox `output.timed_out == true` without outer drop stays `Unproven`.
+            BackgroundDisposition::TimedOut if deadline_reached && !observation_incomplete => {
+                ProcessSettlementBasis::BackendDropContract
+            }
             BackgroundDisposition::Failed
             | BackgroundDisposition::TimedOut
             | BackgroundDisposition::Unknown => ProcessSettlementBasis::Unproven,
@@ -1338,9 +1555,9 @@ async fn execute_background(
             // drop(execution) above precedes the complete workspace read.
             "execution_future_released": true,
             "output": capture,
-            // Cancellation drops the backend future and may leave unread
-            // pipe bytes even if a summary arrived before cancellation won.
-            "output_complete": !cancelled && summary.is_some(),
+            // Cancellation and outer deadline expiry drop the backend future
+            // and may leave unread pipe bytes even if a summary arrived first.
+            "output_complete": !cancelled && !deadline_reached && summary.is_some(),
             "output_observed_bytes": task.observed_output_bytes.load(std::sync::atomic::Ordering::Relaxed),
         }),
     )
@@ -1355,6 +1572,23 @@ async fn execute_background(
         }),
         None => Ok(()),
     }
+}
+
+fn parse_execution_timeout_ms(args: &serde_json::Value) -> Result<u64, String> {
+    let Some(raw) = args.get("execution_timeout_ms") else {
+        return Ok(BG_EXECUTION_TIMEOUT_MS);
+    };
+    let Some(ms) = raw.as_u64() else {
+        return Err(format!(
+            "execution_timeout_ms must be an integer between {BG_MIN_EXECUTION_TIMEOUT_MS} and {BG_MAX_EXECUTION_TIMEOUT_MS}"
+        ));
+    };
+    if !(BG_MIN_EXECUTION_TIMEOUT_MS..=BG_MAX_EXECUTION_TIMEOUT_MS).contains(&ms) {
+        return Err(format!(
+            "execution_timeout_ms must be between {BG_MIN_EXECUTION_TIMEOUT_MS} and {BG_MAX_EXECUTION_TIMEOUT_MS}; got {ms}"
+        ));
+    }
+    Ok(ms)
 }
 
 /// Keep the tail of the window within `cap` bytes, dropping whole lines from
@@ -1391,3 +1625,6 @@ fn render_window(lines: &[String], cap: usize) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod timeout_formal_verification;

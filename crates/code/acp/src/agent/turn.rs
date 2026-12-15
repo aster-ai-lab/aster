@@ -1218,7 +1218,8 @@ pub(super) fn reconciliation_error(
             "sameSession": true,
             "automaticRecovery": false,
             "obligationIds": error.obligation_ids,
-            "instructions": "There is no reconcile_tool_effects RPC. In this session, use the read tool on paths affected by the original call and compare their bytes with its arguments. Reading alone does not clear an obligation when completion evidence is missing; after review, start a new session instead of retrying an unchanged prompt."
+            "reconcileMethod": "aster/session/reconcile_effects/v1",
+            "instructions": "There is no reconcile_tool_effects RPC. In this session, use the read tool on paths affected by the original call and compare their bytes with its arguments. Reading alone does not clear an obligation when completion evidence is missing; after review, either invoke aster/session/reconcile_effects/v1 (/reconcile) to record explicit workspace reconciliation in place or start a new session instead of retrying an unchanged prompt."
         },
     }))
 }

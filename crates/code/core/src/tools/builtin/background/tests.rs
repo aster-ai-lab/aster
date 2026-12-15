@@ -133,6 +133,8 @@ fn bare_task(workspace: &std::path::Path, name: &str) -> BackgroundTask {
         "echo bare".to_string(),
         None,
         None,
+        BG_EXECUTION_TIMEOUT_MS,
+        BG_MAX_EXECUTION_TIMEOUT_MS,
     )
 }
 
@@ -287,7 +289,7 @@ async fn unknown_action_names_the_closed_set() {
         .unwrap();
     assert!(output
         .content
-        .contains("the closed set is start, tail, stop"));
+        .contains("the closed set is start, tail, extend, stop"));
 }
 
 #[test]
@@ -1354,5 +1356,263 @@ async fn background_budget_exceeded_build_writes_aligned_changed_paths_and_settl
     );
     assert_eq!(terminal.payload["observation_incomplete"], false);
     assert_eq!(terminal.payload["process_settled"], true);
+    owned.close().await;
+}
+
+/// Hanging opted-in background sandbox whose `exec()` never finishes until
+/// dropped, exercising the outer renewable deadline + `BackendDropContract`.
+struct HangingDropContractSandbox {
+    dropped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait]
+impl BashSandbox for HangingDropContractSandbox {
+    fn supports_background_execution(&self) -> bool {
+        true
+    }
+
+    async fn exec_command(
+        &self,
+        _command: &str,
+        _workspace: &str,
+    ) -> anyhow::Result<SandboxOutput> {
+        unreachable!("background tool uses exec()")
+    }
+
+    async fn exec(&self, request: SandboxCommandRequest) -> anyhow::Result<SandboxExecutionOutput> {
+        struct DropGuard(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for DropGuard {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _guard = DropGuard(Arc::clone(&self.dropped));
+        if let Some(observer) = request.output_observer.as_deref() {
+            observer.on_output_delta("server listening\n").await;
+        }
+        std::future::pending::<()>().await;
+        unreachable!()
+    }
+
+    async fn shutdown(&self) {}
+}
+
+#[tokio::test]
+async fn outer_execution_timeout_settles_via_backend_drop_contract_without_session_debt() {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sandbox: Arc<dyn BashSandbox> = Arc::new(HangingDropContractSandbox {
+        dropped: Arc::clone(&dropped),
+    });
+    let owned = TestRun::new(Some(sandbox));
+    let tool = BackgroundTool::default();
+
+    let started = tool
+        .execute(
+            &serde_json::json!({
+                "action": "start",
+                "name": "dev-server",
+                "command": "sleep 3600",
+                "execution_timeout_ms": 1_000
+            }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(started.success, "{}", started.content);
+    let task_id = started.metadata.as_ref().unwrap()["workspace_child"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bg_task = task(&tool, &owned.ctx, "dev-server");
+    wait_settled(&bg_task).await;
+
+    assert!(
+        dropped.load(std::sync::atomic::Ordering::SeqCst),
+        "outer timeout must invoke BackendDropContract via drop(execution)"
+    );
+    assert!(
+        bg_task.failure().is_none(),
+        "clean outer timeout must not record evidence failure: {:?}",
+        bg_task.failure()
+    );
+
+    let facts = owned.facts();
+    let terminal = facts
+        .iter()
+        .find(|fact| {
+            fact.kind == "background.output"
+                && fact.payload["event"] == "exited"
+                && fact.payload["task_id"] == task_id
+        })
+        .expect("background exited fact");
+    assert_eq!(terminal.payload["disposition"], "timed_out");
+    assert_eq!(
+        terminal.payload["process_settlement_basis"],
+        "backend_drop_contract"
+    );
+    assert_eq!(terminal.payload["process_settled"], true);
+    assert_eq!(terminal.payload["timed_out"], true);
+    assert_eq!(terminal.payload["cancelled"], false);
+    assert_eq!(terminal.payload["output_complete"], false);
+    assert_eq!(terminal.payload["exit_code"], serde_json::Value::Null);
+    assert!(
+        crate::fact_control::background_terminal_settled(&terminal.payload),
+        "outer deadline timeout under BackendDropContract must settle cleanly: {}",
+        terminal.payload
+    );
+
+    // Folded session debt must contain neither `background-evidence:<id>` nor
+    // `workspace-child:<id>` when bound to the spawning `tool.result` fact.
+    let unresolved_raw = crate::fact_control::unresolved_obligations(&facts);
+    assert!(
+        !unresolved_raw.contains(&format!("background-evidence:{task_id}")),
+        "timed-out background task must not leave background-evidence debt: {unresolved_raw:?}"
+    );
+    assert!(
+        !unresolved_raw.contains(&format!("workspace-child:{task_id}")),
+        "timed-out background task must not leave workspace-child debt: {unresolved_raw:?}"
+    );
+
+    // Restarting the same background task name after a clean timeout must succeed.
+    let restarted = tool
+        .execute(
+            &serde_json::json!({
+                "action": "start",
+                "name": "dev-server",
+                "command": "sleep 3600",
+                "execution_timeout_ms": 5_000
+            }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(
+        restarted.success,
+        "restarting same name after clean timeout must succeed: {}",
+        restarted.content
+    );
+    let stopped = tool
+        .execute(
+            &serde_json::json!({ "action": "stop", "name": "dev-server" }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(stopped.success, "{}", stopped.content);
+    owned.close().await;
+}
+
+#[tokio::test]
+async fn background_tail_reports_remaining_time_and_extend_renews_deadline_live() {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sandbox: Arc<dyn BashSandbox> = Arc::new(HangingDropContractSandbox {
+        dropped: Arc::clone(&dropped),
+    });
+    let owned = TestRun::new(Some(sandbox));
+    let tool = BackgroundTool::default();
+
+    let started = tool
+        .execute(
+            &serde_json::json!({
+                "action": "start",
+                "name": "renewable",
+                "command": "sleep 3600",
+                "execution_timeout_ms": 1_200
+            }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(started.success, "{}", started.content);
+
+    // Tail should report remaining_ms and expiry warning (< 5 min).
+    let tailed = tool
+        .execute(
+            &serde_json::json!({
+                "action": "tail",
+                "name": "renewable",
+                "wait_for": "server listening",
+                "timeout_ms": 1_000
+            }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(tailed.success, "{}", tailed.content);
+    assert!(tailed.content.contains("remaining:"));
+    assert!(tailed.content.contains("call background extend"));
+    let remaining_before = tailed.metadata.as_ref().unwrap()["remaining_ms"]
+        .as_u64()
+        .expect("remaining_ms");
+    assert!(remaining_before <= 1_200);
+
+    // Extend deadline by 4 seconds before the original 1.2s deadline fires.
+    let extended = tool
+        .execute(
+            &serde_json::json!({
+                "action": "extend",
+                "name": "renewable",
+                "execution_timeout_ms": 4_000
+            }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(extended.success, "{}", extended.content);
+    let remaining_after = extended.metadata.as_ref().unwrap()["remaining_ms"]
+        .as_u64()
+        .expect("remaining_ms after extend");
+    assert!(
+        remaining_after > 3_000,
+        "extended remaining_ms should exceed 3000ms, got {remaining_after}"
+    );
+
+    // Wait past the original 1.2s deadline and confirm the task is STILL alive!
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let bg_task = task(&tool, &owned.ctx, "renewable");
+    assert!(
+        bg_task.status().is_none() && !dropped.load(std::sync::atomic::Ordering::SeqCst),
+        "extended background task must still be running past original 1.2s deadline"
+    );
+
+    let stopped = tool
+        .execute(
+            &serde_json::json!({ "action": "stop", "name": "renewable" }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert!(stopped.success, "{}", stopped.content);
+    owned.close().await;
+}
+
+#[tokio::test]
+async fn invalid_execution_timeout_ms_is_rejected_before_spawn() {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sandbox: Arc<dyn BashSandbox> = Arc::new(HangingDropContractSandbox { dropped });
+    let owned = TestRun::new(Some(sandbox));
+    let tool = BackgroundTool::default();
+
+    for bad in [
+        serde_json::json!(0),
+        serde_json::json!(500),
+        serde_json::json!(BG_MAX_EXECUTION_TIMEOUT_MS + 1),
+        serde_json::json!("1000"),
+    ] {
+        let out = tool
+            .execute(
+                &serde_json::json!({
+                    "action": "start",
+                    "name": "bad-timeout",
+                    "command": "echo hi",
+                    "execution_timeout_ms": bad
+                }),
+                &owned.ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!out.success, "expected rejection for timeout={bad}");
+        assert!(out.content.contains("execution_timeout_ms"));
+    }
     owned.close().await;
 }

@@ -536,18 +536,26 @@ impl acp::Agent for AsterCodeAgent {
         use aster_core::fact_control::InterruptedTurnState;
         let transcript_for_probe = Arc::clone(&transcript);
         let session_id_for_log = session_id.clone();
-        let (interrupted_state, bound_goal_for_load) = tokio::task::spawn_blocking(move || {
-            let interrupted = transcript_for_probe
-                .interrupted_turn_state()
-                .inspect_err(|error| {
-                    tracing::warn!(session_id = %session_id_for_log, %error, "could not inspect interrupted execution on load");
-                })
-                .ok();
-            let bound_goal = transcript_for_probe.goal_definition();
-            (interrupted, bound_goal)
-        })
-        .await
-        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        let (interrupted_state, unresolved_obligations, bound_goal_for_load) =
+            tokio::task::spawn_blocking(move || {
+                let interrupted = transcript_for_probe
+                    .interrupted_turn_state()
+                    .inspect_err(|error| {
+                        tracing::warn!(session_id = %session_id_for_log, %error, "could not inspect interrupted execution on load");
+                    })
+                    .ok();
+                let unresolved = if interrupted == Some(InterruptedTurnState::UnresolvedTool) {
+                    transcript_for_probe
+                        .unresolved_effect_obligations()
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let bound_goal = transcript_for_probe.goal_definition();
+                (interrupted, unresolved, bound_goal)
+            })
+            .await
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
         let active_goal_resumable = match bound_goal_for_load {
             Ok(Some(goal)) => {
                 goal.state == aster_core::goal_control::GoalState::Active
@@ -586,6 +594,10 @@ impl acp::Agent for AsterCodeAgent {
         meta.insert(
             "interruptedTurnUnresolvedTool".into(),
             serde_json::json!(interrupted_state == Some(InterruptedTurnState::UnresolvedTool)),
+        );
+        meta.insert(
+            "unresolvedObligationIds".into(),
+            serde_json::json!(unresolved_obligations),
         );
         meta.insert(
             "activeGoalResumable".into(),

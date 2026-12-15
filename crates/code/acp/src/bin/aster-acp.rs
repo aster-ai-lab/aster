@@ -240,9 +240,13 @@ const RUNTIME_STACK_BYTES: usize = 8 * 1024 * 1024;
 const STDIO_EOF_DRAIN_GRACE: Duration = Duration::from_millis(500);
 const STDIO_EOF_DRAIN_MAX: Duration = Duration::from_secs(4);
 const STDIO_WRITE_STALL_LIMIT: Duration = Duration::from_secs(15);
-/// Strictly > Core `RUN_CANCEL_GRACE (8s) + RUN_ABORT_GRACE (3s)` so session
-/// MCP and shell teardown still runs on stdio exit during an active turn.
-const STDIO_CLOSE_TIMEOUT: Duration = Duration::from_secs(12);
+/// Strictly > Core session close ladder (`MEMORY_EXTRACTION_DRAIN_TIMEOUT` 5s +
+/// `background_tasks.close` <=6s + `CONFIRMATION_CANCEL_ALL_TIMEOUT` 1s +
+/// `QUEUE_DRAIN_TIMEOUT` 5s + `RUN_CANCEL_GRACE` 8s + `RUN_ABORT_GRACE` 3s = 28s),
+/// so a graceful stdio EOF during an in-flight `never_replay` tool always finishes
+/// process teardown and appends its durable `tool.result` instead of exiting with
+/// an orphan `tool.prepared`.
+const STDIO_CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const STDIO_RUNTIME_SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 fn main() -> Result<()> {

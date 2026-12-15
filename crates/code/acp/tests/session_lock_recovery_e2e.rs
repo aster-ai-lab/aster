@@ -246,6 +246,36 @@ fn decide_reply(raw: &str, slow_seen: &AtomicBool) -> String {
         }
         return reply_text("UNATTENDED_CHILD_DONE", streaming);
     }
+    if let Some((_, marker)) = prompt.split_once("STDIO_EOF_BASH ") {
+        let marker = marker.lines().next().unwrap_or("").trim();
+        if !has_tool_result {
+            return reply_tool_call(
+                "call-stdio-eof-bash",
+                "bash",
+                json!({
+                    "command": format!("echo started >> '{marker}'; sleep 30"),
+                    "timeout": 30000
+                }),
+                streaming,
+            );
+        }
+        return reply_text("STDIO_EOF_RESUMED_OK", streaming);
+    }
+    if let Some((_, marker)) = prompt.split_once("HARD_KILL_BASH ") {
+        let marker = marker.lines().next().unwrap_or("").trim();
+        if !has_tool_result {
+            return reply_tool_call(
+                "call-hard-kill-bash",
+                "bash",
+                json!({
+                    "command": format!("echo executed >> '{marker}'; sleep 30"),
+                    "timeout": 30000
+                }),
+                streaming,
+            );
+        }
+        return reply_text("HARD_KILL_AFTER_TOOL", streaming);
+    }
     if let Some((_, said)) = prompt.split_once("SAY: ") {
         return reply_text(said.lines().next().unwrap_or(""), streaming);
     }
@@ -581,6 +611,12 @@ async fn e2e_orphan_prepared_lock_reconciles_over_acp_stdio_and_unlocks_session(
         load_resp["result"]["_meta"]["interruptedTurnUnresolvedTool"], true,
         "reloaded session must surface unresolved tool boundary: {load_resp}"
     );
+    assert!(
+        load_resp["result"]["_meta"]["unresolvedObligationIds"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|k| k == &orphan_key)),
+        "reloaded session must surface exact unresolvedObligationIds including {orphan_key}: {load_resp}"
+    );
 
     // Step 4: Ordinary prompt MUST be refused fail-closed (`tool_effect_unresolved`).
     let blocked_id = wire
@@ -899,5 +935,269 @@ async fn e2e_unattended_child_bash_timeout_under_process_host_settles_cleanly_wi
     assert_eq!(report["reason"], "agent_end", "report: {report}");
     assert_eq!(report["terminalEvent"], true, "report: {report}");
     assert_eq!(report["errorCount"], 0, "report: {report}");
+    wire.shutdown().await;
+}
+
+async fn wait_for_file(path: &std::path::Path, what: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while tokio::time::Instant::now() < deadline {
+        if path.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {what} at {}", path.display());
+}
+
+#[tokio::test]
+async fn e2e_stdio_eof_during_never_replay_bash_settles_cleanly_without_orphan_obligation() {
+    let model = spawn_mock_model();
+    let fixture = E2eFixture::new(&model);
+    let marker = fixture.workspace.join("stdio-eof-marker.txt");
+
+    let mut wire = StdioWire::launch(&fixture);
+    wire.initialize().await;
+    let session = wire.new_session(&fixture).await;
+    let mode_id = wire
+        .request(
+            "session/set_mode",
+            json!({ "sessionId": session, "modeId": "yolo" }),
+        )
+        .await;
+    let mode_resp = wire.response(mode_id).await;
+    assert!(
+        mode_resp.get("error").is_none(),
+        "set_mode yolo failed: {mode_resp}"
+    );
+
+    let _prompt_id = wire
+        .request(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{ "type": "text", "text": format!("STDIO_EOF_BASH {}", marker.display()) }],
+                "_meta": { "promptId": "p-stdio-eof" }
+            }),
+        )
+        .await;
+
+    // Wait until the `never_replay` bash command has durably prepared and started executing.
+    wait_for_file(&marker, "never_replay bash marker").await;
+
+    // Simulate clean client stdio EOF disconnect while bash is still running.
+    let StdioWire {
+        mut child,
+        input,
+        output: _output,
+        ..
+    } = wire;
+    drop(input);
+    let status = tokio::time::timeout(Duration::from_secs(20), child.wait())
+        .await
+        .expect("aster-acp must settle and exit after stdio EOF")
+        .expect("wait aster-acp");
+    assert!(
+        status.success(),
+        "aster-acp should exit cleanly after settling stdio EOF: {status:?}"
+    );
+
+    // Reconnect with a fresh aster-acp process and load the session.
+    let mut wire = StdioWire::launch(&fixture);
+    wire.initialize().await;
+    let load_id = wire
+        .request(
+            "session/load",
+            json!({ "sessionId": session, "cwd": fixture.workspace, "mcpServers": [] }),
+        )
+        .await;
+    let load_resp = wire.response(load_id).await;
+    assert_eq!(
+        load_resp["result"]["_meta"]["interruptedTurnUnresolvedTool"], false,
+        "graceful stdio EOF during never_replay bash must settle cleanly without unresolved obligation: {load_resp}"
+    );
+    assert_eq!(
+        load_resp["result"]["_meta"]["unresolvedObligationIds"],
+        json!([]),
+        "expected empty unresolvedObligationIds after clean stdio EOF settlement: {load_resp}"
+    );
+
+    // Never replayed: marker must contain exactly 1 execution line.
+    let lines = std::fs::read_to_string(&marker)
+        .expect("read marker")
+        .lines()
+        .count();
+    assert_eq!(lines, 1, "never_replay bash must not be replayed on reload");
+
+    // Subsequent prompt in the same session succeeds without needing /reconcile.
+    let next_id = wire
+        .request(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{ "type": "text", "text": "SAY: continued-after-eof" }],
+                "_meta": { "promptId": "p-after-eof" }
+            }),
+        )
+        .await;
+    let next_resp = wire.response(next_id).await;
+    assert_eq!(
+        next_resp["result"]["stopReason"], "end_turn",
+        "reconnected session after clean stdio EOF must continue normally: {next_resp}"
+    );
+    wire.shutdown().await;
+}
+
+#[tokio::test]
+async fn e2e_hard_kill_during_never_replay_bash_surfaces_obligations_no_replay_and_reconciles() {
+    let model = spawn_mock_model();
+    let fixture = E2eFixture::new(&model);
+    let marker = fixture.workspace.join("hard-kill-marker.txt");
+
+    let mut wire = StdioWire::launch(&fixture);
+    wire.initialize().await;
+    let session = wire.new_session(&fixture).await;
+    let mode_id = wire
+        .request(
+            "session/set_mode",
+            json!({ "sessionId": session, "modeId": "yolo" }),
+        )
+        .await;
+    let mode_resp = wire.response(mode_id).await;
+    assert!(
+        mode_resp.get("error").is_none(),
+        "set_mode yolo failed: {mode_resp}"
+    );
+
+    let _prompt_id = wire
+        .request(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{ "type": "text", "text": format!("HARD_KILL_BASH {}", marker.display()) }],
+                "_meta": { "promptId": "p-hard-kill" }
+            }),
+        )
+        .await;
+
+    // Wait until the `never_replay` bash command has durably prepared and executed its side effect.
+    wait_for_file(&marker, "hard-kill bash marker").await;
+
+    // Hard-kill aster-acp mid-tool before `tool.result` can commit.
+    let StdioWire {
+        mut child,
+        input: _input,
+        output: _output,
+        ..
+    } = wire;
+    child.start_kill().expect("SIGKILL aster-acp");
+    let _ = child.wait().await;
+
+    // Reconnect and call `session/load`: must surface `interruptedTurnUnresolvedTool: true`
+    // AND exact non-empty `unresolvedObligationIds`.
+    let mut wire = StdioWire::launch(&fixture);
+    wire.initialize().await;
+    let load_id = wire
+        .request(
+            "session/load",
+            json!({ "sessionId": session, "cwd": fixture.workspace, "mcpServers": [] }),
+        )
+        .await;
+    let load_resp = wire.response(load_id).await;
+    assert_eq!(
+        load_resp["result"]["_meta"]["interruptedTurnUnresolvedTool"], true,
+        "hard-killed mid-never_replay session must surface interruptedTurnUnresolvedTool: {load_resp}"
+    );
+    let surfaced_obligations = load_resp["result"]["_meta"]["unresolvedObligationIds"]
+        .as_array()
+        .expect("unresolvedObligationIds array")
+        .clone();
+    assert!(
+        !surfaced_obligations.is_empty(),
+        "hard-killed mid-never_replay session must surface exact obligation ids: {load_resp}"
+    );
+
+    // Ordinary prompt must fail closed with `tool_effect_unresolved` and never replay bash.
+    let blocked_id = wire
+        .request(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{ "type": "text", "text": "SAY: must-fail-closed" }],
+                "_meta": { "promptId": "p-hard-kill-blocked" }
+            }),
+        )
+        .await;
+    let blocked_resp = wire.response(blocked_id).await;
+    assert_eq!(
+        blocked_resp["error"]["data"]["kind"], "tool_effect_unresolved",
+        "expected structured tool_effect_unresolved error: {blocked_resp}"
+    );
+    assert_eq!(
+        blocked_resp["error"]["data"]["recovery"]["reconcileMethod"],
+        "aster/session/reconcile_effects/v1",
+        "recovery payload must advertise host reconciliation method: {blocked_resp}"
+    );
+    let lines = std::fs::read_to_string(&marker)
+        .expect("read marker")
+        .lines()
+        .count();
+    assert_eq!(
+        lines, 1,
+        "never_replay bash must NEVER be replayed across reconnect or failed prompt"
+    );
+
+    // Explicit host reconciliation clears exact obligations and unlocks the session.
+    let rec_id = wire
+        .request(
+            "_aster/session/reconcile_effects/v1",
+            json!({ "sessionId": session, "recoverRun": true }),
+        )
+        .await;
+    let rec_resp = wire.response(rec_id).await;
+    assert!(
+        rec_resp.get("error").is_none(),
+        "reconcile failed: {rec_resp}"
+    );
+    assert_eq!(rec_resp["result"]["alreadyClear"], false);
+    assert_eq!(
+        rec_resp["result"]["reconciledObligations"],
+        Value::Array(surfaced_obligations)
+    );
+
+    let next_id = wire
+        .request(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{ "type": "text", "text": "SAY: unlocked-after-hard-kill" }],
+                "_meta": { "promptId": "p-hard-kill-unlocked" }
+            }),
+        )
+        .await;
+    let next_resp = wire.response(next_id).await;
+    assert_eq!(
+        next_resp["result"]["stopReason"], "end_turn",
+        "session must continue cleanly after host reconciliation: {next_resp}"
+    );
+    wire.shutdown().await;
+
+    // Fresh reload confirms zero remaining obligations.
+    let mut wire = StdioWire::launch(&fixture);
+    wire.initialize().await;
+    let reload_id = wire
+        .request(
+            "session/load",
+            json!({ "sessionId": session, "cwd": fixture.workspace, "mcpServers": [] }),
+        )
+        .await;
+    let reload_resp = wire.response(reload_id).await;
+    assert_eq!(
+        reload_resp["result"]["_meta"]["interruptedTurnUnresolvedTool"],
+        false
+    );
+    assert_eq!(
+        reload_resp["result"]["_meta"]["unresolvedObligationIds"],
+        json!([])
+    );
     wire.shutdown().await;
 }

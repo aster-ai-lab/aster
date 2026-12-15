@@ -11,7 +11,7 @@ mod refusal;
 use refusal::RefusalKind;
 pub(super) use refusal::{child_execution_control, execution_control, ExecutionControl};
 
-const UNRESOLVED_MUTATION: &str = "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations; all non-read-only tools are locked for this session. Do not retry writes or workarounds; report the current workspace status and instruct the user to review changes and start a fresh session with /new.";
+const UNRESOLVED_MUTATION: &str = "tool_effect_unresolved: mutating calls require reconciliation of earlier uncertain invocations; all non-read-only tools are locked for this session. Do not retry writes or workarounds; report the current workspace status and instruct the user to review changes and either run /reconcile (host-authorized reconciliation) or start a fresh session with /new.";
 
 use aster_effect::{
     Effect, PreparedToolExecution, ToolAdmissionIdentityV1, ToolEffectObservationV1,
@@ -2042,10 +2042,11 @@ fn background_terminal_fields_valid(payload: &serde_json::Value) -> bool {
         })
 }
 
-/// Output capture and process settlement are separate facts. A cancelled
-/// process may have partial output, but only the opted-in backend's explicit
-/// drop contract plus complete workspace/evidence settlement can clear it.
-fn background_terminal_settled(payload: &serde_json::Value) -> bool {
+/// Output capture and process settlement are separate facts. A cancelled or
+/// outer-deadline-timed-out process may have partial output, and only the
+/// opted-in backend's explicit drop contract plus complete workspace/evidence
+/// settlement can clear it.
+pub(crate) fn background_terminal_settled(payload: &serde_json::Value) -> bool {
     use crate::tools::builtin::background::{BackgroundDisposition, ProcessSettlementBasis};
     let disposition = payload
         .get("disposition")
@@ -2059,7 +2060,6 @@ fn background_terminal_settled(payload: &serde_json::Value) -> bool {
     if flag("process_settled") != Some(true)
         || flag("execution_future_released") != Some(true)
         || flag("output_facts_retained") != Some(true)
-        || flag("timed_out") != Some(false)
     {
         return false;
     }
@@ -2068,7 +2068,8 @@ fn background_terminal_settled(payload: &serde_json::Value) -> bool {
             Some(BackgroundDisposition::Completed),
             Some(ProcessSettlementBasis::ExecutionReturned),
         ) => {
-            flag("cancelled") == Some(false)
+            flag("timed_out") == Some(false)
+                && flag("cancelled") == Some(false)
                 && flag("output_complete") == Some(true)
                 && payload
                     .get("exit_code")
@@ -2079,7 +2080,20 @@ fn background_terminal_settled(payload: &serde_json::Value) -> bool {
             Some(BackgroundDisposition::Cancelled),
             Some(ProcessSettlementBasis::BackendDropContract),
         ) => {
-            flag("cancelled") == Some(true)
+            flag("timed_out") == Some(false)
+                && flag("cancelled") == Some(true)
+                && flag("output_complete") == Some(false)
+                && payload
+                    .get("exit_code")
+                    .is_some_and(|value| value.is_null())
+        }
+        (
+            Some(BackgroundDisposition::TimedOut),
+            Some(ProcessSettlementBasis::BackendDropContract),
+        ) => {
+            flag("timed_out") == Some(true)
+                && flag("cancelled") == Some(false)
+                && flag("observation_incomplete") == Some(false)
                 && flag("output_complete") == Some(false)
                 && payload
                     .get("exit_code")
@@ -2087,7 +2101,8 @@ fn background_terminal_settled(payload: &serde_json::Value) -> bool {
         }
         (Some(BackgroundDisposition::Failed), Some(ProcessSettlementBasis::AdmissionRefused)) => {
             // A typed pre-spawn refusal has no exit status to report.
-            flag("cancelled") == Some(false)
+            flag("timed_out") == Some(false)
+                && flag("cancelled") == Some(false)
                 && flag("output_complete") == Some(false)
                 && payload
                     .get("exit_code")
