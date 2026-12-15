@@ -60,3 +60,18 @@ reproduced the original lockfile exactly. An isolated npm 11.6.2 ci installed
 entries. Use the website's documented npm version. With the Desktop SVG and
 favicon copied byte for byte from Desktop, the site built 222 pages and
 `node --test tests/home.test.cjs tests/releases.test.mjs` passed all 21 tests.
+
+## Distinct homepage and workspace images
+
+The hero and first scenario previously requested the same URL as the
+retired Studio screenshot. GitHub Pages returned max-age=600. This permits
+reuse of old bytes but does not establish the state of any visitor's cache.
+Captured the quick chat home view from the same isolated Desktop build using
+headless Chromium. The hero and workspace now have distinct content-derived
+paths. No changes to the website theme or the TUI captures.
+
+- In apps/web, `npm run build` built 222 pages, `python3 scripts/check_site.py`
+  passed, and `node --test tests/home.test.cjs tests/releases.test.mjs`
+  passed 21 tests with the isolated jsdom dependency.
+- At 1440 and 390 pixels, headless Chromium decoded the hero and four scenario
+  images, verified five distinct URLs and the hero link, and switched each tab.

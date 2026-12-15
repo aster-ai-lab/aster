@@ -145,7 +145,8 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
 test('Desktop and TUI use original real captures and all homepage links resolve without JavaScript', (t) => {
   const { document } = page(t, { execute: false });
   const captures = [
-    ['#desktop-panels img[src$="/workspace.png"]', 'apps/web/public/screenshots/workspace.png'],
+    ['.product-window img[src$="/desktop-home-bbfd2b11.png"]', 'apps/web/public/screenshots/desktop-home-bbfd2b11.png'],
+    ['#desktop-panels img[src$="/desktop-workspace-08cd22ed.png"]', 'apps/web/public/screenshots/desktop-workspace-08cd22ed.png'],
     ['#desktop-panels img[src$="/models.png"]', 'apps/web/public/screenshots/models.png'],
     ['#desktop-panels img[src$="/tasks.png"]', 'apps/web/public/screenshots/tasks.png'],
     ['#desktop-panels img[src$="/skills.png"]', 'apps/web/public/screenshots/skills.png'],
@@ -157,6 +158,8 @@ test('Desktop and TUI use original real captures and all homepage links resolve 
   ];
   assert.equal(document.querySelectorAll('#desktop-panels img').length, 4);
   assert.equal(document.querySelectorAll('#tui-panels img').length, 5);
+  const desktopImages = [...document.querySelectorAll('.product-window img, #desktop-panels img')];
+  assert.equal(new Set(desktopImages.map((image) => image.src)).size, 5);
   for (const [selector, source] of captures) {
     const image = document.querySelector(selector);
     const published = path.join(publicRoot, image.getAttribute('src'));
