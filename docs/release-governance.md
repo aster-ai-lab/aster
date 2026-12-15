@@ -75,11 +75,11 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 ### Aster 桌面版
 
-从 v0.7.0 开始，桌面版基于 `apps/desktop`，使用本机已安装的智能体。Studio 的 `desktop-stable` 通道和 `release-aster-desktop.yml` 发布工作流已停用。不要从旧通道回退或把新包发送给旧客户端。
+从 v0.7.0 开始，桌面版基于 `apps/desktop`，自 v0.7.1 起 macOS 包内置 Aster ACP，其他智能体仍使用本机安装。Studio 的 `desktop-stable` 通道和 `release-aster-desktop.yml` 发布工作流已停用。不要从旧通道回退或把新包发送给旧客户端。
 
-1. 在签名机上核对干净的 Desktop 提交及父仓库 gitlink。在子模块运行 Rust 检查、前端检查及构建。在子模块的 `apps/desktop` 下运行 `pnpm dlx @tauri-apps/cli@2.12.6 build --bundles app --ci -- --locked`。
-2. 核对版本、架构、Aster 主程序、Assets.car、icon.icns、麦克风权限和前端入口。使用 Developer ID、时间戳、hardened runtime 和项目 entitlements 签名，公证并装订应用。以该应用制作带 Applications 链接的 DMG，再单独签名、公证并装订。只读挂载验证签名、Gatekeeper、主程序一致性后计算最终 SHA-256。
-3. 将同一应用以 `Aster.app` 为唯一根目录打包为 `Aster-X.Y.Z-macos-arm64.app.tar.gz`。解包校验签名、票据和主程序。用本机私钥执行 Tauri 的 `signer sign --app-version X.Y.Z -f "$KEY_PATH" "$ARCHIVE"`，用应用内置的 `updater.pub` 校验签名。私钥不进入仓库和发布资产。
+1. 在签名机上核对干净的 Desktop 提交及父仓库 gitlink。在子模块运行 Rust 检查、前端检查及构建。从父仓库根目录运行 `scripts/build-desktop-macos.sh`，检查 `Contents/MacOS/aster-acp --build-id` 与同次编译的 ACP 一致。
+2. 核对版本、架构、Aster 主程序、Assets.car、icon.icns、麦克风权限和前端入口。使用 Developer ID、时间戳、hardened runtime 和项目 entitlements 先签名内置 ACP，再签名、公证并装订应用。以该应用制作带 Applications 链接的 DMG，再单独签名、公证并装订。只读挂载验证签名、Gatekeeper、主程序和内置 ACP 一致性后计算最终 SHA-256。
+3. 将同一应用以 `Aster.app` 为唯一根目录打包为 `Aster-X.Y.Z-macos-arm64.app.tar.gz`。解包校验签名、票据、主程序和内置 ACP。用本机私钥执行 Tauri 的 `signer sign --app-version X.Y.Z -f "$KEY_PATH" "$ARCHIVE"`，用应用内置的 `updater.pub` 校验签名。私钥不进入仓库和发布资产。
 4. 在父仓库对应提交创建 `vX.Y.Z` 草稿，上传 DMG、其 .sha256、更新归档、.sig 和来自 `aster-cli-stable` 的 CLI 兼容 `latest.json`。逐一比对资产摘要后发布为 Latest。
 5. 公开下载验证后，最后更新 `desktop-updates` 的 `desktop-latest.json`，保持 `--latest=false`。清单含 `version`（无 v）、`notes`、`pub_date`（UTC）和 `platforms.darwin-aarch64`。平台记录的 `url` 指向版本化 Release 中的 .app.tar.gz，`signature` 使用 .sig 文件文本。复核线上清单、签名和 CLI 兼容入口，再刷新官网快照。通道失败时重用已发布字节。
 
