@@ -136,6 +136,7 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
   assert.match(document.querySelector('.download-grid .download-card.is-soon .download-action').textContent, /敬请期待/);
   assert.equal(document.body.textContent.includes('麒麟'), false);
   assert.ok(document.querySelector('#cli-downloads'));
+  assert.match(document.querySelector('.download-group-heading').textContent, /内置 Aster ACP/);
   assert.equal(document.querySelectorAll('.scenario-panel').length, 9);
   for (const panel of document.querySelectorAll('.scenario-panel')) assert.equal(panel.hidden, false);
   assert.equal(document.querySelectorAll('select, iframe, [contenteditable]').length, 0);

@@ -15,3 +15,9 @@ macOS 27.2 arm64. Parent Rust 1.97.1, Desktop Rust 1.99.1. Parent ACP sources ca
 ## Explicitly not claimed
 
 No foreground Tauri launch, in-place upgrade, live external inference, other operating systems or Intel Mac run. Model checking covers the stated finite abstractions. The UI runners were local test fixtures. No full parent workspace CI or exhaustive UI coverage claim.
+
+## Public distribution
+
+All five GitHub draft digests matched. After publication, anonymous downloads from v0.7.1 matched the original files byte for byte. The public DMG passed `shasum -a 256 -c` and `xcrun stapler validate`. After updating desktop-updates, the downloaded desktop-latest.json matched the local manifest and Tauri parsed its version, URL and signature. The downloaded archive passed signature verification. The Latest CLI compatibility manifest matched aster-cli-stable.
+
+The homepage explains the model setup requirement. `npm --prefix apps/web test` passed 23 Python and 110 Node tests before refreshing the snapshot. `node apps/web/scripts/build_releases.mjs --refresh` selected Desktop 0.7.1 and CLI 0.5.10. The resulting Astro build and site check passed with 222 pages and seven download links.
