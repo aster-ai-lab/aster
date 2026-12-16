@@ -25,5 +25,11 @@ for binary in Aster aster-acp; do
   test "$(lipo -archs "$contents/MacOS/$binary")" = arm64
 done
 test -s "$contents/Resources/Assets.car"
-test -s "$contents/Resources/icon.icns"
+# The 1024px fallback can be blank even when the app icon renders correctly in Finder.
+icons=$(mktemp -d)
+trap 'rm -rf "$icons"' EXIT
+iconutil -c iconset "$contents/Resources/icon.icns" -o "$icons/App.iconset"
+sips -s format bmp apps/desktop/apps/desktop/icon.png --out "$icons/source.bmp" >/dev/null
+sips -s format bmp "$icons/App.iconset/icon_512x512@2x.png" --out "$icons/bundled.bmp" >/dev/null
+cmp "$icons/source.bmp" "$icons/bundled.bmp"
 "$contents/MacOS/aster-acp" --version

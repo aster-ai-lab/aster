@@ -1,0 +1,20 @@
+# Aster Desktop 0.7.3
+
+## Build and test
+
+- macOS 27.2 arm64, Rust 1.99.1 for Desktop, Node 26.13.1, pnpm 12.18.0. In apps/desktop, `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` and `cargo test --locked --workspace --all-features` passed. The Rust test harness reported 449 passed, 0 failed and 13 ignored. The separate executable fixtures also exited successfully.
+- `pnpm --dir apps/web typecheck`, `pnpm --dir apps/web build`, `pnpm --dir apps/web test` (90 passed) and `pnpm --dir apps/web check:i18n` (1,148 keys in eight languages) passed. Reviewed and regenerated the Codex CLI surface with `node scripts/check-native-options.mjs codex --update-surface`. Verified Codex 0.178.0 and Claude 2.1.347 via `npm exec --yes --package=@anthropic-ai/claude-code@2.1.347 -- node scripts/check-native-options.mjs`.
+- Built the browser fixture with `cargo build --locked -p aster-cli --all-features --bin aster-client`. Ran `ASTER_SMOKE_TLS_PROXY=1 TMPDIR=/tmp CHROME_PATH="$chrome" node apps/web/scripts/smoke.mjs`. The initial macOS proxy phase timed out selecting quick chat. A full unchanged repeat passed. See [Office coverage](../2026-12-16-hermes-office/OUTCOME.md) and [native macOS checks](../2026-12-16-hermes-office/NATIVE.md) for earlier verification of the renderer and resize handle.
+- Built from the parent using `bash scripts/build-desktop-macos.sh` and `powershell.exe -NoProfile -NonInteractive -File scripts/build-desktop-windows.ps1` with Rust 1.97.1 for ACP and Tauri CLI 2.12.6. Both embedded companions identify as 9.4.11 with source identity 0750a8cf799c9faaf40a38546bcfe4537938c9fa. The parent ACP build emitted existing warnings.
+
+## Windows x64, build 22631
+
+Used an isolated source export on 4090 with the paired build input list supplied through ASTER_CLI_PAIR_SOURCES. Desktop Rust 1.98.1, Node 26.8.1 and pnpm 10.33.2. `cargo test --locked --workspace --all-features` passed with 450 passed, 0 failed and 13 ignored. Web build, 90 tests and eight-locale check passed. Corrected two separator assumptions in tests. A large mock executable under the Tailscale name closed without JSON. A separate experiment found a two-second exit delay even in a minimal program using a loopback listener. The standalone Windows fixture uses a process-owned delete-on-close file for the fake forwarding slot. The WebSocket scenario still exercises real child processes, refusal of an occupied slot, process death and recovery, with the original timeouts.
+
+The SSH service session reported a coarse pointer and the composer correctly treated Enter as a newline. Ran the unchanged headless Chrome scenario with ASTER_SMOKE_TLS_PROXY=1 in the interactive session instead. Covered 13 preview cases (DOCX, XLSX, PPTX, damaged DOCX, HTML, Markdown, SVG, PNG, PDF, JSON, plain text, oversized HTML and binary), production composer workflows and HTTPS proxy pairing, reconnect, reload and revocation.
+
+Ran `7z t` and `7z x` on the final NSIS installer. The extracted host matched the built Aster.exe byte-for-byte after accounting for Tauri's three-byte UNK to NSS bundle marker. The ACP digest matched the release binary. Launched `unpacked\Aster.exe --new-instance` with separate user, storage and WebView2 directories and a synthetic local provider. Verified the host started the adjacent aster-acp.exe. Used agent-desktop 1.2.0 list-windows, scoped snapshots, accessibility clicks and PNG screenshots without headed input. Reviewed the home, skills, connectors, scheduled task empty state, model catalog, add-model and add-connection forms. Both dialogs returned to the catalog on cancel.
+
+## Explicitly not claimed
+
+No live provider requests, external connector installation, real Tailscale account, Windows in-place install over the legacy application, Windows Authenticode, full Office fidelity, Linux or Intel Mac build, or exhaustive feature coverage. The native Windows checks cover navigation and forms. The 13 preview cases ran in the production browser scenario.
