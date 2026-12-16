@@ -475,6 +475,13 @@ fn local_first_outcome(output: &str, is_error: bool) -> LocalFirst {
     if is_error {
         return LocalFirst::Stop(text.to_string());
     }
+    // Studio returns the wiki result as JSON even when there are no passages.
+    if serde_json::from_str::<serde_json::Value>(text).is_ok_and(|reply| {
+        matches!(reply["phase"].as_str(), Some("not-ready" | "published"))
+            && reply["hits"].as_array().is_some_and(Vec::is_empty)
+    }) {
+        return LocalFirst::SearchWeb;
+    }
     LocalFirst::Answer(text.to_string())
 }
 
