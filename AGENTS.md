@@ -208,7 +208,7 @@ adapted from Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io
   Preserve the upstream package names and public Rust APIs unless a task
   explicitly requires renaming them.
 - Configuration stays ACL, parsed by `aster-acl`. Preserve host/workspace
-  trust boundaries, sandbox enforcement, bounded reads, and error handling.
+  trust boundaries, permission checks, bounded reads, and error handling.
 - `crates/terminal` preserves the upstream pager layout and license notices.
 - The constitution's Regimes table picks the rules for a path. Product
   paths (`apps/aster`, `apps/studio`, `crates/code`,
@@ -222,13 +222,13 @@ adapted from Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io
 
 ## Release and distribution
 
-- Aster CLI releases ship the aster + aster-acp pair only. Process command
-  isolation uses the locked ksandbox git dependency (`kense-labs/ksandbox`),
-  not companions inside the CLI archive and not kbox MicroVM. Packaging and
-  installation must reject unexpected archive members and verify the paired
-  BUILD_ID / SHA256SUMS. Do not reintroduce in-tree kbox or a second
-  enforcing OS sandbox into the harness tree; keep only the
-  `aster-confine` API compatibility stub.
+- Aster CLI releases ship the `aster` + `aster-acp` pair and required
+  `embedding/` assets. Packaging and installation must reject unexpected
+  archive members and verify the paired BUILD_ID and SHA256SUMS.
+- Core's built-in host runner executes commands directly on the host without
+  OS-level sandbox isolation. Preserve process-tree cleanup, cancellation,
+  and bounded output capture. Keep `aster-confine` as an API compatibility
+  stub. Do not reintroduce ksandbox, in-tree kbox, or sandbox companions.
 - Apply the same completeness checks to other release prerequisites: native
   libraries, OCR models, fonts, Office/ACP companions, capture helpers and
   renderer entry assets. Required membership comes from the owning source
