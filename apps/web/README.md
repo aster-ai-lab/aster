@@ -35,7 +35,7 @@ node apps/web/scripts/build_releases.mjs --refresh
 npm --prefix apps/web run check
 ```
 
-刷新命令只更新 `content/releases.json` 并验证模板，不写旧静态产物。选择逻辑排除草稿、预发布和未完成上传的资产，并保持桌面与 CLI 目标的顺序和版本一致（含 Linux 静态无 glibc 的 `linux-musl` / `linux-musl-arm64` 以及 glibc 2.31 的 `linux` / `linux-arm64`）。首页下载区将桌面端和 CLI 分开展示；桌面端只选择 v0.7.0 起的 macOS Apple Silicon DMG，Windows 和 Linux 显示「敬请期待」。不回退到旧 Studio 安装包。
+刷新命令只更新 `content/releases.json` 并验证模板，不写旧静态产物。选择逻辑排除草稿、预发布和未完成上传的资产，并保持桌面与 CLI 目标的顺序和版本一致（含 Linux 静态无 glibc 的 `linux-musl` / `linux-musl-arm64` 以及 glibc 2.31 的 `linux` / `linux-arm64`）。首页下载区分别展示桌面端和 CLI。桌面端提供 macOS Apple Silicon DMG 和 Windows x64 EXE，Linux 显示「敬请期待」。旧 Studio 安装包不参与选择。
 
 ## 文档站
 

@@ -18,3 +18,10 @@ Ran `7z t` and `7z x` on the final NSIS installer. The extracted host matched th
 ## Explicitly not claimed
 
 No live provider requests, external connector installation, real Tailscale account, Windows in-place install over the legacy application, Windows Authenticode, full Office fidelity, Linux or Intel Mac build, or exhaustive feature coverage. The native Windows checks cover navigation and forms. The 13 preview cases ran in the production browser scenario.
+
+## Distribution
+
+- Published v0.7.3 at parent 1487371bcd915512e56545815cf640ad5315dbec with Desktop b2395f1fa9ac58406034b3cc9ba59e4d3fdba918.
+- Used Developer ID Application, timestamped hardened runtime and the project entitlements. Both `xcrun notarytool submit --wait` submissions were Accepted. App 3acbf00b-f9cc-4a68-9c2f-87e83936d014 and DMG 6aac89ce-8f1b-4dfc-aa7e-67b8a9759ed8. Stapled both, checked the log hash before stapling the DMG, verified the final image with hdiutil, spctl, codesign and stapler, mounted read-only and compared both executables. Checked the twelve update archive members against the signed application.
+- Matched all eight GitHub asset digests and compared public downloads byte-for-byte. The three large files were fetched over HTTPS on 4090 and copied back for comparison. The CLI compatibility manifest matched aster-cli-stable. Re-fetched desktop-updates/desktop-latest.json and parsed it with Tauri RemoteRelease for darwin-aarch64 and windows-x86_64. Verified both updater signatures with the embedded public key. Modified bytes failed verification. No end-user updater installation was performed.
+- Refreshed the website with `node scripts/build_releases.mjs --refresh` in apps/web. `npm test` with jsdom passed 23 Python tests and 111 Node tests. The generated site had 222 pages and eight distinct download links. Deployment from the release tag was rejected by the GitHub Pages environment. The website uses the main branch deployment.

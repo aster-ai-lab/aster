@@ -11,6 +11,10 @@ export const targets = [
     key: 'desktop.macos', product: 'desktop', platform: 'macos', arch: 'aarch64',
     formats: [['Aster-', '-macos-arm64.dmg', 'DMG']],
   },
+  {
+    key: 'desktop.windows', product: 'desktop', platform: 'windows', arch: 'x86_64',
+    formats: [['Aster-', '-windows-x64-setup.exe', 'EXE']],
+  },
   { key: 'cli.macos', product: 'cli', platform: 'macos', arch: 'release archive', formats: [['aster-cli-v', '-macos.tar.gz', 'TAR.GZ']] },
   { key: 'cli.linux-musl', product: 'cli', platform: 'linux-musl', arch: 'x86_64 static musl', formats: [['aster-cli-v', '-linux-musl.tar.gz', 'TAR.GZ']] },
   { key: 'cli.linux-musl-arm64', product: 'cli', platform: 'linux-musl-arm64', arch: 'aarch64 static musl', formats: [['aster-cli-v', '-linux-musl-arm64.tar.gz', 'TAR.GZ']] },

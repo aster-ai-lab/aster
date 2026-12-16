@@ -9,7 +9,7 @@ function release(tag, names, extra = {}) {
   return { tag_name: tag, draft: false, prerelease: false, published_at: '2026-10-28T00:00:00Z', assets: names.map((name) => ({ name, state: 'uploaded', size: 123, browser_download_url: `${repository}/releases/download/${tag}/${name}` })), ...extra };
 }
 const base = () => [
-  release('v0.9.0', ['Aster-0.9.0-macos-arm64.dmg', 'aster_0.9.0_x64-setup.exe']),
+  release('v0.9.0', ['Aster-0.9.0-macos-arm64.dmg', 'Aster-0.9.0-windows-x64-setup.exe']),
   release('aster-cli-v0.9.0', [
     'aster-cli-v0.9.0-macos.tar.gz',
     'aster-cli-v0.9.0-linux-musl.tar.gz',
@@ -26,14 +26,16 @@ test('latest downloads follow numeric versions per product/platform and exclude 
     release('v0.99.0', ['Aster-0.99.0-macos-arm64.dmg'], { draft: true }),
     release('v0.98.0', ['Aster-0.98.0-macos-arm64.dmg'], { prerelease: true })];
   const selected = selectDownloads(data);
-  assert.deepEqual(selected.map(({ version }) => version), ['0.10.0','0.9.0','0.9.0','0.9.0','0.9.0','0.9.0','0.9.0']);
+  assert.deepEqual(selected.map(({ version }) => version), ['0.10.0','0.9.0','0.9.0','0.9.0','0.9.0','0.9.0','0.9.0','0.9.0']);
   assert.equal(selected[0].url, `${repository}/releases/download/v0.10.0/Aster-0.10.0-macos-arm64.dmg`);
-  assert.equal(selected[1].key, 'cli.macos');
-  assert.equal(selected[2].key, 'cli.linux-musl');
-  assert.equal(selected[3].key, 'cli.linux-musl-arm64');
-  assert.equal(selected[4].key, 'cli.linux');
-  assert.equal(selected[5].key, 'cli.linux-arm64');
-  assert.equal(selected[6].key, 'cli.windows');
+  assert.equal(selected[1].key, 'desktop.windows');
+  assert.equal(selected[1].url, `${repository}/releases/download/v0.9.0/Aster-0.9.0-windows-x64-setup.exe`);
+  assert.equal(selected[2].key, 'cli.macos');
+  assert.equal(selected[3].key, 'cli.linux-musl');
+  assert.equal(selected[4].key, 'cli.linux-musl-arm64');
+  assert.equal(selected[5].key, 'cli.linux');
+  assert.equal(selected[6].key, 'cli.linux-arm64');
+  assert.equal(selected[7].key, 'cli.windows');
   assert.equal(selectDownloads([...base(), release(undefined, ['Aster-0.99.0-macos-arm64.dmg'])])[0].version, '0.9.0');
 });
 

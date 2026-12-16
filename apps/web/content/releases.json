@@ -6,11 +6,22 @@
       "product": "desktop",
       "platform": "macos",
       "arch": "aarch64",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "format": "DMG",
-      "tag": "v0.7.2",
-      "asset": "Aster-0.7.2-macos-arm64.dmg",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.7.2/Aster-0.7.2-macos-arm64.dmg"
+      "tag": "v0.7.3",
+      "asset": "Aster-0.7.3-macos-arm64.dmg",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.7.3/Aster-0.7.3-macos-arm64.dmg"
+    },
+    {
+      "key": "desktop.windows",
+      "product": "desktop",
+      "platform": "windows",
+      "arch": "x86_64",
+      "version": "0.7.3",
+      "format": "EXE",
+      "tag": "v0.7.3",
+      "asset": "Aster-0.7.3-windows-x64-setup.exe",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.7.3/Aster-0.7.3-windows-x64-setup.exe"
     },
     {
       "key": "cli.macos",
