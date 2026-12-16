@@ -1,6 +1,6 @@
 [package]
 name = "aster-core"
-version = "9.4.12"
+version = "9.4.13"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"

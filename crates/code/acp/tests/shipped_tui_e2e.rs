@@ -583,6 +583,15 @@ fn decide(raw: &str, state: &mut MockState) -> String {
         .to_string();
         return reply_tool("write", &args, state, streaming);
     }
+    if raw.contains("COMMAND-PREVIEW-ORACLE") && tools {
+        if parsed["messages"]
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|message| message["role"] == "tool"))
+        {
+            return reply_text("PREVIEW-DONE", streaming);
+        }
+        return reply_tool("bash", r#"{"command":"cat build.log"}"#, state, streaming);
+    }
     if raw.contains("EXPAND-ORACLE") && tools {
         if state.expand_replies >= 1 {
             return reply_text("ok", streaming);

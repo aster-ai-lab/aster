@@ -387,7 +387,7 @@ async fn run_child_generation(
         } => BridgeStop::Failed(error),
     };
     // Preserve the original failure status before retiring the generation.
-    let observed_status = child.try_wait().ok().flatten();
+    let mut observed_status = child.try_wait().ok().flatten();
     // Notify the supervisor immediately on unexpected disconnect so pending/new
     // RPCs fail fast instead of hanging through SIDECAR_CLOSE_GRACE.
     if let BridgeStop::Failed(ref error) = stop
@@ -413,11 +413,10 @@ async fn run_child_generation(
     } else {
         SIDECAR_CLOSE_GRACE
     };
-    let mut exited = observed_status.is_some();
-    if !exited {
+    if observed_status.is_none() {
         match tokio::time::timeout(close_grace, child.wait()).await {
-            Ok(Ok(_)) => {
-                exited = true;
+            Ok(Ok(status)) => {
+                observed_status = Some(status);
             }
             result => {
                 tracing::debug!(?result, "ACP sidecar did not close after transport EOF");
@@ -427,7 +426,7 @@ async fn run_child_generation(
             }
         }
     }
-    if exited && !process_group.holds_survivors() {
+    if observed_status.is_some() && !process_group.holds_survivors() {
         process_group.disarm();
     }
     stderr_task.abort();

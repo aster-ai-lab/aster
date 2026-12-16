@@ -273,11 +273,21 @@ async fn cancel_overlapping_client_drop_joins_ok() {
 
 #[tokio::test]
 async fn nonzero_exit_preserves_stderr_summary_not_cleanup_kill() {
+    assert_nonzero_exit("exit 7").await;
+}
+
+#[tokio::test]
+async fn nonzero_exit_after_transport_eof_preserves_status() {
+    // Close stdout first, then wait for bridge teardown to close stdin.
+    assert_nonzero_exit("exec 1>&-; cat >/dev/null; exit 7").await;
+}
+
+async fn assert_nonzero_exit(shutdown: &str) {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("external-agent");
     std::fs::write(
         &bin,
-        "#!/bin/sh\nprintf '%s' $$ > \"$(dirname \"$0\")/pid\"\nprintf 'Error: ACP stdio I/O\\ncaused by: stream did not contain valid UTF-8\\n' >&2\nexit 7\n",
+        format!("#!/bin/sh\nprintf '%s' $$ > \"$(dirname \"$0\")/pid\"\nprintf 'Error: ACP stdio I/O\\ncaused by: stream did not contain valid UTF-8\\n' >&2\n{shutdown}\n"),
     )
     .unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();

@@ -124,6 +124,37 @@ fn terminal_lifecycle_reports_tool_budget_and_accepts_a_follow_up() {
 }
 
 #[test]
+fn terminal_lifecycle_fullscreen_command_preview_is_one_row() {
+    let root = tempfile::tempdir().unwrap();
+    let mut pty = open_terminal(
+        root.path(),
+        &["--fullscreen", "--yolo"],
+        &[("PATH", "/usr/bin:/bin")],
+    );
+    std::fs::write(
+        root.path().join("workspace/build.log"),
+        "checking workspace\ncompiling\nfinished\n",
+    )
+    .unwrap();
+    pty.wait_for_frame(Duration::from_secs(45));
+    pty.type_text("COMMAND-PREVIEW-ORACLE");
+    pty.wait_for("COMMAND-PREVIEW-ORACLE", Duration::from_secs(5));
+    pty.enter();
+    pty.wait_for("PREVIEW-DONE", Duration::from_secs(25));
+    let screen = pty.pump(Duration::from_millis(300));
+    eprintln!("{screen}");
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("╰ checking workspace") && line.contains("2 more lines")),
+        "{screen}"
+    );
+    pty.type_text("/quit");
+    pty.enter();
+    assert!(wait_for_exit(&mut pty, Duration::from_secs(10)).success());
+}
+
+#[test]
 fn terminal_lifecycle_minimal_resize_during_active_turn() {
     let root = tempfile::tempdir().unwrap();
     let (mut pty, state) = open_terminal_with_config(

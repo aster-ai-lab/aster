@@ -515,107 +515,93 @@ impl ExecuteToolCallBlock {
         ctx: &BlockContext,
         theme: &Theme,
         content_width: usize,
-        result_pad: usize,
+        minimal: bool,
     ) {
-        // On compact terminals (<72 cols), keep collapsed rows strictly single-line.
         if content_width < 72 {
             return;
         }
-        let max_lines: usize = if ctx.is_running {
+        let failed = !ctx.is_running && self.error.is_some();
+        let max_lines = if ctx.is_running {
             if content_width >= 100 { 3 } else { 2 }
-        } else if self.error.is_some() {
-            4
+        } else if failed {
+            if minimal { 4 } else { 3 }
+        } else if minimal && content_width >= 100 {
+            2
         } else {
-            if content_width >= 100 { 2 } else { 1 }
+            1
         };
-        let indent = " ".repeat(result_pad + 2);
-        let avail = content_width.saturating_sub(result_pad + 4).max(16);
-
-        if ctx.is_running || self.error.is_none() {
-            let Some(output) = self.output.as_deref().filter(|s| !s.trim().is_empty()) else {
-                return;
-            };
-            let plain = crate::render::terminal_output::render_terminal_plain(output);
-            let non_empty = plain
-                .lines()
-                .map(str::trim_end)
-                .filter(|line| !line.trim().is_empty());
-            let hidden = non_empty.clone().count().saturating_sub(max_lines);
-            let start = if ctx.is_running { hidden } else { 0 };
-            for raw in non_empty.skip(start).take(max_lines) {
-                let display = crate::util::truncate_to_width(raw, avail);
-                lines.push(
-                    BlockLine::separator(Line::from(Span::styled(
-                        format!("{indent}{display}"),
-                        theme.dim(),
-                    )))
-                    .with_panel_background(theme.bg_dark),
-                );
-            }
-            if !ctx.is_running && hidden > 0 {
-                let unit = if hidden == 1 { "line" } else { "lines" };
-                lines.push(
-                    BlockLine::separator(Line::from(Span::styled(
-                        format!("{indent}… {hidden} more {unit}"),
-                        theme.dim(),
-                    )))
-                    .with_panel_background(theme.bg_dark),
-                );
-            }
-            return;
-        }
-
-        // Failed collapsed command: surface error lines (or stderr/stdout tail when error text is terse).
-        let Some(error) = self.error.as_deref() else {
-            return;
-        };
-        let error_lines: Vec<String> = error
-            .lines()
-            .map(str::trim_end)
-            .filter(|l| !l.trim().is_empty())
-            .map(ToOwned::to_owned)
-            .collect();
-        let output_tail: Vec<String> = self
+        let plain = self
             .output
             .as_deref()
             .map(crate::render::terminal_output::render_terminal_plain)
-            .map(|plain| {
-                plain
-                    .lines()
-                    .map(str::trim_end)
-                    .filter(|l| !l.trim().is_empty())
-                    .map(ToOwned::to_owned)
-                    .collect()
-            })
             .unwrap_or_default();
-        let source = if output_tail.len() > error_lines.len() && error_lines.len() <= 1 {
-            output_tail
+        fn preview_rows(text: &str) -> impl Iterator<Item = &str> + Clone {
+            text.lines()
+                .map(str::trim_end)
+                .filter(|s| !s.trim().is_empty())
+        }
+        let output = preview_rows(&plain);
+        let error = preview_rows(self.error.as_deref().unwrap_or_default());
+        let output_count = output.clone().count();
+        let error_count = error.clone().count();
+        // A terse exit code often has a more useful diagnostic in the output tail.
+        let (source, total) = if failed && (error_count > 1 || error_count >= output_count) {
+            (error, error_count)
         } else {
-            error_lines
+            (output, output_count)
         };
-        if source.is_empty() {
-            return;
+        let hidden = total.saturating_sub(max_lines);
+        let start = if ctx.is_running || failed { hidden } else { 0 };
+        let rows = source.skip(start).take(max_lines);
+        let unit = if hidden == 1 { "line" } else { "lines" };
+        for (index, raw) in rows.enumerate() {
+            let last = index + 1 == total.min(max_lines);
+            if minimal {
+                let display = crate::util::truncate_to_width(raw, content_width - 6);
+                let style = if failed {
+                    ratatui::style::Style::default().fg(theme.accent_error)
+                } else {
+                    theme.dim()
+                };
+                lines.push(
+                    BlockLine::separator(Line::from(Span::styled(format!("    {display}"), style)))
+                        .with_panel_background(theme.bg_dark),
+                );
+                continue;
+            }
+            let guide = if last { "  ╰ " } else { "  │ " };
+            let hint = if last && hidden > 0 && !ctx.is_running {
+                if failed {
+                    format!("  ·  {hidden} hidden (e to expand)")
+                } else {
+                    format!("  ·  {hidden} more {unit}")
+                }
+            } else {
+                String::new()
+            };
+            let width = content_width
+                .saturating_sub(4 + unicode_width::UnicodeWidthStr::width(hint.as_str()));
+            let display = crate::util::truncate_to_width(raw, width);
+            let style = if failed && last {
+                ratatui::style::Style::default().fg(theme.accent_error)
+            } else {
+                theme.muted()
+            };
+            lines.push(BlockLine::separator(Line::from(vec![
+                Span::styled(guide, theme.dim()),
+                Span::styled(display.into_owned(), style),
+                Span::styled(hint, theme.dim()),
+            ])));
         }
-        let total = source.len();
-        let skip = total.saturating_sub(max_lines);
-        let err_style = ratatui::style::Style::default().fg(theme.accent_error);
-        for raw in source.into_iter().skip(skip) {
-            let display = crate::util::truncate_to_width(&raw, avail);
+        if minimal && !ctx.is_running && hidden > 0 {
+            let hint = if failed {
+                format!("    … +{hidden} hidden (e to expand)")
+            } else {
+                format!("    … {hidden} more {unit}")
+            };
             lines.push(
-                BlockLine::separator(Line::from(Span::styled(
-                    format!("{indent}{display}"),
-                    err_style,
-                )))
-                .with_panel_background(theme.bg_dark),
-            );
-        }
-        if skip > 0 {
-            lines.push(
-                BlockLine::separator(Line::from(Span::styled(
-                    format!("{indent}\u{2026} +{skip} hidden (e to expand)"),
-                    theme.dim(),
-                )))
-                .with_panel_background(theme.bg_dark),
+                BlockLine::separator(Line::from(Span::styled(hint, theme.dim())))
+                    .with_panel_background(theme.bg_dark),
             );
         }
     }
@@ -800,6 +786,11 @@ impl BlockContent for ExecuteToolCallBlock {
                 } else {
                     content_width
                 };
+                let header_budget = if minimal || ctx.is_selected {
+                    header_budget
+                } else {
+                    header_budget.min(88)
+                };
                 // Collapsed: description title only (no `$ command`) for density; without description, still show the single-line command header
                 self.push_header_lines(
                     &mut lines,
@@ -817,21 +808,7 @@ impl BlockContent for ExecuteToolCallBlock {
                 {
                     first.content.spans.extend(suffix);
                 }
-                let preview_start = lines.len();
-                self.push_collapsed_preview_lines(
-                    &mut lines,
-                    ctx,
-                    &theme,
-                    content_width,
-                    result_pad,
-                );
-                // Minimal mode suppresses the panel background and keeps the tail compact.
-                if !minimal && lines.len() > preview_start {
-                    let padding =
-                        BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark);
-                    lines.insert(preview_start, padding.clone());
-                    lines.push(padding);
-                }
+                self.push_collapsed_preview_lines(&mut lines, ctx, &theme, content_width, minimal);
                 BlockOutput { lines }
             }
             DisplayMode::Truncated => self.render_with_truncation(
@@ -1258,19 +1235,15 @@ mod tests {
             cwd: None,
         };
         let running_out = block.output(&running_ctx);
-        assert_eq!(running_out.lines.len(), 6, "header + padded 3-line tail");
-        for row in [&running_out.lines[1], &running_out.lines[5]] {
-            assert!(row.background_is_panel);
-            assert!(line_text(&row.content).is_empty());
-        }
+        assert_eq!(running_out.lines.len(), 4);
+        assert!(running_out.lines.iter().all(|row| row.background.is_none()));
         let tail: Vec<String> = running_out
             .lines
             .iter()
-            .skip(2)
-            .take(3)
-            .map(|l| line_text(&l.content).trim().to_string())
+            .skip(1)
+            .map(|l| line_text(&l.content))
             .collect();
-        assert_eq!(tail, vec!["line 3", "line 4", "line 5"]);
+        assert_eq!(tail, ["  │ line 3", "  │ line 4", "  ╰ line 5"]);
 
         let mut done_ctx = BlockContext {
             is_running: false,
@@ -1290,18 +1263,23 @@ mod tests {
                 .map(|line| line_text(&line.content).trim().to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            preview(done_out),
-            ["", "line 1", "line 2", "… 3 more lines", ""]
-        );
+        assert_eq!(preview(done_out), ["╰ line 1  ·  4 more lines"]);
         done_ctx.width = 96;
         assert_eq!(
             preview(block.output(&done_ctx)),
-            ["", "line 1", "… 4 more lines", ""]
+            ["╰ line 1  ·  4 more lines"]
         );
         done_ctx.width = 68;
         assert!(preview(block.output(&done_ctx)).is_empty());
         done_ctx.width = 110;
+        let wide = ExecuteToolCallBlock::new("检查".repeat(50))
+            .with_output(format!("{}\nsecond", "输出".repeat(80)));
+        let compact = wide.output(&done_ctx);
+        assert_eq!(compact.lines.len(), 2);
+        assert!(compact.lines[0].content.width() <= 88);
+        assert!(compact.lines[1].content.width() <= done_ctx.content_width());
+        assert!(line_text(&compact.lines[1].content).ends_with("…  ·  1 more line"));
+        assert!(wide.copy_text().contains("second"));
         let empty = ExecuteToolCallBlock::new("true");
         assert!(preview(empty.output(&done_ctx)).is_empty());
         let mut minimal = done_ctx.clone();
@@ -1347,12 +1325,20 @@ mod tests {
             header.contains(crate::glyphs::ballot_x()) && header.contains("3.1s"),
             "failed header must show x badge + elapsed: {header:?}"
         );
-        assert!(
-            out.lines.len() == 8,
-            "header + padded 4-line tail and hidden hint, got {}",
-            out.lines.len()
+        assert_eq!(out.lines.len(), 4);
+        assert_eq!(line_text(&out.lines[1].content), "  │ err 3");
+        assert_eq!(line_text(&out.lines[2].content), "  │ err 4");
+        assert_eq!(
+            line_text(&out.lines[3].content),
+            "  ╰ err 5  ·  2 hidden (e to expand)"
         );
-        assert!(line_text(&out.lines[6].content).contains("e to expand"));
-        assert!(line_text(&out.lines[7].content).is_empty());
+        let error = Some(Theme::current().accent_error);
+        assert_ne!(out.lines[1].content.spans[1].style.fg, error);
+        assert_eq!(out.lines[3].content.spans[1].style.fg, error);
+        assert!(
+            out.lines
+                .iter()
+                .all(|row| row.content.width() <= ctx.content_width())
+        );
     }
 }
