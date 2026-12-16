@@ -1,4 +1,4 @@
-//! Read-only Git batches use the Git provider without taking mutation snapshots.
+//! Git queries during session startup and read-only tool batches.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -8,6 +8,48 @@ use aster_core::tools::ToolExecutor;
 use serde_json::{json, Value};
 
 const FIXTURE_ENV: &str = "ASTER_GIT_READ_FIXTURE";
+
+#[tokio::test]
+async fn session_git_probe_finishes_while_protocol_stdin_is_open() {
+    const WORKSPACE: &str = "ASTER_SESSION_GIT_FIXTURE";
+    if let Some(path) = std::env::var_os(WORKSPACE) {
+        // ACP is already waiting for the next message when it prepares a session.
+        let (ready, started) = std::sync::mpsc::sync_channel(0);
+        std::thread::spawn(move || {
+            ready.send(()).unwrap();
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).unwrap();
+        });
+        started.recv().unwrap();
+        aster_core::session_folder::prepare_session_home(Path::new(&path), "stdio-test")
+            .expect("prepare session");
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("session 空间");
+    std::fs::create_dir(&workspace).unwrap();
+    git(&workspace, &["init", "-q"]);
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "session_git_probe_finishes_while_protocol_stdin_is_open",
+        ])
+        .env(WORKSPACE, &workspace)
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    // Child::wait closes stdin unless we retain the writer separately.
+    let _writer = child.stdin.take().unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("session creation blocked on the ACP pipe")
+        .unwrap();
+    assert!(status.success());
+    let rules = std::fs::read_to_string(workspace.join(".git/info/exclude")).unwrap();
+    assert!(rules.lines().any(|line| line == "/.aster/"));
+}
 
 #[tokio::test]
 async fn readonly_git_batch_does_not_rescan_workspace_for_mutations() {

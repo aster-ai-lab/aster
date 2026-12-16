@@ -298,6 +298,9 @@ fn ambient_git_variables() -> Vec<OsString> {
 }
 
 pub(crate) fn configure_git_environment(command: &mut Command, repo_path: &Path) {
+    // Git for Windows can block inspecting a pipe while ACP is reading it.
+    // These noninteractive Git commands must never inherit the protocol stream.
+    command.stdin(std::process::Stdio::null());
     command.args(hardened_git_arguments(repo_path));
     for key in ambient_git_variables() {
         command.env_remove(key);
@@ -317,6 +320,7 @@ pub(crate) fn configure_tokio_git_environment(
     command: &mut tokio::process::Command,
     repo_path: &Path,
 ) {
+    command.stdin(std::process::Stdio::null());
     command.args(hardened_git_arguments(repo_path));
     for key in ambient_git_variables() {
         command.env_remove(key);
