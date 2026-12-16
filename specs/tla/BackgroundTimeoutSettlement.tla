@@ -169,6 +169,8 @@ Next ==
     \/ \E inc \in BOOLEAN : ObserveWorkspace(inc)
     \/ \E ret \in BOOLEAN : FinishAndFold(ret)
     \/ RestartSameName
+    \* Waiting for external review cannot authorize another start.
+    \/ (phase = "settled" /\ debtOpen /\ UNCHANGED vars)
 
 Spec == Init /\ [][Next]_vars
 

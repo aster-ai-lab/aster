@@ -785,11 +785,8 @@ impl BlockContent for ExecuteToolCallBlock {
         // Content width already nets out the bullet; hang indent is only for `$` / `Run` prefix (adding the bullet again would double-count it)
         let content_width = ctx.content_width();
         // Minimal drops the accent gutter; pad results by `$ ` so they line up with the command.
-        let result_pad = if ctx.appearance.scrollback.blocks.thinking.rail_under_bullet {
-            2
-        } else {
-            0
-        };
+        let minimal = ctx.appearance.scrollback.blocks.thinking.rail_under_bullet;
+        let result_pad = if minimal { 2 } else { 0 };
 
         match ctx.mode {
             DisplayMode::Collapsed => {
@@ -820,6 +817,7 @@ impl BlockContent for ExecuteToolCallBlock {
                 {
                     first.content.spans.extend(suffix);
                 }
+                let preview_start = lines.len();
                 self.push_collapsed_preview_lines(
                     &mut lines,
                     ctx,
@@ -827,6 +825,13 @@ impl BlockContent for ExecuteToolCallBlock {
                     content_width,
                     result_pad,
                 );
+                // Minimal mode suppresses the panel background and keeps the tail compact.
+                if !minimal && lines.len() > preview_start {
+                    let padding =
+                        BlockLine::separator(Line::from("")).with_panel_background(theme.bg_dark);
+                    lines.insert(preview_start, padding.clone());
+                    lines.push(padding);
+                }
                 BlockOutput { lines }
             }
             DisplayMode::Truncated => self.render_with_truncation(
@@ -1253,11 +1258,16 @@ mod tests {
             cwd: None,
         };
         let running_out = block.output(&running_ctx);
-        assert_eq!(running_out.lines.len(), 4, "header + 3 live tail lines");
+        assert_eq!(running_out.lines.len(), 6, "header + padded 3-line tail");
+        for row in [&running_out.lines[1], &running_out.lines[5]] {
+            assert!(row.background_is_panel);
+            assert!(line_text(&row.content).is_empty());
+        }
         let tail: Vec<String> = running_out
             .lines
             .iter()
-            .skip(1)
+            .skip(2)
+            .take(3)
             .map(|l| line_text(&l.content).trim().to_string())
             .collect();
         assert_eq!(tail, vec!["line 3", "line 4", "line 5"]);
@@ -1280,14 +1290,31 @@ mod tests {
                 .map(|line| line_text(&line.content).trim().to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(preview(done_out), ["line 1", "line 2", "… 3 more lines"]);
+        assert_eq!(
+            preview(done_out),
+            ["", "line 1", "line 2", "… 3 more lines", ""]
+        );
         done_ctx.width = 96;
         assert_eq!(
             preview(block.output(&done_ctx)),
-            ["line 1", "… 4 more lines"]
+            ["", "line 1", "… 4 more lines", ""]
         );
         done_ctx.width = 68;
         assert!(preview(block.output(&done_ctx)).is_empty());
+        done_ctx.width = 110;
+        let empty = ExecuteToolCallBlock::new("true");
+        assert!(preview(empty.output(&done_ctx)).is_empty());
+        let mut minimal = done_ctx.clone();
+        std::sync::Arc::make_mut(&mut minimal.appearance)
+            .scrollback
+            .blocks
+            .thinking
+            .rail_under_bullet = true;
+        assert_eq!(
+            preview(block.output(&minimal)),
+            ["line 1", "line 2", "… 3 more lines"]
+        );
+        done_ctx.width = 68;
         done_ctx.mode = DisplayMode::Expanded;
         let expanded = block.output(&done_ctx);
         assert!(
@@ -1321,10 +1348,11 @@ mod tests {
             "failed header must show x badge + elapsed: {header:?}"
         );
         assert!(
-            out.lines.len() == 6,
-            "header + 4 tail lines + hidden hint, got {}",
+            out.lines.len() == 8,
+            "header + padded 4-line tail and hidden hint, got {}",
             out.lines.len()
         );
-        assert!(line_text(&out.lines[5].content).contains("e to expand"));
+        assert!(line_text(&out.lines[6].content).contains("e to expand"));
+        assert!(line_text(&out.lines[7].content).is_empty());
     }
 }

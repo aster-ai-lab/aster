@@ -8,8 +8,8 @@
 use aster_pager::app::PagerTerminal;
 use aster_pager::app::app_view::{ActiveView, AppView};
 use aster_pager::minimal_api;
-use aster_pager::render::Renderable;
 use aster_pager::render::line_utils::truncate_str;
+use aster_pager::render::{Renderable, SafeBuf as _};
 use aster_pager::scrollback::state::ScrollbackState;
 use aster_pager::scrollback::wrappers::EntryRenderer;
 use aster_pager::terminal::TerminalContext;
@@ -132,7 +132,7 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
         cursor,
         ctx,
         |frame, _link_spans| {
-            let area = frame.area();
+            let area = frame.area().intersection(frame.buffer_mut().area);
             if area.height == 0 || area.width < 4 {
                 return (None, None);
             }
@@ -171,8 +171,9 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
                 }
                 return (None, None);
             }
+            // The prompt or modal needs the only row in a one-line viewport.
+            let status_h = u16::from(area.height > 1);
             if let Some(modal) = super::overlay::active_modal(agent) {
-                let status_h = 1u16.min(area.height);
                 let sl_h = status_line_frame
                     .height()
                     .min(area.height.saturating_sub(status_h + 1));
@@ -246,7 +247,6 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
                 );
                 return (cursor, None);
             }
-            let status_h = 1u16.min(area.height);
             let sl_h = status_line_frame
                 .height()
                 .min(area.height.saturating_sub(status_h + 1));
@@ -544,6 +544,7 @@ fn render_minimal_status(
     transcript_progress: Option<(usize, usize)>,
     theme: &Theme,
 ) {
+    let area = area.intersection(buf.area);
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -625,6 +626,7 @@ fn render_config_status_line(
     frame: &aster_pager::views::status_line::StatusLineFrame,
     theme: &Theme,
 ) {
+    let area = area.intersection(buf.area);
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -772,7 +774,7 @@ fn render_prompt_info(
         }
         spans.push(Span::styled(text, style));
     }
-    buf.set_line(area.x, area.y, &Line::from(spans), area.width);
+    buf.set_line_safe(area.x, area.y, &Line::from(spans), area.width);
 }
 /// The double-press confirmation hint to show under the prompt (e.g. "press Ctrl+q again to quit").
 /// `None` when nothing is pending, the hint expired, or the pending action has no label (silent).
@@ -794,7 +796,7 @@ fn minimal_pending_hint(
 pub(super) fn render_warning_hint(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &str) {
     let style = Style::default().fg(theme.warning).bg(Color::Reset);
     buf.set_style(area, style);
-    buf.set_span(
+    buf.set_span_safe(
         area.x,
         area.y,
         &Span::styled(hint.to_string(), style),

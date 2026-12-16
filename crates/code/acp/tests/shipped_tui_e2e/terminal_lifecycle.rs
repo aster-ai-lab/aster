@@ -1,7 +1,7 @@
 use super::*;
 
 fn open_terminal(root: &Path, args: &[&str], overrides: &[(&str, &str)]) -> PtySession {
-    open_terminal_with_config(root, args, overrides, "")
+    open_terminal_with_config(root, args, overrides, "").0
 }
 
 fn open_terminal_with_config(
@@ -9,12 +9,12 @@ fn open_terminal_with_config(
     args: &[&str],
     overrides: &[(&str, &str)],
     additional_config: &str,
-) -> PtySession {
+) -> (PtySession, Arc<Mutex<MockState>>) {
     let workspace = root.join("workspace");
     let home = root.join("home");
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    let (address, _) = spawn_mock(&workspace.join("unused"), &workspace.join("late"));
+    let (address, state) = spawn_mock(&workspace.join("unused"), &workspace.join("late"));
     let config = write_acl(&home, &workspace, &format!("http://{address}/v1"));
     if !additional_config.is_empty() {
         std::fs::OpenOptions::new()
@@ -45,7 +45,10 @@ fn open_terminal_with_config(
         .into_iter()
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
-    open_pty_cleared(&tui_binary(), &args, &env, &workspace)
+    (
+        open_pty_cleared(&tui_binary(), &args, &env, &workspace),
+        state,
+    )
 }
 
 fn wait_for_exit(pty: &mut PtySession, timeout: Duration) -> portable_pty::ExitStatus {
@@ -72,7 +75,7 @@ fn send_turn(pty: &mut PtySession, prompt: &str) {
 #[test]
 fn terminal_lifecycle_reports_tool_budget_and_accepts_a_follow_up() {
     let root = tempfile::tempdir().unwrap();
-    let mut pty = open_terminal_with_config(
+    let (mut pty, _) = open_terminal_with_config(
         root.path(),
         &["--fullscreen"],
         &[],
@@ -115,6 +118,53 @@ fn terminal_lifecycle_reports_tool_budget_and_accepts_a_follow_up() {
     pty.wait_for("QUEUE-BUDGET-RECOVERY", Duration::from_secs(5));
     pty.enter();
     pty.wait_for("QUEUE-BUDGET-RECOVERY-DONE", Duration::from_secs(20));
+    pty.type_text("/quit");
+    pty.enter();
+    assert!(wait_for_exit(&mut pty, Duration::from_secs(10)).success());
+}
+
+#[test]
+fn terminal_lifecycle_minimal_resize_during_active_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut pty, state) = open_terminal_with_config(
+        root.path(),
+        &["--minimal"],
+        &[],
+        "memory { llm_extraction = false }\n",
+    );
+    send_turn(&mut pty, "QUEUE-WARMUP");
+    let (release, held) = std::sync::mpsc::channel();
+    state.lock().unwrap().queue_release = Some(held);
+    pty.type_text("QUEUE-HOLD");
+    pty.wait_for("QUEUE-HOLD", Duration::from_secs(5));
+    pty.enter();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while state.lock().unwrap().queue_release.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "provider never received the turn"
+        );
+        pty.pump(Duration::from_millis(40));
+    }
+    for rows in [7, 1, 7, 32] {
+        let before = pty.raw.len();
+        let size = PtySize {
+            rows,
+            cols: 124,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        pty.master.resize(size).unwrap();
+        pty.parser.set_size(rows, size.cols);
+        pty.pump(Duration::from_millis(600));
+        assert!(
+            pty.raw[before..].windows(4).any(|w| w == b"\x1b[6n"),
+            "no resize at {rows} rows"
+        );
+    }
+    release.send(()).unwrap();
+    pty.wait_for("QUEUE-HOLD-DONE", Duration::from_secs(15));
+    send_turn(&mut pty, "QUEUE-AFTER-RESIZE");
     pty.type_text("/quit");
     pty.enter();
     assert!(wait_for_exit(&mut pty, Duration::from_secs(10)).success());

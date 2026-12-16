@@ -199,6 +199,7 @@ Next ==
     \/ WorkerJoinPanics
     \/ ParentSettleChild
     \/ UnattendedFinish
+    \/ (phase = "Done" /\ UNCHANGED vars)
 
 Spec == Init /\ [][Next]_vars
 

@@ -184,6 +184,42 @@ fn decide_reply(raw: &str, slow_seen: &AtomicBool) -> String {
         .find(|m| m["role"] == "user")
         .map(message_text)
         .unwrap_or_default();
+    if prompt.contains("VERIFY_BACKGROUND_WRITE") {
+        if messages
+            .iter()
+            .rev()
+            .take_while(|m| m["role"] != "user")
+            .any(|m| m["role"] == "tool")
+        {
+            return reply_text("WRITE_DONE", streaming);
+        }
+        return reply_tool_call(
+            "bg-followup",
+            "bash",
+            json!({ "command": "printf settled >> background-followup.txt" }),
+            streaming,
+        );
+    }
+    if prompt.contains("VERIFY_BACKGROUND_TIMEOUT") {
+        return match messages.iter().filter(|m| m["role"] == "tool").count() {
+            0 => reply_tool_call(
+                "bg-start",
+                "background",
+                json!({
+                    "action": "start", "name": "dev-server",
+                    "command": "sleep 30", "execution_timeout_ms": 1000
+                }),
+                streaming,
+            ),
+            1 => reply_tool_call(
+                "bg-tail",
+                "background",
+                json!({ "action": "tail", "name": "dev-server", "timeout_ms": 5000 }),
+                streaming,
+            ),
+            _ => reply_text("BACKGROUND_DONE", streaming),
+        };
+    }
     if prompt.contains("VERIFY_TIMEOUT_SETTLE") && has_task_tool {
         if !has_tool_result {
             return reply_tool_call(
@@ -936,6 +972,57 @@ async fn e2e_unattended_child_bash_timeout_under_process_host_settles_cleanly_wi
     assert_eq!(report["terminalEvent"], true, "report: {report}");
     assert_eq!(report["errorCount"], 0, "report: {report}");
     wire.shutdown().await;
+}
+
+#[tokio::test]
+async fn e2e_background_timeout_settles_before_followup_mutation() {
+    let model = spawn_mock_model();
+    let fixture = E2eFixture::new(&model);
+    let mut wire = StdioWire::launch(&fixture);
+    wire.initialize().await;
+    let session = wire.new_session(&fixture).await;
+    let mode = wire
+        .request(
+            "session/set_mode",
+            json!({ "sessionId": session, "modeId":"yolo" }),
+        )
+        .await;
+    let response = wire.response(mode).await;
+    assert!(response.get("error").is_none(), "{response}");
+    for prompt in ["VERIFY_BACKGROUND_TIMEOUT", "VERIFY_BACKGROUND_WRITE"] {
+        let id = wire
+            .request(
+                "session/prompt",
+                json!({
+                    "sessionId": session,
+                    "prompt": [{ "type": "text", "text": prompt }],
+                    "_meta": { "promptId": prompt }
+                }),
+            )
+            .await;
+        let response = wire.response(id).await;
+        assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+    }
+    wire.shutdown().await;
+    let dir = aster_core::session_folder::effect_log_dir(&fixture.workspace, &session);
+    let thread = aster_core::fact_control::thread_for_session(&session);
+    let facts = FileLog::open(&dir).unwrap().read(&thread).unwrap();
+    let exits: Vec<_> = facts
+        .iter()
+        .filter(|fact| fact.kind == "background.output" && fact.payload["event"] == "exited")
+        .collect();
+    assert_eq!(
+        exits.len(),
+        1,
+        "{:?}",
+        facts.iter().map(|f| &f.kind).collect::<Vec<_>>()
+    );
+    assert_eq!(exits[0].payload["process_settled"], true);
+    assert_eq!(exits[0].payload["disposition"], "timed_out");
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("background-followup.txt")).unwrap(),
+        "settled"
+    );
 }
 
 async fn wait_for_file(path: &std::path::Path, what: &str) {

@@ -53,6 +53,7 @@ pub(super) fn render_todo_panel(
     theme: &Theme,
     lines: &[Line<'static>],
 ) {
+    let area = area.intersection(buf.area);
     buf.set_style(area, theme.muted().bg(Color::Reset));
     for (i, line) in lines.iter().enumerate() {
         let y = area.y + i as u16;

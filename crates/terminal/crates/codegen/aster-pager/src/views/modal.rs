@@ -910,6 +910,10 @@ pub fn render_cancel_turn_panel(
     button_rects: &mut Vec<Rect>,
 ) {
     button_rects.clear();
+    let area = area.intersection(buf.area);
+    if area.height < 2 {
+        return;
+    }
     let theme = Theme::current();
     buf.set_style(area, Style::default().bg(theme.bg_light));
     let accent_style = Style::default().fg(theme.warning);
@@ -935,6 +939,9 @@ pub fn render_cancel_turn_panel(
         content_w as u16,
     );
     y += 1;
+    if y >= area.bottom() {
+        return;
+    }
     let count_text = if state.running_count == 1 {
         "1 subagent running".to_string()
     } else {
