@@ -27,6 +27,7 @@ struct Args {
     studio_documents: bool,
     reasoning_effort: Option<String>,
     unattended: Option<Unattended>,
+    list_provider_settings: bool,
     workspace_mcp: Option<WorkspaceMcpCommand>,
 }
 
@@ -55,10 +56,12 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
     let mut reasoning_effort = None;
     let mut engineering_policy = None;
     let mut goal_continuation = None;
+    let mut list_provider_settings = false;
     let mut workspace_mcp = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--unattended" => unattended = true,
+            "--list-provider-settings" => list_provider_settings = true,
             "--list-workspace-mcp" => workspace_mcp = Some(WorkspaceMcpCommand::List),
             "--trust-workspace-mcp" => {
                 workspace_mcp = Some(WorkspaceMcpCommand::Trust(
@@ -138,7 +141,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: aster-acp [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
+                    "Usage: aster-acp [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
                      \x20      aster-acp --list-workspace-mcp | --trust-workspace-mcp <ID|all> [--cwd DIR]\n\
                      \x20      aster-acp --unattended [--max-execution-ms MS] [--reasoning-effort LEVEL] [--engineering-policy engineering-v1|engineering-v2|engineering-v3|engineering-v4|none] [--goal-continuation|--no-goal-continuation] [--result-file FILE] [--cwd DIR] [--config FILE] [--model provider/model]\n\
                      New interactive sessions use engineering-v4. Unattended defaults to engineering-v1. Explicit goals use bounded continuation.\n\
@@ -201,8 +204,38 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
         studio_documents,
         reasoning_effort,
         unattended,
+        list_provider_settings,
         workspace_mcp,
     })
+}
+
+// The host edits a separate overlay. Never serialize the config or its credentials.
+fn provider_settings(provider: &aster_core::config::ProviderConfig) -> Option<serde_json::Value> {
+    use aster_core::config::ProviderProtocol;
+    let protocol = provider.resolved_protocol();
+    if matches!(protocol, ProviderProtocol::Cursor | ProviderProtocol::Codex) {
+        return None;
+    }
+    if let Some(endpoint) = &provider.base_url {
+        let url = url::Url::parse(endpoint).ok()?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+    }
+    Some(serde_json::json!({
+        "id": provider.name,
+        "protocol": protocol.as_str(),
+        "endpoint": provider.base_url.as_deref().unwrap_or_default(),
+        "hasKey": provider.api_key.as_ref().is_some_and(|s| !s.is_empty()),
+        "hasHeaders": !provider.headers.is_empty(),
+        "sessionHeader": provider.session_id_header,
+        "models": provider.models.iter().map(|m| &m.id).collect::<Vec<_>>(),
+    }))
 }
 
 fn run_workspace_mcp_command(args: &Args, command: &WorkspaceMcpCommand) -> Result<()> {
@@ -418,6 +451,18 @@ async fn run() -> Result<()> {
     }
     if let Some(model) = &args.model {
         std::env::set_var("ASTER_DEFAULT_MODEL", model);
+    }
+    if args.list_provider_settings {
+        let providers = aster_acp::load_provider_settings(
+            &args.cwd,
+            args.config.as_deref(),
+            &args.import_accounts,
+            &args.config_overlays,
+        )?;
+        for public in providers.iter().filter_map(provider_settings) {
+            println!("{public}");
+        }
+        return Ok(());
     }
     let load_config = || {
         let started = std::time::Instant::now();

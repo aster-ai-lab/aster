@@ -32,10 +32,10 @@ Attempt(reply) ==
   /\ UNCHANGED storage
 
 Next ==
-  \/ \E key \in {"none","named","missing"}, w,r \in BOOLEAN : Save(key,w,r)
+  \/ \E key \in {"none","named","vault","missing"}, w,r \in BOOLEAN : Save(key,w,r)
   \/ \E response \in {"unsupported","persistentMetadata","ephemeral","missing","applied"} : Attempt(response)
 Spec == Init /\ [][Next]_vars
-Consistent == /\ acl = "user" /\ file = arg /\ credential \in {"none","named"}
+Consistent == /\ acl = "user" /\ file = arg /\ credential \in {"none","named","vault"}
               /\ (saved = "failed" => file = previous)
               /\ (saved = "committed" => file # previous)
               /\ (reason # "applied" => effort = priorEffort)

@@ -247,6 +247,7 @@ async fn repeated_turn_start_rolls_back_provisional_delta_and_emits_ordered_retr
             let publish = async {
                 for event in [
                     AgentEvent::TurnStart { turn: 1 },
+                    AgentEvent::TurnStart { turn: 1 },
                     AgentEvent::TextDelta {
                         text: "本地长流已开始。".into(),
                     },
@@ -273,7 +274,7 @@ async fn repeated_turn_start_rolls_back_provisional_delta_and_emits_ordered_retr
             let observe = async {
                 let mut reader = tokio::io::BufReader::new(client_end);
                 let mut updates = Vec::new();
-                while updates.len() < 4 {
+                while updates.len() < 5 {
                     let mut line = String::new();
                     assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
                     let value: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -294,11 +295,17 @@ async fn repeated_turn_start_rolls_back_provisional_delta_and_emits_ordered_retr
             .await
             .unwrap();
 
+            let (first, updates) = updates.split_first().unwrap();
+            assert_eq!(first["sessionUpdate"], "retry_state");
+            assert_eq!(first["attempt"], 1);
+            assert_eq!(first["responseStarted"], false);
+            assert_eq!(first["reason"], "Retrying request");
             assert_eq!(updates[0]["sessionUpdate"], "agent_message_chunk");
             assert_eq!(updates[0]["content"]["text"], "本地长流已开始。");
             assert_eq!(updates[1]["sessionUpdate"], "retry_state");
             assert_eq!(updates[1]["type"], "retrying");
-            assert_eq!(updates[1]["attempt"], 1);
+            assert_eq!(updates[1]["attempt"], 2);
+            assert_eq!(updates[1]["responseStarted"], true);
             assert_eq!(updates[2]["sessionUpdate"], "agent_message_chunk");
             assert_eq!(updates[2]["content"]["text"], "本地长流已开始。");
             assert_eq!(updates[3]["sessionUpdate"], "agent_message_chunk");

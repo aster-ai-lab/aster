@@ -365,3 +365,49 @@ fn retired_account_import_is_rejected_before_launch() {
     ])
     .is_err());
 }
+
+#[test]
+fn provider_settings_only_expose_connection_metadata() {
+    let args = parse_args_from(["--list-provider-settings".to_owned()].into_iter()).unwrap();
+    assert!(args.list_provider_settings);
+    let config = aster_core::CodeConfig::from_acl(
+        r#"
+        providers "gateway" {
+          protocol = "openai-responses"
+          base_url = "https://example.invalid/v1"
+          api_key = "synthetic-secret"
+          models "test" {}
+        }
+    "#,
+    )
+    .unwrap();
+    let mut p = config.providers[0].clone();
+    p.headers.insert("X-Key".into(), "secret-header".into());
+    let public = provider_settings(&p).unwrap();
+    assert_eq!(public["endpoint"], "https://example.invalid/v1");
+    assert_eq!(public["protocol"], "openai-responses");
+    assert_eq!(public["hasHeaders"], true);
+    assert!(!public.to_string().contains("secret"));
+    p.base_url = Some("https://example.invalid/?key=secret".into());
+    assert!(provider_settings(&p).is_none());
+}
+
+#[test]
+fn settings_can_inspect_an_orphan_default_without_allowing_launch() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("配置 file.acl");
+    let acl = r#"default_model = "deepseek/deepseek-flash"
+providers "gateway" {
+    protocol = "openai"
+    models "vendor/available" {}
+}
+"#;
+    std::fs::write(&path, acl).unwrap();
+    let providers = aster_acp::load_provider_settings(home.path(), Some(&path), &[], &[]).unwrap();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0].models[0].id, "vendor/available");
+    assert!(aster_acp::load_launch_config(home.path().into(), Some(path.clone())).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), acl);
+    std::fs::write(&path, "providers {").unwrap();
+    assert!(aster_acp::load_provider_settings(home.path(), Some(&path), &[], &[]).is_err());
+}

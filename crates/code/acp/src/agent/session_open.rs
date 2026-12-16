@@ -841,7 +841,11 @@ pub(super) fn start_workspace_indexing(live: &LiveSession) {
                 Err(error) => tracing::warn!(%error, "workspace index preparation failed"),
             }
         }
-        .in_current_span(),
+        .instrument(tracing::info_span!(
+            target: "aster_acp::retrieval_phase",
+            "workspace_indexing",
+            session_id = live.session.session_id()
+        )),
     );
 }
 

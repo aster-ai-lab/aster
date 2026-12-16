@@ -74,73 +74,8 @@ pub fn load_launch_config_with_overlays(
     requested: &[AccountImport],
     overlays: &[PathBuf],
 ) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
-    let mut sources = layer_sources(&workspace, explicit_config.as_deref());
-    if !overlays.is_empty() {
-        let mut layers = match sources {
-            Ok(layers) => layers,
-            Err(error) if explicit_config.is_none() && is_missing_acl(&error) => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        for path in overlays {
-            layers.push(LayerSource::read(LayerKind::Explicit, path)?);
-        }
-        sources = Ok(layers);
-    }
-    let mut withheld_orphan = None;
-    let mut admission = WorkspaceLayerAdmission::default();
-    let mut config = match sources {
-        Ok(layers) => {
-            let layer_acls = layers
-                .iter()
-                .map(|layer| aster_core::config::LayerAcl {
-                    trusted: layer.kind.is_trusted(),
-                    acl: layer.acl.clone(),
-                })
-                .collect::<Vec<_>>();
-            let mut config = CodeConfig::from_layer_acls(&layer_acls).map_err(|error| {
-                let sources = layers
-                    .iter()
-                    .map(|layer| layer.path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                anyhow!("failed to parse merged Aster ACL from {sources}: {error}")
-            })?;
-            // Layered documents may re-declare a provider; the later
-            // (workspace) layer must overlay the earlier (user) one instead
-            // of shadowing it — otherwise a workspace default_model silently
-            // runs on the user layer's credentials.
-            config.overlay_duplicate_providers();
-            admission = admit_workspace_layer(&mut config, &layers, &workspace)?;
-            // A default that names only a withheld workspace provider is
-            // missing. Account imports then apply their missing-default
-            // rule. A default the trusted catalog declares stays. ACL
-            // files are not rewritten.
-            withheld_orphan = take_withheld_orphan_default(&mut config, &layers);
-            config
-        }
-        Err(error) => {
-            let mut empty = CodeConfig::default();
-            if merge_account_imports(&mut empty, requested) {
-                empty
-            } else if explicit_config.is_none() && is_missing_acl(&error) {
-                // A new install has no trusted file. The terminal can open
-                // and write ~/.aster/config.acl from /config. Do not create it here.
-                empty
-            } else {
-                return Err(error);
-            }
-        }
-    };
-
-    let mut selected = config.import_accounts.clone();
-    selected.extend(requested.iter().copied());
-    merge_account_imports(&mut config, &selected);
-    // The first-run template's key is guidance, not a credential.
-    for provider in &mut config.providers {
-        if provider.api_key.as_deref() == Some("替换为你的密钥") {
-            provider.api_key = None;
-        }
-    }
+    let (mut config, admission, withheld_orphan) =
+        merged_acl(&workspace, explicit_config.as_deref(), requested, overlays)?;
     apply_default_model_env(&mut config)?;
 
     let model_id = config
@@ -202,6 +137,96 @@ pub fn load_launch_config_with_overlays(
         },
         admission,
     ))
+}
+
+/// Read admitted providers for settings even if the launch default needs repair.
+/// Returns the same layer, parsing and trust errors as a normal launch.
+/// The caller must filter credentials before presenting any settings.
+pub fn load_provider_settings(
+    workspace: &Path,
+    explicit_config: Option<&Path>,
+    requested: &[AccountImport],
+    overlays: &[PathBuf],
+) -> Result<Vec<aster_core::config::ProviderConfig>> {
+    Ok(merged_acl(workspace, explicit_config, requested, overlays)?
+        .0
+        .providers)
+}
+
+fn merged_acl(
+    workspace: &Path,
+    explicit_config: Option<&Path>,
+    requested: &[AccountImport],
+    overlays: &[PathBuf],
+) -> Result<(CodeConfig, WorkspaceLayerAdmission, Option<String>)> {
+    let mut sources = layer_sources(workspace, explicit_config);
+    if !overlays.is_empty() {
+        let mut layers = match sources {
+            Ok(layers) => layers,
+            Err(error) if explicit_config.is_none() && is_missing_acl(&error) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        for path in overlays {
+            layers.push(LayerSource::read(LayerKind::Explicit, path)?);
+        }
+        sources = Ok(layers);
+    }
+    let mut withheld_orphan = None;
+    let mut admission = WorkspaceLayerAdmission::default();
+    let mut config = match sources {
+        Ok(layers) => {
+            let layer_acls = layers
+                .iter()
+                .map(|layer| aster_core::config::LayerAcl {
+                    trusted: layer.kind.is_trusted(),
+                    acl: layer.acl.clone(),
+                })
+                .collect::<Vec<_>>();
+            let mut config = CodeConfig::from_layer_acls(&layer_acls).map_err(|error| {
+                let sources = layers
+                    .iter()
+                    .map(|layer| layer.path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                anyhow!("failed to parse merged Aster ACL from {sources}: {error}")
+            })?;
+            // Layered documents may re-declare a provider; the later
+            // (workspace) layer must overlay the earlier (user) one instead
+            // of shadowing it — otherwise a workspace default_model silently
+            // runs on the user layer's credentials.
+            config.overlay_duplicate_providers();
+            admission = admit_workspace_layer(&mut config, &layers, workspace)?;
+            // A default that names only a withheld workspace provider is
+            // missing. Account imports then apply their missing-default
+            // rule. A default the trusted catalog declares stays. ACL
+            // files are not rewritten.
+            withheld_orphan = take_withheld_orphan_default(&mut config, &layers);
+            config
+        }
+        Err(error) => {
+            let mut empty = CodeConfig::default();
+            if merge_account_imports(&mut empty, requested) {
+                empty
+            } else if explicit_config.is_none() && is_missing_acl(&error) {
+                // A new install has no trusted file. The terminal can open
+                // and write ~/.aster/config.acl from /config. Do not create it here.
+                empty
+            } else {
+                return Err(error);
+            }
+        }
+    };
+
+    let mut selected = config.import_accounts.clone();
+    selected.extend(requested.iter().copied());
+    merge_account_imports(&mut config, &selected);
+    // The first-run template's key is guidance, not a credential.
+    for provider in &mut config.providers {
+        if provider.api_key.as_deref() == Some("替换为你的密钥") {
+            provider.api_key = None;
+        }
+    }
+    Ok((config, admission, withheld_orphan))
 }
 
 /// The untrusted workspace layer's MCP declarations with their trust state;

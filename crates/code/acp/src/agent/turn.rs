@@ -81,14 +81,24 @@ impl AsterCodeAgent {
                     // provisional output from the failed attempt and notify
                     // the client in stream order before replacement deltas arrive.
                     state.turn_retry_attempt = state.turn_retry_attempt.saturating_add(1);
+                    let response_started = state.delta_text.len() > state.turn_delta_start;
                     state.delta_text.truncate(state.turn_delta_start);
                     state.saw_text = state.turn_saw_text_start;
                     const DEFAULT_STREAM_RETRY_ATTEMPTS: u32 = 5;
-                    let update = super::emit::provider_retry_update(aster_core::llm::RetryNotice {
-                        attempt: state.turn_retry_attempt,
-                        max_attempts: state.turn_retry_attempt.max(DEFAULT_STREAM_RETRY_ATTEMPTS),
-                        reason: "Response stream ended early; retrying".into(),
-                    });
+                    let mut update =
+                        super::emit::provider_retry_update(aster_core::llm::RetryNotice {
+                            attempt: state.turn_retry_attempt,
+                            max_attempts: state
+                                .turn_retry_attempt
+                                .max(DEFAULT_STREAM_RETRY_ATTEMPTS),
+                            reason: if response_started {
+                                "Response stream ended early; retrying"
+                            } else {
+                                "Retrying request"
+                            }
+                            .into(),
+                        });
+                    update["responseStarted"] = response_started.into();
                     self.emit_xai_session_update(session_id, update).await;
                 } else {
                     state.active_turn = Some(turn);
