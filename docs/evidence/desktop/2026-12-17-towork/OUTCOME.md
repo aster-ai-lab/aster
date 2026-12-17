@@ -27,15 +27,68 @@ The 39 numbered items in apps/work/docs/ACCEPTANCE.md are the source checklist. 
 
 ## Release candidate 0.7.7
 
-ToWork main c2d031f2d96f0a427ba03d45f5ebf0bc3933da3a retains 312b3c2a as its parent. The private source workflow requires manual dispatch. The public download repository has no release.
+ToWork main c2d031f2d96f0a427ba03d45f5ebf0bc3933da3a retains 312b3c2a as its parent. The private source workflow requires manual dispatch. The public download repository initially contained only a README.
 
 - Verified the Aster 0.7.6 macOS arm64 update archive against the release SHA-256 and checked the app signature. The paired ACP 9.4.15 build ID was `aster-cli-pair-v1:e974d262c1c3b77509df5b71fe298bf74e61a514:aarch64-apple-darwin`.
 - `TOWORK_ACP="$PWD/target/publish/Aster.app/Contents/MacOS/aster-acp" sh scripts/build-macos.sh` produced the app. The same selection with `sh scripts/dev-macos.sh` bundled the companion in the development build. `open target/release/bundle/macos/ToWork.app` and an isolated `--new-instance` both created windows. The signed companion returned five JSON records for `--list-provider-settings`. A Chromium check using `target/debug/aster-client serve --port 0` and fresh client directories reproduced the catalog error with 9.4.10 and loaded the default model and provider list without that error with 9.4.15.
 - Developer ID signing with timestamp and hardened runtime succeeded. Verified the microphone entitlement. `codesign --verify --deep --strict`, `hdiutil verify` and a read-only mount verified the preview DMG, Applications link, executable and ACP. The unstapled archive passed minisign verification with the embedded updater public key. A one-byte mutation failed verification.
-- GitHub Actions run 50051601489 could not start any of five jobs due to account billing or spending limits. The release workflow passed local YAML parsing and shell syntax checking only.
+- GitHub Actions run 50051601489 could not start any of five jobs due to account billing or spending limits. The release workflow passed local YAML parsing and shell syntax checking during preflight.
+
+## ToWork 0.7.7 for macOS arm64
+
+After approval to publish, signed the paired ACP and application locally with Aster Desktop’s Developer ID Application identity (team 5L9P7TS6DM). Used `codesign --timestamp --options runtime` and submitted the app ZIP, then the signed DMG, with `xcrun notarytool submit --keychain-profile aster-notary --wait`. Both returned Accepted.
+
+| Artifact | Apple submission ID |
+| --- | --- |
+| ToWork.app | cbec5f71-412b-409b-9ff2-e4710c8086dc |
+| ToWork-0.7.7-macos-arm64.dmg | 51337b8b-43e1-4daa-ac45-7ab5e1e7108d |
+
+- Ran `xcrun stapler staple` and `xcrun stapler validate` on both artifacts. Gatekeeper accepted both via `spctl -a -vv` with `-t open --context context:primary-signature` for the DMG.
+- Created the update archive from the stapled app. Verified the extracted app with `codesign --verify --deep --strict` and `xcrun stapler validate`. The embedded updater public key verified the final archive with minisign_verify and rejected a one-byte mutation.
+- Ran `hdiutil verify`, checked the Applications symlink on a read-only mount and used `cmp` on both executables against the signed originals in each distribution.
+- DMG SHA-256 from `shasum -a 256` was `202b9141d97c33fadfc6dcc66f963ffa8c081def8e4e736d08f87f6ee2ac67d8`.
+- Update archive SHA-256 was `4c457e1e562beaed9c8d1483798e9aee1df48c253e643c0c3fc9e1ab54106695`.
+- Private Actions [run 50058329835](https://github.com/kense-labs/towork/actions/runs/50058329835) was denied before execution for billing or spending limits. Ran the release workflow shell block locally on the same main commit with the same digest inputs. It downloaded the four private assets again, verified them, generated the manifest and published the private release.
+- Published [macOS 0.7.7](https://github.com/kense-labs/towork-releases/releases/tag/v0.7.7) and verified anonymous downloads of all four assets with `curl -q -fsSL` and `cmp`. Published the rolling manifest last. Its signature verified the downloaded archive and rejected a one-byte mutation. The linked client function `aster_core::updater::check_github_latest()` returned current and latest 0.7.7 with no upgrade offered. The first standalone check used an incompatible cached Tokio library. Relinking with the matching build resolved the runtime error.
+
+## Subsequent changes held from distribution
+
+The shipped macOS assets above have not been replaced. The following checks concern a newer source tree. Its local test builds retain the 0.7.7 version string and must not be confused with the released binaries.
+
+### Agent diagnostics
+
+- The cropped report showed JSON-RPC -32603 during trusted ACL loading. Direct initialize calls with the signed ACP succeeded from the home directory, the repository, apps/work and / on macOS. A fresh isolated home initialized successfully too.
+- With a synthetic missing/model default, a Chromium test using `target/debug/aster-client serve --port 0` reproduced the disabled menu row and clipped error. Rebuilt with `pnpm --dir apps/web build` and `cargo build --locked -p aster-cli --all-features --bin aster-client`. The failure now opens agent settings and the expandable detail includes the specific missing model. The failed agent is not selected.
+- Built the macOS app again using the paired command above. Started `target/release/bundle/macos/ToWork.app/Contents/MacOS/ToWork --new-instance` with HOME and TOWORK_HOME pointing to isolated temporary directories. Via macOS Accessibility, opened the agent menu, pressed the startup error and expanded its disclosure. In this setup the log identified a default available only in an untrusted workspace layer. Removed only the synthetic ACL in the temporary directory and let the bundled ACP initialize its normal user template there. After refresh, the error disappeared, 9.4.15 was visible and Models showed the default, model count and Add provider. No trust rule or real user configuration was changed.
+- `pnpm --dir apps/web typecheck`, `test` (149/149), `check:i18n` (8 locales), `cargo fmt --all -- --check`, the locked all-feature workspace tests (469 passed, 13 ignored) and Clippy with warnings denied passed on macOS. Repeated the HTTPS smoke with the WebSocket executable from the current all-feature build. Chromium passed the production and reverse proxy scenarios.
+
+### Windows x64
+
+- Stopped the initial local cross-build and tool installation at the user's direction. No cross-build output was used. Transferred a git archive to a fresh directory on SSH host 4090, then synchronized the changed UI and build script. Used native x86_64-pc-windows-msvc Rust 1.98.1, Node 26.8.1 and pnpm 10.33.2.
+- Verified the Aster 0.7.6 Windows installer checksum and updater signature before extracting ACP. Matched build ID `aster-cli-pair-v1:e974d262c1c3b77509df5b71fe298bf74e61a514:x86_64-pc-windows-msvc`. Ran `pnpm.cmd --dir apps/web install --frozen-lockfile`, `pnpm.cmd --dir apps/web test` (149/149 before the menu change) and `./scripts/build-windows.ps1` with TOWORK_ACP. Used a separate Cargo output directory.
+- Extracted the rebuilt NSIS installer with 7-Zip. Verified the uninstaller, ToWork 0.7.7 version and ACP bytes. The host matched the build after accounting for the documented Tauri bundle marker changing from UNK to NSS, with zero other differing bytes. Ran ACP initialize, `--build-id` and `--list-provider-settings`. Started the extracted `ToWork.exe --new-instance` with an isolated TOWORK_HOME in the interactive Windows session. A responsive window appeared and created its own index. Closed only the test instance.
+- Before the file lock fix, the Windows candidate SHA-256 was `c356b0d4102c35ba065a11b7b0985c549c5d114e9fbc280b15dd022094346457`. Confirmed after transfer. Local Tauri signing and verification passed and a one-byte change failed verification. Authenticode status is NotSigned. No Windows code-signing certificate was available.
+- Windows test runs exposed intermittent access denied on device revocation, a fake ACP timeout and two Tailscale fixture failures on remote.set. The standalone `cargo test --locked --workspace --all-features --test websocket` passed. Two noninteractive SSH Edge runs timed out waiting for the approval prompt. The interactive Windows desktop run with ASTER_SMOKE_TLS_PROXY=1 passed. No test timeout or assertion was relaxed.
+
+### Windows file replacement
+
+- A further Windows workspace run failed at prefs.set with the same OS error 5 previously observed at remote.revokeDevice. A new test holding a real Windows file handle without FILE_SHARE_DELETE reproduced that exact error at the final replacement. The original processes holding files in the workspace runs were not identified.
+- The Windows state writer retries only access denied and sharing violations on the already synchronized temporary file. The delay budget totals 75 ms. The calling thread and the state lock can be held during those delays. Persistent failures return an error. No delete-before-rename or unlocked overwrite is used.
+- `cargo test --locked -p aster-core --all-features --lib home_persistence_tests` passed 2/2 on 4090, covering both the short and persistent lock, preservation of the old file, temporary file cleanup and a non-ASCII filename with a space. Before the fix the same new test failed on Windows. Windows `cargo clippy --locked -p aster-core --all-targets --no-deps --all-features -- -D warnings` passed. On macOS the package Clippy run, workspace Clippy, rustfmt and workspace tests passed again (469 passed, 13 ignored).
+- Rebuilt using the Windows script and reran the archive, ACP and isolated native window checks. The final test installer had SHA-256 `932bad4805bd0089cca05fba8185d1089dc8ba872d579a76bcb5d62b3583c150`. After transfer to the signing machine, verified the same hash, signed the installer for Tauri, verified the signature and confirmed a single changed byte was rejected. It remains local.
+- MSVC encountered LNK1104 on test executables during rebuilds. A previous failed WebSocket fixture from this isolated test directory was still running and held its output path. Stopped that instance and rebuilt.
+
+### Bounded verification
+
+- Parsed release.yml and checked the shell with `bash -n`. Executed the actual candidate count and digest checks and manifest generator extracted from the workflow against synthetic files. `python3 /tmp/towork-gate.py` covered 128 subsets of seven required artifacts, seven single-file corruptions, seven wrong-name substitutions and one extra file. Only the intact set passed. Checked both platform keys, exact URLs and paired signatures. No release command was run for this test.
+- The existing ToBot checks exercise 342 combinations. These finite checks do not prove end-to-end correctness of the whole application.
+
+## Final verification and release hold
+
+- Verified ToWork main at `aec4debcb645682a1e6c74f68ed48013af04497c`. The existing tag v0.7.7 remains at `c2d031f2d96f0a427ba03d45f5ebf0bc3933da3a`. The anonymous rolling manifest still contains only darwin-aarch64.
+- On 4090 the final `cargo test --locked --workspace --all-features` completed with exit code 0, 470 passed and 13 ignored, including the previously failing suite in the same run. The separate WebSocket executable completed successfully. The updated interactive Edge `ASTER_SMOKE_TLS_PROXY=1 node apps/web/scripts/smoke.mjs` also passed both the production and HTTPS scenarios. The temporary scheduled jobs were removed after use. Earlier failures are retained above because the final pass alone does not demonstrate their permanent elimination.
+- All five jobs in [CI run 50065724104](https://github.com/kense-labs/towork/actions/runs/50065724104) failed before starting due to the account payment or spending limit. No replacement installer or update manifest was published.
 
 ## Explicitly not claimed
 
-No universal correctness proof, full feature coverage, physical microphone test, native post-fix Models screenshot, Windows or Linux native pass, real account or private corpus run, or production update installation. The final native interaction was blocked by the locked macOS session. The 13 ignored tests require live agents, private data or installed voice models.
-
-Apple submission via `xcrun notarytool submit --keychain-profile aster-notary --wait` could not access the previously working profile. The preview is signed but not notarized or stapled. Regenerate both distribution files from the stapled app and notarize the DMG before release. No version tag, GitHub release or production update feed was published. Release requires the user's decision after review.
+The 39-item checklist remains partial. The finite checks cover specified subsets only. No whole-product formal specification or proof was established. The actual ACL failure on the reporting device remains unidentified without its full diagnostic. No claim of a completed live vendor chat matrix, private history or corpus validation, physical microphone or iPhone test, Linux AppImage verification, native Windows installation and removal, or real update installation. A pre-existing Windows install was preserved. The 13 ignored tests require live agents, private stores or locally installed speech models. The next distribution must use a new version and newly signed artifacts from the tested revision, including fresh macOS notarization.
