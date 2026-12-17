@@ -28,6 +28,7 @@ struct Args {
     reasoning_effort: Option<String>,
     unattended: Option<Unattended>,
     list_provider_settings: bool,
+    configured_models_only: bool,
     workspace_mcp: Option<WorkspaceMcpCommand>,
 }
 
@@ -57,10 +58,12 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
     let mut engineering_policy = None;
     let mut goal_continuation = None;
     let mut list_provider_settings = false;
+    let mut configured_models_only = false;
     let mut workspace_mcp = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--unattended" => unattended = true,
+            "--configured-models-only" => configured_models_only = true,
             "--list-provider-settings" => list_provider_settings = true,
             "--list-workspace-mcp" => workspace_mcp = Some(WorkspaceMcpCommand::List),
             "--trust-workspace-mcp" => {
@@ -141,7 +144,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: aster-acp [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
+                    "Usage: aster-acp [--configured-models-only] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
                      \x20      aster-acp --list-workspace-mcp | --trust-workspace-mcp <ID|all> [--cwd DIR]\n\
                      \x20      aster-acp --unattended [--max-execution-ms MS] [--reasoning-effort LEVEL] [--engineering-policy engineering-v1|engineering-v2|engineering-v3|engineering-v4|none] [--goal-continuation|--no-goal-continuation] [--result-file FILE] [--cwd DIR] [--config FILE] [--model provider/model]\n\
                      New interactive sessions use engineering-v4. Unattended defaults to engineering-v1. Explicit goals use bounded continuation.\n\
@@ -205,8 +208,43 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
         reasoning_effort,
         unattended,
         list_provider_settings,
+        configured_models_only,
         workspace_mcp,
     })
+}
+
+// Settings still needs the complete provider catalog, including unconfigured presets.
+// Session creation precedes session/set_model, so the launch default must also resolve.
+fn select_configured_models(launch: &mut aster_acp::LaunchConfig, pinned: bool) -> Result<()> {
+    let config = &mut launch.config;
+    let mut ready = std::collections::BTreeSet::new();
+    let mut first = None;
+    for (provider, model) in config.list_models() {
+        if provider
+            .get_api_key(model)
+            .is_some_and(|key| key.trim().is_empty())
+            || config.llm_config(&provider.name, &model.id).is_none()
+        {
+            continue;
+        }
+        let id = format!("{}/{}", provider.name, model.id);
+        first.get_or_insert_with(|| id.clone());
+        ready.insert(id);
+    }
+    if !ready.contains(&launch.model_id) {
+        anyhow::ensure!(
+            !pinned,
+            "The selected model requires a configured connection"
+        );
+        config.default_model = first;
+        launch.model_id = config.default_model.clone().unwrap_or_default();
+    }
+    for provider in &mut config.providers {
+        provider
+            .models
+            .retain(|model| ready.contains(&format!("{}/{}", provider.name, model.id)));
+    }
+    Ok(())
 }
 
 // The host edits a separate overlay. Never serialize the config or its credentials.
@@ -501,6 +539,13 @@ async fn run() -> Result<()> {
             Ok(launch) => launch,
             Err(error) => return startup_error::report(error.context("load Aster ACL")).await,
         };
+    }
+    if args.configured_models_only {
+        let pinned = args.model.is_some()
+            || std::env::var_os("ASTER_DEFAULT_MODEL").is_some_and(|v| !v.is_empty());
+        if let Err(error) = select_configured_models(&mut launch, pinned) {
+            return startup_error::report(error).await;
+        }
     }
     if launch.model_id.is_empty() && args.unattended.is_some() {
         return startup_error::report(anyhow::anyhow!(

@@ -411,3 +411,62 @@ providers "gateway" {
     std::fs::write(&path, "providers {").unwrap();
     assert!(aster_acp::load_provider_settings(home.path(), Some(&path), &[], &[]).is_err());
 }
+
+#[test]
+fn configured_catalog_and_session_default_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let acl = dir.path().join("configured.acl");
+    for mask in 0..8 {
+        for default in 0..3 {
+            let mut text = format!("default_model = \"p{default}/same\"\n");
+            let mut expected = Vec::new();
+            for index in 0..3 {
+                let key = if mask & (1 << index) != 0 {
+                    expected.push(format!("p{index}/same"));
+                    if index == 2 {
+                        ""
+                    } else {
+                        "api_key = \"synthetic\""
+                    }
+                } else {
+                    ""
+                };
+                let model_key = if index == 2 && mask & 4 != 0 {
+                    "api_key = \"synthetic\""
+                } else {
+                    ""
+                };
+                text.push_str(&format!(
+                    "providers \"p{index}\" {{ {key} models \"same\" {{ {model_key} }} }}\n"
+                ));
+            }
+            std::fs::write(&acl, text).unwrap();
+            let (base, _) =
+                load_launch_config_with_overlays(dir.path().into(), Some(acl.clone()), &[], &[])
+                    .unwrap();
+            for pinned in [false, true] {
+                let mut launch = base.clone();
+                let result = select_configured_models(&mut launch, pinned);
+                if pinned && mask & (1 << default) == 0 {
+                    assert!(result.is_err());
+                    continue;
+                }
+                result.unwrap();
+                let actual: Vec<_> = launch
+                    .config
+                    .list_models()
+                    .into_iter()
+                    .map(|(p, m)| format!("{}/{}", p.name, m.id))
+                    .collect();
+                assert_eq!(actual, expected);
+                let chosen = if mask & (1 << default) != 0 {
+                    Some(&base.model_id)
+                } else {
+                    expected.first()
+                };
+                assert_eq!(launch.config.default_model.as_ref(), chosen);
+                assert_eq!(launch.model_id, chosen.cloned().unwrap_or_default());
+            }
+        }
+    }
+}

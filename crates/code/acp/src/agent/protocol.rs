@@ -135,6 +135,18 @@ impl acp::Agent for AsterCodeAgent {
         args: acp::NewSessionRequest,
     ) -> acp::Result<acp::NewSessionResponse> {
         let started = std::time::Instant::now();
+        let selected = args
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("aster/modelId"));
+        let model_id = match selected {
+            Some(value) => value
+                .as_str()
+                .filter(|id| !id.is_empty() && self.known_model(id))
+                .ok_or_else(|| acp::Error::invalid_params().data("Unknown aster/modelId"))?
+                .to_owned(),
+            None => self.model_id.lock().await.clone(),
+        };
         let posture = PermissionPosture::from_meta(args.meta.as_ref())?;
         let mut host = crate::host_context::studio_host_from_meta(args.meta.as_ref())
             .map_err(|error| acp::Error::invalid_params().data(error))?;
@@ -257,7 +269,6 @@ impl acp::Agent for AsterCodeAgent {
         let mcp_reservation = self
             .sync_session_mcp_servers(Some(session_id.as_ref()), &args.mcp_servers)
             .await?;
-        let model_id = self.model_id.lock().await.clone();
         self.refresh_model(&model_id, false).await;
         let effort = *self.effort.lock().await;
         let live = self

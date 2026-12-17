@@ -18,6 +18,49 @@ const MODEL: &str = "openai-responses/model-a";
 const GATEWAY_PATH: &str = "/api/local-models/internal/providers/codex/responses";
 
 #[tokio::test]
+async fn configured_session_opens_with_selected_provider_before_any_set_model_call() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.acl");
+    std::fs::write(
+        &config,
+        r#"
+default_model = "unconfigured/same"
+providers "unconfigured" { models "same" {} }
+providers "other" { api_key = "synthetic" models "same" {} }
+providers "selected" { api_key = "synthetic" models "same" {} }
+"#,
+    )
+    .unwrap();
+    let mut agent = Agent::launch(
+        root.path(),
+        root.path(),
+        &config,
+        config.clone(),
+        &["--configured-models-only"],
+    );
+    let initialized = agent
+        .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+        "params":{"protocolVersion":1,"clientCapabilities":{}}}))
+        .await;
+    let models = &initialized["result"]["_meta"]["modelState"];
+    assert_eq!(models["currentModelId"], "other/same");
+    assert_eq!(models["availableModels"].as_array().unwrap().len(), 2);
+    for (id, selection) in [(2, "unconfigured/same"), (3, "selected/same")] {
+        let opened = agent
+            .rpc(json!({"jsonrpc":"2.0","id":id,"method":"session/new",
+            "params":{"cwd":root.path(),"mcpServers":[],"_meta":{"aster/modelId":selection}}}))
+            .await;
+        if id == 2 {
+            assert_eq!(opened["error"]["code"], -32602);
+        } else {
+            assert_eq!(opened["result"]["models"]["currentModelId"], selection);
+        }
+    }
+    agent.child.kill().await.unwrap();
+    agent.child.wait().await.unwrap();
+}
+
+#[tokio::test]
 async fn local_responses_model_completes_a_real_acp_tool_round_with_gateway_identity() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
@@ -52,7 +95,7 @@ providers "openai-responses" {{
         ),
     )
     .unwrap();
-    let mut agent = Agent::launch(root.path(), &workspace, &config, file.clone());
+    let mut agent = Agent::launch(root.path(), &workspace, &config, file.clone(), &[]);
     let initialized = agent
         .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize",
             "params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true}}}}))
@@ -147,9 +190,10 @@ struct Agent {
 }
 
 impl Agent {
-    fn launch(root: &Path, workspace: &Path, config: &Path, file: PathBuf) -> Self {
+    fn launch(root: &Path, workspace: &Path, config: &Path, file: PathBuf, flags: &[&str]) -> Self {
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_aster-acp"))
             .current_dir(workspace)
+            .args(flags)
             .arg("--cwd")
             .arg(workspace)
             .arg("--config")
