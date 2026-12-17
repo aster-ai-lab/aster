@@ -2604,6 +2604,22 @@ impl AppView {
             matches!(ev, Event::Paste(_)) || paste_provenance == PasteProvenance::Terminal,
             "non-paste events cannot carry paste provenance"
         );
+        // Route a fully painted, single-key footer hint through the same bindings as its key.
+        let shortcut_event;
+        let ev = if let Event::Mouse(mouse) = ev
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.screen_mode.is_minimal()
+            && let Some(agent) = self.active_agent()
+            && let Some(key) = agent.pane_shortcut_at(mouse.column, mouse.row)
+            && agent.key_owner() == crate::app::agent_view::KeyOwner::Pane
+            && !self.is_scroll_blocking_modal_open()
+            && !agent.pos_occluded(mouse.column, mouse.row)
+        {
+            shortcut_event = Event::Key(key.to_key_event());
+            &shortcut_event
+        } else {
+            ev
+        };
         let normalized = self.keyboard_normalizer.rescue(ev);
         let ev: &Event = &normalized;
         let key_event = match ev {

@@ -477,7 +477,7 @@ fn is_link_modifier_for_key(key: &KeyEvent) -> bool {
         }
     }
 }
-fn supports_osc22() -> bool {
+pub(super) fn supports_osc22() -> bool {
     crate::terminal::terminal_context()
         .hyperlink_capabilities()
         .osc22_cursor
@@ -1112,6 +1112,7 @@ pub struct AgentView {
     pub hit_voice_stop_button: HitArea,
     /// Scrollbar track for the scrollback pane (for click-to-jump / drag).
     pub hit_scrollbar: HitArea,
+    pub(crate) shortcut_hits: Vec<(Rect, crate::input::key::KeyShortcut)>,
     /// Whether a scrollbar drag is in progress on the scrollback scrollbar.
     pub scrollbar_dragging: bool,
     /// Cached screen area of the file search dropdown items (for mouse hit-testing).

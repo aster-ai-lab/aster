@@ -14,6 +14,64 @@ use crate::views::prompt_widget::PromptEvent;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::Instant;
 impl AgentView {
+    pub(super) fn pane_shortcut_at(
+        &self,
+        col: u16,
+        row: u16,
+    ) -> Option<crate::input::key::KeyShortcut> {
+        self.shortcut_hits
+            .iter()
+            .find_map(|(rect, key)| rect.contains((col, row).into()).then_some(*key))
+    }
+
+    pub(super) fn on_click_target(&self, col: u16, row: u16) -> bool {
+        if self.pos_occluded(col, row) {
+            return false;
+        }
+        self.pane_shortcut_at(col, row).is_some()
+            || self.follow_up_chip_at(col, row).is_some()
+            || self.timeline_rail.as_ref().is_some_and(|rail| {
+                rail.hit(col, row)
+                    .and_then(|hit| crate::views::timeline::chevron_target(rail, hit))
+                    .is_some()
+            })
+            || [
+                &self.hit_cancel_button,
+                &self.hit_bg_button,
+                &self.hit_watching_cue,
+                &self.hit_scrollbar,
+                &self.hit_follow_indicator,
+                &self.hit_response_top_indicator,
+                &self.hit_context,
+                &self.hit_cwd,
+                &self.hit_goal_status,
+                &self.hit_goal_close,
+                &self.hit_dashboard,
+                &self.hit_overlay_prev,
+                &self.hit_overlay_next,
+                &self.hit_todo_close,
+                &self.hit_queue_close,
+                &self.hit_bg_close,
+                &self.hit_bg_status,
+                &self.hit_plan_button,
+                &self.hit_plan_approval_status,
+                &self.hit_voice_stop_button,
+                &self.hit_sb_copy,
+                &self.hit_sb_view,
+                &self.hit_announcement_hide,
+                &self.hit_announcement_cta,
+                &self.hit_upgrade_cta,
+                &self.plugin_cta.hit_connect,
+                &self.plugin_cta.hit_dismiss,
+                &self.privacy_banner.hit_opt_in,
+                &self.privacy_banner.hit_opt_out,
+                &self.privacy_banner.hit_terms,
+                &self.privacy_banner.hit_policy,
+            ]
+            .iter()
+            .any(|target| target.contains(col, row))
+    }
+
     /// Multi-click check for the prompt textarea, paired by time only (no coordinates); a mispaired action is one undo step.
     /// Records the click for the next pairing.
     pub(super) fn prompt_click_is_double(&mut self) -> bool {
@@ -389,7 +447,9 @@ impl AgentView {
                     self.set_active_pane(AgentPane::Prompt, false);
                     return InputOutcome::Changed;
                 }
-                if self.hit_scrollbar.contains(mouse.column, mouse.row) {
+                if self.hit_scrollbar.contains(mouse.column, mouse.row)
+                    && !self.pos_occluded(mouse.column, mouse.row)
+                {
                     self.set_active_pane(AgentPane::Scrollback, false);
                     self.scrollbar_dragging = true;
                     self.apply_scrollbar_click(mouse.row);
@@ -1030,6 +1090,14 @@ impl AgentView {
                 }
                 changed |= self
                     .set_hovered_follow_up_chip(self.follow_up_chip_at(mouse.column, mouse.row));
+                changed |= self.pane_shortcut_at(old_mouse_pos.0, old_mouse_pos.1)
+                    != self.pane_shortcut_at(mouse.column, mouse.row);
+                // A click can set the terminal cursor without a preceding hover event.
+                if !changed && super::agent_view::supports_osc22() {
+                    changed = self.last_pointer_on_link
+                        != (self.hovered_link_idx.is_some()
+                            || self.on_click_target(mouse.column, mouse.row));
+                }
                 changed |= self.hit_context.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_credits.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_todo_close.update_hover(mouse.column, mouse.row);

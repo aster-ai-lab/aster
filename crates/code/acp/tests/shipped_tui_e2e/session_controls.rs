@@ -277,7 +277,9 @@ fn mouse_stop_ctrl_c_and_send_now_release_a_stalled_turn() {
         let config = write_acl(&home, &workspace, &format!("http://{address}/v1"));
         let source = std::fs::read_to_string(&config).unwrap();
         std::fs::write(&config, source + "\nmemory { llm_extraction = false }\n").unwrap();
-        let owned = child_env(&binaries::acp_binary(), &config, &home);
+        let mut owned = child_env(&binaries::acp_binary(), &config, &home);
+        owned.push(("TERM_PROGRAM".into(), "iTerm.app".into()));
+        owned.push(("TERM_PROGRAM_VERSION".into(), "3.7.7".into()));
         let env = owned
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -300,16 +302,21 @@ fn mouse_stop_ctrl_c_and_send_now_release_a_stalled_turn() {
                     .enumerate()
                     .find(|(_, line)| line.contains("[stop]"))
                     .unwrap();
-                let column = line.chars().position(|ch| ch == '[').unwrap();
+                let column = line.split_once("[stop]").unwrap().0.chars().count() + 6;
+                let row = row + 1;
+                let offset = pty.raw.len();
+                pty.write_bytes(format!("\x1b[<35;{column};{row}M").as_bytes());
+                let pointer = b"\x1b]22;pointer";
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !pty.raw[offset..]
+                    .windows(pointer.len())
+                    .any(|w| w == pointer)
+                {
+                    assert!(Instant::now() < deadline, "no pointer over [stop]");
+                    pty.pump(Duration::from_millis(40));
+                }
                 pty.write_bytes(
-                    format!(
-                        "\x1b[<0;{};{}M\x1b[<0;{};{}m",
-                        column + 2,
-                        row + 1,
-                        column + 2,
-                        row + 1
-                    )
-                    .as_bytes(),
+                    format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m").as_bytes(),
                 );
             }
             "keyboard" => pty.write_bytes(b"\x03"),

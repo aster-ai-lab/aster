@@ -144,6 +144,8 @@ pub struct ShortcutsBar<'a> {
     /// Compact mode: render only the first `max_visible` hints from `hints`, then always append `help_hint` (e.g. the "all shortcuts" modal trigger).
     /// When None, all hints are rendered.
     compact: Option<CompactConfig>,
+    hits: Option<&'a mut Vec<(Rect, KeyShortcut)>>,
+    pointer: Option<(u16, u16)>,
 }
 
 pub struct CompactConfig {
@@ -168,6 +170,8 @@ impl<'a> ShortcutsBar<'a> {
             pending_confirmation: None,
             right_text: None,
             compact: None,
+            hits: None,
+            pointer: None,
         }
     }
 
@@ -177,6 +181,16 @@ impl<'a> ShortcutsBar<'a> {
             max_visible,
             help_hint,
         });
+        self
+    }
+
+    pub(crate) fn interactive(
+        mut self,
+        hits: &'a mut Vec<(Rect, KeyShortcut)>,
+        pointer: Option<(u16, u16)>,
+    ) -> Self {
+        self.hits = Some(hits);
+        self.pointer = pointer;
         self
     }
 
@@ -194,7 +208,7 @@ impl<'a> ShortcutsBar<'a> {
 }
 
 impl Widget for ShortcutsBar<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
+    fn render(mut self, area: Rect, buf: &mut Buffer) {
         if area.height == 0 {
             return;
         }
@@ -259,34 +273,35 @@ impl Widget for ShortcutsBar<'_> {
         let effective = compute_effective_hints(self.hints, self.compact.as_ref());
 
         for (i, hint) in effective.iter().enumerate() {
+            let hint_width = hint.bar_key_display().width() + 1 + hint.label.width();
+            let gap = if i > 0 { 5 } else { 0 };
+            if hint_width + gap > usize::from(area.right().saturating_sub(x)) {
+                break;
+            }
             if i > 0 {
                 let sep = Span::styled("  │  ", sep_style);
                 let sep_width = 5u16;
-                if x + sep_width > area.x + area.width {
-                    break;
-                }
                 buf.set_span(x, area.y, &sep, sep_width);
                 x += sep_width;
             }
 
-            let key_width = hint.bar_key_display().width() as u16;
-            if x + key_width > area.x + area.width {
-                break;
+            let rect = Rect::new(x, area.y, hint_width as u16, 1);
+            if let Some(hits) = self.hits.as_deref_mut()
+                && let [key] = hint.keys.as_slice()
+            {
+                hits.push((rect, *key));
+                if self.pointer.is_some_and(|pos| rect.contains(pos.into())) {
+                    buf.set_style(rect, Style::default().add_modifier(Modifier::UNDERLINED));
+                }
             }
             x = paint_hint_keys(buf, x, area.y, hint, key_style, action_style);
 
             let colon = Span::styled(":", action_style);
-            if x + 1 > area.x + area.width {
-                break;
-            }
             buf.set_span(x, area.y, &colon, 1);
             x += 1;
 
             let action_span = Span::styled(hint.label.as_ref(), action_style);
             let action_width = hint.label.width() as u16;
-            if x + action_width > area.x + area.width {
-                break;
-            }
             buf.set_span(x, area.y, &action_span, action_width);
             x += action_width;
         }
@@ -372,6 +387,30 @@ mod tests {
 
     fn h(label: &'static str, k: crate::input::key::KeyShortcut) -> HintItem {
         HintItem::new(k, label)
+    }
+
+    #[test]
+    fn footer_only_targets_complete_labels_and_marks_hover() {
+        let key = key!('x', CONTROL);
+        let hints = [h("send", key), h("more", key!('m', CONTROL))];
+        for width in 1..=26 {
+            let area = Rect::new(2, 3, width, 1);
+            let mut buf = Buffer::empty(area);
+            let mut hits = Vec::new();
+            ShortcutsBar::new(&hints)
+                .interactive(&mut hits, Some((12, 3)))
+                .render(area, &mut buf);
+            if width < 11 {
+                assert!(hits.is_empty());
+                assert_eq!(buf.cell((2, 3)).unwrap().symbol(), " ");
+            } else {
+                assert_eq!(hits, [(Rect::new(2, 3, 11, 1), key)]);
+                for col in 2..area.right() {
+                    let style = buf.cell((col, 3)).unwrap().style();
+                    assert_eq!(style.add_modifier.contains(Modifier::UNDERLINED), col < 13);
+                }
+            }
+        }
     }
 
     #[test]

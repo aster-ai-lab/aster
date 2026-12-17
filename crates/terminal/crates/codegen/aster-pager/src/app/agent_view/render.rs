@@ -660,6 +660,7 @@ impl AgentView {
             crate::views::announcements::promo_cta(banner_announcements, hidden_announcement_ids)
                 .is_some_and(|(owner, _, _)| !crate::views::announcements::is_dismissible(owner));
         self.frame_occluder_rects.clear();
+        self.shortcut_hits.clear();
         self.clear_scrollback_selection_state();
         self.refresh_prompt_suggestion_gate();
         let theme = Theme::current();
@@ -1813,10 +1814,12 @@ impl AgentView {
                 );
             }
             if !rail_shown && scrollbar_cfg.enabled && sb_output.scroll_info.is_some() {
+                // The unused gutter belongs to the track, never to selectable text.
+                let x = layout.scrollback_content.right().min(layout.scrollbar_x);
                 self.hit_scrollbar.set(Some(Rect {
-                    x: layout.scrollbar_x,
+                    x,
                     y: layout.scrollback.y,
-                    width: 1,
+                    width: area.right().saturating_sub(x),
                     height: layout.scrollback.height,
                 }));
             } else {
@@ -3388,6 +3391,7 @@ impl AgentView {
                 };
                 ShortcutsBar::new(&hints)
                     .compact(max_visible, help_hint)
+                    .interactive(&mut self.shortcut_hits, mouse_pos)
                     .with_pending(pending_hint)
                     .render(layout.shortcuts, buf);
             }
@@ -4491,12 +4495,13 @@ impl AgentView {
                 );
             }
         }
-        let on_link = self.hovered_link_idx.is_some();
-        if supports_osc22() && on_link != self.last_pointer_on_link {
-            self.last_pointer_on_link = on_link;
+        let pointer = self.hovered_link_idx.is_some()
+            || mouse_pos.is_some_and(|(col, row)| self.on_click_target(col, row));
+        if supports_osc22() && pointer != self.last_pointer_on_link {
+            self.last_pointer_on_link = pointer;
             use crossterm::Command;
             let mut seq = String::new();
-            if on_link {
+            if pointer {
                 let _ = crate::terminal::SetPointerCursor.write_ansi(&mut seq);
             } else {
                 let _ = crate::terminal::SetDefaultCursor.write_ansi(&mut seq);

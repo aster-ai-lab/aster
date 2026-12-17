@@ -408,6 +408,28 @@ fn fullscreen_mouse_scroll_clicks_clear_resize_and_sigcont_recover_end_to_end() 
     pty.send(b"scroll recovery test\r");
     pty.wait_for("HISTORY-LINE-095", Duration::from_secs(20));
 
+    pty.wait_for(":commands", Duration::from_secs(5));
+    let (col, row) = pty.find_needle_1based(":commands").expect("command hint");
+    assert_eq!(row, 34);
+    assert_eq!(pty.find_needle_1based("Σ").unwrap().1, row - 1);
+    pty.sgr_click(col + 1, row);
+    pty.wait_for("Commands", Duration::from_secs(5));
+    pty.send(b"\x1b");
+    pty.wait_until(
+        |p| !p.screen().contains("Commands"),
+        "palette closed",
+        Duration::from_secs(5),
+    );
+
+    // Drag from the inside edge of the scrollbar gutter, then release over content.
+    pty.send(b"\x1b[<0;87;20M");
+    pty.pump(Duration::from_millis(100));
+    pty.send(b"\x1b[<32;86;2M\x1b[<0;86;2m");
+    pty.wait_for("HISTORY-LINE-001", Duration::from_secs(5));
+    let (_, follow_row) = pty.find_needle_1based("▼").expect("follow pill after drag");
+    pty.sgr_click(88, follow_row - 1);
+    pty.wait_for("HISTORY-LINE-095", Duration::from_secs(5));
+
     // 1. SGR wheel UP scrolls off tail; edge-coordinate (0,0) wheel also scrolls cleanly.
     pty.sgr_wheel_up(44, 14, 10);
     pty.wait_until(
@@ -433,6 +455,16 @@ fn fullscreen_mouse_scroll_clicks_clear_resize_and_sigcont_recover_end_to_end() 
 
     // 2. Click follow pill `▼` returns to tail.
     let (pill_col, pill_row) = pty.find_needle_1based("▼").expect("follow pill");
+    // A wheel event leaves the pointer on the previously clicked track.
+    let after_scroll = pty.raw.len();
+    pty.send(b"\x1b[<35;1;1M");
+    pty.wait_for_raw_since(after_scroll, b"\x1b]22;default", Duration::from_secs(4));
+    let before_hover = pty.raw.len();
+    pty.send(format!("\x1b[<35;{pill_col};{pill_row}M").as_bytes());
+    pty.wait_for_raw_since(before_hover, b"\x1b]22;pointer", Duration::from_secs(4));
+    let before_leave = pty.raw.len();
+    pty.send(b"\x1b[<35;1;1M");
+    pty.wait_for_raw_since(before_leave, b"\x1b]22;default", Duration::from_secs(4));
     pty.sgr_click(pill_col, pill_row);
     pty.wait_for("HISTORY-LINE-095", Duration::from_secs(5));
 

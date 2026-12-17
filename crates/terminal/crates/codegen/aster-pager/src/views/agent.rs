@@ -302,12 +302,6 @@ impl AgentViewLayout {
             .fold(0u16, u16::saturating_add);
         let reserved = pushed.saturating_add(shortcuts_height);
         let status_line_height = status_line_height.min(inner_area.height.saturating_sub(reserved));
-        let shortcuts_gap = u16::from(
-            area.height > SHORT_TERMINAL_ROWS && outer_vpad > 0 && status_line_height == 0,
-        );
-        if shortcuts_gap > 0 {
-            constraints.push(Constraint::Length(shortcuts_gap));
-        }
         if status_line_height > 0 {
             constraints.push(Constraint::Length(status_line_height));
         }
@@ -380,9 +374,6 @@ impl AgentViewLayout {
             Rect::default()
         };
         let prompt = chunks.next().unwrap_or_default();
-        if shortcuts_gap > 0 {
-            chunks.next();
-        }
         let status_line = if status_line_height > 0 {
             chunks.next().unwrap_or_default()
         } else {
@@ -2092,6 +2083,7 @@ mod tests {
     fn shortcuts_bar_uses_the_last_terminal_row_without_a_status_line() {
         let area = Rect::new(0, 0, 80, 40);
         let layout = layout_with_rows(area, 0, 0, 0);
+        assert_eq!(layout.prompt.bottom(), layout.shortcuts.y);
         assert_eq!(layout.shortcuts.height, 1);
         assert_eq!(layout.shortcuts.bottom(), area.bottom());
     }
@@ -2101,7 +2093,7 @@ mod tests {
         let plain = base_params(area);
         assert_eq!(
             AgentViewLayout::rows_available_for_prompt(plain),
-            25 - 10,
+            25 - 9,
             "a frame with no optional row gives everything else to the prompt"
         );
         let with_rows = AgentViewLayoutParams {
@@ -2111,7 +2103,7 @@ mod tests {
         };
         assert_eq!(
             AgentViewLayout::rows_available_for_prompt(with_rows),
-            25 - 10 - 4,
+            25 - 9 - 4,
             "each row above the prompt takes its own height plus the gap above it"
         );
     }
