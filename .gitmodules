@@ -10,3 +10,7 @@
 	path = apps/desktop
 	url = git@github.com:aster-ai-lab/desktop.git
 	branch = main
+[submodule "work"]
+	path = apps/work
+	url = git@github.com:kense-labs/towork.git
+	branch = main
