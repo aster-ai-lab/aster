@@ -8,8 +8,7 @@ use std::ops::AsyncFnMut;
 
 use agent_client_protocol as acp;
 use aster_core::goal_control::{
-    DurableGoalDefinitionV1, GoalCommandKindV1, GoalControlCommandV1, GoalControlError,
-    GoalRefusal, GoalState, GoalTickDecisionV1,
+    DurableGoalDefinitionV1, GoalCommandKindV1, GoalControlCommandV1, GoalState, GoalTickDecisionV1,
 };
 use aster_core::planning::{Task, TaskPriority, TaskStatus};
 use aster_core::PlanningMode;
@@ -320,6 +319,19 @@ pub(crate) struct GoalStateRequest {
     pub session_id: String,
 }
 
+#[derive(Debug)]
+pub(crate) struct DifferentGoal {
+    pub terminal: bool,
+}
+
+impl std::fmt::Display for DifferentGoal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This session is bound to a different goal.")
+    }
+}
+
+impl std::error::Error for DifferentGoal {}
+
 /// A bound `/goal` reply, and whether this operation wakes bounded execution.
 pub(crate) struct BoundGoalReply {
     pub reply: String,
@@ -389,6 +401,11 @@ pub(crate) async fn apply_bound_goal_with_activity(
     let Some(mut current) = session.goal_definition()? else {
         return Ok(None);
     };
+    // Only an exact resubmission may wake the original plan and its remaining budget.
+    let op = match op {
+        GoalOp::Set(task) if !created && task == &current.goal.description => &GoalOp::Resume,
+        other => other,
+    };
     let control = |current: &DurableGoalDefinitionV1, kind: GoalCommandKindV1| {
         let operation_id = format!("acp-{}-{}", kind.as_str(), current.goal_sequence);
         session.apply_goal_control(control_command(current, kind, operation_id))
@@ -455,9 +472,8 @@ pub(crate) async fn apply_bound_goal_with_activity(
         GoalOp::Clear => {}
         GoalOp::Set(_) if created => tick = true,
         GoalOp::Set(_) => {
-            return Err(GoalControlError::Refused {
-                refusal: GoalRefusal::ConditionUnsupported,
-                reason: "a bound Goal is revised only through aster/goal/definition",
+            return Err(DifferentGoal {
+                terminal: matches!(current.state, GoalState::Completed | GoalState::Cancelled),
             }
             .into());
         }

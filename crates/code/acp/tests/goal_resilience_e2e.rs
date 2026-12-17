@@ -634,6 +634,27 @@ async fn e2e_slow_sse_thinking_stream_exceeds_idle_timeout_and_commits_goal() {
             assert_eq!(state["definition"]["state"], "active");
             assert_eq!(state["definition"]["plan_accepted"], true);
 
+            let retry = send_prompt(&agent, &session_id, "/goal  Complete SSE liveness check  ")
+                .await
+                .expect("resubmitting the bound objective must resume it");
+            assert_eq!(retry.stop_reason, acp::StopReason::EndTurn);
+            let after = call_ext(&agent, "aster/goal/state", serde_json::json!({"session_id": session_id.0}))
+                .await.unwrap();
+            for field in ["binding", "plan_revision", "plan_accepted"] {
+                assert!(!state["definition"][field].is_null());
+                assert_eq!(after["definition"][field], state["definition"][field]);
+            }
+            let conflict = send_prompt(&agent, &session_id, "/goal Complete SSE liveness check v2")
+                .await.unwrap_err().data.unwrap();
+            assert_eq!(conflict["code"], "goal.condition_unsupported");
+            assert_eq!(conflict["retryable"], false);
+            let message = conflict["message"].as_str().unwrap();
+            assert!(message.contains("/goal resume") && message.contains("/new"), "{message}");
+            assert!(!message.contains("aster/goal/definition"));
+            let unchanged = call_ext(&agent, "aster/goal/state", serde_json::json!({"session_id": session_id.0}))
+                .await.unwrap();
+            assert_eq!(unchanged["definition"], after["definition"]);
+
             drop(agent);
             drop(mock);
             let _ = std::fs::remove_dir_all(&root);

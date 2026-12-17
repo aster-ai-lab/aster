@@ -194,6 +194,29 @@ async fn chinese_goal_status_is_concise_and_does_not_claim_completion_when_pause
         objective
     );
 
+    let retry = GoalOp::Set(objective.into());
+    let active = apply_bound_goal(&session, &retry, language, async |_| {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(active.tick);
+    assert_eq!(active.reply, created.reply);
+
+    let conflict = prompt(&host, &id, "/goal 完成其他任务")
+        .await
+        .unwrap_err()
+        .data
+        .unwrap();
+    let message = conflict["message"].as_str().unwrap();
+    assert!(
+        message.contains("原目标") && message.contains("/goal resume"),
+        "{message}"
+    );
+    assert_eq!(
+        conflict["recovery"]["actions"],
+        serde_json::json!(["/goal status", "/goal resume", "/new"])
+    );
+
     let paused = apply_bound_goal(&session, &GoalOp::Pause, language, async |_| {})
         .await
         .unwrap()
@@ -204,6 +227,12 @@ async fn chinese_goal_status_is_concise_and_does_not_claim_completion_when_pause
     );
     assert!(!paused.tick);
     assert!(!paused.can_advance);
+    let resumed = apply_bound_goal(&session, &retry, language, async |_| {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(resumed.tick);
+    assert_eq!(resumed.reply, created.reply);
     let cleared = apply_bound_goal(&session, &GoalOp::Clear, language, async |_| {})
         .await
         .unwrap()
@@ -212,11 +241,27 @@ async fn chinese_goal_status_is_concise_and_does_not_claim_completion_when_pause
         cleared.reply,
         "目标已取消\n已完成 0/1 项。\n可新建会话开始其他任务。"
     );
+    let stopped = apply_bound_goal(&session, &retry, language, async |_| {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!stopped.tick);
+    assert!(stopped.reply.contains("目标已取消"));
+    let ended = prompt(&host, &id, "/goal 完成其他任务")
+        .await
+        .unwrap_err()
+        .data
+        .unwrap();
+    assert_eq!(
+        ended["recovery"]["actions"],
+        serde_json::json!(["/goal status", "/new"])
+    );
+    assert!(!ended["message"].as_str().unwrap().contains("/goal resume"));
     assert!(!cleared.reply.contains("目标已完成"));
     assert_eq!(
         session.recorded_usage_tokens(),
         planning_usage,
-        "pause and clear do not make additional model calls"
+        "retries and controls do not replan an accepted goal"
     );
     session.close().await;
 }

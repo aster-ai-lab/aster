@@ -219,6 +219,27 @@ fn planning_timeout_acp_error(
 }
 
 pub(super) fn goal_anyhow_to_acp(error: &anyhow::Error, language: GoalLanguage) -> acp::Error {
+    if let Some(conflict) = error.downcast_ref::<crate::goal::DifferentGoal>() {
+        let message = match (language, conflict.terminal) {
+            (GoalLanguage::Chinese, false) => "当前会话已有其他目标。发送 /goal resume 继续原目标，或用 /new 新建会话后设置新目标。",
+            (GoalLanguage::Chinese, true) => "当前会话的目标已结束。请用 /new 新建会话后设置新目标。",
+            (_, false) => "This session has a different goal. Use /goal resume to continue it or /new to start a new goal.",
+            (_, true) => "This session's goal has ended. Use /new to start a new goal.",
+        };
+        let actions = if conflict.terminal {
+            vec!["/goal status", "/new"]
+        } else {
+            vec!["/goal status", "/goal resume", "/new"]
+        };
+        return acp::Error::invalid_params().data(serde_json::json!({
+            "error_kind": "goal_refused",
+            "kind": "goal_refused",
+            "code": aster_core::goal_control::GoalRefusal::ConditionUnsupported.as_str(),
+            "message": message,
+            "retryable": false,
+            "recovery": { "actions": actions },
+        }));
+    }
     if let Some(goal_error) = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<aster_core::goal_control::GoalControlError>())
