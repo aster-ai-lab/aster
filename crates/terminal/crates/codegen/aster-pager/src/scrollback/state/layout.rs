@@ -962,12 +962,27 @@ impl ScrollbackState {
         let total = if let Some(last) = entries.last() {
             let Some((&start, &end)) = cache
                 .virtual_y
-                .get(range)
+                .get(range.clone())
                 .and_then(|positions| positions.first().zip(positions.last()))
             else {
                 return;
             };
-            (end - start) + usize::from(last.height) + usize::from(last.gap_after)
+            // A short live thought folds back into the preceding tool summary when it
+            // finishes. Use the summary's trailing blank row until then, so following
+            // the bottom doesn't scroll up and back down for each tool call.
+            let tail = range.end - 1;
+            let uses_gap = last.height == 1
+                && self.get(tail).is_some_and(|e| {
+                    e.is_running
+                        && e.block.is_thinking()
+                        && e.display_mode == DisplayMode::Collapsed
+                })
+                && tail > range.start
+                && self.span_at(tail - 1).is_some_and(|span| {
+                    !span.expanded && matches!(span.kind, groups::GroupKind::VerbRun { .. })
+                });
+            let gap = if uses_gap { 0 } else { last.gap_after };
+            (end - start) + usize::from(last.height) + usize::from(gap)
         } else {
             0
         };

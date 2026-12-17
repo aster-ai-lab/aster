@@ -181,9 +181,9 @@ Control viewport padding and block spacing:
 
 ```toml
 [scrollback.layout]
-outer_vpad = 1          # Vertical padding (top/bottom) for the viewport
-outer_hpad_left = 2     # Left margin (minimum: 1)
-outer_hpad_right = 2    # Right margin (minimum: 1)
+outer_vpad = 0          # Vertical padding (top/bottom) for the viewport
+outer_hpad_left = 1     # Left margin (minimum: 1)
+outer_hpad_right = 1    # Right margin (minimum: 1)
 block_pad_left = 2      # Padding between accent line and content
 block_pad_right = 2     # Padding after content at right edge
 ```
@@ -193,7 +193,7 @@ block_pad_right = 2     # Padding after content at right edge
 ```toml
 [scrollback.scrollbar]
 enabled = true          # Show/hide the scrollbar
-gap_left = 0            # Gap between content and scrollbar (0 = adjacent)
+gap_left = 1            # Gap between content and scrollbar (0 = adjacent)
 gap_right = 0           # Gap between scrollbar and screen edge (0 = at edge)
 # scrollbar_bg = "none" # Override background color (or "none" for theme default)
 # scrollbar_fg = "none" # Override thumb color (or "none" for theme default)

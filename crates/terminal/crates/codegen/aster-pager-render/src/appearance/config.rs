@@ -53,16 +53,10 @@ impl Default for AppearanceConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct TurnStatusConfig {
     /// When true, add a 1-line gap between the turn status line and the prompt widget.
     pub gap: bool,
-}
-
-impl Default for TurnStatusConfig {
-    fn default() -> Self {
-        Self { gap: true }
-    }
 }
 
 /// Prompt input view configuration (the editor widget, not the scrollback block).
@@ -182,13 +176,7 @@ pub struct LayoutConfig {
 
 impl Default for LayoutConfig {
     fn default() -> Self {
-        Self {
-            outer_vpad: 1,
-            outer_hpad_left: 2,
-            outer_hpad_right: 2,
-            block_pad_left: 2,
-            block_pad_right: 2, // Match left padding for symmetry
-        }
+        RawLayoutConfig::default().into()
     }
 }
 
@@ -249,13 +237,7 @@ pub struct ScrollbarConfig {
 
 impl Default for ScrollbarConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            gap_left: 0,  // Content adjacent to scrollbar
-            gap_right: 0, // Scrollbar at screen edge
-            scrollbar_bg: None,
-            scrollbar_fg: None,
-        }
+        RawScrollbarConfig::default().into()
     }
 }
 
@@ -809,9 +791,9 @@ pub struct RawLayoutConfig {
 impl Default for RawLayoutConfig {
     fn default() -> Self {
         Self {
-            outer_vpad: 1,
-            outer_hpad_left: 2,
-            outer_hpad_right: 2,
+            outer_vpad: 0,
+            outer_hpad_left: LayoutConfig::MIN_HPAD,
+            outer_hpad_right: LayoutConfig::MIN_HPAD,
             block_pad_left: 2,
             block_pad_right: 2,
         }
@@ -843,7 +825,8 @@ impl Default for RawScrollbarConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            gap_left: 0,
+            // Keep a two-column drag target even with a one-column viewport margin.
+            gap_left: 1,
             gap_right: 0,
             scrollbar_bg: OptionalColor::None,
             scrollbar_fg: OptionalColor::None,

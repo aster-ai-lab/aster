@@ -246,7 +246,8 @@ impl AgentViewLayout {
         let mut constraints = vec![
             Constraint::Length(1), // StatusBar
         ];
-        let pane_gap = if top_vpad == 0 { 0u16 } else { 1 };
+        // Focused task panes draw their close button one row above the content.
+        let pane_gap = u16::from(!compact);
         if tasks_height > 0 {
             constraints.push(Constraint::Length(pane_gap));
             constraints.push(Constraint::Length(tasks_height));
@@ -390,7 +391,8 @@ impl AgentViewLayout {
         let content_end_x = if timeline_width > 0 {
             timeline_x.saturating_sub(scrollbar_cfg.gap_left)
         } else {
-            scrollbar_x.saturating_sub(scrollbar_cfg.gap_left)
+            // Short viewports keep the scrollbar flush with the message and composer edges.
+            scrollbar_x.saturating_sub(if compact { 0 } else { scrollbar_cfg.gap_left })
         };
         let scrollback_right = scrollback.x + scrollback.width;
         let scrollback_content = if !scrollbar_cfg.enabled || content_end_x >= scrollback_right {
@@ -2034,7 +2036,7 @@ mod tests {
     #[test]
     fn status_line_row_yields_to_a_prompt_at_its_cap() {
         let area = Rect::new(0, 0, 80, 20);
-        let layout = layout_with_status_line(area, area.height / 2 + 1, 3);
+        let layout = layout_with_status_line(area, area.height - SCROLLBACK_MIN_ROWS - 2, 3);
         assert_eq!(
             layout.status_line.height, 0,
             "no rows are left over for the status row, got {:?}",
@@ -2054,7 +2056,7 @@ mod tests {
     #[test]
     fn the_status_row_takes_the_one_row_left_over() {
         let area = Rect::new(0, 0, 80, 21);
-        let layout = layout_with_status_line(area, area.height / 2, 1);
+        let layout = layout_with_status_line(area, area.height - SCROLLBACK_MIN_ROWS - 3, 1);
         assert_eq!(
             layout.status_line.height, 1,
             "the one row left over goes to the status row, got {:?}",
@@ -2093,7 +2095,7 @@ mod tests {
         let plain = base_params(area);
         assert_eq!(
             AgentViewLayout::rows_available_for_prompt(plain),
-            25 - 9,
+            25 - 7,
             "a frame with no optional row gives everything else to the prompt"
         );
         let with_rows = AgentViewLayoutParams {
@@ -2103,7 +2105,7 @@ mod tests {
         };
         assert_eq!(
             AgentViewLayout::rows_available_for_prompt(with_rows),
-            25 - 9 - 4,
+            25 - 7 - 4,
             "each row above the prompt takes its own height plus the gap above it"
         );
     }

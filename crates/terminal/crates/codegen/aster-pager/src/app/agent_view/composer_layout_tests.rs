@@ -50,6 +50,23 @@ fn row_text(buf: &Buffer, y: u16) -> String {
 }
 
 #[test]
+fn running_turn_uses_the_full_height_and_keeps_one_column_for_each_edge() {
+    let _guard = crate::theme::cache::pin_theme();
+    let mut agent = test_fixtures::make_agent();
+    agent.session.session_id = Some(agent_client_protocol::SessionId::new("running-layout"));
+    agent.session.state = AgentState::TurnRunning;
+    for (width, height) in [(96, 48), (80, 20), (120, 42)] {
+        agent.note_terminal_resize();
+        let (buf, _) = draw(&mut agent, width, height, false);
+        let panes = &agent.pane_areas;
+        assert_eq!(panes.scrollback.y, 1);
+        assert_eq!((panes.prompt.x, panes.prompt.right()), (1, width - 1));
+        let row = row_text(&buf, panes.prompt.y - 1);
+        assert!(row.contains("[stop]"), "{row:?}");
+    }
+}
+
+#[test]
 fn composer_and_sent_message_use_viewport_margins_in_compact_mode() {
     let _guard = crate::theme::cache::pin_theme();
     let theme = Theme::current();
@@ -303,4 +320,113 @@ fn running_composer_keeps_placeholder_caret_and_chinese_draft_on_resize() {
             "{width}×{height}: draft caret"
         );
     }
+}
+
+#[test]
+fn caption_clicks_open_model_usage_and_permission_controls() {
+    use crate::app::actions::Action;
+    use crate::app::app_view::InputOutcome;
+    use crate::views::modal::ActiveModal;
+    use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+    let _guard = crate::theme::cache::pin_theme();
+    let mut agent = test_fixtures::make_agent();
+    agent.session.session_id = Some(agent_client_protocol::SessionId::new("caption"));
+    let id = agent_client_protocol::ModelId::new("mock/gpt");
+    agent.session.models.current = Some(id.clone());
+    agent.session.models.available.insert(
+        id.clone(),
+        agent_client_protocol::ModelInfo::new(id, "Mock GPT".to_owned()),
+    );
+    agent.session.yolo_mode = true;
+    let (buf, _) = draw(&mut agent, 100, 36, false);
+    let row = agent.pane_areas.prompt.bottom() - 1;
+    let text = row_text(&buf, row);
+    let registry = ActionRegistry::defaults();
+    let mut click = |label: &str| {
+        let prefix = text
+            .split_once(label)
+            .unwrap_or_else(|| panic!("{label} in {text:?}"))
+            .0;
+        let column = unicode_width::UnicodeWidthStr::width(prefix) as u16;
+        assert!(agent.on_click_target(column, row), "{label} in {text:?}");
+        agent.handle_input(
+            &Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            }),
+            &registry,
+        )
+    };
+    assert!(matches!(
+        click("YOLO"),
+        InputOutcome::Action(Action::OpenSettingsFocus {
+            key: "permission_mode"
+        })
+    ));
+    assert!(matches!(
+        click("Σ"),
+        InputOutcome::Action(Action::ShowUsage)
+    ));
+    click("Mock GPT");
+    assert!(
+        matches!(agent.active_modal, Some(ActiveModal::ArgPicker { ref command, .. }) if command == "model")
+    );
+    assert!(agent.session.is_yolo());
+}
+
+#[test]
+fn one_click_toggles_read_summary_and_expands_command_preview() {
+    use crate::scrollback::types::DisplayMode;
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let _guard = crate::theme::cache::pin_theme();
+    crate::appearance::cache::set_group_tool_verbs(true);
+    let mut agent = test_fixtures::make_agent();
+    agent.session.session_id = Some(agent_client_protocol::SessionId::new("tools"));
+    agent
+        .scrollback
+        .push_block(RenderBlock::read("Cargo.toml", None));
+    agent
+        .scrollback
+        .push_block(RenderBlock::read("README.md", None));
+    let command = agent
+        .scrollback
+        .push_block(RenderBlock::execute_with_output(
+            "test",
+            "one\ntwo\nthree\n",
+            None::<String>,
+        ));
+    let click = |agent: &mut AgentView, label: &str| {
+        let (buf, _) = draw(agent, 110, 38, false);
+        let (column, row) = (0..38)
+            .find_map(|y| {
+                let text = row_text(&buf, y);
+                let prefix = text.split_once(label)?.0;
+                Some((unicode_width::UnicodeWidthStr::width(prefix) as u16, y))
+            })
+            .unwrap_or_else(|| panic!("missing {label} in {buf:?}"));
+        assert!(agent.on_click_target(column, row), "{label}");
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            agent.handle_mouse(&MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+        }
+    };
+    click(&mut agent, "Read 2 files");
+    assert!(agent.scrollback.get_cached_entry_layouts().unwrap()[0].is_expanded_verb_header());
+    click(&mut agent, "Read 2 files");
+    assert!(!agent.scrollback.get_cached_entry_layouts().unwrap()[0].is_expanded_verb_header());
+    click(&mut agent, "more lines");
+    assert_eq!(
+        agent.scrollback.get_by_id(command).unwrap().display_mode,
+        DisplayMode::Expanded
+    );
 }

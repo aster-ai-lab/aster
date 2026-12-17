@@ -340,6 +340,14 @@ impl HitArea {
     }
 }
 pub use super::queue_edit::PromptMode;
+
+#[derive(Clone, Copy)]
+pub(crate) enum CaptionAction {
+    Model,
+    Usage,
+    Mode,
+    Permission,
+}
 /// Which special input mode the prompt is currently in.
 /// These modes are **mutually exclusive**: only one can be active at a time.
 /// `Normal` is the default. Each variant changes the prompt's visual appearance
@@ -1112,6 +1120,8 @@ pub struct AgentView {
     pub hit_voice_stop_button: HitArea,
     /// Scrollbar track for the scrollback pane (for click-to-jump / drag).
     pub hit_scrollbar: HitArea,
+    pub(crate) caption_hits: Vec<(Rect, CaptionAction)>,
+    pub(crate) shortcut_owner: Option<KeyOwner>,
     pub(crate) shortcut_hits: Vec<(Rect, crate::input::key::KeyShortcut)>,
     /// Whether a scrollbar drag is in progress on the scrollback scrollbar.
     pub scrollbar_dragging: bool,

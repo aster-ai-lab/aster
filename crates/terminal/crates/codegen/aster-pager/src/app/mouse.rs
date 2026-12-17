@@ -13,7 +13,43 @@ use crate::views::btw_overlay::BTW_OVERLAY_ENTRY_IDX;
 use crate::views::prompt_widget::PromptEvent;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::Instant;
+enum ToolDisclosure {
+    Group(usize),
+    Command(usize),
+}
+
 impl AgentView {
+    fn tool_disclosure_at(&self, col: u16, row: u16) -> Option<ToolDisclosure> {
+        use crate::scrollback::{RenderBlock, ToolCallBlock, types::DisplayMode};
+        if self.block_viewer.is_some() || !self.pane_areas.scrollback.contains((col, row).into()) {
+            return None;
+        }
+        let model = &self.last_scrollback_selection_model;
+        let block = model.hit_test_visible_block(col, row)?;
+        let idx = block.entry_idx;
+        if let Some(range) = model.range(idx, crate::scrollback::render::GROUP_HEADER_RANGE_ID)
+            && let Some(line) = range.lines.first()
+            && row == line.screen_y
+            && col >= block.content_area.x
+            && col < line.screen_x.saturating_add(line.selectable_cols.end)
+        {
+            return Some(ToolDisclosure::Group(idx));
+        }
+        let entry = self.scrollback.entry(idx)?;
+        if entry.display_mode == DisplayMode::Collapsed
+            && matches!(
+                entry.block,
+                RenderBlock::ToolCall(ToolCallBlock::Execute(_))
+            )
+            && entry.is_foldable()
+            && block.content_area.contains((col, row).into())
+            && (block.top_clipped || row > block.content_area.y)
+        {
+            return Some(ToolDisclosure::Command(idx));
+        }
+        None
+    }
+
     pub(super) fn pane_shortcut_at(
         &self,
         col: u16,
@@ -28,7 +64,24 @@ impl AgentView {
         if self.pos_occluded(col, row) {
             return false;
         }
+        let point = (col, row).into();
         self.pane_shortcut_at(col, row).is_some()
+            || self
+                .caption_hits
+                .iter()
+                .any(|(rect, _)| rect.contains(point))
+            || (self.pane_areas.queue.contains(point)
+                && (self.queue.send_now_click(col, row).is_some()
+                    || self.queue.edit_click(col, row).is_some()
+                    || self.queue.delete_click(col, row).is_some()))
+            || (self.pane_areas.tasks.contains(point)
+                && self
+                    .tasks
+                    .kill_button_rects
+                    .iter()
+                    .chain(&self.tasks.view_button_rects)
+                    .any(|(_, rect)| rect.contains(point)))
+            || self.tool_disclosure_at(col, row).is_some()
             || self.follow_up_chip_at(col, row).is_some()
             || self.timeline_rail.as_ref().is_some_and(|rail| {
                 rail.hit(col, row)
@@ -887,6 +940,26 @@ impl AgentView {
                 if self.active_pane == AgentPane::Scrollback {
                     if let Some((click_col, click_row)) = self.pending_scrollback_click.take() {
                         let now = Instant::now();
+                        if (click_col, click_row) == (mouse.column, mouse.row)
+                            && !self.pos_occluded(click_col, click_row)
+                            && let Some(target) = self.tool_disclosure_at(click_col, click_row)
+                        {
+                            self.last_click = None;
+                            self.last_text_click = None;
+                            match target {
+                                ToolDisclosure::Group(idx) => {
+                                    self.scrollback.set_selected(Some(idx));
+                                    if !self.scrollback.toggle_group_expansion() {
+                                        self.scrollback.collapse_group_if_expanded();
+                                    }
+                                }
+                                ToolDisclosure::Command(idx) => {
+                                    self.scrollback.set_selected(Some(idx));
+                                    self.scrollback.expand_selected();
+                                }
+                            }
+                            return InputOutcome::Changed;
+                        }
                         if is_text_selection_on_double_click() {
                             let exact_text_hit = self
                                 .last_scrollback_selection_model
@@ -1384,6 +1457,7 @@ mod tests {
             }
         }
         let (col, row) = found.expect("queue button must render for the selected row");
+        assert!(agent.on_click_target(col, row));
         agent.handle_mouse(&MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: col,

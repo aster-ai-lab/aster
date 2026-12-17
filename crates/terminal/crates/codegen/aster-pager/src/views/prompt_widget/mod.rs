@@ -424,6 +424,13 @@ fn wrap_voice_interim(text: &str, max_w: usize, max_rows: usize) -> Vec<String> 
     lines
 }
 
+#[derive(Default)]
+pub(crate) struct PromptInfoAreas {
+    pub model: Rect,
+    pub usage: Rect,
+    pub flags: Vec<Rect>,
+}
+
 /// Result of rendering the prompt.
 pub struct PromptRenderResult {
     /// Cursor position if the prompt wants a visible cursor.
@@ -646,6 +653,7 @@ pub struct PromptWidget {
     textarea_state: TextAreaState,
     /// Cached textarea render area from last draw (for mouse coordinate mapping).
     textarea_area: Rect,
+    pub(crate) info_areas: PromptInfoAreas,
     /// @-completion file search state.
     pub file_search: FileSearchState,
     /// Whether typing `@` may activate file-reference completion on this surface.
@@ -735,6 +743,7 @@ impl PromptWidget {
             textarea,
             textarea_state: TextAreaState::default(),
             textarea_area: Rect::default(),
+            info_areas: PromptInfoAreas::default(),
             file_search: FileSearchState::new(cwd),
             file_search_enabled: true,
             pending_viewer_request: None,
@@ -3096,6 +3105,7 @@ impl PromptWidget {
         info: Option<&PromptInfo>,
         voice: Option<VoicePromptOverlay>,
     ) -> PromptRenderResult {
+        self.info_areas = PromptInfoAreas::default();
         if area.height == 0 || area.width < 4 {
             return PromptRenderResult {
                 cursor_pos: None,
@@ -3569,7 +3579,7 @@ impl PromptWidget {
                     width: info_w,
                     height: 1,
                 };
-                self.render_info_line(
+                self.info_areas = self.render_info_line(
                     buf,
                     info_rect,
                     info,
@@ -3708,9 +3718,10 @@ impl PromptWidget {
         theme: &Theme,
         focused: bool,
         right_align: bool,
-    ) {
+    ) -> PromptInfoAreas {
+        let mut areas = PromptInfoAreas::default();
         if area.height == 0 {
-            return;
+            return areas;
         }
 
         // When the prompt is unfocused, fade info-line content further toward bg so it follows the same focused/unfocused dimming as the prompt border
@@ -3813,6 +3824,7 @@ impl PromptWidget {
         left_spans.insert(model_index, model);
         if let Some((label, width)) = telemetry {
             buf.set_stringn(area.x, area.y, label, width, model_style);
+            areas.usage = Rect::new(area.x, area.y, width as u16, 1);
         }
 
         let caption = Line::from(left_spans);
@@ -3823,9 +3835,24 @@ impl PromptWidget {
             area.x
         };
         buf.set_line_safe(x, area.y, &caption, left_w);
+        let mut offset = 0;
+        for (index, span) in caption.spans.iter().enumerate() {
+            let width = span.width();
+            if offset + width > usize::from(left_w) {
+                break;
+            }
+            let rect = Rect::new(x + offset as u16, area.y, width as u16, 1);
+            if index == model_index {
+                areas.model = rect;
+            } else if index > model_index && (index - model_index).is_multiple_of(2) {
+                areas.flags.push(rect);
+            }
+            offset += width;
+        }
         if let Some(line) = multiline {
             buf.set_line_safe(area.right() - right_w, area.y, &line, right_w);
         }
+        areas
     }
 }
 

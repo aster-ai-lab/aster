@@ -304,6 +304,8 @@ impl AgentView {
             hit_upgrade_cta: Default::default(),
             hit_voice_stop_button: Default::default(),
             hit_scrollbar: Default::default(),
+            caption_hits: Vec::new(),
+            shortcut_owner: None,
             shortcut_hits: Vec::new(),
             scrollbar_dragging: false,
             dropdown_items_area: None,

@@ -660,7 +660,9 @@ impl AgentView {
             crate::views::announcements::promo_cta(banner_announcements, hidden_announcement_ids)
                 .is_some_and(|(owner, _, _)| !crate::views::announcements::is_dismissible(owner));
         self.frame_occluder_rects.clear();
+        self.shortcut_owner = None;
         self.shortcut_hits.clear();
+        self.caption_hits.clear();
         self.clear_scrollback_selection_state();
         self.refresh_prompt_suggestion_gate();
         let theme = Theme::current();
@@ -2951,6 +2953,29 @@ impl AgentView {
                 Some(&info),
                 voice_overlay,
             );
+            let areas = &self.prompt.info_areas;
+            self.caption_hits
+                .push((areas.usage, super::CaptionAction::Usage));
+            if self.prompt_input_mode.prompt_info_override().is_none()
+                && matches!(self.prompt_mode, PromptMode::Normal)
+            {
+                self.caption_hits
+                    .push((areas.model, super::CaptionAction::Model));
+                let mut flags = areas.flags.iter();
+                if plan_label.is_some()
+                    && let Some(&rect) = flags.next()
+                    && !casual_commenting
+                    && self.plan_approval_view.is_none()
+                {
+                    self.caption_hits.push((rect, super::CaptionAction::Mode));
+                }
+                if self.session.permission_label() != crate::app::actions::PermissionLabel::Ask
+                    && let Some(&rect) = flags.next()
+                {
+                    self.caption_hits
+                        .push((rect, super::CaptionAction::Permission));
+                }
+            }
             if let Some((s, ovr)) = saved_scroll {
                 self.prompt.textarea.set_scroll_override(ovr);
                 self.prompt.set_scroll(s);
@@ -3364,10 +3389,12 @@ impl AgentView {
             self.pane_areas = layout.pane_areas();
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }
+        self.shortcut_owner = Some(self.key_owner());
         match self.shortcuts_bar_content(registry) {
             ShortcutsBarContent::Hidden => {}
             ShortcutsBarContent::Surface(hints) => {
                 ShortcutsBar::new(&hints)
+                    .interactive(&mut self.shortcut_hits, mouse_pos)
                     .with_pending(pending_hint)
                     .render(layout.shortcuts, buf);
             }

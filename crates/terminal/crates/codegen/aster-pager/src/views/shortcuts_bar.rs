@@ -239,6 +239,15 @@ impl Widget for ShortcutsBar<'_> {
             .bg(theme.bg_base)
             .remove_modifier(Modifier::BOLD);
 
+        let mut register = |buf: &mut Buffer, rect: Rect, key: KeyShortcut| {
+            if let Some(hits) = self.hits.as_deref_mut() {
+                hits.push((rect, key));
+                if self.pointer.is_some_and(|pos| rect.contains(pos.into())) {
+                    buf.set_style(rect, Style::default().add_modifier(Modifier::UNDERLINED));
+                }
+            }
+        };
+
         // If pending confirmation, show only "press again to {label}"
         if let Some(pending) = &self.pending_confirmation {
             let key_text = pending.shortcut.display();
@@ -258,7 +267,10 @@ impl Widget for ShortcutsBar<'_> {
             let action_span = Span::styled(&label, action_style);
             let action_width = label.width() as u16;
             buf.set_span(x, area.y, &action_span, action_width);
-            let _ = x + action_width; // suppress unused
+            let width = x - area.x + action_width;
+            if width <= area.width {
+                register(buf, Rect::new(area.x, area.y, width, 1), pending.shortcut);
+            }
             return;
         }
 
@@ -286,15 +298,27 @@ impl Widget for ShortcutsBar<'_> {
             }
 
             let rect = Rect::new(x, area.y, hint_width as u16, 1);
-            if let Some(hits) = self.hits.as_deref_mut()
-                && let [key] = hint.keys.as_slice()
-            {
-                hits.push((rect, *key));
-                if self.pointer.is_some_and(|pos| rect.contains(pos.into())) {
-                    buf.set_style(rect, Style::default().add_modifier(Modifier::UNDERLINED));
+            if let [key] = hint.keys.as_slice() {
+                register(buf, rect, *key);
+            }
+            let mut start = x;
+            let mut keys = hint.keys.iter();
+            for seg in bar_key_segments(hint) {
+                if seg.is_join {
+                    if let Some(key) = keys.next() {
+                        register(buf, Rect::new(start, area.y, x - start, 1), *key);
+                    }
+                    x = paint_key_run(buf, x, area.y, &seg.text, action_style);
+                    start = x;
+                } else {
+                    x = paint_key_run(buf, x, area.y, &seg.text, key_style);
                 }
             }
-            x = paint_hint_keys(buf, x, area.y, hint, key_style, action_style);
+            if hint.keys.len() > 1
+                && let Some(key) = keys.next()
+            {
+                register(buf, Rect::new(start, area.y, x - start, 1), *key);
+            }
 
             let colon = Span::styled(":", action_style);
             buf.set_span(x, area.y, &colon, 1);
@@ -330,21 +354,6 @@ fn paint_key_run(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style) -> 
     let span = Span::styled(text, style);
     buf.set_span(x, y, &span, w);
     x + w
-}
-
-fn paint_hint_keys(
-    buf: &mut Buffer,
-    mut x: u16,
-    y: u16,
-    hint: &HintItem,
-    key_style: Style,
-    sep_style: Style,
-) -> u16 {
-    for seg in bar_key_segments(hint) {
-        let style = if seg.is_join { sep_style } else { key_style };
-        x = paint_key_run(buf, x, y, &seg.text, style);
-    }
-    x
 }
 
 /// Without `compact`: returns every hint from the input slice. With `compact`: pinned hints are
@@ -411,6 +420,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn paired_keys_and_confirmation_use_their_own_bindings() {
+        let area = Rect::new(2, 3, 64, 1);
+        let mut buf = Buffer::empty(area);
+        let mut hits = Vec::new();
+        let hints = [HintItem::paired(key!('J'), key!('K'), "reorder")];
+        ShortcutsBar::new(&hints)
+            .interactive(&mut hits, None)
+            .render(area, &mut buf);
+        let cells = buf
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        let slash = area.x + cells.find('/').unwrap() as u16;
+        for (x, expected) in [(slash - 1, key!('J')), (slash + 1, key!('K'))] {
+            assert!(
+                hits.iter()
+                    .any(|(r, k)| r.contains((x, area.y).into()) && *k == expected)
+            );
+        }
+        hits.clear();
+        let shortcut = key!('c', CONTROL);
+        ShortcutsBar::new(&hints)
+            .interactive(&mut hits, None)
+            .with_pending(Some(PendingHint {
+                shortcut,
+                label: "cancel",
+            }))
+            .render(area, &mut buf);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].1, shortcut);
+        assert!(hits[0].0.contains((area.x + 12, area.y).into()));
     }
 
     #[test]

@@ -1120,6 +1120,28 @@ fn verb_group_opened_thought_stays_transparent_inside_fold() {
 }
 
 #[test]
+fn live_thought_after_folded_reads_does_not_shift_history_by_a_row() {
+    let mut state = verb_state();
+    crate::appearance::cache::set_show_thinking_blocks(true);
+    for i in 0..14 {
+        state.push_block(RenderBlock::agent_message(format!("message {i}")));
+    }
+    push_reads(&mut state, 1);
+    state.prepare_layout(88, 12);
+    let before = state.scroll_info();
+    assert!(before.0 > 0);
+    let live = state.push_block(RenderBlock::thinking("checking source"));
+    state.set_last_running(true);
+    state.prepare_layout(88, 12);
+    assert_eq!(cached_height_at(&state, state.len() - 1), 1);
+    assert_eq!(state.scroll_info(), before);
+    state.finish_running(live);
+    state.prepare_layout(88, 12);
+    assert_eq!(state.scroll_info(), before);
+    crate::appearance::cache::set_show_thinking_blocks(false);
+}
+
+#[test]
 fn verb_group_streaming_thinking_keeps_one_run_then_folds() {
     let mut state = verb_state();
     crate::appearance::cache::set_show_thinking_blocks(true);

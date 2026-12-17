@@ -1002,7 +1002,29 @@ impl AgentView {
                     }
                 }
             }
-            Event::Mouse(mouse) => self.handle_mouse(mouse),
+            Event::Mouse(mouse) => {
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    && !self.pos_occluded(mouse.column, mouse.row)
+                    && let Some(&(_, action)) = self
+                        .caption_hits
+                        .iter()
+                        .find(|(rect, _)| rect.contains((mouse.column, mouse.row).into()))
+                {
+                    return match action {
+                        super::CaptionAction::Model => {
+                            self.handle_agent_action_with_registry(ActionId::ModelPicker, registry)
+                        }
+                        super::CaptionAction::Usage => InputOutcome::Action(Action::ShowUsage),
+                        super::CaptionAction::Mode => InputOutcome::Action(Action::CycleMode),
+                        super::CaptionAction::Permission => {
+                            InputOutcome::Action(Action::OpenSettingsFocus {
+                                key: "permission_mode",
+                            })
+                        }
+                    };
+                }
+                self.handle_mouse(mouse)
+            }
             _ => InputOutcome::Unchanged,
         };
         if !matches!(outcome, InputOutcome::Unchanged) {

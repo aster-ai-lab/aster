@@ -705,15 +705,15 @@ Compact mode isn't persisted here — control it at runtime with `[ui] compact_m
 
 ```toml
 [scrollback.layout]
-outer_vpad = 1                        # vertical padding
-outer_hpad_left = 2                   # left horizontal padding
-outer_hpad_right = 2                  # right horizontal padding
+outer_vpad = 0                        # vertical padding
+outer_hpad_left = 1                   # left horizontal padding
+outer_hpad_right = 1                  # right horizontal padding
 block_pad_left = 2                    # padding inside block, left of content
 block_pad_right = 2                   # padding inside block, right of content
 
 [scrollback.scrollbar]
 enabled = true                        # show scrollbar
-gap_left = 0                          # gap between content and scrollbar
+gap_left = 1                          # gap between content and scrollbar
 gap_right = 0                         # gap between scrollbar and screen edge
 
 [scrollback.scroll]
