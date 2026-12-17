@@ -392,9 +392,13 @@ pub(crate) async fn execute_script_program(
             MAX_PROGRAM_SCRIPT_SOURCE_BYTES
         )));
     }
-    if let Err(message) = validate_script_source(&source) {
-        return Ok(script_preflight_error(message));
-    }
+    let source =
+        match tokio::task::spawn_blocking(move || validate_script_source(&source).map(|()| source))
+            .await?
+        {
+            Ok(source) => source,
+            Err(message) => return Ok(script_preflight_error(message)),
+        };
 
     let allowed_tools = script_allowed_tools(args, invoker.available_tools());
     let limits = script_limits(args);
@@ -484,31 +488,86 @@ fn script_limits(args: &serde_json::Value) -> ScriptLimits {
 }
 
 fn validate_script_source(source: &str) -> std::result::Result<(), String> {
-    let forbidden = [
-        ("import ", "imports are not allowed inside PTC scripts"),
-        (
-            "import(",
-            "dynamic imports are not allowed inside PTC scripts",
-        ),
-        ("eval(", "eval is not allowed inside PTC scripts"),
-        (
-            "Function(",
-            "Function constructor is not allowed inside PTC scripts",
-        ),
-        ("Worker(", "Worker is not allowed inside PTC scripts"),
-        ("WebSocket", "WebSocket is not allowed inside PTC scripts"),
-        (
-            "fetch(",
-            "fetch is not allowed inside PTC scripts; use ctx tools instead",
-        ),
-    ];
-
-    for (needle, message) in forbidden {
-        if source.contains(needle) {
-            return Err(message.to_string());
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .map_err(|err| format!("Cannot initialize JavaScript preflight: {err}"))?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or("Cannot parse PTC script")?;
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        if node.is_error() || node.is_missing() {
+            let pos = node.start_position();
+            return Err(format!(
+                "Invalid JavaScript in PTC script at line {}, column {}",
+                pos.row + 1,
+                pos.column + 1
+            ));
+        }
+        let message = match node.kind() {
+            "import_statement" => Some("imports are not allowed inside PTC scripts"),
+            "call_expression" | "new_expression" => forbidden_script_call(node, source),
+            _ => None,
+        };
+        if let Some(message) = message {
+            return Err(message.to_owned());
+        }
+        // Walk without recursion so nested expressions in template substitutions
+        // are checked without treating literal text or comments as calls.
+        if !cursor.goto_first_child() {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Ok(());
+                }
+            }
         }
     }
-    Ok(())
+}
+
+fn unparenthesized(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    while node.kind() == "parenthesized_expression" {
+        let mut cursor = node.walk();
+        node = node
+            .named_children(&mut cursor)
+            .find(|child| !child.is_extra())?;
+    }
+    Some(node)
+}
+
+fn forbidden_script_call(node: tree_sitter::Node<'_>, source: &str) -> Option<&'static str> {
+    let target = node
+        .child_by_field_name("function")
+        .or_else(|| node.child_by_field_name("constructor"))
+        .and_then(unparenthesized)?;
+    let name = match target.kind() {
+        "import" => return Some("dynamic imports are not allowed inside PTC scripts"),
+        "identifier" => &source[target.byte_range()],
+        "member_expression" => {
+            let object = unparenthesized(target.child_by_field_name("object")?)?;
+            let property = target.child_by_field_name("property")?;
+            let name = &source[property.byte_range()];
+            match &source[object.byte_range()] {
+                "globalThis" => name,
+                "ctx" if name == "web_fetch" => {
+                    return Some(
+                        "ctx.web_fetch is undefined. Use ctx.tools.web_fetch({url}) instead.",
+                    )
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    match name {
+        "eval" => Some("eval is not allowed inside PTC scripts"),
+        "Function" => Some("Function constructor is not allowed inside PTC scripts"),
+        "Worker" => Some("Worker is not allowed inside PTC scripts"),
+        "WebSocket" => Some("WebSocket is not allowed inside PTC scripts"),
+        "fetch" => Some("fetch is not allowed inside PTC scripts; use ctx.tools.web_fetch instead"),
+        _ => None,
+    }
 }
 
 async fn run_quickjs_script(

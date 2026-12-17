@@ -1436,3 +1436,60 @@ async fn program_repo_map_executes_cleanly_after_timed_out_and_cancelled_program
     assert_eq!(program_meta["name"], "program_repo_map");
     assert_eq!(program_meta["tool_calls"].as_array().unwrap().len(), 7);
 }
+
+#[test]
+fn issue389_preflight_distinguishes_fetch_from_javascript_text_and_members() {
+    for source in [
+        r#"async function run(ctx) { return ctx.tools.web_fetch({url:"https://example.org/"}); }"#,
+        r#"function run() { return "fetch("; }"#,
+        "/* fetch() */ const label = `fetch(`;",
+        "const matcher = /fetch(abc)/;",
+        "obj.fetch(); other_fetch();",
+    ] {
+        assert_eq!(validate_script_source(source), Ok(()), "{source}");
+    }
+    for source in [
+        "fetch ('/')",
+        "globalThis.fetch('/')",
+        "(globalThis).fetch('/')",
+        "(/* request */ fetch)('/')",
+        "const msg = `${fetch('/')}`",
+    ] {
+        assert!(validate_script_source(source)
+            .unwrap_err()
+            .contains("fetch is not allowed"));
+    }
+    assert!(
+        validate_script_source("async function run(ctx) { ctx.tools.web_fetch(")
+            .unwrap_err()
+            .contains("Invalid JavaScript")
+    );
+    for source in ["ctx.web_fetch({})", "(/* context */ ctx).web_fetch({})"] {
+        assert!(validate_script_source(source)
+            .unwrap_err()
+            .contains("ctx.tools.web_fetch"));
+    }
+}
+
+#[tokio::test]
+async fn issue389_web_fetch_proxy_reaches_script_permission_check() {
+    let workspace = tempfile::tempdir().unwrap();
+    let tool = ProgramTool::new(Arc::new(ToolRegistry::new(workspace.path().to_path_buf())));
+    let output = tool
+        .execute(
+            &serde_json::json!({
+                "type":"script",
+                "source":"async function run(ctx) { return ctx.tools.web_fetch({}); }",
+                "allowed_tools":["read"]
+            }),
+            &ToolContext::new(workspace.path().to_path_buf()),
+        )
+        .await
+        .unwrap();
+    assert!(!output.success);
+    assert!(
+        output.content.contains("tool 'web_fetch' is not allowed"),
+        "{}",
+        output.content
+    );
+}

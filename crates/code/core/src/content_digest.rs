@@ -48,6 +48,11 @@ pub fn validate_digest(value: &str) -> Result<(), InvalidDigest> {
     let Some(hex) = value.strip_prefix("sha256:") else {
         return Err(InvalidDigest);
     };
+    validate_sha256_hex(hex)
+}
+
+/// Check the raw digest used in content-addressed tool output paths.
+pub(crate) fn validate_sha256_hex(hex: &str) -> Result<(), InvalidDigest> {
     if hex.len() != 64
         || !hex
             .bytes()

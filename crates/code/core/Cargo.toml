@@ -1,6 +1,6 @@
 [package]
 name = "aster-core"
-version = "9.4.14"
+version = "9.4.15"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"
@@ -127,6 +127,9 @@ uuid = {version = "1.6", features = ["v4", "serde"]}
 chrono = {version = "0.4", features = ["serde"]}
 rquickjs = {version = "0.11.0", features = ["futures"], optional = true}
 
+tree-sitter = {version = "0.26", optional = true}
+tree-sitter-javascript = {version = "0.25", optional = true}
+
 aster-acl = {path = "../../acl"}
 aster-okf = {path = "../../okf"}
 aster-vec = {optional = true, path = "../../vec"}
@@ -162,7 +165,7 @@ minimal = []
 # for `web_fetch`.
 local-code = ["aster-vec-fts", "grep-trigram", "web-fetch-pdf", "ptc", "quark-account"]
 # Programmatic Tool Calling (QuickJS-backed `program` tool).
-ptc = ["dep:rquickjs"]
+ptc = ["dep:rquickjs", "dep:tree-sitter", "dep:tree-sitter-javascript"]
 # Local code plus durable SQLite memory vectors and browser-backed web search.
 scientific = ["local-code", "durable-memory-sqlite", "headless-search"]
 # Alias for scientific (kept for existing profile selectors).

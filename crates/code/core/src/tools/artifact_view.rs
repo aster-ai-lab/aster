@@ -19,6 +19,16 @@ pub(crate) fn is_tool_output_uri(path: &str) -> bool {
 }
 
 fn load(ctx: &ToolContext, uri: &str) -> Result<String, String> {
+    let (tool, digest) = uri
+        .strip_prefix(TOOL_OUTPUT_URI_PREFIX)
+        .and_then(|path| path.split_once('/'))
+        .unwrap_or_default();
+    if tool.is_empty() || crate::content_digest::validate_sha256_hex(digest).is_err() {
+        return Err(format!(
+            "Invalid tool output path (aster://tool-output/<tool>/<digest>). Expected a SHA-256 digest of 64 lowercase hex characters, got {} characters. Please copy the complete path from the previous tool result.",
+            digest.chars().count()
+        ));
+    }
     let store = ctx.artifact_store.as_ref().ok_or_else(|| {
         format!("{uri} is not readable here: this session retains tool output outside the local artifact store")
     })?;

@@ -705,7 +705,7 @@ checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
 
 [[package]]
 name = "aster"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "anyhow",
  "aster-acl",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "aster-acp"
-version = "9.4.14"
+version = "9.4.15"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "aster-core"
-version = "9.4.14"
+version = "9.4.15"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -1261,6 +1261,8 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "tree-sitter",
+ "tree-sitter-javascript",
  "url",
  "uuid",
  "windows-sys 0.61.2",

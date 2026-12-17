@@ -454,3 +454,32 @@ fn resident_bytes() -> u64 {
         0
     }
 }
+
+#[tokio::test]
+async fn web_fetch_proxy_reaches_the_registered_tool_without_a_network_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let executor = ToolExecutor::new(dir.path().display().to_string());
+    let result = executor
+        .execute(
+            "program",
+            &json!({
+                "type": "script",
+                "allowed_tools": ["web_fetch"],
+                "source": r#"async function run(ctx) {
+                    const response = await ctx.tools.web_fetch({url: "not-a-url"});
+                    return {summary: response.output};
+                }"#
+            }),
+        )
+        .await
+        .unwrap();
+    let metadata = result.metadata.expect("program receipt");
+    let calls = metadata["program"]["tool_calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["tool_name"], "web_fetch");
+    assert_eq!(calls[0]["success"], false);
+    assert!(metadata["script_result"]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("must start with"));
+}

@@ -51,13 +51,17 @@ fn artifact_uri(output: &str) -> String {
 }
 
 fn retain_log(store: &crate::tools::ArtifactStore, text: &str) -> String {
-    let meta = crate::tools::tool_output_artifact("log", text, 0);
+    retain_output(store, "log", text)
+}
+
+fn retain_output(store: &crate::tools::ArtifactStore, tool: &str, text: &str) -> String {
+    let meta = crate::tools::tool_output_artifact(tool, text, 0);
     let uri = meta.artifact_uri;
     store
         .put_content_addressed(crate::tools::ToolArtifact {
             artifact_id: meta.artifact_id,
             artifact_uri: uri.clone(),
-            tool_name: "log".into(),
+            tool_name: tool.into(),
             content: text.into(),
             original_bytes: text.len(),
             shown_bytes: 0,
@@ -133,7 +137,7 @@ async fn the_model_reads_and_greps_the_region_a_truncated_result_omitted() {
 async fn an_unretained_artifact_is_refused_by_name() {
     let workspace = tempfile::tempdir().expect("workspace");
     let executor = ToolExecutor::new(workspace.path().display().to_string());
-    let uri = "aster://tool-output/bash/0000";
+    let uri = format!("aster://tool-output/bash/{}", "0".repeat(64));
     let result = executor
         .registry()
         .execute("read", &serde_json::json!({"file_path": uri}))
@@ -322,4 +326,45 @@ async fn a_read_page_ends_inside_the_result_budget_and_continues() {
         "{}",
         &second.output[..80]
     );
+}
+
+#[tokio::test]
+async fn issue388_search_distinguishes_bad_digest_from_missing_output() {
+    let workspace = tempfile::tempdir().unwrap();
+    let executor = ToolExecutor::new(workspace.path().display().to_string());
+    let uri = retain_output(&executor.artifact_store(), "web_fetch", "NEEDLE");
+    let registry = executor.registry();
+    let short = &uri[..uri.len() - 4];
+    let middle = format!("{}{}", &uri[..uri.len() - 24], &uri[uri.len() - 12..]);
+    let invalid = format!("{short}zzzz");
+    let absent = crate::tools::tool_output_artifact("web_fetch", "absent", 0).artifact_uri;
+    for path in [uri.as_str(), short, &middle, &invalid, &absent, &uri] {
+        let result = registry
+            .execute(
+                "search",
+                &serde_json::json!({
+                    "mode":"grep", "query":"needle", "case_sensitive":false, "path":path
+                }),
+            )
+            .await
+            .unwrap();
+        if path == uri {
+            assert_eq!(result.exit_code, 0, "{}", result.output);
+            assert!(result.output.contains("NEEDLE"));
+        } else {
+            assert_ne!(result.exit_code, 0);
+            if path == absent {
+                assert!(result.output.contains("not retained in this session"));
+            } else {
+                for hint in ["SHA-256", "64", "hex", "copy the complete"] {
+                    assert!(result.output.contains(hint), "{}", result.output);
+                }
+                if path == short {
+                    assert!(result.output.contains("60"));
+                } else if path == middle {
+                    assert!(result.output.contains("52"));
+                }
+            }
+        }
+    }
 }
