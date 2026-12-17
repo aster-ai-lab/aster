@@ -179,7 +179,7 @@
 
             <h1 id="hero-title" aria-label="Aster，让想法落地" data-typing-title>Aster<span class="hero-title-tail"><span class="hero-comma">，</span>让想法落地</span></h1>
             <p class="hero-description">
-              在桌面端切换模型、处理项目文件、安排定时任务，也能在终端里改代码、运行测试。
+              在桌面端读文件、切换模型，把重复工作交给星灵。也能在终端里改代码、运行测试。
             </p>
             <div class="hero-actions">
               <div class="download-dropdown download-dropdown-hero">
@@ -252,7 +252,7 @@
 
               <h2 id="scenarios-title">Aster 桌面端，<br />从对话到执行</h2>
             </div>
-            <p>打开项目，说明要做的事。Aster 可以读取文件、调用已配置的工具，把生成的文件留在工作区，方便你查看和修改。</p>
+            <p>选好项目，在对话里说明要做的事。遇到写入审批，可以先核对目标路径再决定。拒绝操作后，回到原对话说明下一步。</p>
           </div>
 
           <div class="scenario-tabs" id="desktop-tabs" role="tablist" aria-label="Aster 桌面端 任务场景">
@@ -260,6 +260,7 @@
             <button id="tab-workspace" type="button" role="tab" aria-selected="true" aria-controls="panel-workspace">工作区</button>
             <button id="tab-models" type="button" role="tab" aria-selected="false" aria-controls="panel-models" tabindex="-1">模型</button>
             <button id="tab-skills" type="button" role="tab" aria-selected="false" aria-controls="panel-skills" tabindex="-1">技能</button>
+            <button id="tab-spirits" type="button" role="tab" aria-selected="false" aria-controls="panel-spirits" tabindex="-1">星灵</button>
             <button id="tab-tasks" type="button" role="tab" aria-selected="false" aria-controls="panel-tasks" tabindex="-1">定时任务</button>
           </div>
 
@@ -268,7 +269,7 @@
               <div class="scenario-copy">
 
                 <h3>边聊边看，<br />对照项目里的文件</h3>
-                <p>让 Aster 分析运营数据，在对话旁打开原始报告，核对每个结论。需要进一步验证时，可以直接打开终端。</p>
+                <p>问一句“哪些渠道值得继续投入？”，在对话旁打开运营复盘，逐项对照成交额和增速。</p>
                 <ul class="panel-points">
                   <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>向 Aster 提问</li>
                   <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>对照原始文件</li>
@@ -293,7 +294,7 @@
               <div class="scenario-copy">
 
                 <h3>一个对话框，<br />切换不同模型</h3>
-                <p>在设置中管理多个供应商，选择默认模型。回到对话，按任务需要切换模型，为支持的模型调整推理强度。</p>
+                <p>添加自定义连接时，可以把 API Key 存入系统安全存储，或引用环境变量。选好默认模型后，仍能在对话中切换。</p>
                 <ul class="panel-points">
                   <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>配置连接与模型</li>
                   <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>设置默认模型</li>
@@ -339,11 +340,36 @@
               </div>
             </article>
 
+            <article class="scenario-panel" id="panel-spirits" role="tabpanel" aria-labelledby="tab-spirits" tabindex="0">
+              <div class="scenario-copy">
+
+                <h3>为常做的工作，<br />设置专属星灵</h3>
+                <p>让小星跟进项目，让暖阳复核报表。给每个星灵写好职责、关联项目，下次点击侧栏头像就能接着聊。</p>
+                <ul class="panel-points">
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>用 Markdown 编辑职责</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>选择或新建分组</li>
+                  <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>将工作项交给其他星灵</li>
+                </ul>
+              </div>
+              <div class="scenario-visual">
+
+                <figure>
+                  <a href="./screenshots/spirits-light.png" target="_blank" rel="noopener" aria-label="查看星灵管理大图（新窗口）">
+                    <picture>
+                      <source media="(prefers-color-scheme: dark)" srcset="./screenshots/spirits.png" />
+                      <img src="./screenshots/spirits-light.png" alt="Aster 管理星灵，展示不同职责和推荐模板" width="1920" height="1200" loading="lazy" />
+                    </picture>
+                  </a>
+                  <figcaption>星灵 · 真实界面，演示数据</figcaption>
+                </figure>
+              </div>
+            </article>
+
             <article class="scenario-panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0">
               <div class="scenario-copy">
 
                 <h3>交给 Aster，<br />按计划重复执行</h3>
-                <p>每天汇总订单，每周整理项目进度。设好任务和重复时间，保持桌面端运行，每次执行都会创建新对话。</p>
+                <p>写好每周复盘的要求，选定项目和重复时间。保持桌面端运行，到点后 Aster 会在新对话中执行，结果可从运行记录回看。</p>
                 <ul class="panel-points">
                   <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>填写任务说明</li>
                   <li><svg aria-hidden="true" class="icon"><use href="#i-check" /></svg>选择重复时间</li>

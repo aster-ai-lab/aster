@@ -246,8 +246,8 @@ def check_home_page(root):
     tabs = [node for node in nodes if node.attrs.get("role") == "tab"]
     panels = [node for node in nodes if node.attrs.get("role") == "tabpanel"]
     tablists = [node for node in nodes if node.attrs.get("role") == "tablist"]
-    product_tabs = {"desktop-tabs": 4, "tui-tabs": 5}
-    if {node.attrs.get("id") for node in tablists} != set(product_tabs) or len(tabs) != 9 or len(panels) != 9:
+    product_tabs = {"desktop-tabs": 5, "tui-tabs": 5}
+    if {node.attrs.get("id") for node in tablists} != set(product_tabs) or len(tabs) != sum(product_tabs.values()) or len(panels) != sum(product_tabs.values()):
         raise ValueError("homepage must expose Studio and TUI scenario tabs and panels")
     for tablist in tablists:
         group = [node for node in tablist.walk() if node.attrs.get("role") == "tab"]

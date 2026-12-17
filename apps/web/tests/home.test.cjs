@@ -87,7 +87,7 @@ function page(t, { execute = true, reducedMotion = false, platform = 'MacIntel',
 function selectedScenario(ui, id, tablistId = 'desktop-tabs') {
   const tablist = ui.document.getElementById(tablistId);
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
-  assert.equal(tabs.length, tablistId === 'tui-tabs' ? 5 : 4);
+  assert.equal(tabs.length, 5);
   for (const tab of tabs) {
     const selected = tab.id === `tab-${id}`;
     const panel = ui.document.getElementById(tab.getAttribute('aria-controls'));
@@ -141,7 +141,7 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
   assert.equal(document.body.textContent.includes('麒麟'), false);
   assert.ok(document.querySelector('#cli-downloads'));
   assert.match(document.querySelector('.download-group-heading').textContent, /内置 Aster ACP/);
-  assert.equal(document.querySelectorAll('.scenario-panel').length, 9);
+  assert.equal(document.querySelectorAll('.scenario-panel').length, 10);
   for (const panel of document.querySelectorAll('.scenario-panel')) assert.equal(panel.hidden, false);
   assert.equal(document.querySelectorAll('select, iframe, [contenteditable]').length, 0);
   assert.equal(/workbuddy/i.test(document.body.textContent), false);
@@ -158,6 +158,7 @@ test('each Desktop preview links to its corresponding original in both themes', 
     ['desktop-home-light.png', 'desktop-home-bbfd2b11.png'],
     ['workspace-light.png', 'desktop-workspace-08cd22ed.png'],
     ['models-light.png', 'models.png'],
+    ['spirits-light.png', 'spirits.png'],
     ['tasks-light.png', 'tasks.png'],
     ['skills-light.png', 'skills.png'],
   ];
@@ -184,6 +185,7 @@ test('Desktop and TUI use original real captures and all homepage links resolve 
     ['.product-window img[src$="/desktop-home-light.png"]', 'apps/web/public/screenshots/desktop-home-light.png'],
     ['#desktop-panels img[src$="/workspace-light.png"]', 'apps/web/public/screenshots/workspace-light.png'],
     ['#desktop-panels img[src$="/models-light.png"]', 'apps/web/public/screenshots/models-light.png'],
+    ['#desktop-panels img[src$="/spirits-light.png"]', 'apps/web/public/screenshots/spirits-light.png'],
     ['#desktop-panels img[src$="/tasks-light.png"]', 'apps/web/public/screenshots/tasks-light.png'],
     ['#desktop-panels img[src$="/skills-light.png"]', 'apps/web/public/screenshots/skills-light.png'],
     ['#tui img[src$="/tui-home.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/21-fixed-welcome-native.png'],
@@ -192,10 +194,10 @@ test('Desktop and TUI use original real captures and all homepage links resolve 
     ['#tui img[src$="/tui-context.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/26-context-followup.png'],
     ['#tui img[src$="/tui-resume.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/22-resume-popup.png']
   ];
-  assert.equal(document.querySelectorAll('#desktop-panels img').length, 4);
+  assert.equal(document.querySelectorAll('#desktop-panels img').length, 5);
   assert.equal(document.querySelectorAll('#tui-panels img').length, 5);
   const desktopImages = [...document.querySelectorAll('.product-window img, #desktop-panels img')];
-  assert.equal(new Set(desktopImages.map((image) => image.src)).size, 5);
+  assert.equal(new Set(desktopImages.map((image) => image.src)).size, 6);
   for (const [selector, source] of captures) {
     const image = document.querySelector(selector);
     const published = path.join(publicRoot, image.getAttribute('src'));
@@ -221,14 +223,16 @@ test('Desktop and TUI use original real captures and all homepage links resolve 
 test('scenario tabs switch panels and support arrow, Home and End keys', (t) => {
   const ui = page(t);
   selectedScenario(ui, 'workspace');
-  for (const id of ['models', 'skills', 'tasks', 'workspace']) {
+  for (const id of ['models', 'skills', 'spirits', 'tasks', 'workspace']) {
     ui.document.querySelector(`#tab-${id}`).click();
     selectedScenario(ui, id);
   }
+  assert.deepEqual([...ui.document.querySelectorAll('#panel-spirits .replay-step')].map(step => step.textContent),
+    ['新建星灵', '用 Markdown 编辑职责', '选择或新建分组', '在高级设置中关联项目']);
   ui.document.querySelector('#tab-workspace').focus();
   for (const [key, expected] of [
     ['ArrowLeft', 'tasks'], ['ArrowRight', 'workspace'], ['End', 'tasks'],
-    ['Home', 'workspace'], ['ArrowRight', 'models'], ['ArrowRight', 'skills']
+    ['Home', 'workspace'], ['ArrowRight', 'models'], ['ArrowRight', 'skills'], ['ArrowRight', 'spirits']
   ]) {
     assert.equal(ui.key(ui.document.activeElement, key).defaultPrevented, true);
     selectedScenario(ui, expected);

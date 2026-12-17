@@ -103,6 +103,8 @@ SCREENSHOT_FILES = (
     "screenshots/desktop-home-light.png",
     "screenshots/workspace-light.png",
     "screenshots/models-light.png",
+    "screenshots/spirits-light.png",
+    "screenshots/spirits.png",
     "screenshots/tasks-light.png",
     "screenshots/skills-light.png",
     "screenshots/desktop-home-bbfd2b11.png",
