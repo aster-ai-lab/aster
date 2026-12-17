@@ -108,3 +108,15 @@ The macOS and Windows bundled presets now use a packaged towork.acl for agent st
 ### Explicitly not claimed
 
 No paid provider availability, native Windows chat, full formal proof, or replacement release. These builds are local previews. The new Mac preview is signed but has not been submitted for notarization. The Windows installer has a Tauri update signature and no Authenticode signature. The earlier release tag and manifest remain unchanged.
+
+## 2026-12-17 · macOS arm64 DMG replacement
+
+Replaced the v0.7.7 DMG and checksum in kense-labs/towork-releases and kense-labs/towork using ToWork commit 9a20b6d12407548e84ea719618f6f9e6528025f6. GitHub API comparisons verified all 7 public and 8 private asset names and all other digests remained unchanged. The new DMG SHA-256 is `123107387b298b797e87a65f5eff719b46afd0caac971ee428ecd5c3eea9877c`.
+
+Apple accepted both notarizations, app `ce7e39ae-69be-4bef-a5dc-70a98eeb0f3c` and DMG `8af4902e-534f-451d-8a01-da5b80b23cfa`. On macOS 27.2 arm64, anonymous `curl -q -fLsS` downloads from the original public URLs passed `cmp`, `shasum -a 256 -c` and `hdiutil verify`. Both objects passed `codesign --verify --strict`, `xcrun stapler validate` and `spctl -a -vv` with the appropriate object types. Mounted host, ACP and towork.acl matched the signed build byte for byte.
+
+One mounted `ToWork.app/Contents/MacOS/ToWork --new-instance` UI check passed with malformed user ACL, stale project model and missing inherited configuration. The agent menu showed ToWork 9.4.15, the composer showed DeepSeek Flash, and the malformed file remained unchanged.
+
+### Explicitly not claimed
+
+This same-version manual installation leaves the automatic update archive, signature and tag unchanged. The startup test does not establish successful provider inference or full product verification.
