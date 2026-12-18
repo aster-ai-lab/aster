@@ -1,9 +1,5 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/tenant/aster/logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="apps/web/public/tenant/aster/logo-light.png">
-    <img alt="Aster 星标" src="apps/web/public/tenant/aster/logo-light.png" width="144">
-  </picture>
+  <img alt="Aster" src="apps/web/public/tenant/aster/desktop.svg" width="144" height="144">
 
   <h1>Aster</h1>
   <p><strong>终端、桌面与可嵌入的 Agent 执行内核</strong></p>
