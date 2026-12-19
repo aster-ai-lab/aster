@@ -87,7 +87,14 @@ impl AsterCodeAgent {
                 let actual = cwd
                     .canonicalize()
                     .map_err(|_| acp::Error::resource_not_found(None))?;
-                if actual != bound {
+                // Core stores canonical Windows paths without the extended-length prefix.
+                // Re-resolving the saved path would admit a retargeted directory.
+                let matches_bound = actual == bound;
+                #[cfg(windows)]
+                let matches_bound = matches_bound
+                    || actual.as_os_str().as_encoded_bytes().strip_prefix(br"\\?\")
+                        == Some(bound.as_os_str().as_encoded_bytes());
+                if !matches_bound {
                     return Err(acp::Error::resource_not_found(None));
                 }
                 actual

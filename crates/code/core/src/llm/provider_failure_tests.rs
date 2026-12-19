@@ -57,7 +57,29 @@ fn typed_transient_transport_and_stream_drop_errors_are_retryable_provider_failu
         "tcp connect error: Connection refused (os error 61): connection refused",
     ));
     assert!(RetryableProviderFailure::from_error(&refused).is_none());
+    assert!(non_retryable_llm_error_message(&refused).is_some());
 
     let cancelled = anyhow::Error::new(crate::llm::HttpClientError::cancelled("codex request"));
     assert!(RetryableProviderFailure::from_error(&cancelled).is_none());
+}
+
+#[test]
+fn fallback_policy_preserves_transient_errors_and_redacts_hard_failures() {
+    for (message, terminal) in [
+        ("connection reset", false),
+        ("timed out: upstream stalled", false),
+        ("connection refused", true),
+        ("dns error", true),
+    ] {
+        let error = anyhow::Error::new(crate::llm::HttpClientError::transport(
+            "provider request",
+            format!("{message} https://example.test/?key=synthetic-secret"),
+        ))
+        .context("stream setup");
+        let reason = non_retryable_llm_error_message(&error);
+        assert_eq!(reason.is_some(), terminal);
+        if let Some(reason) = reason {
+            assert!(!reason.contains("synthetic-secret"));
+        }
+    }
 }

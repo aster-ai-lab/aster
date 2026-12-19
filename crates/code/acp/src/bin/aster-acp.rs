@@ -27,6 +27,9 @@ struct Args {
     studio_documents: bool,
     reasoning_effort: Option<String>,
     unattended: Option<Unattended>,
+    desktop_catalog: bool,
+    unavailable: Vec<String>,
+    provider_file: Option<String>,
     list_provider_settings: bool,
     configured_models_only: bool,
     workspace_mcp: Option<WorkspaceMcpCommand>,
@@ -57,6 +60,9 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
     let mut reasoning_effort = None;
     let mut engineering_policy = None;
     let mut goal_continuation = None;
+    let mut desktop_catalog = false;
+    let mut unavailable = Vec::new();
+    let mut provider_file = None;
     let mut list_provider_settings = false;
     let mut configured_models_only = false;
     let mut workspace_mcp = None;
@@ -64,6 +70,14 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
         match arg.as_str() {
             "--unattended" => unattended = true,
             "--configured-models-only" => configured_models_only = true,
+            "--desktop-catalog" => desktop_catalog = true,
+            "--unavailable-provider" => {
+                unavailable.push(args.next().context("missing unavailable provider")?)
+            }
+            "--provider-file" => {
+                anyhow::ensure!(provider_file.is_none(), "duplicate provider file command");
+                provider_file = Some(args.next().context("missing provider file action")?);
+            }
             "--list-provider-settings" => list_provider_settings = true,
             "--list-workspace-mcp" => workspace_mcp = Some(WorkspaceMcpCommand::List),
             "--trust-workspace-mcp" => {
@@ -144,7 +158,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: aster-acp [--configured-models-only] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
+                    "Usage: aster-acp [--configured-models-only] [--desktop-catalog] [--unavailable-provider ID] [--provider-file JSON] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
                      \x20      aster-acp --list-workspace-mcp | --trust-workspace-mcp <ID|all> [--cwd DIR]\n\
                      \x20      aster-acp --unattended [--max-execution-ms MS] [--reasoning-effort LEVEL] [--engineering-policy engineering-v1|engineering-v2|engineering-v3|engineering-v4|none] [--goal-continuation|--no-goal-continuation] [--result-file FILE] [--cwd DIR] [--config FILE] [--model provider/model]\n\
                      New interactive sessions use engineering-v4. Unattended defaults to engineering-v1. Explicit goals use bounded continuation.\n\
@@ -207,6 +221,9 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
         studio_documents,
         reasoning_effort,
         unattended,
+        desktop_catalog,
+        unavailable,
+        provider_file,
         list_provider_settings,
         configured_models_only,
         workspace_mcp,
@@ -484,6 +501,23 @@ async fn run() -> Result<()> {
     }
 
     let args = parse_args()?;
+    if let Some(action) = &args.provider_file {
+        anyhow::ensure!(
+            args.unattended.is_none()
+                && args.workspace_mcp.is_none()
+                && !args.list_provider_settings,
+            "conflicting provider operation"
+        );
+        println!(
+            "{}",
+            aster_acp::provider_file(args.config.as_deref(), action)?
+        );
+        return Ok(());
+    }
+    anyhow::ensure!(
+        !args.desktop_catalog || args.unattended.is_none(),
+        "Desktop catalog requires interactive ACP"
+    );
     if let Some(command) = &args.workspace_mcp {
         return run_workspace_mcp_command(&args, command);
     }
@@ -504,12 +538,27 @@ async fn run() -> Result<()> {
     }
     let load_config = || {
         let started = std::time::Instant::now();
-        let loaded = load_launch_config_with_overlays(
-            args.cwd.clone(),
-            args.config.clone(),
-            &args.import_accounts,
-            &args.config_overlays,
-        );
+        let loaded = if args.desktop_catalog {
+            let load = if args.configured_models_only {
+                aster_acp::load_configured_desktop_catalog
+            } else {
+                aster_acp::load_desktop_catalog
+            };
+            load(
+                args.cwd.clone(),
+                args.config.clone(),
+                &args.import_accounts,
+                &args.config_overlays,
+                &args.unavailable,
+            )
+        } else {
+            load_launch_config_with_overlays(
+                args.cwd.clone(),
+                args.config.clone(),
+                &args.import_accounts,
+                &args.config_overlays,
+            )
+        };
         tracing::info!(
             target: "aster_acp::retrieval_phase",
             phase = "config_load",

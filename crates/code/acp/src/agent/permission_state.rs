@@ -112,8 +112,17 @@ impl PermissionPosture {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ComputerApproval {
+    #[default]
+    Unregistered,
+    Interactive,
+    Local,
+}
+
 #[derive(Default)]
 pub(super) struct SessionPermissions {
+    pub(super) computer: ComputerApproval,
     pub(super) posture: PermissionPosture,
     pub(super) denies: Vec<String>,
     pub(super) client_rules: ClientPermissionRules,
@@ -138,6 +147,11 @@ impl SessionPermissions {
             policy = policy.deny(rule);
         }
         if self.posture != PermissionPosture::Plan && !self.research_admission {
+            // Only the registered native tool can hand off to the desktop preview.
+            // Explicit denies still take precedence over this rule.
+            if self.computer == ComputerApproval::Local {
+                policy = policy.allow("computer_use");
+            }
             for rule in &self.client_rules.allow {
                 policy = policy.allow(rule);
             }
@@ -177,6 +191,7 @@ impl LiveSession {
             denies: state.denies.clone(),
             client_rules: state.client_rules.clone(),
             research_admission: state.research_admission,
+            computer: state.computer,
         };
         next.denies.extend(extra_denies);
         let policy = if self.host.knowledge_compile.is_some() {

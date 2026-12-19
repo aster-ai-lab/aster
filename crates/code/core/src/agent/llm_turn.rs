@@ -157,16 +157,18 @@ impl crate::agent::TurnEngine {
         .await;
 
         let llm_start = std::time::Instant::now();
+        let execution_start = state.execution_start();
+        let inference = state.inference_messages();
         let mut response = self
             .call_llm_with_circuit_breaker(LlmCallRequest {
                 turn,
-                messages: &state.messages,
+                messages: &inference,
                 system: augmented_system.as_deref(),
                 tools: &selected_tools,
                 session_id,
                 event_tx,
                 cancel_token,
-                execution_start: state.execution_start(),
+                execution_start,
                 max_execution_time_ms: self.config.max_execution_time_ms,
             })
             .await?;

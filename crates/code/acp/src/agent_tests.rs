@@ -2210,6 +2210,9 @@ fn tui_mappings_cover_cards_catalog_and_questions() {
         .collect();
     assert!(names.iter().any(|name| name.starts_with("codex")));
     assert!(names.iter().any(|name| name.starts_with("grok")));
+    let unselected = catalog.model_state_with("", None);
+    assert!(unselected.current_model_id.0.is_empty());
+    assert_eq!(unselected.available_models.len(), names.len());
     let fallback = catalog.model_state_with("missing/id", Some("low"));
     assert_ne!(fallback.current_model_id.0.as_ref(), "missing/id");
 

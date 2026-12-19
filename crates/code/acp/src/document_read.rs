@@ -262,7 +262,12 @@ impl DocumentBridge {
                                 .await
                                 .context("document host timeout")??;
                                 anyhow::ensure!(
-                                    response.0.get().len() <= TEXT_LIMIT * 8 + 32768,
+                                    response.0.get().len()
+                                        <= if method == crate::computer_use::METHOD {
+                                            crate::computer_use::LIMIT
+                                        } else {
+                                            TEXT_LIMIT * 8 + 32768
+                                        },
                                     "document host response exceeds limit"
                                 );
                                 HostResponse::Ext(serde_json::from_str(response.0.get())?)

@@ -4249,3 +4249,32 @@ fn test_looks_incomplete_multiline_complete() {
         "Here is the summary:\n\n- Fixed the bug in agent.rs\n- All tests pass\n- Build succeeds";
     assert!(!AgentLoop::looks_incomplete(text));
 }
+
+#[test]
+fn computer_use_frame_is_available_once_and_never_in_checkpoint_messages() -> anyhow::Result<()> {
+    let mut state = ExecutionLoopState::new(&[]);
+    let call = crate::llm::ToolCall {
+        id: "test".into(),
+        name: "computer_use".into(),
+        args: serde_json::json!({"action":"observe"}),
+    };
+    let push = |state: &mut ExecutionLoopState| {
+        super::tool_result_runtime::push_tool_result_message(
+            state,
+            &call,
+            "screen",
+            false,
+            vec![crate::llm::Attachment::png(b"fixture".to_vec())],
+            crate::llm::ToolResultTrustV1::WorkspaceData,
+            false,
+        )
+    };
+    push(&mut state);
+    assert!(!serde_json::to_string(&state.messages)?.contains("image/png"));
+    assert!(serde_json::to_string(&*state.inference_messages())?.contains("image/png"));
+    assert!(!serde_json::to_string(&*state.inference_messages())?.contains("image/png"));
+    push(&mut state);
+    state.messages.clear();
+    assert!(state.inference_messages().is_empty());
+    Ok(())
+}

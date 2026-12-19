@@ -24,6 +24,30 @@ fn localized_io_failures_retain_the_existing_hard_failure_policy() {
 }
 
 #[test]
+fn refused_connection_stops_fallback_and_turn_retries() {
+    let source = Wrapped(std::io::Error::new(
+        ErrorKind::ConnectionRefused,
+        "本地化的操作系统错误",
+    ));
+    for context in [None, Some("stream setup")] {
+        let error = anyhow::Error::new(HttpClientError::transport(
+            "HTTP request",
+            render_error_chain(&source),
+        ));
+        let outcome = TransientResetBudget::new().classify_transport_error::<()>(
+            error,
+            &crate::retry::RetryConfig::default(),
+            context,
+        );
+        let crate::retry::AttemptOutcome::Fatal(error) = outcome else {
+            panic!("a refused connection must stop at the transport boundary");
+        };
+        assert!(error.is::<HttpClientError>());
+        assert!(crate::llm::non_retryable_llm_error_message(&error).is_some());
+    }
+}
+
+#[test]
 fn typed_transient_io_failures_remain_retryable() {
     for kind in [ErrorKind::TimedOut, ErrorKind::UnexpectedEof] {
         let source = Wrapped(std::io::Error::new(kind, "本地化的操作系统错误"));

@@ -1042,3 +1042,116 @@ async fn durable_collection_stays_closed_until_the_first_recall() {
     assert!(!memory_dir.join("items").exists());
     session.close().await;
 }
+
+#[tokio::test]
+async fn computer_use_requires_explicit_host_capability() {
+    let root = tempfile::tempdir().unwrap();
+    for enabled in [false, true] {
+        let mut launch = super::tests::test_launch(Some(root.path().join("sessions")));
+        launch.workspace = root.path().into();
+        let agent = AsterCodeAgent::new(launch);
+        let meta = [("aster/computerUse".to_owned(), enabled.into())]
+            .into_iter()
+            .collect();
+        agent
+            .initialize(acp::InitializeRequest::new(acp::ProtocolVersion::V1).meta(Some(meta)))
+            .await
+            .unwrap();
+        assert!(agent.document_bridge().is_none());
+        let opened = agent
+            .new_session(acp::NewSessionRequest::new(root.path()))
+            .await
+            .unwrap();
+        let session = agent
+            .sessions
+            .lock()
+            .await
+            .get(opened.session_id.0.as_ref())
+            .unwrap()
+            .session
+            .clone();
+        let tools = session
+            .presented_tool_definitions("Look at my screen")
+            .unwrap();
+        assert_eq!(tools.iter().any(|t| t.name == "computer_use"), enabled);
+        session.close().await;
+    }
+}
+
+#[tokio::test]
+async fn computer_tool_follows_opt_in_on_the_same_session() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = super::tests::test_launch(Some(root.path().join("sessions")));
+    launch.workspace = root.path().into();
+    let agent = AsterCodeAgent::new(launch);
+    let meta = [("aster/computerUsePerTurn".to_owned(), true.into())]
+        .into_iter()
+        .collect();
+    agent
+        .initialize(acp::InitializeRequest::new(acp::ProtocolVersion::V1).meta(Some(meta)))
+        .await
+        .unwrap();
+    let opened = agent
+        .new_session(acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap();
+    let sessions = agent.sessions.lock().await;
+    let live = sessions.get(opened.session_id.0.as_ref()).unwrap();
+    for enabled in [false, true, true, false, true, false] {
+        agent.sync_computer_tool(live, enabled).unwrap();
+        let tools = live
+            .session
+            .presented_tool_definitions("View my screen")
+            .unwrap();
+        assert_eq!(
+            tools.iter().filter(|t| t.name == "computer_use").count(),
+            usize::from(enabled)
+        );
+    }
+    let session = live.session.clone();
+    drop(sessions);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn computer_use_local_approval_is_scoped_to_active_desktop_steps() {
+    use super::PermissionPosture;
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = super::tests::test_launch(Some(root.path().join("sessions")));
+    launch.workspace = root.path().into();
+    let agent = AsterCodeAgent::new(launch);
+    let meta = [
+        ("aster/computerUsePerTurn".to_owned(), true.into()),
+        ("aster/computerUseLocalApproval".to_owned(), true.into()),
+    ]
+    .into_iter()
+    .collect();
+    agent
+        .initialize(acp::InitializeRequest::new(acp::ProtocolVersion::V1).meta(Some(meta)))
+        .await
+        .unwrap();
+    let opened = agent
+        .new_session(acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap();
+    let live = agent.sessions.lock().await[opened.session_id.0.as_ref()].clone();
+    let policy = || live.permissions.lock().unwrap().policy();
+    let args = serde_json::json!({"action":"observe"});
+    assert!(policy().requires_confirmation("computer_use", &args));
+    agent.sync_computer_tool(&live, true).unwrap();
+    assert!(policy().is_allowed("computer_use", &args));
+    assert!(!policy().is_allowed("computer_use_other", &args));
+    assert!(!policy().is_allowed("write", &serde_json::json!({"file_path":"demo"})));
+    live.set_posture(PermissionPosture::Plan, vec![]).unwrap();
+    assert!(!policy().is_allowed("computer_use", &args));
+    live.set_posture(PermissionPosture::Default, vec![])
+        .unwrap();
+    assert!(policy().is_allowed("computer_use", &args));
+    agent.sync_computer_tool(&live, false).unwrap();
+    assert!(policy().requires_confirmation("computer_use", &args));
+    agent.sync_computer_tool(&live, true).unwrap();
+    live.set_posture(PermissionPosture::Default, vec!["computer_use".into()])
+        .unwrap();
+    assert!(policy().is_denied("computer_use", &args));
+    live.session.close().await;
+}

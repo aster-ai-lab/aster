@@ -119,10 +119,14 @@ pub fn load_logged_in_account() -> Result<Option<CursorAccountImport>> {
     let Some(token) = load_usable_token(&identity)? else {
         return Ok(None);
     };
-    let Some(catalog_text) = read_model_catalog()? else {
-        return Ok(None);
+    let endpoint = account_endpoint();
+    let version = client_version();
+    let cache = if fixture_mode() || std::env::var_os("ASTER_CURSOR_MODELS_FILE").is_some() {
+        None
+    } else {
+        catalog_cache(&identity, &endpoint, &version)
     };
-    let models = parse_model_catalog(&catalog_text)?;
+    let models = load_models(cache, read_model_catalog)?;
     if models.is_empty() {
         return Ok(None);
     }
@@ -135,7 +139,7 @@ pub fn load_logged_in_account() -> Result<Option<CursorAccountImport>> {
 
     let mut headers = std::collections::HashMap::new();
     headers.insert("x-cursor-client-type".to_string(), "cli".to_string());
-    headers.insert("x-cursor-client-version".to_string(), client_version());
+    headers.insert("x-cursor-client-version".to_string(), version);
     headers.insert(
         "x-ghost-mode".to_string(),
         if ghost_mode(&config) { "true" } else { "false" }.to_string(),
@@ -145,7 +149,7 @@ pub fn load_logged_in_account() -> Result<Option<CursorAccountImport>> {
         protocol: Some(ProviderProtocol::Cursor),
         name: PROVIDER_NAME.to_string(),
         api_key: Some(token),
-        base_url: Some(account_endpoint()),
+        base_url: Some(endpoint),
         headers,
         session_id_header: None,
         models,
@@ -523,6 +527,89 @@ fn decode_base64url(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+// Each Desktop workspace launches its own ACP. Share only the short-lived
+// model IDs and labels after checking the current login on every launch.
+fn catalog_cache(
+    identity: &AccountIdentity,
+    endpoint: &str,
+    version: &str,
+) -> Option<(PathBuf, String)> {
+    use sha2::{Digest, Sha256};
+    let account = identity.auth_id.as_ref().or(identity.email.as_ref())?;
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    if !home.is_absolute()
+        || find_on_path("agent")
+            .or_else(|| find_on_path("cursor-agent"))
+            .is_none()
+    {
+        return None;
+    }
+    let key = Sha256::digest(serde_json::to_vec(&(account, endpoint, version)).ok()?);
+    Some((
+        home.join(".aster/cache/cursor-models.json"),
+        format!("{key:x}"),
+    ))
+}
+
+fn load_models(
+    cache: Option<(PathBuf, String)>,
+    query: impl FnOnce() -> Result<Option<String>>,
+) -> Result<Vec<ModelConfig>> {
+    if let Some(models) = cache
+        .as_ref()
+        .and_then(|(path, key)| cached_models(path, key))
+    {
+        return Ok(models);
+    }
+    let Some(raw) = query()? else {
+        return Ok(Vec::new());
+    };
+    let models = parse_model_catalog(&raw)?;
+    if let Some((path, key)) = cache.filter(|_| !models.is_empty()) {
+        let entries: Vec<_> = models
+            .iter()
+            .map(|m| serde_json::json!({"modelId":m.id,"displayName":m.name}))
+            .collect();
+        let body = serde_json::json!({"key":key,"models":entries}).to_string();
+        if body.len() <= MAX_CATALOG_BYTES {
+            let _ = store_catalog(&path, body.as_bytes());
+        }
+    }
+    Ok(models)
+}
+
+fn cached_models(path: &Path, key: &str) -> Option<Vec<ModelConfig>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let age = file.metadata().ok()?.modified().ok()?.elapsed().ok()?;
+    if age >= std::time::Duration::from_secs(300) {
+        return None;
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_CATALOG_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() > MAX_CATALOG_BYTES {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(&raw).ok()?;
+    if value["key"] != key {
+        return None;
+    }
+    let models = models_from_usable_json(&value);
+    (!models.is_empty()).then_some(models)
+}
+
+fn store_catalog(path: &Path, body: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let dir = path.parent().context("missing catalog directory")?;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(body)?;
+    file.persist(path)?;
+    Ok(())
+}
+
 fn read_model_catalog() -> Result<Option<String>> {
     if let Some(explicit) = std::env::var_os("ASTER_CURSOR_MODELS_FILE") {
         if explicit.is_empty() {
@@ -809,6 +896,9 @@ pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
 }
+
+#[cfg(test)]
+mod catalog_tests;
 
 #[cfg(test)]
 mod tests {

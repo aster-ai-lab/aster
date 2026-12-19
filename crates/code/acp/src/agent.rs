@@ -803,6 +803,9 @@ pub struct AsterCodeAgent {
     workspace_admission: aster_core::config::WorkspaceLayerAdmission,
     client_reads_files: std::cell::Cell<bool>,
     client_terminal_markdown: std::cell::Cell<bool>,
+    computer: RefCell<Option<Arc<crate::document_read::DocumentBridge>>>,
+    computer_per_turn: std::cell::Cell<bool>,
+    computer_local_approval: std::cell::Cell<bool>,
     client_english_ui: std::cell::Cell<bool>,
     /// Trusted launcher instructions from initialize, kept separate from the
     /// workspace configuration and applied whenever a session is opened.
@@ -880,6 +883,9 @@ impl AsterCodeAgent {
             workspace_admission: Default::default(),
             client_reads_files: std::cell::Cell::new(false),
             client_terminal_markdown: std::cell::Cell::new(false),
+            computer: RefCell::new(None),
+            computer_per_turn: std::cell::Cell::new(false),
+            computer_local_approval: std::cell::Cell::new(false),
             client_english_ui: std::cell::Cell::new(false),
             client_model_discovery: std::cell::Cell::new(false),
             detected_models: std::sync::RwLock::new(HashMap::new()),
@@ -1009,6 +1015,9 @@ impl AsterCodeAgent {
         if let Some(documents) = self.document_bridge() {
             documents.stop();
         }
+        if let Some(bridge) = self.computer.borrow_mut().take() {
+            bridge.stop();
+        }
         self.client.borrow_mut().take();
     }
 
@@ -1066,6 +1075,9 @@ impl AsterCodeAgent {
     pub fn set_client(&self, conn: Rc<acp::AgentSideConnection>) {
         if let Some(documents) = self.document_bridge() {
             documents.connect(conn.clone());
+        }
+        if let Some(bridge) = self.computer.borrow().as_ref() {
+            bridge.connect(conn.clone());
         }
         // The sampling consent consumer rides the same LocalSet this
         // connection setup runs on (the document-read worker

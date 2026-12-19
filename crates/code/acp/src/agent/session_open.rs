@@ -504,6 +504,63 @@ impl AsterCodeAgent {
         Ok(())
     }
 
+    pub(super) fn text_only_model(&self, id: &str) -> bool {
+        self.launch
+            .config
+            .list_models()
+            .iter()
+            .any(|(provider, model)| {
+                format!("{}/{}", provider.name, model.id) == id
+                    && !model.modalities.input.is_empty()
+                    && !model.modalities.input.iter().any(|input| input == "image")
+            })
+    }
+
+    pub(super) fn sync_computer_tool(&self, live: &LiveSession, enabled: bool) -> acp::Result<()> {
+        if live.host.source_review
+            || live.host.knowledge_compile.is_some()
+            || self.unattended.is_some()
+        {
+            return Ok(());
+        }
+        let bridge = self.computer.borrow();
+        let Some(bridge) = bridge.as_ref() else {
+            return Ok(());
+        };
+        use permission_state::ComputerApproval;
+        let approval = if !enabled {
+            ComputerApproval::Unregistered
+        } else if self.computer_local_approval.get() {
+            ComputerApproval::Local
+        } else {
+            ComputerApproval::Interactive
+        };
+        let mut permissions = live
+            .permissions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if permissions.computer == approval {
+            return Ok(());
+        }
+        let result = if enabled {
+            live.session
+                .register_dynamic_tool(Arc::new(crate::computer_use::ComputerUse {
+                    bridge: bridge.clone(),
+                    session: live.session.session_id().to_owned(),
+                    text_only: self.text_only_model(&live.model_id),
+                    local_approval: approval == ComputerApproval::Local,
+                }))
+        } else {
+            live.session.unregister_dynamic_tool("computer_use")
+        };
+        result.map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        permissions.computer = approval;
+        live.session
+            .set_permission_policy(permissions.policy())
+            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        Ok(())
+    }
+
     pub(super) async fn finish_plugin_tools(
         &self,
         mut live: LiveSession,
@@ -534,6 +591,9 @@ impl AsterCodeAgent {
                             )?,
                         ))
                         .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+                }
+                if !self.computer_per_turn.get() {
+                    self.sync_computer_tool(&live, true)?;
                 }
                 if live.host.user_browser_pane {
                     if let Some(bridge) = self.document_bridge() {

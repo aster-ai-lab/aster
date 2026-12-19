@@ -1180,10 +1180,25 @@ fn convert_messages(messages: &[Message], encrypted_reasoning: &[Option<String>]
                     content,
                     ..
                 } => {
+                    use super::{ToolResultContent, ToolResultContentField};
+                    let output = match content {
+                        ToolResultContentField::Text(text) => json!(text),
+                        ToolResultContentField::Blocks(blocks) => Value::Array(
+                            blocks.iter().map(|block| match block {
+                                ToolResultContent::Text { text } => json!({
+                                    "type": "input_text", "text": text,
+                                }),
+                                ToolResultContent::Image { source } => json!({
+                                    "type": "input_image",
+                                    "image_url": format!("data:{};base64,{}", source.media_type, source.data),
+                                }),
+                            }).collect(),
+                        ),
+                    };
                     out.push(json!({
                         "type": "function_call_output",
                         "call_id": tool_use_id,
-                        "output": content.as_text(),
+                        "output": output,
                     }));
                 }
                 ContentBlock::Image { source } => {

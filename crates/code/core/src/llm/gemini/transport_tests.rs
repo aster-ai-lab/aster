@@ -569,6 +569,49 @@ async fn native_stream_does_not_complete_on_bad_usage_truncation_or_extra_candid
 }
 
 #[tokio::test]
+async fn finished_stream_without_usage_reports_one_terminal_error_but_eof_stays_retryable() {
+    let fixture = Arc::new(Fixture::default());
+    let client = fixture.client();
+    let partial =
+        json!({"candidates":[{"content":{"role":"model","parts":[{"text":"test fragment"}]}}]});
+    let stop = json!({"candidates":[{"finishReason":"STOP"}]});
+    for finished in [true, false] {
+        let mut wire = format!("data: {partial}\n\n");
+        if finished {
+            wire.push_str(&format!("data: {stop}\n\n"));
+        }
+        fixture
+            .replies
+            .lock()
+            .unwrap()
+            .push_back(reply(200, vec![Ok(Bytes::from(wire))]));
+        let mut stream = client
+            .complete_streaming(
+                &[Message::user("hello")],
+                None,
+                &[],
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(stream.recv().await, Some(StreamEvent::TextDelta(text)) if text == "test fragment")
+        );
+        assert!(stream.recv().await.is_none());
+        if finished {
+            let error = client
+                .take_last_stream_error()
+                .expect("terminal Gemini error");
+            assert!(error.downcast_ref::<NonRetryableLlmError>().is_some());
+            assert!(error.downcast_ref::<GeminiError>().is_some());
+            assert!(!error.to_string().contains("test fragment"));
+        }
+        assert!(client.take_last_stream_error().is_none());
+    }
+    assert_eq!(fixture.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn native_retries_only_before_headers_and_preserves_one_logical_request_identity() {
     let fixture = Arc::new(Fixture::default());
     fixture.json(

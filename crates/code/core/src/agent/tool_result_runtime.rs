@@ -160,14 +160,28 @@ impl crate::agent::TurnEngine {
 
 pub(super) fn push_tool_result_message(
     state: &mut ExecutionLoopState,
-    tool_id: &str,
+    tool: &crate::llm::ToolCall,
     output: &str,
     is_error: bool,
     images: Vec<Attachment>,
     trust: ToolResultTrustV1,
     redaction_reviewed: bool,
 ) {
-    if images.is_empty() {
+    let tool_id = &tool.id;
+    if !images.is_empty() && tool.name == "computer_use" {
+        state.desktop_frame = Some((
+            state.messages.len(),
+            Message::tool_result_with_images_and_trust(
+                tool_id,
+                output,
+                &images,
+                is_error,
+                trust,
+                redaction_reviewed,
+            ),
+        ));
+    }
+    if images.is_empty() || tool.name == "computer_use" {
         state.messages.push(Message::tool_result_with_trust(
             tool_id,
             output,

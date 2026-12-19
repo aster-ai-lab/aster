@@ -6,7 +6,8 @@ mod request;
 mod transport;
 
 use super::{HttpClient, LlmConfig};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
 
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
@@ -29,10 +30,20 @@ pub enum GeminiError {
     Metering(#[source] anyhow::Error),
 }
 
-#[derive(Clone)]
 pub(crate) struct GeminiClient {
     config: LlmConfig,
     http: Arc<dyn HttpClient>,
+    last_stream_error: Mutex<Option<oneshot::Receiver<GeminiError>>>,
+}
+
+impl Clone for GeminiClient {
+    fn clone(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            http: Arc::clone(&self.http),
+            last_stream_error: Mutex::default(),
+        }
+    }
 }
 
 impl GeminiClient {
@@ -43,7 +54,11 @@ impl GeminiClient {
     ) -> Self {
         config.headers = headers;
         config.http_override = None;
-        Self { config, http }
+        Self {
+            config,
+            http,
+            last_stream_error: Mutex::default(),
+        }
     }
 
     fn max_tokens(&self) -> usize {

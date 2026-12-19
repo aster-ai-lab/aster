@@ -68,6 +68,26 @@ impl acp::Agent for AsterCodeAgent {
                 );
             }
         };
+        let capability = |key| {
+            args.meta
+                .as_ref()
+                .and_then(|meta| meta.get(key))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        };
+        self.computer_per_turn
+            .set(capability("aster/computerUsePerTurn"));
+        self.computer_local_approval
+            .set(self.computer_per_turn.get() && capability("aster/computerUseLocalApproval"));
+        if (self.computer_per_turn.get() || capability("aster/computerUse"))
+            && self.computer.borrow().is_none()
+        {
+            let bridge = crate::document_read::DocumentBridge::new();
+            if let Some(client) = self.client.borrow().as_ref() {
+                bridge.connect(client.clone());
+            }
+            *self.computer.borrow_mut() = Some(bridge);
+        }
         self.client_model_discovery.set(discovery);
         *self.client_rules.borrow_mut() = rules;
         *self.client_permissions.borrow_mut() = permissions;
@@ -819,17 +839,7 @@ impl acp::Agent for AsterCodeAgent {
             let live = sessions
                 .get(&session_key)
                 .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
-            if self
-                .launch
-                .config
-                .list_models()
-                .iter()
-                .any(|(provider, model)| {
-                    format!("{}/{}", provider.name, model.id) == live.model_id
-                        && !model.modalities.input.is_empty()
-                        && !model.modalities.input.iter().any(|input| input == "image")
-                })
-            {
+            if self.text_only_model(&live.model_id) {
                 return Err(acp::Error::invalid_params()
                     .data("the selected model does not support image input; select an image-capable model"));
             }
@@ -958,6 +968,23 @@ impl acp::Agent for AsterCodeAgent {
         let turn_permit = turn_queue.lock_reserved_with_priority(slot, send_now).await;
         drop(queued_guard);
         let _active_prompt_guard = turn_queue.enter_prompt();
+        // The preceding turn must finish before its tool set can change.
+        if self.computer_per_turn.get() {
+            let enabled = args
+                .meta
+                .as_ref()
+                .and_then(|m| m.get("aster/computerUse"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true);
+            let live = self
+                .sessions
+                .lock()
+                .await
+                .get(&session_key)
+                .cloned()
+                .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?;
+            self.sync_computer_tool(&live, enabled)?;
+        }
         let terminal_user_text = if self.client_terminal_markdown.get()
             && self.unattended.is_none()
             && !resume_interrupted

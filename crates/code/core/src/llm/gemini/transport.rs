@@ -15,6 +15,15 @@ use tokio_util::sync::CancellationToken;
 
 #[async_trait]
 impl LlmClient for GeminiClient {
+    fn take_last_stream_error(&self) -> Option<anyhow::Error> {
+        let mut receiver = self
+            .last_stream_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        receiver.try_recv().ok().map(request_error)
+    }
+
     fn with_output_cap(&self, max_tokens: u32) -> Option<std::sync::Arc<dyn LlmClient>> {
         let max = self.max_tokens().min(max_tokens as usize);
         if max == 0 {
@@ -222,6 +231,11 @@ impl GeminiClient {
         let response = self.send(&url, &body, cancel.clone()).await?;
         let client = self.clone();
         let (sender, receiver) = mpsc::channel(64);
+        let (terminal, error) = tokio::sync::oneshot::channel();
+        *self
+            .last_stream_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
         tokio::spawn(async move {
             let _guard = guard;
             let mut stream = response.byte_stream;
@@ -275,6 +289,14 @@ impl GeminiClient {
                 }
                 if eof {
                     if meter.buffered_bytes() != 0 {
+                        return;
+                    }
+                    // Gemini can send usage after STOP. Only clean EOF confirms its
+                    // absence. Replaying a finished request can bill the user twice.
+                    if meter.meter.finished && !meter.meter.usage_complete && !meter.meter.failed {
+                        let _ = terminal.send(GeminiError::Invalid(
+                            "Gemini finished without usage metadata. Check the provider's streaming configuration.",
+                        ));
                         return;
                     }
                     if let Ok(response) =

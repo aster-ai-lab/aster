@@ -10,6 +10,7 @@ mod agent;
 pub mod approval_learning;
 #[cfg(feature = "svg-png")]
 mod artifact_image;
+mod computer_use;
 mod config;
 #[cfg(feature = "account-import")]
 mod cursor_account;
@@ -42,9 +43,10 @@ mod workspace_browser;
 
 pub use agent::AsterCodeAgent;
 pub use config::{
-    ensure_user_acl, load_launch_config, load_launch_config_with_admission,
-    load_launch_config_with_imports, load_launch_config_with_overlays, load_provider_settings,
-    trust_workspace_mcp, workspace_mcp_declarations, LaunchConfig,
+    ensure_user_acl, load_configured_desktop_catalog, load_desktop_catalog, load_launch_config,
+    load_launch_config_with_admission, load_launch_config_with_imports,
+    load_launch_config_with_overlays, load_provider_settings, provider_file, trust_workspace_mcp,
+    workspace_mcp_declarations, LaunchConfig,
 };
 pub use plugin_selection::PluginSelectionHost;
 

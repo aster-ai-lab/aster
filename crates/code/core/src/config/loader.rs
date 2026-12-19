@@ -678,10 +678,10 @@ pub fn withhold_untrusted_host_authoritative_blocks(
     let trusted_layers = layers
         .iter()
         .filter(|layer| layer.trusted)
-        .map(|layer| layer.acl.as_str())
+        .cloned()
         .collect::<Vec<_>>();
     // A malformed trusted side cannot acquire authority from another layer.
-    let trusted = CodeConfig::from_acl_layers(&trusted_layers).unwrap_or_default();
+    let trusted = CodeConfig::from_catalog_layers(&trusted_layers).unwrap_or_default();
     config.sandbox_network = trusted.sandbox_network;
     config.sandbox_network_allow = trusted.sandbox_network_allow;
     config.providers = trusted.providers;
@@ -759,6 +759,236 @@ fn strip_untrusted_env_calls(doc: &mut aster_acl::Document) -> Vec<String> {
     stripped
 }
 
+fn parse_provider(block: &aster_acl::Block, recover_catalog: bool) -> Result<ProviderConfig> {
+    let provider_name = block.labels.first().cloned().ok_or_else(|| {
+        CodeError::Config(
+            "providers block requires a label (e.g., providers \"openai\" { ... })".into(),
+        )
+    })?;
+
+    let mut provider = ProviderConfig {
+        name: provider_name.clone(),
+        protocol: None,
+        api_key: None,
+        base_url: None,
+        headers: HashMap::new(),
+        session_id_header: None,
+        models: Vec::new(),
+    };
+
+    for (key, value) in &block.attributes {
+        match key.as_str() {
+            "apiKey" | "api_key" => {
+                if let Some(api_key) = acl_string(value) {
+                    provider.api_key = Some(api_key);
+                }
+            }
+            "baseUrl" | "base_url" => {
+                if let Some(base_url) = acl_string(value) {
+                    provider.base_url = Some(base_url);
+                }
+            }
+            "protocol" => {
+                let Some(raw) = acl_string(value) else {
+                    return Err(CodeError::Config(
+                        "providers protocol must be a string".into(),
+                    ));
+                };
+                provider.protocol =
+                    Some(super::ProviderProtocol::parse(&raw).map_err(CodeError::Config)?);
+            }
+            "sessionIdHeader" | "session_id_header" => {
+                if let Some(header) = acl_string(value) {
+                    provider.session_id_header = Some(header);
+                }
+            }
+            "headers" => {
+                provider.headers = acl_string_map(value);
+            }
+            other => {
+                return Err(CodeError::Config(format!(
+                                    "providers attribute `{other}` is not in the closed set protocol, api_key, base_url, session_id_header, headers"
+                                )));
+            }
+        }
+    }
+
+    for model_block in &block.blocks {
+        if model_block.name != "models" {
+            return Err(CodeError::Config(format!(
+                "providers block `{}` is not in the closed set models",
+                model_block.name
+            )));
+        }
+        match parse_provider_model(model_block, &provider) {
+            Ok(model) => provider.models.push(model),
+            Err(_) if recover_catalog => {
+                tracing::warn!(provider = %provider.name, model = ?model_block.labels.first(), "skipping invalid model in catalog");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(provider)
+}
+
+fn parse_provider_model(
+    model_block: &aster_acl::Block,
+    provider: &ProviderConfig,
+) -> Result<ModelConfig> {
+    let model_name = model_block.labels.first().cloned().ok_or_else(|| {
+        CodeError::Config("models block requires a label (e.g., models \"gpt-4\" { ... })".into())
+    })?;
+
+    let mut model = ModelConfig {
+        id: model_name.clone(),
+        name: model_name.clone(),
+        family: String::new(),
+        api_key: None,
+        base_url: None,
+        headers: HashMap::new(),
+        session_id_header: None,
+        attachment: false,
+        reasoning: false,
+        reasoning_control: None,
+        tool_call: true,
+        temperature: true,
+        release_date: None,
+        modalities: ModelModalities::default(),
+        cost: ModelCost::default(),
+        limit: ModelLimit::default(),
+    };
+
+    for (key, value) in &model_block.attributes {
+        match key.as_str() {
+            "name" => {
+                if let Some(s) = acl_string(value) {
+                    model.name = s;
+                }
+            }
+            "family" => {
+                if let Some(s) = acl_string(value) {
+                    model.family = s;
+                }
+            }
+            "apiKey" | "api_key" => {
+                if let Some(api_key) = acl_string(value) {
+                    model.api_key = Some(api_key);
+                }
+            }
+            "baseUrl" | "base_url" => {
+                if let Some(base_url) = acl_string(value) {
+                    model.base_url = Some(base_url);
+                }
+            }
+            "sessionIdHeader" | "session_id_header" => {
+                if let Some(header) = acl_string(value) {
+                    model.session_id_header = Some(header);
+                }
+            }
+            "headers" => {
+                model.headers = acl_string_map(value);
+            }
+            "attachment" => {
+                model.attachment =
+                    acl_bool_attr(model_block, &["attachment"]).unwrap_or(model.attachment);
+            }
+            "reasoning" => {
+                model.reasoning =
+                    acl_bool_attr(model_block, &["reasoning"]).unwrap_or(model.reasoning);
+            }
+            "reasoning_control" | "reasoningControl" => {
+                let declaration = acl_value_to_json(value).ok_or_else(|| {
+                    CodeError::Config("reasoning_control must be an object".into())
+                })?;
+                model.reasoning_control =
+                    Some(serde_json::from_value(declaration).map_err(|error| {
+                        CodeError::Config(format!("invalid reasoning_control: {error}"))
+                    })?);
+            }
+            "toolCall" | "tool_call" => {
+                model.tool_call = acl_bool_attr(model_block, &["toolCall", "tool_call"])
+                    .unwrap_or(model.tool_call);
+            }
+            "temperature" => {
+                model.temperature =
+                    acl_bool_attr(model_block, &["temperature"]).unwrap_or(model.temperature);
+            }
+            "releaseDate" | "release_date" => {
+                if let Some(release_date) = acl_string(value) {
+                    model.release_date = Some(release_date);
+                }
+            }
+            "maxTokens" => {
+                tracing::warn!(
+                    provider = %provider.name,
+                    model = %model.id,
+                    field = "maxTokens",
+                    "Flat ACL model token limit fields are deprecated; use limit = {{ output = ..., context = ... }}"
+                );
+                if let Some(output) = acl_u32(value) {
+                    model.limit.output = output;
+                }
+            }
+            "contextTokens" => {
+                tracing::warn!(
+                    provider = %provider.name,
+                    model = %model.id,
+                    field = "contextTokens",
+                    "Flat ACL model token limit fields are deprecated; use limit = {{ output = ..., context = ... }}"
+                );
+                if let Some(context) = acl_u32(value) {
+                    model.limit.context = context;
+                }
+            }
+            "limit" => {
+                if let Some(output) = acl_object_u32_attr(value, &["output"]) {
+                    model.limit.output = output;
+                }
+                if let Some(context) = acl_object_u32_attr(value, &["context"]) {
+                    model.limit.context = context;
+                }
+            }
+            "modalities" => {
+                if let Some(input) = acl_object_attr(value, &["input"]) {
+                    model.modalities.input = acl_string_list(input);
+                }
+                if let Some(output) = acl_object_attr(value, &["output"]) {
+                    model.modalities.output = acl_string_list(output);
+                }
+            }
+            "cost" => {
+                if let Some(input) = acl_object_f64_attr(value, &["input"]) {
+                    model.cost.input = input;
+                }
+                if let Some(output) = acl_object_f64_attr(value, &["output"]) {
+                    model.cost.output = output;
+                }
+                if let Some(cache_read) = acl_object_f64_attr(value, &["cache_read", "cacheRead"]) {
+                    model.cost.cache_read = cache_read;
+                }
+                if let Some(cache_write) =
+                    acl_object_f64_attr(value, &["cache_write", "cacheWrite"])
+                {
+                    model.cost.cache_write = cache_write;
+                }
+            }
+            other => {
+                return Err(CodeError::Config(format!(
+                                            "models attribute `{other}` is not in the closed set name, family, api_key, base_url, session_id_header, headers, attachment, reasoning, reasoning_control, tool_call, temperature, release_date, maxTokens, contextTokens, limit, modalities, cost"
+                                        )));
+            }
+        }
+    }
+
+    if let Some(control) = &model.reasoning_control {
+        control
+            .validate_protocol(provider.model_protocol(&model))
+            .map_err(CodeError::Config)?;
+    }
+
+    Ok(model)
+}
+
 impl CodeConfig {
     /// Create a new empty configuration
     pub fn new() -> Self {
@@ -825,6 +1055,17 @@ impl CodeConfig {
     /// Parse ordered ACL layers carrying explicit trust classifications.
     /// Untrusted layers cannot evaluate `env(...)` against host environment variables.
     pub fn from_layer_acls(layers: &[LayerAcl]) -> Result<Self> {
+        Self::parse_layers(layers, false)
+    }
+
+    /// Load a runtime catalog, omitting invalid provider or model declarations
+    /// with diagnostics. Syntax, non-catalog blocks and layer admission stay strict.
+    /// Callers must still admit workspace layers and verify the selected model.
+    pub fn from_catalog_layers(layers: &[LayerAcl]) -> Result<Self> {
+        Self::parse_layers(layers, true)
+    }
+
+    fn parse_layers(layers: &[LayerAcl], recover_catalog: bool) -> Result<Self> {
         let mut config = Self::default();
         let mut doc = aster_acl::Document::default();
         for layer in layers {
@@ -1124,253 +1365,13 @@ impl CodeConfig {
                         config.os = Some(OsConfig { address });
                     }
                 }
-                "providers" => {
-                    let provider_name = block.labels.first().cloned().ok_or_else(|| {
-                        CodeError::Config(
-                            "providers block requires a label (e.g., providers \"openai\" { ... })"
-                                .into(),
-                        )
-                    })?;
-
-                    let mut provider = ProviderConfig {
-                        name: provider_name.clone(),
-                        protocol: None,
-                        api_key: None,
-                        base_url: None,
-                        headers: HashMap::new(),
-                        session_id_header: None,
-                        models: Vec::new(),
-                    };
-
-                    for (key, value) in &block.attributes {
-                        match key.as_str() {
-                            "apiKey" | "api_key" => {
-                                if let Some(api_key) = acl_string(value) {
-                                    provider.api_key = Some(api_key);
-                                }
-                            }
-                            "baseUrl" | "base_url" => {
-                                if let Some(base_url) = acl_string(value) {
-                                    provider.base_url = Some(base_url);
-                                }
-                            }
-                            "protocol" => {
-                                let Some(raw) = acl_string(value) else {
-                                    return Err(CodeError::Config(
-                                        "providers protocol must be a string".into(),
-                                    ));
-                                };
-                                provider.protocol = Some(
-                                    super::ProviderProtocol::parse(&raw)
-                                        .map_err(CodeError::Config)?,
-                                );
-                            }
-                            "sessionIdHeader" | "session_id_header" => {
-                                if let Some(header) = acl_string(value) {
-                                    provider.session_id_header = Some(header);
-                                }
-                            }
-                            "headers" => {
-                                provider.headers = acl_string_map(value);
-                            }
-                            other => {
-                                return Err(CodeError::Config(format!(
-                                    "providers attribute `{other}` is not in the closed set protocol, api_key, base_url, session_id_header, headers"
-                                )));
-                            }
-                        }
+                "providers" => match parse_provider(&block, recover_catalog) {
+                    Ok(provider) => config.providers.push(provider),
+                    Err(_) if recover_catalog => {
+                        tracing::warn!(provider = ?block.labels.first(), "skipping invalid provider in model catalog");
                     }
-
-                    // Process nested models blocks
-                    for model_block in &block.blocks {
-                        if model_block.name != "models" {
-                            return Err(CodeError::Config(format!(
-                                "providers block `{}` is not in the closed set models",
-                                model_block.name
-                            )));
-                        }
-                        {
-                            let model_name =
-                                model_block.labels.first().cloned().ok_or_else(|| {
-                                    CodeError::Config(
-                                        "models block requires a label (e.g., models \"gpt-4\" { ... })"
-                                            .into(),
-                                    )
-                                })?;
-
-                            let mut model = ModelConfig {
-                                id: model_name.clone(),
-                                name: model_name.clone(),
-                                family: String::new(),
-                                api_key: None,
-                                base_url: None,
-                                headers: HashMap::new(),
-                                session_id_header: None,
-                                attachment: false,
-                                reasoning: false,
-                                reasoning_control: None,
-                                tool_call: true,
-                                temperature: true,
-                                release_date: None,
-                                modalities: ModelModalities::default(),
-                                cost: ModelCost::default(),
-                                limit: ModelLimit::default(),
-                            };
-
-                            for (key, value) in &model_block.attributes {
-                                match key.as_str() {
-                                    "name" => {
-                                        if let Some(s) = acl_string(value) {
-                                            model.name = s;
-                                        }
-                                    }
-                                    "family" => {
-                                        if let Some(s) = acl_string(value) {
-                                            model.family = s;
-                                        }
-                                    }
-                                    "apiKey" | "api_key" => {
-                                        if let Some(api_key) = acl_string(value) {
-                                            model.api_key = Some(api_key);
-                                        }
-                                    }
-                                    "baseUrl" | "base_url" => {
-                                        if let Some(base_url) = acl_string(value) {
-                                            model.base_url = Some(base_url);
-                                        }
-                                    }
-                                    "sessionIdHeader" | "session_id_header" => {
-                                        if let Some(header) = acl_string(value) {
-                                            model.session_id_header = Some(header);
-                                        }
-                                    }
-                                    "headers" => {
-                                        model.headers = acl_string_map(value);
-                                    }
-                                    "attachment" => {
-                                        model.attachment =
-                                            acl_bool_attr(model_block, &["attachment"])
-                                                .unwrap_or(model.attachment);
-                                    }
-                                    "reasoning" => {
-                                        model.reasoning =
-                                            acl_bool_attr(model_block, &["reasoning"])
-                                                .unwrap_or(model.reasoning);
-                                    }
-                                    "reasoning_control" | "reasoningControl" => {
-                                        let declaration =
-                                            acl_value_to_json(value).ok_or_else(|| {
-                                                CodeError::Config(
-                                                    "reasoning_control must be an object".into(),
-                                                )
-                                            })?;
-                                        model.reasoning_control =
-                                            Some(serde_json::from_value(declaration).map_err(
-                                                |error| {
-                                                    CodeError::Config(format!(
-                                                        "invalid reasoning_control: {error}"
-                                                    ))
-                                                },
-                                            )?);
-                                    }
-                                    "toolCall" | "tool_call" => {
-                                        model.tool_call =
-                                            acl_bool_attr(model_block, &["toolCall", "tool_call"])
-                                                .unwrap_or(model.tool_call);
-                                    }
-                                    "temperature" => {
-                                        model.temperature =
-                                            acl_bool_attr(model_block, &["temperature"])
-                                                .unwrap_or(model.temperature);
-                                    }
-                                    "releaseDate" | "release_date" => {
-                                        if let Some(release_date) = acl_string(value) {
-                                            model.release_date = Some(release_date);
-                                        }
-                                    }
-                                    "maxTokens" => {
-                                        tracing::warn!(
-                                            provider = %provider.name,
-                                            model = %model.id,
-                                            field = "maxTokens",
-                                            "Flat ACL model token limit fields are deprecated; use limit = {{ output = ..., context = ... }}"
-                                        );
-                                        if let Some(output) = acl_u32(value) {
-                                            model.limit.output = output;
-                                        }
-                                    }
-                                    "contextTokens" => {
-                                        tracing::warn!(
-                                            provider = %provider.name,
-                                            model = %model.id,
-                                            field = "contextTokens",
-                                            "Flat ACL model token limit fields are deprecated; use limit = {{ output = ..., context = ... }}"
-                                        );
-                                        if let Some(context) = acl_u32(value) {
-                                            model.limit.context = context;
-                                        }
-                                    }
-                                    "limit" => {
-                                        if let Some(output) =
-                                            acl_object_u32_attr(value, &["output"])
-                                        {
-                                            model.limit.output = output;
-                                        }
-                                        if let Some(context) =
-                                            acl_object_u32_attr(value, &["context"])
-                                        {
-                                            model.limit.context = context;
-                                        }
-                                    }
-                                    "modalities" => {
-                                        if let Some(input) = acl_object_attr(value, &["input"]) {
-                                            model.modalities.input = acl_string_list(input);
-                                        }
-                                        if let Some(output) = acl_object_attr(value, &["output"]) {
-                                            model.modalities.output = acl_string_list(output);
-                                        }
-                                    }
-                                    "cost" => {
-                                        if let Some(input) = acl_object_f64_attr(value, &["input"])
-                                        {
-                                            model.cost.input = input;
-                                        }
-                                        if let Some(output) =
-                                            acl_object_f64_attr(value, &["output"])
-                                        {
-                                            model.cost.output = output;
-                                        }
-                                        if let Some(cache_read) =
-                                            acl_object_f64_attr(value, &["cache_read", "cacheRead"])
-                                        {
-                                            model.cost.cache_read = cache_read;
-                                        }
-                                        if let Some(cache_write) = acl_object_f64_attr(
-                                            value,
-                                            &["cache_write", "cacheWrite"],
-                                        ) {
-                                            model.cost.cache_write = cache_write;
-                                        }
-                                    }
-                                    other => {
-                                        return Err(CodeError::Config(format!(
-                                            "models attribute `{other}` is not in the closed set name, family, api_key, base_url, session_id_header, headers, attachment, reasoning, reasoning_control, tool_call, temperature, release_date, maxTokens, contextTokens, limit, modalities, cost"
-                                        )));
-                                    }
-                                }
-                            }
-
-                            if let Some(control) = &model.reasoning_control {
-                                control
-                                    .validate_protocol(provider.model_protocol(&model))
-                                    .map_err(CodeError::Config)?;
-                            }
-                            provider.models.push(model);
-                        }
-                    }
-
-                    config.providers.push(provider);
-                }
+                    Err(error) => return Err(error),
+                },
                 other => {
                     return Err(CodeError::Config(format!(
                         "ACL block `{other}` is not in the closed set {}",

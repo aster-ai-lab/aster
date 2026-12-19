@@ -28,6 +28,9 @@ use crate::cursor_account;
 #[cfg(feature = "account-import")]
 use crate::grok_account;
 
+mod provider_file;
+pub use provider_file::provider_file;
+
 /// Merged launch identity for the ACP agent process.
 #[derive(Debug, Clone)]
 pub struct LaunchConfig {
@@ -74,9 +77,100 @@ pub fn load_launch_config_with_overlays(
     requested: &[AccountImport],
     overlays: &[PathBuf],
 ) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
+    resolve_launch(workspace, explicit_config, requested, overlays, None, false)
+}
+
+/// Resolve the interactive Desktop catalog. A failed connection is excluded in full,
+/// including any lower layer it overrides. Explicit model choices never fall back.
+pub fn load_desktop_catalog(
+    workspace: PathBuf,
+    explicit_config: Option<PathBuf>,
+    requested: &[AccountImport],
+    overlays: &[PathBuf],
+    unavailable: &[String],
+) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
+    resolve_launch(
+        workspace,
+        explicit_config,
+        requested,
+        overlays,
+        Some(unavailable),
+        false,
+    )
+}
+
+/// Load a desktop-owned ACL whose configured-model selector handles an absent
+/// default. Explicit model pins and withheld workspace defaults still fail closed.
+pub fn load_configured_desktop_catalog(
+    workspace: PathBuf,
+    explicit_config: Option<PathBuf>,
+    requested: &[AccountImport],
+    overlays: &[PathBuf],
+    unavailable: &[String],
+) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
+    resolve_launch(
+        workspace,
+        explicit_config,
+        requested,
+        overlays,
+        Some(unavailable),
+        true,
+    )
+}
+
+fn resolve_launch(
+    workspace: PathBuf,
+    explicit_config: Option<PathBuf>,
+    requested: &[AccountImport],
+    overlays: &[PathBuf],
+    unavailable: Option<&[String]>,
+    configured_only: bool,
+) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
     let (mut config, admission, withheld_orphan) =
         merged_acl(&workspace, explicit_config.as_deref(), requested, overlays)?;
     apply_default_model_env(&mut config)?;
+    if let Some(blocked) = unavailable {
+        let pinned = std::env::var_os("ASTER_DEFAULT_MODEL").is_some_and(|v| !v.is_empty());
+        let original = config.default_model.clone();
+        let preferred = original
+            .as_deref()
+            .and_then(|id| id.split_once('/'))
+            .map(|(provider, _)| provider);
+        config.providers.retain(|p| !blocked.contains(&p.name));
+        for provider in &mut config.providers {
+            let keyless = provider.name == AccountImport::Quark.as_str();
+            let inherited = provider.api_key.as_deref();
+            provider.models.retain(|model| {
+                let key = model.api_key.as_deref().or(inherited);
+                key.map_or(keyless, |v| !v.trim().is_empty())
+            });
+        }
+        config.providers.retain(|p| !p.models.is_empty());
+        if !pinned && withheld_orphan.is_none() && config.default_model_config().is_none() {
+            let fallback = match preferred {
+                Some(id) => config.find_provider(id),
+                None if original.is_none() && config.providers.len() == 1 => {
+                    config.providers.first()
+                }
+                _ => None,
+            };
+            if let Some(p) = fallback {
+                tracing::warn!(provider = %p.name, "using a configured model from the same connection");
+                config.default_model = Some(format!("{}/{}", p.name, p.models[0].id));
+            } else if explicit_config.is_none() || configured_only {
+                // Keep the user's catalog editable without routing a prompt to a different provider.
+                config.default_model = None;
+                return Ok((
+                    LaunchConfig {
+                        workspace,
+                        model_id: String::new(),
+                        config,
+                    },
+                    admission,
+                ));
+            }
+        }
+    }
 
     let model_id = config
         .default_model
@@ -182,7 +276,7 @@ fn merged_acl(
                     acl: layer.acl.clone(),
                 })
                 .collect::<Vec<_>>();
-            let mut config = CodeConfig::from_layer_acls(&layer_acls).map_err(|error| {
+            let mut config = CodeConfig::from_catalog_layers(&layer_acls).map_err(|error| {
                 let sources = layers
                     .iter()
                     .map(|layer| layer.path.display().to_string())
@@ -243,7 +337,7 @@ pub fn workspace_mcp_declarations(
             acl: layer.acl.clone(),
         })
         .collect();
-    let mut config = CodeConfig::from_layer_acls(&layer_acls)
+    let mut config = CodeConfig::from_catalog_layers(&layer_acls)
         .map_err(|error| anyhow!("failed to parse merged Aster ACL: {error}"))?;
     Ok(admit_workspace_layer(&mut config, &layers, workspace)?.workspace_mcp)
 }
@@ -624,12 +718,44 @@ impl LayerSource {
     fn read(kind: LayerKind, path: &Path) -> Result<Self> {
         let acl = read_layer_bounded(path)
             .with_context(|| format!("could not read Aster ACL {}", path.display()))?;
+        check_block_boundaries(&acl)
+            .with_context(|| format!("invalid Aster ACL {}", path.display()))?;
         Ok(Self {
             kind,
             path: path.to_path_buf(),
             acl,
         })
     }
+}
+
+// The general ACL parser supports implicit bodies. A host file must not
+// absorb later declarations into an unfinished provider or model block.
+fn check_block_boundaries(source: &str) -> std::result::Result<(), aster_acl::ParseError> {
+    use aster_acl::{DiagnosticCode, Lexer, ParseError, Token};
+    let mut opens = Vec::new();
+    for token in Lexer::new(source).tokenize() {
+        match token.token {
+            Token::LeftBrace => opens.push(token.span),
+            Token::RightBrace => {
+                opens.pop().ok_or_else(|| {
+                    ParseError::new(
+                        DiagnosticCode::UnexpectedToken,
+                        "Unexpected closing brace",
+                        token.span,
+                    )
+                })?;
+            }
+            _ => {}
+        }
+    }
+    if let Some(span) = opens.pop() {
+        return Err(ParseError::new(
+            DiagnosticCode::UnexpectedEof,
+            "Missing closing brace for block",
+            span,
+        ));
+    }
+    Ok(())
 }
 
 /// Size-bounded, symlink-refusing layer read. A workspace layer is
@@ -760,7 +886,10 @@ fn trusted_default_model(layers: &[LayerSource]) -> Option<String> {
         if !layer.kind.is_trusted() {
             continue;
         }
-        let Ok(parsed) = CodeConfig::from_acl(&layer.acl) else {
+        let Ok(parsed) = CodeConfig::from_catalog_layers(&[aster_core::config::LayerAcl {
+            trusted: true,
+            acl: layer.acl.clone(),
+        }]) else {
             continue;
         };
         if let Some(value) = parsed
@@ -781,7 +910,7 @@ fn withheld_workspace_orphaned_default(layers: &[LayerSource], model_id: &str) -
             acl: layer.acl.clone(),
         })
         .collect::<Vec<_>>();
-    let Ok(mut full) = CodeConfig::from_layer_acls(&layer_acls) else {
+    let Ok(mut full) = CodeConfig::from_catalog_layers(&layer_acls) else {
         return false;
     };
     full.overlay_duplicate_providers();
@@ -1142,6 +1271,50 @@ default_model = "mock/gpt"
         assert_eq!(launch.workspace, dir);
         assert_eq!(launch.model_id, "mock/gpt");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mixed_catalog_isolates_bad_entries_but_rejects_bad_selection_and_policy() {
+        env_locked(|| {
+            std::env::remove_var("ASTER_DEFAULT_MODEL");
+            let dir = hermetic_workspace();
+            let path = dir.path().join("config.acl");
+            let acl = r#"default_model = "good/yes"
+providers "bad" {
+  protocol = "invalid"
+  models "broken" {}
+}
+providers "good" {
+  protocol = "openai"
+  api_key = "fixture"
+  models "bad" { wrong = true }
+  models "yes" {}
+}"#;
+            let load = || load_launch_config(dir.path().to_owned(), Some(path.clone()));
+            std::fs::write(&path, acl).unwrap();
+            let launch = load().unwrap();
+            assert_eq!(launch.model_id, "good/yes");
+            assert_eq!(launch.config.list_models().len(), 1);
+            assert!(launch.config.default_llm_config().is_some());
+            let settings = load_provider_settings(dir.path(), Some(&path), &[], &[]).unwrap();
+            assert_eq!(settings.len(), 1);
+            assert_eq!(settings[0].models[0].id, "yes");
+            let (_home, workspace) = write_user_and_workspace_layers(
+                acl,
+                r#"providers "good" { models "injected" {} }"#,
+            );
+            let admitted = load_launch_config(workspace.path().into(), None).unwrap();
+            assert!(admitted.config.default_llm_config().is_some());
+            assert_eq!(admitted.config.list_models().len(), 1);
+            for bad in ["good/bad", "bad/broken"] {
+                std::fs::write(&path, acl.replace("good/yes", bad)).unwrap();
+                assert!(load().is_err());
+            }
+            for suffix in ["unknown_policy {}", "default_model = [\"unterminated\""] {
+                std::fs::write(&path, format!("{acl}\n{suffix}")).unwrap();
+                assert!(load().is_err());
+            }
+        });
     }
 
     #[test]

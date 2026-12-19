@@ -105,9 +105,10 @@ impl AsterCodeAgent {
         effort_token: Option<&str>,
     ) -> acp::SessionModelState {
         let mut available = self.available_model_infos();
-        let current_id = if available
-            .iter()
-            .any(|info| info.model_id.0.as_ref() == current)
+        let current_id = if current.is_empty()
+            || available
+                .iter()
+                .any(|info| info.model_id.0.as_ref() == current)
         {
             current.to_string()
         } else {

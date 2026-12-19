@@ -299,15 +299,15 @@ pub fn admit_untrusted_layers(
         .canonicalize()
         .unwrap_or_else(|_| repository_root.to_path_buf());
 
-    let trusted_acls: Vec<&str> = layers
+    let trusted_acls: Vec<LayerAcl> = layers
         .iter()
         .filter(|layer| layer.trusted)
-        .map(|layer| layer.acl.as_str())
+        .cloned()
         .collect();
     let trusted = if trusted_acls.is_empty() {
         CodeConfig::default()
     } else {
-        CodeConfig::from_acl_layers(&trusted_acls).unwrap_or_default()
+        CodeConfig::from_catalog_layers(&trusted_acls).unwrap_or_default()
     };
     let mut mcp_servers = trusted.mcp_servers;
     let mut skill_dirs = trusted.skill_dirs;

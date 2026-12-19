@@ -777,3 +777,64 @@ async fn studio_document_read_refuses_credential_files_and_escaping_symlinks_bef
         escape_result.content
     );
 }
+
+#[tokio::test]
+async fn computer_use_verified_steps_keep_separate_host_decisions() -> Result<()> {
+    use aster_core::tools::{Tool, ToolContext};
+    let root = tempfile::tempdir()?;
+    let ctx = ToolContext::new(root.path().to_owned());
+    for (action, input, received, image) in [
+        ("click", true, true, true),
+        ("text", true, true, true),
+        ("click", false, false, false),
+        ("text", true, false, false),
+        ("click", true, true, false),
+    ] {
+        let bridge = DocumentBridge::new();
+        let mut calls = bridge.receiver.lock().unwrap().take().unwrap();
+        let tool = crate::computer_use::ComputerUse {
+            bridge,
+            session: "test".into(),
+            text_only: false,
+            local_approval: true,
+        };
+        let mut args = if action == "click" {
+            json!({"action":action,"x":0.4,"y":0.6})
+        } else {
+            json!({"action":action,"text":"demo"})
+        };
+        let expected = args.clone();
+        args["action"] = json!(format!("{action}_then_observe"));
+        let host = async {
+            let mut steps = vec![(expected, json!({"ok":input}))];
+            if input {
+                steps.push((
+                    json!({"action":"observe"}),
+                    json!({"ok":received,"png":if image { "iVBORw0KGgo=" } else { "invalid" }}),
+                ));
+            }
+            for (step, reply) in steps {
+                let call = calls.recv().await.unwrap();
+                let CallKind::Ext { params, method, .. } = call.kind else {
+                    panic!()
+                };
+                assert_eq!(method, crate::computer_use::METHOD);
+                assert_eq!(params, json!({"sessionId":"test","action":step}));
+                assert!(call.reply.send(Ok(HostResponse::Ext(reply))).is_ok());
+            }
+        };
+        let (output, ()) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::join!(tool.execute(&args, &ctx), host)
+        })
+        .await?;
+        let output = output?;
+        assert_eq!(output.success, image);
+        assert_eq!(output.images.len(), usize::from(image));
+        assert_eq!(output.content.contains("Input delivered"), input);
+        if input && !image {
+            assert!(output.content.contains("Do not repeat"));
+        }
+        assert!(calls.try_recv().is_err());
+    }
+    Ok(())
+}

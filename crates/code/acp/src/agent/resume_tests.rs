@@ -302,6 +302,10 @@ async fn an_empty_new_session_can_resume_without_a_turn() {
         .load_session(acp::LoadSessionRequest::new(id.clone(), root.path()))
         .await
         .unwrap();
+    // Desktop first loads the transcript, then attaches to send the next turn.
+    host.load_session(acp::LoadSessionRequest::new(id.clone(), root.path()))
+        .await
+        .unwrap();
     assert_eq!(
         restored.models.unwrap().current_model_id.0.as_ref(),
         expected_model

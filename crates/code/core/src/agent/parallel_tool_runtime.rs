@@ -92,7 +92,7 @@ impl crate::agent::TurnEngine {
 
             push_tool_result_message(
                 state,
-                &tc.id,
+                tc,
                 &output,
                 normalized.is_error,
                 normalized.images,

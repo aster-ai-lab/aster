@@ -206,7 +206,7 @@ impl crate::agent::TurnEngine {
         }
         push_tool_result_message(
             state,
-            &tool_call.id,
+            tool_call,
             &model_output,
             normalized.is_error,
             normalized.images,

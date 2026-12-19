@@ -8,6 +8,8 @@ const RECENT_TOOL_SIGNATURE_LIMIT: usize = 8;
 
 pub(super) struct ExecutionLoopState {
     pub(super) messages: Vec<Message>,
+    // A desktop frame is only for the next inference, never history or checkpoints.
+    pub(super) desktop_frame: Option<(usize, Message)>,
     pub(super) total_usage: TokenUsage,
     pub(super) tool_calls_count: usize,
     pub(super) verification_reports: Vec<VerificationReport>,
@@ -62,6 +64,24 @@ pub(crate) struct ExecutionSeed {
 }
 
 impl ExecutionLoopState {
+    pub(super) fn inference_messages(&mut self) -> std::borrow::Cow<'_, [Message]> {
+        let Some((index, frame)) = self.desktop_frame.take() else {
+            return std::borrow::Cow::Borrowed(&self.messages);
+        };
+        let Some([ContentBlock::ToolResult { tool_use_id, .. }]) =
+            self.messages.get(index).map(|m| m.content.as_slice())
+        else {
+            return std::borrow::Cow::Borrowed(&self.messages);
+        };
+        if !matches!(frame.content.as_slice(),[ContentBlock::ToolResult{tool_use_id:id,..}] if id==tool_use_id)
+        {
+            return std::borrow::Cow::Borrowed(&self.messages);
+        }
+        let mut messages = self.messages.clone();
+        messages[index] = frame;
+        std::borrow::Cow::Owned(messages)
+    }
+
     /// Convenience constructor with no checkpoint seed. Only used by
     /// unit tests now; production paths go through `new_seeded` (the
     /// resume path threads checkpoint metrics, the normal path passes
@@ -78,6 +98,7 @@ impl ExecutionLoopState {
         let convergence = seed.convergence;
         Self {
             messages: history.to_vec(),
+            desktop_frame: None,
             total_usage: seed.total_usage,
             tool_calls_count: seed.tool_calls_count,
             verification_reports: seed.verification_reports,

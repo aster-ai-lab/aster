@@ -296,6 +296,17 @@ pub(crate) fn non_retryable_llm_error_message(error: &anyhow::Error) -> Option<&
     if let Some(error) = error.downcast_ref::<NonRetryableLlmError>() {
         return Some(error.message.as_str());
     }
+    // Some providers return transport errors directly. Stop both fallback and
+    // whole-turn replay without exposing request URLs in the terminal message.
+    if matches!(
+        error.downcast_ref::<crate::llm::HttpClientError>(),
+        Some(crate::llm::HttpClientError::Transport { .. })
+    ) && RetryableProviderFailure::from_error(error).is_none()
+    {
+        return Some(
+            "Cannot connect to the model provider. Check the API base URL and network connection.",
+        );
+    }
     error
         .downcast_ref::<crate::retry::RetryExhaustedError>()
         .map(crate::retry::RetryExhaustedError::non_retryable_message)

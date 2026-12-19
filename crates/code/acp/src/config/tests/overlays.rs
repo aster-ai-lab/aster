@@ -122,3 +122,87 @@ fn bad_overlay_inputs_are_refused_without_rewriting_configuration() {
         }
     });
 }
+
+#[test]
+fn desktop_recovers_only_within_the_same_provider() {
+    env_locked(|| {
+        std::env::remove_var("ASTER_DEFAULT_MODEL");
+        let dir = hermetic_workspace();
+        let path = dir.path().join("mixed.acl");
+        std::fs::write(
+            &path,
+            r#"default_model = "one/removed"
+providers "two" { api_key = "test" models "other" {} }
+providers "one" { api_key = "test" models "bad" { api_key = "" } models "ok" {} }"#,
+        )
+        .unwrap();
+        let load = |blocked: &[String]| {
+            load_desktop_catalog(dir.path().into(), Some(path.clone()), &[], &[], blocked)
+        };
+        let (launch, _) = load(&["two".into()]).unwrap();
+        assert_eq!(launch.model_id, "one/ok");
+        assert_eq!(launch.config.list_models().len(), 1);
+        assert!(load(&["one".into()]).is_err());
+        std::env::set_var("ASTER_DEFAULT_MODEL", "one/removed");
+        assert!(load(&[]).is_err());
+    });
+}
+
+#[test]
+fn desktop_user_catalog_keeps_other_connections_selectable_without_auto_switching() {
+    env_locked(|| {
+        std::env::remove_var("ASTER_DEFAULT_MODEL");
+        let (_user, workspace) = write_user_and_workspace_layers(
+            r#"default_model = "missing/old"
+providers "missing" { api_key = "" models "old" {} }
+providers "ready" { api_key = "test" models "valid" {} }"#,
+            "",
+        );
+        let load = |blocked: &[String]| {
+            load_desktop_catalog(workspace.path().into(), None, &[], &[], blocked)
+        };
+        let (launch, _) = load(&[]).unwrap();
+        assert!(launch.model_id.is_empty());
+        assert!(launch.config.default_model.is_none());
+        assert_eq!(launch.config.list_models().len(), 1);
+        assert!(launch.config.find_provider("ready").is_some());
+        let (empty, _) = load(&["ready".into()]).unwrap();
+        assert!(empty.model_id.is_empty());
+        assert!(empty.config.list_models().is_empty());
+        std::env::set_var("ASTER_DEFAULT_MODEL", "missing/old");
+        assert!(load(&[]).is_err());
+    });
+}
+
+#[test]
+fn configured_desktop_file_allows_selection_without_inheriting_a_broken_default() {
+    env_locked(|| {
+        std::env::remove_var("ASTER_DEFAULT_MODEL");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("towork.acl");
+        std::fs::write(
+            &path,
+            r#"default_model = "missing/old"
+providers "missing" { api_key = "" models "old" {} }
+providers "ready" { api_key = "test" models "valid" {} }"#,
+        )
+        .unwrap();
+        let load = |blocked: &[String]| {
+            load_configured_desktop_catalog(
+                dir.path().into(),
+                Some(path.clone()),
+                &[],
+                &[],
+                blocked,
+            )
+        };
+        let (launch, _) = load(&[]).unwrap();
+        assert!(launch.model_id.is_empty());
+        assert!(launch.config.find_provider("missing").is_none());
+        assert!(launch.config.find_provider("ready").is_some());
+        let (empty, _) = load(&["ready".into()]).unwrap();
+        assert!(empty.config.list_models().is_empty());
+        std::env::set_var("ASTER_DEFAULT_MODEL", "missing/old");
+        assert!(load(&[]).is_err());
+    });
+}
