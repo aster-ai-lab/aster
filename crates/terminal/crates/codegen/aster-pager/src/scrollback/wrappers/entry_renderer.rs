@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use crate::appearance::AppearanceConfig;
@@ -226,19 +226,15 @@ impl<'a> EntryRenderer<'a> {
     fn render_group_header(&self, area: Rect, buf: &mut Buffer) {
         use crate::scrollback::state::verb_group::GroupHeaderLabel;
 
-        let layout_cfg = &self.appearance().scrollback.layout;
-        let accent_w = if self.hide_accent {
-            0
-        } else {
-            HorizontalLayout::ACCENT
-        };
-        let [accent_area, _left_pad, content_area, _right_pad] = Layout::horizontal([
-            Constraint::Length(accent_w),
-            Constraint::Length(layout_cfg.block_pad_left),
-            Constraint::Min(1),
-            Constraint::Length(layout_cfg.block_pad_right),
-        ])
-        .areas(area);
+        let HorizontalLayout {
+            accent: accent_area,
+            content: content_area,
+            ..
+        } = HorizontalLayout::for_entry(
+            area,
+            &self.appearance().scrollback.layout,
+            self.hide_accent,
+        );
 
         let bg = self.theme.bg_base;
 
@@ -309,7 +305,24 @@ impl<'a> EntryRenderer<'a> {
         buf.set_line_safe_bidi(content_area.x, content_area.y, &line, content_area.width);
     }
 
-    /// Get the chrome width (accent + padding) for this renderer's appearance.
+    fn pane_width(&self, width: u16) -> u16 {
+        let (accent, left, right) = HorizontalLayout::gutters(
+            width,
+            &self.appearance().scrollback.layout,
+            self.hide_accent,
+        );
+        width
+            .saturating_sub(accent)
+            .saturating_sub(left)
+            .saturating_sub(right)
+    }
+
+    fn message_width(&self, width: u16) -> u16 {
+        let pane = self.pane_width(width);
+        pane.saturating_sub(self.timestamp_reserved(pane))
+    }
+
+    /// Configured chrome width before the fullscreen narrow-viewport adjustment.
     ///
     /// When [`Self::hide_accent`] is set the accent column is reclaimed, so chrome is just the block pads (typically zeroed in minimal mode).
     pub fn chrome_width(&self) -> u16 {
@@ -358,9 +371,7 @@ impl<'a> EntryRenderer<'a> {
         if self.thinking_hidden() {
             return 0;
         }
-        let content_width = width
-            .saturating_sub(self.chrome_width())
-            .saturating_sub(self.timestamp_reserved(width.saturating_sub(self.chrome_width())));
+        let content_width = self.message_width(width);
         self.entry
             .ensure_truncated_height_cached(content_width, self.appearance(), self.cwd)
     }
@@ -389,9 +400,7 @@ impl<'a> EntryRenderer<'a> {
         if self.thinking_hidden() {
             return 0;
         }
-        let content_width = width
-            .saturating_sub(self.chrome_width())
-            .saturating_sub(self.timestamp_reserved(width.saturating_sub(self.chrome_width())));
+        let content_width = self.message_width(width);
         let content_lines = self.estimate_content_lines(content_width);
         // `inline_media_rows` (in `assemble_height`) covers trailing tool media.
         // `estimate_extra_rows` adds the Mermaid treatment rows (one affordance row or fallback caption per diagram)
@@ -436,9 +445,7 @@ impl<'a> EntryRenderer<'a> {
     /// The forward ([`rendered_row_of_logical_line`]) and inverse ([`logical_line_of_rendered_row`]) derive from one
     /// predicate and can't drift. They still occupy rows, so the full-enumeration index is used.
     pub(crate) fn logical_line_start_rows(&self, width: u16) -> (Vec<u16>, u16) {
-        let content_width = width
-            .saturating_sub(self.chrome_width())
-            .saturating_sub(self.timestamp_reserved(width.saturating_sub(self.chrome_width())));
+        let content_width = self.message_width(width);
         // Compute vpad and populate the cache before borrowing the cached output
         // `ensure_cached` takes the RefCell mutably on a miss, so the `Ref` from `cached_output_ref` must come after it
         let ctx = self
@@ -549,7 +556,7 @@ pub(crate) fn group_header_chrome_prefix_width() -> u16 {
 /// Fill a region with background-styled spaces so the frame owns these cells;
 /// the cell diff won't repaint an unowned cell, so a stale glyph would persist.
 fn fill_bg_spaces(buf: &mut Buffer, rect: Rect, bg: ratatui::style::Color) {
-    let style = Style::default().bg(bg);
+    let style = Style::reset().bg(bg);
     for y in rect.y..rect.bottom() {
         for x in rect.x..rect.right() {
             if let Some(cell) = buf.cell_mut((x, y)) {
@@ -565,9 +572,7 @@ impl Renderable for EntryRenderer<'_> {
         if self.thinking_hidden() {
             return 0;
         }
-        let content_width = width
-            .saturating_sub(self.chrome_width())
-            .saturating_sub(self.timestamp_reserved(width.saturating_sub(self.chrome_width())));
+        let content_width = self.message_width(width);
         // Use cached output for height calculation
         // The is_selected flag only affects styling (e.g., UserPrompt prefix color), not line count
         // The non-selected cached output therefore gives the correct height
@@ -579,8 +584,7 @@ impl Renderable for EntryRenderer<'_> {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        let chrome = self.chrome_width();
-        if area.width < chrome + 1 || area.height == 0 || self.thinking_hidden() {
+        if self.pane_width(area.width) == 0 || area.height == 0 || self.thinking_hidden() {
             return;
         }
 
@@ -612,21 +616,16 @@ impl Renderable for EntryRenderer<'_> {
             (area, self.skip_rows)
         };
 
-        let layout_cfg = &self.appearance().scrollback.layout;
-        // Minimal (`hide_accent`): reclaim the accent column so content is flush-left
-        // Fullscreen keeps the 1-col gutter even when a block has no painted accent (so columns stay aligned across entry types)
-        let accent_w = if self.hide_accent {
-            0
-        } else {
-            HorizontalLayout::ACCENT
-        };
-        let [accent_area, left_pad, content_area, right_pad] = Layout::horizontal([
-            Constraint::Length(accent_w),
-            Constraint::Length(layout_cfg.block_pad_left),
-            Constraint::Min(1),
-            Constraint::Length(layout_cfg.block_pad_right),
-        ])
-        .areas(area);
+        let HorizontalLayout {
+            accent: accent_area,
+            content: content_area,
+            left_padding: left_pad,
+            right_padding: right_pad,
+        } = HorizontalLayout::for_entry(
+            area,
+            &self.appearance().scrollback.layout,
+            self.hide_accent,
+        );
 
         // Build context directly: we only need it for background/accent decisions, not the output
         // This avoids a full block.output() call (including syntax highlighting for edit blocks) that was previously thrown away
@@ -842,17 +841,20 @@ impl Renderable for EntryRenderer<'_> {
             && let Some(ts) = self.entry.created_at
         {
             let first_content_y = content_area.y + if vpad_top_visible { 1 } else { 0 };
-            // Check if mouse is hovering the timestamp zone (rightmost 10 cols of the first content row)
             let ts_hovered = self.mouse_pos.is_some_and(|(mx, my)| {
                 my == first_content_y
-                    && mx >= content_area.x + content_area.width.saturating_sub(10)
-                    && mx < content_area.x + content_area.width
+                    && mx >= content_area.x + text_width
+                    && mx < content_area.right()
             });
-            let ts_str = if ts_hovered {
-                ts.format("  %H:%M:%S | %b %d").to_string()
-            } else {
-                ts.format("  %-I:%M %p").to_string()
-            };
+            // The expanded date may borrow unused space, but must not cover the first line.
+            let ts_str = ts_hovered
+                .then(|| ts.format("  %H:%M:%S | %b %d").to_string())
+                .filter(|expanded| {
+                    output.lines.first().is_some_and(|line| {
+                        line.content.width() + expanded.len() <= usize::from(content_area.width)
+                    })
+                })
+                .unwrap_or_else(|| ts.format("  %-I:%M %p").to_string());
             let ts_width = ts_str.len() as u16;
             if content_area.width > ts_width + 1 && first_content_y < max_row {
                 let ts_x = content_area.x + content_area.width - ts_width;
@@ -908,6 +910,10 @@ impl Renderable for EntryRenderer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "entry_renderer_gutter_tests.rs"]
+mod gutter_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1349,8 +1355,7 @@ mod tests {
         let entry = ScrollbackEntry::new(RenderBlock::user_prompt("hi"));
         let renderer = EntryRenderer::new(&entry, &theme);
 
-        // Short timestamp "h:mm AM" is 7-8 chars; code requires content_width > ts_width + 1.
-        // Width 12: chrome (5 actual) leaves content_width 7, just barely not enough for the 8-char timestamp plus 1
+        // Even after reclaiming the spare padding the clock would squeeze the text.
         let width: u16 = 12;
         let height = renderer.desired_height(width);
         let area = Rect::new(0, 0, width, height);

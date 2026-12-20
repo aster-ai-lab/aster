@@ -406,6 +406,23 @@ impl AsterCodeAgent {
                     .await;
                 }
             }
+            AgentEvent::CompletionGateContinued {
+                turn,
+                observation_digests,
+                gate_continuation_count,
+            } => {
+                self.emit_xai_session_update(
+                    session_id,
+                    serde_json::json!({
+                        "sessionUpdate": "completion_gate_continued",
+                        "reason": "external_observation",
+                        "turn": turn,
+                        "observation_digests": observation_digests,
+                        "gate_continuation_count": gate_continuation_count,
+                    }),
+                )
+                .await;
+            }
             AgentEvent::AutoCompact {
                 phase,
                 tokens_used,

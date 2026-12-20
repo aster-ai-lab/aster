@@ -1364,7 +1364,12 @@ pub(super) fn dispatch_send_prompt_submission(
 /// Bash commands go through the same enqueue/drain pipeline as normal prompts, just with `QueueEntryKind::BashCommand`. No scrollback block is pushed here; the execute block from the shell IS the visual entry.
 pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> Vec<Effect> {
     if app.is_aster {
-        app.show_toast("Direct shell commands are unavailable with the Code backend.");
+        let message = "Direct shell commands are unavailable with the Code backend.";
+        let narrow = app.active_agent().is_some_and(|agent| {
+            let width = usize::from(agent.last_terminal_size.0);
+            width > 0 && width < message.len() + 6
+        });
+        app.show_toast(if narrow { "Shell disabled" } else { message });
         return vec![];
     }
     if app.active_reconnect_pending() {
@@ -1380,6 +1385,8 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
     let Some(agent) = app.agents.get_mut(&id) else {
         return vec![];
     };
+    // A rejected command must retain its mode so retry cannot send it as chat.
+    agent.prompt_input_mode = crate::app::agent_view::PromptInputMode::Normal;
     // Submitting a bash command retires any edit-contextual ephemeral tip.
     agent.ephemeral_tip.clear_on_submit();
     agent.release_hook_block_hold();

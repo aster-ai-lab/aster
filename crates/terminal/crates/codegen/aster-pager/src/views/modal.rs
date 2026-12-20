@@ -925,45 +925,78 @@ pub fn render_cancel_turn_panel(
     }
     let content_x = area.x + 3;
     let content_w = area.width.saturating_sub(5) as usize;
-    let mut y = area.y + 1;
+    // Keep the running count and all choices when the inline viewport is shallow.
+    let grid = area.height <= 5 && content_w >= 2 * (6 + "Always continue".len()) + 3;
+    let option_rows = if grid {
+        2
+    } else {
+        CancelTurnChoice::ALL.len() as u16
+    };
+    let spare = area.height.saturating_sub(option_rows);
+    let mut y = area.y + u16::from(spare >= 4);
     let title_style = Style::default()
         .fg(theme.accent_user)
         .add_modifier(Modifier::BOLD);
-    buf.set_line(
-        content_x,
-        y,
-        &Line::from(Span::styled(
-            "Subagents are still running. Stop them?",
-            title_style,
-        )),
-        content_w as u16,
-    );
-    y += 1;
-    if y >= area.bottom() {
-        return;
+    let full_title = "Subagents are still running. Stop them?";
+    let show_count = (spare > 1 && content_w >= full_title.len()) || (grid && spare == 1);
+    if spare > 0 && !(grid && spare == 1) {
+        let title = if show_count {
+            full_title.to_owned()
+        } else {
+            format!(
+                "Stop {} subagent{}?",
+                state.running_count,
+                if state.running_count == 1 { "" } else { "s" }
+            )
+        };
+        buf.set_line(
+            content_x,
+            y,
+            &Line::from(Span::styled(title, title_style)),
+            content_w as u16,
+        );
+        y += 1;
     }
-    let count_text = if state.running_count == 1 {
-        "1 subagent running".to_string()
+    if show_count {
+        let count_text = if state.running_count == 1 {
+            "1 subagent running".to_string()
+        } else {
+            format!("{} subagents running", state.running_count)
+        };
+        buf.set_line(
+            content_x,
+            y,
+            &Line::from(Span::styled(count_text, Style::default().fg(theme.gray))),
+            content_w as u16,
+        );
+        y += 1;
+    }
+    y += u16::from(spare >= 3);
+    let option_width = if grid { (content_w - 3) / 2 } else { content_w };
+    // The mouse handler maps each rectangle's index directly to a choice.
+    let first = if grid {
+        0
     } else {
-        format!("{} subagents running", state.running_count)
+        (state.active_idx.min(CancelTurnChoice::ALL.len() - 1) + 1)
+            .saturating_sub(usize::from(area.height))
     };
-    buf.set_line(
-        content_x,
-        y,
-        &Line::from(Span::styled(count_text, Style::default().fg(theme.gray))),
-        content_w as u16,
-    );
-    y += 2;
-    for (i, choice) in CancelTurnChoice::ALL.iter().enumerate() {
+    button_rects.resize(first, Rect::default());
+    for (i, choice) in CancelTurnChoice::ALL.iter().enumerate().skip(first) {
+        let (row, x) = if grid {
+            (i / 2, content_x + ((i % 2) * (option_width + 3)) as u16)
+        } else {
+            (i - first, content_x)
+        };
+        let y = y + row as u16;
         if y >= area.y + area.height {
             break;
         }
         let is_cursor = i == state.active_idx;
         let row_bg = theme.bg_light;
         let row_rect = Rect {
-            x: content_x.saturating_sub(1),
+            x: x.saturating_sub(1),
             y,
-            width: content_w as u16 + 2,
+            width: option_width as u16 + 2,
             height: 1,
         };
         buf.set_style(row_rect, Style::default().bg(row_bg));
@@ -990,14 +1023,20 @@ pub fn render_cancel_turn_panel(
             });
         let line = Line::from(vec![
             Span::styled(format!("{num} "), num_style),
-            Span::styled(format!("({marker}) "), marker_style),
+            Span::styled(
+                if option_width >= 6 + "Always continue".len() {
+                    format!("({marker}) ")
+                } else {
+                    String::new()
+                },
+                marker_style,
+            ),
             Span::styled(choice.label(), label_style),
         ]);
-        buf.set_line(content_x, y, &line, content_w as u16);
+        buf.set_line(x, y, &line, option_width as u16);
         if is_cursor && focused {
             buf.set_style(row_rect, theme.selection_overlay());
         }
-        y += 1;
     }
     if !focused {
         crate::render::color::recede_area(buf, area, theme.bg_light, 0.66);
@@ -1099,8 +1138,8 @@ pub fn render_doc_picker_overlay(
     theme: &Theme,
 ) {
     use super::modal_window::{
-        self as mw, ModalSizing, ModalWindowConfig, Shortcut, footer_lines_with_tip_gap,
-        render_centered_tip_footer, split_content_for_tip_footer,
+        self as mw, ModalSizing, ModalWindowConfig, Shortcut, render_centered_tip_footer,
+        split_content_for_tip_footer,
     };
     use super::picker::{self, PickerEntry, PickerRow};
     let filtered: Vec<_> = if state.query().is_empty() {
@@ -1117,23 +1156,27 @@ pub fn render_doc_picker_overlay(
     };
     let non_sel = vec![false; filtered.len()];
     let mut picker_shortcuts: Vec<Shortcut<'_>> = vec![
-        Shortcut {
-            label: "\u{2191}/\u{2193} nav",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "Enter select",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: mw::footer_key::ENTER,
         },
         Shortcut {
-            label: "Esc close",
-            clickable: false,
-            id: 0,
+            label: if state.query().is_empty() {
+                "Esc close"
+            } else {
+                "Esc clear"
+            },
+            clickable: true,
+            id: mw::footer_key::ESC,
         },
     ];
-    mw::push_vim_nav_search_hint(&mut picker_shortcuts, state.search_active);
+    if filtered.is_empty() {
+        picker_shortcuts.retain(|s| s.id == mw::footer_key::ESC);
+    }
+    mw::push_vim_search_button(&mut picker_shortcuts, state.search_active);
     let base_sizing = ModalSizing {
         width_pct: 0.70,
         max_width: 120,
@@ -1144,12 +1187,11 @@ pub fn render_doc_picker_overlay(
         footer_lines: 2,
     }
     .with_compact(compact);
-    let sizing = ModalSizing {
-        footer_lines: footer_lines_with_tip_gap(area, &base_sizing, &picker_shortcuts),
-        ..base_sizing
-    };
+    let sizing = base_sizing
+        .fit_picker(area, &picker_shortcuts)
+        .reserve_body(area, &mut picker_shortcuts, 4);
     let modal_config = ModalWindowConfig {
-        title: "How-to Guides",
+        title: sizing.fit_title(area, "How-to Guides", "Guides"),
         tabs: None,
         shortcuts: &picker_shortcuts,
         sizing,
@@ -1158,7 +1200,11 @@ pub fn render_doc_picker_overlay(
     let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, theme) else {
         return;
     };
-    let (picker_area, tip_area) = split_content_for_tip_footer(mca.content);
+    let (picker_area, tip_area) = if mca.content.height < 5 || mca.content.width < 30 {
+        (mca.content, None)
+    } else {
+        split_content_for_tip_footer(mca.content)
+    };
     if let Some(tip_rect) = tip_area {
         let docs_path = crate::util::display_user_grok_path(DOCS_USER_GUIDE_REL);
         let tip_line = fit_docs_ask_grok_tip(&docs_path, tip_rect.width as usize);
@@ -1166,7 +1212,7 @@ pub fn render_doc_picker_overlay(
     }
     const NARROW_THRESHOLD: u16 = 70;
     let narrow = picker_area.width < NARROW_THRESHOLD;
-    let desc_slices: Vec<Vec<&str>> = if narrow {
+    let desc_slices: Vec<Vec<&str>> = if narrow && picker_area.width >= 24 {
         filtered
             .iter()
             .map(|(_, e)| vec![e.description.as_str()])
@@ -1229,15 +1275,12 @@ pub fn render_doc_viewer_overlay(
     theme: &Theme,
 ) {
     let doc_shortcuts = [
-        super::modal_window::Shortcut {
-            label: "\u{2191}/\u{2193} scroll",
-            clickable: false,
-            id: 0,
-        },
+        super::modal_window::Shortcut::UP,
+        super::modal_window::Shortcut::DOWN,
         super::modal_window::Shortcut {
             label: "Esc back",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: super::modal_window::footer_key::ESC,
         },
     ];
     render_doc_viewer_overlay_with_shortcuts(
@@ -1268,41 +1311,48 @@ pub fn render_doc_viewer_overlay_with_shortcuts(
     shortcuts: &[super::modal_window::Shortcut<'_>],
 ) {
     use ratatui::widgets::{Paragraph, Widget, Wrap};
+    let mut sizing = super::modal_window::ModalSizing {
+        width_pct: 0.80,
+        max_width: 120,
+        min_width: 44,
+        v_margin: 4,
+        h_pad: 2,
+        v_pad: 1,
+        footer_lines: 2,
+    }
+    .with_compact(compact)
+    .fit_picker(area, shortcuts);
+    // Leave room for a Markdown heading, its separator and the first paragraph.
+    if area.height < 2 + sizing.v_pad + sizing.footer_lines + 4 {
+        sizing.v_pad = 0;
+        sizing.footer_lines = super::modal_window::predict_shortcut_rows(area, &sizing, shortcuts);
+    }
+    let all_lines = markdown_modal_lines(content, sizing.content_width(area), cached_lines);
+    sizing = sizing.fit_body_rows(area, all_lines.len().max(3));
     let modal_config = super::modal_window::ModalWindowConfig {
-        title,
+        title: sizing.fit_title(area, title, "Guide"),
         tabs: None,
-        shortcuts,
-        sizing: super::modal_window::ModalSizing {
-            width_pct: 0.80,
-            max_width: 120,
-            min_width: 44,
-            v_margin: 4,
-            h_pad: 2,
-            v_pad: 1,
-            footer_lines: 2,
-        }
-        .with_compact(compact),
+        shortcuts: &[],
+        sizing,
         fold_info: None,
     };
     if let Some(super::modal_window::ModalContentArea {
         content: content_area,
+        footer,
         ..
     }) = super::modal_window::render_modal_window(buf, area, window, &modal_config, theme)
     {
-        let w = content_area.width;
-        let needs_reparse = cached_lines
-            .as_ref()
-            .is_none_or(|(cached_w, _)| *cached_w != w);
-        if needs_reparse {
-            let mc = crate::scrollback::blocks::markdown_content::MarkdownContent::new(content);
-            let output = mc.output(w as usize);
-            let lines: Vec<ratatui::text::Line<'static>> =
-                output.lines.into_iter().map(|b| b.content).collect();
-            *cached_lines = Some((w, lines));
-        }
-        let all_lines = &cached_lines.as_ref().unwrap().1;
         let max_scroll = all_lines.len().saturating_sub(content_area.height as usize);
         *scroll = (*scroll as usize).min(max_scroll) as u16;
+        super::modal_window::render_scroll_footer(
+            buf,
+            footer,
+            window,
+            shortcuts,
+            theme,
+            usize::from(*scroll),
+            max_scroll,
+        );
         let start = *scroll as usize;
         let visible: Vec<ratatui::text::Line> = all_lines
             .iter()
@@ -1314,6 +1364,32 @@ pub fn render_doc_viewer_overlay_with_shortcuts(
         para.render(content_area, buf);
     }
 }
+
+/// Measure and paint the same wrapped rows, including after a resize.
+pub(crate) fn markdown_modal_lines<'a>(
+    content: &str,
+    width: u16,
+    cache: &'a mut Option<(u16, Vec<ratatui::text::Line<'static>>)>,
+) -> &'a [ratatui::text::Line<'static>] {
+    let width = width.max(1);
+    if cache.as_ref().is_some_and(|(w, _)| *w != width) {
+        *cache = None;
+    }
+    &cache
+        .get_or_insert_with(|| {
+            let markdown =
+                crate::scrollback::blocks::markdown_content::MarkdownContent::new(content);
+            let lines = markdown
+                .output(usize::from(width))
+                .lines
+                .into_iter()
+                .map(|line| line.content)
+                .collect();
+            (width, lines)
+        })
+        .1
+}
+
 #[cfg(test)]
 mod doc_viewer_scroll_tests {
     use super::{apply_doc_mouse_scroll, apply_doc_scroll, apply_doc_scroll_delta};

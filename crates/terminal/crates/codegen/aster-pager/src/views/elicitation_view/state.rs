@@ -666,6 +666,7 @@ impl ElicitationViewState {
                         }
                     }
                     if invalid {
+                        self.reveal_first_error();
                         return None;
                     }
                 }
@@ -695,10 +696,22 @@ impl ElicitationViewState {
                                 .find(|e| e.field == field.spec.name)
                                 .map(|e| e.message.clone());
                         }
+                        self.reveal_first_error();
                         None
                     }
                 }
             }
+        }
+    }
+
+    fn reveal_first_error(&mut self) {
+        // With actions focused, each field before the first error occupies
+        // exactly one row. Position once so later wheel events can reach the rest.
+        if self.focus == ElicitationFocus::Actions
+            && let Some(form) = self.form()
+            && let Some(index) = form.fields.iter().position(|field| field.error.is_some())
+        {
+            self.scroll = index;
         }
     }
 

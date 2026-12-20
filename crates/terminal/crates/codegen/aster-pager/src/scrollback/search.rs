@@ -307,6 +307,8 @@ pub struct ScrollbackSearchState {
     current: Option<usize>,
     /// `true` while the query is still being edited (search bar), `false` once accepted (browsing with `n` / `N`).
     composing: bool,
+    /// Canceling an incremental preview should not strand a live session in history.
+    pub(crate) resume_follow_on_cancel: bool,
     /// Background scan thread; dropped (and stopped) when the session closes.
     daemon: SearchDaemon,
     /// Snapshot request generation last observed by `poll`.
@@ -326,6 +328,7 @@ impl ScrollbackSearchState {
             matches: Arc::from([]),
             current: None,
             composing: true,
+            resume_follow_on_cancel: false,
             daemon: SearchDaemon::new(),
             last_seen_generation: 0,
             request_generation: 0,
@@ -483,6 +486,13 @@ impl ScrollbackSearchState {
     /// Whether the current query is a malformed regex (so it matches nothing).
     pub fn has_error(&self) -> bool {
         self.matcher.is_error()
+    }
+
+    /// Settled matches remain navigable while the next query is being scanned.
+    pub(crate) fn is_searching(&self) -> bool {
+        !self.query().is_empty()
+            && !self.has_error()
+            && self.last_seen_generation != self.request_generation
     }
 
     /// Whether the query is still being edited (`true`) versus accepted and being browsed (`false`).

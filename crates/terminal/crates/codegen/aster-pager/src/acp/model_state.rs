@@ -332,6 +332,10 @@ impl ModelState {
     /// ASCII match against the catalog: `/model grok 4.5` resolves to id `grok-4.5`,
     /// `/model Aster code 4.5` to display name `Aster Code 4.5`.
     pub fn resolve_by_name_or_id(&self, query: &str) -> Option<acp::ModelId> {
+        // A provider-qualified picker value must win over another model's display name.
+        if let Some(id) = self.available.keys().find(|id| id.0.as_ref() == query) {
+            return Some(id.clone());
+        }
         let query = canonical_model_query(query);
         self.available.iter().find_map(|(id, info)| {
             let name = canonical_model_query(&info.name);
@@ -393,7 +397,7 @@ impl From<Option<acp::SessionModelState>> for ModelState {
 
 /// Lowercase and collapse separator styles so typed queries match catalog keys:
 /// spaces, underscores, and dashes are equivalent (`grok 4.5` == `grok-4.5`).
-fn canonical_model_query(value: &str) -> String {
+pub(crate) fn canonical_model_query(value: &str) -> String {
     value
         .chars()
         .map(|c| {

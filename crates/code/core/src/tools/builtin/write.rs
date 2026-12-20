@@ -179,6 +179,11 @@ impl Tool for WriteTool {
                 Ok(acquired) => acquired,
                 Err(output) => return Ok(output),
             };
+            let _ = crate::baseline_snapshot::capture_first_edit_baseline(
+                ctx.session_id.as_deref(),
+                &ctx.workspace,
+                &ctx.workspace.join(workspace_path.as_str()),
+            );
             return match ctx
                 .workspace_services
                 .write_for_edit(&workspace_path, &current, version.as_deref())
@@ -239,6 +244,15 @@ impl Tool for WriteTool {
             Ok(acquired) => acquired,
             Err(output) => return Ok(output),
         };
+        let baseline_file = if before_content.is_some() {
+            crate::baseline_snapshot::capture_first_edit_baseline(
+                ctx.session_id.as_deref(),
+                &ctx.workspace,
+                &ctx.workspace.join(workspace_path.as_str()),
+            )
+        } else {
+            None
+        };
         match ctx
             .workspace_services
             .run_with_timeout("write_text", async move {
@@ -258,6 +272,12 @@ impl Tool for WriteTool {
                 metadata.insert("after".to_string(), serde_json::json!(content_for_write));
                 if let Some(before) = before_content {
                     metadata.insert("before".to_string(), serde_json::json!(before));
+                }
+                if let Some(path) = baseline_file {
+                    metadata.insert(
+                        "baseline_file".to_string(),
+                        serde_json::json!(path.to_string_lossy()),
+                    );
                 }
 
                 Ok(ToolOutput::success(format!(

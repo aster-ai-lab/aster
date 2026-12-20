@@ -236,6 +236,7 @@ fn test_app() -> AppView {
         last_cache_evict_at: None,
         welcome_prompt_rect: None,
         welcome_slash_panel_rect: None,
+        welcome_slash_hit: None,
         welcome_auth_url_rect: None,
         welcome_on_auth_url: false,
         welcome_on_changelog_cta: false,

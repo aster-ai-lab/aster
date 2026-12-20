@@ -38,9 +38,13 @@ pub(super) struct AutoDelegationOutcome {
 impl crate::agent::TurnEngine {
     /// Tool arguments for a host-planned delegation. The fact log still decides
     /// when that tool runs.
-    pub(crate) fn fact_auto_delegation_args(&self, prompt: &str) -> Option<serde_json::Value> {
+    pub(crate) fn fact_auto_delegation_args(
+        &self,
+        prompt: &str,
+        has_unsettled_changes: bool,
+    ) -> Option<serde_json::Value> {
         let plan = self
-            .build_auto_delegation_plan(prompt)
+            .build_auto_delegation_plan(prompt, has_unsettled_changes)
             .or_else(|| self.build_explicit_manual_delegation(prompt))?;
         Some(json!({
             "tasks": plan.tasks.iter().map(task_to_args).collect::<Vec<_>>()
@@ -60,7 +64,7 @@ impl crate::agent::TurnEngine {
             return None;
         }
         let registry = self.config.agent_registry.as_ref()?;
-        let target = explicit_agent_target(prompt, registry)?;
+        let target = explicit_agent_target(routing_request(prompt), registry)?;
         let task = registry
             .get(&target)
             .and_then(|agent| score_agent_for_prompt(&agent, prompt, Some(&target)))?;
@@ -82,7 +86,7 @@ impl crate::agent::TurnEngine {
         if !prompt_allows_auto_delegation(prompt) {
             return Ok(None);
         }
-        let Some(plan) = self.build_auto_delegation_plan(prompt) else {
+        let Some(plan) = self.build_auto_delegation_plan(prompt, true) else {
             return Ok(None);
         };
 
@@ -132,7 +136,11 @@ impl crate::agent::TurnEngine {
         }))
     }
 
-    fn build_auto_delegation_plan(&self, prompt: &str) -> Option<AutoDelegationPlan> {
+    fn build_auto_delegation_plan(
+        &self,
+        prompt: &str,
+        allow_implicit_verification: bool,
+    ) -> Option<AutoDelegationPlan> {
         let config = &self.config.auto_delegation;
         if !config.enabled || config.max_tasks == 0 {
             return None;
@@ -141,7 +149,7 @@ impl crate::agent::TurnEngine {
             return None;
         }
         let registry = self.config.agent_registry.as_ref()?;
-        let explicit_target = explicit_agent_target(prompt, registry);
+        let explicit_target = explicit_agent_target(routing_request(prompt), registry);
         let mut candidates = if let Some(target) = explicit_target.as_deref() {
             registry
                 .get(target)
@@ -153,6 +161,9 @@ impl crate::agent::TurnEngine {
                 .list_visible()
                 .into_iter()
                 .filter(|agent| agent.name != "general")
+                // A verifier may run shell commands on the host. Without work
+                // to check, only a named request can start it before inference.
+                .filter(|agent| allow_implicit_verification || agent.name != "verification")
                 .filter_map(|agent| score_agent_for_prompt(&agent, prompt, None))
                 .filter(|task| task.confidence >= config.min_confidence)
                 .collect::<Vec<_>>()
@@ -201,12 +212,29 @@ fn task_to_args(task: &AutoDelegationTask) -> Value {
     })
 }
 
+// Execution constraints still travel to the child, but cannot nominate one.
+fn routing_request(prompt: &str) -> &str {
+    let mut offset = 0;
+    for line in prompt.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if matches!(
+            trimmed,
+            "Host execution protocol:" | "Host execution protocol"
+        ) || trimmed.starts_with("Host note: A host admission bind")
+        {
+            return prompt[..offset].trim_end();
+        }
+        offset += line.len();
+    }
+    prompt
+}
+
 fn score_agent_for_prompt(
     agent: &AgentDefinition,
     prompt: &str,
     explicit_target: Option<&str>,
 ) -> Option<AutoDelegationTask> {
-    let lower_prompt = prompt.to_lowercase();
+    let lower_prompt = routing_request(prompt).to_lowercase();
     let lower_description = agent.description.to_lowercase();
     let confidence = builtin_confidence(&agent.name, &lower_prompt)
         .max(explicit_agent_confidence(
@@ -701,3 +729,7 @@ mod tests {
         assert!(scored.confidence >= 0.8);
     }
 }
+
+#[cfg(test)]
+#[path = "auto_delegation_tests.rs"]
+mod routing_tests;

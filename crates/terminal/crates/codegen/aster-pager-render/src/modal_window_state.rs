@@ -75,6 +75,6 @@ pub struct ShortcutHitArea {
     /// [`handle_modal_mouse`] uses it to track hover state in the same index space that the renderer uses.
     pub shortcuts_idx: usize,
     /// Whether clicking this shortcut dispatches `ShortcutActivated`.
-    /// All shortcuts get hover highlights regardless of this flag.
+    /// Only actionable shortcuts highlight on hover.
     pub clickable: bool,
 }

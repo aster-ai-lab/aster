@@ -6,7 +6,7 @@ use ratatui::widgets::Widget;
 
 use crate::theme::Theme;
 
-/// Respects layout: first 3 cols and last 2 cols are empty.
+/// The parent supplies horizontal padding. Reserve one column between labels.
 pub struct StatusBar<'a> {
     /// Left-aligned content (e.g., "Context: 5.2k tokens")
     pub left: &'a str,
@@ -44,40 +44,36 @@ impl Widget for StatusBar<'_> {
 
         let theme = Theme::current();
 
-        // The outer block already has 2-char horizontal padding, so no extra margins here
-        let left_margin = 0u16;
-        let right_margin = 0u16;
-        let content_x = area.x + left_margin;
-        let content_width = area.width.saturating_sub(left_margin + right_margin);
-
-        if content_width < 10 {
+        if area.width < 10 {
             return;
         }
 
         let style = Style::default().fg(theme.gray).bg(theme.bg_base);
-
         buf.set_style(area, Style::default().bg(theme.bg_base));
 
-        // Left content
-        let left_span = Span::styled(self.left, style);
-        buf.set_span(content_x, area.y, &left_span, content_width);
-
-        // Center content (if fits)
-        if let Some(center) = self.center {
-            let center_width = center.len() as u16;
-            let center_x = content_x + (content_width.saturating_sub(center_width)) / 2;
-            if center_x > content_x + self.left.len() as u16 + 2 {
-                let center_span = Span::styled(center, style);
-                buf.set_span(center_x, area.y, &center_span, center_width);
+        let mut available = area.width;
+        if let Some(right) = self.right.filter(|text| !text.is_empty()) {
+            let span = Span::styled(right, style);
+            if span.width() < usize::from(area.width) {
+                let width = span.width() as u16;
+                buf.set_span(area.right() - width, area.y, &span, width);
+                available -= width + 1;
             }
         }
 
-        // Right content
-        if let Some(right) = self.right {
-            let right_width = right.len() as u16;
-            let right_x = content_x + content_width.saturating_sub(right_width);
-            let right_span = Span::styled(right, style);
-            buf.set_span(right_x, area.y, &right_span, right_width);
+        let text = crate::util::truncate_to_width(self.left, usize::from(available));
+        let left = Span::styled(text, style);
+        buf.set_span(area.x, area.y, &left, available);
+        if let Some(center) = self.center {
+            let span = Span::styled(center, style);
+            let offset = usize::from(area.width).saturating_sub(span.width()) / 2;
+            if offset > left.width() && offset + span.width() <= usize::from(available) {
+                buf.set_span(area.x + offset as u16, area.y, &span, span.width() as u16);
+            }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "status_bar_tests.rs"]
+mod tests;

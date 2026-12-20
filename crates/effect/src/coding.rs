@@ -1122,10 +1122,14 @@ fn split_compact_tail(messages: &[String], keep_tokens: usize) -> (Vec<String>, 
         start_unit = previous;
     }
     let start = units[start_unit].0;
-    // A large observation can be compacted while its public progress still fits.
+    // Tool progress immediately precedes its call. Rescuing every short
+    // assistant reply here accumulates answers after their prompts are gone.
     let mut retained = vec![false; start];
     for (index, line) in messages[..start].iter().enumerate().rev() {
-        if line.starts_with("assistant\n") && !line.starts_with(RECORD_PREFIX) {
+        if line.starts_with("assistant\n")
+            && !line.starts_with(RECORD_PREFIX)
+            && messages[index + 1].starts_with(RECORD_PREFIX)
+        {
             let extra = estimate_tokens(line);
             if used.saturating_add(extra) <= keep_tokens {
                 retained[index] = true;

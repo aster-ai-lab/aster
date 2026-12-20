@@ -34,7 +34,7 @@ const PLANNING_KEYWORDS: &[&str] = &[
 /// Plan-mode chord for the tip copy: always `shift+tab`.
 /// Derived from the real `CycleMode` binding (not a literal), so it can't drift.
 /// `shift_tab_keys()[0]` is one of the encodings [`crate::input::key::is_shift_tab`] accepts.
-fn plan_chord_label() -> String {
+pub(super) fn plan_chord_label() -> String {
     crate::input::key::shift_tab_keys()[0]
         .display()
         .to_ascii_lowercase()

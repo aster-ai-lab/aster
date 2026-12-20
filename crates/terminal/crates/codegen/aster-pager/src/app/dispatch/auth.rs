@@ -442,7 +442,7 @@ pub(super) fn handle_mcp_auth_trigger_done(
                     setup,
                     setup_values,
                 ) {
-                    modal.mcp_setup = Some(form);
+                    modal.open_mcp_setup(form);
                 } else {
                     modal.modal_message =
                         Some(crate::views::extensions_modal::ModalMessage::Error(

@@ -36,7 +36,7 @@ const FIRE_COOLDOWN: Duration = Duration::from_secs(30);
 /// Paste chord for the tip copy: always `ctrl+v`.
 /// Most macOS terminal emulators capture Cmd by default and don't forward Cmd+V to a raw-mode TUI, so Ctrl+V is the chord actually delivered.
 /// Derived from the real binding (not a literal), Ctrl+V being one of the two chords [`crate::input::key::is_paste_key`] accepts, so it can't drift.
-fn paste_label() -> String {
+pub(super) fn paste_label() -> String {
     KeyShortcut::new(KeyCode::Char('v'), KeyModifiers::CONTROL)
         .display()
         .to_ascii_lowercase()

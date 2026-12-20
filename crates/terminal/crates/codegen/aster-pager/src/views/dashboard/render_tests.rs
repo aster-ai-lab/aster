@@ -4638,3 +4638,127 @@ fn render_footer_expired_delete_confirm_shows_regular_hints() {
         "expired stop-confirm must fall back to the regular hints, got: {content:?}",
     );
 }
+
+#[test]
+fn location_picker_routes_the_rendered_footer() {
+    use crate::app::{actions::Action, app_view::InputOutcome};
+    use crate::views::modal_window::footer_tests::click;
+    let reg = crate::actions::ActionRegistry::defaults();
+    let mut state = DashboardState::new();
+    let area = Rect::new(0, 0, 36, 16);
+    let dir = tempfile::tempdir().unwrap();
+    for label in ["Tab complete", "Enter select", "Esc close"] {
+        let mut modal = LocationPickerState::new(
+            vec![crate::views::dashboard::LocationCandidate {
+                path: dir.path().to_path_buf(),
+                label: "frontend".into(),
+                detail: "project".into(),
+                worktree: None,
+            }],
+            dir.path().to_path_buf(),
+            Default::default(),
+        );
+        let mut buf = Buffer::empty(area);
+        render_location_picker(&mut buf, area, &Theme::current(), &mut modal);
+        assert!(buf_to_text(&buf).contains("frontend"));
+        let mouse = click(&buf, &modal.window, label);
+        state.location_picker = Some(modal);
+        let result = state.handle_input(&crossterm::event::Event::Mouse(mouse), &reg);
+        match label {
+            "Enter select" => assert!(
+                matches!(result,InputOutcome::Action(Action::DashboardChangeLocation{input}) if std::path::Path::new(&input)==dir.path())
+            ),
+            "Esc close" => assert!(matches!(
+                result,
+                InputOutcome::Action(Action::DashboardCloseLocationPicker)
+            )),
+            _ => assert!(
+                state
+                    .location_picker
+                    .as_ref()
+                    .unwrap()
+                    .picker
+                    .query()
+                    .ends_with('/')
+            ),
+        }
+    }
+}
+
+#[test]
+fn model_tabs_keep_duplicate_names_and_consume_repeated_clicks() {
+    use crate::app::app_view::InputOutcome;
+    use agent_client_protocol as acp;
+    use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+    let _guard = crate::theme::cache::pin_theme();
+    let registry = crate::actions::ActionRegistry::defaults();
+    let mut state = DashboardState::new();
+    let mut available = IndexMap::new();
+    for provider in ["alpha", "beta"] {
+        let id = acp::ModelId::new(format!("{provider}/shared"));
+        available.insert(id.clone(), acp::ModelInfo::new(id, "Shared"));
+    }
+    state.models.update_catalog(available);
+    state
+        .models
+        .set_current(acp::ModelId::new("beta/shared"), None);
+    state.dispatch.set_text("/model ");
+    state.dispatch.textarea.set_cursor(7);
+    state.dispatch.refresh_slash(&state.models);
+    let area = Rect::new(0, 0, 48, 20);
+    let mut buf = Buffer::empty(area);
+    let mut agents = IndexMap::new();
+    let _ = render_dashboard(
+        &mut buf,
+        area,
+        &mut state,
+        &mut agents,
+        &registry,
+        None,
+        &[],
+        false,
+        crate::views::dashboard::WorkspaceRowInputs::default(),
+        None,
+        false,
+        None,
+        None,
+    );
+    let panel = state.dropdown_panel.unwrap();
+    state.location_hit.set(Some(panel));
+    let tabs = state.slash_dropdown_hit.provider_tab_rects.clone();
+    assert_eq!(tabs.len(), 2);
+    let click = |x, y| {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    for index in [1, 0, 1] {
+        let tab = tabs[index];
+        assert!(tab.width > 0);
+        for x in tab.x..tab.right() {
+            assert!(matches!(
+                state.handle_input(&click(x, tab.y), &registry),
+                InputOutcome::Changed
+            ));
+            assert_eq!(state.dispatch.slash_model_provider_tabs().1, index);
+            assert_eq!(state.dispatch.slash_snapshot().matches.len(), 1);
+        }
+    }
+    for (x, y) in [
+        (panel.x, panel.y),
+        (tabs[0].right(), tabs[0].y),
+        (panel.right() - 1, panel.bottom() - 1),
+    ] {
+        assert!(matches!(
+            state.handle_input(&click(x, y), &registry),
+            InputOutcome::Unchanged
+        ));
+    }
+    let items = state.slash_dropdown_items_area.unwrap();
+    let _ = state.handle_input(&click(items.x, items.y), &registry);
+    assert_eq!(state.dispatch.text().trim(), "/model beta/shared");
+}

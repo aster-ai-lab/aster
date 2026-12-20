@@ -83,10 +83,10 @@ impl<'a> AgentStatusBar<'a> {
         items + seps * SEPARATOR_WIDTH
     }
 
-    /// Render all items right-aligned into the given area. Layout: `··· item0 │ item1 │ item2`;
+    /// Render whole items that fit in push order, right-aligned into the given area. Layout: `··· item0 │ item1 │ item2`;
     /// separators appear only between items, never before the first or after the last. Returns a map
     /// from item ID to screen `Rect` for hit-testing.
-    pub fn render(self, buf: &mut Buffer, area: Rect) -> HashMap<&'static str, Rect> {
+    pub fn render(mut self, buf: &mut Buffer, area: Rect) -> HashMap<&'static str, Rect> {
         if area.height == 0 || area.width == 0 || self.items.is_empty() {
             return HashMap::new();
         }
@@ -96,11 +96,22 @@ impl<'a> AgentStatusBar<'a> {
         let sep = separator(self.theme);
         let sep_w = SEPARATOR_WIDTH;
 
-        // Right-align: compute starting x
-        let start_x = area
-            .x
-            .saturating_add(area.width.saturating_sub(self.right_pad + self.width()));
+        // Reserve the separator and item together so every returned hit area is fully painted.
+        let mut remaining = area.width.saturating_sub(self.right_pad);
+        let mut joining = 0;
+        self.items.retain(|entry| {
+            let Some(rest) = remaining
+                .checked_sub(joining)
+                .and_then(|space| space.checked_sub(entry.width))
+            else {
+                return false;
+            };
+            remaining = rest;
+            joining = sep_w;
+            true
+        });
 
+        let start_x = area.x.saturating_add(remaining);
         let mut x = start_x;
         let mut areas = HashMap::new();
 

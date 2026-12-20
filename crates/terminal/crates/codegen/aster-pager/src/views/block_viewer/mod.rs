@@ -24,7 +24,7 @@ use crate::scrollback::entry::{EntryId, ScrollbackEntry};
 use crate::scrollback::types::{BlockContext, DisplayMode};
 use crate::theme::{Theme, ThemeKind};
 use crate::views::list_pane::{
-    ListItem, ListPane, ListPaneConfig, ListPaneState, ListPaneStyle, WrapMode,
+    ListItem, ListPane, ListPaneConfig, ListPaneState, ListPaneStyle, MatchMode, WrapMode,
 };
 use crate::views::modal_window::ModalWindowState;
 use crate::views::shortcuts_bar::HintItem;
@@ -360,24 +360,38 @@ impl BlockViewerPane {
         }
     }
 
+    fn web_body(content: Option<&str>, error: Option<&str>) -> Vec<Line<'static>> {
+        let theme = Theme::current();
+        let mut lines = Vec::new();
+        if let Some(error) = error.filter(|text| !text.is_empty()) {
+            let style = Style::default().fg(theme.accent_error);
+            lines.extend(
+                error
+                    .lines()
+                    .map(|line| Line::styled(line.to_owned(), style)),
+            );
+        }
+        if let Some(content) = content.filter(|text| !text.is_empty()) {
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            let style = Style::default().fg(theme.text_primary);
+            lines.extend(
+                content
+                    .lines()
+                    .map(|line| Line::styled(line.to_owned(), style)),
+            );
+        }
+        lines
+    }
+
     /// Create a viewer for a web fetch block (fetched content).
     pub fn for_web_fetch(entry_id: EntryId, entry: &ScrollbackEntry) -> Option<Self> {
         let RenderBlock::ToolCall(ToolCallBlock::WebFetch(fetch)) = &entry.block else {
             return None;
         };
 
-        let theme = Theme::current();
-        let content = fetch.output.as_deref().unwrap_or("");
-        let lines: Vec<Line<'static>> = content
-            .lines()
-            .map(|line| {
-                Line::from(Span::styled(
-                    line.to_string(),
-                    Style::default().fg(theme.text_primary),
-                ))
-            })
-            .collect();
-
+        let lines = Self::web_body(fetch.output.as_deref(), fetch.error.as_deref());
         Some(Self::for_static_content(
             entry_id,
             ViewerKind::WebFetch,
@@ -439,13 +453,17 @@ impl BlockViewerPane {
         entry: &ScrollbackEntry,
         block: &impl BlockContent,
     ) -> Vec<Line<'static>> {
+        // The viewer keeps only line content. Omit the directory panel's
+        // background padding while retaining the header separator.
+        let mut appearance = crate::appearance::AppearanceConfig::default();
+        appearance.scrollback.blocks.list_dir.terminal_bg = false;
         let ctx = BlockContext {
             mode: DisplayMode::Expanded,
             is_running: entry.is_running,
             width: 120,
             raw: false,
             max_lines: None,
-            appearance: Default::default(),
+            appearance: appearance.into(),
             is_selected: false,
             cwd: None,
         };
@@ -486,25 +504,11 @@ impl BlockViewerPane {
         };
 
         let theme = Theme::current();
-        let content = ws.content.as_deref().unwrap_or("");
-
-        let mut lines: Vec<Line<'static>> = content
-            .lines()
-            .map(|line| {
-                Line::from(Span::styled(
-                    line.to_string(),
-                    Style::default().fg(theme.text_primary),
-                ))
-            })
-            .collect();
-
-        // Citations footer (separated by a horizontal rule).
+        let mut lines = Self::web_body(ws.content.as_deref(), ws.error.as_deref());
         if !ws.citations.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                "───────────────────────────────────",
-                Style::default().fg(theme.gray_dim),
-            )));
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
             lines.push(Line::from(Span::styled(
                 format!("Sources ({})", ws.citations.len()),
                 Style::default().fg(theme.text_secondary),
@@ -1037,19 +1041,53 @@ impl BlockViewerPane {
         needs_redraw
     }
 
+    fn filter_has_no_results(&self) -> bool {
+        self.list_state
+            .matcher()
+            .is_some_and(|matcher| matcher.mode == MatchMode::Filter && matcher.match_count() == 0)
+    }
+
+    fn escape_clears_viewer_state(&self) -> bool {
+        self.list_state.visual_mode
+            || self.has_sticky_selection()
+            || self.list_state.matcher().is_some()
+    }
+
     /// Build shortcuts bar hints for this viewer.
     pub fn shortcuts_hints(&self) -> Vec<HintItem> {
-        let mut hints = vec![
-            HintItem::new(crate::key!(Esc), "close"),
-            HintItem::new(crate::key!(Enter), "quote"),
+        if self.list_state.input_mode().is_some() {
+            return vec![
+                HintItem::new(crate::key!(Esc), "back"),
+                HintItem::new(crate::key!(Enter), "apply"),
+            ];
+        }
+        let escape = if self.escape_clears_viewer_state() {
+            "clear"
+        } else {
+            "close"
+        };
+        let mut hints = vec![HintItem::new(crate::key!(Esc), escape)];
+        let empty = self.filter_has_no_results();
+        if !empty {
+            hints.push(HintItem::new(crate::key!(Enter), "quote"));
+        }
+        hints.extend([
             HintItem::new(crate::key!('/'), "search"),
             HintItem::new(crate::key!('f'), "filter"),
-            HintItem::new(crate::key!('v'), "select"),
-            HintItem::new(crate::key!('w'), "wrap"),
-        ];
+        ]);
+        if !empty {
+            if !self.list_state.visual_mode {
+                hints.push(HintItem::new(crate::key!('v'), "select"));
+            }
+            let wrap = match self.list_state.wrap_mode() {
+                WrapMode::Wrap => "unwrap",
+                WrapMode::NoWrap => "wrap",
+            };
+            hints.push(HintItem::new(crate::key!('w'), wrap));
+        }
         match self.kind {
             ViewerKind::Markdown => {
-                hints.push(HintItem::new(crate::key!('r'), "raw"));
+                hints.push(HintItem::new(crate::key!('r'), "toggle raw"));
             }
             ViewerKind::Execute => {
                 hints.push(HintItem::new(crate::key!('Y'), "copy cmd"));
@@ -1085,11 +1123,13 @@ impl BlockViewerPane {
         if key.code == KeyCode::Char('f') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return true;
         }
-        let idle = self.list_state.input_mode().is_none() && !self.list_state.visual_mode;
-        if key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::NONE {
-            return idle;
+        if self.list_state.input_mode().is_some() {
+            return false;
         }
-        idle && !self.has_sticky_selection() && matches!(key.code, KeyCode::Esc)
+        if key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::NONE {
+            return !self.list_state.visual_mode;
+        }
+        !self.escape_clears_viewer_state() && matches!(key.code, KeyCode::Esc)
     }
 
     fn ensure_body_cursor(&mut self) {
@@ -1471,6 +1511,15 @@ impl BlockViewerPane {
                 .focused(focused)
                 .style(self.list_style)
                 .render(render_area, buf, &mut self.list_state);
+            if self.filter_has_no_results() && content_area.height > 1 {
+                buf.set_stringn(
+                    content_area.x,
+                    content_area.y,
+                    "No matches",
+                    content_area.width as usize,
+                    Style::default().fg(theme.text_secondary),
+                );
+            }
         }
     }
 }

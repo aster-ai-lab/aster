@@ -9,14 +9,33 @@ pub(super) enum SettlementFollowPolicy {
     Defer,
 }
 
-/// A width-stable anchor for the content at the viewport top, captured before a width rebuild so the same content
-/// can be re-pinned afterward. The position is stored as `(entry, logical_line, sub_rows)` rather than an absolute
-/// wrapped-row count. It covers vpad and mid-paragraph anchors, but is exact only for a non-wrapping anchor line.
+/// Keep the first visible text in view across reflow. Padding and gaps
+/// have no text position, so they retain their signed row displacement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ScrollAnchor {
     entry_idx: usize,
     logical_line: usize,
     sub_rows: i64,
+    wrapped_byte: Option<usize>,
+}
+
+/// Byte positions of soft wraps within one logical line, counting the
+/// same separators as copy. The rendered row indices include top padding.
+fn wrap_offsets(
+    output: &crate::scrollback::types::BlockOutput,
+    line_start: u16,
+    last_content_row: u16,
+) -> impl Iterator<Item = usize> + '_ {
+    let remaining = usize::from(last_content_row.saturating_sub(line_start)) + 1;
+    let start = output.lines.len().saturating_sub(remaining);
+    let rows = output.lines.iter().skip(start);
+    rows.clone()
+        .zip(rows.skip(1))
+        .scan(0, |offset, (line, next)| {
+            let joiner = next.joiner.as_ref()?;
+            *offset += crate::scrollback::types::derive_selection_text(line).len() + joiner.len();
+            Some(*offset)
+        })
 }
 
 /// Unlike [`ScrollAnchor`] it is keyed by stable [`EntryId`], because the arming mutation is exactly what shifts
@@ -406,13 +425,23 @@ impl ScrollbackState {
             .with_appearance_arc(std::sync::Arc::clone(&self.appearance))
             .with_cwd(self.cwd());
         let rows = u16::try_from(rows_into_entry).unwrap_or(u16::MAX);
-        let logical_line = renderer.logical_line_of_rendered_row(area_width, rows);
-        let line_start = renderer.rendered_row_of_logical_line(area_width, logical_line);
-        let sub_rows = rows as i64 - line_start as i64;
+        let (starts, last) = renderer.logical_line_start_rows(area_width);
+        let logical_line = starts
+            .partition_point(|&start| start <= rows)
+            .saturating_sub(1);
+        let line_start = starts.get(logical_line).copied().unwrap_or(last);
+        let sub_rows = i64::from(rows) - i64::from(line_start);
+        let wrapped_byte = if rows > line_start {
+            wrap_offsets(&entry.cached_output_ref(), line_start, last)
+                .nth(usize::from(rows - line_start - 1))
+        } else {
+            None
+        };
         Some(ScrollAnchor {
             entry_idx,
             logical_line,
             sub_rows,
+            wrapped_byte,
         })
     }
 
@@ -423,6 +452,7 @@ impl ScrollbackState {
             entry_idx,
             logical_line,
             sub_rows,
+            wrapped_byte,
         } = anchor;
         // Re-resolve the logical line's start row at the new width; this is what makes a re-wrapping top entry re-anchor correctly
         // The wrapped rows above the anchor line grow/shrink, and the rebuilt start rows account for that
@@ -431,7 +461,7 @@ impl ScrollbackState {
             return;
         };
         let area_width = self.entry_area_width(width);
-        let (new_line_start, line_last_row) = {
+        let (new_line_start, line_last_row, sub_rows) = {
             let Some((_, entry)) = self.entries.get_index(entry_idx) else {
                 return;
             };
@@ -449,7 +479,12 @@ impl ScrollbackState {
                 .get(logical_line + 1)
                 .map(|&next| next.saturating_sub(1))
                 .unwrap_or(last_content_row);
-            (new_line_start, line_last_row.max(new_line_start))
+            let sub_rows = wrapped_byte.map_or(sub_rows, |byte| {
+                wrap_offsets(&entry.cached_output_ref(), new_line_start, last_content_row)
+                    .take_while(|&offset| offset <= byte)
+                    .count() as i64
+            });
+            (new_line_start, line_last_row.max(new_line_start), sub_rows)
         };
         // Clamp the intra-line offset to the anchor line's wrapped extent at the new width
         // A re-wrapped (now shorter) anchor line then can't push the viewport top past itself into the next logical line

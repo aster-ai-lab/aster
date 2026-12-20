@@ -10,14 +10,15 @@ use std::sync::{Arc, Weak};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::render::wrapping::word_wrap_lines_with_joiners;
+use crate::render::wrapping::{
+    RtOptions, word_wrap_line_with_joiners, word_wrap_lines_with_joiners,
+    wrap_code_line_with_joiners,
+};
 use crate::scrollback::types::{BlockLine, BlockOutput, shift_selection_metadata_for_prefix};
 
 use super::quote_bar::QuoteBarStrip;
 
 pub(crate) const MARKDOWN_BODY_RANGE: u16 = 0;
-/// Left and right inner padding (columns) inside pretty-mode markdown code cards.
-const CODE_BLOCK_HPAD: usize = 2;
 use crate::syntax::get_syntect;
 use crate::theme::{ThemeKind, cache as theme_cache, md_style};
 use aster_markdown::{MermaidPreview, StreamingMarkdownRenderer};
@@ -257,6 +258,11 @@ impl MarkdownContent {
         self.state.borrow().renderer.view().line_source_map.to_vec()
     }
 
+    /// Count rendered rows before wrapping without cloning their spans.
+    pub(crate) fn pre_wrap_line_count(&self) -> usize {
+        self.state.borrow().renderer.view().lines.len()
+    }
+
     /// Get the pre-wrap rendered lines (before word wrapping).
     /// Returns cloned lines from the markdown renderer's current output.
     /// These are styled `Line<'static>` objects at their natural width, suitable for feeding into a ListPane which handles its own wrapping.
@@ -450,17 +456,24 @@ impl MarkdownContent {
             } else {
                 let mut out_lines = Vec::with_capacity(wrapped.lines.len() + 4);
                 let mut active_code_bg: Option<ratatui::style::Color> = None;
-                let left_pad = " ".repeat(CODE_BLOCK_HPAD);
+                let mut active_prefix = Line::default();
 
                 for (line, joiner) in wrapped.lines.iter().zip(wrapped.joiners.iter()) {
                     let line_bg = pad_code_blocks.then_some(line.style.bg).flatten();
 
+                    let mut content = line.clone();
+                    let (prefix_len, prefix) = if line_bg.is_some() {
+                        strip.code_prefix(&mut content)
+                    } else {
+                        (0, Line::default())
+                    };
+
                     // Close the previous code card with a bottom inner-padding row.
                     if let Some(prev_bg) = active_code_bg
-                        && line_bg != Some(prev_bg)
+                        && (line_bg != Some(prev_bg) || active_prefix.width() != prefix.width())
                     {
                         out_lines.push(
-                            BlockLine::separator(Line::from(""))
+                            BlockLine::separator(active_prefix.clone())
                                 .with_background(prev_bg)
                                 .with_joiner(Some(String::new())),
                         );
@@ -473,13 +486,15 @@ impl MarkdownContent {
                     if let Some(bg) = line_bg
                         && active_code_bg != Some(bg)
                     {
+                        active_prefix = prefix;
                         if out_lines.is_empty() {
-                            out_lines
-                                .push(BlockLine::separator(Line::from("")).with_background(bg));
+                            out_lines.push(
+                                BlockLine::separator(active_prefix.clone()).with_background(bg),
+                            );
                             attach_to_leading_top_pad = true;
                         } else {
                             out_lines.push(
-                                BlockLine::separator(Line::from(""))
+                                BlockLine::separator(active_prefix.clone())
                                     .with_background(bg)
                                     .with_joiner(Some(String::new())),
                             );
@@ -487,12 +502,8 @@ impl MarkdownContent {
                         active_code_bg = Some(bg);
                     }
 
-                    let mut content = line.clone();
-                    let selectable = strip.selectable(&mut content);
-                    // For list/blockquote lines, even the first wrapped line includes the
-                    // "│ " prefix. Measure indent_width from the actual line content to
-                    // correctly exclude it from logical width calculations.
-                    let indent_width = compute_subsequent_indent_width(line);
+                    let (selectable, indent_width) =
+                        wrapped_selection(&mut content, &strip, joiner.is_some());
                     let effective_joiner = if attach_to_leading_top_pad && joiner.is_none() {
                         Some(String::new())
                     } else {
@@ -504,10 +515,20 @@ impl MarkdownContent {
                     block_line.selectable = selectable;
                     block_line.indent_width = indent_width;
                     if let Some(bg) = line_bg {
-                        block_line
-                            .content
-                            .spans
-                            .insert(0, Span::styled(left_pad.clone(), Style::default().bg(bg)));
+                        if prefix_len > 0 {
+                            block_line.selectable = crate::scrollback::types::Selectable::Spans(
+                                prefix_len..block_line.content.spans.len(),
+                            );
+                        }
+                        block_line.content.spans.insert(
+                            prefix_len,
+                            Span::styled(
+                                " ".repeat(code_padding(
+                                    width.saturating_sub(active_prefix.width()),
+                                )),
+                                Style::default().bg(bg),
+                            ),
+                        );
                         shift_selection_metadata_for_prefix(&mut block_line, 1);
                         block_line = block_line.with_background(bg);
                     } else if let Some(bg) = line.style.bg {
@@ -518,7 +539,7 @@ impl MarkdownContent {
 
                 if let Some(prev_bg) = active_code_bg {
                     out_lines.push(
-                        BlockLine::separator(Line::from(""))
+                        BlockLine::separator(active_prefix.clone())
                             .with_background(prev_bg)
                             .with_joiner(Some(String::new())),
                     );
@@ -530,41 +551,119 @@ impl MarkdownContent {
     }
 }
 
+// Shrink the margins first on narrow cards. Wrapping and painting must
+// reserve the same columns, including any repeated quote rail.
+fn code_padding(width: usize) -> usize {
+    (width.saturating_sub(12) / 2).min(2)
+}
+
 /// Wrap markdown lines while reserving horizontal inner padding on code-block lines.
 fn wrap_markdown_lines(
     lines: Vec<Line<'static>>,
     width: usize,
-    pad_code_blocks: bool,
+    pretty: bool,
 ) -> (Vec<Line<'static>>, Vec<Option<String>>) {
-    if !pad_code_blocks || !lines.iter().any(|l| l.style.bg.is_some()) {
+    if !pretty {
         return word_wrap_lines_with_joiners(lines, width);
     }
-
-    let code_width = width.saturating_sub(CODE_BLOCK_HPAD * 2).max(16);
     let mut wrapped_lines = Vec::with_capacity(lines.len());
     let mut wrapped_joiners = Vec::with_capacity(lines.len());
-    let mut chunk: Vec<Line<'static>> = Vec::new();
-    let mut chunk_is_code = false;
-
-    for line in lines {
-        let is_code = line.style.bg.is_some();
-        if !chunk.is_empty() && is_code != chunk_is_code {
-            let target_width = if chunk_is_code { code_width } else { width };
-            let (wl, wj) = word_wrap_lines_with_joiners(std::mem::take(&mut chunk), target_width);
-            wrapped_lines.extend(wl);
-            wrapped_joiners.extend(wj);
-        }
-        chunk_is_code = is_code;
-        chunk.push(line);
+    let theme = crate::theme::Theme::current();
+    let strip = QuoteBarStrip::new(true);
+    for mut line in lines {
+        let (rows, joins) = if line.style.bg.is_some() {
+            let (count, prefix) = strip.code_prefix(&mut line);
+            let pad = code_padding(width.saturating_sub(prefix.width()));
+            let mut opts = RtOptions::new(width.saturating_sub(pad * 2).max(1));
+            if count > 0 && line.width() > width.saturating_sub(pad * 2) {
+                let first = Line::from(line.spans.drain(..count).collect::<Vec<_>>());
+                opts = opts.initial_indent(first).subsequent_indent(prefix);
+            }
+            wrap_code_line_with_joiners(&line, opts)
+        } else {
+            let mut opts = RtOptions::new(width);
+            if line.width() > width
+                && let Some((count, prefix)) = list_wrap_prefix(&line, &theme)
+                && prefix.width().saturating_add(2) <= width
+            {
+                // Wrap the body at its actual width so an unbroken first word
+                // cannot push all text off the marker row.
+                let first = Line::from(line.spans.drain(..count).collect::<Vec<_>>());
+                opts = opts.initial_indent(first).subsequent_indent(prefix);
+            }
+            word_wrap_line_with_joiners(&line, opts)
+        };
+        wrapped_lines.extend(rows.iter().map(crate::render::line_utils::line_to_static));
+        wrapped_joiners.extend(joins);
     }
-    if !chunk.is_empty() {
-        let target_width = if chunk_is_code { code_width } else { width };
-        let (wl, wj) = word_wrap_lines_with_joiners(chunk, target_width);
-        wrapped_lines.extend(wl);
-        wrapped_joiners.extend(wj);
-    }
-
     (wrapped_lines, wrapped_joiners)
+}
+
+/// Only match isolated marker spans emitted by the pretty renderer. Raw
+/// punctuation and code must not acquire a hanging indent.
+fn list_wrap_prefix(
+    line: &Line<'static>,
+    theme: &crate::theme::Theme,
+) -> Option<(usize, Line<'static>)> {
+    let mut prefix = Line::default();
+    // A list may itself contain quotes and further lists. Keep every rail
+    // in its column but paint markers and task boxes only on the first row.
+    for span in &line.spans {
+        if span.content.trim_matches(' ').is_empty()
+            || span.content == "│"
+                && span
+                    .style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::DIM)
+        {
+            prefix.spans.push(span.clone());
+        } else if super::quote_bar::is_list_marker(span, theme.md_bullet)
+            || (matches!(span.content.as_ref(), "[x]" | "[X]" | "[ ]")
+                && (span.style.fg == Some(theme.md_task_checked)
+                    || span.style.fg == Some(theme.md_task_unchecked)))
+        {
+            prefix
+                .spans
+                .push(Span::styled(" ".repeat(span.width()), span.style));
+        } else {
+            break;
+        }
+    }
+    (!prefix.spans.is_empty() && prefix.spans.len() < line.spans.len())
+        .then_some((prefix.spans.len(), prefix))
+}
+
+/// The wrapper consumes source spaces into the joiner. Any leading
+/// space-only spans on a continuation are visual padding, including
+/// the list indent after a repeated quote rail.
+pub(super) fn wrapped_selection(
+    line: &mut Line<'static>,
+    strip: &QuoteBarStrip,
+    continuation: bool,
+) -> (crate::scrollback::types::Selectable, usize) {
+    use crate::scrollback::types::Selectable;
+    let selectable = strip.selectable(line);
+    if continuation {
+        let mut width = 0;
+        for (i, span) in line.spans.iter().enumerate() {
+            if span.content == "│"
+                && span
+                    .style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::DIM)
+            {
+                width += 1;
+            } else if span.content.trim_matches(' ').is_empty() {
+                width += span.width();
+            } else {
+                if width > 0 {
+                    return (Selectable::Spans(i..line.spans.len()), width);
+                }
+                break;
+            }
+        }
+    }
+    (selectable, compute_subsequent_indent_width(line))
 }
 
 /// Compute the display width of the `subsequent_indent` prefix on a wrapped continuation line. This width is NOT
@@ -889,3 +988,7 @@ mod tests {
         assert_eq!(prewrap[after_row], expected_prewrap);
     }
 }
+
+#[cfg(test)]
+#[path = "markdown_indent_tests.rs"]
+mod markdown_indent_tests;

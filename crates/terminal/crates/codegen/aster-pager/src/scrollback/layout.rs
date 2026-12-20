@@ -17,11 +17,77 @@ impl HorizontalLayout {
     pub const ACCENT: u16 = 1;
 
     pub fn new(area: Rect, config: &LayoutConfig) -> Self {
+        Self::for_entry(area, config, false)
+    }
+
+    // Three numbered levels can occupy twelve cells. Reserve another
+    // six cells for text, or five when there is no room for both insets.
+    const MIN_BODY: u16 = 18;
+    const COMPACT_BODY: u16 = Self::MIN_BODY - 1;
+
+    pub(crate) fn scrollbar_gap(
+        available: u16,
+        requested: u16,
+        compact: bool,
+        config: &LayoutConfig,
+    ) -> u16 {
+        if compact {
+            // Keep a separator only when it restores the left inset lost
+            // at the transition from compact to full body width.
+            let left = config.block_pad_left;
+            return u16::from(
+                requested > 0
+                    && available > Self::ACCENT + Self::COMPACT_BODY
+                    && Self::gutters(available, config, false).1 < left
+                    && Self::gutters(available.saturating_sub(1), config, false).1 == left,
+            );
+        }
+
+        let width = available.saturating_sub(requested);
+        let (accent, left, right) = Self::gutters(width, config, false);
+        let body = width
+            .saturating_sub(accent)
+            .saturating_sub(left)
+            .saturating_sub(right);
+        // Share one column with the block padding before moving the
+        // text anchor or splitting a short label beside the scrollbar.
+        if body < Self::COMPACT_BODY || left < config.block_pad_left {
+            requested.saturating_sub(1)
+        } else {
+            requested
+        }
+    }
+
+    pub(super) fn gutters(width: u16, config: &LayoutConfig, hide_accent: bool) -> (u16, u16, u16) {
+        let left = config.block_pad_left;
+        let right = config.block_pad_right;
+        if hide_accent {
+            return (0, left, right);
+        }
+        if width < Self::ACCENT + Self::MIN_BODY + left.min(1) + right.min(1) {
+            let spare = width.saturating_sub(Self::ACCENT + Self::COMPACT_BODY);
+            // Recover the compact body only where it fits. Smaller panes
+            // keep their configured text anchor for truncated tool paths.
+            let left = if width >= Self::ACCENT + Self::COMPACT_BODY {
+                left.min(spare)
+            } else {
+                left
+            };
+            return (Self::ACCENT, left, right.min(spare.saturating_sub(left)));
+        }
+        let budget = width.saturating_sub(Self::ACCENT + Self::MIN_BODY);
+        let left = left.min(budget.saturating_sub(right.min(1)).max(1));
+        let right = right.min(budget.saturating_sub(left).max(1));
+        (Self::ACCENT, left, right)
+    }
+
+    pub(super) fn for_entry(area: Rect, config: &LayoutConfig, hide_accent: bool) -> Self {
+        let (accent, left, right) = Self::gutters(area.width, config, hide_accent);
         let [accent, left_padding, content, right_padding] = Layout::horizontal([
-            Constraint::Length(Self::ACCENT),
-            Constraint::Length(config.block_pad_left),
+            Constraint::Length(accent),
+            Constraint::Length(left),
             Constraint::Min(1), // Content takes remaining space
-            Constraint::Length(config.block_pad_right),
+            Constraint::Length(right),
         ])
         .areas(area);
 

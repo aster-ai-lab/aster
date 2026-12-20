@@ -2317,3 +2317,285 @@ fn inline_expand_with_no_help_renders_no_description_line() {
         "empty help must render no description line even when expanded"
     );
 }
+
+#[test]
+fn help_footer_arrows_follow_picker_and_detail_scroll_limits() {
+    use crate::views::modal_window::{self as mw, footer_key};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let theme = crate::theme::Theme::current();
+    let area = Rect::new(2, 1, 36, 16);
+    let mut window = mw::ModalWindowState::default();
+    let entries = vec![
+        header("Nav", 0, 2),
+        hint("send", key!(Enter)),
+        hint("next", key!(Tab)),
+    ];
+    let mut state = build_initial_picker_state(&entries);
+    let mut mode = ShortcutsHelpMode::Browse;
+    let original = state.selected;
+    for (label, id) in [("↓", footer_key::DOWN), ("↑", footer_key::UP)] {
+        let mut buf = Buffer::empty(area);
+        render_modal(
+            &mut buf,
+            area,
+            &entries,
+            &mut state,
+            &mut window,
+            false,
+            &no_collapsed(),
+            &no_expanded(),
+            &mode,
+            &theme,
+            false,
+        );
+        let click = mw::footer_tests::click(&buf, &window, label);
+        assert!(
+            matches!(mw::handle_modal_mouse(&mut window, click.kind, click.column, click.row), mw::ModalWindowOutcome::ShortcutActivated(key) if key == id)
+        );
+        let _ = handle_modal_key(
+            &footer_key::event(id).unwrap(),
+            &entries,
+            &mut state,
+            &mut window,
+            false,
+            &no_collapsed(),
+            &no_expanded(),
+            &mut mode,
+            false,
+        );
+        assert_eq!(
+            state.selected,
+            original + usize::from(id == footer_key::DOWN)
+        );
+    }
+    for (scroll, text, expected) in [
+        (0, "long ".repeat(200), vec![false, true]),
+        (1, "long ".repeat(200), vec![true, true]),
+        (u16::MAX, "long ".repeat(200), vec![true, false]),
+        (0, "short".to_owned(), vec![]),
+    ] {
+        let detail = ShortcutsHelpMode::Detail {
+            title: "Test".into(),
+            keys_line: "Tab".into(),
+            body: text,
+            dimmed_note: false,
+            scroll,
+        };
+        render_detail(
+            &mut Buffer::empty(area),
+            area,
+            &mut window,
+            &detail,
+            &theme,
+            false,
+        );
+        let arrows: Vec<_> = window
+            .shortcut_hits
+            .iter()
+            .filter(|hit| matches!(hit.id, footer_key::UP | footer_key::DOWN))
+            .map(|hit| hit.clickable)
+            .collect();
+        assert_eq!(arrows, expected);
+    }
+}
+
+#[test]
+fn detail_uses_spare_margins_before_scrolling_and_shrinks_for_two_lines() {
+    use crate::views::modal_window::{ModalWindowState, footer_key};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let theme = crate::theme::Theme::current();
+    for (area, compact, body, limit) in [
+        (Rect::new(0, 0, 36, 16), true, "Send", 6),
+        (Rect::new(0, 0, 48, 13), false, "Send", 7),
+        (Rect::new(0, 0, 48, 22), false, "Send", 8),
+        (Rect::new(0, 0, 48, 22), false, "a\nb\nc\nd\ne\nf\ng", 22),
+    ] {
+        let detail = ShortcutsHelpMode::Detail {
+            title: "Send".into(),
+            keys_line: "Enter".into(),
+            body: body.into(),
+            dimmed_note: false,
+            scroll: 0,
+        };
+        let mut window = ModalWindowState::default();
+        render_detail(
+            &mut Buffer::empty(area),
+            area,
+            &mut window,
+            &detail,
+            &theme,
+            compact,
+        );
+        assert!(window.popup_area.unwrap().height <= limit);
+        assert_eq!(
+            window
+                .shortcut_hits
+                .iter()
+                .map(|h| h.id)
+                .collect::<Vec<_>>(),
+            [footer_key::ESC, footer_key::CLOSE_HELP]
+        );
+    }
+}
+
+#[test]
+fn short_detail_keeps_help_and_navigation_visible() {
+    use crate::views::modal_window::{ModalWindowState, footer_key};
+    use ratatui::{buffer::Buffer, layout::Rect};
+    let area = Rect::new(0, 0, 24, 8);
+    for compact in [false, true] {
+        for (scroll, expected, active) in [
+            (0, "Find", footer_key::DOWN),
+            (u16::MAX, "Last", footer_key::UP),
+        ] {
+            let detail = ShortcutsHelpMode::Detail {
+                title: "Search history".into(),
+                keys_line: "Ctrl+r".into(),
+                body: "Find previous commands\nLast".into(),
+                dimmed_note: false,
+                scroll,
+            };
+            let mut window = ModalWindowState::default();
+            let mut buf = Buffer::empty(area);
+            render_detail(
+                &mut buf,
+                area,
+                &mut window,
+                &detail,
+                &crate::theme::Theme::current(),
+                compact,
+            );
+            let text: String = buf.content().iter().map(|cell| cell.symbol()).collect();
+            assert!(text.contains(expected), "{text}");
+            assert!(
+                window
+                    .shortcut_hits
+                    .iter()
+                    .any(|hit| hit.id == active && hit.clickable)
+            );
+        }
+    }
+}
+
+#[test]
+fn shortcuts_help_only_lists_extensions_for_the_shell_backend() {
+    let registry = ActionRegistry::non_vscode_for_test();
+    for code in [true, false] {
+        let entries = build_entries_for_backend(&[When::AgentScreen], &registry, false, code);
+        assert_eq!(
+            entries.iter().any(|row| matches!(
+                row,
+                ShortcutsHelpEntry::Hint {
+                    action_id: Some(ActionId::OpenExtensions),
+                    ..
+                }
+            )),
+            !code
+        );
+    }
+}
+
+#[test]
+fn shortcuts_help_titles_fit_beside_clickable_close() {
+    use crate::views::modal_window as mw;
+    use crossterm::event::{MouseButton, MouseEventKind};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let theme = crate::theme::Theme::current();
+    let entries = vec![header("Nav", 0, 1), hint("send", key!(Enter))];
+    for (width, expected) in [
+        (20, "Keys"),
+        (21, "Shortcuts"),
+        (22, "Shortcuts"),
+        (29, "Shortcuts"),
+        (30, "Keyboard Shortcuts"),
+        (44, "Keyboard Shortcuts"),
+    ] {
+        let area = Rect::new(2, 1, width, 15);
+        for compact in [false, true] {
+            for mode in [
+                ShortcutsHelpMode::Browse,
+                ShortcutsHelpMode::Detail {
+                    title: "Send".into(),
+                    keys_line: "Enter".into(),
+                    body: "Send message".into(),
+                    dimmed_note: false,
+                    scroll: 0,
+                },
+            ] {
+                let mut window = mw::ModalWindowState::default();
+                let mut buf = Buffer::empty(area);
+                let mut state = build_initial_picker_state(&entries);
+                render_modal(
+                    &mut buf,
+                    area,
+                    &entries,
+                    &mut state,
+                    &mut window,
+                    false,
+                    &no_collapsed(),
+                    &no_expanded(),
+                    &mode,
+                    &theme,
+                    compact,
+                );
+                let close = window.close_button_rect.unwrap();
+                let popup = window.popup_area.unwrap();
+                let title: String = (popup.x..close.x)
+                    .map(|x| buf[(x, popup.y)].symbol())
+                    .collect();
+                assert!(
+                    title.contains(expected) && !title.contains('…'),
+                    "{width}: {title}"
+                );
+                assert!(matches!(
+                    mw::handle_modal_mouse(
+                        &mut window,
+                        MouseEventKind::Down(MouseButton::Left),
+                        close.x,
+                        close.y
+                    ),
+                    mw::ModalWindowOutcome::CloseRequested
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn shortcuts_help_shows_full_key_when_short_action_leaves_space() {
+    use crate::views::modal_window::ModalWindowState;
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let theme = crate::theme::Theme::current();
+    let entries = vec![header("Nav", 0, 1), hint("Send", key!(Enter))];
+    for width in 20..=22 {
+        let area = Rect::new(2, 1, width, 28);
+        let mut buf = Buffer::empty(area);
+        render_modal(
+            &mut buf,
+            area,
+            &entries,
+            &mut build_initial_picker_state(&entries),
+            &mut ModalWindowState::default(),
+            false,
+            &no_collapsed(),
+            &no_expanded(),
+            &ShortcutsHelpMode::Browse,
+            &theme,
+            true,
+        );
+        let rows: Vec<String> = buf
+            .content()
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(|c| c.symbol()).collect())
+            .collect();
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("Send") && row.contains("Enter")),
+            "{width}: {rows:?}"
+        );
+    }
+}

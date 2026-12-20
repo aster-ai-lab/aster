@@ -19,13 +19,63 @@ use crate::theme::Theme;
 pub(crate) struct QuoteBarStrip {
     /// `None` means stripping is disabled (raw mode shows source `>` markers).
     bar_style: Option<Style>,
+    bullet: Color,
 }
 
 impl QuoteBarStrip {
     pub(crate) fn new(enabled: bool) -> Self {
         Self {
             bar_style: enabled.then(quote_bar_style),
+            bullet: if enabled {
+                Theme::current().md_bullet
+            } else {
+                Color::Reset
+            },
         }
+    }
+
+    /// Keep one structural prefix for wrapping, card padding, and selection.
+    /// Only the opening row paints the list markers.
+    pub(crate) fn code_prefix(&self, line: &mut Line<'static>) -> (usize, Line<'static>) {
+        let Some(style) = self.bar_style else {
+            return (0, Line::default());
+        };
+        let mut bytes = 0;
+        let mut leading = 0;
+        let mut after_bar = false;
+        'prefix: for span in &line.spans {
+            let structural = span.style == style || span.style == style.patch(line.style);
+            if is_list_marker(span, self.bullet) {
+                bytes += span.content.len();
+                after_bar = false;
+                continue;
+            }
+            for ch in span.content.chars() {
+                match ch {
+                    '│' if structural => after_bar = true,
+                    ' ' if structural || after_bar => after_bar = false,
+                    ' ' if bytes == 0 => {
+                        leading += 1;
+                        continue;
+                    }
+                    _ => break 'prefix,
+                }
+                bytes += ch.len_utf8();
+            }
+        }
+        if bytes == 0 {
+            return (0, Line::default());
+        }
+        let count = split_spans_at(line, leading + bytes);
+        let mut repeat = Line::default();
+        for span in line.spans.iter().take(count) {
+            repeat.spans.push(if is_list_marker(span, self.bullet) {
+                Span::styled(" ".repeat(span.width()), style)
+            } else {
+                span.clone()
+            });
+        }
+        (count, repeat)
     }
 
     /// Selection metadata for one rendered row; see [`quote_prefix_selectable`].
@@ -35,6 +85,16 @@ impl QuoteBarStrip {
             None => Selectable::All,
         }
     }
+}
+
+pub(super) fn is_list_marker(marker: &Span<'_>, bullet: Color) -> bool {
+    marker.style.fg.unwrap_or_default() == bullet
+        && marker.content.strip_suffix(' ').is_some_and(|label| {
+            label == "•"
+                || label
+                    .strip_suffix(['.', ')'])
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 /// The exact ratatui style the renderer paints parser-generated blockquote bars with. This mirrors

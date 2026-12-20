@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Widget, Wrap},
+    widgets::{Paragraph, Widget},
 };
 
 use crate::render::SafeBuf;
@@ -14,30 +14,22 @@ pub const HINT_INSET: u16 = 1;
 
 /// Compute the number of rows a tip needs when rendered at the given `width`.
 pub fn tip_height(width: u16, tip: &str) -> u16 {
-    if width == 0 {
-        return 0;
-    }
-    let line = tip_line(tip);
-    let line_width = line.width() as u16;
-    if line_width <= width {
-        1
-    } else {
-        // Ceiling division: word wrapping may use slightly more rows than a naive character split, but this is a close-enough upper bound
-        (line_width as u32)
-            .div_ceil(width as u32)
-            .min(u16::MAX as u32) as u16
-    }
+    u16::try_from(tip_lines(width, tip).len()).unwrap_or(u16::MAX)
 }
 
-fn tip_line(tip: &str) -> Line<'_> {
+fn tip_lines(width: u16, tip: &str) -> Vec<Line<'static>> {
+    if width == 0 {
+        return Vec::new();
+    }
     let theme = Theme::current();
-    Line::from(vec![
+    let line = Line::from(vec![
         Span::styled(
             "Tip: ",
             Style::default().fg(theme.gray).add_modifier(Modifier::BOLD),
         ),
         Span::styled(tip, Style::default().fg(theme.gray)),
-    ])
+    ]);
+    crate::render::wrapping::word_wrap_lines([line], usize::from(width))
 }
 
 /// Rows above the composer line up one column inside its border, not out at its edge.
@@ -64,9 +56,8 @@ pub fn render_tip(area: Rect, buf: &mut Buffer, tip: &str, inset: u16) {
     };
 
     clear_rect(buf, area, theme.bg_base);
-    Paragraph::new(tip_line(tip))
+    Paragraph::new(tip_lines(text.width, tip))
         .style(Style::default().bg(theme.bg_base))
-        .wrap(Wrap { trim: false })
         .render(text, buf);
 }
 
@@ -85,6 +76,53 @@ fn clear_rect(buf: &mut Buffer, area: Rect, color: Color) {
     }
 }
 
+/// Resolve the current hint at paint time so resizing does not restart its lifetime.
+pub(crate) fn render_active_tip(area: Rect, buf: &mut Buffer, state: &super::EphemeralTipState) {
+    use super::{
+        clear_detector, clipboard_focus, export_copy, plan_nudge, send_now, small_screen, ssh_wrap,
+        word_select,
+    };
+
+    let (Some(key), Some(line)) = (state.current_key(), state.line()) else {
+        return;
+    };
+    let width = usize::from(hint_text_area(area).width);
+    if line.width() <= width {
+        return render_ephemeral_tip(area, buf, line);
+    }
+    let (action, description) = match key {
+        clear_detector::UNDO_TIP_KEY => (clear_detector::undo_chord_label(), " undo"),
+        plan_nudge::PLAN_NUDGE_KEY => (plan_nudge::plan_chord_label(), " plan"),
+        clipboard_focus::CLIPBOARD_IMAGE_TIP_KEY => {
+            (clipboard_focus::paste_label(), " paste image")
+        }
+        send_now::SEND_NOW_TIP_KEY => ("Enter".into(), " send now"),
+        word_select::WORD_SELECT_TIP_KEY => {
+            (word_select::WORD_SELECT_ACCEPT_CHORD.into(), " word select")
+        }
+        small_screen::SMALL_SCREEN_TIP_KEY => ("/compact-mode".into(), ""),
+        ssh_wrap::SSH_WRAP_TIP_KEY => ("/doctor".into(), " for fixes"),
+        export_copy::EXPORT_COPY_TIP_KEY => ("/copy".into(), " /export"),
+        _ => return render_ephemeral_tip(area, buf, line),
+    };
+    let theme = Theme::current();
+    let mut compact = Line::default();
+    let action = Span::styled(
+        action,
+        Style::default()
+            .fg(theme.text_secondary)
+            .add_modifier(Modifier::BOLD),
+    );
+    if action.width() <= width {
+        compact.push_span(action);
+        let label = Span::styled(description, Style::default().fg(theme.gray));
+        if compact.width() + label.width() <= width {
+            compact.push_span(label);
+        }
+    }
+    render_ephemeral_tip(area, buf, &compact);
+}
+
 /// Render a pre-styled tip line into the banner rect.
 /// The whole rect is cleared first; it can be taller than one row when a wrapped session tip reserved it.
 /// The line paints on the first row, truncated at width.
@@ -95,6 +133,11 @@ pub fn render_ephemeral_tip(area: Rect, buf: &mut Buffer, line: &Line<'static>) 
     let theme = Theme::current();
     clear_rect(buf, area, theme.bg_base);
     let text = hint_text_area(area);
+    // Unstyled spans inherit the cleared cell's foreground, which equals its background.
+    buf.set_style(
+        Rect { height: 1, ..text },
+        Style::default().fg(theme.text_primary),
+    );
     buf.set_line_safe(text.x, text.y, line, text.width);
 }
 
@@ -179,3 +222,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "render_tests.rs"]
+mod render_tests;

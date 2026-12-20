@@ -67,10 +67,8 @@ fn empty_state_markdown(capture_enabled: bool, dream_enabled: bool) -> String {
         text.push_str("- `/dream` organizes saved notes into topics.\n");
     }
     text.push_str(
-        "\nAster Code remembers conventions, decisions, and project facts across sessions so you \
-         don't have to repeat yourself. Notes live in **workspace** memory for this repository and \
-         **global** memory shared across all your projects; each has a generated `MEMORY.md` index \
-         that fills in as notes are saved.\n",
+        "\n**Workspace** notes apply to this repository. **Global** notes apply across projects. \
+         Each scope has a generated `MEMORY.md` index that fills in as notes are saved.\n",
     );
     text
 }
@@ -106,20 +104,19 @@ remembered is kept on disk."
 **Memory is unavailable in this session.** Start a new session to pick up your current settings.
 
 This session's memory settings were pinned when it started, and they disable memory, so it \
-can't be turned on here. Press **s** for details."
+can't be turned on here."
         }
         Some(MemoryDisabledReason::NotConfigured) => {
             "\
-**Memory isn't configured.** Press **s** for details.
+**Memory isn't configured.**
 
 No memory storage is set up for this session, so there is nothing to browse or turn on."
         }
         Some(MemoryDisabledReason::Unknown) => {
             "\
-**Memory is off for this session.** Press **s** for details.
+**Memory is off for this session.**
 
-This session reports a reason this version of Aster Code doesn't recognize; press **t** to try \
-turning it back on."
+This version of Aster Code doesn't recognize the reason. Memory can't be turned on here."
         }
     }
 }
@@ -878,39 +875,84 @@ pub fn render_memory_modal(
     compact: bool,
 ) {
     let theme = Theme::current();
-    let shortcuts = build_shortcuts(state);
+    let sizing = if state.fullscreen {
+        ModalSizing {
+            width_pct: 1.0,
+            max_width: u16::MAX,
+            min_width: 44,
+            v_margin: 0,
+            h_pad: 2,
+            v_pad: 0,
+            footer_lines: 2,
+        }
+    } else {
+        ModalSizing {
+            width_pct: 0.75,
+            max_width: 140,
+            min_width: 44,
+            v_margin: 3,
+            h_pad: 2,
+            v_pad: 1,
+            footer_lines: 2,
+        }
+    }
+    .with_compact(compact);
+    let no_matches = state.filter_has_no_matches() && !state.shows_notice();
+    state.split_shown = !no_matches && sizing.content_width(full_area) >= SPLIT_MIN_WIDTH;
+    let mut shortcuts = build_shortcuts(state);
 
+    let reading = state.mode == MemoryModalMode::PreviewFocused;
+    let mut sizing = sizing.fit_picker(full_area, &shortcuts);
+    if !state.shows_notice() {
+        // In browse mode the search field and a section header can precede the selection.
+        sizing = sizing.reserve_body(full_area, &mut shortcuts, if reading { 3 } else { 4 });
+    }
+    // Trim below the list so entering or leaving the filter keeps the search row fixed.
+    let mut full_area = full_area;
+    if !state.fullscreen
+        && !state.split_shown
+        && !reading
+        && !state.shows_notice()
+        && !modal_window::embedded()
+    {
+        // Search, entries (or the two-line empty message), status and a footer gap.
+        let entries = sat_u16(state.filtered_indices().len()).max(2);
+        let chrome = 2 * sizing.v_margin + 2 + sizing.v_pad + sizing.footer_lines;
+        full_area.height = full_area
+            .height
+            .min(entries.saturating_add(chrome + 2 + u16::from(state.status.is_some())));
+    }
+    let notice = state.shows_notice().then(|| {
+        let width = sizing.content_width(full_area).clamp(1, NOTICE_MAX_WIDTH);
+        let borders = if modal_window::embedded() { 0 } else { 2 };
+        // Keep two notice rows and the status before spending space on gaps.
+        let room = full_area.height.saturating_sub(borders + 3);
+        sizing.v_pad = sizing.v_pad.min(room.saturating_sub(sizing.footer_lines));
+        if room < sizing.footer_lines {
+            sizing.footer_lines -= 1;
+        }
+        let available = full_area
+            .height
+            .saturating_sub(borders + sizing.v_pad + sizing.footer_lines);
+        // Reserve a status row so a transient error doesn't shift the footer.
+        let (notice, rows) = memory_notice(state, width, available.saturating_sub(1));
+        if !state.fullscreen {
+            sizing.v_margin = 0;
+            sizing = sizing.fit_body_rows(full_area, rows + 1);
+        }
+        notice
+    });
     let modal_config = ModalWindowConfig {
         title: "Memory",
         tabs: None,
-        shortcuts: &shortcuts,
-        sizing: if state.fullscreen {
-            ModalSizing {
-                width_pct: 1.0,
-                max_width: u16::MAX,
-                min_width: 44,
-                v_margin: 0,
-                h_pad: 2,
-                v_pad: 0,
-                footer_lines: 2,
-            }
-        } else {
-            ModalSizing {
-                width_pct: 0.75,
-                max_width: 140,
-                min_width: 44,
-                v_margin: 3,
-                h_pad: 2,
-                v_pad: 1,
-                footer_lines: 2,
-            }
-        }
-        .with_compact(compact),
+        shortcuts: if reading { &[] } else { &shortcuts },
+        sizing,
         fold_info: None,
     };
 
     let Some(ModalContentArea {
         content: content_area,
+        footer,
         ..
     }) =
         modal_window::render_modal_window(buf, full_area, &mut state.window, &modal_config, &theme)
@@ -918,45 +960,142 @@ pub fn render_memory_modal(
         return;
     };
 
+    render_memory_content(buf, content_area, state, notice.as_ref(), &theme);
+    if reading {
+        modal_window::render_scroll_footer(
+            buf,
+            footer,
+            &mut state.window,
+            &shortcuts,
+            &theme,
+            state.preview_scroll,
+            state
+                .preview_total_lines
+                .saturating_sub(usize::from(state.preview_text_area.height)),
+        );
+    }
+}
+
+fn memory_notice(state: &MemoryModalState, width: u16, available: u16) -> (MarkdownContent, usize) {
+    let measure = |text: String| {
+        let content = MarkdownContent::new(text);
+        let rows = content.with_wrapped_lines(usize::from(width), |wrapped| wrapped.lines.len());
+        (content, rows)
+    };
+    if state.pending_toggle.is_some() {
+        if state.memory_enabled {
+            return measure("**Turning memory on…**".to_owned());
+        }
+        let pending = measure("**Turning memory off…** Existing notes stay on disk.".to_owned());
+        return if pending.1 <= usize::from(available) {
+            pending
+        } else {
+            measure("**Turning memory off…**".to_owned())
+        };
+    }
+    let full = measure(if state.memory_enabled {
+        empty_state_markdown(state.capture_enabled, state.dream_enabled)
+    } else {
+        disabled_state_markdown(state.disabled_reason).to_owned()
+    });
+    if full.1 <= usize::from(available) {
+        return full;
+    }
+    if state.memory_enabled {
+        let mut text = String::from("**Nothing remembered yet.**\n");
+        if state.capture_enabled {
+            text.push_str("- Auto-save is on.\n");
+        }
+        text.push_str("- Save: `/remember <note>`\n");
+        if state.dream_enabled {
+            text.push_str("- Organize: `/dream`\n");
+        }
+        // Drop whole optional lines, never part of a command.
+        let mut summary = measure(text.clone());
+        while summary.1 > usize::from(available) {
+            let Some(end) = text.trim_end().rfind('\n') else {
+                break;
+            };
+            text.truncate(end);
+            summary = measure(text.clone());
+        }
+        return summary;
+    }
+    let summary = match state.disabled_reason {
+        None | Some(MemoryDisabledReason::SessionToggle) => {
+            "**Memory is off.** Press **t** to turn it on. Existing notes stay on disk."
+        }
+        Some(MemoryDisabledReason::ConfigOptOut) => {
+            "**Memory is off in config.** Press **t** to enable it for this session only."
+        }
+        Some(MemoryDisabledReason::ProcessDisabled) => {
+            "**Memory is off.** Restart without `--no-memory` or `GROK_MEMORY=0`."
+        }
+        Some(MemoryDisabledReason::RolloutRestricted) => {
+            "**Memory is unavailable.** Start a new session to use current settings."
+        }
+        Some(MemoryDisabledReason::NotConfigured) => {
+            "**Memory isn't configured.** No storage is set up for this session."
+        }
+        Some(MemoryDisabledReason::Unknown) => {
+            "**Memory is off.** The reason is unknown. It can't be turned on here."
+        }
+    };
+    let summary = measure(summary.to_owned());
+    if summary.1 <= usize::from(available) {
+        return summary;
+    }
+    let brief = match state.disabled_reason {
+        None | Some(MemoryDisabledReason::SessionToggle) => "**Memory is off.**",
+        Some(MemoryDisabledReason::ConfigOptOut) => "**Memory is off in config.**",
+        Some(MemoryDisabledReason::ProcessDisabled) => "**Memory is off for this process.**",
+        Some(MemoryDisabledReason::RolloutRestricted) => "**Memory is unavailable.**",
+        Some(MemoryDisabledReason::NotConfigured) => "**Memory isn't configured.**",
+        Some(MemoryDisabledReason::Unknown) => "**Memory is off.** Reason unknown.",
+    };
+    measure(brief.to_owned())
+}
+
+fn render_memory_content(
+    buf: &mut Buffer,
+    content_area: Rect,
+    state: &mut MemoryModalState,
+    notice: Option<&MarkdownContent>,
+    theme: &Theme,
+) {
     if content_area.height < 2 || content_area.width < 10 {
         return;
     }
 
-    if state.shows_notice() {
+    if let Some(notice) = notice {
         // No list or preview: clear the hit-test rects so stale mouse clicks do nothing.
         state.list_area = Rect::default();
         state.preview_area = Rect::default();
         state.preview_text_area = Rect::default();
         state.list_scrollbar_area = None;
         state.preview_scrollbar_area = None;
-        let markdown = if state.memory_enabled {
-            empty_state_markdown(state.capture_enabled, state.dream_enabled)
-        } else {
-            disabled_state_markdown(state.disabled_reason).to_owned()
-        };
-        let status_rows = render_status_line(buf, content_area, state, &theme);
+        let status_rows = render_status_line(buf, content_area, state, theme);
         let notice_area = Rect {
             height: content_area.height.saturating_sub(status_rows),
             ..content_area
         };
-        render_notice(buf, notice_area, &markdown, &theme);
+        render_notice(buf, notice_area, notice, theme);
         return;
     }
 
-    let split = content_area.width >= SPLIT_MIN_WIDTH;
-    state.split_shown = split;
+    let split = state.split_shown;
     let preview_only = !split && state.mode == MemoryModalMode::PreviewFocused;
 
     if preview_only {
         state.list_area = Rect::default();
         state.list_scrollbar_area = None;
-        let status_rows = render_status_line(buf, content_area, state, &theme);
+        let status_rows = render_status_line(buf, content_area, state, theme);
         let preview_area = Rect {
             height: content_area.height.saturating_sub(status_rows),
             ..content_area
         };
         state.preview_area = preview_area;
-        render_preview(buf, preview_area, state, &theme);
+        render_preview(buf, preview_area, state, theme);
         return;
     }
 
@@ -974,7 +1113,7 @@ pub fn render_memory_modal(
     };
     state.list_area = list_area;
 
-    render_file_list(buf, list_area, state, &theme);
+    render_file_list(buf, list_area, state, theme);
 
     if split {
         let preview_x = content_area.x + list_width + 1;
@@ -996,7 +1135,7 @@ pub fn render_memory_modal(
                 height: content_area.height,
             };
             state.preview_area = preview_area;
-            render_preview(buf, preview_area, state, &theme);
+            render_preview(buf, preview_area, state, theme);
         } else {
             state.preview_area = Rect::default();
             state.preview_text_area = Rect::default();
@@ -1009,13 +1148,12 @@ pub fn render_memory_modal(
     }
 }
 
-fn render_notice(buf: &mut Buffer, area: Rect, markdown: &str, theme: &Theme) {
+fn render_notice(buf: &mut Buffer, area: Rect, content: &MarkdownContent, theme: &Theme) {
     buf.set_style(area, Style::default().bg(theme.bg_base));
     let width = area.width.min(NOTICE_MAX_WIDTH);
     if width == 0 {
         return;
     }
-    let content = MarkdownContent::new(markdown);
     content.with_wrapped_lines(width as usize, |wrapped| {
         for (row, line) in wrapped.lines.iter().take(area.height as usize).enumerate() {
             buf.set_line_safe(area.x, area.y + row as u16, line, width);
@@ -1246,11 +1384,20 @@ fn render_file_list(buf: &mut Buffer, area: Rect, state: &mut MemoryModalState, 
 fn render_no_matches(buf: &mut Buffer, area: Rect, y: u16, query: &str, theme: &Theme) {
     let width = area.width as usize;
     let style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
-    let lines = [
-        format!("No notes match \u{201C}{query}\u{201D}"),
-        "Backspace clears the filter".to_owned(),
-    ];
-    for (row, text) in lines.iter().enumerate() {
+    let message = format!("No notes match “{query}”");
+    let title = if message.width() <= width {
+        &message
+    } else {
+        "No matches"
+    };
+    let hint = if width >= "Backspace edits the filter".len() {
+        "Backspace edits the filter"
+    } else if width >= "Backspace edits".len() {
+        "Backspace edits"
+    } else {
+        "Bksp to edit"
+    };
+    for (row, text) in [title, hint].into_iter().enumerate() {
         let y = y + row as u16;
         if y >= area.y + area.height {
             break;
@@ -1505,7 +1652,9 @@ pub fn handle_memory_mouse(
     }
     // Mouse input can move the selection and reload the preview hash; a pending confirm must
     // not survive that, or the next `x` would pair the old row with the new hash.
-    if matches!(state.mode, MemoryModalMode::ConfirmingDelete { .. }) {
+    if matches!(state.mode, MemoryModalMode::ConfirmingDelete { .. })
+        && !matches!(kind, MouseEventKind::Moved | MouseEventKind::Up(_))
+    {
         state.mode = MemoryModalMode::Browse;
         state.status = None;
     }
@@ -1860,6 +2009,12 @@ fn handle_browse(state: &mut MemoryModalState, key: &KeyEvent) -> InputOutcome {
 }
 
 fn build_shortcuts(state: &MemoryModalState) -> Vec<Shortcut<'static>> {
+    use modal_window::footer_key as key;
+    let action = |label: &'static str, id| Shortcut {
+        label,
+        clickable: true,
+        id,
+    };
     let plain = |label: &'static str| Shortcut {
         label,
         clickable: false,
@@ -1870,54 +2025,65 @@ fn build_shortcuts(state: &MemoryModalState) -> Vec<Shortcut<'static>> {
     } else {
         "^F fullscreen"
     };
+    let toggle = if state.pending_toggle.is_some() {
+        plain("Updating…")
+    } else if state.memory_enabled {
+        action("t turn off", key::TOGGLE)
+    } else {
+        action("t turn on", key::TOGGLE)
+    };
     match &state.mode {
-        MemoryModalMode::Browse if !state.memory_enabled => {
+        MemoryModalMode::Browse if state.shows_notice() => {
             let mut shortcuts = Vec::new();
-            if state.can_enable() {
-                shortcuts.push(plain("t turn on"));
+            if state.memory_enabled || state.can_enable() || state.pending_toggle.is_some() {
+                shortcuts.push(toggle);
             }
-            shortcuts.push(plain(fullscreen_label));
-            shortcuts.push(plain("Esc close"));
+            shortcuts.push(action(fullscreen_label, key::FULLSCREEN));
+            shortcuts.push(action("Esc close", key::ESC));
             shortcuts
         }
-        MemoryModalMode::Browse if !state.has_notes() => {
-            vec![
-                plain("t turn off"),
-                plain(fullscreen_label),
-                plain("Esc close"),
-            ]
-        }
         MemoryModalMode::PreviewFocused => vec![
-            plain("\u{2191}/\u{2193} scroll"),
+            Shortcut::UP,
+            Shortcut::DOWN,
             plain("drag to copy"),
-            plain(if state.split_shown {
-                "Esc list"
-            } else {
-                "Esc back"
-            }),
-            plain(fullscreen_label),
+            action(
+                if state.split_shown {
+                    "Esc list"
+                } else {
+                    "Esc back"
+                },
+                key::ESC,
+            ),
+            action(fullscreen_label, key::FULLSCREEN),
         ],
         MemoryModalMode::Browse => {
             let mut shortcuts = vec![
-                plain("\u{2191}/\u{2193} nav"),
-                plain("/ search"),
-                plain(if state.split_shown {
-                    "Enter read"
-                } else {
-                    "Enter open"
-                }),
-                plain("y copy path"),
+                Shortcut::UP,
+                Shortcut::DOWN,
+                action("/ search", key::SEARCH),
+                action(
+                    if state.split_shown {
+                        "Enter read"
+                    } else {
+                        "Enter open"
+                    },
+                    key::ENTER,
+                ),
+                action("y copy path", key::YES),
             ];
+            if state.selected_entry().is_none() {
+                shortcuts.retain(|s| s.id == key::SEARCH);
+            }
             if state.can_delete_selected() {
-                shortcuts.push(plain("x delete"));
+                shortcuts.push(action("x delete", key::REMOVE));
             }
             shortcuts.extend([
-                plain("t turn off"),
-                plain(fullscreen_label),
-                plain("Esc close"),
+                toggle,
+                action(fullscreen_label, key::FULLSCREEN),
+                action("Esc close", key::ESC),
             ]);
             // Browse is nav mode (filter inactive), so append `i search` last (matching the shared pickers)
-            modal_window::push_vim_nav_search_hint(&mut shortcuts, false);
+            modal_window::push_vim_search_button(&mut shortcuts, false);
             shortcuts
         }
         MemoryModalMode::FilterFocused => vec![
@@ -1928,20 +2094,20 @@ fn build_shortcuts(state: &MemoryModalState) -> Vec<Shortcut<'static>> {
             },
             Shortcut {
                 label: "Esc exit filter",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: key::ESC,
             },
         ],
         MemoryModalMode::ConfirmingDelete { .. } => vec![
             Shortcut {
                 label: "x confirm delete",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: key::CONFIRM_REMOVE,
             },
             Shortcut {
                 label: "any key cancel",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: key::ESC,
             },
         ],
     }
@@ -2029,7 +2195,11 @@ fn load_fullscreen_pref() -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "memory_notice_tests.rs"]
+mod notice_tests;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2244,8 +2414,16 @@ mod tests {
             text.contains("No notes match \u{201C}xyzzy\u{201D}"),
             "{text}"
         );
-        assert!(text.contains("Backspace clears the filter"), "{text}");
+        assert!(text.contains("Backspace edits the filter"), "{text}");
+        assert!(state.preview_area.is_empty());
+        assert!(state.list_area.height <= 5);
         assert!(!text.contains("No file selected"), "{text}");
+        use modal_window::footer_key as key;
+        assert!(
+            build_shortcuts(&state)
+                .iter()
+                .all(|s| !matches!(s.id, key::UP | key::DOWN | key::ENTER | key::YES))
+        );
     }
 
     #[test]
@@ -2289,7 +2467,7 @@ mod tests {
 
     /// One topic with 60 numbered one-line paragraphs (rendered rows alternate text and blank);
     /// paragraph 10 contains "the", paragraph 40 contains "the needle".
-    fn long_note_state() -> (tempfile::TempDir, MemoryModalState) {
+    pub(crate) fn long_note_state() -> (tempfile::TempDir, MemoryModalState) {
         use aster_shell::extensions::notification::MemoryFileInfo;
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("topics")).unwrap();
@@ -2369,6 +2547,32 @@ mod tests {
         assert!(labels.contains(&"Esc list"), "{labels:?}");
         handle_memory_key(&mut state, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(state.mode, MemoryModalMode::Browse);
+    }
+
+    #[test]
+    fn short_terminal_keeps_selected_note_and_preview_above_controls() {
+        let _theme = crate::theme::cache::pin_theme();
+        for compact in [false, true] {
+            let (_dir, mut state) = long_note_state();
+            let area = Rect::new(0, 0, 24, 8);
+            for (key, line) in [
+                (None, "long.md"),
+                (Some(KeyCode::Enter), "line 1"),
+                (Some(KeyCode::End), "line 60"),
+            ] {
+                if let Some(code) = key {
+                    handle_memory_key(&mut state, &KeyEvent::new(code, KeyModifiers::NONE));
+                }
+                let mut buf = Buffer::empty(area);
+                render_memory_modal(&mut buf, area, &mut state, compact);
+                let text = buffer_text(&buf);
+                assert!(text.contains(line), "{line} missing: {text}");
+                assert_eq!(
+                    state.window.shortcut_hits.len(),
+                    build_shortcuts(&state).len()
+                );
+            }
+        }
     }
 
     #[test]
@@ -2703,7 +2907,7 @@ mod tests {
         crate::appearance::cache::set_vim_mode(false);
     }
 
-    fn buffer_text(buf: &Buffer) -> String {
+    pub(super) fn buffer_text(buf: &Buffer) -> String {
         let area = buf.area;
         let mut out = String::new();
         for y in area.y..area.y + area.height {

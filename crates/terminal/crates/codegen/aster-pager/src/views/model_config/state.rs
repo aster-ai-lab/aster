@@ -8,9 +8,12 @@ use std::collections::HashMap;
 use aster_acl::Block;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use ratatui::layout::{Position, Rect};
+
 use super::AccountImport;
 
 use super::document::{ConfigDraft, ModelDraft, ProviderDraft};
+use crate::input::line_editor::{LineEditOutcome, LineEditor};
 use crate::views::modal_window::ModalWindowState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +43,6 @@ pub(crate) enum DetailField {
     TimeoutSeconds,
 }
 
-#[derive(Debug, Clone)]
-struct Edit {
-    buffer: String,
-    cursor: usize,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModelConfigOutcome {
     Changed,
@@ -53,9 +50,18 @@ pub(crate) enum ModelConfigOutcome {
     Unchanged,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum BodyAction {
+    Provider(usize),
+    Field(usize),
+    ToggleTools(usize),
+    AddModel,
+}
+
 #[derive(Debug)]
 pub struct ModelConfigState {
     pub window: ModalWindowState,
+    pub(super) body_hits: Vec<(Rect, BodyAction)>,
     pub(crate) draft: ConfigDraft,
     pub(crate) focus: Focus,
     pub provider_index: usize,
@@ -63,7 +69,7 @@ pub struct ModelConfigState {
     /// Model whose id, name, and limits are shown under its catalog row.
     expanded_model: Option<usize>,
     pub status: String,
-    editing: Option<Edit>,
+    editing: Option<LineEditor>,
     pub reveal_key: bool,
 }
 
@@ -106,12 +112,13 @@ impl ModelConfigState {
         } else if draft.providers.is_empty() {
             "Press a to add a provider".to_string()
         } else {
-            "Enter opens that provider's models. On the right, a adds a model.".to_string()
+            "Enter opens models. Then a adds one.".to_string()
         };
         Self {
             window: ModalWindowState::new(),
             draft,
             focus: Focus::Providers,
+            body_hits: Vec::new(),
             provider_index: 0,
             detail_index: 0,
             expanded_model: None,
@@ -125,8 +132,8 @@ impl ModelConfigState {
         self.editing.is_some()
     }
 
-    pub(crate) fn editing_text(&self) -> Option<&str> {
-        self.editing.as_ref().map(|edit| edit.buffer.as_str())
+    pub(super) fn editor(&self) -> Option<&LineEditor> {
+        self.editing.as_ref()
     }
 
     pub(crate) fn selected_provider(&self) -> Option<&ProviderDraft> {
@@ -163,7 +170,36 @@ impl ModelConfigState {
         fields
     }
 
+    pub(crate) fn click_body(&mut self, column: u16, row: u16) {
+        let point = Position::new(column, row);
+        let Some(&(_, action)) = self.body_hits.iter().find(|(rect, _)| rect.contains(point))
+        else {
+            return;
+        };
+        self.body_hits.clear();
+        match action {
+            BodyAction::Provider(index) => {
+                self.focus = Focus::Providers;
+                self.provider_index = index;
+                self.expanded_model = None;
+                self.activate();
+            }
+            BodyAction::Field(index) => {
+                self.focus = Focus::Detail;
+                self.detail_index = index;
+                self.activate();
+            }
+            BodyAction::ToggleTools(index) => {
+                self.focus = Focus::Detail;
+                self.detail_index = index;
+                self.toggle_current();
+            }
+            BodyAction::AddModel => self.add_model(),
+        }
+    }
+
     pub(crate) fn handle_key(&mut self, key: &KeyEvent) -> ModelConfigOutcome {
+        self.body_hits.clear();
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if matches!(key.code, KeyCode::Char('r') | KeyCode::Char('R')) {
                 self.reveal_key = !self.reveal_key;
@@ -211,17 +247,7 @@ impl ModelConfigState {
         let Some(edit) = self.editing.as_mut() else {
             return false;
         };
-        let clean: String = text
-            .chars()
-            .filter(|ch| *ch != '\n' && *ch != '\r')
-            .collect();
-        if clean.is_empty() {
-            return false;
-        }
-        let byte = byte_index(&edit.buffer, edit.cursor);
-        edit.buffer.insert_str(byte, &clean);
-        edit.cursor += clean.chars().count();
-        true
+        edit.insert_paste(text) == LineEditOutcome::TextChanged
     }
 
     fn handle_edit_key(&mut self, key: &KeyEvent) -> ModelConfigOutcome {
@@ -234,40 +260,12 @@ impl ModelConfigState {
                 self.commit_edit();
                 ModelConfigOutcome::Changed
             }
-            KeyCode::Left => {
-                if let Some(edit) = self.editing.as_mut() {
-                    edit.cursor = edit.cursor.saturating_sub(1);
+            _ => match self.editing.as_mut().map(|edit| edit.handle_key(key)) {
+                Some(LineEditOutcome::CursorChanged | LineEditOutcome::TextChanged) => {
+                    ModelConfigOutcome::Changed
                 }
-                ModelConfigOutcome::Changed
-            }
-            KeyCode::Right => {
-                if let Some(edit) = self.editing.as_mut() {
-                    if edit.cursor < edit.buffer.chars().count() {
-                        edit.cursor += 1;
-                    }
-                }
-                ModelConfigOutcome::Changed
-            }
-            KeyCode::Backspace => {
-                if let Some(edit) = self.editing.as_mut() {
-                    if edit.cursor > 0 {
-                        let byte = byte_index(&edit.buffer, edit.cursor);
-                        let prev = byte_index(&edit.buffer, edit.cursor - 1);
-                        edit.buffer.replace_range(prev..byte, "");
-                        edit.cursor -= 1;
-                    }
-                }
-                ModelConfigOutcome::Changed
-            }
-            KeyCode::Char(ch) => {
-                if let Some(edit) = self.editing.as_mut() {
-                    let byte = byte_index(&edit.buffer, edit.cursor);
-                    edit.buffer.insert(byte, ch);
-                    edit.cursor += 1;
-                }
-                ModelConfigOutcome::Changed
-            }
-            _ => ModelConfigOutcome::Unchanged,
+                _ => ModelConfigOutcome::Unchanged,
+            },
         }
     }
 
@@ -316,10 +314,7 @@ impl ModelConfigState {
             return self.activate();
         }
         let text = self.field_text(field).unwrap_or_default();
-        self.editing = Some(Edit {
-            cursor: text.chars().count(),
-            buffer: text,
-        });
+        self.editing.get_or_insert_default().set_text(text);
         ModelConfigOutcome::Changed
     }
 
@@ -364,10 +359,7 @@ impl ModelConfigState {
         let text = self
             .field_text(DetailField::ModelId(model_index))
             .unwrap_or_default();
-        self.editing = Some(Edit {
-            cursor: text.chars().count(),
-            buffer: text,
-        });
+        self.editing.get_or_insert_default().set_text(text);
         self.status = format!(
             "Added a model under {provider_id}. Type its id, Enter, then Down for the name. a adds another."
         );
@@ -389,15 +381,8 @@ impl ModelConfigState {
         let Some(field) = self.current_field() else {
             return ModelConfigOutcome::Unchanged;
         };
-        let model_index = match field {
-            DetailField::ModelSummary(index)
-            | DetailField::ModelId(index)
-            | DetailField::ModelName(index)
-            | DetailField::ModelBaseUrl(index)
-            | DetailField::ModelApiKey(index)
-            | DetailField::ModelContext(index)
-            | DetailField::ModelOutput(index) => index,
-            _ => return ModelConfigOutcome::Unchanged,
+        let Some(model_index) = model_index(field) else {
+            return ModelConfigOutcome::Unchanged;
         };
         let removed = {
             let Some(provider) = self.draft.providers.get_mut(self.provider_index) else {
@@ -443,16 +428,7 @@ impl ModelConfigState {
                 "Save and restart to import models from the selected accounts.".to_string();
             return ModelConfigOutcome::Changed;
         }
-        let Some(
-            DetailField::ModelSummary(index)
-            | DetailField::ModelId(index)
-            | DetailField::ModelName(index)
-            | DetailField::ModelBaseUrl(index)
-            | DetailField::ModelApiKey(index)
-            | DetailField::ModelContext(index)
-            | DetailField::ModelOutput(index),
-        ) = self.current_field()
-        else {
+        let Some(index) = self.current_field().and_then(model_index) else {
             return ModelConfigOutcome::Unchanged;
         };
         let Some(provider) = self.draft.providers.get_mut(self.provider_index) else {
@@ -594,7 +570,7 @@ impl ModelConfigState {
         let Some(field) = self.current_field() else {
             return;
         };
-        let text = edit.buffer;
+        let text = edit.text().to_owned();
         match field {
             DetailField::ProviderId => self.commit_provider_id(text),
             DetailField::BaseUrl => self.commit_provider_text(text, false),
@@ -820,7 +796,7 @@ impl ModelConfigState {
         self.status = "Token limit updated. Save to write config.acl".to_string();
     }
 
-    fn current_field(&self) -> Option<DetailField> {
+    pub(super) fn current_field(&self) -> Option<DetailField> {
         self.detail_fields().get(self.detail_index).copied()
     }
 
@@ -935,7 +911,7 @@ impl ModelConfigState {
 #[path = "state/account_import_tests.rs"]
 mod account_import_tests;
 
-fn model_index(field: DetailField) -> Option<usize> {
+pub(super) fn model_index(field: DetailField) -> Option<usize> {
     match field {
         DetailField::ModelSummary(index)
         | DetailField::ModelId(index)
@@ -967,13 +943,6 @@ fn step(current: usize, len: usize, delta: isize) -> usize {
     } else {
         next as usize
     }
-}
-
-fn byte_index(text: &str, cursor: usize) -> usize {
-    text.char_indices()
-        .nth(cursor)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len())
 }
 
 fn unique_id(prefix: &str, existing: &[String]) -> String {
@@ -1054,7 +1023,7 @@ mod tests {
         state.handle_key(&key(KeyCode::Char('a')));
         assert_eq!(state.draft.providers[0].models.len(), 2);
         assert!(state.is_editing(), "adding a model starts the id editor");
-        state.editing.as_mut().expect("edit").buffer = "model-1".to_string();
+        state.editing.as_mut().expect("edit").set_text("model-1");
         state.handle_key(&key(KeyCode::Enter));
         assert!(
             state.status.contains("unique"),

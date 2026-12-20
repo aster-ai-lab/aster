@@ -528,6 +528,15 @@ impl acp::Client for TestClient {
         Ok(acp::RequestPermissionResponse::new(outcome))
     }
 
+    async fn ext_notification(&self, args: acp::ExtNotification) -> Result<(), acp::Error> {
+        if args.method.as_ref() == "aster/session_notification" {
+            self.notifications
+                .borrow_mut()
+                .push(serde_json::from_str(args.params.get()).expect("Aster session notification"));
+        }
+        Ok(())
+    }
+
     async fn session_notification(&self, args: acp::SessionNotification) -> Result<(), acp::Error> {
         self.notifications
             .borrow_mut()
@@ -965,6 +974,23 @@ async fn unattended_prompt_binds_proves_and_records_without_touching_the_workspa
             assert_eq!(record["outcome"], "succeeded", "{record}");
             assert_eq!(record["reason"], "agent_end");
             assert_eq!(record["terminalEvent"], true);
+            assert_eq!(record["gateContinuationCount"], 0);
+            let notifications = agent.notifications.borrow();
+            let binds: Vec<_> = notifications
+                .iter()
+                .map(|entry| &entry["update"])
+                .filter(|update| update["sessionUpdate"] == "host_gate_bound")
+                .collect();
+            assert!(!binds.is_empty(), "{record}");
+            assert_eq!(record["hostGateBindCount"], binds.len());
+            for (index, update) in binds.iter().enumerate() {
+                assert_eq!(update["host_gate_bind_count"], index + 1);
+                assert_eq!(update["reason"], "unverified_mutation");
+                assert!(update["effect_digest"]
+                    .as_str()
+                    .is_some_and(|digest| !digest.is_empty()));
+            }
+            drop(notifications);
             assert!(
                 record["successfulToolCalls"].as_u64() >= Some(2),
                 "{record}"
@@ -1384,6 +1410,72 @@ async fn an_interactive_launch_never_binds_the_gate_and_keeps_state_in_the_works
                     .any(|name| name.starts_with("aster-acp-")),
                 "an interactive launch created an unattended state root"
             );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn turn_zero_host_checks_do_not_launch_verification_or_record_mutations() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().join("workspace");
+            let home = root.path().join("home");
+            let tmp = root.path().join("tmp");
+            for dir in [&workspace, &home, &tmp] {
+                std::fs::create_dir(dir).unwrap();
+            }
+            let (addr, script) = spawn_mock();
+            let config = write_acl(root.path(), &format!("http://{addr}/v1"));
+            let result = root.path().join("result.json");
+            let agent = spawn_agent(
+                &workspace,
+                &config,
+                &home,
+                &tmp,
+                &[
+                    "--unattended",
+                    "--no-goal-continuation",
+                    "--result-file",
+                    result.to_str().unwrap(),
+                ],
+            )
+            .await;
+            let session = open(&agent, &workspace).await;
+            let request = concat!(
+                "Transcribe audio to score.musicxml.\n\n",
+                "Host execution protocol:\ntest -f score.musicxml"
+            );
+            let response = say(&agent, &session, request).await.unwrap();
+            assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+            let facts = private_fixture_facts(&tmp);
+            assert!(facts.iter().any(|f| f["type"] == "turn.complete"));
+            assert!(!facts.iter().any(|f| f["type"] == "tool.result"));
+            let record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(result).unwrap()).unwrap();
+            assert_eq!(record["hostGateBindCount"], 0);
+            assert_eq!(record["gateContinuationCount"], 0);
+            assert_eq!(record["successfulToolCalls"], 0);
+            assert!(entries(&workspace).is_empty());
+            let bodies = &script.lock().unwrap().bodies;
+            // A text-only mock can trigger host retries. Only the parent
+            // has the task tool, so check every generation for this prompt.
+            let mut generations = 0;
+            for body in bodies {
+                let request: serde_json::Value = serde_json::from_str(body).unwrap();
+                let Some(tools) = request["tools"]
+                    .as_array()
+                    .filter(|tools| !tools.is_empty())
+                else {
+                    continue;
+                };
+                if !request["messages"].to_string().contains("score.musicxml") {
+                    continue;
+                }
+                generations += 1;
+                assert!(tools.iter().any(|tool| tool["function"]["name"] == "task"));
+            }
+            assert!(generations > 0);
         })
         .await;
 }

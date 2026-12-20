@@ -140,6 +140,102 @@ impl ModalSizing {
         Self::default()
     }
 
+    /// Reserve a gap above wrapped controls and keep space for the search
+    /// bar, divider and five rows before spending height on outer margins.
+    pub(crate) fn fit_picker(mut self, area: Rect, shortcuts: &[Shortcut<'_>]) -> Self {
+        self.footer_lines = footer_lines_with_tip_gap(
+            area,
+            &Self {
+                v_margin: 0,
+                ..self
+            },
+            shortcuts,
+        );
+        self.v_margin = self.v_margin.min(
+            area.height
+                .saturating_sub(2 + self.v_pad + self.footer_lines + 7)
+                / 2,
+        );
+        self
+    }
+
+    /// Keep the search row, divider and selection ahead of optional gaps
+    /// and shortcut descriptions. The action IDs and order stay unchanged.
+    pub(crate) fn reserve_body(
+        mut self,
+        area: Rect,
+        controls: &mut [Shortcut<'_>],
+        rows: u16,
+    ) -> Self {
+        let borders = if embedded() { 0 } else { 2 };
+        let room = area.height.saturating_sub(borders + rows);
+        let mut needed = shortcuts_rows_needed(controls, self.content_width(area));
+        if self.v_pad + self.footer_lines.max(needed) <= room {
+            return self;
+        }
+        self.v_margin = 0;
+        if needed > room {
+            self.h_pad = 1;
+            for button in &mut *controls {
+                button.label = split_shortcut_label(button.label).0;
+            }
+            needed = shortcuts_rows_needed(controls, self.content_width(area));
+        }
+        self.footer_lines = self.footer_lines.min(room).min(needed + 1).max(needed);
+        self.v_pad = self.v_pad.min(room.saturating_sub(self.footer_lines));
+        self
+    }
+
+    pub(crate) fn fit_title<'a>(&self, area: Rect, full: &'a str, short: &'a str) -> &'a str {
+        if embedded() || full.width() <= title_budget(compute_modal_dims(area, self).0) {
+            full
+        } else {
+            short
+        }
+    }
+
+    pub(crate) fn content_width(&self, area: Rect) -> u16 {
+        let inner = if embedded() {
+            area.width
+        } else {
+            compute_modal_dims(area, self).0.saturating_sub(2)
+        };
+        inner.saturating_sub(2 * self.h_pad)
+    }
+
+    /// Keep the search bar and footer stationary across provider and filter changes.
+    pub(crate) fn fit_model_picker(mut self, area: Rect, tabs: &[&str], models: usize) -> Self {
+        let mut rows = 2 + models.max(1);
+        if !tabs.is_empty() {
+            let width = compute_modal_dims(area, &self).0.saturating_sub(2);
+            rows += tab_rows(width, tabs).len() + 1;
+            // The tab divider replaces top padding.
+            self.v_pad = 0;
+        }
+        self.v_margin = self.v_margin.min(1);
+        self.fit_body_rows(area, rows)
+    }
+
+    /// Shrink short popups without overriding compact mode. For tabbed popups
+    /// this requires the tab bar and divider to occupy exactly `v_pad` rows.
+    pub(crate) fn limit_body(self, area: Rect, rows: usize) -> Self {
+        if self.v_pad == 0 {
+            self
+        } else {
+            self.fit_body_rows(area, rows)
+        }
+    }
+
+    /// Keep the requested body and chrome, including on compact terminals.
+    pub(crate) fn fit_body_rows(mut self, area: Rect, rows: usize) -> Self {
+        let chrome = 2 + self.v_pad + self.footer_lines;
+        let body = u16::try_from(rows).unwrap_or(u16::MAX);
+        self.v_margin = self
+            .v_margin
+            .max(area.height.saturating_sub(chrome.saturating_add(body)) / 2);
+        self
+    }
+
     /// Returns adjusted sizing for compact mode with *very little margins*.
     ///
     /// Goal: maximize usable content area inside every popup (command palette, /resume sessions, plugins/hooks/mcps, import-claude, docs, etc.).
@@ -171,26 +267,106 @@ pub struct FoldInfo {
     pub parent_index: Option<usize>,
 }
 
+/// IDs for modal footers that delegate clicks to their keyboard handler.
+/// Usage reserves 1 and 2 for its clipboard operations.
+pub(crate) mod footer_key {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    pub(crate) const ENTER: usize = 3;
+    pub(crate) const ESC: usize = 4;
+    pub(crate) const TAB: usize = 5;
+    pub(crate) const LEFT: usize = 6;
+    pub(crate) const RIGHT: usize = 7;
+    pub(crate) const BACKSPACE: usize = 8;
+    pub(crate) const SPACE: usize = 9;
+    pub(crate) const SEARCH: usize = 10;
+    pub(crate) const EDIT: usize = 11;
+    pub(crate) const EDITOR: usize = 12;
+    pub(crate) const NEW: usize = 13;
+    pub(crate) const DELETE: usize = 14;
+    pub(crate) const YES: usize = 15;
+    pub(crate) const TOGGLE: usize = 16;
+    pub(crate) const DEFAULT: usize = 17;
+    pub(crate) const FILTER: usize = 18;
+    pub(crate) const CLOSE_HELP: usize = 19;
+    pub(crate) const DEEPER: usize = 20;
+    pub(crate) const FULLSCREEN: usize = 21;
+    pub(crate) const REMOVE: usize = 22;
+    pub(crate) const CONFIRM_REMOVE: usize = 23;
+    pub(crate) const UP: usize = 24;
+    pub(crate) const DOWN: usize = 25;
+    pub(crate) const G: usize = 26;
+    pub(crate) const SHIFT_G: usize = 27;
+
+    pub(crate) fn event(id: usize) -> Option<KeyEvent> {
+        let code = match id {
+            ENTER => KeyCode::Enter,
+            ESC => KeyCode::Esc,
+            TAB => KeyCode::Tab,
+            UP => KeyCode::Up,
+            DOWN => KeyCode::Down,
+            G => KeyCode::Char('g'),
+            SHIFT_G => KeyCode::Char('G'),
+            LEFT => KeyCode::Left,
+            RIGHT => KeyCode::Right,
+            BACKSPACE => KeyCode::Backspace,
+            SPACE => KeyCode::Char(' '),
+            SEARCH => KeyCode::Char('/'),
+            EDIT => KeyCode::Char('e'),
+            EDITOR => KeyCode::Char('i'),
+            NEW => KeyCode::Char('n'),
+            DELETE => KeyCode::Char('d'),
+            YES => KeyCode::Char('y'),
+            TOGGLE => KeyCode::Char('t'),
+            FILTER => KeyCode::Char('f'),
+            CLOSE_HELP => return Some(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::CONTROL)),
+            DEEPER => KeyCode::Char('d'),
+            FULLSCREEN => return Some(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL)),
+            REMOVE | CONFIRM_REMOVE => KeyCode::Char('x'),
+            DEFAULT => KeyCode::Char('s'),
+            _ => return None,
+        };
+        Some(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+}
+
 /// A single footer shortcut definition.
 pub struct Shortcut<'a> {
     /// Display label (e.g. "Enter import 3" or "Esc cancel").
     pub label: &'a str,
     /// Whether clicking this shortcut dispatches `ShortcutActivated`.
-    /// All shortcuts get the same visual style and hover highlights regardless of this flag.
+    /// Only actionable shortcuts highlight on hover.
     pub clickable: bool,
     /// Caller-defined identifier, returned in `ModalWindowOutcome::ShortcutActivated`.
     pub id: usize,
+}
+
+impl Shortcut<'static> {
+    pub(crate) const UP: Self = Self {
+        label: "↑",
+        clickable: true,
+        id: footer_key::UP,
+    };
+    pub(crate) const DOWN: Self = Self {
+        label: "↓",
+        clickable: true,
+        id: footer_key::DOWN,
+    };
 }
 
 /// Append an `i search` footer hint when a vim-nav picker is in NAV mode (vim-mode on and search not yet active).
 /// The hint is how users discover they can start typing.
 /// No-op otherwise. Shared by the picker modals' footer builders.
 pub fn push_vim_nav_search_hint<'a>(shortcuts: &mut Vec<Shortcut<'a>>, search_active: bool) {
-    if !search_active && crate::appearance::cache::load_vim_mode() {
+    push_vim_search_button(shortcuts, search_active);
+}
+
+/// Vim search on surfaces that route footer actions back to their key handler.
+pub(crate) fn push_vim_search_button(shortcuts: &mut Vec<Shortcut<'_>>, searching: bool) {
+    if !searching && crate::appearance::cache::load_vim_mode() {
         shortcuts.push(Shortcut {
             label: "i search",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::EDITOR,
         });
     }
 }
@@ -240,6 +416,17 @@ pub fn render_modal_window(
     config: &ModalWindowConfig<'_>,
     theme: &Theme,
 ) -> Option<ModalContentArea> {
+    render_modal_with_body_minimum(buf, area, state, config, theme, 3)
+}
+
+pub(crate) fn render_modal_with_body_minimum(
+    buf: &mut Buffer,
+    area: Rect,
+    state: &mut ModalWindowState,
+    config: &ModalWindowConfig<'_>,
+    theme: &Theme,
+    min_body: u16,
+) -> Option<ModalContentArea> {
     let sizing = &config.sizing;
     let is_embedded = embedded();
 
@@ -254,8 +441,24 @@ pub fn render_modal_window(
         // Clear stale hit-test rects so mouse handlers don't act on positions from a previous (larger) render
         state.popup_area = None;
         state.close_button_rect = None;
+        state.close_hovered = false;
         state.shortcut_hits.clear();
         state.tab_rects.clear();
+        if !area.is_empty() {
+            Clear.render(area, buf);
+            let message = if area.width >= 17 {
+                "Resize terminal"
+            } else {
+                "Resize"
+            };
+            buf.set_stringn(
+                area.x + area.width.saturating_sub(message.len() as u16) / 2,
+                area.y + area.height / 2,
+                message,
+                usize::from(area.width),
+                Style::default().fg(theme.text_primary),
+            );
+        }
         return None;
     }
 
@@ -282,6 +485,8 @@ pub fn render_modal_window(
         .add_modifier(Modifier::BOLD);
 
     let inner = if is_embedded {
+        state.close_button_rect = None;
+        state.close_hovered = false;
         // Borderless (minimal): no popup box, border, or close button; the modal must not look like a floating window
         // An optional bold title takes the first row; content fills the full width below it
         if config.title.is_empty() {
@@ -315,7 +520,10 @@ pub fn render_modal_window(
         if !config.title.is_empty() {
             let title = ratatui::text::Line::from(vec![
                 Span::styled("\u{2500} ", border_style),
-                Span::styled(config.title, title_style),
+                Span::styled(
+                    fit_tip_line(&[config.title], title_budget(modal_width)),
+                    title_style,
+                ),
                 Span::styled(" \u{2500}", border_style),
             ]);
             block = block.title(title);
@@ -327,16 +535,31 @@ pub fn render_modal_window(
         inner
     };
 
+    // Footer height: at least footer_lines, but expands if shortcuts need more rows at the current width
+    let footer_width = inner.width.saturating_sub(sizing.h_pad * 2);
+    let needed_footer = shortcuts_rows_needed(config.shortcuts, footer_width);
+    let footer_lines = sizing.footer_lines.max(needed_footer);
+
     // Optional tab bar below the top border, with a full-width divider separating tabs from content
     // The tab bar wraps onto multiple rows when tabs don't fit on a single line
     let tab_bar_height;
     let tab_divider_height;
     if let Some(tabs) = config.tabs {
-        tab_bar_height = render_tab_bar(buf, inner, state, tabs, theme);
-        tab_divider_height = 1;
+        // Prefer three body rows. Short lists can trade two of them for a
+        // tab and divider, but forms must keep every required input visible.
+        let available = inner.height.saturating_sub(footer_lines);
+        let max_rows = if available >= min_body.saturating_add(2) {
+            available
+                .saturating_sub(min_body.max(3).saturating_add(1))
+                .max(1)
+        } else {
+            0
+        };
+        tab_bar_height = render_tab_bar(buf, inner, state, tabs, theme, max_rows);
+        tab_divider_height = u16::from(tab_bar_height > 0);
         // Full-width divider below tab bar.
         let div_y = inner.y + tab_bar_height;
-        if div_y < inner.y + inner.height {
+        if tab_divider_height > 0 && div_y < inner.y + inner.height {
             let div_bg = if is_embedded {
                 ratatui::style::Color::Reset
             } else {
@@ -347,6 +570,8 @@ pub fn render_modal_window(
             buf.set_string(inner.x, div_y, &line, div_style);
         }
     } else {
+        state.tab_rects.clear();
+        state.tab_count = 0;
         tab_bar_height = 0;
         tab_divider_height = 0;
     }
@@ -358,11 +583,6 @@ pub fn render_modal_window(
     } else {
         sizing.v_pad
     };
-
-    // Footer height: at least footer_lines, but expands if shortcuts need more rows at the current width
-    let footer_width = inner.width.saturating_sub(sizing.h_pad * 2);
-    let needed_footer = shortcuts_rows_needed(config.shortcuts, footer_width);
-    let footer_lines = sizing.footer_lines.max(needed_footer);
 
     let content_top = inner.y + effective_v_pad + tab_bar_height + tab_divider_height;
     let content_height = inner
@@ -402,6 +622,16 @@ pub fn render_modal_window(
     })
 }
 
+pub(crate) fn title_button_style(theme: &Theme, hovered: bool) -> Style {
+    if hovered {
+        Style::default()
+            .fg(theme.text_primary)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.text_secondary)
+    }
+}
+
 /// Render the `[✗]` close button on the top-right border of the modal.
 pub(crate) fn render_close_button(
     buf: &mut Buffer,
@@ -423,16 +653,38 @@ pub(crate) fn render_close_button(
         let col = close_rect.x + offset as u16;
         if let Some(cell) = buf.cell_mut((col, close_rect.y)) {
             cell.set_symbol(sym);
-            // On hover, brighten the bracketed mark so it reads as a click target (the padding spaces stay unstyled)
-            if !sym.trim().is_empty() && state.close_hovered {
-                let mut s = cell.style();
-                s.fg = Some(theme.text_primary);
-                s = s.add_modifier(Modifier::BOLD);
-                cell.set_style(s);
+            if !sym.trim().is_empty() {
+                cell.set_style(title_button_style(theme, state.close_hovered));
             }
         }
     }
     state.close_button_rect = Some(close_rect);
+}
+
+const TAB_MARGIN: u16 = 2;
+const TAB_SEPARATOR: &str = "  ";
+
+pub(super) fn tab_rows(width: u16, tabs: &[&str]) -> Vec<std::ops::Range<usize>> {
+    let available = usize::from(width.saturating_sub(TAB_MARGIN));
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut used = 0;
+    for (i, label) in tabs.iter().enumerate() {
+        let label_width = label.width();
+        if i > start && used + TAB_SEPARATOR.width() + label_width > available {
+            rows.push(start..i);
+            start = i;
+            used = 0;
+        }
+        if i > start {
+            used += TAB_SEPARATOR.width();
+        }
+        used += label_width;
+    }
+    if start < tabs.len() {
+        rows.push(start..tabs.len());
+    }
+    rows
 }
 
 /// Render a tab bar below the top border. Returns the number of rows used.
@@ -444,56 +696,50 @@ fn render_tab_bar(
     state: &mut ModalWindowState,
     tabs: &[&str],
     theme: &Theme,
+    max_rows: u16,
 ) -> u16 {
     state.tab_count = tabs.len();
     state.tab_rects = vec![None; tabs.len()];
 
-    let left_margin = 2u16;
-    let available = (inner.width as usize).saturating_sub(left_margin as usize);
-    if available == 0 {
+    if max_rows == 0 || tabs.is_empty() {
         return 0;
     }
+    // A single visible row may need both arrows plus a gap before the labels.
+    let extra = u16::from(max_rows == 1);
+    let rows = tab_rows(inner.width.saturating_sub(extra), tabs);
+    let count = rows.len().min(usize::from(max_rows));
+    let active = rows
+        .iter()
+        .position(|row| row.contains(&state.active_tab))
+        .unwrap_or(0);
+    let start = active.saturating_sub(count / 2).min(rows.len() - count);
+    let end = start + count;
+    let right_edge = inner.right();
+    let separator = TAB_SEPARATOR;
 
-    let separator = "  ";
-    let sep_w = separator.width();
-
-    // Break tabs into rows greedily.
-    let mut rows: Vec<Vec<usize>> = vec![vec![]];
-    let mut cur_row_w: usize = 0;
-    for (i, label) in tabs.iter().enumerate() {
-        let label_w = label.width();
-        let needed = if rows.last().unwrap().is_empty() {
-            label_w
-        } else {
-            cur_row_w + sep_w + label_w
-        };
-
-        if needed > available && !rows.last().unwrap().is_empty() {
-            rows.push(vec![i]);
-            cur_row_w = label_w;
-        } else {
-            rows.last_mut().unwrap().push(i);
-            cur_row_w = needed;
+    // The two margin cells link to the adjacent hidden rows, even when
+    // only a single row fits and both directions are available.
+    for (row_idx, row_indices) in rows.iter().enumerate().take(end).skip(start) {
+        let y = inner.y + (row_idx - start) as u16;
+        let style = Style::default().fg(theme.accent_user);
+        if row_idx == start
+            && start > 0
+            && let Some(previous) = row_indices.start.checked_sub(1)
+            && let Some(hit) = state.tab_rects.get_mut(previous)
+        {
+            buf.set_string(inner.x, y, "↑", style);
+            *hit = Some(Rect::new(inner.x, y, 1, 1));
         }
-    }
-
-    let right_edge = inner.x + inner.width;
-    let num_rows = rows.len() as u16;
-
-    for (row_idx, row_indices) in rows.iter().enumerate() {
-        let y = inner.y + row_idx as u16;
-        if y >= inner.y + inner.height {
-            // Mark remaining tabs as not rendered.
-            for &tab_idx in row_indices {
-                if let Some(slot) = state.tab_rects.get_mut(tab_idx) {
-                    *slot = None;
-                }
-            }
-            break;
+        if row_idx + 1 == end
+            && end < rows.len()
+            && let Some(hit) = state.tab_rects.get_mut(row_indices.end)
+        {
+            let x = inner.x + u16::from(start > 0 && count == 1);
+            buf.set_string(x, y, "↓", style);
+            *hit = Some(Rect::new(x, y, 1, 1));
         }
-
-        let mut cur_x = inner.x + left_margin;
-        for (local_idx, &tab_idx) in row_indices.iter().enumerate() {
+        let mut cur_x = inner.x + TAB_MARGIN + extra;
+        for (local_idx, tab_idx) in row_indices.clone().enumerate() {
             let Some(&label) = tabs.get(tab_idx) else {
                 continue;
             };
@@ -552,7 +798,7 @@ fn render_tab_bar(
         }
     }
 
-    num_rows
+    count as u16
 }
 
 /// Predict footer shortcut row count at the given area and sizing.
@@ -581,8 +827,29 @@ fn compute_modal_dims(area: Rect, sizing: &ModalSizing) -> (u16, u16) {
         .min(max_width)
         .max(sizing.min_width)
         .min(area.width);
-    let modal_height = area.height.saturating_sub(sizing.v_margin * 2);
+    // Spend height on borders, padding, controls and three body rows before outer margins.
+    let reserved = 5u16
+        .saturating_add(sizing.v_pad)
+        .saturating_add(sizing.footer_lines);
+    let margin = sizing
+        .v_margin
+        .min(area.height.saturating_sub(reserved) / 2);
+    let modal_height = area.height - margin * 2;
     (modal_width, modal_height)
+}
+
+fn shortcut_separator(shortcuts: &[Shortcut<'_>], width: u16) -> &'static str {
+    // Only key-only footers can tighten their separators without changing
+    // the labelled controls and scroll viewport of other dialogs.
+    if width < 25
+        && shortcuts
+            .iter()
+            .all(|s| split_shortcut_label(s.label).1.is_empty())
+    {
+        " | "
+    } else {
+        "  |  "
+    }
 }
 
 /// Compute how many rows a set of shortcuts needs at a given width.
@@ -593,7 +860,7 @@ pub(crate) fn shortcuts_rows_needed(shortcuts: &[Shortcut<'_>], width: u16) -> u
         return 0;
     }
     let avail = width as usize;
-    let sep_w = "  |  ".width(); // 5
+    let sep_w = shortcut_separator(shortcuts, width).width();
     let mut rows = 1u16;
     let mut cur_row_w: usize = 0;
     for shortcut in shortcuts {
@@ -615,7 +882,7 @@ pub(crate) fn shortcuts_rows_needed(shortcuts: &[Shortcut<'_>], width: u16) -> u
 
 /// Split a shortcut label into its `(key, label)` parts at the first ASCII space character. We
 /// split on ASCII `' '` rather than `char::is_whitespace`.
-fn split_shortcut_label(label: &str) -> (&str, &str) {
+pub(super) fn split_shortcut_label(label: &str) -> (&str, &str) {
     match label.find(' ') {
         Some(i) => label.split_at(i),
         None => (label, ""),
@@ -631,12 +898,43 @@ pub fn render_modal_shortcuts(
     hovered: Option<usize>,
     theme: &Theme,
 ) -> Vec<ShortcutHitArea> {
+    render_shortcuts(buf, area, shortcuts, hovered, theme, None)
+}
+
+/// Use the same measured scroll limits for mouse hits and painted arrow styles.
+pub(crate) fn render_scroll_footer(
+    buf: &mut Buffer,
+    footer: Rect,
+    window: &mut ModalWindowState,
+    shortcuts: &[Shortcut<'_>],
+    theme: &Theme,
+    offset: usize,
+    max: usize,
+) {
+    window.shortcut_hits = render_shortcuts(
+        buf,
+        footer,
+        shortcuts,
+        window.hovered_shortcut,
+        theme,
+        Some((offset, max)),
+    );
+}
+
+fn render_shortcuts(
+    buf: &mut Buffer,
+    area: Rect,
+    shortcuts: &[Shortcut<'_>],
+    hovered: Option<usize>,
+    theme: &Theme,
+    scroll: Option<(usize, usize)>,
+) -> Vec<ShortcutHitArea> {
     if area.width == 0 || area.height == 0 || shortcuts.is_empty() {
         return Vec::new();
     }
 
     let avail = area.width as usize;
-    let separator = "  |  ";
+    let separator = shortcut_separator(shortcuts, area.width);
     let sep_w = separator.width();
 
     // Break shortcuts into rows greedily: each row holds as many shortcuts as fit within the available width
@@ -698,7 +996,13 @@ pub fn render_modal_shortcuts(
                 .get(..byte_offset_at_width(shortcut.label, remaining))
                 .unwrap_or("");
             let visible_w = display.width() as u16;
-            let is_hovered = hovered == Some(shortcut_idx);
+            let clickable = shortcut.clickable
+                && match (shortcut.id, scroll) {
+                    (footer_key::UP, Some((offset, _))) => offset > 0,
+                    (footer_key::DOWN, Some((offset, max))) => offset < max,
+                    _ => true,
+                };
+            let is_hovered = clickable && hovered == Some(shortcut_idx);
 
             // Underlay: fill cell bg with bg_highlight on hover.
             if is_hovered {
@@ -718,6 +1022,14 @@ pub fn render_modal_shortcuts(
             let mut key_style = Style::default()
                 .fg(theme.text_secondary)
                 .add_modifier(Modifier::BOLD);
+            if !clickable
+                && matches!(
+                    shortcut.id,
+                    footer_key::UP | footer_key::DOWN | footer_key::ENTER
+                )
+            {
+                key_style = theme.muted();
+            }
             if is_hovered {
                 key_style = key_style.bg(theme.bg_highlight);
             }
@@ -757,7 +1069,7 @@ pub fn render_modal_shortcuts(
                 },
                 id: shortcut.id,
                 shortcuts_idx: shortcut_idx,
-                clickable: shortcut.clickable,
+                clickable,
             });
 
             cur_x += visible_w;
@@ -777,6 +1089,10 @@ pub fn render_modal_shortcuts(
     }
 
     hits
+}
+
+pub(super) fn title_budget(width: u16) -> usize {
+    width.saturating_sub(12) as usize
 }
 
 /// First candidate that fits `width`, else truncate the last.
@@ -962,20 +1278,10 @@ pub fn handle_modal_mouse(
         .enumerate()
         .find_map(|(i, r)| r.filter(|r| in_rect(*r)).map(|_| i));
 
-    // Check if on a clickable shortcut (for click dispatch).
-    let on_shortcut: Option<usize> = state
-        .shortcut_hits
-        .iter()
-        .find(|hit| hit.clickable && in_rect(hit.rect))
-        .map(|hit| hit.id);
-
-    // Check which shortcut index is hovered (for hover state tracking).
-    // Uses `shortcuts_idx` (the index into the full shortcuts slice) so the hover index matches the render loop's `idx` in `render_modal_shortcuts`
-    let shortcut_hover_idx: Option<usize> = state
-        .shortcut_hits
-        .iter()
-        .find(|hit| in_rect(hit.rect))
-        .map(|hit| hit.shortcuts_idx);
+    let shortcut = state.shortcut_hits.iter().find(|hit| in_rect(hit.rect));
+    let action = shortcut.filter(|hit| hit.clickable);
+    let on_shortcut = action.map(|hit| hit.id);
+    let shortcut_hover_idx = action.map(|hit| hit.shortcuts_idx);
 
     match kind {
         MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
@@ -1010,7 +1316,7 @@ pub fn handle_modal_mouse(
                 state.hovered_shortcut = shortcut_hover_idx;
                 changed = true;
             }
-            if on_close || shortcut_hover_idx.is_some() || on_tab.is_some() {
+            if on_close || shortcut.is_some() || on_tab.is_some() {
                 // Cursor is on chrome: consume the event so the caller doesn't interpret it as content interaction
                 return ModalWindowOutcome::Handled;
             }
@@ -1074,9 +1380,8 @@ pub(crate) fn word_wrap(text: &str, max_w: usize) -> Vec<&str> {
 }
 
 /// Content rect for a full-window overlay inside a modal popup: one column in from each side,
-/// from the row below the tab bar (`y + 2`) down to `bottom` (exclusive).
-pub(crate) fn overlay_content_rect(popup: Rect, bottom: u16) -> Option<Rect> {
-    let y = popup.y.saturating_add(2);
+/// from the measured content origin below all tab rows down to `bottom` (exclusive).
+pub(crate) fn overlay_content_rect(popup: Rect, y: u16, bottom: u16) -> Option<Rect> {
     let height = bottom.saturating_sub(y);
     let x = popup.x.saturating_add(1);
     let width = popup.width.saturating_sub(2);
@@ -1109,10 +1414,10 @@ mod tests {
 
     #[test]
     fn overlay_content_rect_is_none_when_popup_too_short() {
-        assert_eq!(overlay_content_rect(Rect::new(0, 0, 40, 2), 2), None);
-        assert_eq!(overlay_content_rect(Rect::new(0, 0, 2, 20), 10), None);
+        assert_eq!(overlay_content_rect(Rect::new(0, 0, 40, 2), 2, 2), None);
+        assert_eq!(overlay_content_rect(Rect::new(0, 0, 2, 20), 2, 10), None);
         assert_eq!(
-            overlay_content_rect(Rect::new(5, 3, 40, 20), 15),
+            overlay_content_rect(Rect::new(5, 3, 40, 20), 5, 15),
             Some(Rect::new(6, 5, 38, 10))
         );
     }
@@ -1929,3 +2234,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "modal_footer_tests.rs"]
+pub(crate) mod footer_tests;

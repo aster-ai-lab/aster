@@ -1,3 +1,4 @@
+use crate::views::modal_window::footer_key;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -36,13 +37,22 @@ pub fn render_settings_modal(
     compact: bool,
     overlay: Option<&ResetConfirmOverlay<'_>>,
 ) -> bool {
+    render_settings_with_notice(buf, full_area, state, compact, overlay, None)
+}
+
+pub(crate) fn render_settings_with_notice(
+    buf: &mut Buffer,
+    full_area: Rect,
+    state: &mut SettingsModalState,
+    compact: bool,
+    overlay: Option<&ResetConfirmOverlay<'_>>,
+    notice: Option<&str>,
+) -> bool {
     let theme = Theme::current();
-    let confirm_shortcuts = build_reset_confirm_shortcuts();
-    let normal_shortcuts = build_shortcuts(state);
-    let shortcuts: &[Shortcut<'_>] = if overlay.is_some() {
-        &confirm_shortcuts
+    let mut buttons = if overlay.is_some() {
+        build_reset_confirm_shortcuts()
     } else {
-        &normal_shortcuts
+        build_shortcuts(state)
     };
 
     // Breadcrumb title for sub-modes: "Settings › <label>".
@@ -105,7 +115,7 @@ pub fn render_settings_modal(
         } else {
             (STANDARD_MAX_WIDTH, 0.70)
         };
-    let sizing = ModalSizing {
+    let mut sizing = ModalSizing {
         width_pct,
         max_width,
         min_width: 44,
@@ -115,23 +125,116 @@ pub fn render_settings_modal(
         footer_lines: 2,
     }
     .with_compact(compact);
-    // Must agree with the `docs_footer_area` split below; a mismatch would reserve a row nothing paints (or paint into the body)
-    let has_tip_footer = !matches!(
+    let width = sizing.content_width(full_area);
+    let mut rows = modal_window::shortcuts_rows_needed(&buttons, width);
+    let mut picker = EnumPickerLayout::new(state, width);
+    // A compact list should not spend the row saved from top padding
+    // on a taller shortcut legend while options still require scrolling.
+    let scrolling_picker = compact
+        && rows > 1
+        && 4 + usize::from(rows) + picker.choices.len() > usize::from(full_area.height);
+    // Keep search and a page of settings ahead of the tip and outer padding.
+    // Use the same buttons and IDs so the footer remains clickable after resize.
+    if overlay.is_some() && full_area.height < 2 + rows + 4
+        || overlay.is_none()
+            && matches!(
+                state.state.mode_kind(),
+                SettingsModeKind::Browse
+                    | SettingsModeKind::PickingEnum
+                    | SettingsModeKind::PickingGroup
+                    | SettingsModeKind::EditingInt
+            )
+            && (full_area.height < 2 + sizing.v_pad + rows + 7 || scrolling_picker)
+    {
+        // Omit the double-click hint before taking space from the choices.
+        if state.state.mode_kind() == SettingsModeKind::PickingEnum {
+            buttons.retain(|button| button.clickable);
+        }
+        for button in &mut buttons {
+            button.label = modal_window::split_shortcut_label(button.label).0;
+        }
+        rows = modal_window::shortcuts_rows_needed(&buttons, width);
+    }
+    let shortcuts = &buttons;
+    let mut has_tip_footer = !matches!(
         state.state.mode_kind(),
         SettingsModeKind::EditingString | SettingsModeKind::EditingInt
-    ) && !mode_is_consent_chooser(&state.state.mode);
-    let footer_lines = if has_tip_footer {
-        modal_window::footer_lines_with_tip_gap(full_area, &sizing, shortcuts)
-    } else {
-        sizing.footer_lines
-    };
-    let sizing = ModalSizing {
+    ) && !mode_is_consent_chooser(&state.state.mode)
+        // The tip, its gap and the footer gap cost three more rows.
+        && full_area.height >= 2 + sizing.v_pad + rows + 7 + 3;
+    if compact
+        && !picker.choices.is_empty()
+        && let Some((_, meta)) = state.focused_setting()
+    {
+        // Reserve a row for each option before spending space on help or wrapping.
+        let body = usize::from(full_area.height.saturating_sub(2 + rows));
+        let description = wrap_description(meta.description, width).len();
+        picker.hide_description = 2 + description + picker.choices.len().max(2) > body;
+        let header = if picker.hide_description {
+            2
+        } else {
+            2 + description
+        };
+        if header + picker.rows() > body {
+            picker.single_line_choices();
+        }
+        has_tip_footer &= header + picker.rows().max(2) + 3 <= body;
+    }
+    let footer_lines = rows + u16::from(has_tip_footer);
+    sizing.v_pad = sizing
+        .v_pad
+        .min(full_area.height.saturating_sub(2 + footer_lines + 4));
+    let mut sizing = ModalSizing {
+        v_margin: sizing.v_margin.min(
+            full_area
+                .height
+                .saturating_sub(2 + sizing.v_pad + footer_lines + 7)
+                / 2,
+        ),
         footer_lines,
         ..sizing
     };
 
+    if overlay.is_none()
+        && let Some((key, meta)) = state.focused_setting()
+    {
+        let content_rows = match state.state.mode_kind() {
+            SettingsModeKind::PickingEnum => Some(picker.rows().max(2)),
+            SettingsModeKind::PickingGroup => Some(group_children(state, key).len()),
+            SettingsModeKind::EditingInt => {
+                let preview = if widen_for_max_thoughts_width
+                    && width >= MAX_THOUGHTS_WIDTH_PREVIEW_MIN_WIDTH
+                {
+                    // Reserve the tallest allowed sample, or the full-width sample
+                    // plus its clamp note. Changing values must not move the arrows.
+                    let sample = Line::raw(MAX_THOUGHTS_WIDTH_PREVIEW_SAMPLE);
+                    let rows_at = |cols: u16| {
+                        crate::render::wrapping::word_wrap_line(&sample, usize::from(cols)).len()
+                    };
+                    let min = crate::settings::defs::MAX_THOUGHTS_WIDTH_MIN as u16;
+                    (2 + rows_at(width.min(min))).max(4 + rows_at(width))
+                } else {
+                    0
+                };
+                Some(1 + preview)
+            }
+            _ => None,
+        };
+        if let Some(rows) = content_rows {
+            // Title and gap above the choices, then either a gap and tip or a footer gap.
+            let header = 2 + wrap_description(picker.description(meta.description), width).len();
+            sizing = sizing.fit_body_rows(
+                full_area,
+                header + rows + if has_tip_footer { 2 } else { 1 },
+            );
+        }
+    }
     let modal_config = ModalWindowConfig {
-        title,
+        title: if overlay.is_some() {
+            sizing.fit_title(full_area, title, "Reset")
+        } else {
+            title
+        },
         tabs: None,
         shortcuts,
         sizing,
@@ -163,11 +266,10 @@ pub fn render_settings_modal(
         return true;
     }
 
-    let (inner_area, docs_footer_area) = match state.state.mode_kind() {
-        SettingsModeKind::EditingString | SettingsModeKind::EditingInt => (content_area, None),
-        // A consent chooser shows the disclosure and the choices only.
-        _ if mode_is_consent_chooser(&state.state.mode) => (content_area, None),
-        _ => modal_window::split_content_for_tip_footer(content_area),
+    let (inner_area, docs_footer_area) = if has_tip_footer {
+        modal_window::split_content_for_tip_footer(content_area)
+    } else {
+        (content_area, None)
     };
 
     // Per-mode render dispatch (exhaustive to catch new variants).
@@ -181,7 +283,7 @@ pub fn render_settings_modal(
     match state.state.mode_kind() {
         SettingsModeKind::PickingEnum => {
             state.reset_hit_rects();
-            render_picking_enum(buf, inner_area, state, &theme);
+            render_enum_choices(buf, inner_area, state, &theme, picker);
             state.picker_choice_rects = take_picker_choice_rects();
         }
         SettingsModeKind::PickingGroup => {
@@ -238,7 +340,27 @@ pub fn render_settings_modal(
         }
     }
 
-    if let Some(footer_area) = docs_footer_area {
+    if let Some(message) = notice
+        && let Some(popup) = state.window.popup_area
+    {
+        // Short popups have no tip row. Use the lower border to keep shortcuts stationary.
+        let slot = docs_footer_area.unwrap_or_else(|| {
+            Rect::new(content_area.x, popup.bottom() - 1, content_area.width, 1)
+        });
+        let text = truncate_str(message, usize::from(slot.width.saturating_sub(2)));
+        let x = slot.x + slot.width.saturating_sub(text.width() as u16 + 2) / 2;
+        let style = Style::reset()
+            .fg(theme.accent_user)
+            .bg(theme.bg_base)
+            .add_modifier(Modifier::BOLD);
+        buf.set_stringn(
+            x,
+            slot.y,
+            format!(" {text} "),
+            usize::from(slot.width),
+            style,
+        );
+    } else if let Some(footer_area) = docs_footer_area {
         render_docs_footer(buf, footer_area, &theme);
     }
     false
@@ -260,42 +382,33 @@ fn render_reset_confirm_overlay(
         return;
     }
 
-    // Row 0: prompt (full width, bold and accent)
+    let mut lines = wrap_description(overlay.prompt, content_area.width);
+    let height = lines.len().min(usize::from(content_area.height)) as u16;
     let prompt_area = Rect {
-        x: content_area.x,
-        y: content_area.y,
-        width: content_area.width,
-        height: 1,
+        height,
+        ..content_area
     };
-    let prompt_bg_style = Style::default().bg(theme.bg_visual);
-    buf.set_style(prompt_area, prompt_bg_style);
     let prompt_style = Style::default()
         .fg(theme.accent_user)
         .bg(theme.bg_visual)
         .add_modifier(Modifier::BOLD);
-    let prompt_text: std::borrow::Cow<'_, str> =
-        if overlay.prompt.width() <= content_area.width as usize {
-            std::borrow::Cow::Borrowed(overlay.prompt)
-        } else {
-            std::borrow::Cow::Owned(truncate_str(overlay.prompt, content_area.width as usize))
-        };
-    let prompt_w = (prompt_text.width() as u16).min(content_area.width);
-    buf.set_span(
-        content_area.x,
-        content_area.y,
-        &Span::styled(prompt_text.as_ref(), prompt_style),
-        prompt_w,
-    );
+    buf.set_style(prompt_area, prompt_style);
+    let width = usize::from(prompt_area.width);
+    if lines.len() > usize::from(height) {
+        let tail = lines.split_off(usize::from(height - 1));
+        lines.push(truncate_str(&tail.join(" "), width));
+    }
+    for (y, line) in (prompt_area.y..prompt_area.bottom()).zip(lines) {
+        buf.set_stringn(prompt_area.x, y, line, width, prompt_style);
+    }
 
-    // Row 1+: render rows, then dim all except the target.
-    if content_area.height < 2 {
+    if content_area.height == height {
         return;
     }
     let list_area = Rect {
-        x: content_area.x,
-        y: content_area.y + 1,
-        width: content_area.width,
-        height: content_area.height - 1,
+        y: prompt_area.bottom(),
+        height: content_area.height - height,
+        ..content_area
     };
     render_rows(buf, list_area, state, theme);
 
@@ -339,13 +452,13 @@ fn build_reset_confirm_shortcuts() -> Vec<Shortcut<'static>> {
         },
         Shortcut {
             label: "Esc cancel",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: RESET_CONFIRM_NO_ID,
         },
         Shortcut {
             label: "F2 cancel",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: RESET_CONFIRM_NO_ID,
         },
     ]
 }
@@ -358,73 +471,45 @@ pub(super) fn render_row_list_with_search_bar(
     theme: &Theme,
 ) {
     let filter_focused = state.state.mode_kind() == SettingsModeKind::FilterFocused;
-    if content_area.height >= 3 {
-        // row 0: search bar, row 1: divider, row 2+: list.
-        let search_area = Rect {
-            x: content_area.x,
-            y: content_area.y,
-            width: content_area.width,
+    // Keep two rows for a wrapped setting and one for its description.
+    // Search remains available from the footer and active queries stay visible.
+    let search_visible = content_area.height >= 4
+        || (content_area.height >= 2 && (filter_focused || !state.query().is_empty()));
+    let mut list = content_area;
+    state.search_area = Rect::default();
+    if search_visible {
+        state.search_area = Rect {
             height: 1,
+            ..content_area
         };
         crate::views::picker::render_line_editor_search_bar(
             buf,
-            search_area.x,
-            search_area.y,
-            search_area.width,
+            list.x,
+            list.y,
+            list.width,
             theme,
             &state.state.filter,
             filter_focused,
             true,
             Some(theme.bg_base),
         );
-        crate::views::picker::render_divider(
-            buf,
-            content_area.x,
-            content_area.y + 1,
-            content_area.width,
-            theme,
-            Some(theme.bg_base),
-        );
-        let list_area = Rect {
-            x: content_area.x,
-            y: content_area.y + 2,
-            width: content_area.width,
-            height: content_area.height - 2,
-        };
-
-        state.list_area = list_area;
-        render_rows(buf, list_area, state, theme);
-    } else if content_area.height >= 2 {
-        // Tight: search bar only, no divider.
-        let search_area = Rect {
-            x: content_area.x,
-            y: content_area.y,
-            width: content_area.width,
-            height: 1,
-        };
-        crate::views::picker::render_line_editor_search_bar(
-            buf,
-            search_area.x,
-            search_area.y,
-            search_area.width,
-            theme,
-            &state.state.filter,
-            filter_focused,
-            true,
-            Some(theme.bg_base),
-        );
-        let list_area = Rect {
-            x: content_area.x,
-            y: content_area.y + 1,
-            width: content_area.width,
-            height: content_area.height - 1,
-        };
-        state.list_area = list_area;
-        render_rows(buf, list_area, state, theme);
-    } else {
-        // Too narrow for a search bar; just render the rows.
-        render_rows(buf, content_area, state, theme);
+        let divider = content_area.height >= 5;
+        if divider {
+            crate::views::picker::render_divider(
+                buf,
+                list.x,
+                list.y + 1,
+                list.width,
+                theme,
+                Some(theme.bg_base),
+            );
+        }
+        let reserved = 1 + u16::from(divider);
+        list.y += reserved;
+        list.height -= reserved;
     }
+    state.list_area = list;
+    render_rows(buf, list, state, theme);
 }
 
 pub(super) fn render_docs_footer(buf: &mut Buffer, area: Rect, theme: &Theme) {
@@ -876,7 +961,13 @@ fn wrap_expanded_description(
             wrap_w as usize,
         )
     };
-    lines.truncate(cap as usize);
+    if lines.len() > usize::from(cap) {
+        lines.truncate(usize::from(cap));
+        if let Some(last) = lines.last_mut() {
+            let text = truncate_str(&format!("{last}…"), usize::from(wrap_w));
+            *last = Line::from(Span::styled(text, style));
+        }
+    }
     WrappedDescription {
         indent,
         wrap_w,
@@ -940,13 +1031,92 @@ fn render_sub_pane_header(
     if has_description { 2 + desc_rows } else { 2 }
 }
 
-/// Render the Enum chooser sub-pane.
-/// Title, description, and a radio-style choice list with scrolling and an `… N more` overflow indicator.
+#[derive(Default)]
+struct EnumPickerLayout {
+    hide_description: bool,
+    choices: Vec<OwnedEnumChoice>,
+    layouts: Vec<PickerChoiceLayout>,
+}
+
+impl EnumPickerLayout {
+    fn new(state: &SettingsModalState, width: u16) -> Self {
+        let SettingsMode::PickingEnum {
+            key: setting_key, ..
+        } = state.state.mode
+        else {
+            return Self::default();
+        };
+        let Some(meta) = state.registry.find(setting_key) else {
+            return Self::default();
+        };
+        let choices: Vec<OwnedEnumChoice> = match &meta.kind {
+            SettingKind::Enum { choices, .. } => {
+                effective_enum_choices(setting_key, choices, &state.pager_snapshot)
+                    .into_iter()
+                    .map(|c| OwnedEnumChoice {
+                        canonical: c.canonical.to_string(),
+                        display: c.display.to_string(),
+                        description: c.description.to_string(),
+                    })
+                    .collect()
+            }
+            SettingKind::DynamicEnum { source, .. } => {
+                dynamic_enum_choices(*source, &state.pager_snapshot)
+            }
+            _ => return Self::default(),
+        };
+
+        let layouts = choices
+            .iter()
+            .map(|choice| compute_picker_choice_layout(choice, width))
+            .collect();
+        Self {
+            choices,
+            layouts,
+            hide_description: false,
+        }
+    }
+
+    fn description<'a>(&self, text: &'a str) -> &'a str {
+        if self.hide_description { "" } else { text }
+    }
+
+    fn single_line_choices(&mut self) {
+        for layout in &mut self.layouts {
+            layout.height = 1;
+            layout.wrap_lines.clear();
+        }
+    }
+
+    fn rows(&self) -> usize {
+        self.layouts.iter().map(|l| usize::from(l.height)).sum()
+    }
+}
+
+#[cfg(test)]
 pub(super) fn render_picking_enum(
     buf: &mut Buffer,
     area: Rect,
     state: &SettingsModalState,
     theme: &Theme,
+) {
+    render_enum_choices(
+        buf,
+        area,
+        state,
+        theme,
+        EnumPickerLayout::new(state, area.width),
+    );
+}
+
+/// Render the Enum chooser sub-pane.
+/// Title, description, and a radio-style choice list with scrolling and an `… N more` overflow indicator.
+fn render_enum_choices(
+    buf: &mut Buffer,
+    area: Rect,
+    state: &SettingsModalState,
+    theme: &Theme,
+    mut picker: EnumPickerLayout,
 ) {
     debug_assert_eq!(
         PICKER_PREFIX_SELECTED.width(),
@@ -982,29 +1152,19 @@ pub(super) fn render_picking_enum(
         return;
     };
 
-    let choices: Vec<OwnedEnumChoice> = match &meta.kind {
-        SettingKind::Enum { choices, .. } => {
-            effective_enum_choices(setting_key, choices, &state.pager_snapshot)
-                .into_iter()
-                .map(|c| OwnedEnumChoice {
-                    canonical: c.canonical.to_string(),
-                    display: c.display.to_string(),
-                    description: c.description.to_string(),
-                })
-                .collect()
-        }
-        SettingKind::DynamicEnum { source, .. } => {
-            dynamic_enum_choices(*source, &state.pager_snapshot)
-        }
-        _ => return,
-    };
-
     if area.width == 0 || area.height == 0 {
         return;
     }
 
-    // Choosers need title + gap (2 rows) before the description renders
-    let header_rows = render_sub_pane_header(buf, area, theme, meta.label, meta.description, 2);
+    // Reserve two choices below the title and gap.
+    let header_rows = render_sub_pane_header(
+        buf,
+        area,
+        theme,
+        meta.label,
+        picker.description(meta.description),
+        4,
+    );
     if area.height <= header_rows {
         return;
     }
@@ -1014,18 +1174,21 @@ pub(super) fn render_picking_enum(
         return;
     }
 
-    let layouts: Vec<PickerChoiceLayout> = choices
-        .iter()
-        .map(|choice| compute_picker_choice_layout(choice, area.width))
-        .collect();
-    let total_h: u16 = layouts.iter().map(|l| l.height).sum();
-
-    let needs_overflow = total_h as usize > max_choices_h;
-    let available_h: u16 = if needs_overflow {
-        (max_choices_h as u16).saturating_sub(1).max(1)
-    } else {
-        max_choices_h as u16
-    };
+    // A wrapped choice must fit alongside the overflow indicator.
+    if picker.rows() > max_choices_h
+        && picker
+            .layouts
+            .iter()
+            .any(|l| usize::from(l.height) >= max_choices_h)
+    {
+        picker.single_line_choices();
+    }
+    let total_h = picker.rows();
+    let EnumPickerLayout {
+        choices, layouts, ..
+    } = picker;
+    let needs_overflow = total_h > max_choices_h;
+    let available_h = (max_choices_h - usize::from(needs_overflow)).max(1) as u16;
     let scroll_offset = picker_scroll_offset(&layouts, choices_idx, available_h);
 
     let mut visible_end = scroll_offset;
@@ -1156,7 +1319,7 @@ pub(super) fn render_picking_enum(
         }
         let after_display_x = display_x.saturating_add(display_w);
         let sep_room = (area.x + area.width).saturating_sub(after_display_x);
-        if sep_room == 0 {
+        if sep_room <= PICKER_SEPARATOR_W {
             y_cursor = y_cursor.saturating_add(layout.height);
             continue;
         }
@@ -1291,14 +1454,14 @@ fn render_picking_group(
         return Vec::new();
     }
 
-    // Chooser shape: title + gap (2 rows) before the description renders
+    // Keep the group header consistent with enum choosers.
     let header_rows = render_sub_pane_header(
         buf,
         area,
         theme,
         group_meta.label,
         group_meta.description,
-        2,
+        4,
     );
     if area.height <= header_rows {
         return Vec::new();
@@ -1307,7 +1470,9 @@ fn render_picking_group(
     let area_end = area.y + area.height;
 
     let mut rects: Vec<Rect> = vec![Rect::default(); children.len()];
-    for (i, child_key) in children.iter().enumerate() {
+    let capacity = usize::from(area_end - y);
+    let first = (child_idx + 1).saturating_sub(capacity);
+    for (i, child_key) in children.iter().enumerate().skip(first) {
         if y >= area_end {
             break;
         }
@@ -1530,16 +1695,12 @@ pub(super) fn int_step_sizes(min: i64, max: i64) -> (i64, i64) {
 }
 
 /// Footer labels for the Int stepper (must be `'static` for `Shortcut`).
-fn int_step_footer_labels(min: i64, max: i64) -> (&'static str, &'static str) {
-    let (small, large) = int_step_sizes(min, max);
-    match (small, large) {
-        (1, 1) => ("\u{2191}/\u{2193} +/-1", "\u{2190}/\u{2192} +/-1"),
-        (1, 5) => ("\u{2191}/\u{2193} +/-1", "\u{2190}/\u{2192} +/-5"),
-        (5, 10) => ("\u{2191}/\u{2193} +/-5", "\u{2190}/\u{2192} +/-10"),
-        // Defensive fallback if thresholds change without new static pairs.
-        (1, _) => ("\u{2191}/\u{2193} +/-1", "\u{2190}/\u{2192} step"),
-        (5, _) => ("\u{2191}/\u{2193} +/-5", "\u{2190}/\u{2192} step"),
-        _ => ("\u{2191}/\u{2193} step", "\u{2190}/\u{2192} step"),
+fn int_step_footer_labels(min: i64, max: i64) -> [&'static str; 4] {
+    match int_step_sizes(min, max) {
+        (1, 1) => ["↑ +1", "↓ -1", "← -1", "→ +1"],
+        (1, 5) => ["↑ +1", "↓ -1", "← -5", "→ +5"],
+        (5, 10) => ["↑ +5", "↓ -5", "← -10", "→ +10"],
+        _ => ["↑ +", "↓ -", "← -", "→ +"],
     }
 }
 
@@ -1774,18 +1935,26 @@ fn render_int_stepper(
     let left_w = int_stepper_left_glyph().width() as u16;
     let right_w = int_stepper_right_glyph().width() as u16;
     let value_w = value_text.width() as u16;
-    // Layout: "‹  N  ›" with 2 cells between each glyph for breathing room
-    // Total width = left + 2 + value + 2 + right
-    let inter_pad: u16 = 2;
-    let total_w = left_w + inter_pad + value_w + inter_pad + right_w;
+    // Reserve a stable value column so repeated clicks still hit the arrows
+    // when a step crosses a digit boundary.
+    let field_w = match &state.state.mode {
+        SettingsMode::EditingInt { min, max, .. } => {
+            value_w.max(min.to_string().len().max(max.to_string().len()) as u16)
+        }
+        _ => value_w,
+    };
+    let fixed_w = left_w + field_w + right_w;
+    let inter_pad = if area.width >= fixed_w + 4 { 2 } else { 1 };
+    let total_w = fixed_w + 2 * inter_pad;
     let render_arrows = area.width >= INT_STEPPER_ADORNMENT_MIN_WIDTH;
 
     if render_arrows && total_w <= area.width {
         // Center the full layout.
         let stepper_x = area.x + (area.width - total_w) / 2;
         let left_x = stepper_x;
-        let value_x = left_x + left_w + inter_pad;
-        let right_x = value_x + value_w + inter_pad;
+        let field_x = left_x + left_w + inter_pad;
+        let value_x = field_x + (field_w - value_w) / 2;
+        let right_x = field_x + field_w + inter_pad;
 
         buf.set_span(
             left_x,
@@ -2278,8 +2447,6 @@ pub(super) fn render_setting_row(
     } else {
         0
     };
-    let value_w = value_text.width() as u16;
-
     // Pill only while expanded: change-time feedback is the toast's job, and a collapsed non-default row would misread as "restart pending" forever
     let show_restart_pill = meta.restart_required && is_expanded;
     let restart_pill_text = " \u{00B7} restart";
@@ -2319,7 +2486,12 @@ pub(super) fn render_setting_row(
         RowLayout::OneLine => {
             // Chevron column reserved for all rows for alignment.
             let chevron_x = restart_x_line1.saturating_sub(ROW_CHEVRON_COL_W);
-            let value_x = chevron_x.saturating_sub(value_w + 1);
+            // The chevron column already includes its leading space. Another
+            // cell would truncate labels at the exact row_layout threshold.
+            let room = chevron_x.saturating_sub(area.x + ROW_TRIANGLE_PREFIX_W + ROW_GAP_MIN_W + 1);
+            let value_text = crate::util::truncate_to_width(value_text, usize::from(room));
+            let value_w = value_text.width() as u16;
+            let value_x = chevron_x.saturating_sub(value_w).max(area.x);
 
             let label_text = format!("{triangle} {}", meta.label);
             let label_w = label_text.width() as u16;
@@ -2329,6 +2501,11 @@ pub(super) fn render_setting_row(
             let label_used = label_end.saturating_sub(area.x);
 
             if label_used > 0 {
+                let label_text = if label_used < label_w {
+                    truncate_str(&label_text, usize::from(label_used))
+                } else {
+                    label_text
+                };
                 buf.set_span(
                     area.x,
                     area.y,
@@ -2370,7 +2547,7 @@ pub(super) fn render_setting_row(
             Rect {
                 x: value_x,
                 y: area.y,
-                width: value_w.saturating_add(ROW_CHEVRON_COL_W),
+                width: value_w.saturating_add(ROW_CHEVRON_COL_W).min(area.width),
                 height: 1,
             }
         }
@@ -2421,7 +2598,10 @@ pub(super) fn render_setting_row(
             let chevron_x_line2 = (area.x + area.width)
                 .saturating_sub(ROW_RIGHT_PAD_W + ROW_CHEVRON_COL_W)
                 .max(area.x);
-            let value_x_line2 = chevron_x_line2.saturating_sub(value_w + 1).max(area.x);
+            let room = chevron_x_line2.saturating_sub(area.x);
+            let value_text = crate::util::truncate_to_width(value_text, usize::from(room));
+            let value_w = value_text.width() as u16;
+            let value_x_line2 = chevron_x_line2.saturating_sub(value_w).max(area.x);
 
             // Render value, then chevron, on line 2
             // Clip if either would land off the left edge in a pathologically narrow row
@@ -2453,7 +2633,7 @@ pub(super) fn render_setting_row(
             Rect {
                 x: value_x_line2,
                 y: y2,
-                width: value_w.saturating_add(ROW_CHEVRON_COL_W),
+                width: value_w.saturating_add(ROW_CHEVRON_COL_W).min(area.width),
                 height: 1,
             }
         }
@@ -2551,12 +2731,13 @@ fn render_setting_group_row(
     let triangle = if is_expanded { "\u{25BE}" } else { "\u{25B8}" };
     let label_text = format!("{triangle} {}", meta.label);
     let label_cap = chevron_x.saturating_sub(area.x).saturating_sub(1);
-    let label_w = (label_text.width() as u16).min(label_cap);
+    let label_text = crate::util::truncate_to_width(&label_text, usize::from(label_cap));
+    let label_w = label_text.width() as u16;
     if label_w > 0 {
         buf.set_span(
             area.x,
             area.y,
-            &Span::styled(&label_text, label_style),
+            &Span::styled(label_text, label_style),
             label_w,
         );
     }
@@ -2593,51 +2774,59 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
             };
             let mut shortcuts = vec![
                 Shortcut {
-                    label: "\u{2191}/\u{2193}/j/k nav",
-                    clickable: false,
-                    id: 0,
+                    label: "↑ k",
+                    ..Shortcut::UP
                 },
                 Shortcut {
-                    label: "g/G top/btm",
-                    clickable: false,
-                    id: 0,
+                    label: "↓ j",
+                    ..Shortcut::DOWN
+                },
+                Shortcut {
+                    label: "g top",
+                    clickable: true,
+                    id: footer_key::G,
+                },
+                Shortcut {
+                    label: "G end",
+                    clickable: true,
+                    id: footer_key::SHIFT_G,
                 },
             ];
             if !locked {
                 shortcuts.push(Shortcut {
                     label: "Space toggle",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::SPACE,
                 });
                 shortcuts.push(Shortcut {
                     label: enter_label,
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::ENTER,
                 });
             }
             shortcuts.extend([
                 Shortcut {
                     label: "\u{2192} expand",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::RIGHT,
                 },
                 Shortcut {
                     label: "/ search",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::SEARCH,
                 },
             ]);
             if !locked {
                 shortcuts.push(Shortcut {
                     label: "d reset",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::DELETE,
                 });
             }
             shortcuts.push(Shortcut {
                 label: "F2/Esc close",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             });
             // Browse is nav mode (filter inactive), so append `i search` last (matching the shared pickers)
             modal_window::push_vim_nav_search_hint(&mut shortcuts, false);
@@ -2649,25 +2838,22 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                 clickable: false,
                 id: 0,
             },
-            Shortcut {
-                label: "\u{2191}/\u{2193} nav",
-                clickable: false,
-                id: 0,
-            },
+            Shortcut::UP,
+            Shortcut::DOWN,
             Shortcut {
                 label: "Backspace edit",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::BACKSPACE,
             },
             Shortcut {
                 label: "Enter commit",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ENTER,
             },
             Shortcut {
                 label: "Esc clear",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ],
         SettingsMode::PickingEnum {
@@ -2676,25 +2862,23 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
             ..
         } => {
             // Labels depend on whether the Enum supports live preview.
-            let nav_label = if *sp {
-                "\u{2191}/\u{2193} try"
-            } else {
-                "\u{2191}/\u{2193} nav"
-            };
             let esc_label = if *sp { "Esc revert" } else { "Esc cancel" };
             let consent = crate::settings::is_consent_chooser(key);
             let mut shortcuts = vec![
                 Shortcut {
-                    label: nav_label,
-                    clickable: false,
-                    id: 0,
+                    label: if *sp { "↑ try" } else { "↑" },
+                    ..Shortcut::UP
+                },
+                Shortcut {
+                    label: if *sp { "↓ try" } else { "↓" },
+                    ..Shortcut::DOWN
                 },
                 // A chooser picks one of the offered answers, so Enter "selects"
                 // The filter bar and the value editors, where Enter really does commit typed input, keep that wording
                 Shortcut {
                     label: "Enter select",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::ENTER,
                 },
                 Shortcut {
                     label: "double-click select",
@@ -2703,48 +2887,56 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                 },
                 Shortcut {
                     label: esc_label,
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::ESC,
                 },
             ];
             // Consent choosers hide reset; the key is disabled there too, so this stays a description of what actually works on the pane
             if !consent {
                 shortcuts.push(Shortcut {
                     label: "d reset",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::DELETE,
                 });
             }
             shortcuts
         }
 
         SettingsMode::EditingInt { min, max, .. } => {
-            let (small_label, large_label) = int_step_footer_labels(*min, *max);
+            let [up, down, left, right] = int_step_footer_labels(*min, *max);
             vec![
                 Shortcut {
-                    label: small_label,
-                    clickable: false,
-                    id: 0,
+                    label: up,
+                    ..Shortcut::UP
                 },
                 Shortcut {
-                    label: large_label,
-                    clickable: false,
-                    id: 0,
+                    label: down,
+                    ..Shortcut::DOWN
+                },
+                Shortcut {
+                    label: left,
+                    clickable: true,
+                    id: footer_key::LEFT,
+                },
+                Shortcut {
+                    label: right,
+                    clickable: true,
+                    id: footer_key::RIGHT,
                 },
                 Shortcut {
                     label: "Enter commit",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::ENTER,
                 },
                 Shortcut {
                     label: "Esc cancel",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::ESC,
                 },
                 Shortcut {
                     label: "d reset",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: footer_key::DELETE,
                 },
             ]
         }
@@ -2755,36 +2947,44 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                 id: 0,
             },
             Shortcut {
-                label: "\u{2190}/\u{2192} cursor",
-                clickable: false,
-                id: 0,
+                label: "←",
+                clickable: true,
+                id: footer_key::LEFT,
+            },
+            Shortcut {
+                label: "→",
+                clickable: true,
+                id: footer_key::RIGHT,
             },
             Shortcut {
                 label: "Enter commit",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ENTER,
             },
             Shortcut {
                 label: "Esc cancel",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ],
         SettingsMode::PickingGroup { .. } => vec![
             Shortcut {
-                label: "\u{2191}/\u{2193}/j/k nav",
-                clickable: false,
-                id: 0,
+                label: "↑ k",
+                ..Shortcut::UP
+            },
+            Shortcut {
+                label: "↓ j",
+                ..Shortcut::DOWN
             },
             Shortcut {
                 label: "Space/Enter toggle",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::SPACE,
             },
             Shortcut {
                 label: "Esc back",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ],
     }

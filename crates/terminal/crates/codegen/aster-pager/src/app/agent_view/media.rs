@@ -244,7 +244,7 @@ impl AgentView {
             } = aff;
             // The transient `rendering…` hint shows only while an on-click render for this diagram is in flight
             let rendering = self.diagram_is_rendering(&source);
-            let row = affordance_row(rendering);
+            let row = affordance_row(rect.width, rendering);
             // A segment is drawn only if it fits wholly within the row width (which already excludes the timestamp reserve)
             // Labels never spill past the content area and hit-rects stay inside the row
             let fits =
@@ -252,7 +252,7 @@ impl AgentView {
 
             // Leading dim, non-clickable `◇ mermaid` label.
             let (label_col, label_text) = row.label;
-            if fits(label_col, label_text) {
+            if !label_text.is_empty() && fits(label_col, label_text) {
                 buf.set_string_safe(
                     rect.x.saturating_add(label_col),
                     rect.y,
@@ -430,7 +430,7 @@ impl AgentView {
     /// The `[Open]` button, the inline-image click target, and the Enter-key handler all route here.
     pub(crate) fn open_media_natively(&mut self, path: &std::path::Path) -> bool {
         if crate::app::link_opener::open_path(path) {
-            self.show_toast("Opening in default app\u{2026}");
+            self.show_toast("Opening file…");
             true
         } else {
             self.show_toast("Could not open file");
@@ -516,13 +516,19 @@ impl AgentView {
             .iter()
             .find(|(rect, _)| rect.contains(pos))
         {
+            if self.image_copy_rx.is_some() {
+                self.show_toast("Copy in progress");
+                return Some(InputOutcome::Changed);
+            }
             let path = path.clone();
-            std::thread::spawn(move || {
-                if let Err(e) = aster_shell::util::clipboard::set_image_file(&path) {
-                    tracing::debug!("copy image failed: {e}");
-                }
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.image_copy_rx = Some(rx);
+            self.show_toast("Copying image…");
+            // A failed spawn drops the sender, just like an interrupted worker.
+            let _ = std::thread::Builder::new().spawn(move || {
+                let result = aster_shell::util::clipboard::set_image_file(&path);
+                let _ = tx.send(result.is_ok());
             });
-            self.show_toast("Copied image");
             return Some(InputOutcome::Changed);
         }
 

@@ -246,6 +246,7 @@ pub(crate) fn test_app() -> AppView {
         last_cache_evict_at: None,
         welcome_prompt_rect: None,
         welcome_slash_panel_rect: None,
+        welcome_slash_hit: None,
         welcome_auth_url_rect: None,
         welcome_on_auth_url: false,
         welcome_on_changelog_cta: false,
@@ -999,6 +1000,41 @@ fn slash_gate_resyncs_when_critical_expires_between_pushes() {
         "a live critical must re-open the gate"
     );
 }
+#[test]
+fn send_now_tip_tracks_the_action_available_to_empty_enter() {
+    use crate::tips::send_now::{SEND_NOW_TIP_KEY, send_now_tip};
+
+    let (mut terminal, _frames) = test_terminal();
+    let mut app = test_app_with_agent();
+    app.small_screen_tip_evaluated = true;
+    let id = super::super::agent::AgentId(0);
+    for (queued, text, expected) in [
+        (true, "", Some(SEND_NOW_TIP_KEY)),
+        (false, "", None),
+        (true, "draft", None),
+    ] {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.state = AgentState::TurnRunning;
+        agent.session.pending_prompts.clear();
+        if queued {
+            agent.session.enqueue_prompt("follow-up".into());
+        }
+        agent.prompt.set_text(text);
+        if agent.ephemeral_tip.current_key().is_none() {
+            assert!(
+                agent
+                    .ephemeral_tip
+                    .show(send_now_tip(), &mut Default::default())
+            );
+        }
+        app.draw(&mut terminal);
+        assert_eq!(
+            app.agents.get(&id).unwrap().ephemeral_tip.current_key(),
+            expected
+        );
+    }
+}
+
 /// Critical freezes tip TTL and must not arm needs_animation for a tip that is not counting down (session-long metronome heat).
 #[test]
 fn ephemeral_tip_frozen_under_critical_does_not_request_animation_or_burn_ttl() {
@@ -6428,6 +6464,29 @@ fn dashboard_picker_esc_after_search_click_restores_the_selection() {
             })
             .collect::<Vec<_>>()
     );
+    for (id, expected_search) in [
+        (crate::views::modal_window::footer_key::DOWN, true),
+        (crate::views::modal_window::footer_key::UP, false),
+    ] {
+        let rect = app
+            .dashboard_session_picker
+            .as_ref()
+            .expect("open picker")
+            .window
+            .shortcut_hits
+            .iter()
+            .find(|hit| hit.id == id && hit.clickable)
+            .expect("rendered arrow button")
+            .rect;
+        let outcome = app.handle_dashboard_session_picker_input(&left_mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            rect.x,
+            rect.y,
+        ));
+        assert!(matches!(outcome, Some(InputOutcome::Changed)));
+        let picker = app.dashboard_session_picker.as_ref().expect("open picker");
+        assert_eq!(picker.state.search_active, expected_search);
+    }
     let opened =
         app.handle_dashboard_session_picker_input(&key_event(KeyCode::Enter, KeyModifiers::NONE));
     assert!(
@@ -8435,4 +8494,256 @@ fn popup_dashboard_button_dismisses_the_popup_not_the_dashboard() {
         matches!(app.active_view, ActiveView::AgentDashboard),
         "the dashboard itself stays open"
     );
+}
+
+#[test]
+fn dashboard_session_footer_enters_search_and_selects_the_visible_session() {
+    use crate::views::{modal_window::footer_tests::click, session_picker_surface::*};
+    use ratatui::{buffer::Buffer, layout::Rect};
+    let mut app = test_app();
+    app.active_view = ActiveView::AgentDashboard;
+    app.dashboard = Some(crate::views::dashboard::DashboardState::new());
+    let mut surface = SessionPickerSurface::new(1);
+    surface.loading = false;
+    surface.entries = Some(vec![welcome_session_entry("example")]);
+    surface.state.selected = 1;
+    app.dashboard_session_picker = Some(surface);
+    let area = Rect::new(0, 0, 36, 16);
+    for label in ["/ search", "Esc list", "Enter select", "Esc close"] {
+        let mut buf = Buffer::empty(area);
+        let s = app.dashboard_session_picker.as_mut().unwrap();
+        render_session_picker(
+            area,
+            &mut buf,
+            &crate::theme::Theme::current(),
+            SessionPickerRenderMode::Modal {
+                window: &mut s.window,
+                title: DASHBOARD_PICKER_TITLE,
+            },
+            &mut SessionPickerRenderCtx {
+                state: &mut s.state,
+                sessions: s.entries.as_deref(),
+                cwd: &app.cwd,
+                loading: false,
+                pending_hint: None,
+                shortcuts_area: None,
+                content_results: None,
+                content_loading: false,
+                entries_query: None,
+                tick: 0,
+                grouped: true,
+                source_filter: s.source_filter,
+                pending_delete: false,
+                chat_mode: false,
+            },
+        );
+        assert_eq!(s.state.search_active, label == "Esc list");
+        let mouse = click(&buf, &s.window, label);
+        let outcome =
+            app.handle_dashboard_session_picker_input(&crossterm::event::Event::Mouse(mouse));
+        match label {
+            "Enter select" => assert!(matches!(
+                outcome,
+                Some(InputOutcome::Action(Action::DashboardPickSession(0)))
+            )),
+            "Esc close" => assert!(matches!(
+                outcome,
+                Some(InputOutcome::Action(Action::DashboardCloseSessionPicker))
+            )),
+            _ => assert!(matches!(outcome, Some(InputOutcome::Changed))),
+        }
+    }
+}
+
+fn welcome_model_menu() -> AppView {
+    use agent_client_protocol as acp;
+    let mut app = test_app();
+    for provider in ["alpha", "beta", "远程"] {
+        for i in 0..14 {
+            let name = format!("{provider}/model-{i:02}");
+            let id = acp::ModelId::new(name.clone());
+            app.models
+                .available
+                .insert(id.clone(), acp::ModelInfo::new(id, name));
+        }
+    }
+    app.welcome_prompt_focused = true;
+    app.welcome_prompt.set_text("/model ");
+    app.welcome_prompt.set_cursor("/model ".len());
+    app.welcome_prompt.refresh_slash(&app.models);
+    app
+}
+
+#[test]
+fn welcome_slash_clicks_use_painted_provider_and_item_rows() {
+    let mut app = welcome_model_menu();
+    let (mut terminal, _rx) = test_terminal();
+    app.draw(&mut terminal);
+    let (_, hit) = app.welcome_slash_hit.as_ref().unwrap();
+    let tab = hit.provider_tab_rects[2];
+    assert_eq!(terminal.completed_buffer()[(tab.x, tab.y)].symbol(), "远");
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let _ = app.handle_input(&left_mouse(down, tab.right() - 1, tab.y));
+    assert_eq!(app.welcome_prompt.slash_model_provider_tabs().1, 2);
+    app.draw(&mut terminal);
+    let (area, hit) = app.welcome_slash_hit.clone().unwrap();
+    let y = area.y + 1;
+    let idx = hit.row_items[1];
+    let snapshot = app.welcome_prompt.slash_snapshot();
+    let item = &snapshot.matches[idx].insert_text;
+    assert!(item.starts_with("远程/"));
+    let _ = app.handle_input(&left_mouse(MouseEventKind::Moved, area.x, y));
+    assert_eq!(app.welcome_prompt.slash_hovered(), Some(idx));
+    let _ = app.handle_input(&left_mouse(down, area.x, y));
+    assert_eq!(app.welcome_prompt.text(), format!("/model {item}"));
+    assert!(app.welcome_prompt_focused);
+}
+
+#[test]
+fn welcome_slash_navigation_respects_panel_and_clears_after_dismissal() {
+    let mut app = welcome_model_menu();
+    let (mut terminal, _rx) = test_terminal();
+    app.draw(&mut terminal);
+    let (items, hit) = app.welcome_slash_hit.clone().unwrap();
+    assert!(hit.has_scrollbar);
+    assert_eq!(
+        items.intersection(app.welcome_slash_panel_rect.unwrap()),
+        items
+    );
+    app.dispatch_scroll(3, items.x, items.y);
+    assert_eq!(app.welcome_prompt.slash_snapshot().selected, 1);
+    app.dispatch_scroll(-3, items.x, items.y);
+    assert_eq!(app.welcome_prompt.slash_snapshot().selected, 0);
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let gap = hit.provider_tab_rects[0].right();
+    app.welcome_menu_rects = vec![app.welcome_slash_panel_rect.unwrap()];
+    let result = app.handle_input(&left_mouse(down, gap, items.y - 1));
+    assert!(matches!(result, InputOutcome::Changed));
+    assert_eq!(app.welcome_prompt.slash_model_provider_tabs().1, 0);
+    let _ = app.handle_input(&key_event(KeyCode::Right, KeyModifiers::NONE));
+    assert_eq!(app.welcome_prompt.slash_model_provider_tabs().1, 1);
+    app.draw(&mut terminal);
+    let _ = app.handle_input(&left_mouse(down, items.right() - 1, items.bottom() - 1));
+    assert!(app.welcome_prompt.slash_snapshot().selected > 0);
+    assert_eq!(app.welcome_prompt.text(), "/model ");
+    let _ = app.handle_input(&key_event(KeyCode::Esc, KeyModifiers::NONE));
+    app.draw(&mut terminal);
+    assert!(app.welcome_slash_hit.is_none());
+    assert!(app.welcome_slash_panel_rect.is_none());
+}
+
+#[test]
+fn welcome_gate_clicks_match_the_visible_labels() {
+    let mut app = test_app();
+    let (mut terminal, _rx) = test_terminal();
+    app.gate = Some(aster_login::GateInfo {
+        message: "Subscribe to use Aster Code".into(),
+        url: Some("https://example.org/升级".into()),
+        label: None,
+    });
+    let down = MouseEventKind::Down(MouseButton::Left);
+    for tier in ["团队版", "👩‍💻 Plus", &"Very long tier ".repeat(10)] {
+        app.subscription_tier = Some(tier.to_owned());
+        app.draw(&mut terminal);
+        for (rect, label) in [
+            (app.welcome_refresh_rect.unwrap(), "[Refresh]"),
+            (
+                app.welcome_gate_url_rect.unwrap(),
+                "https://example.org/升级",
+            ),
+        ] {
+            let buf = terminal.completed_buffer();
+            assert_eq!(buf[(rect.x, rect.y)].symbol(), &label[..1]);
+            assert_eq!(
+                rect.width as usize,
+                unicode_width::UnicodeWidthStr::width(label)
+            );
+            assert!(rect.right() <= buf.area.right());
+            for x in [rect.x, rect.right() - 1] {
+                let outcome = app.handle_input(&left_mouse(down, x, rect.y));
+                if label == "[Refresh]" {
+                    assert!(matches!(
+                        outcome,
+                        InputOutcome::Action(Action::CheckSubscription)
+                    ));
+                } else {
+                    assert!(matches!(
+                        outcome,
+                        InputOutcome::Action(Action::OpenSupergrokUrl)
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn welcome_import_dismiss_uses_only_the_three_painted_cells() {
+    let mut app = test_app();
+    app.has_claude_import = true;
+    let (mut term, _rx) = test_terminal();
+    app.draw(&mut term);
+    let row = app.welcome_menu_rects[0];
+    let click = |x| left_mouse(MouseEventKind::Down(MouseButton::Left), x, row.y);
+    for (x, glyph) in (row.right() - 3..row.right()).zip(["[", "x", "]"]) {
+        assert_eq!(term.completed_buffer()[(x, row.y)].symbol(), glyph);
+        assert!(matches!(
+            app.handle_input(&click(x)),
+            InputOutcome::Action(Action::DismissClaudeImport)
+        ));
+    }
+    assert!(matches!(
+        app.handle_input(&click(row.right() - 4)),
+        InputOutcome::Action(Action::ImportClaudeSettings)
+    ));
+}
+
+#[test]
+fn welcome_menu_wheel_keeps_the_action_index_across_pages() {
+    let mut app = test_app();
+    app.welcome_prompt_focused = false;
+    app.has_claude_import = true;
+    app.welcome_show_changelog_action = true;
+    let items = [
+        ("ctrl+i  [x]", "Import"),
+        ("ctrl+w", "Worktree"),
+        ("ctrl+r", "Resume"),
+        ("", "Changelog"),
+        ("ctrl+q", "Quit"),
+    ];
+    let area = ratatui::layout::Rect::new(1, 1, 12, 2);
+    let paint = |app: &mut AppView| {
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        app.welcome_menu_rects = crate::views::welcome::render_menu(
+            area,
+            &mut buf,
+            &crate::theme::Theme::default(),
+            &items,
+            app.welcome_menu_index,
+            None,
+            0,
+        );
+    };
+    paint(&mut app);
+    app.dispatch_scroll(1, 0, 0);
+    assert_eq!(app.welcome_menu_index, None);
+    app.dispatch_scroll(1, 1, 1);
+    paint(&mut app);
+    let click = left_mouse(MouseEventKind::Down(MouseButton::Left), 1, 1);
+    assert!(matches!(
+        app.handle_input(&click),
+        InputOutcome::Action(Action::FetchSessionList)
+    ));
+    app.dispatch_scroll(1, 1, 1);
+    paint(&mut app);
+    assert!(matches!(
+        app.handle_input(&click),
+        InputOutcome::Action(Action::Quit)
+    ));
+    app.dispatch_scroll(-1, 1, 1);
+    paint(&mut app);
+    assert!(matches!(
+        app.handle_input(&click),
+        InputOutcome::Action(Action::FetchSessionList)
+    ));
 }

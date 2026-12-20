@@ -45,7 +45,7 @@ pub struct UiConfig {
     /// The dashboard preview includes the selected session's reply panel. Unset means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dashboard_preview: Option<bool>,
-    /// Snap a just-sent prompt to the viewport top. `None` means on (default).
+    /// Snap a just-sent prompt to the viewport top. Off by default.
     /// Written by the pager's settings modal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_flip_on_send: Option<bool>,
@@ -313,7 +313,7 @@ impl UiConfig {
     }
 
     /// Default for [`Self::page_flip_on_send`] when unset.
-    pub const PAGE_FLIP_ON_SEND_DEFAULT: bool = true;
+    pub const PAGE_FLIP_ON_SEND_DEFAULT: bool = false;
 
     pub fn page_flip_on_send_enabled(&self) -> bool {
         self.page_flip_on_send
@@ -408,8 +408,13 @@ mod tests {
     }
 
     #[test]
-    fn page_flip_on_send_defaults_on() {
-        assert!(UiConfig::default().page_flip_on_send_enabled());
+    fn page_flip_on_send_is_opt_in() {
+        assert!(!UiConfig::default().page_flip_on_send_enabled());
+        let on = UiConfig {
+            page_flip_on_send: Some(true),
+            ..Default::default()
+        };
+        assert!(on.page_flip_on_send_enabled());
         let off = UiConfig {
             page_flip_on_send: Some(false),
             ..Default::default()

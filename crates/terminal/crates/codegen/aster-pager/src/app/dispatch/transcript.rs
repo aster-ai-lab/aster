@@ -510,6 +510,18 @@ pub(super) fn dispatch_open_extensions_modal(
         return vec![];
     };
 
+    // Keyboard and palette actions can bypass the local slash registry.
+    if app.is_aster {
+        let message = "Extension manager unavailable in Code";
+        let width = usize::from(agent.last_terminal_size.0);
+        app.show_toast(if width > 0 && width < message.len() + 6 {
+            "Extensions off"
+        } else {
+            message
+        });
+        return vec![];
+    }
+
     // Mutual exclusivity: close agents modal when opening extensions.
     agent.agents_modal = None;
     let mut modal = ExtensionsModalState::new(tab);

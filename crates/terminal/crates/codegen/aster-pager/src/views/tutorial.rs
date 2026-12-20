@@ -79,6 +79,11 @@ impl TutorialState {
 
     /// Return from a topic page to the list.
     fn back_to_list(&mut self) {
+        if let TutorialScreen::Topic { index } = self.screen {
+            self.picker.selected = index;
+            self.picker.hovered = None;
+            self.picker.scroll_offset = None;
+        }
         self.screen = TutorialScreen::List;
         self.scroll = 0;
         self.cached_lines = None;
@@ -116,7 +121,7 @@ pub enum TutorialOutcome {
     Closed,
 }
 
-/// Search is disabled: six fixed topics don't need filtering, and letter keys would otherwise start a query.
+/// Search is disabled: fixed topics don't need filtering, and letter keys would otherwise start a query.
 fn list_picker_config() -> PickerConfig<'static> {
     PickerConfig {
         title: None,
@@ -182,8 +187,15 @@ fn handle_guide_input(ev: &Event, st: &mut TutorialState) -> TutorialOutcome {
         }
         Event::Mouse(mouse) => {
             match mw::handle_modal_mouse(&mut st.window, mouse.kind, mouse.column, mouse.row) {
-                mw::ModalWindowOutcome::CloseRequested => {
+                mw::ModalWindowOutcome::CloseRequested
+                | mw::ModalWindowOutcome::ShortcutActivated(mw::footer_key::ESC) => {
                     st.open_topic(topic);
+                    return TutorialOutcome::Consumed;
+                }
+                mw::ModalWindowOutcome::ShortcutActivated(id) => {
+                    if let Some(key) = mw::footer_key::event(id) {
+                        return handle_guide_input(&Event::Key(key), st);
+                    }
                     return TutorialOutcome::Consumed;
                 }
                 mw::ModalWindowOutcome::Handled => return TutorialOutcome::Consumed,
@@ -246,6 +258,12 @@ fn handle_topic_input(ev: &Event, st: &mut TutorialState) -> TutorialOutcome {
         }
         Event::Mouse(mouse) => {
             match mw::handle_modal_mouse(&mut st.window, mouse.kind, mouse.column, mouse.row) {
+                mw::ModalWindowOutcome::ShortcutActivated(id) => {
+                    if let Some(key) = mw::footer_key::event(id) {
+                        return handle_topic_input(&Event::Key(key), st);
+                    }
+                    return TutorialOutcome::Consumed;
+                }
                 mw::ModalWindowOutcome::CloseRequested => {
                     st.back_to_list();
                     return TutorialOutcome::Consumed;
@@ -263,13 +281,24 @@ fn handle_topic_input(ev: &Event, st: &mut TutorialState) -> TutorialOutcome {
 fn handle_list_input(ev: &Event, st: &mut TutorialState) -> TutorialOutcome {
     // Chrome first: close button clicks and Esc
     // `handle_picker_input` also maps Esc to `Closed`, but the close button lives on the ModalWindow
-    if let Event::Mouse(mouse) = ev
-        && matches!(
-            mw::handle_modal_mouse(&mut st.window, mouse.kind, mouse.column, mouse.row),
+    if let Event::Mouse(mouse) = ev {
+        match mw::handle_modal_mouse(&mut st.window, mouse.kind, mouse.column, mouse.row) {
             mw::ModalWindowOutcome::CloseRequested
-        )
-    {
-        return TutorialOutcome::Closed;
+            | mw::ModalWindowOutcome::ShortcutActivated(mw::footer_key::ESC) => {
+                return TutorialOutcome::Closed;
+            }
+            mw::ModalWindowOutcome::ShortcutActivated(mw::footer_key::ENTER) => {
+                st.open_topic(st.picker.selected);
+                return TutorialOutcome::Consumed;
+            }
+            mw::ModalWindowOutcome::ShortcutActivated(id) => {
+                if let Some(key) = mw::footer_key::event(id) {
+                    return handle_list_input(&Event::Key(key), st);
+                }
+                return TutorialOutcome::Consumed;
+            }
+            _ => {}
+        }
     }
     if let Event::Key(key) = ev
         && key.kind == KeyEventKind::Release
@@ -319,32 +348,30 @@ pub fn render_tutorial(buf: &mut Buffer, area: Rect, st: &mut TutorialState, com
                 return;
             };
             let next_hint = match TUTORIAL_TOPICS.get(index + 1) {
+                Some(_) if area.width < 64 => "→ next".to_owned(),
                 Some(next) => format!("\u{2192} next: {}", next.title),
                 None => "\u{2192} done".to_owned(),
             };
             let mut shortcuts = vec![
-                Shortcut {
-                    label: "\u{2191}/\u{2193} scroll",
-                    clickable: false,
-                    id: 0,
-                },
+                Shortcut::UP,
+                Shortcut::DOWN,
                 Shortcut {
                     label: &next_hint,
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: crate::views::modal_window::footer_key::RIGHT,
                 },
             ];
             if topic.go_deeper.is_some() {
                 shortcuts.push(Shortcut {
                     label: "d go deeper",
-                    clickable: false,
-                    id: 0,
+                    clickable: true,
+                    id: crate::views::modal_window::footer_key::DEEPER,
                 });
             }
             shortcuts.push(Shortcut {
                 label: "Esc list",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: crate::views::modal_window::footer_key::ESC,
             });
             crate::views::modal::render_doc_viewer_overlay_with_shortcuts(
                 buf,
@@ -372,7 +399,17 @@ pub fn render_tutorial(buf: &mut Buffer, area: Rect, st: &mut TutorialState, com
                 area,
                 &mut st.window,
                 doc.title,
-                doc.content,
+                if doc
+                    .content
+                    .lines()
+                    .next()
+                    .and_then(|s| s.strip_prefix("# "))
+                    == Some(doc.title)
+                {
+                    topic_body(doc.content)
+                } else {
+                    doc.content
+                },
                 &mut st.scroll,
                 &mut st.cached_lines,
                 compact,
@@ -391,46 +428,57 @@ fn render_list(buf: &mut Buffer, area: Rect, st: &mut TutorialState, compact: bo
             clickable: false,
             id: 0,
         },
-        Shortcut {
-            label: "\u{2191}/\u{2193} navigate",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "Enter open",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         },
         Shortcut {
             label: "Esc done",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         },
     ];
+    const NARROW_THRESHOLD: u16 = 64;
+    let mut sizing = ModalSizing {
+        width_pct: 0.60,
+        max_width: 100,
+        min_width: 44,
+        v_margin: 4,
+        h_pad: 2,
+        v_pad: 1,
+        footer_lines: 2,
+    }
+    .with_compact(compact)
+    .fit_picker(area, &shortcuts);
+
+    let narrow = sizing.content_width(area) < NARROW_THRESHOLD;
+    if !narrow {
+        sizing = sizing.limit_body(area, INTRO_LINES.len() + 1 + TUTORIAL_TOPICS.len());
+    }
     let modal_config = ModalWindowConfig {
         title: "Welcome to Aster Code",
         tabs: None,
         shortcuts: &shortcuts,
-        sizing: ModalSizing {
-            width_pct: 0.60,
-            max_width: 100,
-            min_width: 44,
-            v_margin: 4,
-            h_pad: 2,
-            v_pad: 1,
-            footer_lines: 2,
-        }
-        .with_compact(compact),
+        sizing,
         fold_info: None,
     };
     let Some(mca) = mw::render_modal_window(buf, area, &mut st.window, &modal_config, theme) else {
+        st.picker.hit_areas = None;
         return;
     };
 
     // Intro copy, then a blank row, then the topic rows.
     let intro_style = Style::default().fg(theme.gray_bright);
     let mut y = mca.content.y;
-    for line in INTRO_LINES {
+    let intro = if mca.content.width < 44 || mca.content.height < 9 {
+        &["Pick a topic to get started."][..]
+    } else {
+        &INTRO_LINES[..]
+    };
+    for &line in intro {
         if y >= mca.content.y + mca.content.height {
             break;
         }
@@ -454,12 +502,11 @@ fn render_list(buf: &mut Buffer, area: Rect, st: &mut TutorialState, compact: bo
         height: (mca.content.y + mca.content.height).saturating_sub(y),
     };
     if entries_area.height == 0 {
+        st.picker.hit_areas = None;
         return;
     }
 
     // Narrow modals can't fit title and blurb on one row; stack the blurb below
-    const NARROW_THRESHOLD: u16 = 64;
-    let narrow = entries_area.width < NARROW_THRESHOLD;
     let blurb_slices: Vec<[&str; 1]> = TUTORIAL_TOPICS.iter().map(|t| [t.blurb]).collect();
 
     let picker_entries: Vec<PickerEntry<'_>> = TUTORIAL_TOPICS
@@ -685,3 +732,7 @@ mod tests {
         render_tutorial(&mut buf, area, &mut st, false);
     }
 }
+
+#[cfg(test)]
+#[path = "tutorial_footer_tests.rs"]
+mod footer_tests;

@@ -4,7 +4,8 @@ use ratatui::text::{Line, Span};
 use std::borrow::Cow;
 use std::ops::Range;
 use textwrap::Options;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::line_utils::{fit_line_to_width, push_owned_lines};
 
@@ -14,6 +15,37 @@ where
     O: Into<Options<'a>>,
 {
     let opts = width_or_options.into();
+    if !text.contains('\u{200d}') {
+        return wrapped_ranges(text, opts);
+    }
+
+    // textwrap sums scalar widths. Give each joined emoji one wide glyph
+    // for line breaking, then restore byte offsets into the original spans.
+    let mut measured = String::with_capacity(text.len());
+    let mut offsets = Vec::new();
+    for (start, cluster) in text.grapheme_indices(true) {
+        if cluster.contains('\u{200d}') && cluster.width() == 2 {
+            measured.push('😀');
+            offsets.push((measured.len(), start + cluster.len() - measured.len()));
+        } else {
+            measured.push_str(cluster);
+        }
+    }
+    let mut ranges = wrapped_ranges(&measured, opts);
+    let mut offsets = offsets.into_iter().peekable();
+    let mut delta = 0;
+    for range in &mut ranges {
+        for end in [&mut range.start, &mut range.end] {
+            while let Some((_, shift)) = offsets.next_if(|(at, _)| *at <= *end) {
+                delta = shift;
+            }
+            *end += delta;
+        }
+    }
+    ranges
+}
+
+fn wrapped_ranges(text: &str, opts: Options<'_>) -> Vec<Range<usize>> {
     let mut lines: Vec<Range<usize>> = Vec::new();
     let text_start = text.as_ptr() as usize;
     let text_end = text_start + text.len();
@@ -48,6 +80,21 @@ where
             }
         }
     }
+    // Hard splitting a long path can orphan its closing parenthesis.
+    // Keep the final component together, without changing byte ownership
+    // or the number of rows used by selection and search.
+    if let [.., previous, last] = lines.as_mut_slice()
+        && previous.end == last.start
+        && text.get(last.clone()) == Some(")")
+        && let Some(path) = text.get(previous.clone())
+        && let Some((_, component)) = path.rsplit_once('/')
+        && !component.is_empty()
+        && !component.contains(char::is_whitespace)
+    {
+        previous.end -= component.len();
+        last.start = previous.end;
+    }
+
     lines
 }
 
@@ -92,16 +139,9 @@ pub fn byte_range_to_row_cols(
 
 /// Convert a byte offset within `text` to the corresponding display column.
 pub(crate) fn byte_offset_to_display_col(text: &str, byte_offset: usize) -> usize {
-    let mut col = 0usize;
-    let mut bytes = 0usize;
-    for ch in text.chars() {
-        if bytes >= byte_offset {
-            break;
-        }
-        bytes += ch.len_utf8();
-        col += ch.width().unwrap_or(0);
-    }
-    col
+    text.split_at(text.ceil_char_boundary(byte_offset))
+        .0
+        .width()
 }
 
 /// Breakpoints must match visual rendering. FirstFit is greedy, so single-pass equals the two-stage wrap; a non-greedy change must mirror it.
@@ -358,10 +398,25 @@ pub fn word_wrap_line_with_joiners<'a, O>(
 where
     O: Into<RtOptions<'a>>,
 {
-    let mut rt_opts: RtOptions<'a> = width_or_options.into();
+    wrap_with_joiners(line, width_or_options.into(), true)
+}
 
+/// Wrap literal code with caller-supplied indentation. Box drawing characters in
+/// the code are data, even when they resemble a table or a blockquote.
+pub fn wrap_code_line_with_joiners<'a>(
+    line: &'a Line<'a>,
+    options: RtOptions<'a>,
+) -> (Vec<Line<'a>>, Vec<Option<String>>) {
+    wrap_with_joiners(line, options, false)
+}
+
+fn wrap_with_joiners<'a>(
+    line: &'a Line<'a>,
+    mut rt_opts: RtOptions<'a>,
+    detect_structure: bool,
+) -> (Vec<Line<'a>>, Vec<Option<String>>) {
     // Never wrap tables. Pad to content width: terminal clipping desyncs on wider-than-measured glyphs and strands a ghost cell.
-    if is_table_line(line) {
+    if detect_structure && is_table_line(line) {
         let fitted = fit_line_to_width(line.clone(), rt_opts.width);
         return (vec![fitted], vec![None]);
     }
@@ -372,7 +427,11 @@ where
     // Set subsequent_indent to the prefix so continuation lines repeat the quote marker
     // Skip if the caller already set a subsequent_indent (caller intent wins).
     let bq_len = blockquote_prefix_len(&flat);
-    if bq_len > 0 && bq_len < flat.len() && rt_opts.subsequent_indent.width() == 0 {
+    if detect_structure
+        && bq_len > 0
+        && bq_len < flat.len()
+        && rt_opts.subsequent_indent.width() == 0
+    {
         let prefix = slice_line_spans(line, &span_bounds, &(0..bq_len), &mut 0);
         rt_opts = rt_opts.subsequent_indent(prefix);
     }
@@ -393,11 +452,20 @@ where
         .saturating_sub(rt_opts.initial_indent.width())
         .max(1);
     let initial_wrapped = wrap_ranges_trim(&flat, opts.clone().width(initial_width_available));
-    let Some(first_line_range) = initial_wrapped.first() else {
+    let Some(first_line_range) = initial_wrapped.first().cloned() else {
         out.push(rt_opts.initial_indent.clone());
         joiners.push(None);
         return (out, joiners);
     };
+
+    // A long first token can make textwrap emit only indentation. Keep the
+    // leading spaces in the code span instead of moving them into a joiner.
+    let first_line_range =
+        if !detect_structure && first_line_range.is_empty() && flat.starts_with(' ') {
+            0..crate::util::byte_offset_at_width(&flat, initial_width_available)
+        } else {
+            first_line_range
+        };
 
     // Rows are emitted in increasing byte order, so each row resumes the span scan where the previous one stopped instead of rescanning from 0
     // This shared cursor (see `slice_line_spans`) is what keeps wrapping one huge line linear
@@ -407,7 +475,7 @@ where
         rt_opts.initial_indent.clone(),
         line,
         &span_bounds,
-        first_line_range,
+        &first_line_range,
         &mut span_cursor,
     );
     out.push(first_line);
@@ -1547,3 +1615,7 @@ mod tests {
         assert!(!non_empty.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "wrapping_path_tests.rs"]
+mod wrapping_path_tests;

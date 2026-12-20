@@ -10,8 +10,10 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use aster_pager::render::line_utils::truncate_str;
 use aster_pager::theme::Theme;
 use aster_shell::tools::TodoStatus;
+use unicode_width::UnicodeWidthStr;
 
 /// Default cap on visible todo rows (the last becomes a `+N more` overflow row); `Ctrl+T` expands past it.
 pub(super) const MAX_TODO_ROWS: u16 = 8;
@@ -71,12 +73,14 @@ pub(super) fn todo_panel_lines(
     agent: &aster_pager::app::agent_view::AgentView,
     max_rows: u16,
     force: bool,
+    width: u16,
 ) -> Vec<Line<'static>> {
     let todos = agent.todo.todos();
     if todos.is_empty() || max_rows == 0 {
         return Vec::new();
     }
     let theme = Theme::current();
+    let width = usize::from(width);
     let cap = max_rows as usize;
     let overflow = todos.len() > cap;
     // Leave the last row for the overflow marker when truncating.
@@ -104,7 +108,8 @@ pub(super) fn todo_panel_lines(
                     theme.muted().add_modifier(Modifier::CROSSED_OUT),
                 ),
             };
-            let content = truncate_chars(t.content.lines().next().unwrap_or("").trim(), 64);
+            let budget = width.saturating_sub(glyph.width() + 1).min(64);
+            let content = truncate_str(t.content.lines().next().unwrap_or("").trim(), budget);
             // No leading pad: the caller places the panel at the shared live-region left edge (`live::live_left_inset` = 0, flush-left)
             // That lines the glyph column up with committed `◆` bullets and the prompt `❯`
             Line::from(vec![
@@ -117,36 +122,22 @@ pub(super) fn todo_panel_lines(
     if overflow {
         let remaining = todos.len() - shown;
         // When collapsed, advertise the chord that expands the full list; when already forced open (still overflowing a tiny screen) drop the hint
+        let count = format!("… +{remaining} more");
         let label = if force {
-            format!("\u{2026} +{remaining} more")
+            truncate_str(&count, width)
         } else {
-            format!("\u{2026} +{remaining} more \u{00b7} ctrl+t to expand")
+            [
+                format!("{count} · ctrl+t to expand"),
+                format!("{count} · ctrl+t"),
+                format!("+{remaining} · ctrl+t"),
+            ]
+            .into_iter()
+            .find(|label| label.width() <= width)
+            .unwrap_or_else(|| truncate_str(&format!("+{remaining}"), width))
         };
         lines.push(Line::from(Span::styled(label, theme.dim())));
     }
     lines
-}
-
-/// Truncate `s` to at most `max_cols` terminal display columns, appending `…` when shortened.
-/// Uses display width so CJK characters do not overflow narrow terminals.
-fn truncate_chars(s: &str, max_cols: usize) -> String {
-    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-    if UnicodeWidthStr::width(s) <= max_cols {
-        return s.to_string();
-    }
-    let budget = max_cols.saturating_sub(1);
-    let mut out = String::new();
-    let mut used = 0usize;
-    for ch in s.chars() {
-        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + cw > budget {
-            break;
-        }
-        out.push(ch);
-        used += cw;
-    }
-    out.push('…');
-    out
 }
 
 #[cfg(test)]
@@ -212,11 +203,11 @@ mod tests {
 
     #[test]
     fn todo_panel_empty_when_no_todos() {
-        assert!(todo_panel_lines(&agent(), 8, false).is_empty());
+        assert!(todo_panel_lines(&agent(), 8, false, 80).is_empty());
         // A zero cap also yields no lines, regardless of todos
         let mut a = agent();
         a.todo.update_todos(vec![todo("x", TodoStatus::Pending)]);
-        assert!(todo_panel_lines(&a, 0, false).is_empty());
+        assert!(todo_panel_lines(&a, 0, false, 80).is_empty());
     }
 
     #[test]
@@ -227,7 +218,7 @@ mod tests {
             todo("active item", TodoStatus::InProgress),
             todo("later", TodoStatus::Pending),
         ]);
-        let lines = todo_panel_lines(&agent, 8, false);
+        let lines = todo_panel_lines(&agent, 8, false, 80);
         assert_eq!(lines.len(), 3);
         let [done, active, pending] = lines.as_slice() else {
             panic!("expected 3 todo lines: {lines:?}");
@@ -252,7 +243,7 @@ mod tests {
                 .map(|i| todo(&format!("item {i}"), TodoStatus::Pending))
                 .collect(),
         );
-        let lines = todo_panel_lines(&agent, 4, false);
+        let lines = todo_panel_lines(&agent, 4, false, 80);
         assert_eq!(lines.len(), 4, "capped to max_rows");
         let Some(overflow) = lines.get(3) else {
             panic!("expected overflow row: {lines:?}");
@@ -274,7 +265,7 @@ mod tests {
         use unicode_width::UnicodeWidthStr;
         let long_zh =
             "保护现有未提交改动并逐项复现和修复全部问题然后跑通定向与全量验证并核验发布产物清单";
-        let truncated = truncate_chars(long_zh, 64);
+        let truncated = truncate_str(long_zh, 64);
         assert!(truncated.ends_with('…'), "{truncated}");
         assert!(
             UnicodeWidthStr::width(truncated.as_str()) <= 64,

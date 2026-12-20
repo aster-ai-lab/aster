@@ -565,9 +565,8 @@ pub fn default_settings() -> Vec<SettingMeta> {
             category: SettingCategory::Appearance,
             owner: SettingOwner::Shared,
             label: "Snap prompt to top on send",
-            description: "When you send a prompt, scroll it to the top of the screen so the \
-                          response starts on a fresh page (default). Turn off to leave the scroll \
-                          position unchanged when you send.",
+            description: "Start each new turn at the top of the screen. Leave off to keep \
+                          earlier messages in view while there is room.",
             keywords: &[
                 "page", "flip", "send", "prompt", "scroll", "top", "jump", "auto", "snap",
             ],

@@ -529,3 +529,70 @@ fn nested_subagent_keeps_the_parent_header_and_routes_like_it() {
         InputOutcome::Action(Action::DashboardOverlayExit)
     ));
 }
+
+#[test]
+fn modal_releases_the_hidden_shortcuts_row_and_restores_it_on_close() {
+    let _theme = crate::theme::cache::pin_theme();
+    let registry = ActionRegistry::defaults();
+    for (width, height) in [(48, 22), (80, 26), (120, 40)] {
+        let mut agent = agent_at(width);
+        agent.last_terminal_size = (width, height);
+        let normal = draw(&mut agent, &registry, false, OverlayHeader::default());
+        let status = row_text(&normal, height - 2);
+        let shortcuts = row_text(&normal, height - 1);
+        assert!(!status.trim().is_empty() && !shortcuts.trim().is_empty());
+        agent.active_modal = Some(crate::views::modal::ActiveModal::CommandPalette {
+            entries: Vec::new(),
+            state: crate::views::picker::PickerState::default(),
+            window: crate::views::modal_window::ModalWindowState::new(),
+        });
+        let modal = draw(&mut agent, &registry, false, OverlayHeader::default());
+        assert_eq!(row_text(&modal, height - 1), status, "{width} columns");
+        agent.active_modal = None;
+        let restored = draw(&mut agent, &registry, false, OverlayHeader::default());
+        assert_eq!(row_text(&restored, height - 1), shortcuts);
+    }
+}
+
+#[test]
+fn commands_stays_under_the_pointer_when_a_turn_finishes() {
+    let _theme = crate::theme::cache::pin_theme();
+    let registry = ActionRegistry::defaults();
+    for width in [48, 80, 88, 120] {
+        let mut agent = agent_at(width);
+        agent.session.state = crate::app::agent::AgentState::TurnRunning;
+        let running = draw(&mut agent, &registry, false, OverlayHeader::default());
+        let before = row_text(&running, 29);
+        assert!(before.contains(":cancel"), "{width}: {before}");
+        agent.session.state = crate::app::agent::AgentState::Idle;
+        let idle = draw(&mut agent, &registry, false, OverlayHeader::default());
+        let after = row_text(&idle, 29);
+        assert!(after.contains(":commands"), "{width}: {after}");
+        if width >= 80 {
+            assert_eq!(
+                before.find(":commands"),
+                after.find(":commands"),
+                "{width}: {before} -> {after}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dashboard_button_is_whole_or_absent_after_resize() {
+    let _theme = crate::theme::cache::pin_theme();
+    let registry = ActionRegistry::defaults();
+    let mut agent = agent_at(14);
+    for width in [14, 8, 6, 10, 11, 12, 13, 14] {
+        agent.last_terminal_size = (width, 15);
+        let buf = draw(&mut agent, &registry, false, OverlayHeader::default());
+        if width < 13 {
+            assert!(agent.hit_dashboard.rect.is_none());
+            assert!(!row_text(&buf, 0).contains("[Dash"));
+        } else {
+            let rect = agent.hit_dashboard.rect.unwrap();
+            assert!(rect.right() < width);
+            assert_eq!(text_at(&buf, rect), "[Dashboard]");
+        }
+    }
+}

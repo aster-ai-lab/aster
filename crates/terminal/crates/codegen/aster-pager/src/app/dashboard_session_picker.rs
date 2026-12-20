@@ -25,6 +25,10 @@ impl AppView {
                 ModalWindowOutcome::CloseRequested => {
                     return Some(InputOutcome::Action(Action::DashboardCloseSessionPicker));
                 }
+                ModalWindowOutcome::ShortcutActivated(id) => {
+                    let key = crate::views::modal_window::footer_key::event(id)?;
+                    return self.handle_dashboard_session_picker_input(&Event::Key(key));
+                }
                 ModalWindowOutcome::Unhandled => {}
                 _ => return Some(InputOutcome::Changed),
             }

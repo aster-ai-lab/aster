@@ -4,6 +4,7 @@
 //! Renders all persona TOML fields in labeled sections.
 //! Editable personas (user/project scope) support inline field editing; bundled personas are read-only.
 
+use crate::views::modal_window::footer_key;
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
@@ -341,10 +342,13 @@ fn render_detail_editor(
     style: Style,
     theme: &Theme,
 ) {
+    if width == 0 {
+        return;
+    }
     let viewport = editor.viewport(width);
     let visible = editor.text().get(viewport.visible_byte_range).unwrap_or("");
-    buf.set_string(x, y, visible, style);
-    if width > 0 {
+    buf.set_stringn(x, y, visible, width, style);
+    if viewport.cursor_display_column < width {
         let cursor_x = x + viewport.cursor_display_column as u16;
         if let Some(cell) = buf.cell_mut((cursor_x, y)) {
             cell.set_style(theme.block_cursor_over(theme.bg_base));
@@ -362,11 +366,28 @@ pub fn render_persona_detail(
 ) {
     let title = format!("persona: {}", state.name);
     let shortcuts = build_shortcuts(state);
+    let mut sizing = persona_detail_sizing(compact);
+    sizing.footer_lines = modal_window::footer_lines_with_tip_gap(
+        area,
+        &ModalSizing {
+            v_margin: 0,
+            ..sizing
+        },
+        &shortcuts,
+    );
+    let required = 2
+        + sizing.v_pad
+        + sizing.footer_lines
+        + PersonaField::ALL.len() as u16
+        + u16::from(state.message.is_some());
+    sizing.v_margin = sizing
+        .v_margin
+        .min(area.height.saturating_sub(required) / 2);
     let config = ModalWindowConfig {
         title: &title,
         tabs: None,
         shortcuts: &shortcuts,
-        sizing: persona_detail_sizing(compact),
+        sizing,
         fold_info: None,
     };
     let Some(ModalContentArea {
@@ -378,25 +399,39 @@ pub fn render_persona_detail(
     };
 
     let w = content_area.width as usize;
+    if content_area.is_empty() {
+        return;
+    }
     let mut y = content_area.y;
     let max_y = content_area.y + content_area.height;
-    let label_w = 14u16; // column width for field labels
+    let label_w = 14.min(content_area.width);
+    let compact_fields = content_area.height
+        < (PersonaField::ALL.len() as u16 + u16::from(state.message.is_some())) * 2;
+    let stride = if compact_fields { 1 } else { 2 };
 
     // Message line
     if let Some(ref msg) = state.message
-        && y < max_y
+        && y + 1 < max_y
     {
-        buf.set_string(
+        buf.set_stringn(
             content_area.x,
             y,
             msg,
+            w,
             Style::default().fg(theme.accent_error),
         );
-        y += 2;
+        y += stride;
     }
 
-    // Render each field row.
-    for &field in PersonaField::ALL {
+    // Keep the selected field visible even when an earlier value wraps.
+    let selected = PersonaField::ALL
+        .iter()
+        .position(|field| *field == state.selected_field)
+        .unwrap_or(0);
+    let start = (selected + 1).saturating_sub((max_y - y) as usize);
+    for (index, &field) in PersonaField::ALL.iter().enumerate().skip(start) {
+        let remaining = selected.saturating_sub(index) as u16;
+        let max_y = max_y.saturating_sub(remaining * stride);
         if y >= max_y {
             break;
         }
@@ -425,7 +460,7 @@ pub fn render_persona_detail(
             let blank: String = " ".repeat(w);
             buf.set_string(content_area.x, y, &blank, Style::default().bg(bg));
         }
-        buf.set_string(content_area.x, y, label, label_style);
+        buf.set_stringn(content_area.x, y, label, label_w as usize, label_style);
 
         let value_x = content_area.x + label_w;
         let value_w = w.saturating_sub(label_w as usize);
@@ -452,89 +487,53 @@ pub fn render_persona_detail(
                 } else {
                     Style::default().fg(theme.gray_dim)
                 };
-                buf.set_string(value_x, y, "(empty)", empty_style);
+                buf.set_stringn(value_x, y, "(empty)", value_w, empty_style);
             } else {
                 let lines = word_wrap_lines(value, value_w);
                 let total = lines.len();
-                let max_collapsed = 8usize;
-                let is_long = total > max_collapsed;
-
-                // Reserve 1 line for the hint at the bottom.
-                let avail_lines = (max_y.saturating_sub(y)) as usize;
-                let viewport_h = if is_long {
-                    avail_lines.saturating_sub(1) // room for hint
+                let available = (max_y - y) as usize;
+                let expanded = state.instructions_expanded;
+                let limit = if expanded {
+                    available
                 } else {
-                    avail_lines
+                    available.min(8)
                 };
-
-                let val_style = if let Some(bg) = row_bg {
-                    Style::default().fg(theme.text_secondary).bg(bg)
+                let show_hint = available > 1 && (expanded || total > limit);
+                let visible = limit.min(available - usize::from(show_hint)).min(total);
+                let scroll = if expanded {
+                    state.instructions_scroll.min(total - visible)
                 } else {
-                    Style::default().fg(theme.text_secondary)
+                    0
                 };
-
-                if !state.instructions_expanded {
-                    // Collapsed: show first max_collapsed lines (no scroll).
-                    let show = total.min(max_collapsed).min(viewport_h);
-                    for (i, line) in lines.iter().enumerate().take(show) {
-                        let x_pos = if i == 0 { value_x } else { content_area.x + 2 };
-                        buf.set_string(x_pos, y + i as u16, line, val_style);
-                    }
-                    y += show.saturating_sub(1) as u16;
-                    if is_long {
-                        y += 1;
-                        if y < max_y {
-                            let hint = format!(
-                                "  ... ({} more lines: e to expand, j/k to scroll)",
-                                total - max_collapsed
-                            );
-                            buf.set_string(
-                                content_area.x + 2,
-                                y,
-                                hint,
-                                Style::default().fg(theme.gray_dim),
-                            );
-                        }
-                    }
+                state.instructions_scroll = scroll;
+                let style = Style::default().fg(theme.text_secondary);
+                let style = if let Some(bg) = row_bg {
+                    style.bg(bg)
                 } else {
-                    // Expanded: viewport with scroll offset.
-                    let scroll = state
-                        .instructions_scroll
-                        .min(total.saturating_sub(viewport_h));
-                    state.instructions_scroll = scroll;
-                    let visible = lines
-                        .get(scroll..total.min(scroll + viewport_h))
-                        .unwrap_or(&[]);
-                    for (i, line) in visible.iter().enumerate() {
-                        let x_pos = if i == 0 && scroll == 0 {
-                            value_x
-                        } else {
-                            content_area.x + 2
-                        };
-                        buf.set_string(x_pos, y + i as u16, line, val_style);
-                    }
-                    y += visible.len().saturating_sub(1) as u16;
-                    // Hint line.
+                    style
+                };
+                for (i, line) in lines.iter().skip(scroll).take(visible).enumerate() {
+                    buf.set_stringn(value_x, y + i as u16, line, value_w, style);
+                }
+                y += visible.saturating_sub(1) as u16;
+                if show_hint {
                     y += 1;
-                    if y < max_y {
-                        let pos_hint = if total > viewport_h {
-                            format!(
-                                " [{}\u{2013}{}/ {}]",
-                                scroll + 1,
-                                (scroll + viewport_h).min(total),
-                                total
-                            )
-                        } else {
-                            String::new()
-                        };
-                        let hint = format!("  (e to collapse, j/k to scroll{})", pos_hint);
-                        buf.set_string(
-                            content_area.x + 2,
-                            y,
-                            hint,
-                            Style::default().fg(theme.gray_dim),
-                        );
-                    }
+                    let hint = if expanded {
+                        format!(
+                            "{}–{total_visible}/{total}  j/k scroll",
+                            scroll + 1,
+                            total_visible = scroll + visible
+                        )
+                    } else {
+                        format!("{} more lines  ·  e expand", total - visible)
+                    };
+                    buf.set_stringn(
+                        content_area.x + 2,
+                        y,
+                        hint,
+                        w.saturating_sub(2),
+                        Style::default().fg(theme.gray_dim),
+                    );
                 }
             }
         } else if value.is_empty() {
@@ -543,7 +542,7 @@ pub fn render_persona_detail(
             } else {
                 Style::default().fg(theme.gray_dim)
             };
-            buf.set_string(value_x, y, "-", empty_style);
+            buf.set_stringn(value_x, y, "-", value_w, empty_style);
         } else if value.width() <= value_w {
             // Fits on one line.
             let val_style = if let Some(bg) = row_bg {
@@ -560,21 +559,13 @@ pub fn render_persona_detail(
                 Style::default().fg(theme.text_primary)
             };
             let lines = word_wrap_lines(value, value_w);
-            for (i, line) in lines.iter().enumerate() {
-                if y + i as u16 >= max_y {
-                    break;
-                }
-                let x_pos = if i == 0 {
-                    value_x
-                } else {
-                    content_area.x + label_w
-                };
-                buf.set_string(x_pos, y + i as u16, line, val_style);
+            let visible = lines.len().min((max_y - y) as usize);
+            for (i, line) in lines.iter().take(visible).enumerate() {
+                buf.set_stringn(value_x, y + i as u16, line, value_w, val_style);
             }
-            y += lines.len().saturating_sub(1) as u16;
+            y += visible.saturating_sub(1) as u16;
         }
-
-        y += 2; // spacing between fields
+        y = y.saturating_add(stride);
     }
 
     // I/O sections
@@ -597,10 +588,11 @@ pub fn render_persona_detail(
             }
             let req = if entry.required { ", required" } else { "" };
             let header = format!("  \u{2022} {} ({}{})", entry.name, entry.io_type, req);
-            buf.set_string(
+            buf.set_stringn(
                 content_area.x,
                 y,
                 &header,
+                w,
                 Style::default()
                     .fg(theme.text_primary)
                     .add_modifier(Modifier::BOLD),
@@ -616,10 +608,11 @@ pub fn render_persona_detail(
                             break;
                         }
                         let padded = format!("{:indent$}{desc_line}", "", indent = indent);
-                        buf.set_string(
+                        buf.set_stringn(
                             content_area.x,
                             y,
                             &padded,
+                            w,
                             Style::default().fg(theme.text_secondary),
                         );
                         y += 1;
@@ -639,11 +632,11 @@ pub fn render_persona_detail(
         && let Some(ref path) = state.source_path
     {
         let src = format!("Source: {}", path.display());
-        let truncated: String = src.chars().take(w).collect();
+        let truncated = crate::util::truncate_to_width(&src, w);
         buf.set_string(
             content_area.x,
             y,
-            &truncated,
+            truncated.as_ref(),
             Style::default().fg(theme.gray_dim),
         );
     }
@@ -667,39 +660,54 @@ fn build_shortcuts(state: &PersonaDetailState) -> Vec<Shortcut<'static>> {
         vec![
             Shortcut {
                 label: "Enter save",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ENTER,
             },
             Shortcut {
                 label: "Esc cancel",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ]
     } else {
-        let mut shortcuts = vec![Shortcut {
-            label: "j/k nav",
-            clickable: false,
-            id: 0,
-        }];
-        if state.editable {
+        let mut shortcuts = vec![
+            Shortcut {
+                label: "↑ k",
+                ..Shortcut::UP
+            },
+            Shortcut {
+                label: "↓ j",
+                ..Shortcut::DOWN
+            },
+        ];
+        if state.selected_field == PersonaField::Instructions
+            || (state.editable && state.selected_field.is_editable())
+        {
             shortcuts.push(Shortcut {
-                label: "e edit field",
-                clickable: false,
-                id: 0,
+                label: if state.selected_field == PersonaField::Instructions {
+                    if state.instructions_expanded {
+                        "e collapse"
+                    } else {
+                        "e expand"
+                    }
+                } else {
+                    "e edit field"
+                },
+                clickable: true,
+                id: footer_key::EDIT,
             });
         }
         if state.source_path.is_some() && state.editable {
             shortcuts.push(Shortcut {
                 label: "i $EDITOR",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::EDITOR,
             });
         }
         shortcuts.push(Shortcut {
             label: "Esc back",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::ESC,
         });
         shortcuts
     }
@@ -867,38 +875,22 @@ pub fn handle_persona_detail_mouse(
         modal_window::handle_modal_mouse(&mut state.window, mouse.kind, mouse.column, mouse.row);
     match chrome {
         modal_window::ModalWindowOutcome::CloseRequested => PersonaDetailOutcome::Close,
+        modal_window::ModalWindowOutcome::ShortcutActivated(id) => {
+            let Some(key) = footer_key::event(id) else {
+                return PersonaDetailOutcome::Unchanged;
+            };
+            handle_persona_detail_key(state, &key)
+        }
         modal_window::ModalWindowOutcome::Handled => PersonaDetailOutcome::Changed,
         _ => PersonaDetailOutcome::Unchanged,
     }
 }
 
 fn word_wrap_lines(text: &str, max_width: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    for raw_line in text.lines() {
-        if raw_line.width() <= max_width {
-            lines.push(raw_line.to_string());
-        } else {
-            let mut current = String::new();
-            for word in raw_line.split_whitespace() {
-                if current.is_empty() {
-                    current = word.to_string();
-                } else if current.width() + 1 + word.width() <= max_width {
-                    current.push(' ');
-                    current.push_str(word);
-                } else {
-                    lines.push(current);
-                    current = word.to_string();
-                }
-            }
-            if !current.is_empty() {
-                lines.push(current);
-            }
-        }
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
+    textwrap::wrap(text, max_width.max(1))
+        .into_iter()
+        .map(|line| line.into_owned())
+        .collect()
 }
 
 #[cfg(test)]

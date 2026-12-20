@@ -192,7 +192,7 @@ impl AgentView {
             }
         }
 
-        let left = Line::from(left_spans);
+        let mut left = Line::from(left_spans);
         // Budget from the inset width, or the label eats the gap before the buttons.
         let text = crate::tips::render::hint_text_area(area);
         let left_budget = if right_w > 0 {
@@ -200,6 +200,18 @@ impl AgentView {
         } else {
             text.width
         };
+        // Keep the plugin identifiable when only the action and a short label fit.
+        if connect_label.is_some()
+            && left.width() > usize::from(left_budget)
+            && let [prefix, name, _] = left.spans.as_slice()
+        {
+            if prefix.width() + name.width() <= usize::from(left_budget) {
+                left.spans.pop();
+            } else {
+                let short = crate::util::truncate_to_width(&name.content, usize::from(left_budget));
+                left = Line::from(Span::styled(short.into_owned(), name_style));
+            }
+        }
         buf.set_line_safe(text.x, text.y, &left, left_budget);
 
         let Some(connect_label) = connect_label else {

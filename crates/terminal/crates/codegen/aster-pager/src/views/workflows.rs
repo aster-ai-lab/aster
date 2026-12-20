@@ -189,6 +189,8 @@ pub mod shortcut_ids {
     pub const RESUME: usize = 4;
     pub const STOP: usize = 5;
     pub const SAVE: usize = 6;
+    pub const CLOSE: usize = 7;
+    pub const AGENT: usize = 8;
 }
 
 pub fn footer_shortcuts(
@@ -199,10 +201,11 @@ pub fn footer_shortcuts(
     use crate::views::modal_window::Shortcut;
     let mut s = Vec::new();
     if in_detail {
+        s.extend([Shortcut::UP, Shortcut::DOWN]);
         s.push(Shortcut {
-            label: "↑↓ phase · enter agent",
-            clickable: false,
-            id: 0,
+            label: "enter agent",
+            clickable: true,
+            id: shortcut_ids::AGENT,
         });
         if has_run_list {
             s.push(Shortcut {
@@ -239,12 +242,8 @@ pub fn footer_shortcuts(
                 id: shortcut_ids::SAVE,
             });
         }
-    } else {
-        s.push(Shortcut {
-            label: "↑↓ select",
-            clickable: false,
-            id: 0,
-        });
+    } else if run.is_some() {
+        s.extend([Shortcut::UP, Shortcut::DOWN]);
         s.push(Shortcut {
             label: "enter open",
             clickable: true,
@@ -260,8 +259,8 @@ pub fn footer_shortcuts(
     }
     s.push(Shortcut {
         label: "esc close",
-        clickable: false,
-        id: 0,
+        clickable: true,
+        id: shortcut_ids::CLOSE,
     });
     s
 }
@@ -561,7 +560,33 @@ pub fn render_workflows(
     let in_detail = detail_run.is_some();
     let has_run_list = runs.len() > 1;
     let selected_run = detail_run.or_else(|| runs.get(state.selected_run).copied());
-    let (shortcuts, sizing) = modal_config(in_detail, has_run_list, selected_run);
+    let (mut shortcuts, sizing) = modal_config(in_detail, has_run_list, selected_run);
+    if let Some(run) = detail_run {
+        let all_agents = run.phases.is_empty() && run.current_phase.is_none();
+        let phase = if all_agents {
+            None
+        } else {
+            state.selected_phase_name.as_deref()
+        };
+        if run.agents_in_phase(phase).is_empty() {
+            shortcuts.retain(|shortcut| shortcut.id != shortcut_ids::AGENT);
+        }
+    }
+    let mut sizing = sizing
+        .with_compact(in_detail && (area.height < 18 || area.width < 48))
+        .fit_picker(area, &shortcuts)
+        .reserve_body(
+            area,
+            &mut shortcuts,
+            if in_detail || runs.is_empty() { 4 } else { 3 },
+        );
+    if let Some(run) = detail_run {
+        // Allow room for the run header, objective, gap, optional status and column headers.
+        let entries = phase_rail(run).len().max(run.agents.len()).max(2);
+        sizing = sizing.fit_body_rows(area, entries + 5);
+    } else {
+        sizing = sizing.limit_body(area, runs.len().max(5));
+    }
     let config = ModalWindowConfig {
         // "Workflow Runs", not "Workflows": that name belongs to the extensions-modal catalog tab
         title: "Workflow Runs",
@@ -589,11 +614,21 @@ fn render_list(
 ) {
     let mut y = inner.y;
     if runs.is_empty() {
+        if inner.height < 4 {
+            return;
+        }
+        let short = inner.width < 62;
         span_at(
             buf,
             inner.x + 1,
             y + 1,
-            "No workflow runs in this session yet.",
+            if inner.width < 22 {
+                "No runs yet."
+            } else if short {
+                "No workflow runs yet."
+            } else {
+                "No workflow runs in this session yet."
+            },
             Style::default().fg(theme.gray_bright),
             inner.right(),
         );
@@ -601,7 +636,13 @@ fn render_list(
             buf,
             inner.x + 1,
             y + 3,
-            "Start one with /deep-research <query> or ask for a workflow.",
+            if inner.width < 27 {
+                "/deep-research"
+            } else if short {
+                "Try /deep-research <query>"
+            } else {
+                "Start one with /deep-research <query> or ask for a workflow."
+            },
             Style::default().fg(theme.gray),
             inner.right(),
         );
@@ -642,7 +683,7 @@ fn render_list(
         let badge = format!("{glyph} {}", run.status.replace('_', " "));
         let row = PickerRow {
             label: &label,
-            right_label: &meta,
+            right_label: if inner.width < 36 { "" } else { &meta },
             selected: idx == state.selected_run,
             expanded: false,
             fields: &[],
@@ -685,6 +726,9 @@ fn render_detail(
     theme: &Theme,
     live: &WorkflowAgentLiveMap,
 ) {
+    if inner.is_empty() {
+        return;
+    }
     let name = strip_control(&run.name);
     let (glyph, glyph_style) = status_glyph_and_style(&run.status, theme);
     let spinner = if run.is_active() {
@@ -696,15 +740,26 @@ fn render_detail(
     } else {
         format!("{glyph} ")
     };
-    let meta = format!(
-        "{}/{} agent{} · {}",
-        run.done_agents(),
-        run.agents.len(),
-        if run.agents.len() == 1 { "" } else { "s" },
-        format_elapsed(run.live_elapsed_ms()),
-    );
+    let meta = if inner.width < 24 {
+        format!("{}/{}", run.done_agents(), run.agents.len())
+    } else if inner.width < 36 {
+        format!(
+            "{}/{} · {}",
+            run.done_agents(),
+            run.agents.len(),
+            format_elapsed(run.live_elapsed_ms())
+        )
+    } else {
+        format!(
+            "{}/{} agent{} · {}",
+            run.done_agents(),
+            run.agents.len(),
+            if run.agents.len() == 1 { "" } else { "s" },
+            format_elapsed(run.live_elapsed_ms()),
+        )
+    };
     let meta_w = unicode_width::UnicodeWidthStr::width(meta.as_str()) as u16;
-    let meta_x = inner.right().saturating_sub(meta_w + 1);
+    let meta_x = inner.right().saturating_sub(meta_w + 1).max(inner.x + 3);
 
     span_at(
         buf,
@@ -732,21 +787,9 @@ fn render_detail(
         Style::default().fg(theme.gray_dim),
         inner.right(),
     );
-    let objective = truncate_to_width(
-        &strip_control(&run.objective),
-        inner.width.saturating_sub(2) as usize,
-    );
-    span_at(
-        buf,
-        inner.x + 1,
-        inner.y + 1,
-        &objective,
-        Style::default().fg(theme.gray),
-        inner.right(),
-    );
-
-    // Blank row between the objective and the phase/roster body
-    let mut body_y = inner.y + 3;
+    if inner.height < 2 {
+        return;
+    }
     let status_line = if run.status == "budget_limited" {
         let body = if run.agents_used >= 1_024 {
             "budget limited: maximum agent budget reached; start a new run".to_string()
@@ -775,7 +818,30 @@ fn render_detail(
     } else {
         None
     };
-    if let Some((text, style)) = status_line {
+    // Keep at least a column heading and a selectable row before adding a gap.
+    let mut body_y = inner.y + 1;
+    if inner.height >= 4 + u16::from(status_line.is_some()) {
+        let objective = truncate_to_width(
+            &strip_control(&run.objective),
+            inner.width.saturating_sub(2) as usize,
+        );
+        span_at(
+            buf,
+            inner.x + 1,
+            inner.y + 1,
+            &objective,
+            Style::default().fg(theme.gray),
+            inner.right(),
+        );
+
+        body_y += 1;
+    }
+    if inner.height >= 6 + u16::from(status_line.is_some()) {
+        body_y += 1;
+    }
+    if let Some((text, style)) = status_line
+        && body_y < inner.bottom()
+    {
         span_at(
             buf,
             inner.x + 1,
@@ -788,7 +854,7 @@ fn render_detail(
     }
 
     let body_h = inner.bottom().saturating_sub(body_y);
-    if body_h < 3 {
+    if body_h < 2 {
         return;
     }
     let rail = phase_rail(run);
@@ -906,26 +972,33 @@ fn render_detail(
             Style::default().fg(theme.gray_dim)
         };
         let count_w = unicode_width::UnicodeWidthStr::width(count.as_str()) as u16;
-        let count_x = rail_inner.right().saturating_sub(count_w);
-
+        let show_count = count_w > 0 && rail_inner.width >= count_w + 10;
+        let count_x = if show_count {
+            rail_inner.right() - count_w
+        } else {
+            rail_inner.right()
+        };
         span_at(buf, rail_inner.x, y, marker, num_style, rail_inner.right());
+        let mut title_x = rail_inner.x + 2;
+        if rail_inner.width >= 14 {
+            let number = format!("{} ", idx + 1);
+            span_at(buf, title_x, y, &number, num_style, count_x);
+            title_x += number.len() as u16;
+        }
         span_at(
             buf,
-            rail_inner.x + 2,
+            title_x,
             y,
-            &format!("{} ", idx + 1),
-            num_style,
-            rail_inner.right(),
-        );
-        span_at(
-            buf,
-            rail_inner.x + 4,
-            y,
-            &truncate_to_width(title, count_x.saturating_sub(rail_inner.x + 5) as usize),
+            &truncate_to_width(
+                title,
+                count_x.saturating_sub(title_x + u16::from(show_count)) as usize,
+            ),
             title_style,
             count_x,
         );
-        span_at(buf, count_x, y, &count, count_style, rail_inner.right());
+        if show_count {
+            span_at(buf, count_x, y, &count, count_style, rail_inner.right());
+        }
         state.phase_hits.push((
             Rect::new(rail_inner.x, y, rail_inner.width, 1),
             title.clone(),
@@ -981,14 +1054,27 @@ fn render_detail(
     );
 
     if roster_agents.is_empty() {
-        span_at(
-            buf,
-            roster_inner.x,
-            roster_inner.y,
-            "No agents in this phase yet.",
-            Style::default().fg(theme.gray_dim),
-            roster_inner.right(),
-        );
+        let empty_label = if roster_inner.width >= 28 {
+            "No agents in this phase yet."
+        } else if roster_inner.width >= 14 {
+            "No agents yet."
+        } else if roster_inner.width >= 9 {
+            "No agents"
+        } else if roster_inner.width >= 4 {
+            "None"
+        } else {
+            ""
+        };
+        if !empty_label.is_empty() {
+            span_at(
+                buf,
+                roster_inner.x,
+                roster_inner.y,
+                empty_label,
+                Style::default().fg(theme.gray_dim),
+                roster_inner.right(),
+            );
+        }
     }
     let skip = overflow - state.roster_scroll;
     state.roster_top_agent_id = (state.roster_scroll > 0)
@@ -1030,15 +1116,20 @@ fn render_detail(
         if elapsed_ms > 0 {
             meta_parts.push(format_elapsed(elapsed_ms));
         }
-        let meta = truncate_to_width(
-            &meta_parts.join(" · "),
-            roster_inner.width.saturating_sub(6) as usize,
-        );
-        let meta_w = unicode_width::UnicodeWidthStr::width(meta.as_str()) as u16;
-        let meta_x = roster_inner
-            .right()
-            .saturating_sub(meta_w + 1)
-            .max(roster_inner.x + 4);
+        let meta_raw = meta_parts.join(" · ");
+        let meta_max_w = roster_inner.width.saturating_sub(7);
+        let show_meta = !meta_raw.is_empty() && meta_max_w >= 3;
+        let (meta, meta_x) = if show_meta {
+            let text = truncate_to_width(&meta_raw, meta_max_w as usize);
+            let width = unicode_width::UnicodeWidthStr::width(text.as_str()) as u16;
+            let x = roster_inner
+                .right()
+                .saturating_sub(width + 1)
+                .max(roster_inner.x + 6);
+            (text, x)
+        } else {
+            (String::new(), roster_inner.right())
+        };
 
         span_at(
             buf,
@@ -1048,54 +1139,63 @@ fn render_detail(
             glyph_style,
             roster_inner.right(),
         );
-        let label = truncate_to_width(
-            &strip_control(&agent.label),
-            (roster_inner.width as usize).saturating_sub(4).min(28),
-        );
+        let label_x = roster_inner.x + 2;
+        let trail_limit = meta_x.saturating_sub(u16::from(show_meta));
+        let label_budget = trail_limit.saturating_sub(label_x).min(28) as usize;
+        let label = if label_budget > 0 {
+            truncate_to_width(&strip_control(&agent.label), label_budget)
+        } else {
+            String::new()
+        };
         span_at(
             buf,
-            roster_inner.x + 2,
+            label_x,
             y,
             &label,
             Style::default().fg(theme.text_primary),
-            meta_x,
+            trail_limit,
         );
         let label_w = unicode_width::UnicodeWidthStr::width(label.as_str()) as u16;
-        let mut trail_x = roster_inner.x + 2 + label_w + 2;
-        if let Some(model) = agent.model.as_deref() {
-            let model_txt = truncate_to_width(model, meta_x.saturating_sub(trail_x + 1) as usize);
+        let mut trail_x = label_x + label_w + 2;
+        if let Some(model) = agent.model.as_deref()
+            && trail_limit >= trail_x + 2
+        {
+            let budget = (trail_limit - trail_x) as usize;
+            let model_txt = truncate_to_width(model, budget);
             span_at(
                 buf,
                 trail_x,
                 y,
                 &model_txt,
                 Style::default().fg(theme.gray),
-                meta_x,
+                trail_limit,
             );
             trail_x += unicode_width::UnicodeWidthStr::width(model_txt.as_str()) as u16 + 2;
         }
-        if let Some(activity) = live_status.and_then(|l| l.activity.as_deref()) {
-            let activity_txt = truncate_to_width(
-                &format!("· {}", strip_control(activity)),
-                meta_x.saturating_sub(trail_x + 1) as usize,
-            );
+        if let Some(activity) = live_status.and_then(|l| l.activity.as_deref())
+            && trail_limit >= trail_x + 3
+        {
+            let budget = (trail_limit - trail_x) as usize;
+            let activity_txt = truncate_to_width(&format!("· {}", strip_control(activity)), budget);
             span_at(
                 buf,
                 trail_x,
                 y,
                 &activity_txt,
                 Style::default().fg(theme.gray_dim),
-                meta_x,
+                trail_limit,
             );
         }
-        span_at(
-            buf,
-            meta_x,
-            y,
-            &meta,
-            Style::default().fg(theme.gray_dim),
-            roster_inner.right(),
-        );
+        if show_meta {
+            span_at(
+                buf,
+                meta_x,
+                y,
+                &meta,
+                Style::default().fg(theme.gray_dim),
+                roster_inner.right(),
+            );
+        }
         state.agent_hits.push((
             Rect::new(roster_inner.x, y, roster_inner.width, 1),
             agent.agent_id.clone(),
@@ -1300,6 +1400,63 @@ mod tests {
     }
 
     #[test]
+    fn short_terminal_keeps_workflow_selection_above_controls() {
+        let _theme = crate::theme::cache::pin_theme();
+        let a = make_run("wf_a", "deep-research", "active");
+        let b = make_run("wf_b", "count-v2", "complete");
+        for runs in [vec![&a, &b], vec![&a]] {
+            let mut state = WorkflowsViewState::default();
+            state.normalize(&runs);
+            let area = Rect::new(0, 0, 24, 8);
+            let mut buf = Buffer::empty(area);
+            render_workflows(
+                &mut buf,
+                area,
+                &runs,
+                &mut state,
+                0,
+                &WorkflowAgentLiveMap::default(),
+            );
+            let text = buf_text(&buf, area);
+            assert!(text.contains("dee"), "{text}");
+            if runs.len() == 1 {
+                assert!(!state.phase_hits.is_empty(), "{text}");
+                assert!(!state.agent_hits.is_empty(), "{text}");
+            } else {
+                assert!(text.contains("cou"), "{text}");
+            }
+            assert_eq!(
+                state.window.shortcut_hits.len(),
+                footer_shortcuts(runs.len() == 1, runs.len() > 1, Some(&a)).len()
+            );
+        }
+    }
+
+    #[test]
+    fn short_terminal_retains_starter_and_opened_run_targets() {
+        let _theme = crate::theme::cache::pin_theme();
+        let area = Rect::new(0, 0, 24, 8);
+        let mut state = WorkflowsViewState::default();
+        let mut buf = Buffer::empty(area);
+        let live = WorkflowAgentLiveMap::default();
+        render_workflows(&mut buf, area, &[], &mut state, 0, &live);
+        let text = buf_text(&buf, area);
+        assert!(text.contains("/deep-research"), "{text}");
+        let a = make_run("wf_a", "deep-research", "active");
+        let b = make_run("wf_b", "count-v2", "complete");
+        let runs = vec![&a, &b];
+        state.detail_run_id = Some(a.run_id.clone());
+        state.normalize(&runs);
+        render_workflows(&mut buf, area, &runs, &mut state, 0, &live);
+        assert!(!state.phase_hits.is_empty(), "{}", buf_text(&buf, area));
+        assert!(!state.agent_hits.is_empty());
+        assert_eq!(
+            state.window.shortcut_hits.len(),
+            footer_shortcuts(true, true, Some(&a)).len()
+        );
+    }
+
+    #[test]
     fn narrow_detail_layout_is_panic_free() {
         let run = make_run("wf_1", "deep-research", "active");
         let runs = vec![&run];
@@ -1314,6 +1471,18 @@ mod tests {
             &mut state,
             0,
             &WorkflowAgentLiveMap::default(),
+        );
+        assert!(
+            state
+                .phase_hits
+                .iter()
+                .any(|(rect, title)| title == "Research" && !rect.is_empty())
+        );
+        assert!(
+            state
+                .agent_hits
+                .iter()
+                .any(|(rect, id)| id == "a2" && !rect.is_empty())
         );
     }
 
@@ -1888,5 +2057,72 @@ mod tests {
         state.normalize(&runs);
         assert_eq!(state.selected_run, 0);
         assert_eq!(state.selected_phase, 2);
+    }
+
+    #[test]
+    fn empty_phase_omits_agent_shortcut_and_narrow_roster_separates_duration() {
+        let _theme = crate::theme::cache::pin_theme();
+        let mut run = make_run("wf_1", "deep-research", "active");
+        run.agents = (1..=5)
+            .map(|i| WorkflowAgentRowView {
+                agent_id: format!("a{i}"),
+                label: format!("worker-{i:02}"),
+                phase: Some("Research".into()),
+                model: Some("deepseek-r1".into()),
+                state: "done".into(),
+                tokens_used: 1000,
+                duration_ms: i * 12_000,
+            })
+            .collect();
+        let runs = vec![&run];
+        let live = WorkflowAgentLiveMap::default();
+
+        // 1. Empty phase ("Synthesize") must not emit dead `enter agent` button or mid-word "No agent"
+        let mut state = WorkflowsViewState::default();
+        state.normalize(&runs);
+        state.select_phase(2, &run);
+        for (w, h) in [(80, 24), (24, 8)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            render_workflows(&mut buf, area, &runs, &mut state, 0, &live);
+            let text = buf_text(&buf, area);
+            assert!(
+                !state
+                    .window
+                    .shortcut_hits
+                    .iter()
+                    .any(|hit| hit.id == shortcut_ids::AGENT),
+                "{w}x{h} empty phase must omit clickable enter-agent shortcut:\n{text}"
+            );
+            assert!(
+                !text.contains("No agent ") && !text.contains("No agent│"),
+                "{w}x{h} empty phase must not clip mid-word:\n{text}"
+            );
+        }
+
+        // 2. Narrow roster rows must never collide label or bare ellipsis directly into duration
+        let mut state = WorkflowsViewState::default();
+        state.normalize(&runs);
+        for (w, h) in [(44, 16), (32, 10)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            render_workflows(&mut buf, area, &runs, &mut state, 0, &live);
+            let text = buf_text(&buf, area);
+            assert!(
+                !text.contains("…12s")
+                    && !text.contains("…24s")
+                    && !text.contains("…36s")
+                    && !text.contains("…48s")
+                    && !text.contains("…1m00s"),
+                "{w}x{h} model ellipsis must not touch duration:\n{text}"
+            );
+            assert!(
+                !text.contains("worker12s")
+                    && !text.contains("worker24s")
+                    && !text.contains("worker48s")
+                    && !text.contains("worker1m00s"),
+                "{w}x{h} agent label must not touch duration:\n{text}"
+            );
+        }
     }
 }

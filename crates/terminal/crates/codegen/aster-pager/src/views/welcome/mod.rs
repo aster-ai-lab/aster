@@ -37,7 +37,8 @@ pub(crate) const PROMPT_GUTTER: u16 = 1;
 
 pub(crate) use logo::shimmer_frame;
 use logo::{LogoTier, logo_line_count, render_logo, render_logo_tier};
-use menu::render_menu;
+pub(crate) use menu::import_dismiss_rect;
+pub(crate) use menu::render_menu;
 pub(crate) use toast::paint_welcome_toast;
 use top_bar::render_top_bar;
 #[cfg(feature = "local-workspace")]
@@ -250,10 +251,10 @@ impl StackedColumn {
             <= self.content_height
     }
 
-    /// The tier the terminal height allows, stepped down only while the column would overflow beside the draft and the reserved rows.
-    fn logo_tier(&self, reserved: u16) -> LogoTier {
+    /// Select the largest tier that fits without cropping the art or displacing the draft.
+    fn logo_tier(&self, width: u16, reserved: u16) -> LogoTier {
         let mut tier = LogoTier::for_height(self.content_height);
-        while !self.fits(tier, reserved) {
+        while tier.columns() > width || !self.fits(tier, reserved) {
             match tier.step_down() {
                 Some(smaller) => tier = smaller,
                 None => break,
@@ -403,7 +404,7 @@ impl WelcomeLayout {
         let logo_tier = if compact {
             LogoTier::Hidden
         } else {
-            column.logo_tier(reserved)
+            column.logo_tier(content_area.width, reserved)
         };
         let fixed_above = column.fixed_above(logo_tier);
 
@@ -420,8 +421,18 @@ impl WelcomeLayout {
             (0, 0)
         };
         let eff_changelog_gap = if eff_changelog_height > 0 { 1u16 } else { 0 };
-        let logo_gap = 1u16;
-        let flex_gap = 1u16;
+        // Give up decorative rows before clipping actions in a short terminal.
+        // Consent has no prompt. Its reserved rows determine whether the notice is legible.
+        let shortage = if prompt_height == 0 {
+            0
+        } else {
+            (fixed_above + menu_height + eff_changelog_gap + eff_changelog_height + 1 + fixed_below)
+                .saturating_sub(content_area.height)
+        };
+        let logo_gap = u16::from(shortage == 0);
+        let version_gap = VERSION_GAP.saturating_sub(shortage.saturating_sub(1));
+        let version_height = u16::from(shortage <= 1 + VERSION_GAP);
+        let flex_gap = u16::from(shortage <= 2 + VERSION_GAP);
         // Compute top_pad using the *default* menu height (4 items, 7 rows) and the one-line prompt so the logo position stays constant regardless of picker/focus state or draft length
         let top_pad = if compact {
             0
@@ -471,8 +482,8 @@ impl WelcomeLayout {
             Constraint::Length(tip_height),
             Constraint::Length(tip_gap),
             Constraint::Length(prompt_height),
-            Constraint::Length(VERSION_GAP),
-            Constraint::Length(1), // version
+            Constraint::Length(version_gap),
+            Constraint::Length(version_height),
         ])
         .areas(content_area);
         Self {
@@ -788,7 +799,9 @@ pub fn render_welcome(
         width: top_bar_area.width.saturating_sub(h_margin * 2),
         height: 1,
     };
-    render_top_bar(top_bar_inner, buf, &theme, None);
+    if !top_bar_area.is_empty() {
+        render_top_bar(top_bar_inner, buf, &theme, None);
+    }
 
     let mut result = match params.auth_state {
         AuthState::Pending { error } => {
@@ -963,7 +976,7 @@ fn render_welcome_blocked(
 
     // Inset the menu the same as the input bar / post-auth menu
     // The actions keep side spacing instead of touching the window edge on narrow terminals
-    let menu_area = inset_horizontal(layout.menu, prompt::prompt_inset(compact));
+    let menu_area = inset_horizontal(layout.menu, prompt::menu_inset(compact, layout.menu.width));
     let menu_rects = render_menu(menu_area, buf, &theme, menu_items, selected, None, 0);
 
     let post_flush_escapes = if let Some((prompt_widget, info)) = prompt {
@@ -1013,33 +1026,31 @@ fn render_welcome_trust(
     compact: bool,
 ) -> WelcomeRenderResult {
     let menu_items = [("y", "Yes, proceed"), ("n", "No, quit")];
-    let lines = vec![
-        Line::from(Span::styled(
-            "Do you trust the contents of this directory?",
-            Style::default().fg(theme.gray_bright),
-        ))
-        .alignment(Alignment::Center),
-        Line::from(Span::styled(
+    let centered = |text: &str, color| {
+        hero_box::wrap_lines(text, content_area.width)
+            .into_iter()
+            .map(move |line| {
+                Line::styled(line, Style::default().fg(color)).alignment(Alignment::Center)
+            })
+    };
+    let mut lines: Vec<_> = centered(
+        "Do you trust the contents of this directory?",
+        theme.gray_bright,
+    )
+    .collect();
+    lines.push(
+        Line::styled(
             workspace.display().to_string(),
             Style::default().fg(theme.accent_user),
-        ))
+        )
         .alignment(Alignment::Center),
-        Line::default(),
-        // Two lines so the warning never clips at narrow / compact widths (a single ~78-char line would truncate "...posing security risks")
-        Line::from(Span::styled(
-            "Aster may run or modify contents in this directory,",
-            Style::default().fg(theme.gray),
-        ))
-        .alignment(Alignment::Center),
-        Line::from(Span::styled(
-            "posing security risks.",
-            Style::default().fg(theme.gray),
-        ))
-        .alignment(Alignment::Center),
-        // Spacer between the warning and the y/n menu.
-        Line::default(),
-    ];
-
+    );
+    lines.push(Line::default());
+    lines.extend(centered(
+        "Aster may run or modify contents in this directory, posing security risks.",
+        theme.gray,
+    ));
+    lines.push(Line::default());
     let msg_height = lines.len() as u16;
     let menu_height = menu_items.len() as u16;
     let layout = WelcomeLayout::compute_stacked(WelcomeLayoutInput {
@@ -1054,7 +1065,7 @@ fn render_welcome_trust(
     render_logo_tier(layout.logo, buf, theme, layout.logo_tier);
     Paragraph::new(lines).render(layout.error, buf);
 
-    let menu_area = inset_horizontal(layout.menu, prompt::prompt_inset(compact));
+    let menu_area = inset_horizontal(layout.menu, prompt::menu_inset(compact, layout.menu.width));
     let menu_rects = render_menu(menu_area, buf, theme, &menu_items, selected, None, 0);
 
     render_version_badge(
@@ -1752,8 +1763,10 @@ fn render_welcome_done(
         } else if has_resume_tip {
             1u16
         } else if let Some(tip_text) = p.tip {
-            let inset = prompt::prompt_inset(welcome_compact);
-            let tip_width = content_area.width.saturating_sub(inset * 2);
+            let inset = prompt::prompt_inset(p.compact);
+            let tip_width = content_area
+                .width
+                .saturating_sub(inset * 2 + crate::tips::render::HINT_INSET);
             crate::tips::render::tip_height(tip_width, tip_text)
         } else {
             0
@@ -1943,7 +1956,10 @@ fn render_welcome_done(
         // Narrow layout: stacked logo above, menu below
         // Inset the menu the same as the input bar (`prompt_inset`) so it keeps side spacing instead of touching the window edge on narrow terminals
         render_logo_tier(layout.logo, buf, theme, layout.logo_tier);
-        let menu_area = inset_horizontal(layout.menu, prompt::prompt_inset(p.compact));
+        let menu_area = inset_horizontal(
+            layout.menu,
+            prompt::menu_inset(p.compact, layout.menu.width),
+        );
         #[cfg(feature = "local-workspace")]
         let menu_area = if show_workspace_picker {
             let picker_rect = workspace_mode::picker_area(menu_area);
@@ -2031,89 +2047,69 @@ fn render_welcome_done(
         ])
         .flex(Flex::Center)
         .areas(layout.prompt);
-        // Show the user's current tier and a clickable refresh button above the gate message
-        let tier_label = p.subscription_tier.unwrap_or("Free");
-        let tier_prefix = format!("Tier: {tier_label}  ");
-        let refresh_text = "[Refresh]";
-        let total_width = tier_prefix.len() + refresh_text.len();
-        let tier_line = Line::from(vec![
-            Span::styled("Tier: ", Style::default().fg(theme.gray)),
-            Span::styled(
-                tier_label,
-                Style::default()
-                    .fg(theme.gray_bright)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("  ", Style::default()),
-            Span::styled(
-                refresh_text,
-                Style::default()
-                    .fg(theme.accent_user)
-                    .add_modifier(Modifier::UNDERLINED),
-            ),
-        ])
-        .alignment(Alignment::Center);
-        let tier_area = Rect {
-            height: 1,
-            ..centered
-        };
-        Paragraph::new(tier_line).render(tier_area, buf);
-
-        // Compute the click rect for "[Refresh]" within the centered line.
-        let line_start_x = tier_area.x + tier_area.width.saturating_sub(total_width as u16) / 2;
-        refresh_hit_rect = Some(Rect {
-            x: line_start_x + tier_prefix.len() as u16,
-            y: tier_area.y,
-            width: refresh_text.len() as u16,
-            height: 1,
-        });
-
-        let gate_text = p
-            .gate
-            .map(|g| g.message.as_str())
-            .unwrap_or("Aster subscription required");
-        let msg = Line::from(Span::styled(
-            gate_text,
-            Style::default().fg(theme.gray_bright),
-        ))
-        .alignment(Alignment::Center);
-        Paragraph::new(msg).render(
-            Rect {
-                y: centered.y + 1,
-                height: 1,
-                ..centered
-            },
-            buf,
-        );
-
-        if centered.height > 2 {
-            let url_area = Rect {
-                y: centered.y + 2,
-                height: 1,
-                ..centered
+        let width = usize::from(centered.width);
+        let link_style = Style::default()
+            .fg(theme.accent_user)
+            .add_modifier(Modifier::UNDERLINED);
+        if !centered.is_empty() {
+            let refresh = match width {
+                0..=6 => "↻",
+                7..=8 => "Refresh",
+                _ => "[Refresh]",
             };
-            let gate_link = p
+            let mut line = Line::default();
+            // Reserve the action first. Both painting and hit testing use display columns.
+            let budget = width.saturating_sub(refresh.width() + 2);
+            if budget >= 2 {
+                let tier = p.subscription_tier.unwrap_or("Free");
+                let prefix = if budget >= "Tier: ".width() + tier.width() {
+                    "Tier: "
+                } else {
+                    ""
+                };
+                line.push_span(Span::styled(prefix, Style::default().fg(theme.gray)));
+                line.push_span(Span::styled(
+                    crate::util::truncate_to_width(tier, budget - prefix.width()),
+                    Style::default()
+                        .fg(theme.gray_bright)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                line.push_span("  ");
+            }
+            let offset = line.width() as u16;
+            line.push_span(Span::styled(refresh, link_style));
+            let x = centered.x + (centered.width - line.width() as u16) / 2;
+            buf.set_line(x, centered.y, &line, centered.right() - x);
+            refresh_hit_rect = Some(Rect::new(x + offset, centered.y, refresh.width() as u16, 1));
+        }
+
+        if centered.height > 1 {
+            let message = p
+                .gate
+                .map(|g| g.message.as_str())
+                .unwrap_or("Aster subscription required");
+            let msg = crate::util::truncate_to_width(message, width);
+            let x = centered.x + (centered.width - msg.width() as u16) / 2;
+            buf.set_stringn(
+                x,
+                centered.y + 1,
+                msg,
+                width,
+                Style::default().fg(theme.gray_bright),
+            );
+        }
+        if centered.height > 2 {
+            let url = p
                 .gate
                 .and_then(|g| g.url.as_deref())
                 .unwrap_or("https://github.com/aster-ai-lab/aster");
-            let url = Line::from(Span::styled(
-                gate_link,
-                Style::default()
-                    .fg(theme.accent_user)
-                    .add_modifier(Modifier::UNDERLINED),
-            ))
-            .alignment(Alignment::Center);
-            Paragraph::new(url).render(url_area, buf);
-
-            // Compute click rect for the gate URL text (centered within url_area).
-            let link_width = gate_link.len() as u16;
-            let link_x = url_area.x + url_area.width.saturating_sub(link_width) / 2;
-            gate_url_hit_rect = Some(Rect {
-                x: link_x,
-                y: url_area.y,
-                width: link_width.min(url_area.width),
-                height: 1,
-            });
+            let link = crate::util::truncate_to_width(url, width);
+            let link_width = link.width() as u16;
+            if link_width > 0 {
+                let x = centered.x + (centered.width - link_width) / 2;
+                buf.set_stringn(x, centered.y + 2, link, width, link_style);
+                gate_url_hit_rect = Some(Rect::new(x, centered.y + 2, link_width, 1));
+            }
         }
 
         render_version_badge(
@@ -2124,7 +2120,7 @@ fn render_welcome_done(
             h_margin,
             p.is_api_key_auth,
             VersionBadgeMode::Full {
-                subscription_tier: p.subscription_tier,
+                subscription_tier: None,
             },
         );
         (None, None)
@@ -2450,6 +2446,7 @@ pub(crate) fn render_session_picker_body(
         }));
     }
 
+    crate::views::session_picker::fit_session_ages(&mut picker_entries, content_width);
     let controls_hidden = ctx.chat_mode;
     let hidden_hint = if controls_hidden {
         None
@@ -4671,3 +4668,11 @@ the usual channels. "
         }
     }
 }
+
+#[cfg(test)]
+mod menu_tests;
+#[cfg(test)]
+mod trust_layout_tests;
+
+#[cfg(test)]
+mod logo_layout_tests;

@@ -1412,3 +1412,35 @@ fn collapsed_thinking_commit_fits_desired_height() {
         assert_committed_fits_entry("thinking_collapsed", &entry, width);
     }
 }
+
+#[test]
+fn overflow_row_replaces_every_old_cell_and_only_shows_complete_commands() {
+    use ratatui::{buffer::Buffer, layout::Rect};
+    let theme = Theme::current();
+    let appearance = committed_appearance(&AppearanceConfig::default());
+    for glyph in ["A", "汉", "👩‍💻"] {
+        let body = glyph.repeat(550);
+        let mut entry = ScrollbackEntry::new(RenderBlock::agent_message(&body));
+        entry.set_display_mode(minimal_commit_display_mode(&entry.block, &appearance));
+        let renderer = minimal_renderer(
+            &entry,
+            &theme,
+            appearance.clone(),
+            test_cwd(),
+            COMMITTED_TICK,
+        );
+        for width in [20, 32, 60, 80] {
+            let full_h = renderer.desired_height(width);
+            let mut buf = Buffer::empty(Rect::new(0, 0, width, 2));
+            paint_committed(&mut buf, &renderer, width, full_h, theme.dim());
+            let row = (0..width).map(|x| buf[(x, 1)].symbol()).collect::<String>();
+            let hidden = full_h - 1;
+            let suffix = match width {
+                20 => "",
+                32 => " · /transcript",
+                _ => " · /transcript to view",
+            };
+            assert_eq!(row.trim_end(), format!("… {hidden} more lines{suffix}"));
+        }
+    }
+}

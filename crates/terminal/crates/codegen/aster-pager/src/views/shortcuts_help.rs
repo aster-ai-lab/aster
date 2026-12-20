@@ -207,7 +207,7 @@ fn build_entries_for_backend(
             entry_count: 0,
         });
         for def in defs {
-            if code_backend && def.id == ActionId::BashMode {
+            if code_backend && matches!(def.id, ActionId::BashMode | ActionId::OpenExtensions) {
                 continue;
             }
             // Slash-only actions with no real keybinding (e.g. `/voice`'s EnableVoiceMode) don't belong in a keyboard cheatsheet.
@@ -667,18 +667,15 @@ pub fn modal_footer_detail() -> Vec<crate::views::modal_window::Shortcut<'static
     vec![
         Shortcut {
             label: "Esc back",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         },
-        Shortcut {
-            label: "\u{2191}/\u{2193} scroll",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "Ctrl+./X close",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::CLOSE_HELP,
         },
     ]
 }
@@ -695,14 +692,23 @@ pub fn render_detail_body<'a>(
     scroll: u16,
     theme: &crate::theme::Theme,
 ) {
-    use crate::render::wrapping::word_wrap_lines;
-    use ratatui::style::{Modifier, Style};
-    use ratatui::text::{Line, Span};
-    use ratatui::widgets::{Paragraph, Widget};
-
-    if area.width == 0 || area.height == 0 {
+    if area.is_empty() {
         return;
     }
+    let lines = detail_lines(title, keys_line, body, dimmed_note, area.width, theme);
+    paint_detail(buf, area, lines, scroll);
+}
+
+fn detail_lines<'a>(
+    title: &'a str,
+    keys_line: &'a str,
+    body: &'a str,
+    dimmed_note: bool,
+    width: u16,
+    theme: &crate::theme::Theme,
+) -> Vec<ratatui::text::Line<'static>> {
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
     // Borrow from the owned detail payload; no allocation while building the rows
     let mut lines: Vec<Line<'a>> = Vec::new();
     lines.push(Line::from(Span::styled(
@@ -739,13 +745,35 @@ pub fn render_detail_body<'a>(
         )));
     }
     // Pre-wrap to the content width so scrolling counts wrapped rows, not logical lines.
-    let wrapped = word_wrap_lines(lines, area.width as usize);
+    crate::render::wrapping::word_wrap_lines(lines, width.max(1) as usize)
+}
+
+fn paint_detail(
+    buf: &mut ratatui::buffer::Buffer,
+    area: ratatui::layout::Rect,
+    wrapped: Vec<ratatui::text::Line<'static>>,
+    scroll: u16,
+) {
+    use ratatui::widgets::{Paragraph, Widget};
     // Clamp the displayed offset so over-scroll shows the last wrapped row, never a blank body.
     let max_scroll = wrapped.len().saturating_sub(area.height as usize);
     let skip = (scroll as usize).min(max_scroll);
     // Rows are already wrapped to width, so render verbatim (no second wrap pass).
-    let visible: Vec<Line<'static>> = wrapped.into_iter().skip(skip).collect();
+    let visible: Vec<_> = wrapped.into_iter().skip(skip).collect();
     Paragraph::new(visible).render(area, buf);
+}
+
+fn help_title(width: u16) -> &'static str {
+    use crate::views::modal_window as mw;
+
+    let budget = mw::title_budget(width);
+    if mw::embedded() || budget >= "Keyboard Shortcuts".len() {
+        "Keyboard Shortcuts"
+    } else if budget >= "Shortcuts".len() {
+        "Shortcuts"
+    } else {
+        "Keys"
+    }
 }
 
 /// Render the detail page (pattern B) with its modal chrome and footer.
@@ -769,25 +797,60 @@ pub fn render_detail(
     else {
         return;
     };
-    let footer = modal_footer_detail();
+    let mut sizing = modal_sizing(compact);
+    let wrap = |width| detail_lines(title, keys_line, body, *dimmed_note, width, theme);
+    let width = sizing.content_width(area);
+    let mut lines = wrap(width);
+    // Spend outer margins before requiring a scroll. A short detail needs
+    // only the back and close actions, even on a compact terminal.
+    let mut footer = modal_footer_detail();
+    footer.retain(|button| !matches!(button.id, mw::footer_key::UP | mw::footer_key::DOWN));
+    let border = if mw::embedded() { 1 } else { 2 };
+    let visible_rows = |layout: &mw::ModalSizing| {
+        area.height
+            .saturating_sub(border + layout.v_pad + layout.footer_lines)
+    };
+    sizing.footer_lines = mw::shortcuts_rows_needed(&footer, width).saturating_add(1);
+    let mut rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let body = visible_rows(&sizing);
+    let mut area = area;
+    sizing.v_margin = 0;
+    if rows <= body {
+        if !mw::embedded() {
+            // Center the exact height even when the two outer margins differ by one row.
+            let spare = body.saturating_sub(rows.max(2));
+            area.y = area.y.saturating_add(spare / 2);
+            area.height -= spare;
+        }
+    } else {
+        footer = modal_footer_detail();
+        sizing.footer_lines = mw::shortcuts_rows_needed(&footer, width).saturating_add(1);
+        // Keep the title, keys, separator and first help line together.
+        // Embedded windows use one row for their title inside the body.
+        sizing = sizing.reserve_body(area, &mut footer, rows.min(4) + u16::from(mw::embedded()));
+        let fitted_width = sizing.content_width(area);
+        if fitted_width != width {
+            lines = wrap(fitted_width);
+            rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+        }
+        let visible = visible_rows(&sizing);
+        for button in &mut footer {
+            match button.id {
+                mw::footer_key::UP => button.clickable = *scroll > 0,
+                mw::footer_key::DOWN => button.clickable = *scroll < rows.saturating_sub(visible),
+                _ => {}
+            }
+        }
+    }
     let modal_config = mw::ModalWindowConfig {
-        title: "Keyboard Shortcuts",
+        title: help_title(area.width),
         tabs: None,
         shortcuts: &footer,
-        sizing: modal_sizing(compact),
+        sizing,
         fold_info: None,
     };
     if let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, theme) {
-        render_detail_body(
-            buf,
-            mca.content,
-            title,
-            keys_line,
-            body,
-            *dimmed_note,
-            *scroll,
-            theme,
-        );
+        paint_detail(buf, mca.content, lines, *scroll);
     }
 }
 
@@ -1076,48 +1139,45 @@ pub fn handle_mouse(
 pub fn modal_footer(filter_active: bool) -> Vec<crate::views::modal_window::Shortcut<'static>> {
     use crate::views::modal_window::Shortcut;
     let mut shortcuts = vec![
-        Shortcut {
-            label: "\u{2191}/\u{2193} nav",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: if filter_active {
                 "f show all"
             } else {
                 "f filter"
             },
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::FILTER,
         },
         Shortcut {
             label: "e/Space/\u{2192} expand",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::EDIT,
         },
         Shortcut {
             label: "\u{2190} collapse",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::LEFT,
         },
         Shortcut {
             label: "Enter details",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         },
         Shortcut {
             label: "/ search",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::SEARCH,
         },
         Shortcut {
             label: "Esc close",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         },
     ];
     // Append the `i search` alias last for vim users (matching the other pickers).
-    crate::views::modal_window::push_vim_nav_search_hint(&mut shortcuts, false);
+    crate::views::modal_window::push_vim_search_button(&mut shortcuts, false);
     shortcuts
 }
 
@@ -1326,8 +1386,8 @@ pub fn render_modal(
     compact: bool,
 ) {
     use crate::views::modal_window as mw;
-    use crate::views::picker::{self, PickerHitAreas};
-    use ratatui::layout::Rect;
+    use crate::views::modal_window::footer_key;
+    use crate::views::picker;
 
     // Detail screen reuses the same modal chrome with a different footer.
     if mode.is_detail() {
@@ -1339,69 +1399,77 @@ pub fn render_modal(
     let help_refs = rows.help_refs();
     let picker_entries = rows.picker_entries(state, expanded_ids, &help_refs);
     let non_sel: Vec<bool> = vec![false; picker_entries.len()];
-    let footer = modal_footer(filter_active);
+    let searching = state.search_active || !state.query().is_empty();
+    let mut footer = modal_footer(filter_active);
+    // Keep the search row anchored when focus or the filtered selection changes.
+    let mut sizing = modal_sizing(compact).fit_picker(area, &footer);
+    // Use the unfiltered list to keep search anchored while typing.
+    let count = if searching || filter_active {
+        filter_entries(entries, "", false, collapsed_sections)
+            .len()
+            .max(picker_entries.len())
+    } else {
+        picker_entries.len()
+    };
+    if expanded_ids.is_empty() {
+        sizing = sizing.fit_body_rows(area, 2 + count.max(1));
+    }
+    let selected = rows.kinds.get(state.selected);
+    let expanded = match selected {
+        Some(CheatsheetRowKind::Header { is_collapsed }) => Some(!is_collapsed),
+        Some(CheatsheetRowKind::Hint {
+            expand: Some(key), ..
+        }) => Some(expanded_ids.contains(key)),
+        _ => None,
+    };
+    footer.retain_mut(|s| match s.id {
+        footer_key::UP | footer_key::DOWN => picker_entries.len() > 1,
+        footer_key::ESC => {
+            if searching {
+                s.label = "Esc clear";
+            }
+            true
+        }
+        footer_key::ENTER => match selected {
+            Some(CheatsheetRowKind::Header { .. }) => {
+                s.label = "Enter toggle";
+                true
+            }
+            Some(CheatsheetRowKind::Hint {
+                expand: Some(_), ..
+            }) => true,
+            _ => false,
+        },
+        footer_key::EDIT => !searching && expanded == Some(false),
+        footer_key::LEFT => !searching && expanded == Some(true),
+        footer_key::SEARCH | footer_key::EDITOR | footer_key::FILTER => !searching,
+        _ => true,
+    });
+    sizing.footer_lines = mw::footer_lines_with_tip_gap(area, &sizing, &footer);
+    sizing = sizing.reserve_body(area, &mut footer, 4);
     let modal_config = mw::ModalWindowConfig {
-        title: "Keyboard Shortcuts",
+        title: help_title(area.width),
         tabs: None,
         shortcuts: &footer,
-        sizing: modal_sizing(compact),
+        sizing,
         fold_info: None,
     };
     let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, theme) else {
         return;
     };
-    let content_area = mca.content;
-    let inner_x = mca.inner_x;
-    let inner_width = mca.inner_width;
-    let searching = state.search_active || !state.query().is_empty();
-    let show_search_hint = !searching;
-
-    picker::render_picker_search_bar(
+    picker::render_picker_in_modal_inner(
         buf,
-        content_area.x,
-        content_area.y,
-        content_area.width,
-        theme,
-        state,
-        searching,
-        show_search_hint,
-        Some(theme.bg_base),
-    );
-    let sep_y = content_area.y + 1;
-    if sep_y < content_area.y + content_area.height {
-        picker::render_divider(buf, inner_x, sep_y, inner_width, theme, Some(theme.bg_base));
-    }
-    let entries_start_y = sep_y + 1;
-    let search_bar_rect = Rect::new(content_area.x, content_area.y, content_area.width, 1);
-    let entries_area = Rect {
-        x: content_area.x,
-        y: entries_start_y,
-        width: content_area.width,
-        height: content_area
-            .height
-            .saturating_sub(entries_start_y.saturating_sub(content_area.y)),
-    };
-    let content_hit = picker::render_picker_content_with_scrollbar_x(
-        buf,
-        entries_area,
+        mca.content,
+        mca.inner_x,
+        mca.inner_width,
         theme,
         state,
         &picker_entries,
         &non_sel,
-        &[],
-        Some(theme.bg_base),
         false,
-        0,
-        inner_x + inner_width - 1,
+        searching,
+        !searching,
     );
-    state.hit_areas = Some(PickerHitAreas {
-        close_button: Rect::default(),
-        search_bar: search_bar_rect,
-        item_rects: content_hit.item_rects,
-        entry_indices: content_hit.entry_indices,
-        tab_rects: vec![],
-        filter_rect: None,
-    });
 }
 
 /// Outcome of routing a key through the cheatsheet's chrome and picker pipeline.

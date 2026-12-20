@@ -288,35 +288,56 @@ pub(crate) struct AffordanceRow {
     pub status: Option<(u16, &'static str)>,
 }
 
-/// The affordance row's three buttons laid out left-to-right starting at `start_col` (which leaves room for the leading `◇ mermaid` label).
-fn affordance_buttons(start_col: u16) -> [AffordanceButton; 3] {
-    let specs = [
-        (AFFORDANCE_OPEN, AffordanceKind::Open),
-        (AFFORDANCE_COPY_PATH, AffordanceKind::CopyPath),
-        (AFFORDANCE_COPY_SOURCE, AffordanceKind::CopySource),
+/// Reserve space for actions before the decorative label. The busy hint must
+/// never move an existing mouse target.
+pub(crate) fn affordance_row(width: u16, rendering: bool) -> AffordanceRow {
+    let full = [
+        AFFORDANCE_OPEN,
+        AFFORDANCE_COPY_PATH,
+        AFFORDANCE_COPY_SOURCE,
     ];
-    let mut col = start_col;
-    specs.map(|(label, kind)| {
-        let button = AffordanceButton { label, kind, col };
-        col += UnicodeWidthStr::width(label) as u16 + AFFORDANCE_GAP;
-        button
+    let compact = ["[Open]", "[Path]", "[Source]"];
+    let small = ["[↗]", "[Path]", "[Src]"];
+    let (label, labels, gap) = [
+        (MERMAID_LABEL, full, AFFORDANCE_GAP),
+        (MERMAID_LABEL, full, 1),
+        ("", full, 1),
+        ("", ["[Open]", "[Copy Path]", AFFORDANCE_COPY_SOURCE], 1),
+        ("", compact, 1),
+        ("", compact, 0),
+        ("", small, 1),
+        ("", small, 0),
+    ]
+    .into_iter()
+    .find(|(label, labels, gap)| {
+        let prefix = if label.is_empty() {
+            0
+        } else {
+            label.width() as u16 + gap
+        };
+        prefix + labels.iter().map(|l| l.width() as u16).sum::<u16>() + 2 * gap <= width
     })
-}
-
-/// The whole affordance-row layout for a diagram.
-/// The leading `◇ mermaid` label, the three (always-clickable) buttons shifted past it, and the trailing `rendering…` hint when `rendering` is true.
-/// One source of truth shared by the painter and hit-testing, so the painted columns and click hit-rects align.
-pub(crate) fn affordance_row(rendering: bool) -> AffordanceRow {
-    let buttons_start = UnicodeWidthStr::width(MERMAID_LABEL) as u16 + AFFORDANCE_GAP;
-    let buttons = affordance_buttons(buttons_start);
-    let status = rendering.then(|| buttons.last()).flatten().map(|last| {
-        let after = last.col + UnicodeWidthStr::width(last.label) as u16 + AFFORDANCE_GAP;
-        (after, MERMAID_RENDERING)
+    .unwrap_or(("", ["[↗]", "[Path]", "[<>]"], 0));
+    let mut col = if label.is_empty() {
+        0
+    } else {
+        label.width() as u16 + gap
+    };
+    let [open, path, source] = labels;
+    let buttons = [
+        (open, AffordanceKind::Open),
+        (path, AffordanceKind::CopyPath),
+        (source, AffordanceKind::CopySource),
+    ]
+    .map(|(label, kind)| {
+        let button = AffordanceButton { label, kind, col };
+        col += label.width() as u16 + gap;
+        button
     });
     AffordanceRow {
-        label: (0, MERMAID_LABEL),
+        label: (0, label),
         buttons,
-        status,
+        status: rendering.then_some((col, MERMAID_RENDERING)),
     }
 }
 
@@ -671,7 +692,7 @@ mod tests {
         // Buttons are laid out from `start_col` (which leaves room for the leading `◇ mermaid` label) with a fixed inter-button gap
         // Every button is clickable (no per-button enable flag)
         let start = UnicodeWidthStr::width(MERMAID_LABEL) as u16 + AFFORDANCE_GAP;
-        let buttons = affordance_buttons(start);
+        let buttons = affordance_row(80, false).buttons;
         assert_eq!(
             buttons.map(|b| (b.label, b.kind)),
             [
@@ -695,7 +716,7 @@ mod tests {
         // Display widths: `◇ mermaid` (9) + gap (3), so buttons start at col 12
         // [Open Image] (12), [Copy Image Path] (17), [Copy Source] (13) with a 3-col gap between
         let start = UnicodeWidthStr::width(MERMAID_LABEL) as u16 + AFFORDANCE_GAP;
-        let idle = affordance_row(false);
+        let idle = affordance_row(80, false);
         assert_eq!(idle.label, (0, MERMAID_LABEL));
         assert_eq!(idle.buttons.map(|b| b.col), [start, start + 15, start + 35]);
         assert_eq!(
@@ -705,7 +726,7 @@ mod tests {
         assert_eq!(idle.status, None, "no status unless a render is in flight");
 
         // While rendering, the `rendering…` hint sits after the last button plus a gap; the label and button columns are unchanged
-        let busy = affordance_row(true);
+        let busy = affordance_row(80, true);
         let last = busy.buttons[2];
         let after = last.col + UnicodeWidthStr::width(last.label) as u16 + AFFORDANCE_GAP;
         assert_eq!(busy.status, Some((after, MERMAID_RENDERING)));

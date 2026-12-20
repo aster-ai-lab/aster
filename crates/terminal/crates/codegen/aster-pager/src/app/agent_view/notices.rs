@@ -280,9 +280,21 @@ impl AgentView {
         false
     }
 
-    /// Tick the transient toast timer. Call once per animation tick.
-    /// Returns true if the transient toast was removed (needs redraw so a sticky banner can reappear).
+    /// Poll image delivery and advance the transient timer. Returns true on a visible change.
     pub fn tick_toast(&mut self) -> bool {
+        if let Some(rx) = &self.image_copy_rx {
+            use std::sync::mpsc::TryRecvError;
+            let message = match rx.try_recv() {
+                Ok(true) => Some("Copied image"),
+                Ok(false) | Err(TryRecvError::Disconnected) => Some("Image copy failed"),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(message) = message {
+                self.image_copy_rx = None;
+                self.show_toast(message);
+                return true;
+            }
+        }
         if let Some((_, ref mut remaining)) = self.toast {
             if *remaining == 0 {
                 self.toast = None;

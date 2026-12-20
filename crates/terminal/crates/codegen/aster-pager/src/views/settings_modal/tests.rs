@@ -5115,7 +5115,7 @@ fn modal_interior_row_is_blank(buf: &Buffer, popup_area: Rect, y: u16) -> bool {
     true
 }
 
-/// Narrow modal: the Browse-mode hint string `↑/↓/j/k nav | g/G top/btm | …` wraps to 2+ lines.
+/// Narrow modal: the Browse-mode hint string `↑ k | ↓ j | g top | G end | …` wraps to 2+ lines.
 /// Without the fix the tip would sit directly above the first hint line; with the fix there's exactly one blank row between them.
 #[test]
 fn footer_has_blank_line_between_tip_and_hints_when_hints_wrap() {
@@ -5133,10 +5133,8 @@ fn footer_has_blank_line_between_tip_and_hints_when_hints_wrap() {
     let popup_area = s.window.popup_area.expect("modal must have rendered");
 
     let tip_y = find_row_y(&buf, area, "Tip").expect("tip row must render");
-    // Sanity-check that the hints actually wrap. Look for the first hint label (`nav`) AND the last
-    // (`F2/Esc`); they must land on different y if the hints wrapped. Use `j/k nav` (hint-unique)
-    // rather than `nav` alone, which also matches the `vim_mode` row's "navigation" keyword.
-    let first_hint_y = find_row_y(&buf, area, "j/k nav").expect("first hint line must render");
+    // Check that the first and last controls land on separate rows.
+    let first_hint_y = find_row_y(&buf, area, "↑ k").expect("first hint line must render");
     let last_hint_y = find_row_y(&buf, area, "F2/Esc").expect("close hint must render");
     assert!(
         last_hint_y > first_hint_y,
@@ -5593,6 +5591,23 @@ fn chevron_column_is_at_constant_right_offset() {
         height: 1,
     };
     let theme = Theme::current();
+
+    let exact = Rect::new(0, 0, 16, 1);
+    let mut exact_buf = Buffer::empty(exact);
+    let value = render_setting_row(
+        &mut exact_buf,
+        exact,
+        &bool_meta,
+        &SettingValue::Bool(true),
+        8,
+        false,
+        &theme,
+        false,
+        false,
+        None,
+    );
+    assert!(buf_row_text(&exact_buf, 0, 0, 16).contains("Bool row on"));
+    assert_eq!(value.right(), exact.right() - ROW_RIGHT_PAD_W);
 
     // Bool row; chevron column is empty (no `›` glyph)
     let mut buf_bool = Buffer::empty(area);
@@ -7795,4 +7810,479 @@ fn locked_coding_data_sharing_expanded_description_replaces_with_reason() {
         !text.contains("Managed by your team admin."),
         "unlocked expansion must not mention the team-admin lock: {text:?}"
     );
+}
+
+#[test]
+fn integer_footer_clicks_apply_the_advertised_signed_step() {
+    use crate::views::modal_window::{self as mw, ModalWindowOutcome, footer_key};
+    use crossterm::event::MouseButton;
+
+    for width in [48, 120] {
+        let area = Rect::new(0, 0, width, 30);
+        for (id, label, expected) in [
+            (footer_key::UP, "↑ +5", "125"),
+            (footer_key::DOWN, "↓ -5", "115"),
+            (footer_key::LEFT, "← -10", "110"),
+            (footer_key::RIGHT, "→ +10", "130"),
+        ] {
+            let mut state = int_stepper_fixture(120);
+            let mut buf = Buffer::empty(area);
+            render_settings_modal(&mut buf, area, &mut state, false, None);
+            let hit = state
+                .window
+                .shortcut_hits
+                .iter()
+                .find(|hit| hit.id == id)
+                .expect("step control");
+            assert_eq!(build_shortcuts(&state)[hit.shortcuts_idx].label, label);
+            let rect = hit.rect;
+            let click = mw::handle_modal_mouse(
+                &mut state.window,
+                MouseEventKind::Down(MouseButton::Left),
+                rect.x,
+                rect.y,
+            );
+            assert_eq!(click, ModalWindowOutcome::ShortcutActivated(id));
+            let key = footer_key::event(id).expect("step key");
+            let _ = handle_settings_key(&mut state, &key);
+            assert_eq!(int_stepper_buffer(&state), expected);
+        }
+    }
+}
+
+#[test]
+fn narrow_reset_prompt_keeps_the_question_above_the_choices() {
+    use crate::views::modal::{RESET_CONFIRM_NO_ID, RESET_CONFIRM_YES_ID};
+    use crate::views::modal_window::{ModalWindowOutcome, footer_tests::click, handle_modal_mouse};
+    for compact in [false, true] {
+        let mut state = make_state();
+        let area = Rect::new(0, 0, 32, 12);
+        let mut buf = Buffer::empty(area);
+        let overlay = ResetConfirmOverlay {
+            prompt: "Reset 'Compact mode' to default (off)?",
+            breadcrumb_suffix: "Reset",
+        };
+        assert!(render_settings_modal(
+            &mut buf,
+            area,
+            &mut state,
+            compact,
+            Some(&overlay)
+        ));
+        let end = find_text_row(&buf, area, "(off)?").expect("end of reset question");
+        assert!(end < find_text_row(&buf, area, "reset").expect("reset action"));
+        assert!(find_text_row(&buf, area, "cancel").is_some());
+        for (label, id) in [
+            ("y reset", RESET_CONFIRM_YES_ID),
+            ("n cancel", RESET_CONFIRM_NO_ID),
+            ("Esc cancel", RESET_CONFIRM_NO_ID),
+            ("F2 cancel", RESET_CONFIRM_NO_ID),
+        ] {
+            let event = click(&buf, &state.window, label);
+            assert_eq!(
+                handle_modal_mouse(&mut state.window, event.kind, event.column, event.row),
+                ModalWindowOutcome::ShortcutActivated(id)
+            );
+        }
+    }
+}
+
+#[test]
+fn short_browse_keeps_selected_setting_wheel_and_all_footer_actions() {
+    use crate::views::modal_window::{self as mw, ModalWindowOutcome};
+    use crossterm::event::MouseButton;
+
+    for compact in [false, true] {
+        let mut state = make_state();
+        for (width, height) in [(80, 24), (36, 12), (32, 10), (24, 8), (44, 14)] {
+            let area = Rect::new(0, 0, width, height);
+            let mut buf = Buffer::empty(area);
+            render_settings_modal(&mut buf, area, &mut state, compact, None);
+            let list = state.list_area;
+            assert!(list.height >= 2, "{area:?} {compact}");
+            let start = state.selected;
+            for kind in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+                assert!(matches!(
+                    handle_settings_mouse(&mut state, kind, list.x, list.y),
+                    SettingsKeyOutcome::Changed
+                ));
+                render_settings_modal(&mut buf, area, &mut state, compact, None);
+                assert!(
+                    state.row_rects[state.selected].height > 0,
+                    "{area:?} {compact}"
+                );
+            }
+            assert_eq!(start, state.selected);
+            for button in build_shortcuts(&state)
+                .iter()
+                .filter(|button| button.clickable)
+            {
+                let hit = state
+                    .window
+                    .shortcut_hits
+                    .iter()
+                    .find(|hit| hit.id == button.id)
+                    .unwrap_or_else(|| panic!("missing {} in {area:?} {compact}", button.label))
+                    .rect;
+                assert_eq!(
+                    mw::handle_modal_mouse(
+                        &mut state.window,
+                        MouseEventKind::Down(MouseButton::Left),
+                        hit.x,
+                        hit.y
+                    ),
+                    ModalWindowOutcome::ShortcutActivated(button.id)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_browse_marks_clipped_group_and_description() {
+    let mut state = make_state();
+    state.selected = state
+        .rows
+        .iter()
+        .position(|row| matches!(row, RowEntry::Setting { key, .. } if *key == "contextual_hints"))
+        .unwrap();
+    state.expanded_keys.insert("contextual_hints");
+    let area = Rect::new(0, 0, 20, 2);
+    let mut buf = Buffer::empty(area);
+    render_rows(&mut buf, area, &mut state, &Theme::current());
+    let label = buf_row_text(&buf, 0, 0, area.width);
+    let description = buf_row_text(&buf, 1, 0, area.width);
+    assert!(label.contains("Show") && label.contains('…'), "{label:?}");
+    assert!(description.trim_end().ends_with('…'), "{description:?}");
+}
+
+#[test]
+fn resized_chooser_keeps_each_focused_choice_visible_and_clickable() {
+    for (key, count) in [("screen_mode", 2), ("contextual_hints", 8)] {
+        let mut state = make_state();
+        assert!(state.focus_key(key));
+        let press = |s: &mut SettingsModalState, code| {
+            handle_settings_key(s, &KeyEvent::new(code, KeyModifiers::NONE))
+        };
+        press(&mut state, KeyCode::Enter);
+        for i in 0..count {
+            if i > 0 {
+                press(&mut state, KeyCode::Down);
+            }
+            for (width, height) in [(80, 24), (48, 16), (36, 12), (32, 10), (24, 8)] {
+                let area = Rect::new(0, 0, width, height);
+                let mut buf = Buffer::empty(area);
+                render_settings_modal(&mut buf, area, &mut state, height <= 20, None);
+                let hit = state
+                    .picker_choice_rects
+                    .get(i)
+                    .copied()
+                    .unwrap_or_default();
+                assert!(!hit.is_empty(), "{key} {i} {area:?}");
+                assert!(
+                    hit.bottom()
+                        <= state
+                            .window
+                            .shortcut_hits
+                            .iter()
+                            .map(|b| b.rect.y)
+                            .min()
+                            .unwrap()
+                );
+                let label = buf_row_text(&buf, hit.y, hit.x, hit.width);
+                assert!(label.chars().any(|c| c.is_alphabetic()), "{key} {label:?}");
+                handle_settings_mouse(&mut state, MouseEventKind::Moved, hit.x, hit.y);
+                assert_eq!(state.hover_row, Some(i));
+            }
+        }
+    }
+}
+
+#[test]
+fn clipped_group_wheel_navigates_visible_children_without_toggling() {
+    let mut state = make_state();
+    assert!(state.focus_key("contextual_hints"));
+    assert!(state.try_enter_picking_group());
+    let area = Rect::new(0, 0, 24, 8);
+    for i in 0..8 {
+        let mut buf = Buffer::empty(area);
+        render_settings_modal(&mut buf, area, &mut state, true, None);
+        assert!(
+            matches!(state.mode(),SettingsModalMode::PickingGroup { child_idx, .. } if child_idx==i)
+        );
+        let hit = state.picker_choice_rects[i];
+        assert!(!hit.is_empty());
+        assert!(matches!(
+            handle_settings_mouse(&mut state, MouseEventKind::ScrollDown, 0, 0),
+            SettingsKeyOutcome::Unchanged
+        ));
+        let kind = if i == 7 {
+            MouseEventKind::ScrollUp
+        } else {
+            MouseEventKind::ScrollDown
+        };
+        assert!(matches!(
+            handle_settings_mouse(&mut state, kind, hit.x, hit.y),
+            SettingsKeyOutcome::Changed
+        ));
+    }
+    assert!(matches!(
+        state.mode(),
+        SettingsModalMode::PickingGroup { child_idx: 6, .. }
+    ));
+}
+
+#[test]
+fn short_integer_editor_keeps_stepper_value_and_both_click_targets() {
+    for compact in [true, false] {
+        let mut state = int_stepper_fixture(120);
+        let area = Rect::new(0, 0, 24, 8);
+        let mut buf = Buffer::empty(area);
+        render_settings_modal(&mut buf, area, &mut state, compact, None);
+        let (left, right) = state.editor_adornment_rects;
+        assert!(!left.is_empty() && !right.is_empty());
+        assert!(buf_row_text(&buf, left.y, 0, area.width).contains("120"));
+        for (r, expected) in [(right, "125"), (left, "120")] {
+            handle_settings_mouse(
+                &mut state,
+                MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                r.x,
+                r.y,
+            );
+            assert_eq!(state.editing_buffer(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn narrow_settings_value_fits_inside_its_row_before_and_after_expansion() {
+    for compact in [true, false] {
+        let mut state = make_state();
+        assert!(state.focus_key("default_selected_permission"));
+        for expanded in [false, true] {
+            if expanded {
+                state.expanded_keys.insert("default_selected_permission");
+            }
+            let area = Rect::new(0, 0, 24, 8);
+            let mut buf = Buffer::empty(area);
+            render_settings_modal(&mut buf, area, &mut state, compact, None);
+            let hit = state.value_hit_rects[state.selected];
+            assert_eq!(hit.intersection(state.list_area), hit);
+            let text = buf_row_text(&buf, hit.y, hit.x, hit.width);
+            assert!(text.contains("Always") && text.contains('…'), "{text:?}");
+            if expanded {
+                assert!(hit.bottom() < state.list_area.bottom());
+                let desc = buf_row_text(&buf, hit.bottom(), 0, 24);
+                assert!(desc.contains('…'), "{desc:?}");
+            }
+            assert!(
+                state
+                    .window
+                    .shortcut_hits
+                    .iter()
+                    .all(|h| h.rect.y >= state.list_area.bottom())
+            );
+        }
+    }
+}
+
+#[test]
+fn short_settings_choosers_leave_only_a_small_gap_above_tip() {
+    let area = Rect::new(0, 0, 100, 36);
+    for compact in [false, true] {
+        for key in ["screen_mode", "contextual_hints", "scroll_lines"] {
+            let mut state = make_state();
+            assert!(state.focus_key(key));
+            handle_settings_key(
+                &mut state,
+                &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            );
+            let mut buf = Buffer::empty(area);
+            render_settings_modal(&mut buf, area, &mut state, compact, None);
+            let end = state
+                .picker_choice_rects
+                .iter()
+                .map(|r| r.bottom())
+                .max()
+                .unwrap_or_else(|| state.editor_adornment_rects.0.bottom());
+            let footer = state
+                .window
+                .shortcut_hits
+                .iter()
+                .map(|h| h.rect.y)
+                .min()
+                .unwrap();
+            assert!(
+                end > 0 && (end + 1..=end + 4).contains(&footer),
+                "{key} compact={compact}: {end}..{footer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn compact_picker_keeps_at_least_as_many_choices_visible_as_standard() {
+    for (key, width, height) in [
+        ("theme", 32, 10),
+        ("hunk_tracker_mode", 36, 12),
+        ("auto_dark_theme", 48, 16),
+        ("auto_light_theme", 48, 16),
+        ("screen_mode", 48, 16),
+        ("permission_mode", 48, 16),
+        ("plan_mode", 48, 16),
+        ("render_mermaid", 48, 16),
+        ("keep_text_selection", 80, 24),
+    ] {
+        let area = Rect::new(0, 0, width, height);
+        let mut state = make_state();
+        assert!(state.focus_key(key));
+        handle_settings_key(
+            &mut state,
+            &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
+        let [standard, compact] = [false, true].map(|compact| {
+            let mut buf = Buffer::empty(area);
+            render_settings_modal(&mut buf, area, &mut state, compact, None);
+            state
+                .picker_choice_rects
+                .iter()
+                .filter(|r| !r.is_empty())
+                .count()
+        });
+        assert!(
+            standard > 0 && compact >= standard,
+            "{key}: {compact} < {standard}"
+        );
+    }
+}
+
+#[test]
+fn compact_single_choice_keeps_the_setting_description_ahead_of_the_tip() {
+    let mut state = make_state();
+    assert!(state.focus_key("default_model"));
+    handle_settings_key(
+        &mut state,
+        &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+    );
+    let area = Rect::new(0, 0, 36, 15);
+    let mut buf = Buffer::empty(area);
+    render_settings_modal(&mut buf, area, &mut state, true, None);
+    let lines = (0..area.height)
+        .map(|y| buf_row_text(&buf, y, 0, area.width))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(lines.contains("Model used for new sessions."), "{lines}");
+    assert!(lines.contains("to clear."), "{lines}");
+    assert_eq!(state.picker_choice_rects.len(), 1);
+    assert!(!state.picker_choice_rects[0].is_empty());
+}
+
+#[test]
+fn compact_language_picker_preserves_visible_choices_above_the_footer() {
+    let previous = crate::app::voice_mode_enabled();
+    crate::app::set_voice_mode_enabled_for_test(true);
+    let mut state = make_state();
+    let found = state.focus_key("voice_stt_language");
+    crate::app::set_voice_mode_enabled_for_test(previous);
+    assert!(found);
+    handle_settings_key(
+        &mut state,
+        &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+    );
+    for _ in 0..19 {
+        handle_settings_key(
+            &mut state,
+            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+        );
+    }
+    for width in [40, 44, 48, 50, 56, 64] {
+        let area = Rect::new(0, 0, width, 12);
+        let mut buf = Buffer::empty(area);
+        render_settings_modal(&mut buf, area, &mut state, true, None);
+        let hits = &state.picker_choice_rects;
+        assert!(!hits[picker_choice_idx(&state)].is_empty());
+        assert!(
+            hits.iter().filter(|r| !r.is_empty()).count() >= 5,
+            "{width}"
+        );
+    }
+}
+
+#[test]
+fn settings_search_click_tracks_the_painted_row_across_resizes() {
+    let click = MouseEventKind::Down(crossterm::event::MouseButton::Left);
+    let mut state = make_state();
+    for height in [7, 4, 3, 2] {
+        let area = Rect::new(3, 2, 48, height);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 12));
+        render_row_list_with_search_bar(&mut buf, area, &mut state, &Theme::current());
+        if height < 4 {
+            handle_settings_mouse(&mut state, click, area.x + 2, area.y);
+            assert_ne!(state.state.mode_kind(), SettingsModeKind::FilterFocused);
+            continue;
+        }
+        for (x, y) in [
+            (area.x - 1, area.y),
+            (area.right(), area.y),
+            (area.x, area.y - 1),
+        ] {
+            handle_settings_mouse(&mut state, click, x, y);
+            assert_eq!(state.state.mode_kind(), SettingsModeKind::Browse);
+        }
+        if height >= 5 {
+            handle_settings_mouse(&mut state, click, area.x, area.y + 1);
+            assert_eq!(state.state.mode_kind(), SettingsModeKind::Browse);
+        }
+        for x in [area.x, area.x + 4, area.right() - 1] {
+            handle_settings_mouse(&mut state, click, x, area.y);
+            assert_eq!(state.state.mode_kind(), SettingsModeKind::FilterFocused);
+            for c in "hints".chars() {
+                handle_settings_key(
+                    &mut state,
+                    &KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+                );
+            }
+            assert_eq!(state.query(), "hints");
+            handle_settings_key(&mut state, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert_eq!(state.query(), "");
+        }
+    }
+}
+
+#[test]
+fn width_preview_fits_the_sample_and_keeps_the_stepper_stationary() {
+    for (width, height) in [(160, 50), (96, 34), (44, 34), (32, 34)] {
+        for compact in [false, true] {
+            let area = Rect::new(0, 0, width, height);
+            let mut state = int_stepper_fixture(40);
+            assert!(state.focus_key("max_thoughts_width"));
+            let mut first = None;
+            for value in [40, 120, 500] {
+                state.transition_to_editing_int("max_thoughts_width", value.to_string(), 40, 500);
+                let mut buf = Buffer::empty(area);
+                render_settings_modal(&mut buf, area, &mut state, compact, None);
+                let popup = state.window.popup_area.expect("width editor");
+                assert!(
+                    popup.height < 26,
+                    "unused preview rows at {area:?}: {popup:?}"
+                );
+                let rects = state.editor_adornment_rects;
+                assert!(!rects.0.is_empty());
+                assert_eq!(*first.get_or_insert(rects), rects);
+                let text = (popup.y..popup.bottom())
+                    .map(|y| buf_row_text(&buf, y, 0, width))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if width >= 44 {
+                    assert!(
+                        text.contains("preview") && text.contains("correctly."),
+                        "{text}"
+                    );
+                    if value == 500 {
+                        assert!(text.contains("clamped at"), "{text}");
+                    }
+                }
+            }
+        }
+    }
 }

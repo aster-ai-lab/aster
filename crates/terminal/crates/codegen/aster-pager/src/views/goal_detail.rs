@@ -501,23 +501,30 @@ pub fn render_goal_detail(
     let w = inner.width.saturating_sub(2);
 
     let (status_text, status_color, phase_text) = status_label(goal);
-    let mut status_spans = vec![
+    let cols = usize::from(w);
+    let status_style = Style::default()
+        .fg(status_color)
+        .add_modifier(Modifier::BOLD);
+    let phase = if phase_text.is_empty() {
+        String::new()
+    } else {
+        format!(" · {phase_text}")
+    };
+    let mut status = Line::from(vec![
         Span::styled("Status: ", Style::default().fg(theme.gray)),
-        Span::styled(
-            status_text,
-            Style::default()
-                .fg(status_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ];
-    if !phase_text.is_empty() {
-        status_spans.push(Span::styled(
-            format!(" \u{00b7} {phase_text}"),
-            Style::default().fg(theme.gray_bright),
-        ));
+        Span::styled(status_text, status_style),
+        Span::styled(phase, Style::default().fg(theme.gray_bright)),
+    ]);
+    if status.width() > cols {
+        status.spans.remove(0);
+        if status.width() > cols {
+            status = Line::from(Span::styled(
+                truncate_to_width(status_text, cols),
+                status_style,
+            ));
+        }
     }
-
-    buf.set_line_safe(x, y, &Line::from(status_spans), w);
+    buf.set_line_safe(x, y, &status, w);
     y += 1;
 
     if y >= inner.y + inner.height {
@@ -600,6 +607,16 @@ pub fn render_goal_detail(
         format!("Budget: {budget_display}{pct_display}  Elapsed: {elapsed_str}")
     } else {
         format!("Tokens: {budget_display}  Elapsed: {elapsed_str}")
+    };
+    let budget_label = if budget_label.len() > cols {
+        let compact = format!("{budget_display} · {elapsed_str}");
+        if unicode_width::UnicodeWidthStr::width(compact.as_str()) <= cols {
+            compact
+        } else {
+            truncate_to_width(&budget_display, cols)
+        }
+    } else {
+        budget_label
     };
     buf.set_line_safe(
         x,

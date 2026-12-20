@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use anstyle::Style;
-use pulldown_cmark::{CodeBlockKind, CowStr, Event, Tag, TagEnd, TextMergeWithOffset};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag, TagEnd, TextMergeWithOffset};
 use ratatui::style::Stylize as RatatuiStylize;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
@@ -156,6 +156,34 @@ fn has_blank_line_after(text: &str, pos: usize) -> bool {
         == Some(b'\n')
 }
 
+// Map de-prefixed parser text back to source bytes. Tab expansion can change
+// the body itself, so verify all suffixes before emitting any partial ranges.
+fn code_line_ranges<'a>(
+    raw: &'a str,
+    text: &'a str,
+    mut start: usize,
+) -> Option<impl Iterator<Item = (Range<usize>, Range<usize>)> + 'a> {
+    if raw.lines().count() != text.lines().count()
+        || !raw
+            .lines()
+            .zip(text.lines())
+            .all(|(line, body)| line.ends_with(body))
+    {
+        return None;
+    }
+    Some(
+        raw.split_inclusive('\n')
+            .zip(text.lines())
+            .map(move |(line, body)| {
+                let end = start + line.len();
+                let content = start + line.lines().next().unwrap_or_default().len() - body.len();
+                let ranges = (start..content, content..end);
+                start = end;
+                ranges
+            }),
+    )
+}
+
 // A CommonMark End event can come from EOF or a container ending. Inspect the
 // range left after the body for the delimiter admitted by the opening line.
 fn has_closing_fence(text: &str, fence: &Range<usize>, body_end: usize) -> bool {
@@ -210,9 +238,14 @@ pub struct MarkdownParser<'a, 'b, 'syn, 'oc> {
     tag_stack: Vec<Tag<'a>>,
     table_state: Option<TableState>,
     depth: usize,
-    /// Current blockquote nesting depth (0 = not in any blockquote).
-    /// Used to determine which `>` on a line belongs to the current level.
-    bq_depth: usize,
+    /// Source offsets of the open quote markers, outermost first.
+    quote_markers: Vec<usize>,
+    /// Source offset immediately after the latest item or task marker.
+    item_marker_end: Option<usize>,
+    item_marker_start: usize,
+    compact_body: Option<usize>,
+    parent_markers: Vec<(Option<usize>, Option<usize>)>,
+    hidden_quote_prefixes: Vec<Range<usize>>,
     last_checkpoint: Option<(CheckpointKind, usize)>,
     /// Maximum width for rendered tables (in display columns).
     /// When `Some(w)`, column widths are shrunk proportionally so the table fits within `w` columns.
@@ -230,9 +263,7 @@ pub struct MarkdownParser<'a, 'b, 'syn, 'oc> {
     pending_code_block: Option<PendingCodeBlock>,
 }
 
-/// Custom word separator for table cells.
-/// Only `,` and `.` between digits suppress the break; these are number formatting.
-fn is_br_tag(html: &str) -> bool {
+pub(crate) fn is_br_tag(html: &str) -> bool {
     let Some(inner) = html
         .trim()
         .strip_prefix('<')
@@ -245,6 +276,7 @@ fn is_br_tag(html: &str) -> bool {
     tag.eq_ignore_ascii_case("br")
 }
 
+/// Custom word separator for table cells. Only commas and periods between digits suppress a break.
 /// URLs (validated via `url::Url::parse`) are treated as unbreakable words.
 /// No break points are placed within a URL, so terminal hyperlink detection (Cmd+Click) keeps working when cells wrap.
 pub(crate) fn cell_word_separator<'a>(
@@ -261,7 +293,10 @@ pub(crate) fn cell_word_separator<'a>(
         let mut digit_before_break = false; // was the char before the break char a digit?
         let mut last_break_ch: char = '\0';
         let mut break_char_start: usize = 0;
-        for (idx, ch) in line.char_indices() {
+        for (idx, grapheme) in line.grapheme_indices(true) {
+            let Some(ch) = grapheme.chars().next() else {
+                continue;
+            };
             let is_space = ch == ' ';
             let is_break_char = !is_space && !ch.is_alphanumeric();
 
@@ -500,7 +535,12 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             tag_stack: Vec::new(),
             table_state: None,
             depth: 0,
-            bq_depth: 0,
+            quote_markers: Vec::new(),
+            item_marker_end: None,
+            item_marker_start: 0,
+            compact_body: None,
+            parent_markers: Vec::new(),
+            hidden_quote_prefixes: Vec::new(),
             last_checkpoint: None,
             max_table_width: None,
             mermaid_preview: crate::MermaidPreview::default(),
@@ -558,11 +598,61 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         self.last_checkpoint = None;
         self.pending_code_block = None;
 
-        for (event, range) in
-            TextMergeWithOffset::new(aster_markdown_core::offset_events(self.text))
-        {
+        let mut definitions = Vec::new();
+        let events = aster_markdown_core::offset_events_with_references(self.text, |refs| {
+            definitions.extend(refs.iter().map(|(_, def)| def.span.clone()));
+        });
+        for (event, range) in TextMergeWithOffset::new(events) {
             self.on_event(event, range);
         }
+
+        definitions.sort_unstable_by_key(|span| span.start);
+        for span in definitions {
+            // Keep destinations visible once, even for many uses of a long URL.
+            if let Some(source) = self.text.get(span.clone())
+                && source.starts_with('[')
+                && let Some((close, _)) = source.match_indices("]:").find(|(pos, _)| {
+                    source.get(..*pos).is_some_and(|prefix| {
+                        let backslashes = prefix.len() - prefix.trim_end_matches('\\').len();
+                        backslashes.is_multiple_of(2)
+                    })
+                })
+                && let Some(rest) = source.get(close + 2..)
+            {
+                let end = span.end - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
+                self.push_highlight(
+                    Some(self.ms.link_outer.hidden()),
+                    &(span.start..span.start + 1),
+                );
+                self.push_highlight(
+                    Some(self.ms.link_text),
+                    &(span.start + 1..span.start + close),
+                );
+                self.scan_prose(&(span.start + 1..span.start + close));
+                let separator = span.start + close..end;
+                self.push_highlight(Some(self.ms.link_outer), &separator);
+                self.buffers.transforms.push(Transform {
+                    range: separator,
+                    to: " → ".into(),
+                    force: false,
+                });
+            }
+        }
+        // Quote markers are collected before their children. Let the hidden
+        // block delimiter own its prefix, so no orphan rail survives in pretty mode.
+        let prefixes = &self.hidden_quote_prefixes;
+        if !prefixes.is_empty() {
+            self.buffers.highlights.retain(|h| {
+                let idx = prefixes.partition_point(|r| r.end <= h.range.start);
+                !prefixes
+                    .get(idx)
+                    .is_some_and(|r| r.contains(&h.range.start) && h.range.end <= r.end)
+            });
+        }
+
+        // Quotes visit later lines before their children, and a task can
+        // move the space before its bullet. Both renderers need source order.
+        self.buffers.transforms.sort_by_key(|t| t.range.start);
 
         ParsedMarkdown::new(
             self.text,
@@ -580,6 +670,20 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         });
     }
 
+    fn hide_footnote_caret(&mut self, range: &Range<usize>) {
+        // Definition spans include the body. Only the marker changes in pretty mode.
+        if self
+            .text
+            .get(range.clone())
+            .is_some_and(|span| span.starts_with("[^"))
+        {
+            self.push_highlight(
+                Some(self.ms.link_outer.hidden()),
+                &(range.start + 1..range.start + 2),
+            );
+        }
+    }
+
     fn on_event(&mut self, event: Event<'a>, range: Range<usize>) {
         let mut parent_code_block = None;
 
@@ -591,9 +695,8 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
 
         // Collect ancestor styles first (to avoid borrow issues)
         let ancestor_styles: Vec<Option<Style>> = if !skip_inner_style {
-            // Inside a link, inline-format ancestors (strong/emphasis/strikethrough) must not recolor the link text
-            // Their inner styles carry the theme's default text fg and land *after* the link_text highlight pushed at Tag::Link start merge_styles is last-wins on fg, so keeping the fg would clobber the link color**`).
-            // Only the fg competes with link_text today, so effects (and any bg) pass through
+            // Color the label content only. A visible style across the full label
+            // would also expose nested emphasis and code delimiters.
             let in_link = self
                 .tag_stack
                 .iter()
@@ -610,10 +713,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     Tag::Emphasis => Some(Some(strip_fg_in_link(self.ms.emphasis_inner))),
                     Tag::Strong => Some(Some(strip_fg_in_link(self.ms.strong_inner))),
                     Tag::Strikethrough => Some(Some(strip_fg_in_link(self.ms.strikethrough_inner))),
-                    // Link/Image already push their own inner-style highlight (link_text) during on_start
-                    // We only need ancestor_styles to be non-empty so the Event::Text branch below skips pushing ms.text
-                    // ms.text would otherwise override the link_text foreground color via merge_styles' last-wins ordering
-                    Tag::Link { .. } | Tag::Image { .. } => Some(None),
+                    Tag::Link { .. } | Tag::Image { .. } => Some(Some(self.ms.link_text)),
                     Tag::CodeBlock(block) => {
                         parent_code_block = Some(match block {
                             CodeBlockKind::Fenced(lang) if !lang.is_empty() => {
@@ -649,6 +749,13 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
 
                 // Record the enclosing fenced block's raw byte range and its de-prefixed body content
                 // pulldown merges the body into one text event, but accumulate defensively in case it is split
+                let follows_marker = self.pending_code_block.as_ref().is_some_and(|pending| {
+                    self.item_marker_end.is_some_and(|end| {
+                        self.text
+                            .get(end..pending.fence_range.start)
+                            .is_some_and(|prefix| !prefix.contains('\n'))
+                    })
+                });
                 if parent_code_block.is_some()
                     && let Some(pending) = self.pending_code_block.as_mut()
                 {
@@ -656,6 +763,21 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                         pending.body_range.start = pending.body_range.start.min(range.start);
                         pending.body_range.end = pending.body_range.end.max(range.end);
                     } else {
+                        // The merged body starts after the first quote prefix,
+                        // but includes the prefixes of subsequent lines.
+                        if !self.quote_markers.is_empty() && pending.body_range.start < range.start
+                        {
+                            let prefix = pending.body_range.start..range.start;
+                            // A list marker already carries the opening line's quote rails.
+                            if follows_marker {
+                                self.hidden_quote_prefixes.push(prefix);
+                            } else {
+                                self.buffers.highlights.push(Highlight {
+                                    style: Some(self.ms.blockquote_outer),
+                                    range: prefix,
+                                });
+                            }
+                        }
                         pending.body_range = range.clone();
                         pending.body_seen = true;
                     }
@@ -697,12 +819,61 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                         None => None,
                     };
                     if let Some(highlighted) = highlighted {
-                        self.buffers.replaces.push(Replace {
-                            highlighted,
-                            range: range.clone(),
-                        });
+                        // Highlight as one block for syntax continuity, but replace only
+                        // the body of each line. Preserve quote rails and list indentation.
+                        if (!self.quote_markers.is_empty() || follows_marker)
+                            && highlighted.len() > 1
+                            && let Some(raw) = self.text.get(range.clone())
+                            && text.lines().count() == highlighted.len()
+                            && let Some(lines) = code_line_ranges(raw, &text, range.start)
+                        {
+                            for ((prefix, body), spans) in lines.zip(highlighted) {
+                                if !prefix.is_empty() {
+                                    self.push_highlight(Some(self.ms.blockquote_outer), &prefix);
+                                }
+                                self.buffers.replaces.push(Replace {
+                                    highlighted: vec![spans],
+                                    range: body,
+                                });
+                            }
+                        } else {
+                            self.buffers.replaces.push(Replace {
+                                highlighted,
+                                range: range.clone(),
+                            });
+                        }
                     } else {
-                        self.push_highlight(Some(self.ms.code_untagged), &range);
+                        // A merged event spans the source indentation on subsequent lines.
+                        // Keep that prefix under code_outer so raw mode can still show it.
+                        if self.quote_markers.is_empty()
+                            && !follows_marker
+                            && let Some(raw) = self.text.get(range.clone())
+                            && raw != text.as_ref()
+                            && let Some(lines) = code_line_ranges(raw, &text, range.start)
+                        {
+                            for (_, body) in lines {
+                                self.push_highlight(Some(self.ms.code_untagged), &body);
+                            }
+                        } else {
+                            // Quoted indented code has a visible rail outside the first
+                            // text range. Remove only the four structural spaces.
+                            if !self.quote_markers.is_empty()
+                                && self.pending_code_block.is_none()
+                                && let Some(raw) = self.text.get(range.clone())
+                                && let Some(lines) = code_line_ranges(raw, &text, range.start)
+                            {
+                                for (_, body) in lines {
+                                    if self.text[..body.start].ends_with("    ") {
+                                        self.buffers.transforms.push(Transform {
+                                            range: body.start - 4..body.start,
+                                            to: String::new(),
+                                            force: false,
+                                        });
+                                    }
+                                }
+                            }
+                            self.push_highlight(Some(self.ms.code_untagged), &range);
+                        }
                         self.buffers.untagged_code_ranges.push(range.clone());
                     }
                 } else {
@@ -714,7 +885,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                         self.push_highlight(None, &range);
                     }
                     if self.table_state.is_none() {
-                        self.scan_inline_html_entities(&range);
+                        self.scan_prose(&range);
                     }
                 }
             }
@@ -773,7 +944,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 } else {
                     let next = self.text.as_bytes().get(range.end);
                     let is_continuation = matches!(next, Some(b' ' | b'\t' | b'>' | b'|'));
-                    if self.collapse_soft_breaks && !is_continuation {
+                    if is_continuation {
+                        self.align_item_continuation(range.end);
+                    } else if self.collapse_soft_breaks {
                         let span = range.end - range.start;
                         debug_assert!(span >= 1, "SoftBreak range must cover at least one byte");
                         self.buffers.transforms.push(Transform {
@@ -788,6 +961,19 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             Event::HardBreak => {
                 if let Some(ref mut state) = self.table_state {
                     state.push_text("\n");
+                } else {
+                    self.align_item_continuation(range.end);
+                    if self
+                        .text
+                        .get(range.clone())
+                        .is_some_and(|s| s.starts_with('\\'))
+                    {
+                        self.buffers.transforms.push(Transform {
+                            range: range.start..range.start + 1,
+                            to: String::new(),
+                            force: false,
+                        });
+                    }
                 }
                 self.push_highlight(None, &range);
             }
@@ -804,7 +990,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     } else {
                         self.buffers.transforms.push(Transform {
                             range: range.clone(),
-                            to: "\n".to_string(),
+                            to: format!("\n{}", self.container_prefix()),
                             force: false,
                         });
                         self.push_highlight(None, &range);
@@ -812,12 +998,18 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 } else if let Some(ref mut state) = self.table_state {
                     state.push_text(&html);
                     self.push_highlight(Some(self.ms.text), &range);
-                } else if let Some(highlighted) = syntax_highlight_raw(self.syntect, "html", &html)
+                } else if let Some(source) = self.text.get(range.clone())
+                    && let Some(highlighted) = syntax_highlight_raw(self.syntect, "html", source)
                 {
-                    self.buffers.replaces.push(Replace {
-                        highlighted,
-                        range: range.clone(),
-                    });
+                    // Block replacements flush the surrounding paragraph. Keep inline
+                    // HTML on the original byte ranges, including the source line breaks.
+                    let mut start = range.start;
+                    for (style, token) in highlighted.into_iter().flatten() {
+                        let end = start + token.len();
+                        let style = anstyle_syntect::to_anstyle(style).bg_color(None);
+                        self.push_highlight(Some(style), &(start..end));
+                        start = end;
+                    }
                 }
             }
             Event::DisplayMath(math) => {
@@ -861,8 +1053,12 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     }
                 }
             }
-            Event::FootnoteReference(_) => {
-                self.push_highlight(Some(self.ms.link_outer), &range);
+            Event::FootnoteReference(label) => {
+                if let Some(state) = &mut self.table_state {
+                    state.push_text(&format!("[{label}]"));
+                } else {
+                    self.hide_footnote_caret(&range);
+                }
             }
             Event::Rule => {
                 // Style and transform "---" to "───" (horizontal rule)
@@ -889,6 +1085,8 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 }
             }
             Event::TaskListMarker(checked) => {
+                self.compact_nested_task(range.end);
+                self.item_marker_end = Some(range.end);
                 let style = if checked {
                     self.ms.task_checked
                 } else {
@@ -896,6 +1094,144 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 };
                 self.push_highlight(Some(style), &range);
             }
+        }
+    }
+
+    fn compact_nested_task(&mut self, end: usize) {
+        let Some(width) = self.max_table_width else {
+            return;
+        };
+        if self.parent_markers.len() < 2 || self.item_marker_end.is_none() {
+            return;
+        }
+        let body = self.column_after_marker(end);
+        // Leave room for at least three full-width characters after the checkbox.
+        if body + 6 <= width {
+            return;
+        }
+        let mut start = self.item_marker_start;
+        let before = &self.text[..start];
+        let mut line = before.rsplit_once('\n').map_or(before, |(_, line)| line);
+        let prefix = self.container_prefix();
+        let mut rails = prefix.trim_end_matches(' ');
+
+        // Quotes opened inside the parent item belong to the child list.
+        // Move their source markers with the bullet, keeping outer rails fixed.
+        if let Some(&(Some(parent), _)) = self.parent_markers.last() {
+            for &marker in self.quote_markers.iter().rev() {
+                if marker < parent {
+                    break;
+                }
+                let Some((outer, gap)) = line.rsplit_once('>') else {
+                    return;
+                };
+                if !gap.bytes().all(|b| b == b' ') {
+                    return;
+                }
+                start -= line.len() - outer.len();
+                line = outer;
+                rails = rails
+                    .rsplit_once('│')
+                    .map_or("", |(r, _)| r.trim_end_matches(' '));
+            }
+        }
+        let outer = line.trim_end_matches(' ');
+        if outer.len() == line.len() {
+            return;
+        }
+        let inset = if rails.is_empty() {
+            2
+        } else {
+            unicode_display_width(rails) + 1
+        };
+        let original = unicode_display_width(line);
+        if original <= inset {
+            return;
+        }
+        let (range, to) = if outer.bytes().all(|b| matches!(b, b' ' | b'>')) {
+            (
+                start - (line.len() - outer.len())..start,
+                " ".repeat(inset.saturating_sub(outer.len())),
+            )
+        } else {
+            (
+                start - 1..start,
+                format!("\n{rails}{}", if rails.is_empty() { "  " } else { " " }),
+            )
+        };
+        self.buffers.transforms.push(Transform {
+            range,
+            to,
+            force: false,
+        });
+        self.compact_body = Some(body - original + inset);
+    }
+
+    fn item_body_column(&self) -> Option<usize> {
+        if let Some(column) = self.compact_body {
+            return Some(column);
+        }
+        let marker = self.item_marker_end?;
+        Some(self.column_after_marker(marker))
+    }
+
+    fn column_after_marker(&self, end: usize) -> usize {
+        let before = &self.text[..end];
+        let prefix = before.rsplit_once('\n').map_or(before, |(_, line)| line);
+        let spaces = self.text[end..].bytes().take_while(|b| *b == b' ').count();
+        unicode_display_width(prefix) + spaces
+    }
+
+    // Repeat open containers on visual rows without a source-line prefix.
+    fn container_prefix(&self) -> String {
+        let mut prefix = String::new();
+        let mut col = 0;
+        for &marker in &self.quote_markers {
+            let before = &self.text[..marker];
+            let start = before.rsplit_once('\n').map_or(before, |(_, line)| line);
+            let rail = unicode_display_width(start);
+            prefix.extend(std::iter::repeat_n(' ', rail.saturating_sub(col)));
+            prefix.push('│');
+            col = rail + 1;
+        }
+        let quote_end = self
+            .quote_markers
+            .last()
+            .map_or(0, |marker| self.column_after_marker(marker + 1));
+        let body = self.item_body_column().unwrap_or(0).max(quote_end);
+        prefix.extend(std::iter::repeat_n(' ', body.saturating_sub(col)));
+        prefix
+    }
+
+    fn align_item_continuation(&mut self, start: usize) {
+        let Some(column) = self.item_body_column() else {
+            return;
+        };
+        let line = &self.text[start..];
+        let mut tail = line;
+        for _ in 0..self.quote_markers.len() {
+            let Some(rest) = tail.trim_start_matches(' ').strip_prefix('>') else {
+                return;
+            };
+            tail = rest;
+        }
+        let leading = tail.bytes().take_while(|b| *b == b' ').count();
+        let width = line.len() - tail.len() + leading;
+        // Expand only existing indentation. Replacing the quote marker itself
+        // would conflict with its separately styled rail.
+        if self.compact_body.is_some() && leading > 0 && width > column {
+            self.buffers.transforms.push(Transform {
+                range: start + width - leading..start + width,
+                to: " ".repeat(column.saturating_sub(width - leading)),
+                force: false,
+            });
+        } else if leading > 0 && width < column {
+            let end = start + width;
+            self.buffers.transforms.push(Transform {
+                range: end - 1..end,
+                to: " ".repeat(column - width + 1),
+                force: false,
+            });
         }
     }
 
@@ -908,33 +1244,65 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             _ => {}
         }
         if matches!(&tag, Tag::BlockQuote(_)) {
-            self.bq_depth += 1;
+            self.quote_markers.push(range.start);
         }
 
         let mut more = Vec::new();
         let style = match &tag {
             Tag::Paragraph => None,
+            Tag::FootnoteDefinition(_) => {
+                self.hide_footnote_caret(&range);
+                None
+            }
             Tag::Heading { level, .. } => {
                 let level_usize = (*level as usize).saturating_sub(1).min(5);
                 let heading_outer = self.ms.heading_outer.get(level_usize).copied();
-                let heading_text = self.text.get(range.clone());
-                if let Some(marker_end) =
-                    heading_text.and_then(|t| t.find(|c: char| c != '#' && c != ' '))
-                {
-                    let marker_range = range.start..range.start + marker_end;
-                    more.push(Highlight {
-                        style: heading_outer,
-                        range: marker_range,
-                    });
-                    None
-                } else {
-                    heading_outer
+                if let Some(source) = self.text.get(range.clone()) {
+                    let title = source.trim_end_matches(['\r', '\n']);
+                    if let Some((body, underline)) = title.rsplit_once('\n') {
+                        // Only Setext headings span multiple source lines. Keep
+                        // the final line break for the next block.
+                        let start = range.start + body.trim_end_matches('\r').len();
+                        let end = range.start + title.len();
+                        if !self.quote_markers.is_empty() {
+                            let marker_len = underline
+                                .trim_end()
+                                .trim_start_matches([' ', '\t', '>'])
+                                .len();
+                            self.hidden_quote_prefixes.push(start + 1..end - marker_len);
+                        }
+                        more.push(Highlight {
+                            style: heading_outer,
+                            range: start..end,
+                        });
+                    } else {
+                        let content = title
+                            .trim_start_matches('#')
+                            .trim_start_matches([' ', '\t']);
+                        let start = range.start + title.len() - content.len();
+                        more.push(Highlight {
+                            style: heading_outer,
+                            range: range.start..start,
+                        });
+                        let trimmed = content.trim_end_matches([' ', '\t']);
+                        let body = trimmed.trim_end_matches('#');
+                        if body.len() < trimmed.len()
+                            && (body.is_empty() || body.ends_with([' ', '\t']))
+                        {
+                            more.push(Highlight {
+                                style: heading_outer,
+                                range: start + body.trim_end_matches([' ', '\t']).len()
+                                    ..range.start + title.len(),
+                            });
+                        }
+                    }
                 }
+                None
             }
             Tag::BlockQuote(_) => {
                 // Transform the `>` belonging to THIS blockquote level to `│`.
                 // On those subsequent lines, the outer `>` is included in the inner range, so we must skip it
-                // A line starting at a real source line boundary skips (bq_depth-1) `>`s; one starting mid-line (the first fragment) skips none
+                // A line starting at a real source line boundary skips (depth-1) `>`s; one starting mid-line (the first fragment) skips none
                 if let Some(bq_text) = self.text.get(range.clone()) {
                     let mut pos = range.start;
 
@@ -944,7 +1312,11 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                             pos == 0 || self.text.as_bytes().get(pos - 1) == Some(&b'\n');
                         // If at a line start, outer levels already have `>`s that we must skip
                         // If mid-line (first fragment of range), the outer `>`s are before the range so skip 0
-                        let skip = if at_line_start { self.bq_depth - 1 } else { 0 };
+                        let skip = if at_line_start {
+                            self.quote_markers.len() - 1
+                        } else {
+                            0
+                        };
 
                         let mut found = 0usize;
                         for (byte_offset, ch) in line.char_indices() {
@@ -996,13 +1368,20 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 };
 
                 // pulldown-cmark's code-block range starts at the fence marker (```) and excludes leading indentation on the opening-fence line
-                // Only extend when the prefix is pure whitespace so structural prefixes are left intact.
+                // Include quote rails and indentation but preserve list markers.
                 let line_start = self
                     .text
                     .get(..range.start)
                     .and_then(|s| s.rfind('\n'))
                     .map_or(0, |p| p + 1);
-                let fence_start = if self
+                let fence_start = if !self.quote_markers.is_empty()
+                    && matches!(code, CodeBlockKind::Fenced(_))
+                    && self.text.get(line_start..range.start).is_some_and(|s| {
+                        s.contains('>') && s.bytes().all(|b| matches!(b, b' ' | b'\t' | b'>'))
+                    }) {
+                    self.hidden_quote_prefixes.push(line_start..range.start);
+                    line_start
+                } else if self
                     .text
                     .get(line_start..range.start)
                     .is_some_and(|s| s.bytes().all(|b| b == b' ' || b == b'\t'))
@@ -1039,35 +1418,30 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             }
             Tag::List(_) => None,
             Tag::Item => {
+                self.parent_markers
+                    .push((self.item_marker_end.take(), self.compact_body.take()));
                 if let Some(item_text) = self.text.get(range.clone()) {
                     let trimmed = item_text.trim_start();
                     let leading_ws = item_text.len() - trimmed.len();
 
-                    let digits_before = |pos: usize| {
-                        pos > 0
-                            && trimmed
-                                .get(..pos)
-                                .is_some_and(|s| s.chars().all(|c| c.is_ascii_digit()))
-                    };
-                    let marker_len = if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
-                        2
-                    } else if let Some(pos) = trimmed.find(". ") {
-                        if digits_before(pos) { pos + 2 } else { 0 }
-                    } else if let Some(pos) = trimmed.find(") ") {
-                        if digits_before(pos) { pos + 2 } else { 0 }
-                    } else {
-                        0
-                    };
-
-                    if marker_len > 0 {
+                    // pulldown has already recognized the item. Only its first token
+                    // is the marker, even when the body contains another delimiter.
+                    let marker = trimmed.split_ascii_whitespace().next().unwrap_or_default();
+                    let bullet = matches!(marker, "-" | "*" | "+");
+                    if bullet || marker.ends_with(['.', ')']) {
+                        let separator = trimmed.as_bytes().get(marker.len());
+                        let marker_len =
+                            marker.len() + usize::from(matches!(separator, Some(b' ' | b'\t')));
                         let marker_start = range.start + leading_ws;
                         let marker_end = marker_start + marker_len;
+                        self.item_marker_start = marker_start;
+                        self.item_marker_end = Some(marker_end);
                         more.push(Highlight {
                             style: Some(self.ms.list_item),
                             range: marker_start..marker_end,
                         });
 
-                        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+                        if bullet {
                             self.buffers.transforms.push(Transform {
                                 range: marker_start..marker_start + 1,
                                 to: "•".to_string(),
@@ -1120,10 +1494,16 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 Some(self.ms.strikethrough_outer)
             }
             Tag::Link {
-                dest_url, title, ..
+                dest_url,
+                title,
+                link_type,
+                ..
             }
             | Tag::Image {
-                dest_url, title, ..
+                dest_url,
+                title,
+                link_type,
+                ..
             } => {
                 // Links inside a table cell go through the table renderer's own hyperlink path (TableHyperlink in TableReplace)
                 // The paragraph link path (LinkTarget + chunk_link_offsets) can't project links onto rendered table cells
@@ -1131,6 +1511,31 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     let id = self.link_id_counter;
                     self.link_id_counter += 1;
                     state.cell_link = Some((dest_url.to_string(), id));
+                    self.tag_stack.push(tag);
+                    return;
+                }
+
+                if matches!(
+                    link_type,
+                    LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
+                ) {
+                    // The collapsed link event stops before the trailing empty brackets.
+                    let mut marker = range.clone();
+                    if *link_type == LinkType::Collapsed
+                        && self
+                            .text
+                            .get(range.end..)
+                            .is_some_and(|s| s.starts_with("[]"))
+                    {
+                        marker.end += 2;
+                    }
+                    self.push_highlight(Some(self.ms.link_outer.hidden()), &marker);
+                    self.buffers.link_targets.push(LinkTarget {
+                        source_range: range,
+                        url: dest_url.to_string(),
+                        id: self.link_id_counter,
+                    });
+                    self.link_id_counter += 1;
                     self.tag_stack.push(tag);
                     return;
                 }
@@ -1180,6 +1585,11 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 if let Some(bracket_pos) = bracket_pos_opt {
                     let open_bracket = if tag_str.starts_with("![") { 1 } else { 0 };
                     if open_bracket > 0 {
+                        self.buffers.transforms.push(Transform {
+                            range: range.start..range.start + 1,
+                            to: String::new(),
+                            force: false,
+                        });
                         more.push(Highlight {
                             style: Some(self.ms.link_outer),
                             range: range.start..range.start + 1,
@@ -1191,12 +1601,6 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     });
                     let text_start = range.start + open_bracket + 1;
                     let text_end = bracket_pos.start + range.start;
-                    if text_end > text_start {
-                        more.push(Highlight {
-                            style: Some(self.ms.link_text),
-                            range: text_start..text_end,
-                        });
-                    }
                     let bracket_abs = bracket_pos.start + range.start;
                     more.push(Highlight {
                         style: Some(self.ms.link_outer),
@@ -1279,6 +1683,10 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 if let Some(pending) = self.pending_code_block.take()
                     && has_closing_fence(self.text, &pending.fence_range, pending.body_range.end)
                 {
+                    if !self.quote_markers.is_empty() {
+                        self.hidden_quote_prefixes
+                            .push(pending.body_range.end..pending.fence_range.end);
+                    }
                     self.buffers.code_blocks.push(CodeBlockMeta {
                         info: pending.info,
                         body: pending.body_text,
@@ -1331,18 +1739,55 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 // Finish table: format and store the replacement
                 if let Some(mut state) = self.table_state.take() {
                     state.range.end = range.end;
+                    let line_start = self.text[..state.range.start]
+                        .rfind('\n')
+                        .map_or(0, |i| i + 1);
+                    let after_list_marker =
+                        self.item_marker_end.is_some_and(|end| end > line_start);
+                    let prefix = &self.text[line_start..state.range.start];
+                    let rails = if after_list_marker {
+                        // A task label can be part of the table prefix without a TaskListMarker event.
+                        let width = unicode_display_width(prefix);
+                        format!("{:<width$}", self.container_prefix())
+                    } else if self.item_marker_end.is_none() && !self.quote_markers.is_empty() {
+                        self.block_quote_rails(&mut state.range)
+                    } else {
+                        if prefix.contains('>') {
+                            self.hidden_quote_prefixes
+                                .push(line_start..state.range.start);
+                        }
+                        state.range.start = line_start;
+                        prefix.replace('>', "│")
+                    };
+                    let indent = unicode_display_width(&rails);
                     let FormattedTable {
-                        lines,
-                        styled_lines,
+                        mut lines,
+                        mut styled_lines,
                         line_source_offsets,
-                        hyperlinks,
+                        mut hyperlinks,
                         cell_copies,
                         n_cols,
-                    } = self.format_table(&state);
+                    } = self.format_table(&state, indent);
+                    if indent > 0 {
+                        let style: ratatui::style::Style = self.ms.blockquote_outer.style_into();
+                        for (plain, styled) in lines
+                            .iter_mut()
+                            .zip(&mut styled_lines)
+                            .skip(usize::from(after_list_marker))
+                        {
+                            plain.insert_str(0, &rails);
+                            styled.spans.insert(0, Span::styled(rails.clone(), style));
+                        }
+                        for link in &mut hyperlinks {
+                            link.column_range.start += indent;
+                            link.column_range.end += indent;
+                        }
+                    }
                     self.buffers.table_replaces.push(TableReplace {
                         lines,
                         styled_lines,
                         range: state.range,
+                        after_list_marker,
                         line_source_offsets,
                         hyperlinks,
                         cell_copies,
@@ -1365,8 +1810,12 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             }
             _ => {}
         }
+        if matches!(tag_end, TagEnd::Item) {
+            (self.item_marker_end, self.compact_body) =
+                self.parent_markers.pop().unwrap_or_default();
+        }
         if matches!(&tag_end, TagEnd::BlockQuote(_)) {
-            self.bq_depth = self.bq_depth.saturating_sub(1);
+            self.quote_markers.pop();
         }
 
         // Record checkpoint at depth=0 block boundaries
@@ -1507,15 +1956,19 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         }
     }
 
-    /// Scan a prose `Event::Text` source range for HTML character entity references (`&lt;`, `&gt;`, `&amp;`, numeric, …).
-    /// Code spans and fenced blocks never reach here, so entities inside code stay literal.
-    /// Panic-safety: pulldown-cmark guarantees `range` is a valid sub-slice of `self.text`.
-    fn scan_inline_html_entities(&mut self, range: &Range<usize>) {
-        let Some(slice) = self.text.get(range.clone()) else {
-            debug_assert!(false, "pulldown-cmark text range out of bounds");
+    fn scan_prose(&mut self, range: &Range<usize>) {
+        // The parser drops a leading escape from the text range, but merging
+        // adjacent text events includes interior escapes in the source span.
+        let start = if range.start > 0 && self.text.as_bytes().get(range.start - 1) == Some(&b'\\')
+        {
+            range.start - 1
+        } else {
+            range.start
+        };
+        let Some(slice) = self.text.get(start..range.end) else {
             return;
         };
-        if !slice.contains('&') {
+        if !slice.contains(['&', '\\']) {
             return;
         }
         // Longest HTML5 named entity reference (`&CounterClockwiseContourIntegral;`) is 33 bytes including the leading `&` and trailing `;`
@@ -1524,6 +1977,16 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         let bytes = slice.as_bytes();
         let mut i = 0;
         while let Some(&b) = bytes.get(i) {
+            if b == b'\\' && bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) {
+                let abs = start + i..start + i + 1;
+                self.buffers.transforms.push(Transform {
+                    range: abs,
+                    to: String::new(),
+                    force: false,
+                });
+                i += 2;
+                continue;
+            }
             if b != b'&' {
                 i += 1;
                 continue;
@@ -1547,7 +2010,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 && let Some(entity) = slice.get(i..=end)
                 && let Some(decoded) = decode_html_entity(entity)
             {
-                let abs = (range.start + i)..(range.start + end + 1);
+                let abs = (start + i)..(start + end + 1);
                 // An earlier scan (e.g. `\(...\)` math) may have already claimed these bytes with its own transform.
                 // Overlapping transforms would each emit their replacement, so leave the entity to the existing one
                 let overlaps = self
@@ -1570,6 +2033,26 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         }
     }
 
+    // A block replacement repeats the rails on its visual rows.
+    // Preserve any preceding text or list marker on the opening line.
+    fn block_quote_rails(&mut self, range: &mut Range<usize>) -> String {
+        if self.quote_markers.is_empty() {
+            return String::new();
+        }
+        let line_start = self.text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+        let prefix = &self.text[line_start..range.start];
+        if prefix.contains('>') && prefix.bytes().all(|b| matches!(b, b'>' | b' ' | b'\t')) {
+            self.hidden_quote_prefixes.push(line_start..range.start);
+            range.start = line_start;
+        }
+        let indent = prefix.len() - prefix.trim_start_matches([' ', '\t']).len();
+        format!(
+            "{}{}",
+            &prefix[..indent],
+            "│ ".repeat(self.quote_markers.len())
+        )
+    }
+
     /// Push a pretty-mode block replacement rendering `latex_src` as display math over `range`.
     /// Reuses the table block-replacement machinery: pre-rendered styled lines that substitute the source range in pretty mode only.
     /// Raw mode keeps showing the TeX source.
@@ -1584,6 +2067,24 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         // Without it, a batch render emits an extra blank line after the block (the source newline) that the streaming checkpoint+tail path does not
         // That breaks render convergence
         let mut range = range;
+        let before = &self.text[..range.start];
+        let after_list_marker = self.item_marker_end.is_some_and(|end| {
+            self.text.get(end..range.start).is_some_and(|gap| {
+                gap.bytes().enumerate().all(|(i, b)| {
+                    matches!(b, b' ' | b'\t')
+                        || (b == b'>' && self.quote_markers.contains(&(end + i)))
+                })
+            })
+        });
+        let (rails, indent) = if after_list_marker {
+            (self.container_prefix(), 0)
+        } else {
+            let rails = self.block_quote_rails(&mut range);
+            if range.start == before.len() {
+                range.start = before.trim_end_matches([' ', '\t']).len();
+            }
+            (rails, 2)
+        };
         if self
             .text
             .get(range.end..)
@@ -1607,9 +2108,22 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         let mut styled_lines = Vec::with_capacity(rendered.len());
         let mut line_source_offsets = Vec::with_capacity(rendered.len());
         for (i, line) in rendered.iter().enumerate() {
-            let text = format!("  {line}");
-            styled_lines.push(Line::from(Span::styled(text.clone(), style)));
-            lines.push(text);
+            let join = after_list_marker && i == 0;
+            let mut plain = if join {
+                line.clone()
+            } else {
+                format!("{:indent$}{line}", "")
+            };
+            let mut styled = Line::from(Span::styled(plain.clone(), style));
+            if !join && !rails.is_empty() {
+                plain.insert_str(0, &rails);
+                styled.spans.insert(
+                    0,
+                    Span::styled(rails.clone(), self.ms.blockquote_outer.style_into()),
+                );
+            }
+            styled_lines.push(styled);
+            lines.push(plain);
             // Best-effort scroll mapping: the i-th rendered line maps to the i-th content line of the block (clamped to its source lines)
             line_source_offsets.push((i + 1).min(src_newlines));
         }
@@ -1617,6 +2131,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             lines,
             styled_lines,
             range,
+            after_list_marker,
             line_source_offsets,
             hyperlinks: Vec::new(),
             cell_copies: Vec::new(),
@@ -1626,9 +2141,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
     }
 
     /// Format a buffered table into lines with box-drawing borders.
-    fn format_table(&self, state: &TableState) -> FormattedTable {
+    fn format_table(&self, state: &TableState, indent: usize) -> FormattedTable {
         let borders = TableBorders::BOX;
-        let padding = 1;
+        let mut padding = 1;
 
         // Style already adapted, no need to call adapt_style again
         let border_style: ratatui::style::Style = self.ms.rule.style_into().dim();
@@ -1665,8 +2180,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         // Constrain column widths to fit within max_table_width if set.
         // = num_cols * (2 * padding + 1) + sum(col_width) + 2 - 1
         if let Some(max_width) = self.max_table_width {
+            let max_width = max_width.saturating_sub(indent).max(1);
             let overhead = num_cols * (2 * padding + 1) + 1; // borders + padding
-            let content_budget = max_width.saturating_sub(overhead);
+            let mut content_budget = max_width.saturating_sub(overhead);
             let total_content: usize = col_widths.iter().sum();
 
             if total_content > content_budget && total_content > 0 {
@@ -1704,15 +2220,65 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 let min_total: usize = min_col_widths.iter().sum();
                 let hard_total: usize = hard_floors.iter().sum();
 
-                // Grow from the word minimums toward natural widths when the word minimums fit the budget
-                // Otherwise restart from the grapheme floors
-                // When even the grapheme floors cannot fit, keep the word minimums: downstream clipping remains the safety net
-                let (base_widths, target_widths) =
-                    if min_total > content_budget && hard_total <= content_budget {
-                        (hard_floors, min_col_widths)
-                    } else {
-                        (min_col_widths, col_widths.clone())
-                    };
+                // A box grid cannot wrap after layout. Switch to labelled fields before
+                // a narrow viewport can silently clip the rightmost columns.
+                if hard_total > content_budget {
+                    return self.format_table_records(state, max_width);
+                }
+
+                // Spend gutters on heading text before breaking words.
+                let heading_budget: usize = hard_floors
+                    .iter()
+                    .zip(&state.header)
+                    .map(|(&floor, cell)| floor.max(unicode_display_width(&cell.plain_text())))
+                    .sum();
+                let compact_budget = content_budget + num_cols * 2;
+                // If even a compact grid breaks words, avoid single-letter columns.
+                if heading_budget <= content_budget
+                    && min_total > compact_budget
+                    && content_budget < num_cols * 2
+                {
+                    return self.format_table_records(state, max_width);
+                }
+                if heading_budget > content_budget
+                    || (min_total > content_budget && min_total <= compact_budget)
+                {
+                    // Below two text cells plus two gutters and a separator per
+                    // column, splitting headings makes the grid read vertically.
+                    if heading_budget > compact_budget && max_width / num_cols < 5 {
+                        return self.format_table_records(state, max_width);
+                    }
+                    padding = 0;
+                    content_budget = compact_budget;
+                }
+
+                let (mut base_widths, target_widths) = if min_total > content_budget {
+                    (hard_floors, min_col_widths)
+                } else {
+                    (min_col_widths, col_widths.clone())
+                };
+                // Reserve space for one or two heading rows before distributing
+                // extra cells to long body identifiers.
+                let heading_rows = if heading_budget <= content_budget {
+                    1
+                } else {
+                    2
+                };
+                let mut with_headers = base_widths.clone();
+                for ((width, &target), header) in with_headers
+                    .iter_mut()
+                    .zip(&target_widths)
+                    .zip(&state.header)
+                {
+                    *width = (*width).max(
+                        unicode_display_width(&header.plain_text())
+                            .div_ceil(heading_rows)
+                            .min(target),
+                    );
+                }
+                if with_headers.iter().sum::<usize>() <= content_budget {
+                    base_widths = with_headers;
+                }
                 let base_total: usize = base_widths.iter().sum();
                 let extra_budget = content_budget.saturating_sub(base_total);
 
@@ -1808,7 +2374,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     &col_widths,
                     &alignments,
                     padding,
-                    borders.v(),
+                    Some(borders.v()),
                     border_style,
                     true,
                 );
@@ -1848,7 +2414,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     &col_widths,
                     &alignments,
                     padding,
-                    borders.v(),
+                    Some(borders.v()),
                     border_style,
                     false,
                 );
@@ -1904,12 +2470,65 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         }
     }
 
+    fn format_table_records(&self, state: &TableState, width: usize) -> FormattedTable {
+        let mut out = FormattedTable::default();
+        for row_idx in 0..state.rows.len().max(1) {
+            let row = state.rows.get(row_idx);
+            let source = if row.is_some() { row_idx + 2 } else { 0 };
+            if row_idx > 0 {
+                out.lines.push(String::new());
+                out.styled_lines.push(Line::default());
+                out.line_source_offsets.push(source);
+            }
+            for (col, header) in state.header.iter().enumerate() {
+                let mut field = header.clone();
+                for span in &mut field.spans {
+                    span.bold = true;
+                }
+                if let Some(value) = row.and_then(|cells| cells.get(col)) {
+                    if !field.spans.is_empty() {
+                        field.spans.push(crate::buffers::CellSpan::new(
+                            ": ".into(),
+                            false,
+                            false,
+                            false,
+                            false,
+                            None,
+                        ));
+                    }
+                    field.spans.extend_from_slice(&value.spans);
+                }
+                let (plain, styled, links, _) = self.format_styled_content_lines(
+                    &[field],
+                    &[width.max(1)],
+                    &[],
+                    0,
+                    None,
+                    Default::default(),
+                    false,
+                );
+                for mut link in links {
+                    link.line_offset += out.lines.len();
+                    out.hyperlinks.push(link);
+                }
+                out.line_source_offsets
+                    .extend(std::iter::repeat_n(source, plain.len()));
+                out.lines.extend(plain);
+                out.styled_lines.extend(styled);
+            }
+        }
+        out
+    }
+
     /// Word-wrap a cell's plain text into lines of at most `width` display columns.
     /// Returns visual lines plus the exact omitted gap at each wrap (never empty).
-    /// It never breaks mid-word.
+    /// Oversized words split only between grapheme clusters.
     pub(crate) fn wrap_cell_text_joins(text: &str, width: usize) -> (Vec<String>, Vec<CellJoin>) {
         let lines = if width == 0 {
             vec![String::new()]
+        } else if !text.contains(['\n', '\r']) && unicode_display_width(text) <= width {
+            // textwrap adds individual character widths, overcounting joined emoji.
+            vec![text.to_owned()]
         } else {
             let opts = textwrap::Options::new(width)
                 .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit)
@@ -1926,6 +2545,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 // An unbreakable word survived textwrap wider than the column
                 // break_words is off, and textwrap's char-based emergency split can tear grapheme clusters
                 // Hard-split on grapheme boundaries using the same display-width model as the table formatter
+                let first_piece = lines.len();
                 let mut piece = String::new();
                 let mut piece_width = 0usize;
                 for grapheme in line.graphemes(true) {
@@ -1936,6 +2556,23 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     }
                     piece.push_str(grapheme);
                     piece_width = piece_width.saturating_add(grapheme_width);
+                }
+                // Balance the last split within this word, without borrowing
+                // from an earlier word or separating combining characters.
+                if lines.len() > first_piece
+                    && piece.graphemes(true).count() == 1
+                    && let Some(previous) = lines.last_mut()
+                {
+                    let count = previous.graphemes(true).count();
+                    if count >= 3
+                        && let Some((at, _)) =
+                            previous.grapheme_indices(true).nth(count.div_ceil(2))
+                        && let Some(tail) = previous.get(at..)
+                        && unicode_display_width(tail) + piece_width <= width
+                    {
+                        piece.insert_str(0, tail);
+                        previous.truncate(at);
+                    }
                 }
                 if !piece.is_empty() {
                     lines.push(piece);
@@ -1961,7 +2598,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         col_widths: &[usize],
         alignments: &[pulldown_cmark::Alignment],
         padding: usize,
-        v: char,
+        vertical: Option<char>,
         border_style: ratatui::style::Style,
         is_header: bool,
     ) -> (
@@ -1998,9 +2635,11 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             // Running display column on this visual line; used to record hyperlink column ranges in the table-local coordinate system
             let mut display_col: usize = 0;
 
-            plain.push(v);
-            spans.push(Span::styled(v.to_string(), border_style));
-            display_col += unicode_display_width(&v.to_string());
+            if let Some(v) = vertical {
+                plain.push(v);
+                spans.push(Span::styled(v.to_string(), border_style));
+                display_col += unicode_display_width(&v.to_string());
+            }
 
             for (i, width) in col_widths.iter().enumerate() {
                 let cell_line_text = wrapped_cells
@@ -2009,7 +2648,11 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                     .map(|s| s.as_str())
                     .unwrap_or("");
                 let cell_line_width = unicode_display_width(cell_line_text);
-                let total_padding = width.saturating_sub(cell_line_width);
+                let total_padding = if vertical.is_some() {
+                    width.saturating_sub(cell_line_width)
+                } else {
+                    0
+                };
 
                 let alignment = alignments
                     .get(i)
@@ -2125,9 +2768,11 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 display_col += right_space_width;
 
                 // Column separator
-                plain.push(v);
-                spans.push(Span::styled(v.to_string(), border_style));
-                display_col += unicode_display_width(&v.to_string());
+                if let Some(v) = vertical {
+                    plain.push(v);
+                    spans.push(Span::styled(v.to_string(), border_style));
+                    display_col += unicode_display_width(&v.to_string());
+                }
             }
 
             all_plains.push(plain);

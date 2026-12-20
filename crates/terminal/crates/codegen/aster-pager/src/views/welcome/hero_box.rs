@@ -576,7 +576,7 @@ fn render_hero_changelog(
 
 /// Word-wrap `text` into lines no wider than `width` columns.
 /// A single word longer than `width` becomes its own (over-wide) line; the renderer clips it.
-fn wrap_lines(text: &str, width: u16) -> Vec<String> {
+pub(super) fn wrap_lines(text: &str, width: u16) -> Vec<String> {
     use unicode_width::UnicodeWidthStr;
 
     let w = width as usize;

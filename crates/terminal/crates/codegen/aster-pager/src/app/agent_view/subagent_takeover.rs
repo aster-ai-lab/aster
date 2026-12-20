@@ -74,6 +74,7 @@ impl AgentView {
     /// See [`crate::app::subagent::evict_finished_child_view`] for rationale and guards.
     /// All close sites route through here.
     pub(crate) fn close_subagent_fullscreen(&mut self) {
+        self.hit_subagent_frame_close.clear();
         if let Some(child_sid) = self.active_subagent.take() {
             let _ = crate::app::subagent::evict_finished_child_view(self, &child_sid);
         }
@@ -124,6 +125,7 @@ impl AgentView {
                 .saturating_sub(layout_cfg.eff_outer_vpad(compact_viewport) * 2),
         };
         if padded.width < 10 || padded.height < 5 {
+            self.hit_subagent_frame_close.clear();
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }
         let border_color = theme.selection_border;
@@ -135,6 +137,7 @@ impl AgentView {
         ) {
             Some(f) => f,
             None => {
+                self.hit_subagent_frame_close.clear();
                 return (None, crate::terminal::overlay::clear().map(Into::into));
             }
         };

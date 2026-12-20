@@ -327,6 +327,16 @@ fn representative_events() -> Vec<EventCase> {
             json!("failed"),
         ),
         case(
+            "completion_gate_continued",
+            AgentEvent::CompletionGateContinued {
+                turn: 2,
+                observation_digests: vec!["observed".into()],
+                gate_continuation_count: 1,
+            },
+            "gate_continuation_count",
+            json!(1),
+        ),
+        case(
             "run_close_blocked",
             AgentEvent::RunCloseBlocked {
                 message: "Run cleanup failed and its permit is still held".into(),

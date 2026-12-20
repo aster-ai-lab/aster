@@ -181,6 +181,8 @@ mod header_tests;
 mod rewind;
 mod role;
 pub(crate) use role::{AgentRole, ChildLink, ComposerRoute, ViewSurface};
+#[cfg(test)]
+mod modal_footer_tests;
 mod selection;
 mod session;
 mod session_mode;
@@ -1229,6 +1231,7 @@ pub struct AgentView {
     /// Tuple of (message, remaining_ticks). Decremented each tick, removed at 0.
     /// Does **not** carry sticky status banners; see [`Self::sticky_toast`].
     pub(crate) toast: Option<(String, u8)>,
+    pub(crate) image_copy_rx: Option<std::sync::mpsc::Receiver<bool>>,
     /// Single-slot ephemeral tip shown in the banner rect above the prompt.
     /// Unlike `toast`, survives typing; cleared by TTL, any prompt-box submit (prompt/interject/bash/feedback/remember), or explicit clear.
     /// Show via `show_ephemeral_tip` (renderability-gated), never `.show()`.
@@ -1724,7 +1727,7 @@ fn overlay_action_to_outcome(action: crate::views::overlay::OverlayAction) -> In
         OverlayAction::FocusPrompt => InputOutcome::Action(Action::FocusPrompt),
     }
 }
-/// Paint the open slash menu above `prompt_rect`. Returns the panel rect for hit-testing.
+/// Paint the open slash menu above `prompt_rect`. Keep the panel and row geometry from the same paint.
 /// The welcome screen has no agent dropdown host; a failed session create returns there with the
 /// draft, and without this paint the menu that `/` just opened vanishes on the next frame.
 pub(crate) fn paint_slash_dropdown_above_prompt(
@@ -1735,20 +1738,24 @@ pub(crate) fn paint_slash_dropdown_above_prompt(
     theme: &Theme,
     layout_cfg: &crate::appearance::LayoutConfig,
     compact: bool,
-) -> Option<Rect> {
+) -> Option<(
+    DropdownChrome,
+    crate::views::slash_dropdown::RenderedDropdown,
+)> {
     if prompt.file_search_visible() || !prompt.slash_open() {
         return None;
     }
     use crate::views::slash_dropdown::{desired_item_rows, render_dropdown as render_slash};
     let snap = prompt.slash_snapshot();
-    let items_width = dropdown_items_width(prompt_rect);
+    let items_width =
+        dropdown_items_area(prompt_rect, dropdown_panel_area(area, layout_cfg, compact)).width;
     let item_rows = desired_item_rows(&snap.matches, items_width);
     let (provider_tabs, provider_tab) = prompt.slash_model_provider_tabs();
     let tab_row = u16::from(provider_tabs.len() > 1);
     if item_rows == 0 {
         return None;
     }
-    let chrome = render_dropdown_chrome(
+    let mut chrome = render_dropdown_chrome(
         buf,
         snap.matches.len(),
         item_rows.saturating_add(tab_row),
@@ -1760,16 +1767,53 @@ pub(crate) fn paint_slash_dropdown_above_prompt(
         false,
         theme,
     )?;
-    let (_tab_rects, items) = crate::views::slash_dropdown::split_provider_tab_row(
+    let (tab_rects, items) = crate::views::slash_dropdown::split_provider_tab_row(
         buf,
         chrome.items,
         &provider_tabs,
         provider_tab,
         theme,
     );
-    let _hit = render_slash(buf, items, &snap, prompt.slash_hovered(), theme);
-    Some(chrome.panel)
+    chrome.items = items;
+    let mut hit = render_slash(buf, items, &snap, prompt.slash_hovered(), theme);
+    hit.provider_tab_rects = tab_rects;
+    Some((chrome, hit))
 }
+fn dropdown_panel_area(
+    area: Rect,
+    layout_cfg: &crate::appearance::LayoutConfig,
+    compact: bool,
+) -> Rect {
+    let embedded = crate::views::modal_window::embedded();
+    let (hpad_left, hpad_right) = if embedded {
+        (0, 0)
+    } else {
+        (
+            layout_cfg.eff_hpad_left(compact),
+            layout_cfg.eff_hpad_right(compact),
+        )
+    };
+    let panel_x = area.x.saturating_add(hpad_left);
+    let panel_width = area.width.saturating_sub(hpad_left + hpad_right);
+    Rect {
+        x: panel_x,
+        width: panel_width,
+        ..area
+    }
+}
+
+// A full-width welcome prompt can extend past the inset panel. Keep the
+// scrollbar in the same rectangle that intercepts clicks.
+fn dropdown_items_area(prompt: Rect, panel: Rect) -> Rect {
+    let inset = dropdown_content_inset();
+    Rect {
+        x: prompt.x.saturating_add(inset),
+        width: prompt.width.saturating_sub(inset),
+        ..panel
+    }
+    .intersection(panel)
+}
+
 /// Render dropdown chrome (borders, count hint) anchored to the prompt and return the inner items area. Returns `None` when geometry doesn't fit.
 /// `below = false` anchors the panel *above* the prompt (full-TUI default); `below = true` anchors it *below* the prompt (minimal mode, common CLI style, to reduce layout shift).
 /// Shared by slash dropdown and completion dropdown to avoid duplicated chrome code.
@@ -1805,16 +1849,9 @@ pub(crate) fn render_dropdown_chrome(
         (bottom.saturating_sub(panel_height - 1), bottom)
     };
     let embedded = crate::views::modal_window::embedded();
-    let (hpad_left, hpad_right) = if embedded {
-        (0, 0)
-    } else {
-        (
-            layout_cfg.eff_hpad_left(compact),
-            layout_cfg.eff_hpad_right(compact),
-        )
-    };
-    let panel_x = area.x + hpad_left;
-    let panel_width = area.width.saturating_sub(hpad_left + hpad_right);
+    let panel = dropdown_panel_area(area, layout_cfg, compact);
+    let panel_x = panel.x;
+    let panel_width = panel.width;
     if top_border_y >= bottom_border_y || panel_width <= 4 {
         return None;
     }
@@ -1839,11 +1876,8 @@ pub(crate) fn render_dropdown_chrome(
         let divider_style = Style::default().fg(theme.gray_dim).bg(reset);
         let divider = Line::styled("\u{2500}".repeat(panel_width as usize), divider_style);
         buf.set_line_safe(panel_x, top_border_y, &divider, panel_width);
-        let footer = "\u{2191}/\u{2193} navigate \u{00b7} enter confirm \u{00b7} esc cancel";
-        let footer_line = Line::styled(
-            footer.to_string(),
-            Style::default().fg(theme.gray_dim).bg(reset),
-        );
+        let footer = crate::minimal_api::picker_footer(panel_width.saturating_sub(1));
+        let footer_line = Line::styled(footer, Style::default().fg(theme.gray_dim).bg(reset));
         buf.set_line_safe(
             panel_x + 1,
             bottom_border_y,
@@ -1869,16 +1903,15 @@ pub(crate) fn render_dropdown_chrome(
             buf.set_line_safe(hint_x, top_border_y, &hint_line, hint_w);
         }
     }
-    let content_inset = dropdown_content_inset();
-    let items_x = layout_prompt.x + content_inset;
-    let items_width = layout_prompt.width.saturating_sub(content_inset);
     Some(DropdownChrome {
-        items: Rect {
-            x: items_x,
-            y: top_border_y + 1,
-            height: panel_height - 2,
-            width: items_width,
-        },
+        items: dropdown_items_area(
+            layout_prompt,
+            Rect {
+                y: top_border_y + 1,
+                height: panel_height - 2,
+                ..panel_area
+            },
+        ),
         panel: panel_area,
     })
 }

@@ -538,7 +538,7 @@ fn render_bottom_bar(
             .fg(style.input_bar_prompt_fg)
             .bg(style.input_bar_bg);
         let label_line = Line::from(Span::styled(label, label_style));
-        let label_w = label.len() as u16;
+        let label_w = (label.len() as u16).min(area.width);
         buf.set_line_safe(area.x, area.y, &label_line, label_w);
 
         // Textarea fills the rest. Multi-line for comment mode.
@@ -553,21 +553,35 @@ fn render_bottom_bar(
         }
     } else if let Some(matcher) = state.matcher() {
         // Accepted matcher: right-aligned, dim
-        let mode_word = match matcher.mode {
-            super::state::MatchMode::Filter => "filter",
-            super::state::MatchMode::Search => "search",
+        use crate::render::line_utils::truncate_str;
+        use unicode_width::UnicodeWidthStr;
+
+        let (full, short) = match matcher.mode {
+            super::state::MatchMode::Filter => ("filter: ", "f:"),
+            super::state::MatchMode::Search => ("search: ", "/"),
         };
-        let status = format!("[{}: {}]  ", mode_word, matcher.query());
-        let status_w = status.len() as u16;
+        let width = usize::from(area.width);
+        let query = matcher.query();
+        let prefix = if full.len() + query.width() + 2 <= width {
+            full
+        } else {
+            short
+        };
+        let status = if width > prefix.len() + 2 {
+            let text = truncate_str(query, width - prefix.len() - 2);
+            format!("[{prefix}{text}]")
+        } else {
+            truncate_str(query, width)
+        };
         let dim_style = Style::default()
             .fg(style.input_bar_text_fg)
             .bg(style.input_bar_bg)
             .add_modifier(Modifier::DIM);
 
-        // Right-align.
-        let x = area.x.saturating_add(area.width.saturating_sub(status_w));
         let status_line = Line::from(Span::styled(status, dim_style));
-        buf.set_line_safe(x, area.y, &status_line, area.width);
+        let free = area.width.saturating_sub(status_line.width() as u16);
+        let x = area.x + free.saturating_sub(2);
+        buf.set_line_safe(x, area.y, &status_line, area.right() - x);
     }
 }
 

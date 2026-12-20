@@ -5069,6 +5069,26 @@
     }
 
     #[test]
+    fn short_ghost_replaces_the_entire_followup_placeholder() {
+        let _guard = crate::theme::cache::pin_theme();
+        let style = followup_composer_style();
+        let area = Rect::new(0, 0, 40, 3);
+        let mut completion = PromptWidget::new();
+        completion.set_ghost_text(Some("ok".into()));
+        for (mut pw, text) in [
+            (completion, "ok"),
+            (widget_with_prompt_suggestion("继续"), "继续"),
+        ] {
+            let mut buf = Buffer::empty(area);
+            pw.draw(&mut buf, area, None, &style, None, None);
+            let line = buf_text_at(&buf, 0, 40, 1);
+            // A wide glyph occupies a second buffer cell.
+            let lead = crate::glyphs::composer_lead_arrow();
+            assert_eq!(line.replace(' ', ""), format!("{lead}{text}").replace(' ', ""));
+        }
+    }
+
+    #[test]
     fn borderless_followup_composer_pads_submit_arrow_and_placeholder_inside_fill() {
         let _guard = crate::theme::cache::pin_theme();
         let theme = Theme::current();
@@ -5131,6 +5151,22 @@
         let bottom_cell = buf.cell((2, 2)).expect("bottom pad cell");
         assert_eq!(bottom_cell.symbol(), " ");
         assert_eq!(bottom_cell.bg, theme.bg_light);
+    }
+
+    #[test]
+    fn single_row_borderless_prompt_keeps_draft_inside_its_slot() {
+        let style = followup_composer_style();
+        let info = PromptInfo {
+            model_name: "test-model",
+            ..Default::default()
+        };
+        let mut prompt = PromptWidget::new();
+        let area = Rect::new(0, 6, 40, 1);
+        let mut buf = Buffer::empty(area);
+        prompt.draw(&mut buf, area, None, &style, Some(&info), None);
+        let row = buf_text_at(&buf, 0, 40, 6);
+        assert!(row.contains("Add a follow-up"), "{row}");
+        assert!(!row.contains("test-model"));
     }
 
     #[test]

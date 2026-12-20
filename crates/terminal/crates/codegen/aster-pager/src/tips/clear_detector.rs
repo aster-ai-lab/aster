@@ -26,7 +26,7 @@ const FIRE_RESIDUE_LEN: usize = 5;
 /// Undo chord for the tip copy: always `ctrl+z`.
 /// Most macOS terminals capture Cmd by default and don't forward Cmd+Z to a raw-mode TUI, so Ctrl+Z is the chord delivered on every platform.
 /// The label is still derived from the real binding (not a literal): [`crate::input::key::is_undo_key`] accepts it, so it can't drift.
-fn undo_chord_label() -> String {
+pub(super) fn undo_chord_label() -> String {
     KeyShortcut::new(KeyCode::Char('z'), KeyModifiers::CONTROL)
         .display()
         .to_ascii_lowercase()

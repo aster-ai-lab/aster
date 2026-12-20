@@ -9,6 +9,15 @@ pub fn prompt_inset(compact: bool) -> u16 {
     if compact { 0 } else { 2 }
 }
 
+// Keep room for the prompt chrome and text, or a menu label plus [x].
+fn fit_inset(inset: u16, width: u16) -> u16 {
+    inset.min(width.saturating_sub(8) / 2)
+}
+
+pub(super) fn menu_inset(compact: bool, width: u16) -> u16 {
+    fit_inset(prompt_inset(compact), width)
+}
+
 fn prompt_area_inset(compact: bool) -> u16 {
     if compact {
         super::PROMPT_GUTTER
@@ -45,7 +54,7 @@ pub fn desired_prompt_height(
     compact: bool,
     max_height: u16,
 ) -> u16 {
-    let inset = prompt_area_inset(compact);
+    let inset = fit_inset(prompt_area_inset(compact), content_width);
     // Focus only tints, never changes the row count
     let style = prompt_style(WelcomePromptFocus::Focused, compact);
     prompt.desired_height(
@@ -70,7 +79,7 @@ pub fn render_prompt(
 ) {
     let style = prompt_style(focus, compact);
 
-    let inset = prompt_area_inset(compact);
+    let inset = fit_inset(prompt_area_inset(compact), area.width);
     let inset_area = Rect {
         x: area.x + inset,
         y: area.y,

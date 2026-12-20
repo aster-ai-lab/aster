@@ -1581,6 +1581,20 @@ mod queue_edit_routing_tests {
 
     /// Composer interject carries pasted images on the action: no "not supported" toast, and the composer image list is drained.
     #[test]
+    fn interject_key_preserves_special_drafts() {
+        use crate::app::agent_view::PromptInputMode;
+        for mode in [PromptInputMode::Bash, PromptInputMode::Remember] {
+            let mut agent = make_running_agent();
+            agent.prompt_input_mode = mode;
+            agent.prompt.set_text("private draft");
+            let result = agent.handle_prompt_key_for_test(&force_interject_key());
+            assert!(matches!(result, InputOutcome::Changed));
+            assert_eq!(agent.prompt.text(), "private draft");
+            assert_eq!(agent.prompt_input_mode, mode);
+        }
+    }
+
+    #[test]
     fn interject_key_normal_mode_carries_composer_images() {
         let mut agent = make_running_agent();
         agent.prompt.set_text("look at this");

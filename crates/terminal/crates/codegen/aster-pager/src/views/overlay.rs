@@ -154,3 +154,7 @@ pub fn handle_overlay_nav_key(state: &mut OverlayState, key: &KeyEvent) -> Optio
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_tests.rs"]
+mod tests;

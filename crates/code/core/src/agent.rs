@@ -640,6 +640,14 @@ pub enum AgentEvent {
         meta: Option<crate::llm::LlmResponseMeta>,
     },
 
+    /// The completion gate requested another model turn for open observations.
+    #[serde(rename = "completion_gate_continued")]
+    CompletionGateContinued {
+        turn: usize,
+        observation_digests: Vec<String>,
+        gate_continuation_count: u32,
+    },
+
     /// Error occurred
     #[serde(rename = "error")]
     Error { message: String },

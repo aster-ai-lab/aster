@@ -186,7 +186,9 @@ impl AgentView {
                 return Some(outcome);
             }
             if let Event::Mouse(mouse) = ev {
-                use crate::views::modal_window::{ModalWindowOutcome, handle_modal_mouse};
+                use crate::views::modal_window::{
+                    ModalWindowOutcome, footer_key, handle_modal_mouse,
+                };
                 use crate::views::workflows::shortcut_ids;
 
                 let runs = self.workflow_runs_newest_first();
@@ -200,10 +202,20 @@ impl AgentView {
                     handle_modal_mouse(&mut view.window, mouse.kind, mouse.column, mouse.row);
 
                 let result = match outcome {
-                    ModalWindowOutcome::CloseRequested => {
+                    ModalWindowOutcome::CloseRequested
+                    | ModalWindowOutcome::ShortcutActivated(shortcut_ids::CLOSE) => {
                         // [✗] and click-outside dismiss the overlay. Back to
                         // the run list is Left / Tab / the Runs shortcut.
                         self.show_workflows = false;
+                        InputOutcome::Changed
+                    }
+                    ModalWindowOutcome::ShortcutActivated(shortcut_ids::AGENT) => {
+                        if let Some(run) = view.detail_run(&runs)
+                            && let Some(agent_id) =
+                                transcript_target(run, view.selected_phase_name.as_deref())
+                        {
+                            self.open_subagent_fullscreen(agent_id);
+                        }
                         InputOutcome::Changed
                     }
                     ModalWindowOutcome::ShortcutActivated(shortcut_ids::OPEN) => {
@@ -218,6 +230,14 @@ impl AgentView {
                         view.detail_run_id = None;
                         view.phase_pinned = false;
                         InputOutcome::Changed
+                    }
+                    ModalWindowOutcome::ShortcutActivated(
+                        id @ (footer_key::UP | footer_key::DOWN),
+                    ) => {
+                        if let Some(key) = footer_key::event(id) {
+                            return self.handle_workflows_overlay_input(&Event::Key(key));
+                        }
+                        InputOutcome::Unchanged
                     }
                     ModalWindowOutcome::ShortcutActivated(id) => {
                         let op = match id {

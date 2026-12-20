@@ -19,6 +19,7 @@ pub fn parser_options() -> Options {
     Options::ENABLE_GFM
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_MATH
+        | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_TABLES
 }
@@ -27,9 +28,20 @@ pub fn parser_options() -> Options {
 ///
 /// Prefer this over `Parser::new_ext(...).into_offset_iter()` so analysis and rendering agree on what counts as strikethrough.
 pub fn offset_events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    offset_events_with_references(text, |_| {})
+}
+
+/// Visit the parser's resolved reference definitions before reading events.
+/// This allows renderers to style definitions without a second parse.
+pub fn offset_events_with_references<'a>(
+    text: &'a str,
+    visit: impl FnOnce(&pulldown_cmark::RefDefs<'_>),
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> {
+    let parser = Parser::new_ext(text, parser_options());
+    visit(parser.reference_definitions());
     DoubleTildeOnlyStrike {
         text,
-        events: Parser::new_ext(text, parser_options()).into_offset_iter(),
+        events: parser.into_offset_iter(),
     }
 }
 

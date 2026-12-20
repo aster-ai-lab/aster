@@ -721,10 +721,15 @@ impl Completion for LiveCompletion {
             }
             if request.messages.len() == 1 && request.messages[0].starts_with("user\n") {
                 if let Some(surface) = &surface {
-                    if let Some(args) = surface
-                        .agent
-                        .fact_auto_delegation_args(&split_folded_message(&request.messages[0]).1)
-                    {
+                    let has_unsettled_changes = !surface
+                        .ledger
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .is_empty();
+                    if let Some(args) = surface.agent.fact_auto_delegation_args(
+                        &split_folded_message(&request.messages[0]).1,
+                        has_unsettled_changes,
+                    ) {
                         let needs_confirmation =
                             confirmation_parked(&policy, Some(surface), "task", &args).await;
                         return Ok(ModelDecision::Tool {

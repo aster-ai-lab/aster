@@ -1360,3 +1360,151 @@ fn elicitation_shift_tab_walks_fields_backwards() {
         assert_eq!(ev.field_cursor(), 0);
     }
 }
+
+#[test]
+fn short_elicitation_routes_clicks_to_the_painted_field_and_actions() {
+    use crate::views::elicitation_view::{ElicitHit, ElicitationFocus, render_elicitation_view};
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    for target in [ElicitHit::Field(1), ElicitHit::Accept, ElicitHit::Decline] {
+        let mut agent = make_agent();
+        open_two_field_elicitation(&mut agent);
+        let area = Rect::new(1, 1, 22, 6);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 24, 8));
+        render_elicitation_view(
+            &mut buffer,
+            area,
+            agent.elicitation_view.as_mut().unwrap(),
+            &crate::theme::Theme::default(),
+            true,
+            Some(&mut agent.elicit_hits),
+        );
+        let (_, rect) = agent
+            .elicit_hits
+            .iter()
+            .find(|(hit, _)| *hit == target)
+            .unwrap();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: rect.x + rect.width / 2,
+            row: rect.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        let _ = agent.handle_elicitation_mouse(&click);
+        match target {
+            ElicitHit::Field(index) => {
+                let view = agent.elicitation_view.as_ref().unwrap();
+                assert_eq!(view.focus, ElicitationFocus::Editing);
+                assert_eq!(view.form().unwrap().field_cursor, index);
+            }
+            ElicitHit::Accept => {
+                let view = agent.elicitation_view.as_ref().unwrap();
+                assert!(view.form().unwrap().fields[0].error.is_some());
+            }
+            ElicitHit::Decline => assert!(agent.elicitation_view.is_none()),
+            ElicitHit::Option { .. } => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn parked_elicitation_processes_the_first_click_on_a_visible_field() {
+    use crate::views::elicitation_view::{ElicitHit, ElicitationFocus, render_elicitation_view};
+    use crossterm::event::{Event, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let mut agent = make_agent();
+    open_two_field_elicitation(&mut agent);
+    agent.park_focused_card();
+    assert_eq!(agent.parked_card(), Some(BlockingCard::McpElicitation));
+    let area = Rect::new(1, 6, 32, 10);
+    agent.pane_areas.prompt = area;
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 34, 17));
+    render_elicitation_view(
+        &mut buffer,
+        area,
+        agent.elicitation_view.as_mut().unwrap(),
+        &crate::theme::Theme::default(),
+        false,
+        Some(&mut agent.elicit_hits),
+    );
+    let (_, rect) = agent
+        .elicit_hits
+        .iter()
+        .find(|(hit, _)| *hit == ElicitHit::Field(1))
+        .unwrap();
+    let mut mouse = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column: rect.x,
+        row: rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    let registry = ActionRegistry::defaults();
+    let _ = agent.handle_input(&Event::Mouse(mouse), &registry);
+    assert!(agent.parked_card().is_some());
+    mouse.kind = MouseEventKind::Down(MouseButton::Left);
+    let _ = agent.handle_input(&Event::Mouse(mouse), &registry);
+    let view = agent.elicitation_view.as_ref().unwrap();
+    assert_eq!(view.focus, ElicitationFocus::Editing);
+    assert_eq!(view.form().unwrap().field_cursor, 1);
+}
+
+#[test]
+fn wheel_over_elicitation_scrolls_only_the_card() {
+    use ratatui::layout::Rect;
+
+    let mut agent = make_agent();
+    open_url_elicitation(&mut agent, None);
+    agent.pane_areas.prompt = Rect::new(1, 6, 32, 10);
+    agent.handle_scroll(2, 8, 8);
+    assert_eq!(agent.elicitation_view.as_ref().unwrap().scroll, 2);
+    agent.handle_scroll(-1, 8, 4);
+    assert_eq!(agent.elicitation_view.as_ref().unwrap().scroll, 2);
+    agent.handle_scroll(-1, 8, 8);
+    assert_eq!(agent.elicitation_view.as_ref().unwrap().scroll, 1);
+}
+
+#[test]
+fn cancelling_a_search_preview_resumes_only_preexisting_live_follow() {
+    use crate::scrollback::block::RenderBlock;
+    use crossterm::event::Event;
+
+    for (live, accepted) in [(true, false), (false, false), (true, true)] {
+        let mut agent = make_agent();
+        let registry = ActionRegistry::defaults();
+        for i in 0..40 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("row {i}")));
+        }
+        agent.scrollback.prepare_layout(80, 8);
+        agent.scrollback.goto_bottom();
+        let bottom = agent.scrollback.scroll_offset();
+        if !live {
+            agent.scrollback.scroll_up(3);
+        }
+        agent.open_scrollback_search(Some("^row 1$"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !agent.poll_scrollback_search() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let preview = agent.scrollback.scroll_offset();
+        assert!(preview < bottom.saturating_sub(3));
+        assert!(!agent.scrollback.is_follow_mode());
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        if accepted {
+            let _ = agent.handle_input(&key(KeyCode::Enter), &registry);
+        }
+        let _ = agent.handle_input(&key(KeyCode::Esc), &registry);
+        assert!(agent.scrollback_search.is_none());
+        if live && !accepted {
+            assert!(agent.scrollback.is_follow_mode());
+            assert_eq!(agent.scrollback.scroll_offset(), bottom);
+        } else {
+            assert!(!agent.scrollback.is_follow_mode());
+            assert_eq!(agent.scrollback.scroll_offset(), preview);
+        }
+    }
+}

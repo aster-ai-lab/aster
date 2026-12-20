@@ -124,7 +124,9 @@ impl AgentView {
     /// `initial_query` (the `/find <word>` argument) is fed through the keystroke path, so a pre-filled search behaves like typing into the bar.
     pub(crate) fn open_scrollback_search(&mut self, initial_query: Option<&str>) {
         if self.set_active_pane(AgentPane::Scrollback, false) {
-            self.scrollback_search = Some(ScrollbackSearchState::open());
+            let mut search = ScrollbackSearchState::open();
+            search.resume_follow_on_cancel = self.scrollback.is_follow_mode();
+            self.scrollback_search = Some(search);
             if let Some(query) = initial_query {
                 self.set_scrollback_search_query(query);
             }
@@ -156,9 +158,15 @@ impl AgentView {
     /// Returns `None` when search isn't open (or, while browsing, for keys that should fall through to normal scrollback handling).
     /// While composing the query the bar is modal and swallows other keys.
     fn handle_scrollback_search_key(&mut self, key: &KeyEvent) -> Option<InputOutcome> {
-        let composing = self.scrollback_search.as_ref()?.is_composing();
+        let search = self.scrollback_search.as_ref()?;
+        let composing = search.is_composing();
         let non_text = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER;
-        if key.code == KeyCode::Esc {
+        if key.code == KeyCode::Esc
+            || (composing && key.code == KeyCode::Enter && search.query().is_empty())
+        {
+            if composing && search.resume_follow_on_cancel && !self.scrollback.is_follow_mode() {
+                self.scrollback.goto_bottom();
+            }
             self.scrollback_search = None;
             return Some(InputOutcome::Changed);
         }
@@ -171,14 +179,8 @@ impl AgentView {
         }
         if composing {
             if key.code == KeyCode::Enter {
-                if self.scrollback_search.as_ref()?.query().is_empty() {
-                    self.scrollback_search = None;
-                } else {
-                    if let Some(search) = self.scrollback_search.as_mut() {
-                        search.accept();
-                    }
-                    self.reveal_current_search_match();
-                }
+                self.scrollback_search.as_mut()?.accept();
+                self.reveal_current_search_match();
                 return Some(InputOutcome::Changed);
             }
             let outcome = self
@@ -1217,6 +1219,12 @@ impl AgentView {
                 .completion_dropdown_scroll(lines.signum() as isize);
             return;
         }
+        if self.blocking_card() == Some(super::BlockingCard::McpElicitation)
+            && self.pane_areas.prompt.contains((col, row).into())
+        {
+            self.scroll_elicitation(lines);
+            return;
+        }
         if self.question_view.is_some() && self.pane_areas.prompt.contains((col, row).into()) {
             if self
                 .inline_prompt_area
@@ -1246,32 +1254,32 @@ impl AgentView {
             .pane_areas
             .hit_test(col, row)
             .unwrap_or(ActivePane::Scrollback);
+        let overflows = |list: &crate::views::list_pane::ListPaneState| {
+            list.total_height() > usize::from(list.viewport_height())
+        };
         match target {
-            ActivePane::Scrollback => {
-                if lines > 0 {
-                    self.scrollback.scroll_down(lines as u16);
-                } else {
-                    self.scrollback.scroll_up((-lines) as u16);
-                }
+            ActivePane::Todo if overflows(&self.todo.list_state) => {
+                return self.todo.handle_scroll(lines, col, row);
             }
-            ActivePane::Todo => {
-                self.todo.handle_scroll(lines, col, row);
+            ActivePane::Queue if overflows(&self.queue.list_state) => {
+                return self.queue.handle_scroll(lines, col, row);
             }
-            ActivePane::Queue => {
-                self.queue.handle_scroll(lines, col, row);
-            }
-            ActivePane::Tasks => {
-                self.tasks.handle_scroll(lines, col, row);
+            ActivePane::Tasks if overflows(&self.tasks.list_state) => {
+                return self.tasks.handle_scroll(lines, col, row);
             }
             ActivePane::Dock => match self.dock_section_at(self.pane_areas.dock, row) {
                 Some(crate::views::dock::Section::Queued) | None => {
-                    self.queue.handle_scroll(lines, col, row);
+                    if overflows(&self.queue.list_state) {
+                        return self.queue.handle_scroll(lines, col, row);
+                    }
                 }
                 Some(section) => {
-                    self.scroll_dock_section(section, lines as isize);
-                    if self.active_pane == ActivePane::Dock {
-                        let items = self.dock_items();
-                        self.dock_cursor = self.dock_cursor.min(items.len().saturating_sub(1));
+                    if self.scroll_dock_section(section, lines as isize) {
+                        if self.active_pane == ActivePane::Dock {
+                            let items = self.dock_items();
+                            self.dock_cursor = self.dock_cursor.min(items.len().saturating_sub(1));
+                        }
+                        return;
                     }
                 }
             },
@@ -1290,14 +1298,18 @@ impl AgentView {
                     row,
                     modifiers: KeyModifiers::NONE,
                 };
-                if !self.prompt.handle_mouse_scroll(&event) {
-                    if lines > 0 {
-                        self.scrollback.scroll_down(lines as u16);
-                    } else {
-                        self.scrollback.scroll_up((-lines) as u16);
-                    }
+                if self.prompt.handle_mouse_scroll(&event) {
+                    return;
                 }
             }
+            _ => {}
+        }
+        // A wheel gesture over a pane with no scroll range belongs to the transcript.
+        let rows = lines.unsigned_abs().min(u32::from(u16::MAX)) as u16;
+        if lines > 0 {
+            self.scrollback.scroll_down(rows);
+        } else if lines < 0 && self.scrollback.scroll_offset() > 0 {
+            self.scrollback.scroll_up(rows);
         }
     }
 }
@@ -1372,6 +1384,33 @@ mod scroll_granularity_tests {
             agent.prompt.suggestions.dropdown.selected, 0,
             "-3-line wheel notch must move the completion selection by exactly -1"
         );
+    }
+    #[test]
+    fn wheel_over_short_panes_reaches_earliest_history() {
+        let mut agent = make_agent();
+        for i in 0..30 {
+            agent
+                .scrollback
+                .push_block(crate::scrollback::RenderBlock::agent_message(format!(
+                    "line {i}"
+                )));
+        }
+        agent.scrollback.prepare_layout(80, 10);
+        agent.pane_areas.tasks = Rect::new(0, 1, 80, 2);
+        agent.pane_areas.todo = Rect::new(0, 3, 80, 2);
+        agent.pane_areas.queue = Rect::new(0, 15, 80, 1);
+        agent.pane_areas.dock = Rect::new(0, 16, 80, 1);
+        for row in [1, 3, 15, 16] {
+            agent.scrollback.goto_bottom();
+            let bottom = agent.scrollback.scroll_offset();
+            assert!(bottom > 3);
+            agent.handle_scroll(-3, 5, row);
+            assert_eq!(agent.scrollback.scroll_offset(), bottom - 3, "row {row}");
+            agent.handle_scroll(-100, 5, row);
+            assert_eq!(agent.scrollback.scroll_offset(), 0);
+            agent.handle_scroll(3, 5, row);
+            assert_eq!(agent.scrollback.scroll_offset(), 3);
+        }
     }
     #[test]
     fn wheel_over_prompt_scrolls_conversation() {

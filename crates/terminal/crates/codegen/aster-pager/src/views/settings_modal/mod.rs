@@ -27,6 +27,7 @@ mod state;
 mod tests;
 
 pub use input::{handle_settings_key, handle_settings_mouse, handle_settings_paste};
+pub(crate) use render::render_settings_with_notice;
 pub use render::{ResetConfirmOverlay, render_settings_modal};
 #[allow(unused_imports)] // re-export for crate path; used by settings/registry tests
 pub(crate) use state::{MAX_PICKER_CHOICES, RowVisibility, setting_row_visible};

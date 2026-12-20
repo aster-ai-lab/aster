@@ -22,6 +22,8 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
 use unicode_width::UnicodeWidthStr;
+const TRANSCRIPT_HINT: &str = "ctrl+o transcript";
+
 /// Left inset (columns) for every auxiliary live-region row and the prompt's `chrome_pad_left`. Minimal is
 /// flush-left. Content glyphs (`◆` / `$` / message text) thus start at column 0, matching the welcome card's outer
 /// edge.
@@ -92,7 +94,7 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
     );
     let pending_hint = minimal_pending_hint(&app.pending_action);
     let transcript_hint = if minimal_api::minimal_ctrl_o_opens_transcript(app) {
-        "ctrl+o transcript"
+        TRANSCRIPT_HINT
     } else if app.is_aster {
         ""
     } else {
@@ -281,7 +283,12 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
                 after_btw.min(crate::todo::MAX_TODO_ROWS)
             };
             let todo_lines = if show_todos {
-                crate::todo::todo_panel_lines(agent, todos_cap, force_todos)
+                crate::todo::todo_panel_lines(
+                    agent,
+                    todos_cap,
+                    force_todos,
+                    inset_left(area, row_inset).width,
+                )
             } else {
                 Vec::new()
             };
@@ -551,12 +558,16 @@ fn render_minimal_status(
     if let Some((done, total)) = transcript_progress {
         let style = theme.primary().bg(Color::Reset);
         buf.set_style(area, style);
-        buf.set_span(
-            area.x,
-            area.y,
-            &Span::styled(format!("rendering transcript… {done}/{total}"), style),
-            area.width,
-        );
+        let count = format!("{done}/{total}");
+        let progress = format!("rendering transcript… {count}");
+        let text = if progress.width() <= usize::from(area.width) {
+            progress
+        } else if count.width() <= usize::from(area.width) {
+            count
+        } else {
+            "…".to_owned()
+        };
+        buf.set_span(area.x, area.y, &Span::styled(text, style), area.width);
         return;
     }
     const ACTIVITY_MIN: u16 = 14;
@@ -661,6 +672,19 @@ fn render_idle_hint(buf: &mut Buffer, area: Rect, title: Option<&str>, theme: &T
         (false, true) => "minimal · /fullscreen to go back · /help",
         (false, false) => "minimal · /help",
     };
+    let hint = [
+        hint,
+        if switch_back {
+            "/fullscreen · /help"
+        } else {
+            "minimal · /help"
+        },
+        "minimal · /help",
+        "/help",
+    ]
+    .into_iter()
+    .find(|text| text.width() <= usize::from(area.width))
+    .unwrap_or_default();
     let divider = " · ";
     let title_budget = usize::from(area.width).saturating_sub(divider.width() + hint.width());
     if let Some(title) = title.filter(|_| title_budget >= 8) {
@@ -691,9 +715,44 @@ fn render_prompt_info(
     use aster_pager::views::context_bar::fmt_tokens;
     let base = theme.primary().bg(Color::Reset);
     let sep = theme.dim().bg(Color::Reset);
-    let mut segs: Vec<(String, Style)> = Vec::new();
-    let leading_label = if let Some(label) = agent.prompt_input_mode.prompt_info_override() {
-        Some(label.to_string())
+    use aster_pager::app::agent_view::PromptInputMode;
+    let width = usize::from(area.width);
+    let short_hint = if transcript_hint == TRANSCRIPT_HINT {
+        "ctrl+o"
+    } else {
+        transcript_hint
+    };
+    let divider = Span::styled(" · ", sep);
+    let mut remaining = width;
+    let mut hint = transcript_hint;
+    let mut spans = Vec::new();
+    // Reserve each separator together with the next complete field.
+    let mut push = |text: String, short: &str, style: Style| {
+        let gap = if spans.is_empty() { 0 } else { divider.width() };
+        let available = remaining.saturating_sub(gap);
+        let text = if text.width() <= available {
+            text
+        } else if !short.is_empty() && short.width() <= available {
+            short.to_owned()
+        } else {
+            return;
+        };
+        remaining -= gap + text.width();
+        if gap > 0 {
+            spans.push(divider.clone());
+        }
+        spans.push(Span::styled(text, style));
+    };
+    let model = if let Some(label) = agent.prompt_input_mode.prompt_info_override() {
+        let short = match agent.prompt_input_mode {
+            PromptInputMode::Bash if width >= 5 => "Shell",
+            PromptInputMode::Bash => "!",
+            PromptInputMode::Remember if width >= 6 => "Memory",
+            PromptInputMode::Remember => "#",
+            PromptInputMode::Normal => "",
+        };
+        push(label.to_owned(), short, base);
+        None
     } else {
         let model = agent.session.models.current_model_name().map(|model| {
             match agent.session.models.effective_reasoning_effort() {
@@ -703,15 +762,22 @@ fn render_prompt_info(
         });
         let effective_plan =
             minimal_api::plan_mode_pending(agent).unwrap_or(minimal_api::plan_mode_active(agent));
-        for flag in aster_pager::views::prompt_widget::mode_flags(
+        let flags = aster_pager::views::prompt_widget::mode_flags(
             effective_plan.then_some("plan"),
             agent.session.permission_label(),
             theme,
-        ) {
-            segs.push((
+        );
+        // Keep the permission indicator visible when both flags cannot fit.
+        let omit_plan = matches!(
+            flags.as_slice(),
+            [plan, permission] if plan.text.width() + divider.width() + permission.text.width() > width
+        );
+        for flag in flags.into_iter().skip(usize::from(omit_plan)) {
+            push(
                 flag.text.to_string(),
+                "",
                 flag.color.map_or(base, |color| base.fg(color)),
-            ));
+            );
         }
         let used = agent
             .context_state
@@ -741,38 +807,51 @@ fn render_prompt_info(
             } else {
                 format!("{} / {} ({:.0}%)", fmt_tokens(used), fmt_tokens(total), pct)
             };
-            segs.push((label, base.fg(ctx_color)));
+            push(label, &format!("{pct:.0}%"), base.fg(ctx_color));
         } else if let Some(total) = total.filter(|&total| total > 0) {
-            segs.push((format!("— / {}", fmt_tokens(total)), base));
+            let label = format!("— / {}", fmt_tokens(total));
+            // When usage is unknown, keep the model before adding the window size.
+            let model_cost = model
+                .as_deref()
+                .map_or(0, |name| name.width().min(12) + divider.width());
+            let gap = if hint.is_empty() { 0 } else { divider.width() };
+            let with_window = model_cost + label.width() + gap;
+            if width < model_cost + hint.width() {
+                hint = short_hint;
+            }
+            if width >= with_window + short_hint.width() {
+                push(label, "", base);
+                if width < with_window + hint.width() {
+                    hint = short_hint;
+                }
+            }
         }
         model
     };
     if queued > 0 {
-        segs.push((format!("{queued} queued"), base));
-        segs.push(("/queue".to_string(), base));
+        push(format!("{queued} queued"), "", base);
+        push("/queue".to_owned(), "", base);
     }
     if agent.prompt.prompt_suggestion_visible() {
-        segs.push(("tab accept".to_string(), base));
+        push("tab accept".to_owned(), "tab", base);
     }
-    if !transcript_hint.is_empty() {
-        segs.push((transcript_hint.to_string(), base));
+    if !hint.is_empty() {
+        push(hint.to_owned(), short_hint, base);
     }
-    let divider = Span::styled(" · ", sep);
-    let status_width =
-        segs.iter().map(|(text, _)| text.width()).sum::<usize>() + segs.len() * divider.width();
-    let label_budget = usize::from(area.width).saturating_sub(status_width);
     buf.set_style(area, base);
-    let mut spans = Vec::new();
-    if let Some(label) = leading_label
-        && label_budget > 0
+    let budget = if spans.is_empty() {
+        remaining
+    } else {
+        remaining.saturating_sub(divider.width())
+    };
+    if let Some(label) = model
+        && budget >= label.width().min(4)
+        && !label.is_empty()
     {
-        spans.push(Span::styled(truncate_str(&label, label_budget), base));
-    }
-    for (text, style) in segs {
         if !spans.is_empty() {
-            spans.push(divider.clone());
+            spans.insert(0, divider);
         }
-        spans.push(Span::styled(text, style));
+        spans.insert(0, Span::styled(truncate_str(&label, budget), base));
     }
     buf.set_line_safe(area.x, area.y, &Line::from(spans), area.width);
 }
@@ -794,12 +873,13 @@ fn minimal_pending_hint(
 }
 /// One-row warning-color hint (double-press confirmation, too-small feedback band).
 pub(super) fn render_warning_hint(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &str) {
+    let area = area.intersection(buf.area);
     let style = Style::default().fg(theme.warning).bg(Color::Reset);
     buf.set_style(area, style);
     buf.set_span_safe(
         area.x,
         area.y,
-        &Span::styled(hint.to_string(), style),
+        &Span::styled(truncate_str(hint, usize::from(area.width)), style),
         area.width,
     );
 }

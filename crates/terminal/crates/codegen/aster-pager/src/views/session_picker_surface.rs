@@ -107,27 +107,26 @@ pub(crate) fn render_session_picker(
     }
 }
 
-const SESSION_SEARCH_LABEL: &str = " search: ";
-
 pub(crate) fn render_session_picker_search_bar(
     buf: &mut Buffer,
     area: Rect,
     theme: &Theme,
     state: &crate::views::picker::PickerState,
 ) {
+    let label = state.search_label(area.width);
     crate::views::picker::render_picker_search_bar_with_label(
         buf,
         area.x,
         area.y,
         area.width,
         theme,
-        SESSION_SEARCH_LABEL,
+        label,
         state,
         state.search_active,
         true,
         Some(theme.bg_base),
     );
-    let label_w = u16::try_from(SESSION_SEARCH_LABEL.len()).unwrap_or(0);
+    let label_w = u16::try_from(label.len()).unwrap_or(0);
     if state.search_active {
         let width = label_w.min(area.width);
         if width > 0 {
@@ -169,41 +168,71 @@ fn render_simple_session_picker_modal(
     use crate::views::modal_window::{ModalSizing, ModalWindowConfig, Shortcut};
     use crate::views::picker::{self, PickerField};
 
-    let shortcuts = vec![
-        Shortcut {
-            label: "\u{2191}\u{2193} nav",
-            clickable: false,
-            id: 0,
-        },
+    let mut shortcuts = vec![
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "Enter select",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         },
         Shortcut {
             label: "/ search",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::SEARCH,
         },
         Shortcut {
             label: "Esc close",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         },
     ];
+    let mut sizing = ModalSizing {
+        width_pct: 0.65,
+        max_width: 120,
+        min_width: 48,
+        v_margin: 4,
+        h_pad: 2,
+        v_pad: 1,
+        footer_lines: 2,
+    }
+    .fit_picker(area, &shortcuts);
+
+    if ctx.sessions.is_none() {
+        sizing = sizing.fit_body_rows(area, 5);
+    } else if !ctx.loading
+        && let Some(sessions) = ctx.sessions
+        && ctx.state.expanded.is_empty()
+    {
+        sizing = fit_session_list(sizing, area, sessions);
+    }
+    ctx.state.filter_area = None;
+    let query =
+        crate::views::session_picker::effective_filter_query(ctx.state.query(), ctx.entries_query);
+    let sessions = ctx.sessions.unwrap_or(&[]);
+    let filtered =
+        crate::app::app_view::filter_session_entries(ctx.sessions, query, ctx.source_filter);
+    shortcuts.retain_mut(|shortcut| match shortcut.id {
+        crate::views::modal_window::footer_key::UP
+        | crate::views::modal_window::footer_key::DOWN
+        | crate::views::modal_window::footer_key::ENTER => !filtered.is_empty(),
+        crate::views::modal_window::footer_key::SEARCH => !ctx.state.search_active,
+        crate::views::modal_window::footer_key::ESC => {
+            if ctx.state.search_active {
+                shortcut.label = "Esc list";
+            } else if !ctx.state.query().is_empty() {
+                shortcut.label = "Esc clear";
+            }
+            true
+        }
+        _ => true,
+    });
+    sizing = sizing.reserve_body(area, &mut shortcuts, 4);
     let modal_config = ModalWindowConfig {
         title,
         tabs: None,
         shortcuts: &shortcuts,
-        sizing: ModalSizing {
-            width_pct: 0.65,
-            max_width: 120,
-            min_width: 48,
-            v_margin: 4,
-            h_pad: 2,
-            v_pad: 1,
-            footer_lines: 2,
-        },
+        sizing,
         fold_info: None,
     };
     let Some(modal) =
@@ -220,7 +249,6 @@ fn render_simple_session_picker_modal(
         theme,
         ctx.state,
     );
-    ctx.state.filter_area = None;
     let separator_y = content.y + 1;
     if separator_y < content.y + content.height {
         picker::render_divider(
@@ -233,11 +261,6 @@ fn render_simple_session_picker_modal(
         );
     }
 
-    let query =
-        crate::views::session_picker::effective_filter_query(ctx.state.query(), ctx.entries_query);
-    let sessions = ctx.sessions.unwrap_or(&[]);
-    let filtered =
-        crate::app::app_view::filter_session_entries(ctx.sessions, query, ctx.source_filter);
     let entries_area = Rect {
         x: content.x,
         y: separator_y + 1,
@@ -277,7 +300,7 @@ fn render_simple_session_picker_modal(
         );
         (area, map)
     });
-    let (entries, non_selectable) = crate::views::session_picker::build_grouped_picker_entries(
+    let (mut entries, non_selectable) = crate::views::session_picker::build_grouped_picker_entries(
         sessions,
         &filtered,
         &built,
@@ -285,6 +308,7 @@ fn render_simple_session_picker_modal(
         ctx.state,
         Some(current_repo.as_str()),
     );
+    crate::views::session_picker::fit_session_ages(&mut entries, list_area.width);
     let content_hit = picker::render_picker_content_with_scrollbar_x(
         buf,
         list_area,
@@ -314,6 +338,114 @@ fn render_simple_session_picker_modal(
         tab_rects: vec![],
         filter_rect: None,
     }
+}
+
+fn session_detail_snippet(entry: &SessionPickerEntry) -> Option<(&'static str, &str)> {
+    entry
+        .last_recap
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| ("Recap", s))
+        .or_else(|| {
+            entry
+                .last_turn_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| ("Last turn", s))
+        })
+        .or_else(|| {
+            entry
+                .card_detail
+                .as_ref()
+                .map(|d| d.first_prompt_preview.trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| ("Prompt", s))
+        })
+}
+
+/// Measure only the visible results. A top anchor independent of the query
+/// prevents recentring the input when a match expands or the last match goes away.
+pub(crate) fn session_modal_area(
+    area: Rect,
+    sizing: &crate::views::modal_window::ModalSizing,
+    entries: &[crate::views::picker::PickerEntry<'_>],
+    selected: Option<&SessionPickerEntry>,
+    hint: bool,
+    loading: bool,
+) -> Rect {
+    if crate::views::modal_window::embedded() {
+        return area;
+    }
+    // Leave a full short viewport for the list, metadata and wrapped controls.
+    let top = (area.height / 5).min(area.height.saturating_sub(18));
+    let available = area.height - top;
+    let chrome = 2 + sizing.v_pad + sizing.footer_lines;
+    let header = 2 + u16::from(hint);
+    let body = Rect::new(
+        0,
+        0,
+        sizing.content_width(area),
+        available.saturating_sub(chrome + header),
+    );
+    let (list, preview) = session_picker_columns(body, !loading && !entries.is_empty());
+    let mut rows = 0;
+    if !loading {
+        for (i, entry) in entries.iter().enumerate() {
+            rows += entry.height(i, list.width);
+            if rows >= usize::from(body.height) {
+                break;
+            }
+        }
+    }
+    if let Some(preview) = preview {
+        // Two heading lines, a gap, four metadata rows and an optional excerpt.
+        let extra = selected
+            .and_then(session_detail_snippet)
+            .map_or(0, |(_, text)| {
+                let line = ratatui::text::Line::from(text.replace('\n', " "));
+                2 + crate::render::wrapping::word_wrap_line(&line, usize::from(preview.width)).len()
+            });
+        rows = rows.max(7 + extra);
+    }
+    let visible = rows.max(2).min(usize::from(body.height)) as u16;
+    Rect {
+        y: area.y + top,
+        height: available.min(chrome + header + visible),
+        ..area
+    }
+}
+
+/// Fit the unfiltered list so editing search text never moves the search field.
+pub(crate) fn fit_session_list(
+    sizing: crate::views::modal_window::ModalSizing,
+    area: Rect,
+    sessions: &[SessionPickerEntry],
+) -> crate::views::modal_window::ModalSizing {
+    let available = Rect::new(0, 0, sizing.content_width(area), area.height);
+    if sessions.len() >= usize::from(area.height) {
+        return sizing;
+    }
+    let preview = session_picker_columns(available, !sessions.is_empty())
+        .1
+        .is_some();
+    if preview
+        && sessions
+            .iter()
+            .any(|entry| session_detail_snippet(entry).is_some())
+    {
+        return sizing;
+    }
+    let groups = sessions
+        .iter()
+        .map(|entry| entry.repo_name.as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    // Search and divider, one heading per repository, one gap between groups.
+    let rows = 2 + sessions.len().max(1) + groups + groups.saturating_sub(1);
+    // Preview may use two title lines, a gap, and four metadata lines below search and divider.
+    sizing.fit_body_rows(area, if preview { rows.max(9) } else { rows })
 }
 
 /// Split only when the result list and preview both have room to be useful.
@@ -451,30 +583,7 @@ fn render_session_detail_pane(
     };
     push_kv(buf, &mut y, "Activity", &stats);
 
-    let snippet = entry
-        .last_recap
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| ("Recap", s))
-        .or_else(|| {
-            entry
-                .last_turn_summary
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| ("Last turn", s))
-        })
-        .or_else(|| {
-            entry
-                .card_detail
-                .as_ref()
-                .map(|d| d.first_prompt_preview.trim())
-                .filter(|s| !s.is_empty())
-                .map(|s| ("Prompt", s))
-        });
-
-    if let Some((section, body)) = snippet
+    if let Some((section, body)) = session_detail_snippet(entry)
         && y + 2 < bottom
     {
         y += 1;

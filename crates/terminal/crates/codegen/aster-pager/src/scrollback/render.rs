@@ -57,17 +57,19 @@ pub(crate) fn timestamp_reserved_for_block(
     content_width: u16,
 ) -> u16 {
     const RESERVED: u16 = 10;
-    // A narrow message keeps its text: never surrender half or more of its content to the clock.
-    if appearance.show_timestamps
-        && content_width >= RESERVED * 2
-        && matches!(
-            block,
-            RenderBlock::UserPrompt(_) | RenderBlock::AgentMessage(_) | RenderBlock::Btw(_)
-        )
-    {
-        RESERVED
-    } else {
-        0
+    if !appearance.show_timestamps || content_width < RESERVED * 2 {
+        return 0;
+    }
+    match block {
+        // A clock on the first row costs a gutter on every subsequent row.
+        // Keep at least two gutter widths for multiline Markdown.
+        RenderBlock::AgentMessage(message)
+            if content_width < RESERVED * 3 && message.content().pre_wrap_line_count() > 1 =>
+        {
+            0
+        }
+        RenderBlock::UserPrompt(_) | RenderBlock::AgentMessage(_) | RenderBlock::Btw(_) => RESERVED,
+        _ => 0,
     }
 }
 

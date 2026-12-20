@@ -111,9 +111,6 @@ fn build_body_rows(
                 }
                 rows.push(BodyRow::Field(i));
                 if field.error.is_some() {
-                    if state.focus == ElicitationFocus::Actions && cursor_row.is_none() {
-                        cursor_row = Some(rows.len());
-                    }
                     rows.push(BodyRow::FieldError(i));
                 }
                 if is_cur && state.focus == ElicitationFocus::Editing && field.is_multi_select() {
@@ -206,7 +203,34 @@ pub fn render_elicitation_view(
     let content_x = area.x + 3;
     let content_width = area.width.saturating_sub(ELICIT_HPAD);
     let bottom = area.y + area.height;
-    let mut y = area.y.saturating_add(1);
+    let action_rows = actions(state);
+    let (rows, cursor_row) = build_body_rows(state, content_width as usize, theme);
+    let total = rows.len();
+    let mut title = state.title();
+    let width = usize::from(content_width);
+    let banner = state.banner_error();
+    let banner_h = banner.map_or(0, |err| wrap_count(err, width).min(2));
+    let message_h = wrap_count(&state.message, width).min(MAX_MESSAGE_LINES);
+    let title_h = wrap_count(&title, width);
+    // The parent may grant less than the requested height. Drop whitespace
+    // before clipping the header, preserving the focused row and action targets.
+    let available = area.height.saturating_sub(action_rows.len() as u16);
+    let header = available.saturating_sub(u16::from(total > 0));
+    let title_cap = if title_h > header.saturating_sub(banner_h + message_h.min(1)) {
+        title = crate::util::truncate_to_width(&format!("MCP “{}”", state.server_name), width)
+            .to_string();
+        header.min(1)
+    } else {
+        title_h
+    };
+    let message_cap = message_h.min(header.saturating_sub(title_cap + banner_h));
+    // Spend outer padding on body rows before showing a scroll marker.
+    // Keep the two separator rows for scroll cues when the body is taller.
+    let body_space = available.saturating_sub(title_cap + message_cap + banner_h);
+    let budget = body_space.saturating_sub(2).max(3);
+    let gaps = body_space.saturating_sub(total.min(usize::from(budget)) as u16);
+    let actions_y = area.y + available - u16::from(gaps >= 5);
+    let mut y = area.y + u16::from(gaps >= 4);
 
     y = write_wrapped(
         buf,
@@ -214,13 +238,13 @@ pub fn render_elicitation_view(
         y,
         content_width,
         bottom,
-        &state.title(),
+        &title,
         Style::default()
             .fg(theme.text_primary)
             .add_modifier(Modifier::BOLD),
-        u16::MAX,
+        title_cap,
     );
-    y = y.saturating_add(1);
+    y += u16::from(gaps >= 3);
     y = write_wrapped(
         buf,
         content_x,
@@ -229,33 +253,26 @@ pub fn render_elicitation_view(
         bottom,
         &state.message,
         Style::default().fg(theme.gray),
-        MAX_MESSAGE_LINES,
+        message_cap,
     );
-    if let Some(err) = state.banner_error() {
+    if let Some(err) = banner {
         let err = err.to_string();
         y = write_wrapped(
             buf,
             content_x,
             y,
             content_width,
-            bottom,
+            area.y + header,
             &err,
             Style::default().fg(theme.accent_error),
             2,
         );
     }
     let above_body_y = y;
-    y = y.saturating_add(1);
-
-    // Pin the action rows at the bottom; the body scrolls in between.
-    let action_rows = actions(state);
-    let actions_h = action_rows.len() as u16;
-    // One bottom padding row, the action rows, and a separator row above them
-    let actions_y = bottom.saturating_sub(1).saturating_sub(actions_h).max(y);
-    let body_h = actions_y.saturating_sub(1).saturating_sub(y) as usize;
-
-    let (rows, cursor_row) = build_body_rows(state, content_width as usize, theme);
-    let total = rows.len();
+    y += u16::from(gaps >= 2);
+    let body_h = actions_y
+        .saturating_sub(u16::from(gaps >= 1))
+        .saturating_sub(y) as usize;
     let max_scroll = total.saturating_sub(body_h);
     state.scroll = state.scroll.min(max_scroll);
     if body_h > 0
@@ -276,10 +293,10 @@ pub fn render_elicitation_view(
     let scroll = state.scroll;
 
     // The "↑ more" and "↓ more" markers paint into the separator rows the layout already has
-    if scroll > 0 {
+    if gaps >= 2 && scroll > 0 {
         paint_more_marker(buf, content_x, above_body_y, content_width, "↑ more", theme);
     }
-    if total > scroll + body_h {
+    if gaps >= 1 && total > scroll + body_h {
         paint_more_marker(
             buf,
             content_x,
@@ -310,7 +327,7 @@ pub fn render_elicitation_view(
                     content_x,
                     row_y,
                     content_width,
-                    field_row(state, *i, field, is_cur, focused, theme, value_col),
+                    field_row(state, *i, field, is_cur, focused, theme, value_col, width),
                 );
                 if let Some(ref mut hits) = hits {
                     hits.push((
@@ -330,7 +347,7 @@ pub fn render_elicitation_view(
                     content_x,
                     row_y,
                     content_width,
-                    error_row(err, is_cur && focused, theme),
+                    error_row(err, is_cur && focused, theme, width),
                 );
             }
             BodyRow::Option { field, option } => {
@@ -342,7 +359,7 @@ pub fn render_elicitation_view(
                     content_x,
                     row_y,
                     content_width,
-                    option_row(field_ui, *option, focused, theme),
+                    option_row(field_ui, *option, focused, theme, width),
                 );
                 if let Some(ref mut hits) = hits {
                     hits.push((
@@ -480,7 +497,7 @@ pub(super) fn form_value_column(fields: &[FormFieldUi], content_w: usize) -> usi
     // The caps win over the label-derived width: long titles fall back to the per-row 1-space gap in `field_row` instead of blowing out the column
     (max_left + MIN_LABEL_VALUE_GAP)
         .min(MAX_VALUE_COL)
-        .min(content_w.saturating_sub(1))
+        .min(content_w.saturating_sub(4))
 }
 
 fn multi_select_summary(field: &FormFieldUi) -> String {
@@ -508,8 +525,9 @@ fn field_row(
     focused: bool,
     theme: &Theme,
     value_col: usize,
+    width: usize,
 ) -> Line<'static> {
-    use crate::render::line_utils::truncate_str;
+    use crate::util::truncate_to_width;
 
     let bg = row_bg(is_cur, focused, theme);
     let shortcut = crate::views::question_view::option_shortcut_label(idx).unwrap_or(' ');
@@ -554,18 +572,23 @@ fn field_row(
     };
 
     let prefix = format!("{shortcut} ");
-    let req = if field.spec.required {
+    let req = if !field.spec.required {
+        ""
+    } else if prefix.width() + field.spec.title.width() + " (required)".width() < value_col {
         " (required)"
     } else {
-        ""
+        "*"
     };
-    let left_w = prefix.width() + field.spec.title.width() + req.width();
-    let value_disp = truncate_str(&value, MAX_VALUE_WIDTH);
+    let budget = value_col.saturating_sub(prefix.width() + req.width() + 1);
+    let label = truncate_to_width(&field.spec.title, budget);
+    let left_w = prefix.width() + label.width() + req.width();
+    let value_disp =
+        truncate_to_width(&value, MAX_VALUE_WIDTH.min(width.saturating_sub(value_col)));
     let gap = value_col.saturating_sub(left_w).max(1);
 
     let mut spans = vec![
         Span::styled(prefix, num_style),
-        Span::styled(field.spec.title.clone(), label_style),
+        Span::styled(label.to_string(), label_style),
     ];
     if field.spec.required {
         spans.push(Span::styled(req.to_string(), req_style));
@@ -584,7 +607,13 @@ fn field_row(
     Line::from(spans).style(style)
 }
 
-fn option_row(field: &FormFieldUi, option: usize, focused: bool, theme: &Theme) -> Line<'static> {
+fn option_row(
+    field: &FormFieldUi,
+    option: usize,
+    focused: bool,
+    theme: &Theme,
+    width: usize,
+) -> Line<'static> {
     let ElicitFieldKind::MultiSelect { options, .. } = &field.spec.kind else {
         return Line::default();
     };
@@ -606,14 +635,20 @@ fn option_row(field: &FormFieldUi, option: usize, focused: bool, theme: &Theme) 
                 Modifier::empty()
             });
     Line::from(vec![
-        Span::styled("    ".to_string(), Style::default().bg(bg)),
+        Span::styled(
+            " ".repeat(width.saturating_sub(label.width() + 4).min(4)),
+            Style::default().bg(bg),
+        ),
         Span::styled(format!("{mark} "), Style::default().fg(theme.gray).bg(bg)),
-        Span::styled(label, label_style),
+        Span::styled(
+            crate::util::truncate_to_width(&label, width.saturating_sub(4)).to_string(),
+            label_style,
+        ),
     ])
     .style(row_style(is_cur, focused, theme))
 }
 
-fn error_row(err: &str, on_cursor: bool, theme: &Theme) -> Line<'static> {
+fn error_row(err: &str, on_cursor: bool, theme: &Theme, width: usize) -> Line<'static> {
     let bg = if on_cursor {
         theme.bg_visual
     } else {
@@ -623,8 +658,9 @@ fn error_row(err: &str, on_cursor: bool, theme: &Theme) -> Line<'static> {
     if on_cursor {
         style = style.patch(theme.selection_overlay());
     }
+    let indent = width.saturating_sub(err.width()).min(6);
     Line::from(vec![
-        Span::styled("      ", Style::default().bg(bg)),
+        Span::styled(&"      "[..indent], Style::default().bg(bg)),
         Span::styled(
             err.to_string(),
             Style::default().fg(theme.accent_error).bg(bg),

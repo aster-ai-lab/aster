@@ -287,11 +287,34 @@ impl AsterCodeAgent {
                         .gate_digest
                         .context("host admission bind missing mutation digest")?;
                     session.record_verification_reports([host_verification_report(&digest)]);
-                    prompt = bind_continuation(&digest, facts.last_error.as_deref());
+                    progress.host_gate_bind_count += 1;
+                    self.emit_xai_session_update(
+                        session_id,
+                        serde_json::json!({
+                            "sessionUpdate": "host_gate_bound",
+                            "reason": "unverified_mutation",
+                            "turn": progress.turns,
+                            "effect_digest": digest,
+                            "host_gate_bind_count": progress.host_gate_bind_count,
+                        }),
+                    )
+                    .await;
+                    prompt = bind_continuation(
+                        &digest,
+                        facts.last_error.as_deref(),
+                        progress.host_gate_bind_count,
+                    );
                 }
                 HostAdmissionStep::SameDigestStillOpen => {
                     let digest = facts.gate_digest.unwrap_or_default();
                     bail!("completion gate still open after host verification for {digest}");
+                }
+                HostAdmissionStep::GateBindBudgetExhausted => {
+                    let digest = facts.gate_digest.unwrap_or_default();
+                    bail!(
+                        "completion gate bind budget exhausted after {} distinct mutation digests (latest {digest})",
+                        crate::unattended::LOOP_POLICY.host_max_gate_binds
+                    );
                 }
                 HostAdmissionStep::NudgeIdleAfterBind => {
                     prompt = IDLE_AFTER_BIND_CONTINUATION.to_string();

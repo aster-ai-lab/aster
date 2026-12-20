@@ -80,6 +80,7 @@ pub mod agent_protocol;
 pub mod agent_protocol_harness;
 pub mod agent_protocol_host;
 pub mod ask_user;
+pub(crate) mod baseline_snapshot;
 pub(crate) mod bounded_io;
 pub mod budget;
 pub mod byte_budget;

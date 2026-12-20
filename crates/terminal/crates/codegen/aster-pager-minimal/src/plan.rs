@@ -1,18 +1,20 @@
 //! The full TUI renders plan approval as a fullscreen line-viewer plus a live feedback prompt.
 //! Minimal instead commits the whole plan into native scrollback as a normal conversation block (see [`maybe_commit_plan`]).
 //! The plan then reads and scrolls exactly like the rest of the transcript.
-//! The prompt-anchored live region holds only the decision controls (approve / revise / keep planning) plus the feedback input when revising.
+//! The prompt-anchored live region holds only the decision controls (approve / revise / quit) plus the feedback input when revising or commenting.
 //! Nothing of the plan body is drawn under the prompt.
 //!
 //! Input routing is unchanged: while `line_viewer.is_some()` the agent's input handler already routes keys to the two plan handlers.
-//! `handle_line_viewer_key` owns Preview focus (`a` approve / `s`/`Tab` revise / `q` keep planning).
+//! `handle_line_viewer_key` owns Preview focus (`a` approve / `s`/`Tab` revise / `q` quit).
 //! `handle_plan_feedback_key` owns Prompt focus (type feedback, `Enter` send, `Esc` back).
 //! Minimal keeps the line viewer open (so those keys fire) but renders this compact controls strip in place of the never-drawn fullscreen viewer.
 
+use aster_pager::render::line_utils::truncate_str;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
+use ratatui::widgets::{Clear, Widget};
 
 use aster_pager::app::agent_view::AgentView;
 use aster_pager::app::app_view::{ActiveView, AppView};
@@ -99,13 +101,7 @@ pub fn maybe_commit_plan(app: &mut AppView) {
 
 /// Desired controls-strip height: header + controls + optional feedback input.
 pub fn height(agent: &AgentView) -> u16 {
-    let input = if focus(agent) == PlanApprovalFocus::Prompt {
-        1
-    } else {
-        0
-    };
-    // header (1) + controls (1) + input (0/1)
-    2u16.saturating_add(input)
+    2 + u16::from(focus(agent) != PlanApprovalFocus::Preview)
 }
 
 /// Render the compact plan-approval controls strip into `area`. This only draws the header, the decision hint, and
@@ -116,74 +112,86 @@ pub fn render(
     agent: &mut AgentView,
     theme: &Theme,
 ) -> Option<(u16, u16)> {
+    let approval = minimal_api::plan_approval_view(agent);
+    let has_plan = approval.is_some_and(|p| p.has_plan);
+    let has_comments = approval.is_some_and(|p| !p.comments.is_empty());
+    render_strip(
+        buf,
+        area,
+        agent,
+        theme,
+        focus(agent),
+        has_plan,
+        has_comments,
+    )
+}
+
+fn render_strip(
+    buf: &mut Buffer,
+    area: Rect,
+    agent: &mut AgentView,
+    theme: &Theme,
+    foc: PlanApprovalFocus,
+    has_plan: bool,
+    has_comments: bool,
+) -> Option<(u16, u16)> {
+    let area = area.intersection(buf.area);
     if area.height == 0 || area.width < 4 {
         return None;
     }
-    let foc = focus(agent);
-    let input_h: u16 = if foc == PlanApprovalFocus::Prompt {
-        1
-    } else {
-        0
-    };
-
-    // header (1) · controls (1) · input (0/1)
-    let controls_y = (area.y + area.height).saturating_sub(1 + input_h);
-
-    // ── header ──
-    let has_plan = minimal_api::plan_approval_view(agent)
-        .map(|p| p.has_plan)
-        .unwrap_or(false);
-    let header_style = Style::default()
-        .fg(theme.accent_user)
-        .bg(Color::Reset)
-        .add_modifier(Modifier::BOLD);
-    buf.set_style(
-        Rect { height: 1, ..area },
-        Style::default().bg(Color::Reset),
-    );
-    buf.set_span(
-        area.x,
-        area.y,
-        &Span::styled(plan_header(has_plan), header_style),
-        area.width,
-    );
-
-    // ── controls hint ──
-    let has_content = minimal_api::plan_approval_view(agent)
-        .map(|p| !p.comments.is_empty())
-        .unwrap_or(false)
-        || !agent.prompt.text().trim().is_empty();
-    // Tab reopens the preview (including the empty-plan placeholder).
-    let hint = match foc {
-        PlanApprovalFocus::Prompt if has_content => {
-            "enter request changes \u{00b7} tab plan \u{00b7} esc back"
-        }
-        PlanApprovalFocus::Prompt => "enter approve \u{00b7} tab plan \u{00b7} esc back",
-        PlanApprovalFocus::Commenting => "enter save comment \u{00b7} esc cancel",
-        PlanApprovalFocus::Preview => "a approve \u{00b7} s revise \u{00b7} q keep planning",
-    };
-    let hint_style = theme.dim().bg(Color::Reset);
-    let controls_rect = Rect {
-        x: area.x,
-        y: controls_y,
-        width: area.width,
-        height: 1,
-    };
-    buf.set_style(controls_rect, hint_style);
-    buf.set_span(
-        area.x,
-        controls_y,
-        &Span::styled(hint, hint_style),
-        area.width,
-    );
-
-    // ── feedback input (revise mode) ──
+    Clear.render(area, buf);
+    let input_h = u16::from(foc != PlanApprovalFocus::Preview);
+    let width = usize::from(area.width);
+    if area.height > input_h + 1 {
+        let header = if has_plan && width < plan_header(true).len() {
+            "Plan ready"
+        } else {
+            plan_header(has_plan)
+        };
+        let style = Style::default()
+            .fg(theme.accent_user)
+            .bg(Color::Reset)
+            .add_modifier(Modifier::BOLD);
+        buf.set_span(
+            area.x,
+            area.y,
+            &Span::styled(truncate_str(header, width), style),
+            area.width,
+        );
+    }
+    if area.height > input_h {
+        let has_content = has_comments || !agent.prompt.text().trim().is_empty();
+        let (full, short) = match foc {
+            PlanApprovalFocus::Preview => ("a approve · s revise · q quit", "a OK s revise q quit"),
+            PlanApprovalFocus::Prompt if has_content => (
+                "enter request changes · tab plan · esc back",
+                "enter send  esc back",
+            ),
+            PlanApprovalFocus::Prompt => {
+                ("a approve · tab plan · esc back", "a approve · esc back")
+            }
+            PlanApprovalFocus::Commenting => {
+                ("enter save comment · esc cancel", "↵ save · esc cancel")
+            }
+        };
+        let hint = if unicode_width::UnicodeWidthStr::width(full) <= width {
+            full
+        } else {
+            short
+        };
+        let style = theme.dim().bg(Color::Reset);
+        buf.set_span(
+            area.x,
+            area.bottom() - input_h - 1,
+            &Span::styled(truncate_str(hint, width), style),
+            area.width,
+        );
+    }
     if input_h > 0 {
         let row = Rect {
-            x: area.x,
-            y: (area.y + area.height).saturating_sub(1),
-            width: area.width,
+            y: area.bottom() - 1,
             height: 1,
+            ..area
         };
         let style = input_style(theme);
         buf.set_style(row, Style::default().bg(theme.bg_visual));
@@ -236,3 +244,7 @@ mod tests {
         assert_eq!(real, "# Plan\n- do it");
     }
 }
+
+#[cfg(test)]
+#[path = "plan_layout_tests.rs"]
+mod layout_tests;

@@ -282,3 +282,37 @@ fn format_mime_covers_known_and_unknown_values() {
         "application/octet-stream"
     );
 }
+
+#[test]
+fn metadata_and_path_keep_a_cell_inside_each_border() {
+    let _guard = set_protocol_for_test(GraphicsProtocol::None);
+    let image = sample_image(Some("/sample/中文目录/长期维护计划示意图.png"), false);
+    let area = Rect::new(2, 1, 28, 8);
+    let mut buf = Buffer::empty(area);
+    render_image_overlay_inner(
+        &mut buf,
+        area,
+        &image,
+        Color::Black,
+        Color::White,
+        Color::Gray,
+    )
+    .unwrap();
+    let rect = overlay_geometry(area, false, true, (640, 480))
+        .unwrap()
+        .overlay_rect;
+    for y in rect.y + 1..rect.bottom() - 1 {
+        assert_eq!(buf[(rect.x + 1, y)].symbol(), " ", "row {y}");
+        assert_eq!(buf[(rect.right() - 2, y)].symbol(), " ", "row {y}");
+    }
+    let text = buf.content().iter().map(|c| c.symbol()).collect::<String>();
+    for piece in [
+        "Format: PNG",
+        "Dimensions: 640 x 480",
+        "Size:",
+        "Path:",
+        ".png",
+    ] {
+        assert!(text.contains(piece), "{text}");
+    }
+}

@@ -5,6 +5,7 @@
 //! `c` and `y` stay as programmatic copy.
 //! The modal opens with loading placeholders; the task-result handlers fill the slots in as the fetches land.
 
+use crate::views::modal_window::footer_key;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -308,7 +309,9 @@ pub fn route_usage_modal_mouse(
         mw::ModalWindowOutcome::ShortcutActivated(id) => {
             // Footer click: drop gesture and hover
             state.clear_text_drag();
-            if id == COPY_SESSION_ID_SHORTCUT {
+            if let Some(key) = footer_key::event(id) {
+                route_usage_modal_key(state, &key)
+            } else if id == COPY_SESSION_ID_SHORTCUT {
                 UsageModalOutcome::CopySessionId
             } else if id == COPY_ALL_SESSION_INFO_SHORTCUT
                 && let Some(text) = state.session_info_copy_all()
@@ -374,11 +377,19 @@ fn handle_usage_modal_key(state: &mut UsageInfoModalState, key: &KeyEvent) -> Us
             UsageModalOutcome::Changed
         }
         KeyCode::PageUp => {
-            state.scroll_to(state.scroll.saturating_sub(10));
+            state.scroll_to(
+                state
+                    .scroll
+                    .saturating_sub(state.content_rect.height.clamp(1, 10)),
+            );
             UsageModalOutcome::Changed
         }
         KeyCode::PageDown => {
-            state.scroll_to(state.scroll.saturating_add(10));
+            state.scroll_to(
+                state
+                    .scroll
+                    .saturating_add(state.content_rect.height.clamp(1, 10)),
+            );
             UsageModalOutcome::Changed
         }
         KeyCode::Home => {
@@ -420,11 +431,19 @@ fn handle_usage_modal_mouse(
     };
     match kind {
         MouseEventKind::ScrollUp => {
-            state.scroll_to(state.scroll.saturating_sub(3));
+            state.scroll_to(
+                state
+                    .scroll
+                    .saturating_sub(state.content_rect.height.clamp(1, 3)),
+            );
             UsageModalOutcome::Changed
         }
         MouseEventKind::ScrollDown => {
-            state.scroll_to(state.scroll.saturating_add(3));
+            state.scroll_to(
+                state
+                    .scroll
+                    .saturating_add(state.content_rect.height.clamp(1, 3)),
+            );
             UsageModalOutcome::Changed
         }
         MouseEventKind::Down(MouseButton::Left)
@@ -545,21 +564,34 @@ pub fn render_usage_modal(
     let labels: Vec<&str> = UsageInfoTab::ALL.iter().map(|t| t.label()).collect();
     state.window.active_tab = state.active_tab.index();
 
+    // v_pad and footer_lines pad the body top and bottom (shortcuts render bottom-aligned, so the spare footer row reads as bottom padding)
+    let mut sizing = ModalSizing {
+        width_pct: 0.65,
+        max_width: 100,
+        min_width: 44,
+        v_margin: 2,
+        h_pad: 2,
+        v_pad: 2,
+        footer_lines: 3,
+    }
+    .with_compact(compact);
+    let width = usize::from(sizing.content_width(area));
     let mut shortcuts: Vec<Shortcut> = vec![
         Shortcut {
             label: "Tab switch",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::TAB,
         },
-        Shortcut {
-            label: "\u{2191}/\u{2193} scroll",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
     ];
     if state.ctx.session_id.is_some() {
         shortcuts.push(Shortcut {
-            label: "c copy session ID",
+            label: if width >= "c copy session ID".len() {
+                "c copy session ID"
+            } else {
+                "c copy ID"
+            },
             clickable: true,
             id: COPY_SESSION_ID_SHORTCUT,
         });
@@ -575,34 +607,83 @@ pub fn render_usage_modal(
     }
     shortcuts.push(Shortcut {
         label: "Esc close",
-        clickable: false,
-        id: 0,
+        clickable: true,
+        id: footer_key::ESC,
     });
 
-    // v_pad and footer_lines pad the body top and bottom (shortcuts render bottom-aligned, so the spare footer row reads as bottom padding)
-    let sizing = ModalSizing {
-        width_pct: 0.65,
-        max_width: 100,
-        min_width: 44,
-        v_margin: 2,
-        h_pad: 2,
-        v_pad: 2,
-        footer_lines: 3,
+    sizing.footer_lines = sizing
+        .footer_lines
+        .max(mw::footer_lines_with_tip_gap(area, &sizing, &shortcuts));
+    // Keep all actions reachable when the full labels would consume the body.
+    if area.height < sizing.footer_lines + 7 {
+        sizing.h_pad = 1;
+        for shortcut in &mut shortcuts {
+            shortcut.label = match shortcut.id {
+                footer_key::TAB => "Tab",
+                COPY_SESSION_ID_SHORTCUT => "c ID",
+                COPY_ALL_SESSION_INFO_SHORTCUT => "y all",
+                footer_key::ESC => "Esc",
+                _ => shortcut.label,
+            };
+        }
+        sizing.footer_lines = mw::shortcuts_rows_needed(&shortcuts, sizing.content_width(area));
     }
-    .with_compact(compact);
+    // Leave a usable viewport when both tabs and actions wrap.
+    sizing.v_margin = sizing
+        .v_margin
+        .min(area.height.saturating_sub(sizing.footer_lines + 12) / 2);
     // No border title; the tab bar is the header, as in the extensions modal
     let config = ModalWindowConfig {
         title: "",
         tabs: Some(&labels),
-        shortcuts: &shortcuts,
+        shortcuts: &[],
         sizing,
         fold_info: None,
     };
 
-    // The chrome always fills `area` minus `v_margin`, so cap the height ourselves: tall terminals would otherwise get a mostly-empty box
-    // 30 rows is about the widest tab's content (the context grid plus legend) plus chrome
-    const MAX_MODAL_HEIGHT: u16 = 30;
-    let outer = MAX_MODAL_HEIGHT + sizing.v_margin * 2;
+    let body_width = sizing.content_width(area);
+    let inner_width = body_width + 2 * sizing.h_pad;
+    let tabs = mw::tab_rows(inner_width, &labels).len() as u16;
+    let borders = if mw::embedded() { 0 } else { 2 };
+    let chrome = borders + tabs + 1 + sizing.footer_lines;
+    let body_height = area
+        .height
+        .saturating_sub(2 * sizing.v_margin)
+        .min(30)
+        .saturating_sub(chrome);
+    let tab = tab_content(state, balance, theme, body_width, body_height);
+    // A copy target refers to a logical field. Map it to every visible
+    // continuation row, including when scrolling hides the first row.
+    let mut starts = Vec::with_capacity(tab.lines.len() + 1);
+    let mut lines = Vec::new();
+    let width = usize::from(body_width).max(1);
+    for line in tab.lines {
+        starts.push(lines.len());
+        if line.width() > width {
+            lines.extend(crate::render::wrapping::word_wrap_lines([line], width));
+        } else {
+            lines.push(line);
+        }
+    }
+    starts.push(lines.len());
+
+    // Reserve a stable viewport for loading and short results. Grow only
+    // when wrapped content needs more room, up to the scrolling limit.
+    let notice = state.ctx.session_id.is_none()
+        && match state.active_tab {
+            UsageInfoTab::ContextUsage => state.context.is_none() && state.context_error.is_none(),
+            UsageInfoTab::SessionInfo => {
+                state.session_fields.is_none() && state.session_error.is_none()
+            }
+            UsageInfoTab::UsageLimit => false,
+        };
+    let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let max_height = if notice {
+        12
+    } else {
+        chrome.saturating_add(rows).clamp(16, 30)
+    };
+    let outer = max_height + sizing.v_margin * 2;
     let area = if area.height > outer {
         Rect {
             x: area.x,
@@ -614,7 +695,9 @@ pub fn render_usage_modal(
         area
     };
 
-    let Some(mca) = mw::render_modal_window(buf, area, &mut state.window, &config, theme) else {
+    let Some(mca) =
+        mw::render_modal_with_body_minimum(buf, area, &mut state.window, &config, theme, 1)
+    else {
         // Too small to paint: zero geometry must not leave a live drag.
         state.content_rect = Rect::default();
         state.plain_lines.clear();
@@ -623,39 +706,50 @@ pub fn render_usage_modal(
         return;
     };
     let content = mca.content;
-    let tab = tab_content(state, balance, theme, content.width);
     state.content_rect = content;
-    let plain_lines: Vec<String> = tab.lines.iter().map(ToString::to_string).collect();
+    let plain_lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
     // Endpoints index these strings; drop any gesture if the painted text changed.
     if state.plain_lines != plain_lines {
         state.clear_text_drag();
     }
     state.plain_lines = plain_lines;
-    // No wrapping: one row per logical line keeps the scroll clamp exact.
     let max_scroll = state
         .plain_lines
         .len()
         .saturating_sub(content.height as usize);
     state.scroll = (state.scroll as usize).min(max_scroll) as u16;
+    mw::render_scroll_footer(
+        buf,
+        mca.footer,
+        &mut state.window,
+        &shortcuts,
+        theme,
+        usize::from(state.scroll),
+        max_scroll,
+    );
     state.copy_hits = tab
         .copy_targets
         .iter()
         .filter_map(|t| {
-            let visible_row = t.line_idx.checked_sub(state.scroll as usize)?;
-            (visible_row < content.height as usize).then(|| SessionCopyHit {
+            let top = usize::from(state.scroll);
+            let start = starts.get(t.line_idx).copied()?.max(top);
+            let end = starts
+                .get(t.line_idx + 1)
+                .copied()?
+                .min(top + usize::from(content.height));
+            (start < end).then(|| SessionCopyHit {
                 rect: Rect {
                     x: content.x,
-                    y: content.y + visible_row as u16,
+                    y: content.y + (start - top) as u16,
                     width: content.width,
-                    height: 1,
+                    height: (end - start) as u16,
                 },
                 value: t.value.clone(),
                 line_idx: t.line_idx,
             })
         })
         .collect();
-    let visible: Vec<Line> = tab
-        .lines
+    let visible: Vec<Line> = lines
         .into_iter()
         .skip(state.scroll as usize)
         .take(content.height as usize)
@@ -708,15 +802,16 @@ fn tab_content(
     balance: Option<&CreditBalance>,
     theme: &Theme,
     width: u16,
+    height: u16,
 ) -> TabContent {
     match state.active_tab {
         UsageInfoTab::ContextUsage => {
-            TabContent::from_lines(context_tab_lines(state, theme, width))
+            TabContent::from_lines(context_tab_lines(state, theme, width, height))
         }
         UsageInfoTab::UsageLimit => {
-            TabContent::from_lines(usage_limit_lines(state, balance, theme))
+            TabContent::from_lines(usage_limit_lines(state, balance, theme, width))
         }
-        UsageInfoTab::SessionInfo => session_info_content(state, theme),
+        UsageInfoTab::SessionInfo => session_info_content(state, theme, height <= 4),
     }
 }
 
@@ -734,7 +829,12 @@ fn muted_line(theme: &Theme, s: impl Into<String>) -> Line<'static> {
     Line::from(Span::styled(s.into(), theme.muted()))
 }
 
-fn context_tab_lines(state: &UsageInfoModalState, theme: &Theme, width: u16) -> Vec<Line<'static>> {
+fn context_tab_lines(
+    state: &UsageInfoModalState,
+    theme: &Theme,
+    width: u16,
+    height: u16,
+) -> Vec<Line<'static>> {
     if let Some(error) = &state.context_error {
         return vec![muted_line(
             theme,
@@ -742,7 +842,7 @@ fn context_tab_lines(state: &UsageInfoModalState, theme: &Theme, width: u16) -> 
         )];
     }
     if let Some(block) = &state.context {
-        let mut lines = block.lines_for_width(theme, width);
+        let mut lines = block.tab_lines(theme, width, height);
         let snapshot = &block.snapshot;
         let nudge_pct = super::context_bar::COMPACT_NUDGE_PCT;
         // A full breakdown already explains the resolved auto-compact threshold.
@@ -781,6 +881,7 @@ fn usage_limit_lines(
     state: &UsageInfoModalState,
     balance: Option<&CreditBalance>,
     theme: &Theme,
+    width: u16,
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
@@ -791,7 +892,7 @@ fn usage_limit_lines(
     } else if let Some(url) = &state.ctx.billing_redirect_url {
         lines.push(plain(theme, format!("Please check your usage on {url}")));
     } else if let Some(bal) = balance {
-        lines.extend(allowance_lines(state, bal, theme));
+        lines.extend(allowance_lines(state, bal, theme, width));
     } else if let Some(error) = &state.billing_error {
         lines.push(muted_line(theme, format!("Couldn't load usage: {error}")));
     } else if state.billing_loading {
@@ -824,6 +925,7 @@ fn allowance_lines(
     state: &UsageInfoModalState,
     bal: &CreditBalance,
     theme: &Theme,
+    width: u16,
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
@@ -835,16 +937,16 @@ fn allowance_lines(
     lines.push(Line::styled(header, header_style(theme)));
     lines.push(Line::default());
 
-    const BAR_WIDTH: usize = 30;
+    let bar_width = usize::from(width).saturating_sub(6).min(30);
     let pct = bal.usage_pct.clamp(0.0, 100.0);
-    let filled = (((pct / 100.0) * BAR_WIDTH as f64).round() as usize).min(BAR_WIDTH);
+    let filled = (((pct / 100.0) * bar_width as f64).round() as usize).min(bar_width);
     lines.push(Line::from(vec![
         Span::styled(
             "\u{2588}".repeat(filled),
             Style::default().fg(theme.gray_bright),
         ),
         Span::styled(
-            "\u{2591}".repeat(BAR_WIDTH - filled),
+            "\u{2591}".repeat(bar_width - filled),
             Style::default().fg(theme.gray_dim),
         ),
         // Floored to match the backend's truncation.
@@ -881,7 +983,7 @@ fn allowance_lines(
     lines
 }
 
-fn session_info_content(state: &UsageInfoModalState, theme: &Theme) -> TabContent {
+fn session_info_content(state: &UsageInfoModalState, theme: &Theme, short: bool) -> TabContent {
     if let Some(error) = &state.session_error {
         return TabContent::from_lines(vec![muted_line(
             theme,
@@ -895,18 +997,22 @@ fn session_info_content(state: &UsageInfoModalState, theme: &Theme) -> TabConten
         return TabContent::from_lines(vec![muted_line(theme, "Loading session info\u{2026}")]);
     };
 
-    let mut lines = vec![Line::from(vec![
-        Span::styled("Session info", header_style(theme)),
-        Span::styled(
-            "   click or drag to copy",
-            Style::default().fg(theme.gray_dim),
-        ),
-    ])];
+    let mut lines = if short {
+        Vec::new()
+    } else {
+        vec![Line::from(vec![
+            Span::styled("Session info", header_style(theme)),
+            Span::styled(
+                "   click or drag to copy",
+                Style::default().fg(theme.gray_dim),
+            ),
+        ])]
+    };
     let mut copy_targets: Vec<CopyTarget> = Vec::new();
     let mut prev_compact = false;
     for field in fields {
-        let compact = field.compact;
-        if !(compact && prev_compact) {
+        let compact = short || field.compact;
+        if !lines.is_empty() && (!compact || !prev_compact) {
             lines.push(Line::default());
         }
         if compact {
@@ -923,7 +1029,11 @@ fn session_info_content(state: &UsageInfoModalState, theme: &Theme) -> TabConten
             ]));
             copy_targets.push(CopyTarget {
                 line_idx: value_idx,
-                value: format!("{}: {}", field.label, field.value),
+                value: if field.compact {
+                    format!("{}: {}", field.label, field.value)
+                } else {
+                    field.value.clone()
+                },
             });
         } else {
             lines.push(Line::from(Span::styled(
@@ -1041,7 +1151,7 @@ mod tests {
             is_unified_billing_user: None,
         };
         let theme = Theme::current();
-        let lines = usage_limit_lines(&state, Some(&bal), &theme);
+        let lines = usage_limit_lines(&state, Some(&bal), &theme, 80);
         let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
         assert_eq!(
             text.first().map(String::as_str),
@@ -1069,7 +1179,7 @@ mod tests {
         let theme = Theme::current();
         let mut state = state_with_session();
         state.billing_loading = true;
-        let lines = usage_limit_lines(&state, None, &theme);
+        let lines = usage_limit_lines(&state, None, &theme, 80);
         assert!(
             lines
                 .first()
@@ -1077,7 +1187,7 @@ mod tests {
         );
 
         state.ctx.billing_redirect_url = Some("https://x.example/usage".to_string());
-        let lines = usage_limit_lines(&state, None, &theme);
+        let lines = usage_limit_lines(&state, None, &theme, 80);
         assert!(
             lines
                 .first()
@@ -1085,7 +1195,7 @@ mod tests {
         );
 
         state.ctx.usage_visible = false;
-        let lines = usage_limit_lines(&state, None, &theme);
+        let lines = usage_limit_lines(&state, None, &theme, 80);
         assert!(
             lines
                 .first()
@@ -1094,12 +1204,78 @@ mod tests {
 
         // Gateway chat sessions show no billing at all
         state.ctx.chat_kind = true;
-        let lines = usage_limit_lines(&state, None, &theme);
+        let lines = usage_limit_lines(&state, None, &theme, 80);
         assert!(
             lines
                 .first()
                 .is_some_and(|l| l.to_string().contains("Loading session usage"))
         );
+    }
+
+    #[test]
+    fn short_dashboard_keeps_tabs_fields_and_actions_reachable() {
+        let theme = Theme::current();
+        for compact in [false, true] {
+            for (w, h) in [(24, 8), (32, 9), (32, 10), (32, 12)] {
+                let mut state = state_with_session();
+                state.set_tab(UsageInfoTab::SessionInfo);
+                state.session_fields = Some(vec![
+                    field("Session ID", "sid-123", false),
+                    field("Model Hash", "fp-abc", true),
+                    field("Turn", "3", true),
+                ]);
+                let area = Rect::new(0, 0, w, h);
+                let mut buf = Buffer::empty(area);
+                render_usage_modal(&mut buf, area, &mut state, None, compact, &theme);
+                let body = state.content_rect;
+                assert!(body.height > 0);
+                assert!(state.window.tab_rects[2].is_some());
+                assert_eq!(state.window.shortcut_hits.len(), 6);
+                assert!(
+                    state
+                        .window
+                        .shortcut_hits
+                        .iter()
+                        .all(|hit| hit.rect.y >= body.bottom())
+                );
+                assert_eq!(state.plain_lines[0], "Session ID: sid-123");
+                assert_eq!(state.copy_hits[0].value, "sid-123");
+                let click = MouseEventKind::Down(MouseButton::Left);
+                for (id, expected) in [
+                    (COPY_SESSION_ID_SHORTCUT, UsageModalOutcome::CopySessionId),
+                    (
+                        COPY_ALL_SESSION_INFO_SHORTCUT,
+                        UsageModalOutcome::CopyText(
+                            "Session ID: sid-123\nModel Hash: fp-abc\nTurn: 3".into(),
+                        ),
+                    ),
+                ] {
+                    let hit = state
+                        .window
+                        .shortcut_hits
+                        .iter()
+                        .find(|hit| hit.id == id)
+                        .unwrap()
+                        .rect;
+                    assert_eq!(
+                        route_usage_modal_mouse(&mut state, click, hit.x, hit.y),
+                        expected
+                    );
+                }
+                route_usage_modal_mouse(&mut state, MouseEventKind::ScrollDown, body.x, body.y);
+                assert_eq!(state.scroll, body.height.min(3));
+                handle_usage_modal_key(&mut state, &key(KeyCode::PageUp));
+                assert_eq!(state.scroll, 0);
+                handle_usage_modal_key(&mut state, &key(KeyCode::PageDown));
+                assert_eq!(state.scroll, body.height);
+                let prev = state.window.tab_rects[1].unwrap();
+                assert_eq!(
+                    route_usage_modal_mouse(&mut state, click, prev.x, prev.y),
+                    UsageModalOutcome::Changed
+                );
+                assert_eq!(state.active_tab, UsageInfoTab::UsageLimit);
+            }
+        }
     }
 
     #[test]
@@ -1472,6 +1648,7 @@ mod tests {
         let area = Rect::new(0, 0, 100, 60);
         let mut buf = Buffer::empty(area);
         let mut state = state_with_session();
+        state.session_usage_text = Some("Usage summary\n".repeat(40));
         let theme = Theme::current();
         render_usage_modal(&mut buf, area, &mut state, None, false, &theme);
         let popup = state.window.popup_area.expect("popup rendered");
@@ -1491,7 +1668,7 @@ mod tests {
             field("Context", "1 / 2", true),
         ]);
         let theme = Theme::current();
-        let tab = session_info_content(&state, &theme);
+        let tab = session_info_content(&state, &theme, false);
         let text: Vec<String> = tab.lines.iter().map(|l| l.to_string()).collect();
         assert_eq!(
             text,

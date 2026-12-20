@@ -5,6 +5,11 @@ use super::{
 };
 use crate::queue::SessionLane;
 
+/// Deny rule that blocks any bash invocation whose parsed shell analysis
+/// indicates file mutation (redirects, mutating programs, opaque constructs),
+/// while keeping `bash` exposed for read-only verification commands.
+pub const DENY_MUTATING_BASH_RULE: &str = "Bash(@mutating)";
+
 /// Policy the next run admission freezes. Explicit deny rules always win.
 /// Normal mode asks before changes; auto allows workspace edits and sandboxed
 /// commands. Only YOLO selects the local host runner without sandboxing.
@@ -324,7 +329,8 @@ impl PermissionPolicy {
     ) -> PermissionDecision {
         let analysis = super::shell::analyze(command);
         let any_command_matches = |rule: &PermissionRule| {
-            rule.matches(tool_name, args)
+            (rule.rule == DENY_MUTATING_BASH_RULE && analysis.writes_files())
+                || rule.matches(tool_name, args)
                 || analysis.commands().iter().any(|parsed| {
                     rule.matches_shell_command(tool_name, &parsed.literal_text())
                         || rule.matches_shell_command(tool_name, &parsed.effective_text())

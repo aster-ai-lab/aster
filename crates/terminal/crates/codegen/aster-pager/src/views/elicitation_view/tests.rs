@@ -429,6 +429,53 @@ fn tall_form_keeps_actions_visible_and_follows_cursor() {
 }
 
 #[test]
+fn form_uses_spare_padding_for_validation_errors_before_scrolling() {
+    let mut request = many_field_req(2);
+    request.require_nonempty = true;
+    let mut state = ElicitationViewState::from_request(request, None, None);
+    assert!(state.try_accept().is_none());
+    for height in 10..=13 {
+        let text = render_to_text(&mut state, 80, height);
+        let errors = text
+            .lines()
+            .filter(|row| row.trim_end().ends_with("required"))
+            .count();
+        assert_eq!(errors, 2, "{height} rows: {text}");
+        assert!(!text.contains("↓ more"), "{text}");
+        assert!(
+            text.contains("Accept") && text.contains("Decline"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn failed_accept_reveals_the_first_error_once_and_allows_scrolling_to_the_last() {
+    let mut request = many_field_req(5);
+    request.require_nonempty = true;
+    let mut state = ElicitationViewState::from_request(request, None, None);
+    set_draft(&mut state, 0, "filled");
+    state.focus = ElicitationFocus::Actions;
+    state.scroll = 6;
+    assert!(state.try_accept().is_none());
+    let first = render_to_text(&mut state, 80, 9);
+    assert!(
+        first.contains("field01") && first.contains("↓ more"),
+        "{first}"
+    );
+    state.scroll = 6;
+    let last = render_to_text(&mut state, 80, 9);
+    assert!(
+        last.contains("field04") && last.contains("↑ more"),
+        "{last}"
+    );
+    assert!(!last.contains("↓ more"), "{last}");
+    assert_eq!(render_to_text(&mut state, 80, 9), last);
+    assert!(state.try_accept().is_none());
+    assert_eq!(render_to_text(&mut state, 80, 9), first);
+}
+
+#[test]
 fn failed_accept_error_is_visible_on_clipped_form() {
     let mut state = ElicitationViewState::from_request(many_field_req(20), None, None);
     // Everything is required and empty: accept fails and every field errors.
@@ -604,6 +651,7 @@ fn multi_select_min_items_blocks_accept() {
         .first()
         .and_then(|f| f.error.clone());
     assert_eq!(err.as_deref(), Some("select at least 1"));
+    assert!(render_to_text(&mut state, 22, 8).contains("select at least 1"));
 }
 
 #[test]
@@ -642,4 +690,55 @@ fn integer_field_submits_lossless_i64() {
 
     set_draft(&mut state, 0, "1e20");
     assert!(state.try_accept().is_none(), "1e20 is not an integer");
+}
+
+#[test]
+fn six_row_prompt_keeps_focused_field_and_both_actions_clickable() {
+    let mut state = ElicitationViewState::from_request(many_field_req(20), None, None);
+    let area = Rect::new(0, 0, 22, 6);
+    for index in [0, 19] {
+        state.form_mut().unwrap().field_cursor = index;
+        let mut buffer = Buffer::empty(area);
+        let mut hits = Vec::new();
+        render_elicitation_view(
+            &mut buffer,
+            area,
+            &mut state,
+            &Theme::default(),
+            true,
+            Some(&mut hits),
+        );
+        let text = buffer_text(&buffer);
+        for (target, label) in [
+            (ElicitHit::Field(index), format!("field{index:02}")),
+            (ElicitHit::Accept, "Accept".into()),
+            (ElicitHit::Decline, "Decline".into()),
+        ] {
+            assert!(text.contains(&label), "{label}: {text}");
+            assert!(
+                hits.iter()
+                    .any(|(hit, rect)| *hit == target && area.contains(rect.as_position()))
+            );
+        }
+    }
+}
+
+#[test]
+fn six_row_consent_can_scroll_to_url_tail() {
+    let url = format!("https://example.com/{}END", "a/".repeat(100));
+    let mut state = ElicitationViewState::from_request(url_req(&url), None, None);
+    state.scroll = usize::MAX;
+    let text = render_to_text(&mut state, 22, 6);
+    assert!(
+        text.contains("END") && text.contains("Open URL") && text.contains("Decline"),
+        "{text}"
+    );
+}
+
+#[test]
+fn narrow_form_shows_entire_checkbox_and_required_marker() {
+    let mut state = ElicitationViewState::from_request(form_req(), None, None);
+    state.move_focus(true, false);
+    let text = render_to_text(&mut state, 22, 6);
+    assert!(text.contains("email*") && text.contains("[ ]"), "{text}");
 }

@@ -194,20 +194,38 @@ impl AgentView {
         }
     }
 
+    pub(super) fn scroll_elicitation(&mut self, lines: i32) {
+        use crate::views::elicitation_view::ElicitationFocus;
+
+        let Some(view) = self.elicitation_view.as_mut() else {
+            return;
+        };
+        let delta = lines as isize;
+        // The renderer follows the active row in forms. Moving only the viewport
+        // would snap back on the next paint.
+        if view.focus == ElicitationFocus::Editing && view.move_option_cursor(delta) {
+            return;
+        }
+        if view.focus == ElicitationFocus::Fields && view.field_count() > 0 {
+            let next = view
+                .field_cursor()
+                .saturating_add_signed(delta)
+                .min(view.field_count() - 1);
+            view.move_field(next as isize - view.field_cursor() as isize);
+        } else {
+            view.scroll = view.scroll.saturating_add_signed(delta);
+        }
+    }
+
     pub(super) fn handle_elicitation_mouse(&mut self, mouse: &MouseEvent) -> InputOutcome {
         use crate::views::elicitation_view::{ElicitHit, ElicitationFocus};
         match mouse.kind {
-            // The body is a viewport: the wheel scrolls it and the render pass clamps the offset
-            MouseEventKind::ScrollUp => {
-                if let Some(ev) = self.elicitation_view.as_mut() {
-                    ev.scroll = ev.scroll.saturating_sub(1);
-                }
-                return InputOutcome::Changed;
-            }
-            MouseEventKind::ScrollDown => {
-                if let Some(ev) = self.elicitation_view.as_mut() {
-                    ev.scroll = ev.scroll.saturating_add(1);
-                }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                self.scroll_elicitation(if mouse.kind == MouseEventKind::ScrollUp {
+                    -1
+                } else {
+                    1
+                });
                 return InputOutcome::Changed;
             }
             MouseEventKind::Down(MouseButton::Left) => {}

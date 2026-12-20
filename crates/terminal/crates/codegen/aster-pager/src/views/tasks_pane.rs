@@ -1100,7 +1100,7 @@ impl TasksPane {
         if !self.overlay.visible {
             return 0;
         }
-        if view_height < 12 {
+        if view_height < 12 && !self.overlay.focused {
             return 0;
         }
         let count = self.entries.len();
@@ -1108,7 +1108,8 @@ impl TasksPane {
             return 1;
         }
         let fraction_cap = (view_height as f32 * MAX_TASKS_FRACTION).floor() as u16;
-        let max = MAX_TASKS_HEIGHT.min(fraction_cap).max(1);
+        // A single row would show only the group header at 12–13 lines.
+        let max = fraction_cap.clamp(2, MAX_TASKS_HEIGHT);
         // Reserve one extra row for the search/filter input bar (or an accepted matcher's status line).
         // The bar then gets its own line instead of displacing the last task/agent entry `ListPane` carves
         // the bar out of the bottom of the area it's given.
@@ -1207,6 +1208,11 @@ impl TasksPane {
         }
     }
 
+    pub fn clear_button_rects(&mut self) {
+        self.kill_button_rects.clear();
+        self.view_button_rects.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -1218,6 +1224,7 @@ impl TasksPane {
         subagents: &HashMap<String, SubagentInfo>,
         scheduled: &HashMap<String, ScheduledTaskInfo>,
     ) {
+        self.clear_button_rects();
         let inner = Self::content_area(area, layout_cfg);
         if self.entries.is_empty() {
             if inner.height > 0 && inner.width > 0 {
@@ -1634,17 +1641,27 @@ impl TasksPane {
         } else {
             format!("{badge} ")
         };
-        let lines_w = lines_text.width() as u16;
-
-        // Clear overlay area to prevent label text bleeding through.
-        let right_text_w = right_text.width() as u16;
-        let bg_kill_w: u16 = if task.status == BgTaskStatus::Running {
-            3
+        let buttons = if task.status == BgTaskStatus::Running {
+            6
         } else {
-            0
+            3
         };
-        let bg_overlay_w = bg_kill_w + 3 + right_text_w + lines_w + 1;
-        clear_overlay_area(buf, area, y, bg_overlay_w);
+        if area.width < buttons + 2 + 3 {
+            return;
+        }
+        // Keep the spinner, a five-column command preview and a gap before
+        // spending columns on the timer and output count.
+        let budget = area.width.saturating_sub(buttons + 2 + 5 + 1);
+        let mut right_width = right_text.width() as u16;
+        let mut lines_w = lines_text.width() as u16;
+        if right_width > budget {
+            right_width = 0;
+            lines_w = 0;
+        } else if right_width + lines_w > budget {
+            lines_w = 0;
+        }
+        let gap = u16::from(area.width > buttons + 2 + 3);
+        clear_overlay_area(buf, area, y, buttons + right_width + lines_w + gap);
 
         let mut rx = area.x + area.width;
 
@@ -1695,9 +1712,10 @@ impl TasksPane {
         ));
 
         // Time/status text
-        let right_width = right_text.width() as u16;
-        rx = rx.saturating_sub(right_width);
-        buf.set_span(rx, y, &Span::styled(right_text, right_style), right_width);
+        if right_width > 0 {
+            rx -= right_width;
+            buf.set_span(rx, y, &Span::styled(right_text, right_style), right_width);
+        }
 
         // Line count (just to the left of the duration).
         if lines_w > 0 {
@@ -1708,10 +1726,6 @@ impl TasksPane {
                 &Span::styled(lines_text, Style::default().fg(theme.gray)),
                 lines_w,
             );
-        }
-
-        if rx > area.x {
-            buf.set_span(rx - 1, y, &Span::raw(" "), 1);
         }
     }
 
@@ -1888,6 +1902,30 @@ impl TasksPane {
         let overlay_cols = if linked_subagent.is_some() { 7 } else { 4 };
         clear_overlay_area(buf, area, y, overlay_cols);
 
+        // The list truncates from the right. Preserve the next-fire status before
+        // the buttons even when the schedule and prompt cannot both fit.
+        let index = self.list_state.scroll_offset() + usize::from(y - area.y);
+        let width = area.width.saturating_sub(overlay_cols + 2);
+        if let Some(TaskEntry::Scheduled { styled, .. }) = self.entries.get(index)
+            && let [tag, schedule, prompt, status] = styled.spans.as_slice()
+            && !status.content.is_empty()
+            && styled.width() > usize::from(width)
+            && tag.width() + status.width() < usize::from(width)
+        {
+            let room = usize::from(width) - tag.width() - status.width();
+            let x = area.x + 2;
+            buf.set_span(x, y, &Span::raw(" ".repeat(width.into())), width);
+            let (mut col, _) = buf.set_span(x, y, tag, width);
+            let mut remaining = room;
+            if schedule.width() < room {
+                (col, _) = buf.set_span(col, y, schedule, width);
+                remaining -= schedule.width();
+            }
+            let preview = crate::util::truncate_to_width(&prompt.content, remaining);
+            let (end, _) = buf.set_stringn(col, y, preview.as_ref(), remaining, prompt.style);
+            buf.set_span(end, y, status, width);
+        }
+
         let mut rx = area.x + area.width;
 
         // Kill button [✗]
@@ -2014,7 +2052,7 @@ mod tests {
         }
     }
 
-    fn make_bg_task(task_id: &str, command: &str, status: BgTaskStatus) -> BgTaskState {
+    pub(super) fn make_bg_task(task_id: &str, command: &str, status: BgTaskStatus) -> BgTaskState {
         BgTaskState {
             task_id: task_id.into(),
             tool_call_id: String::new(),
@@ -3431,3 +3469,7 @@ mod tests {
         assert!(rendered.contains("test beta ... running"), "{rendered}");
     }
 }
+
+#[cfg(test)]
+#[path = "tasks_pane_layout_tests.rs"]
+mod layout_tests;

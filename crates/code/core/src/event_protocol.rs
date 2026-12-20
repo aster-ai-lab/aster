@@ -62,6 +62,7 @@ define_agent_event_types_v1! {
     TurnEnd => TURN_END = "turn_end",
     End => AGENT_END = "agent_end",
     Error => ERROR = "error",
+    CompletionGateContinued => COMPLETION_GATE_CONTINUED = "completion_gate_continued",
     RunCloseBlocked => RUN_CLOSE_BLOCKED = "run_close_blocked",
     PriorVerificationPending => PRIOR_VERIFICATION_PENDING = "prior_verification_pending",
     FactLogByteLimit => FACT_LOG_BYTE_LIMIT = "fact_log_byte_limit",

@@ -24,10 +24,14 @@ pub const MAX_DROPDOWN_ROWS: u16 = MAX_VISIBLE_SUGGESTIONS as u16;
 const LABEL_CAP: usize = 40;
 
 /// Gap (in spaces) between the label column and the description.
-const LABEL_DESC_GAP: usize = 2;
+const LABEL_DESC_GAP: usize = 1;
+
+/// Keep labels legible instead of wrapping help one character per line.
+pub(super) const MIN_DESC_WIDTH: usize = 10;
 
 /// Prefix display width in columns (`"❯ "` or `"  "`).
 const PREFIX_W: usize = 2;
+const GUTTER_W: usize = 2;
 
 /// Terminal rows needed to show every item at `items_width`, capped at [`MAX_DROPDOWN_ROWS`].
 /// Items render as flat lines (the label line plus wrapped-description continuations).
@@ -52,14 +56,19 @@ fn tag_suffix_width(row: &SuggestionRow) -> usize {
 }
 
 /// Clamped name+tag per row, then the 60% budget. A short sibling cannot collapse an overlong name.
-fn compute_label_column_w(items: &[SuggestionRow], content_w: usize) -> usize {
-    let budget = (content_w * 3 / 5).min(LABEL_CAP);
+fn compute_label_column_w(items: &[SuggestionRow], row_w: usize, panel_w: usize) -> usize {
+    let content_w = row_w.saturating_sub(PREFIX_W);
+    // Reserving a scrollbar must not hide the help that caused the overflow.
+    let narrow = panel_w.saturating_sub(PREFIX_W + GUTTER_W);
+    if narrow.saturating_sub(narrow * 3 / 5 + LABEL_DESC_GAP) < MIN_DESC_WIDTH {
+        return content_w.min(LABEL_CAP);
+    }
     items
         .iter()
         .map(|r| (r.display.width() + tag_suffix_width(r)).min(LABEL_CAP))
         .max()
         .unwrap_or(0)
-        .min(budget)
+        .min(content_w * 3 / 5)
 }
 
 /// Build a flat list of styled lines for all visible items.
@@ -144,12 +153,12 @@ pub fn render_dropdown(
     let visible_rows = area.height as usize;
     let needs_scrollbar = flat_line_count(items, content_w, visible_rows + 1) > visible_rows;
     let row_w = if needs_scrollbar {
-        content_w.saturating_sub(2)
+        content_w.saturating_sub(GUTTER_W)
     } else {
         content_w
     };
 
-    let label_col_w = compute_label_column_w(items, row_w.saturating_sub(PREFIX_W));
+    let label_col_w = compute_label_column_w(items, row_w, content_w);
 
     // Build flat line list (multi-line descriptions produce multiple lines per item).
     let (flat_lines, item_starts) =
@@ -158,13 +167,23 @@ pub fn render_dropdown(
     // Compute scroll offset so the selected item's first line is visible.
     let selected_start = item_starts.get(selected).copied().unwrap_or(0);
     let total_lines = flat_lines.len();
-    let scroll = if total_lines <= visible_rows || selected_start < visible_rows / 2 {
-        0
-    } else if selected_start + visible_rows / 2 >= total_lines {
-        total_lines.saturating_sub(visible_rows)
-    } else {
-        selected_start.saturating_sub(visible_rows / 2)
-    };
+    // Never make an orphaned description the first clickable row. Keep the
+    // selected explanation together when it fits, otherwise show its label.
+    let selected_end = item_starts
+        .get(selected + 1)
+        .copied()
+        .unwrap_or(total_lines);
+    let earliest = selected_end
+        .saturating_sub(visible_rows)
+        .min(selected_start);
+    let preferred = selected_start
+        .saturating_sub(visible_rows / 2)
+        .min(total_lines.saturating_sub(visible_rows));
+    let previous = item_starts
+        .partition_point(|&start| start <= preferred)
+        .saturating_sub(1);
+    let first = previous.max(item_starts.partition_point(|&start| start < earliest));
+    let scroll = item_starts.get(first).copied().unwrap_or(0);
 
     // Render visible slice, recording which item each visible row shows.
     let mut row_items = Vec::with_capacity(visible_rows.min(flat_lines.len()));
@@ -244,6 +263,19 @@ pub struct RenderedDropdown {
     pub has_scrollbar: bool,
     /// Click targets for `/model` provider tabs, painted above the item rows.
     pub provider_tab_rects: Vec<Rect>,
+}
+
+impl RenderedDropdown {
+    pub(crate) fn on_scrollbar(&self, items: Rect, pos: ratatui::layout::Position) -> bool {
+        self.has_scrollbar && items.contains(pos) && pos.x >= items.right().saturating_sub(2)
+    }
+
+    pub(crate) fn item_at(&self, items: Rect, pos: ratatui::layout::Position) -> Option<usize> {
+        if !items.contains(pos) || self.on_scrollbar(items, pos) {
+            return None;
+        }
+        self.row_items.get(usize::from(pos.y - items.y)).copied()
+    }
 }
 
 /// Paint provider tabs on the first row and return click rects plus the remaining item area.
@@ -377,10 +409,7 @@ impl BadgeLayout {
             .map(|p| p.badge().into_owned())
             .filter(|badge| desc_indent + 1 + badge.width() < total_w);
         let reserve = badge.as_ref().map_or(0, |badge| 1 + badge.width());
-        let desc_w = total_w
-            .saturating_sub(desc_indent)
-            .saturating_sub(reserve)
-            .max(1);
+        let desc_w = total_w.saturating_sub(desc_indent).saturating_sub(reserve);
         Self { badge, desc_w }
     }
 }
@@ -389,12 +418,12 @@ impl BadgeLayout {
 /// Saturates at `cap`.
 /// The empty-query dropdown lists every command; without the cap it would wrap hundreds of descriptions to compare against a single-digit height.
 fn flat_line_count(items: &[SuggestionRow], row_w: usize, cap: usize) -> usize {
-    let label_col_w = compute_label_column_w(items, row_w.saturating_sub(PREFIX_W));
+    let label_col_w = compute_label_column_w(items, row_w, row_w);
     let desc_indent = PREFIX_W + label_col_w + LABEL_DESC_GAP;
     let mut lines = 0usize;
     for item in items {
         let desc_w = BadgeLayout::compute(item, row_w, desc_indent).desc_w;
-        lines += if item.description.is_empty() {
+        lines += if item.description.is_empty() || desc_w == 0 {
             1
         } else {
             simple_word_wrap(&item.description, desc_w).len()
@@ -404,6 +433,42 @@ fn flat_line_count(items: &[SuggestionRow], row_w: usize, cap: usize) -> usize {
         }
     }
     lines
+}
+
+// A provider can have many models with the same long prefix. Preserve
+// the identifying suffix without moving fuzzy-match highlights.
+fn fit_plain_label(item: &SuggestionRow, width: usize) -> String {
+    let value = item.insert_text.trim_end();
+    let value_width = value.width();
+    if width < 3
+        || !item.indices.is_empty()
+        || !item.display.starts_with(value)
+        || value_width < width
+        || item.display.width() <= width
+    {
+        return truncate_str(&item.display, width);
+    }
+    fit_suggestion_label(value, width)
+}
+
+pub(super) fn fit_suggestion_label(value: &str, width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if width < 3 || value.width() <= width {
+        return truncate_str(value, width);
+    }
+    let mut start = value.len();
+    let mut tail_width = 0;
+    for (i, grapheme) in value.grapheme_indices(true).rev() {
+        let next = tail_width + grapheme.width();
+        if next > width / 2 {
+            break;
+        }
+        start = i;
+        tail_width = next;
+    }
+    let mut label = truncate_str(value, width - tail_width);
+    label.push_str(&value[start..]);
+    label
 }
 
 /// Build lines for a single dropdown item and append them to `out`. Layout (same as question view).
@@ -459,7 +524,12 @@ fn build_item_lines(
     let tag_text = tag_suffix(item).map(|s| truncate_str(&s, label_col_w));
     let tag_w = tag_text.as_deref().map(|s| s.width()).unwrap_or(0);
 
-    let label = truncate_str(&item.display, label_col_w.saturating_sub(tag_w));
+    let plain = item.description.is_empty() && item.tag.is_none() && item.provenance.is_none();
+    let label = if plain {
+        fit_plain_label(item, total_w.saturating_sub(PREFIX_W).min(LABEL_CAP))
+    } else {
+        truncate_str(&item.display, label_col_w.saturating_sub(tag_w))
+    };
     let label_w = label.width();
     let padding = label_col_w.saturating_sub(label_w + tag_w);
 
@@ -469,7 +539,7 @@ fn build_item_lines(
     let desc_indent = PREFIX_W + label_col_w + LABEL_DESC_GAP;
     let layout = BadgeLayout::compute(item, total_w, desc_indent);
 
-    let desc_lines = if item.description.is_empty() {
+    let desc_lines = if item.description.is_empty() || layout.desc_w == 0 {
         Vec::new()
     } else {
         simple_word_wrap(&item.description, layout.desc_w)
@@ -487,12 +557,15 @@ fn build_item_lines(
         }
         let first_desc = desc_lines.first().map(String::as_str).unwrap_or("");
         if !first_desc.is_empty() {
-            spans.push(Span::styled(" ".to_string(), bg_style));
+            spans.push(Span::styled(" ".repeat(LABEL_DESC_GAP), bg_style));
             spans.push(Span::styled(first_desc.to_string(), desc_style));
         }
         if let Some(badge) = &layout.badge {
-            // Align to the first line's used width, not wrap `desc_indent`.
-            let desc_gap = if first_desc.is_empty() { 0 } else { 1 };
+            let desc_gap = if first_desc.is_empty() {
+                0
+            } else {
+                LABEL_DESC_GAP
+            };
             let used = PREFIX_W + label_col_w + desc_gap + first_desc.width();
             let gap = total_w.saturating_sub(used).saturating_sub(badge.width());
             if gap > 0 {
@@ -617,6 +690,10 @@ fn simple_word_wrap(text: &str, width: usize) -> Vec<String> {
     }
     lines
 }
+
+#[cfg(test)]
+#[path = "slash_dropdown_label_tests.rs"]
+mod label_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1077,7 +1154,7 @@ mod tests {
         );
         assert!(!row_text(1).contains(long_display), "{}", row_text(1));
 
-        // First-line gap is one column, not LABEL_DESC_GAP.
+        // The description starts one column after the longest label.
         let desc_x = (PREFIX_W + LABEL_CAP + 1) as u16;
         assert_eq!(desc_col(0, "cache help"), desc_x, "{}", row_text(0));
         assert_eq!(desc_col(1, "long name"), desc_x, "{}", row_text(1));

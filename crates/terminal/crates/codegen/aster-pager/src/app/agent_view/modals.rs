@@ -903,18 +903,7 @@ impl AgentView {
             .iter()
             .position(|t| *t == state.active_tab)
             .unwrap_or(0);
-        let has_filter = matches!(
-            state.active_tab,
-            crate::views::extensions_modal::ExtensionsTab::Hooks
-                | crate::views::extensions_modal::ExtensionsTab::Plugins
-                | crate::views::extensions_modal::ExtensionsTab::McpServers
-        );
-        let filter = match state.active_tab {
-            crate::views::extensions_modal::ExtensionsTab::Hooks => state.hooks_filter,
-            crate::views::extensions_modal::ExtensionsTab::Plugins => state.plugins_filter,
-            crate::views::extensions_modal::ExtensionsTab::McpServers => state.mcps_filter,
-            _ => crate::views::extensions_modal::StatusFilter::All,
-        };
+        let filter = state.active_filter();
         let action_keys = crate::views::extensions_modal::extensions_action_keys(state.active_tab);
         let entry_count = state.entry_data_indices.len();
         let non_selectable_owned = Self::extensions_modal_non_selectable_mask(state, entry_count);
@@ -935,13 +924,10 @@ impl AgentView {
             non_selectable_clickable,
             tabs: Some(&labels),
             active_tab: active_idx,
-            filter_label: if has_filter {
-                Some(filter.label())
-            } else {
-                None
-            },
-            filter_key_hint: if has_filter { Some("f") } else { None },
-            filter_active: filter != crate::views::extensions_modal::StatusFilter::All,
+            filter_label: filter.map(|status| status.label()),
+            filter_key_hint: filter.map(|_| "f"),
+            filter_active: filter
+                .is_some_and(|status| status != crate::views::extensions_modal::StatusFilter::All),
             header_note: None,
             action_keys: &action_keys,
             disable_search: false,
@@ -979,29 +965,10 @@ impl AgentView {
                 InputOutcome::Changed
             }
             crate::views::picker::PickerOutcome::FilterCycled => {
-                let mut cycled = false;
-                if let Some(ref mut state) = self.extensions_modal {
-                    cycled = match state.active_tab {
-                        crate::views::extensions_modal::ExtensionsTab::Hooks => {
-                            state.hooks_filter = state.hooks_filter.next();
-                            true
-                        }
-                        crate::views::extensions_modal::ExtensionsTab::Plugins => {
-                            state.plugins_filter = state.plugins_filter.next();
-                            true
-                        }
-                        crate::views::extensions_modal::ExtensionsTab::McpServers => {
-                            state.mcps_filter = state.mcps_filter.next();
-                            true
-                        }
-                        _ => false,
-                    };
-                    // Reset selection after filter change.
-                    state.picker_state.selected = 0;
-                    state.picker_state.scroll_offset = None;
-                    state.picker_state.tabs_focused = false;
-                }
-                if cycled {
+                if filter.is_some() {
+                    self.execute_modal_button_action(
+                        crate::views::extensions_modal::ButtonAction::CycleFilter,
+                    );
                     self.log_extensions_modal_action(
                         "filter",
                         aster_telemetry::events::ExtensionsInputMethod::Keyboard,
@@ -1189,6 +1156,37 @@ impl AgentView {
                     return InputOutcome::Changed;
                 }
                 crate::views::modal_window::ModalWindowOutcome::ShortcutActivated(id) => {
+                    use crate::views::modal_window::footer_key;
+                    if state.modal_message.is_some() {
+                        if matches!(id, footer_key::ESC | footer_key::YES)
+                            && let Some(key) = footer_key::event(id)
+                        {
+                            return self.handle_extensions_modal_key(&key);
+                        }
+                        return InputOutcome::Changed;
+                    }
+                    if id == crate::views::extensions_modal::OPEN_CONNECTORS_SHORTCUT_ID {
+                        if state.active_tab
+                            != crate::views::extensions_modal::ExtensionsTab::McpServers
+                            || state.picker_state.search_active
+                        {
+                            return InputOutcome::Changed;
+                        }
+                        return self.apply_managed_connectors_wait_outcome(
+                            ManagedConnectorsWaitOutcome::OpenConnectors,
+                            ExtensionsInputMethod::Mouse,
+                        );
+                    }
+                    if let Some(key) = crate::views::modal_window::footer_key::event(id) {
+                        if state.input.is_some()
+                            || state.mcp_setup.is_some()
+                            || id == footer_key::EDITOR
+                            || (id == footer_key::ESC && state.picker_state.search_active)
+                        {
+                            return self.handle_extensions_modal_key(&key);
+                        }
+                        return InputOutcome::Changed;
+                    }
                     // Footer shortcut IDs of 100 or more map to action_keys
                     // Resolve the char here; dispatch after the borrow is released so execute_modal_button_action can take &mut self
                     if id == 98 {
@@ -1278,6 +1276,40 @@ impl AgentView {
             return InputOutcome::Changed;
         }
 
+        if state.has_tab_wide_pending_overlay() || state.modal_message.is_some() {
+            return InputOutcome::Changed;
+        }
+
+        if let Some(setup) = &mut state.mcp_setup {
+            let Some(hit) = &state.picker_state.hit_areas else {
+                return InputOutcome::Unchanged;
+            };
+            let Some((_, &idx)) = hit
+                .item_rects
+                .iter()
+                .zip(&hit.entry_indices)
+                .find(|(rect, _)| rect.contains((mouse.column, mouse.row).into()))
+            else {
+                return InputOutcome::Unchanged;
+            };
+            match mouse.kind {
+                MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
+                    setup.selected = idx;
+                    setup.error = None;
+                }
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                    let key = if mouse.kind == MouseEventKind::ScrollUp {
+                        KeyCode::Up
+                    } else {
+                        KeyCode::Down
+                    };
+                    return self.handle_mcp_setup_key(&KeyEvent::new(key, KeyModifiers::NONE));
+                }
+                _ => return InputOutcome::Unchanged,
+            }
+            return InputOutcome::Changed;
+        }
+
         // Build the same config as the renderer/key handler.
         let labels: Vec<&str> = crate::views::extensions_modal::ExtensionsTab::ALL
             .iter()
@@ -1287,18 +1319,7 @@ impl AgentView {
             .iter()
             .position(|t| *t == state.active_tab)
             .unwrap_or(0);
-        let has_filter = matches!(
-            state.active_tab,
-            crate::views::extensions_modal::ExtensionsTab::Hooks
-                | crate::views::extensions_modal::ExtensionsTab::Plugins
-                | crate::views::extensions_modal::ExtensionsTab::McpServers
-        );
-        let filter = match state.active_tab {
-            crate::views::extensions_modal::ExtensionsTab::Hooks => state.hooks_filter,
-            crate::views::extensions_modal::ExtensionsTab::Plugins => state.plugins_filter,
-            crate::views::extensions_modal::ExtensionsTab::McpServers => state.mcps_filter,
-            _ => crate::views::extensions_modal::StatusFilter::All,
-        };
+        let filter = state.active_filter();
         let action_keys: Vec<(char, &str)> = vec![]; // No action keys for mouse
         let entry_count = state.entry_data_indices.len();
         let non_selectable_owned = Self::extensions_modal_non_selectable_mask(state, entry_count);
@@ -1319,13 +1340,10 @@ impl AgentView {
             non_selectable_clickable,
             tabs: Some(&labels),
             active_tab: active_idx,
-            filter_label: if has_filter {
-                Some(filter.label())
-            } else {
-                None
-            },
-            filter_key_hint: if has_filter { Some("f") } else { None },
-            filter_active: filter != crate::views::extensions_modal::StatusFilter::All,
+            filter_label: filter.map(|status| status.label()),
+            filter_key_hint: filter.map(|_| "f"),
+            filter_active: filter
+                .is_some_and(|status| status != crate::views::extensions_modal::StatusFilter::All),
             header_note: None,
             action_keys: &action_keys,
             disable_search: false,
@@ -1381,27 +1399,10 @@ impl AgentView {
                 InputOutcome::Changed
             }
             crate::views::picker::PickerOutcome::FilterCycled => {
-                let mut cycled = false;
-                if let Some(ref mut state) = self.extensions_modal {
-                    cycled = match state.active_tab {
-                        crate::views::extensions_modal::ExtensionsTab::Hooks => {
-                            state.hooks_filter = state.hooks_filter.next();
-                            true
-                        }
-                        crate::views::extensions_modal::ExtensionsTab::Plugins => {
-                            state.plugins_filter = state.plugins_filter.next();
-                            true
-                        }
-                        crate::views::extensions_modal::ExtensionsTab::McpServers => {
-                            state.mcps_filter = state.mcps_filter.next();
-                            true
-                        }
-                        _ => false,
-                    };
-                    state.picker_state.selected = 0;
-                    state.picker_state.scroll_offset = None;
-                }
-                if cycled {
+                if filter.is_some() {
+                    self.execute_modal_button_action(
+                        crate::views::extensions_modal::ButtonAction::CycleFilter,
+                    );
                     self.log_extensions_modal_action(
                         "filter",
                         aster_telemetry::events::ExtensionsInputMethod::Mouse,
@@ -1756,8 +1757,7 @@ impl AgentView {
                             && let Some(form) =
                                 crate::views::extensions_modal::McpSetupFormState::new(server)
                         {
-                            state.mcp_setup = Some(form);
-                            state.picker_state.search_active = false;
+                            state.open_mcp_setup(form);
                             return InputOutcome::Changed;
                         }
                         // Drop repeats while an action is still running on the same row to avoid double-spawning the OAuth browser flow
@@ -2172,6 +2172,8 @@ impl AgentView {
             }
             ButtonAction::CycleFilter => {
                 if let Some(ref mut state) = self.extensions_modal {
+                    state.picker_state.scroll_offset = None;
+                    state.picker_state.tabs_focused = false;
                     use crate::views::extensions_modal::{ExtensionsTab, TabDataState};
                     match state.active_tab {
                         ExtensionsTab::Plugins => {

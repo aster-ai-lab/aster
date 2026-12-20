@@ -63,10 +63,14 @@ fn handle_http(mut stream: TcpStream) {
             }
         }
     }
-    let lines = (1..=95)
-        .map(|i| format!("HISTORY-LINE-{i:03} content for mouse scroll and click verification"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let lines = if String::from_utf8_lossy(&buf).contains("CHECK-CONTINUOUS-HISTORY") {
+        "SECOND-REPLY".to_owned()
+    } else {
+        (1..=95)
+            .map(|i| format!("HISTORY-LINE-{i:03} content for mouse scroll and click verification"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let chunk1 = serde_json::json!({
         "id": "chatcmpl-mouse-recovery-1",
         "object": "chat.completion.chunk",
@@ -425,7 +429,12 @@ fn fullscreen_mouse_scroll_clicks_clear_resize_and_sigcont_recover_end_to_end() 
     pty.send(b"\x1b[<0;87;20M");
     pty.pump(Duration::from_millis(100));
     pty.send(b"\x1b[<32;86;2M\x1b[<0;86;2m");
-    pty.wait_for("HISTORY-LINE-001", Duration::from_secs(5));
+    // PTY reads can split a repaint between the first history row and the footer.
+    pty.wait_until(
+        |p| p.screen().contains("HISTORY-LINE-001") && p.find_needle_1based("▼").is_some(),
+        "first history line and follow pill after drag",
+        Duration::from_secs(5),
+    );
     let (_, follow_row) = pty.find_needle_1based("▼").expect("follow pill after drag");
     pty.sgr_click(88, follow_row - 1);
     pty.wait_for("HISTORY-LINE-095", Duration::from_secs(5));
@@ -530,7 +539,25 @@ fn fullscreen_mouse_scroll_clicks_clear_resize_and_sigcont_recover_end_to_end() 
     pty.sgr_click(pill_col, pill_row);
     pty.wait_for("HISTORY-LINE-095", Duration::from_secs(5));
 
-    // Verify slash popup click + `/model` picker click selects mock/alt after SIGCONT.
+    // A short new turn must leave the preceding answer visible and scrollable.
+    pty.send(b"CHECK-CONTINUOUS-HISTORY\r");
+    pty.wait_for("SECOND-REPLY", Duration::from_secs(20));
+    assert!(
+        pty.screen().contains("HISTORY-LINE-095"),
+        "{}",
+        pty.screen()
+    );
+    pty.sgr_wheel_up(40, 12, 120);
+    pty.wait_for("scroll recovery test", Duration::from_secs(5));
+    pty.wait_for("HISTORY-LINE-001", Duration::from_secs(5));
+    pty.sgr_wheel_down(40, 12, 120);
+    pty.wait_for("SECOND-REPLY", Duration::from_secs(5));
+    assert_eq!(
+        pty.find_needle_1based(":commands").unwrap().1,
+        pty.parser.screen().size().0
+    );
+
+    // Slash completions fill the prompt. Only Enter changes the active model.
     pty.send(b"/model");
     pty.wait_for("Switch the active model", Duration::from_secs(5));
     let (slash_col, slash_row) = pty
@@ -540,12 +567,64 @@ fn fullscreen_mouse_scroll_clicks_clear_resize_and_sigcont_recover_end_to_end() 
     pty.wait_for(ALT_MODEL, Duration::from_secs(5));
     let (alt_col, alt_row) = pty.find_needle_1based(ALT_MODEL).expect("alt model row");
     pty.sgr_click(alt_col, alt_row);
+    let timeout = Duration::from_secs(5);
+    pty.wait_for(&format!("/model {ALT_MODEL}"), timeout);
+    pty.send(b"\r");
     pty.wait_until(
         |p| {
             let screen = p.screen();
-            screen.contains(ALT_MODEL) && !screen.contains("Select model")
+            screen
+                .lines()
+                .any(|line| line.contains('Σ') && line.contains(ALT_MODEL))
+                && !screen.contains("/model mock/alt")
+                && !screen.contains("Select model")
         },
-        "model picker click selects mock/alt and closes",
-        Duration::from_secs(5),
+        "confirmed model appears in the status bar and the completion closes",
+        timeout,
+    );
+
+    // A one-line dashboard must not skip fields or lose its tab controls.
+    pty.send(b"/session-info\r");
+    pty.wait_for("click or drag to copy", timeout);
+    pty.resize(8, 24);
+    pty.wait_for("↑  Session info", timeout);
+    pty.wait_for("Title:", timeout);
+    let (col, row) = pty.find_needle_1based("Title:").expect("first field");
+    pty.sgr_wheel_down(col, row, 1);
+    pty.wait_for("Shell version:", timeout);
+    pty.sgr_wheel_up(col, row, 1);
+    pty.wait_for("Title:", timeout);
+    let (col, row) = pty.find_needle_1based("Tab").expect("compact footer");
+    pty.sgr_click(col, row);
+    pty.wait_for("↓  Context usage", timeout);
+    let (col, row) = pty.find_needle_1based("↓  Context usage").unwrap();
+    pty.sgr_click(col, row);
+    pty.wait_for("Usage limit", timeout);
+
+    pty.send(b"\x1b");
+    pty.wait_until(
+        |p| !p.screen().contains("Usage limit"),
+        "usage closed",
+        timeout,
+    );
+    pty.resize(34, 88);
+    pty.wait_for(":commands", timeout);
+    pty.send(b"/settings\r");
+    pty.wait_for("Default screen mode", timeout);
+    pty.resize(8, 24);
+    pty.wait_for("F2/Esc", timeout);
+    pty.wait_for("Compact mode", timeout);
+    let (x, y) = pty.find_needle_1based("↓").expect("next setting");
+    pty.sgr_click(x, y);
+    pty.wait_for("Fullscreen", timeout);
+    let (x, y) = pty.find_needle_1based("Fullscreen").expect("wrapped value");
+    pty.sgr_wheel_up(x, y, 1);
+    pty.wait_for("Compact mode", timeout);
+    let (x, y) = pty.find_needle_1based("F2/Esc").expect("settings close");
+    pty.sgr_click(x, y);
+    pty.wait_until(
+        |p| !p.screen().contains("Settings"),
+        "settings closed",
+        timeout,
     );
 }

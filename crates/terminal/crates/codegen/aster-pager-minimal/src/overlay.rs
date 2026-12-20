@@ -278,7 +278,7 @@ fn content_target(
         .clamp(2, ceiling)
 }
 
-/// Render the active prompt-anchored dropdown into the band directly above `prompt_area`. Reuses the shared
+/// Render the active prompt-anchored dropdown into the band directly below `prompt_area`. Reuses the shared
 /// dropdown chrome and item renderers so the look matches the full TUI.
 pub fn render(
     buf: &mut Buffer,
@@ -293,6 +293,12 @@ pub fn render(
         return;
     };
 
+    // The live layout may cap the overlay to leave space for the prompt and status line.
+    let available = viewport_area.bottom().saturating_sub(prompt_area.bottom());
+    let item_rows = item_rows.min(available.saturating_sub(2));
+    if item_rows == 0 {
+        return;
+    }
     // Sync the scroll window before measuring/rendering (mirrors `AgentView`).
     if kind == Kind::FileSearch {
         prompt.file_search.ensure_visible(item_rows as usize);
@@ -546,10 +552,11 @@ fn render_permission(
     // Follow-up (reject-with-text) hosts an inline editor; draw it plainly (minimal skips the full TUI's accent-bar/scrollbar chrome)
     let iarea = result.inline_prompt?;
     let style = inline_input_style(theme);
-    let height = (area.y + area.height)
-        .saturating_sub(iarea.y)
-        .saturating_sub(1)
-        .max(1);
+    let height = if perm.followup_can_expand() {
+        area.bottom().saturating_sub(iarea.y + 1).max(1)
+    } else {
+        1
+    };
     let rect = Rect {
         x: iarea.text_x,
         y: iarea.y,
@@ -958,7 +965,7 @@ mod tests {
         );
         assert!(band_painted(&buf), "fixture must reach into the band");
 
-        // With the band excluded the guard drops the panel instead.
+        // With the band excluded the panel shrinks to one item.
         let mut buf = Buffer::empty(full);
         let overlay_area = Rect {
             height: full.height - sl_h,
@@ -1092,3 +1099,7 @@ mod tests {
         assert_eq!(active_modal(&agent), Some(Modal::Cancel));
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_layout_tests.rs"]
+mod layout_tests;

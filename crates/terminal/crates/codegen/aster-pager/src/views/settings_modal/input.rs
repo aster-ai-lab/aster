@@ -823,19 +823,49 @@ pub fn handle_settings_mouse(
         return upgrade_if_breadcrumb_flipped(outcome, breadcrumb_hover_flipped);
     }
 
-    // PickingEnum: click-to-pick on choice rects; the scroll wheel is a no-op (the picker is bounded; scrolling there could surprise)
+    // Scroll only a clipped chooser, and only over a rendered choice.
+    // Follow arrow-key navigation so preview and cancellation stay in sync.
+    if matches!(kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp)
+        && matches!(
+            state.state.mode_kind(),
+            SettingsModeKind::PickingEnum | SettingsModeKind::PickingGroup
+        )
+        && state.picker_choice_rects.iter().any(|r| r.is_empty())
+        && state
+            .picker_choice_rects
+            .iter()
+            .any(|r| rect_contains(*r, column, row))
+    {
+        let code = if kind == MouseEventKind::ScrollDown {
+            KeyCode::Down
+        } else {
+            KeyCode::Up
+        };
+        return handle_settings_key(state, &KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
     if state.state.mode_kind() == SettingsModeKind::PickingEnum {
         let outcome = handle_picker_mouse(state, kind, column, row);
         return upgrade_if_breadcrumb_flipped(outcome, breadcrumb_hover_flipped);
     }
 
     // PickingGroup: hover tracks the child rects; a click toggles the clicked child in place
-    // As in the enum picker, the viewport is bounded and scroll is a no-op
     if state.state.mode_kind() == SettingsModeKind::PickingGroup {
         let outcome = handle_group_mouse(state, kind, column, row);
         return upgrade_if_breadcrumb_flipped(outcome, breadcrumb_hover_flipped);
     }
 
+    if state.state.mode_kind() == SettingsModeKind::Browse
+        && matches!(
+            kind,
+            MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        )
+        && rect_contains(state.search_area, column, row)
+    {
+        state.hover_row = None;
+        state.focus_filter();
+        return SettingsKeyOutcome::Changed;
+    }
     let on_list = rect_contains(state.list_area, column, row);
 
     // Mouse hover highlight (parity with scrollback).

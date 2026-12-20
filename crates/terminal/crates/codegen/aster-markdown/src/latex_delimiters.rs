@@ -11,9 +11,9 @@
 //! | Input | Output |
 //! |-------|--------|
 //! | `\( … \)` | `$…$` (whitespace just inside the delimiters trimmed) |
-//! | `\)` (unmatched) | `$` |
+//! | `\(` / `\)` (unmatched) | preserved as Markdown escapes |
 //! | `\[ … \]` / `$$ … $$` / `\begin{equation} … \end{equation}` | `$$…$$`, interior newlines joined |
-//! | `\[` / `\]` (unmatched) | `$$` |
+//! | `\[` / `\]` (unmatched) | preserved as Markdown escapes |
 //! | `\begin{equation[*]}` / `\end{equation[*]}` (unmatched) | `$$` |
 //!
 //! Inline `\( … \)` is converted span-at-once: the matching unescaped `\)` is located; the ASCII whitespace just inside the delimiters is trimmed.
@@ -33,7 +33,7 @@
 //!
 //! The close-scan is bounded: it gives up (emitting the opener alone, exactly the old behavior) past [`MAX_MATH_SOURCE_LEN`] look-ahead.
 //! It also gives up at a blank line (a paragraph break: two stray `$$` in prose must not fuse across paragraphs).
-//! And it gives up at a line starting with `>`: blockquoted math carries `>` markers that must not become span content.
+//! Quoted spans keep their line breaks so quote markers remain block syntax.
 //! Pulldown already handles the quoted multi-line span after marker stripping.
 //!
 //! Bare single `$` is left untouched (so the pass is **idempotent**).
@@ -91,6 +91,7 @@ pub struct LatexDelimiterNormalizer {
     state: State,
     /// True when the next byte begins a new line (start of input counts).
     at_line_start: bool,
+    prefix: ListPrefix,
     /// Raw bytes held back from a previous `push` because they may be the prefix of a construct that needs more input to classify.
     pending: String,
 }
@@ -106,6 +107,7 @@ impl LatexDelimiterNormalizer {
         Self {
             state: State::Normal,
             at_line_start: true,
+            prefix: ListPrefix::Indent(0),
             pending: String::new(),
         }
     }
@@ -114,6 +116,7 @@ impl LatexDelimiterNormalizer {
     pub fn reset(&mut self) {
         self.state = State::Normal;
         self.at_line_start = true;
+        self.prefix = ListPrefix::Indent(0);
         self.pending.clear();
     }
 
@@ -168,6 +171,10 @@ impl LatexDelimiterNormalizer {
                             }
                             FenceScan::No => {}
                         }
+                        self.prefix = ListPrefix::Indent(0);
+                    }
+                    if let Some(line) = bytes.get(i..) {
+                        self.prefix.observe(line);
                     }
                     let Some(&bi) = bytes.get(i) else {
                         break;
@@ -196,40 +203,38 @@ impl LatexDelimiterNormalizer {
                             // The `break`s (hold-backs) skip the clear and keep `at_line_start` for the retry
                             match classify_backslash(buf, i, final_flush) {
                                 Bs::NeedMore => break,
-                                Bs::InlineOpen => match find_inline_close(bytes, i, final_flush) {
-                                    InlineClose::Found { close } => {
-                                        // Trim pulldown's flanking whitespace so `$…$` is accepted
-                                        // The custom set (vs `char::is_ascii_whitespace`) exists only to add vertical tab (0x0B)
-                                        let Some(raw) = buf.get(i + 2..close) else {
+                                Bs::InlineOpen => {
+                                    match find_inline_close(bytes, i, final_flush, self.prefix) {
+                                        InlineClose::Found { close } => {
+                                            // Trim pulldown's flanking whitespace so `$…$` is accepted
+                                            // The custom set (vs `char::is_ascii_whitespace`) exists only to add vertical tab (0x0B)
+                                            let Some(raw) = buf.get(i + 2..close) else {
+                                                out.push('$');
+                                                i += 2;
+                                                self.at_line_start = false;
+                                                continue;
+                                            };
+                                            let inner = raw.trim_matches(|c: char| {
+                                                matches!(c, ' ' | '\t'..='\r')
+                                            });
                                             out.push('$');
-                                            i += 2;
-                                            self.at_line_start = false;
-                                            continue;
-                                        };
-                                        let inner = raw
-                                            .trim_matches(|c: char| matches!(c, ' ' | '\t'..='\r'));
-                                        if inner.is_empty() {
-                                            // Empty after trim: a lone `$` keeps the old position-for-position output
-                                            // That output is `$<ws>$`, or `$$` when the interior is truly empty
-                                            out.push('$');
-                                            i += 2;
-                                        } else {
-                                            // Join interior newlines
-                                            // A `$…$` wrapped across source lines could be re-parsed as blocks (setext underlines, list markers)
-                                            out.push('$');
-                                            push_joined_lines(&mut out, inner);
+                                            if inner.is_empty() {
+                                                // Preserve the whitespace in an empty pair.
+                                                out.push_str(raw);
+                                            } else {
+                                                push_joined_lines(&mut out, inner);
+                                            }
                                             out.push('$');
                                             i = close + 2;
                                         }
+                                        InlineClose::Unmatched => {
+                                            out.push_str(r"\(");
+                                            i += 2;
+                                        }
+                                        // Hold back from `\(` until the `\)` arrives.
+                                        InlineClose::NeedMore => break,
                                     }
-                                    // Too far, or unclosed at EOF: lone `$`, no trim.
-                                    InlineClose::Unmatched => {
-                                        out.push('$');
-                                        i += 2;
-                                    }
-                                    // Hold back from `\(` until the `\)` arrives.
-                                    InlineClose::NeedMore => break,
-                                },
+                                }
                                 Bs::DisplayOpen { len } => {
                                     match find_display_close(buf, i + len, final_flush) {
                                         DisplayClose::Found { close, close_len } => {
@@ -242,10 +247,9 @@ impl LatexDelimiterNormalizer {
                                             emit_display_span(&mut out, interior);
                                             i = close + close_len;
                                         }
-                                        // No close in reach: emit the canonical opener alone (the old position-for-position behavior)
-                                        // The interior is processed normally
+                                        // Without a matching close, \[ is a Markdown escape.
                                         DisplayClose::Unmatched => {
-                                            out.push_str("$$");
+                                            out.push_str(if len == 2 { r"\[" } else { "$$" });
                                             i += len;
                                         }
                                         // Hold back from the opener until the close (or an abort condition) arrives
@@ -550,13 +554,11 @@ fn classify_backslash(buf: &str, i: usize, final_flush: bool) -> Bs {
         // This is the even/odd parity rule, applied incrementally
         b'\\' => Bs::Literal { len: 2 },
         // Inline open: the caller scans for the matching `\)` to emit a whitespace-trimmed `$…$`
-        // A lone `\)` (unmatched close) still maps to `$` position-for-position
         b'(' => Bs::InlineOpen,
-        b')' => Bs::Convert { to: "$", len: 2 },
+        b')' => Bs::Literal { len: 2 },
         // Display open: the caller scans for the matching close to emit a line-joined `$$…$$`
-        // A lone `\]` (unmatched close) still maps to `$$` position-for-position
         b'[' => Bs::DisplayOpen { len: 2 },
-        b']' => Bs::Convert { to: "$$", len: 2 },
+        b']' => Bs::Literal { len: 2 },
         b'b' | b'e' => match match_env(buf, i, final_flush) {
             // `\begin{equation[*]}` opens a display span; a stray `\end{equation[*]}` still maps to `$$` position-for-position
             EnvScan::Convert(len) => {
@@ -575,12 +577,41 @@ fn classify_backslash(buf: &str, i: usize, final_flush: bool) -> Bs {
     }
 }
 
+/// Track a possible list marker across chunks without delaying ordinary digits
+/// or punctuation. Stop as soon as the prefix is classified.
+#[derive(Debug, Clone, Copy)]
+enum ListPrefix {
+    Indent(u8),
+    Digits(u8, u8),
+    Marker(u8),
+    Item(u8),
+    Other,
+}
+
+impl ListPrefix {
+    fn observe(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            *self = match (*self, b) {
+                (Self::Indent(_), b'>') => Self::Indent(0),
+                (Self::Indent(n), b' ') if n < 3 => Self::Indent(n + 1),
+                (Self::Indent(n), b'-' | b'+' | b'*') => Self::Marker(n),
+                (Self::Indent(n), b'0'..=b'9') => Self::Digits(n, 1),
+                (Self::Digits(n, count), b'0'..=b'9') if count < 9 => Self::Digits(n, count + 1),
+                (Self::Digits(n, _), b'.' | b')') => Self::Marker(n),
+                (Self::Marker(n), b' ' | b'\t') => Self::Item(n),
+                (Self::Item(_) | Self::Other, _) => return,
+                _ => Self::Other,
+            };
+        }
+    }
+}
+
 /// Outcome of scanning an inline `\(` span for its matching close.
 enum InlineClose {
     /// Unescaped `\)` found; `close` is the byte index of its backslash.
     Found { close: usize },
     /// No usable close: either none within the look-ahead cap, or the open is still unclosed at end of stream.
-    /// The caller emits a lone `$` (no trim), reproducing the old position-for-position behavior.
+    /// Preserve the opener as a Markdown escape.
     Unmatched,
     /// Buffer ends within the cap without a close and more input may still arrive; the caller holds back from the open until the `\)` shows up.
     NeedMore,
@@ -589,7 +620,12 @@ enum InlineClose {
 /// Scan for the unescaped `\)` closing an inline `\(` at `open` (`bytes[open..open + 2] == b"\\("`).
 /// The inner length is bounded by [`MAX_MATH_SOURCE_LEN`] (the converter's own input cap) so an unclosed `\(` cannot stall the stream.
 /// Mirrors [`classify_backslash`]'s `final_flush`: at end of stream an unfound close resolves to `Unmatched` instead of `NeedMore`.
-fn find_inline_close(bytes: &[u8], open: usize, final_flush: bool) -> InlineClose {
+fn find_inline_close(
+    bytes: &[u8],
+    open: usize,
+    final_flush: bool,
+    prefix: ListPrefix,
+) -> InlineClose {
     debug_assert!(
         bytes.get(open) == Some(&b'\\') && bytes.get(open + 1) == Some(&b'('),
         "find_inline_close must start at a `\\(`"
@@ -601,6 +637,28 @@ fn find_inline_close(bytes: &[u8], open: usize, final_flush: bool) -> InlineClos
         if k - (open + 2) > MAX_MATH_SOURCE_LEN {
             return InlineClose::Unmatched;
         }
+        if bytes.get(k) == Some(&b'\n') {
+            // Sibling items end the span. Indented subtraction and ordinary
+            // wrapped expressions still belong to the current formula.
+            if let ListPrefix::Item(indent) = prefix
+                && let Some(line) = bytes.get(k + 1..)
+            {
+                let mut next = ListPrefix::Indent(0);
+                next.observe(line.get(..MAX_MATH_SOURCE_LEN).unwrap_or(line));
+                if matches!(next, ListPrefix::Item(n) if n <= indent) {
+                    return InlineClose::Unmatched;
+                }
+            }
+            let mut j = k + 1;
+            while j - (open + 2) <= MAX_MATH_SOURCE_LEN
+                && matches!(bytes.get(j), Some(b' ' | b'\t' | b'>'))
+            {
+                j += 1;
+            }
+            if matches!(bytes.get(j), Some(b'\n' | b'\r')) {
+                return InlineClose::Unmatched;
+            }
+        }
         if bytes.get(k) == Some(&b'\\') {
             match bytes.get(k + 1) {
                 None => break, // trailing `\`: need the next byte to classify
@@ -611,7 +669,7 @@ fn find_inline_close(bytes: &[u8], open: usize, final_flush: bool) -> InlineClos
             k += 1;
         }
     }
-    // End of buffer within the cap (or a trailing `\`): unclosed at EOF emits a lone `$`; otherwise hold back for more input
+    // End of buffer within the cap (or a trailing `\`): unclosed at EOF stays literal; otherwise hold back for more input
     if final_flush {
         InlineClose::Unmatched
     } else {
@@ -623,8 +681,7 @@ fn find_inline_close(bytes: &[u8], open: usize, final_flush: bool) -> InlineClos
 enum DisplayClose {
     /// Close token found; `close` is its byte index, `close_len` its length.
     Found { close: usize, close_len: usize },
-    /// No usable close: past the look-ahead cap, aborted at a blank line or a blockquote marker, or unclosed at end of stream.
-    /// The caller emits the canonical `$$` opener alone (the old position-for-position behavior).
+    /// No usable close: past the look-ahead cap, aborted at a blank line, or unclosed at end of stream.
     Unmatched,
     /// Buffer ends without a decision and more input may still arrive; the caller holds back from the opener.
     NeedMore,
@@ -632,17 +689,22 @@ enum DisplayClose {
 
 /// Scan for the token closing a display span whose content starts at `content_start`.
 /// The scan is bounded by [`MAX_MATH_SOURCE_LEN`] relative to `content_start` (so the Found/Unmatched decision is split-invariant).
-/// a blank line: a paragraph break means the opener was almost certainly not math. Two stray `$$` must not fuse across paragraphs; a line starting with `>`: blockquoted display math carries `>` markers that would otherwise be joined into the span as literal content. Pulldown handles the quoted multi-line span itself after stripping the markers.
+/// A blank line ends the scan to prevent pairing across paragraphs.
 fn find_display_close(buf: &str, content_start: usize, final_flush: bool) -> DisplayClose {
     let bytes = buf.as_bytes();
     let n = bytes.len();
+    let bracket = buf.get(..content_start).is_some_and(|s| s.ends_with(r"\["));
+    let mut first_line = true;
     let mut k = content_start;
     while k < n {
         if k - content_start > MAX_MATH_SOURCE_LEN {
             return DisplayClose::Unmatched;
         }
         match bytes.get(k).copied() {
+            // A Markdown escape cannot pair with a closer inside code or a later formula.
+            Some(b'`') if bracket => return DisplayClose::Unmatched,
             Some(b'\\') => match bytes.get(k + 1) {
+                Some(b'[') if bracket => return DisplayClose::Unmatched,
                 None => break, // trailing `\`: need the next byte to classify
                 Some(&b']') => {
                     return DisplayClose::Found {
@@ -694,15 +756,34 @@ fn find_display_close(buf: &str, content_start: usize, final_flush: bool) -> Dis
                 k += run;
             }
             Some(b'\n') => {
-                // Look at the next line's start: a blank line or `>` marker aborts the span (see doc comment)
+                // A line containing only quote markers is also a paragraph break.
                 let mut j = k + 1;
-                while matches!(bytes.get(j), Some(&b' ' | &b'\t')) {
+                while matches!(bytes.get(j), Some(b' ' | b'\t' | b'>')) {
                     j += 1;
                 }
                 if j == n {
                     break; // need the next line's first byte to decide
                 }
-                if matches!(bytes.get(j), Some(&b'\n' | &b'>')) {
+                // An escaped Markdown label at the end of a list item
+                // cannot consume a closer in the next item. Preserve
+                // math continuations such as a subtraction on a new line.
+                if bracket
+                    && first_line
+                    && matches!(bytes.get(j), Some(b'-' | b'+' | b'*'))
+                    && buf
+                        .get(content_start..k)
+                        .is_some_and(|line| line.trim_end().ends_with(']') && !line.contains('['))
+                {
+                    match bytes.get(j + 1) {
+                        None if !final_flush => return DisplayClose::NeedMore,
+                        Some(b' ' | b'\t') => return DisplayClose::Unmatched,
+                        _ => {}
+                    }
+                }
+                first_line = false;
+                if matches!(bytes.get(j), Some(b'\n'))
+                    || buf.get(j..).is_some_and(|s| s.starts_with("\r\n"))
+                {
                     return DisplayClose::Unmatched;
                 }
                 k += 1;
@@ -723,7 +804,15 @@ fn find_display_close(buf: &str, content_start: usize, final_flush: bool) -> Dis
 /// Multi-line interiors are trimmed and joined with spaces so CommonMark blocks cannot split the span; TeX treats the newlines as spaces.
 fn emit_display_span(out: &mut String, interior: &str) {
     out.push_str("$$");
-    push_joined_lines(out, interior);
+    if interior
+        .lines()
+        .skip(1)
+        .any(|line| line.trim_start().starts_with('>'))
+    {
+        out.push_str(interior);
+    } else {
+        push_joined_lines(out, interior);
+    }
     out.push_str("$$");
 }
 
@@ -1108,7 +1197,7 @@ mod tests {
             "\\( \\alpha + \\beta \\)",
             "\\( \\{x\\} \\)",
             "\\( \\) empty",
-            // Unclosed padded open: held back until finish() flushes a lone `$`.
+            // Unclosed padded open: held back until finish() emits the original escape.
             "unclosed padded \\( x + y",
             // Display spans exercise the close-scan hold-back and its aborts.
             "$$\nx\n=\ny\n$$",

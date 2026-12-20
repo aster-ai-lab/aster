@@ -80,9 +80,7 @@ group_tool_verbs = true                # fold runs of read/search/list tool call
 collapsed_edit_blocks = false          # show edits as one-line +N/-M diffstat summaries and merge
                                        # back-to-back same-file edits into one row, expand for the
                                        # diffs (default: false)
-page_flip_on_send = true               # pin a just-sent prompt at the top of the viewport so the
-                                       # response starts on a fresh page (default: true); set false
-                                       # so sending never moves the scroll position
+page_flip_on_send = false              # keep earlier messages in view when sending a prompt
 follow_up_behavior = "queue"           # mid-turn follow-ups: "queue" (wait for turn end; default) or
                                        # "steer" (plain Enter still queues visibly, then injects at the
                                        # next tool/model safe gap). See Keyboard Shortcuts → Mid-turn.
@@ -194,7 +192,7 @@ A CLI flag always wins over the config value for that invocation.
 
 #### Snap prompt to top on send
 
-By default, sending a prompt scrolls it to the top of the viewport so the response starts on a fresh page. Set `[ui] page_flip_on_send = false` (or toggle **Snap prompt to top on send** in `/settings` → Appearance) to leave the scroll position alone when you send. It takes effect on the next send — no restart.
+By default, new turns continue below earlier messages. Scrolling up keeps your reading position when you send another prompt. To start each turn on a fresh page, enable **Snap prompt to top on send** in `/settings` → Appearance or set `page_flip_on_send = true` under `[ui]`. The change takes effect on the next send.
 
 #### Scrolling
 

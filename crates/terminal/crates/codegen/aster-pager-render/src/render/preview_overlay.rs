@@ -97,24 +97,20 @@ pub fn render_preview_overlay(
     let lines: Vec<&str> = content.lines().collect();
     let total = lines.len();
 
-    if total == 0 || area.height < config.min_height || area.width < config.min_width {
+    let available = area.height.saturating_sub(config.bottom_gap);
+    let box_width = (((area.width as f32) * config.width_ratio) as u16).min(area.width);
+    if total == 0
+        || available < config.min_height.max(3)
+        || area.width < config.min_width
+        || box_width < 3
+    {
         return None;
     }
 
-    // Calculate content layout
-    let needs_dots = total > config.preview_lines * 2;
-    let content_lines: usize = if needs_dots {
-        config.preview_lines * 2 + 1 // top + dots + bottom
-    } else {
-        total
-    };
-
-    // Box dimensions: border(1) + content + border(1)
-    let box_height = (content_lines as u16 + 2).min(area.height);
-    let box_width = ((area.width as f32) * config.width_ratio) as u16;
-
-    // Anchor at bottom of area
-    let anchor_bottom = area.y + area.height - config.bottom_gap;
+    let limit = config.preview_lines.saturating_mul(2);
+    let rows = if total > limit { limit + 1 } else { total };
+    let box_height = rows.min(usize::from(available - 2)) as u16 + 2;
+    let anchor_bottom = area.y + available;
     let box_x = area.x + (area.width.saturating_sub(box_width)) / 2;
     let box_y = anchor_bottom.saturating_sub(box_height);
 
@@ -131,7 +127,11 @@ pub fn render_preview_overlay(
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(style.border_fg))
         .style(Style::default().bg(style.bg));
-    let inner = block.inner(box_area);
+    let mut inner = block.inner(box_area);
+    if inner.width >= 3 {
+        inner.x += 1;
+        inner.width -= 2;
+    }
 
     // Clear background: fill every cell so underlying content doesn't bleed through
     Clear.render(box_area, buf);
@@ -147,8 +147,7 @@ pub fn render_preview_overlay(
         buf,
         inner,
         &lines,
-        needs_dots,
-        config.preview_lines,
+        total > limit || total > usize::from(inner.height),
         text_style,
         dots_style,
     );
@@ -167,55 +166,50 @@ fn render_content_lines(
     inner: Rect,
     lines: &[&str],
     needs_dots: bool,
-    preview_lines: usize,
     text_style: Style,
     dots_style: Style,
 ) {
-    let total = lines.len();
-    let mut row = 0u16;
-    let max_rows = inner.height;
-
-    if needs_dots {
-        // Top lines
-        for line in lines.iter().take(preview_lines) {
-            if row >= max_rows {
-                break;
-            }
-            render_line(buf, inner.x, inner.y + row, inner.width, line, text_style);
-            row += 1;
-        }
-
-        // Dots separator
-        if row < max_rows {
-            let omitted = total - preview_lines * 2;
-            let dots_text = format!("⋮ ({omitted} more lines)");
-            buf.set_span_safe(
-                inner.x,
-                inner.y + row,
-                &Span::styled(dots_text, dots_style),
-                inner.width,
-            );
-            row += 1;
-        }
-
-        // Bottom lines
-        let start = total.saturating_sub(preview_lines);
-        for line in lines.iter().skip(start) {
-            if row >= max_rows {
-                break;
-            }
-            render_line(buf, inner.x, inner.y + row, inner.width, line, text_style);
-            row += 1;
-        }
+    let rows = usize::from(inner.height);
+    let (head, tail) = if needs_dots {
+        (rows / 2, (rows - 1) / 2)
     } else {
-        // Show all lines
-        for line in lines {
-            if row >= max_rows {
-                break;
-            }
-            render_line(buf, inner.x, inner.y + row, inner.width, line, text_style);
-            row += 1;
-        }
+        (lines.len(), 0)
+    };
+    for (i, line) in lines.iter().take(head).enumerate() {
+        render_line(
+            buf,
+            inner.x,
+            inner.y + i as u16,
+            inner.width,
+            line,
+            text_style,
+        );
+    }
+    if !needs_dots {
+        return;
+    }
+    let omitted = lines.len() - head - tail;
+    let mut label = format!("⋮ ({omitted} more lines)");
+    if label.chars().count() > usize::from(inner.width) {
+        label = format!("⋮ +{omitted}");
+    }
+    render_line(
+        buf,
+        inner.x,
+        inner.y + head as u16,
+        inner.width,
+        &label,
+        dots_style,
+    );
+    for (i, line) in lines.iter().skip(lines.len() - tail).enumerate() {
+        render_line(
+            buf,
+            inner.x,
+            inner.y + (head + 1 + i) as u16,
+            inner.width,
+            line,
+            text_style,
+        );
     }
 }
 
@@ -579,3 +573,7 @@ mod tests {
         s
     }
 }
+
+#[cfg(test)]
+#[path = "preview_overlay_tests.rs"]
+mod preview_overlay_tests;

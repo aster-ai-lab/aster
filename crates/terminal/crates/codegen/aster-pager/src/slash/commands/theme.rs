@@ -75,13 +75,13 @@ impl SlashCommand for ThemeCommand {
             display: "auto".to_string(),
             match_text: picker_match_text(ThemeKind::Auto),
             insert_text: "auto".to_string(),
-            description: format!("auto (follow system){auto_active}"),
+            description: format!("follow system{auto_active}"),
         }];
 
         // Concrete themes: only show "(active)" when not in auto mode
         items.extend(available.iter().map(|kind| {
             let active = if *kind == current && !is_auto {
-                " (active)"
+                "(active)"
             } else {
                 ""
             };
@@ -89,7 +89,7 @@ impl SlashCommand for ThemeCommand {
                 display: kind.display_name().to_string(),
                 match_text: picker_match_text(*kind),
                 insert_text: kind.display_name().to_string(),
-                description: format!("{}{active}", kind.display_name()),
+                description: active.to_owned(),
             }
         }));
 

@@ -197,3 +197,46 @@ fn running_bg_task_renders_elapsed_since_start_time() {
         "running entry must show elapsed since start_time, got:\n{joined}"
     );
 }
+
+#[test]
+fn narrow_scheduled_rows_keep_status_separate_from_the_kill_button() {
+    let _theme = crate::theme::cache::pin_theme();
+    for (offset, status) in [(125, "(next in 2m"), (-30, "(due now)")] {
+        let next = (Utc::now() + chrono::Duration::seconds(offset)).to_rfc3339();
+        let scheduled = HashMap::from([(
+            "loop".to_owned(),
+            ScheduledTaskInfo {
+                task_id: "loop".into(),
+                prompt: "核对报告 and review the workspace".into(),
+                human_schedule: "every 1m".into(),
+                created_at: Instant::now(),
+                next_fire_at: Some(next),
+                tag: "loop".into(),
+                last_subagent_id: None,
+            },
+        )]);
+        let mut pane = TasksPane::new();
+        pane.sync(&BTreeMap::new(), &HashMap::new(), &scheduled, &[]);
+        for width in [36, 37, 48, 80, 120] {
+            let area = Rect::new(0, 0, width, 4);
+            let mut buf = Buffer::empty(area);
+            pane.render(
+                area,
+                &mut buf,
+                true,
+                &LayoutConfig::default(),
+                &BTreeMap::new(),
+                &HashMap::new(),
+                &scheduled,
+            );
+            let (_, button) = pane.kill_button_rects.first().expect("kill target");
+            let text = (0..button.x)
+                .map(|x| buf[(x, button.y)].symbol())
+                .collect::<String>();
+            assert!(text.contains(status), "{width}: {text}");
+            assert!(text.trim_end().ends_with(')'), "{width}: {text}");
+            assert!(text.ends_with(' '), "{width}: {text}");
+            assert_eq!(buf[(button.x, button.y)].symbol(), "[");
+        }
+    }
+}

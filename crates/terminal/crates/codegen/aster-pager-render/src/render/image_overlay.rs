@@ -11,7 +11,7 @@
 //! The prompt bar chip itself never shows the path (`[Image #N]`); paths appear only here.
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget, Wrap};
@@ -127,10 +127,22 @@ fn render_image_overlay_inner(
     }
 
     // Reserve the footer so a pixel placement cannot cover the path.
+    let text_area = inner.inner(Margin {
+        horizontal: 1,
+        vertical: 0,
+    });
     let path_footer = plan.display_path.filter(|_| inner.height >= 2);
     let image_inner = if let Some(path) = path_footer {
         let footer_y = inner.y + inner.height - 1;
-        paint_path_line(buf, inner.x, footer_y, inner.width, path, text_fg, bg);
+        paint_path_line(
+            buf,
+            text_area.x,
+            footer_y,
+            text_area.width,
+            path,
+            text_fg,
+            bg,
+        );
         Rect {
             x: inner.x,
             y: inner.y,
@@ -164,13 +176,12 @@ fn render_image_overlay_inner(
         if path_footer.is_none()
             && let Some(path) = plan.display_path
         {
-            lines.push(Line::from(path_label(path, inner.width)));
+            lines.push(Line::from(path_label(path, text_area.width)));
         }
 
-        let body = if path_footer.is_some() {
-            image_inner
-        } else {
-            inner
+        let body = Rect {
+            height: image_inner.height,
+            ..text_area
         };
         let paragraph = Paragraph::new(lines)
             .style(Style::default().fg(text_fg).bg(bg))

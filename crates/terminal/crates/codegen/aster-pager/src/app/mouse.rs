@@ -428,46 +428,14 @@ impl AgentView {
                     self.set_active_pane(AgentPane::Prompt, false);
                     return InputOutcome::Changed;
                 }
-                if let Some(index) =
-                    self.slash_dropdown_hit
-                        .provider_tab_rects
-                        .iter()
-                        .position(|rect| {
-                            rect.width > 0 && rect.contains((mouse.column, mouse.row).into())
-                        })
-                    && self
-                        .prompt
-                        .slash_select_model_provider(index, &self.session.models)
+                if let Some(items) = self.slash_dropdown_items_area
+                    && self.prompt.click_slash_dropdown(
+                        mouse,
+                        items,
+                        &self.slash_dropdown_hit,
+                        &self.session.models,
+                    )
                 {
-                    self.set_active_pane(AgentPane::Prompt, false);
-                    return InputOutcome::Changed;
-                }
-                if let Some(dd_area) = self.slash_dropdown_items_area
-                    && dd_area.contains((mouse.column, mouse.row).into())
-                {
-                    let snap = self.prompt.slash_snapshot();
-                    let has_scrollbar = self.slash_dropdown_hit.has_scrollbar;
-                    let on_scrollbar = has_scrollbar
-                        && mouse.column >= dd_area.x + dd_area.width.saturating_sub(2);
-                    if on_scrollbar {
-                        let click_frac =
-                            (mouse.row - dd_area.y) as f64 / dd_area.height.max(1) as f64;
-                        let target = (click_frac * snap.matches.len() as f64) as usize;
-                        let max = snap.matches.len().saturating_sub(1);
-                        let delta = target.min(max) as isize - snap.selected as isize;
-                        self.prompt.slash_move_selection(delta);
-                        self.prompt.slash_preview_current_selection();
-                    } else if let Some(&item_idx) = self
-                        .slash_dropdown_hit
-                        .row_items
-                        .get((mouse.row - dd_area.y) as usize)
-                    {
-                        self.prompt.set_slash_hovered(Some(item_idx));
-                        if self.prompt.select_slash_hovered() {
-                            self.prompt.slash_commit_preview();
-                            self.prompt.accept_slash_completion(&self.session.models);
-                        }
-                    }
                     self.set_active_pane(AgentPane::Prompt, false);
                     return InputOutcome::Changed;
                 }
@@ -488,8 +456,9 @@ impl AgentView {
                             - self.prompt.suggestions.dropdown.selected as isize;
                         self.prompt.completion_dropdown_move(delta);
                     } else {
-                        let offset = crate::views::completion_dropdown::scroll_offset(
+                        let offset = crate::views::completion_dropdown::scroll_offset_for_height(
                             &self.prompt.suggestions.dropdown,
+                            dd_area.height,
                         );
                         let row_idx = (mouse.row - dd_area.y) as usize + offset;
                         self.prompt.set_completion_hovered(Some(row_idx));
@@ -1308,35 +1277,27 @@ impl AgentView {
                 } else {
                     changed |= self.prompt.file_search.set_hovered(None);
                 }
-                if let Some(dd_area) = self.slash_dropdown_items_area {
-                    let has_scrollbar = self.slash_dropdown_hit.has_scrollbar;
-                    let on_scrollbar = has_scrollbar
-                        && mouse.column >= dd_area.x + dd_area.width.saturating_sub(2);
-                    let new_hover =
-                        if dd_area.contains((mouse.column, mouse.row).into()) && !on_scrollbar {
-                            self.slash_dropdown_hit
-                                .row_items
-                                .get((mouse.row - dd_area.y) as usize)
-                                .copied()
-                        } else {
-                            None
-                        };
-                    changed |= self.prompt.set_slash_hovered(new_hover);
-                } else {
-                    changed |= self.prompt.set_slash_hovered(None);
-                }
+                let hovered = self.slash_dropdown_items_area.and_then(|items| {
+                    self.slash_dropdown_hit
+                        .item_at(items, (mouse.column, mouse.row).into())
+                });
+                changed |= self.prompt.set_slash_hovered(hovered);
                 if let Some(dd_area) = self.completion_dropdown_items_area {
                     let dd = &self.prompt.suggestions.dropdown;
                     let has_scrollbar = dd.items.len() > dd_area.height as usize;
                     let on_scrollbar = has_scrollbar
                         && mouse.column >= dd_area.x + dd_area.width.saturating_sub(2);
-                    let new_hover =
-                        if dd_area.contains((mouse.column, mouse.row).into()) && !on_scrollbar {
-                            let offset = crate::views::completion_dropdown::scroll_offset(dd);
-                            Some((mouse.row - dd_area.y) as usize + offset)
-                        } else {
-                            None
-                        };
+                    let new_hover = if dd_area.contains((mouse.column, mouse.row).into())
+                        && !on_scrollbar
+                    {
+                        let offset = crate::views::completion_dropdown::scroll_offset_for_height(
+                            dd,
+                            dd_area.height,
+                        );
+                        Some((mouse.row - dd_area.y) as usize + offset)
+                    } else {
+                        None
+                    };
                     changed |= self.prompt.set_completion_hovered(new_hover);
                 } else {
                     changed |= self.prompt.set_completion_hovered(None);

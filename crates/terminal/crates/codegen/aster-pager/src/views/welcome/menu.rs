@@ -7,6 +7,11 @@ use crate::theme::Theme;
 
 use super::logo::logo_visual_width;
 
+// Reserve a label, an ellipsis and one separating cell before [x].
+pub(crate) fn import_dismiss_rect(row: Rect) -> Option<Rect> {
+    (row.width >= 6).then(|| Rect::new(row.right() - 3, row.y, 3, 1))
+}
+
 fn cols(text: &str) -> u16 {
     unicode_width::UnicodeWidthStr::width(text) as u16
 }
@@ -54,29 +59,40 @@ pub fn render_menu(
     .flex(Flex::Center)
     .areas(area);
 
-    let mut rects = Vec::with_capacity(items.len());
-    let mut y = menu_centered.y;
-    for (i, (key, label)) in items.iter().enumerate() {
-        if y >= menu_centered.y + menu_centered.height {
-            break;
-        }
-
+    if menu_centered.is_empty() {
+        return Vec::new();
+    }
+    // Keep hit targets indexed by action even when only one page fits.
+    let page_size = usize::from(menu_centered.height);
+    let first = selected.filter(|&i| i < items.len()).unwrap_or(0) / page_size * page_size;
+    let mut rects = vec![Rect::default(); items.len()];
+    for (y, (i, ((key, label), hit))) in (menu_centered.y..menu_centered.bottom())
+        .zip(items.iter().zip(&mut rects).enumerate().skip(first))
+    {
         let is_selected = selected == Some(i);
-        let key_width = cols(key);
-        // The key sits at the right edge, so the label is cut to leave room for it.
-        let label = crate::render::line_utils::truncate_str(
-            label,
-            menu_centered.width.saturating_sub(key_width + 1) as usize,
-        );
-        let label_len = cols(&label);
-
         let row_rect = Rect {
             x: menu_centered.x,
             y,
             width: menu_centered.width,
             height: 1,
         };
-        rects.push(row_rect);
+        *hit = row_rect;
+        let dismiss = if key.ends_with("[x]") {
+            import_dismiss_rect(row_rect)
+        } else {
+            None
+        };
+        let key = if cols(key).saturating_add(1 + cols(label).min(4)) <= row_rect.width {
+            *key
+        } else if dismiss.is_some() {
+            "[x]"
+        } else {
+            ""
+        };
+        let key_width = cols(key);
+        let label_budget = row_rect.width - key_width - u16::from(!key.is_empty());
+        let label = crate::render::line_utils::truncate_str(label, label_budget.into());
+        let label_len = cols(&label);
 
         // Fill row background when selected/hovered
         if is_selected {
@@ -107,18 +123,18 @@ pub fn render_menu(
         } else {
             key_style
         };
-        buf.set_span(
-            menu_centered.x + menu_centered.width - key_width,
-            y,
-            &Span::styled(*key, kstyle),
-            key_width,
-        );
+        if !key.is_empty() {
+            buf.set_span(
+                row_rect.right() - key_width,
+                y,
+                &Span::styled(key, kstyle),
+                key_width,
+            );
+        }
 
-        // Restyle the [x] dismiss control (for the import row)
-        if let Some(x_offset) = key.rfind("[x]") {
-            let key_x_start = menu_centered.x + menu_centered.width - key_width;
-            let dismiss_start = key_x_start + x_offset as u16;
-            let dismiss_end = dismiss_start + 3;
+        if let Some(dismiss) = dismiss {
+            let dismiss_start = dismiss.x;
+            let dismiss_end = dismiss.right();
             let mouse_on_dismiss = mouse_pos
                 .is_some_and(|(mx, my)| my == y && mx >= dismiss_start && mx < dismiss_end);
             let dismiss_color = if mouse_on_dismiss {
@@ -151,8 +167,6 @@ pub fn render_menu(
         if is_selected && theme.is_bandless() {
             buf.set_style(row_rect, Style::default().add_modifier(Modifier::REVERSED));
         }
-
-        y += 1;
     }
 
     rects

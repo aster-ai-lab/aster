@@ -15,7 +15,7 @@ const SMALL_LOGO_MIN_HEIGHT: u16 = 20;
 const FULL_LOGO_MIN_HEIGHT: u16 = 26;
 
 /// Which logo art the stacked column shows.
-/// The terminal height picks the tier; the stacked layout steps it down only while the column would not fit beside the draft.
+/// Height selects the preferred tier. The stacked layout can step down to fit the available columns and rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogoTier {
     Full,
@@ -45,6 +45,10 @@ impl LogoTier {
             Self::Compact => Some(LOGO_SMALL),
             Self::Hidden => None,
         }
+    }
+
+    pub(super) fn columns(self) -> u16 {
+        self.art().map_or(0, visual_width)
     }
 
     pub fn rows(self) -> u16 {

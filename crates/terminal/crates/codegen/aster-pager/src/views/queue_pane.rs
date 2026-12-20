@@ -204,6 +204,12 @@ impl QueuedPromptEntry {
         } else {
             String::new()
         };
+        // Prefer a recognizable first line over a partial line count.
+        let bash = kind == QueueEntryKind::BashCommand;
+        let min_preview = if bash { 6 } else { 4 };
+        if max_width.is_some_and(|w| w < suffix.width() + min_preview) {
+            suffix.clear();
+        }
         let marker_width = PROTECTED_MARKER.width();
         if capabilities.is_protected()
             && max_width
@@ -265,6 +271,12 @@ impl QueuedPromptEntry {
                 Line::from(spans)
             }
             QueueEntryKind::BashCommand => {
+                if let Some(width @ 0..=2) = content_max_width {
+                    return Line::styled(
+                        truncate_str("! …", width),
+                        Style::default().fg(theme.command),
+                    );
+                }
                 // Bash commands: `! ` prefix in yellow (theme.command), command text in yellow.
                 let display_text = if let Some(max_w) = content_max_width {
                     // Reserve 2 chars for "! " prefix.
@@ -541,7 +553,11 @@ impl QueuePane {
             self.overlay.visible = true;
         }
 
-        if new_len == 0 && self.overlay.visible {
+        if new_len == 0 {
+            self.hovered_row_id = None;
+            self.send_now = RowActionButton::default();
+            self.edit_button = RowActionButton::default();
+            self.delete_button = RowActionButton::default();
             self.overlay.visible = false;
             self.overlay.focused = false;
         }
@@ -829,7 +845,7 @@ impl QueuePane {
     /// That button is likewise right-aligned to the full width (it insets only on the left).
     fn content_area(area: Rect, layout_cfg: &LayoutConfig) -> Rect {
         use crate::scrollback::layout::HorizontalLayout;
-        let pad_left = HorizontalLayout::ACCENT + layout_cfg.block_pad_left.saturating_sub(1);
+        let pad_left = HorizontalLayout::ACCENT.max(layout_cfg.block_pad_left.saturating_sub(1));
         Rect {
             x: area.x + pad_left,
             y: area.y,
@@ -841,6 +857,12 @@ impl QueuePane {
     /// Render the queue pane into the given area.
     ///
     /// If `overlay_area` is provided and the selected entry is multiline, renders a preview overlay showing the full content.
+    pub fn clear_action_buttons(&mut self) {
+        self.send_now.reset();
+        self.delete_button.reset();
+        self.edit_button.reset();
+    }
+
     pub fn render(
         &mut self,
         area: Rect,
@@ -850,6 +872,7 @@ impl QueuePane {
         overlay_area: Option<Rect>,
         can_send_now: bool,
     ) {
+        self.clear_action_buttons();
         // Detect a theme switch and refresh the list style. Without this it would keep the theme active at
         // construction (default AsterNight, dark) after the user switches.
         let current_theme = Theme::current_kind();
@@ -864,16 +887,6 @@ impl QueuePane {
             return;
         }
 
-        // Rebuild styled content with proper width for truncation.
-        // Account for prefix width: "#N " where N is the position (1-based).
-        // Max position determines prefix width: #1-#9 take 3 chars, #10-#99 take 4, etc
-        let max_pos = self.entries.len();
-        let prefix_width = 2 + digit_count(max_pos); // "#" + digits + " "
-        let content_width = (inner.width as usize).saturating_sub(prefix_width);
-        for entry in &mut self.entries {
-            entry.rebuild_styled_for_width(content_width as u16);
-        }
-
         // When the queue overflows, the ListPane reserves its scrollbar in the last column of its render area
         // That column is where the right-aligned action buttons ([cancel]) sit
         // Render the list one column wider (borrowing right outer padding) to push the scrollbar just past the buttons instead of underneath them
@@ -885,15 +898,15 @@ impl QueuePane {
         } else {
             inner
         };
+        let resized = self.list_state.viewport_height() != list_area.height;
         self.list_state
             .prepare_layout(&self.entries, list_area.width, list_area.height);
-        ListPane::new(&self.entries)
-            .focused(focused)
-            .style(self.list_style)
-            .render(list_area, buf, &mut self.list_state);
-
-        // Hover affordance: paint the same dim row-hover bg the scrollback and dock use.
-        // Selection wins: skip when the hovered row is the focused selection, which already carries the (stronger) selection bg.
+        // Reconcile a shorter queue with keyboard focus without undoing wheel
+        // scrolling on subsequent draws of the same viewport.
+        if focused && resized {
+            self.list_state.reveal_selection();
+        }
+        // NoWrap resolves selection and scrolling independently of the preview text.
         let hovered_idx = self
             .hovered_row_id
             .and_then(|id| self.entries.iter().position(|e| e.id == id));
@@ -902,6 +915,98 @@ impl QueuePane {
         } else {
             None
         };
+        let mut labels = ["[Send now]", "[edit]", "[cancel]"];
+        self.send_now.reset();
+        self.delete_button.reset();
+        self.edit_button.reset();
+
+        let action_idx = hovered_idx.or(selected_idx);
+        let mut text_end = inner.right();
+        let mut partial_number = None;
+        if let Some(idx) = action_idx
+            && let Some(entry) = self.entries.get(idx)
+            && let Some(rel) = self
+                .list_state
+                .layout()
+                .virtual_y(idx)
+                .checked_sub(self.list_state.scroll_offset())
+            && rel < inner.height as usize
+        {
+            let screen_y = inner.y + rel as u16;
+            let prefix_width = 2 + digit_count(entry.position);
+            let allowed = [
+                can_send_now && entry.capabilities.can_send_now(),
+                entry.capabilities.can_edit(),
+                entry.capabilities.can_delete(),
+            ];
+            // Prefer the longest set that leaves the row identifiable.
+            let room = usize::from(inner.width).saturating_sub(prefix_width + 2);
+            for shorter in [["[send]", "[edit]", "[x]"], ["[↑]", "[e]", "[x]"]] {
+                let required = labels
+                    .iter()
+                    .zip(allowed)
+                    .filter(|(_, enabled)| *enabled)
+                    .map(|(label, _)| label.width())
+                    .sum::<usize>();
+                if required <= room {
+                    break;
+                }
+                labels = shorter;
+            }
+            // On extreme widths keep cancel and send ahead of edit.
+            let mut remaining = inner.width;
+            let mut reserve = |enabled: bool, label: &str| {
+                if enabled && let Some(rest) = remaining.checked_sub(label.width() as u16) {
+                    remaining = rest;
+                    true
+                } else {
+                    false
+                }
+            };
+            let cancel = reserve(allowed[2], labels[2]);
+            let send = reserve(allowed[0], labels[0]);
+            let edit = reserve(allowed[1], labels[1]);
+            let count = u16::from(send) + u16::from(edit) + u16::from(cancel);
+            // Keep room for the row number and a wide character in compact panes.
+            let space = remaining.saturating_sub(prefix_width as u16 + 2);
+
+            if count > 0 && remaining > 0 && remaining < prefix_width as u16 - 1 {
+                partial_number = Some((screen_y, remaining));
+            }
+            let mut left = count;
+            for (visible, label, button) in [
+                (cancel, labels[2], &mut self.delete_button),
+                (edit, labels[1], &mut self.edit_button),
+                (send, labels[0], &mut self.send_now),
+            ] {
+                if !visible {
+                    continue;
+                }
+                let width = label.width() as u16;
+                text_end -= width;
+                button.bind(Rect::new(text_end, screen_y, width, 1), entry.id);
+                left -= 1;
+                if space >= count || (left == 0 && space > 0) {
+                    text_end -= 1;
+                }
+            }
+        }
+        for (idx, entry) in self.entries.iter_mut().enumerate() {
+            let width = if Some(idx) == action_idx {
+                text_end - inner.x
+            } else {
+                inner.width
+            };
+            let prefix = 2 + digit_count(entry.position) as u16;
+            entry.rebuild_styled_for_width(width.saturating_sub(prefix));
+        }
+        ListPane::new(&self.entries)
+            .focused(focused)
+            .style(self.list_style)
+            .render(list_area, buf, &mut self.list_state);
+
+        // Hover affordance: paint the same dim row-hover bg the scrollback and dock use.
+        // Selection wins: skip when the hovered row is the focused selection, which already carries the (stronger) selection bg.
         if let Some(idx) = hovered_idx
             && hovered_idx != selected_idx
         {
@@ -918,93 +1023,28 @@ impl QueuePane {
             }
         }
 
-        // Action buttons (optional [Send now], then [edit], then [cancel], right-aligned)
-        // They render for the row under the mouse (hover affordance) or, when the pane is focused, the selected row
-        // Hover takes precedence so mouse users can act on any row without focusing/selecting it first
-        self.send_now.reset();
-        self.delete_button.reset();
-        self.edit_button.reset();
-        let action_idx = self
-            .hovered_row_id
-            .and_then(|id| self.entries.iter().position(|e| e.id == id))
-            .or_else(|| {
-                if focused {
-                    self.list_state.selected_index()
+        use crate::render::SafeBuf;
+        let theme = Theme::current();
+        // A clipped "#12" could look like a different queue position.
+        if let Some((y, width)) = partial_number {
+            for x in inner.x..inner.x + width {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                }
+            }
+        }
+        for (button, label, hover) in [
+            (&self.delete_button, labels[2], theme.accent_error),
+            (&self.edit_button, labels[1], theme.text_primary),
+            (&self.send_now, labels[0], theme.text_primary),
+        ] {
+            if let (Some(rect), Some(id)) = (button.rect, button.entry_id) {
+                let color = if button.is_hovered_for(id) {
+                    hover
                 } else {
-                    None
-                }
-            });
-        if let Some(idx) = action_idx
-            && let Some(entry) = self.entries.get(idx)
-        {
-            use crate::render::SafeBuf;
-            let theme = Theme::current();
-            // Skip when the action row is scrolled outside the viewport
-            // A plain saturating_sub would otherwise bind the buttons to row 0 and mis-route clicks to an off-screen entry
-            let item_y = self.list_state.layout().virtual_y(idx);
-            if let Some(rel) = item_y.checked_sub(self.list_state.scroll_offset())
-                && rel < inner.height as usize
-            {
-                let screen_y = inner.y + rel as u16;
-                let btn_style = Style::default().fg(theme.gray);
-                // Right-to-left walk. A button renders only when its whole label fits at or right of `inner.x`.
-                // Saturating toward 0 would paint into the left gutter and overlap already-placed buttons
-                // A `checked_sub` underflow means the label doesn't fit, not that x is 0
-                let mut right = inner.x + inner.width;
-                let fits = |right: u16, w: u16| right.checked_sub(w).filter(|&x| x >= inner.x);
-
-                let cancel_label = "[cancel]";
-                let cancel_w = cancel_label.len() as u16;
-                if entry.capabilities.can_delete()
-                    && let Some(cancel_x) = fits(right, cancel_w)
-                {
-                    right = cancel_x;
-                    let cancel_style = if self.delete_button.is_hovered_for(entry.id) {
-                        Style::default().fg(theme.accent_error)
-                    } else {
-                        btn_style
-                    };
-                    buf.set_string_safe(cancel_x, screen_y, cancel_label, cancel_style);
-                    self.delete_button
-                        .bind(Rect::new(cancel_x, screen_y, cancel_w, 1), entry.id);
-                }
-
-                let interject_label = "[Send now]";
-                let interject_w = interject_label.len() as u16;
-                let show_send_now = can_send_now && entry.capabilities.can_send_now();
-
-                // [edit] always paints; keyboard `e` works either way. Flush to
-                // neighbours so the queued message cannot leak through a gap.
-                // Drop [edit] if [Send now] fits alone but not with [edit].
-                let edit_label = "[edit]";
-                let edit_w = edit_label.len() as u16;
-                let send_now_fits_alone = show_send_now && fits(right, interject_w).is_some();
-                if entry.capabilities.can_edit()
-                    && (!send_now_fits_alone || fits(right, interject_w + edit_w).is_some())
-                    && let Some(edit_x) = fits(right, edit_w)
-                {
-                    right = edit_x;
-                    let edit_style = if self.edit_button.is_hovered_for(entry.id) {
-                        Style::default().fg(theme.text_primary)
-                    } else {
-                        btn_style
-                    };
-                    buf.set_string_safe(edit_x, screen_y, edit_label, edit_style);
-                    self.edit_button
-                        .bind(Rect::new(edit_x, screen_y, edit_w, 1), entry.id);
-                }
-
-                if show_send_now && let Some(interject_x) = fits(right, interject_w) {
-                    // Brighten the fg on hover (same hover color as the [Dashboard] button) so it reads as clickable
-                    let interject_style = if self.send_now.is_hovered_for(entry.id) {
-                        Style::default().fg(theme.text_primary)
-                    } else {
-                        btn_style
-                    };
-                    buf.set_string_safe(interject_x, screen_y, interject_label, interject_style);
-                    self.send_now
-                        .bind(Rect::new(interject_x, screen_y, interject_w, 1), entry.id);
-                }
+                    theme.gray
+                };
+                buf.set_string_safe(rect.x, rect.y, label, Style::default().fg(color));
             }
         }
 
@@ -1832,10 +1872,8 @@ mod tests {
         );
     }
 
-    /// The `[Interject]`, `[edit]`, and `[cancel]` buttons render flush against each other.
-    /// The queued message behind the row then can't leak through a seam between them (no gap).
     #[test]
-    fn action_buttons_render_flush_with_no_gap() {
+    fn action_buttons_hide_underlying_text_in_gaps() {
         let mut pane = QueuePane::new();
         let mut local = std::collections::VecDeque::new();
         local.push_back(local_prompt(
@@ -1854,16 +1892,10 @@ mod tests {
         let edit = pane.edit_button.rect.expect("edit button renders");
         let interject = pane.send_now.rect.expect("interject button renders");
         let delete = pane.delete_button.rect.expect("delete button renders");
-        assert_eq!(
-            interject.x + interject.width,
-            edit.x,
-            "[Send now] must sit flush against [edit] (no gap to leak through)"
-        );
-        assert_eq!(
-            edit.x + edit.width,
-            delete.x,
-            "[edit] must sit flush against [cancel] (no gap to leak through)"
-        );
+        for (a, b) in [(interject, edit), (edit, delete)] {
+            assert_eq!(a.right() + 1, b.x);
+            assert_eq!(buf[(a.right(), a.y)].symbol(), " ");
+        }
     }
 
     #[test]
@@ -1886,15 +1918,12 @@ mod tests {
         let edit = pane.edit_button.rect.expect("edit button renders");
         let cancel = pane.delete_button.rect.expect("cancel button renders");
         assert_eq!(pane.send_now.entry_id, Some(*at(&ids, 0)));
-        assert_eq!(send_now.x + send_now.width, edit.x);
-        assert_eq!(edit.x + edit.width, cancel.x);
+        assert_eq!(send_now.right() + 1, edit.x);
+        assert_eq!(edit.right() + 1, cancel.x);
     }
 
-    /// A row too narrow for the full chain drops `[edit]` before the
-    /// time-sensitive `[Send now]`; a row too narrow for `[Send now]` at all
-    /// still shows `[edit][cancel]`.
     #[test]
-    fn narrow_pane_drops_edit_before_send_now() {
+    fn narrow_pane_shortens_labels_before_dropping_actions() {
         let layout_cfg = crate::appearance::LayoutConfig::default();
         let mut pane = QueuePane::new();
         let mut local = std::collections::VecDeque::new();
@@ -1928,13 +1957,53 @@ mod tests {
             );
         };
 
-        render(&mut pane, "[Send now][edit][cancel]".len() as u16 - 1);
-        assert!(pane.send_now.rect.is_some(), "[Send now] survives");
-        assert!(pane.edit_button.rect.is_none(), "[edit] is dropped first");
+        for (width, expected) in [
+            (29, [10, 6, 8]),
+            (24, [6, 6, 3]),
+            (23, [6, 6, 3]),
+            (17, [3, 3, 3]),
+            (9, [3, 3, 3]),
+        ] {
+            render(&mut pane, width);
+            let send = pane.send_now.rect.expect("send fits");
+            let edit = pane.edit_button.rect.expect("edit fits");
+            let cancel = pane.delete_button.rect.expect("cancel fits");
+            assert_eq!([send.width, edit.width, cancel.width], expected);
+            assert!(send.right() <= edit.x && edit.right() <= cancel.x);
+            if width == 29 || width == 9 {
+                assert_eq!(send.right(), edit.x);
+                assert_eq!(edit.right(), cancel.x);
+            }
+        }
+        render(&mut pane, 8);
+        assert!(pane.delete_button.rect.is_some());
+        assert!(pane.send_now.rect.is_some());
+        assert!(pane.edit_button.rect.is_none());
+        render(&mut pane, 5);
+        assert!(pane.delete_button.rect.is_some());
+        assert!(pane.send_now.rect.is_none() && pane.edit_button.rect.is_none());
+    }
 
-        render(&mut pane, "[Send now][cancel]".len() as u16 - 1);
-        assert!(pane.send_now.rect.is_none(), "[Send now] can't fit");
-        assert!(pane.edit_button.rect.is_some(), "[edit] takes the space");
+    #[test]
+    fn action_buttons_never_leave_a_partial_queue_number() {
+        let mut pane = QueuePane::new();
+        let local = (1..=12).map(|i| local_prompt(i, "中文")).collect();
+        pane.sync_from_merged(&local, &[], None, None, &Default::default());
+        let ids = pane.entry_ids();
+        pane.list_state.select_by_id(*at(&ids, 11));
+        let layout = crate::appearance::LayoutConfig::default();
+        for spare in 1..=3 {
+            let area = Rect::new(0, 0, 80, 12);
+            pane.render(area, &mut Buffer::empty(area), true, &layout, None, true);
+            let padding = area.width - pane.last_inner.expect("inner").width;
+            let area = Rect::new(0, 0, padding + 9 + spare, 12);
+            let mut buf = Buffer::empty(area);
+            pane.render(area, &mut buf, true, &layout, None, true);
+            let send = pane.send_now.rect.expect("send fits");
+            let start = pane.last_inner.expect("inner").x;
+            let prefix: String = (start..send.x).map(|x| buf[(x, send.y)].symbol()).collect();
+            assert_eq!(prefix.trim(), if spare == 3 { "#12" } else { "" });
+        }
     }
 
     /// On panes too narrow for the full `[Send now][edit][cancel]` chain, a button that can't fit right of the content area's left edge is dropped.
@@ -2248,3 +2317,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "queue_pane_width_tests.rs"]
+mod width_tests;

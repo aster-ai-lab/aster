@@ -250,6 +250,25 @@ impl crate::agent::TurnEngine {
         let completion = match gate {
             crate::harness_loop::CompletionGate::Continue { message } => {
                 state.gate_continuation_count += 1;
+                if let Some(tx) = event_tx {
+                    let observation_digests = crate::external_observation::still_open(
+                        &state.open_observations,
+                        &self.config.completion_waivers,
+                        completion_projection.digest(),
+                    )
+                    .into_iter()
+                    .map(|observation| observation.digest)
+                    .collect();
+                    let event = AgentEvent::CompletionGateContinued {
+                        turn,
+                        observation_digests,
+                        gate_continuation_count: state.gate_continuation_count,
+                    };
+                    tokio::select! {
+                        _ = cancel_token.cancelled() => {}
+                        _ = tx.send(event) => {}
+                    }
+                }
                 tracing::info!(turn, "Injecting completion-gate observation");
                 state.messages.push(Message::user_wire(&message));
                 return CompletionFlow::Continue;

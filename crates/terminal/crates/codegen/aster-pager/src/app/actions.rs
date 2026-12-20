@@ -517,7 +517,7 @@ pub enum Action {
     SetTimeline(bool),
     /// This action saves `[ui].dashboard_preview`.
     SetDashboardPreview(bool),
-    /// Set `[ui].page_flip_on_send` (default ON). Persists via `Effect::PersistSetting`.
+    /// Set `[ui].page_flip_on_send` (default OFF). Persists via `Effect::PersistSetting`.
     SetPageFlipOnSend(bool),
     /// Set `[ui].confirm_before_rewind` (default ON). Persists via `Effect::PersistSetting`.
     SetConfirmBeforeRewind(bool),

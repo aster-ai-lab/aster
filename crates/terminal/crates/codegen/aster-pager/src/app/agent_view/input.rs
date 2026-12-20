@@ -713,6 +713,19 @@ impl AgentView {
                 _ => InputOutcome::Changed,
             };
         }
+        // A parked card still owns clicks on its visible controls, even while
+        // the keyboard is navigating history. Dispatch this same press below.
+        if let Event::Mouse(mouse) = ev
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.parked_card().is_some()
+            && self
+                .pane_areas
+                .prompt
+                .contains((mouse.column, mouse.row).into())
+            && !self.pos_occluded(mouse.column, mouse.row)
+        {
+            self.set_active_pane(AgentPane::Prompt, false);
+        }
         if self.focused_card() == Some(BlockingCard::Permission) {
             return match ev {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {

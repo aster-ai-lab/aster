@@ -918,7 +918,7 @@ impl AgentView {
         self.prompt.set_text("");
         InputOutcome::Changed
     }
-    fn save_plan_comment(&mut self) -> InputOutcome {
+    pub(super) fn save_plan_comment(&mut self) -> InputOutcome {
         let text = self.prompt.text().to_string();
         if text.trim().is_empty() {
             return InputOutcome::Changed;

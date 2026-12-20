@@ -3390,6 +3390,53 @@ fn overlay_pretty_link_url_in_blockquote_wraps_correctly() {
     );
 }
 
+fn assert_list_link_cells(buf: &Buffer, group: &[&OverlayLink], body_x: u16, url: &str) {
+    let mut painted = String::new();
+    for (i, frag) in group.iter().enumerate() {
+        if i > 0 {
+            assert_eq!(
+                frag.col_start, body_x,
+                "wrapped link must align with list text"
+            );
+        }
+        for x in frag.col_start..frag.col_end {
+            painted.push_str(
+                buf.cell((x, frag.screen_row))
+                    .expect("visible link cell")
+                    .symbol(),
+            );
+        }
+    }
+    assert_eq!(painted, url);
+}
+
+#[test]
+fn overlay_link_wrap_matches_numbered_task_and_quoted_cells() {
+    let _theme = crate::theme::cache::pin_theme();
+    let url = "https://example.org/long/path/to/the/linked/document";
+    for (marker, indent) in [
+        ("12) ", 4),
+        ("- [x] ", 6),
+        ("> - ", 4),
+        ("10. 10. 10. ", 12),
+        ("- > - ", 6),
+        ("> - [x] ", 8),
+    ] {
+        let entries = vec![make_markdown_entry(&format!("{marker}[docs]({url})"))];
+        let (result, buf) =
+            render_with_scratch_and_buffer(&entries, Rect::new(0, 0, 36, 12), 0, None);
+        let group = url_overlay_group(&result, url);
+        assert!(group.len() > 1);
+        assert_consecutive_rows(&group);
+        assert_list_link_cells(
+            &buf,
+            &group,
+            result.selection_model.content_area.x + indent,
+            url,
+        );
+    }
+}
+
 /// Long URL inside a list item. Same OSC-coverage invariant as the blockquote test above.
 #[test]
 fn overlay_pretty_link_url_in_list_wraps_correctly() {
@@ -3399,7 +3446,7 @@ fn overlay_pretty_link_url_in_list_wraps_correctly() {
     let entries = vec![make_markdown_entry(&markdown)];
 
     let viewport = Rect::new(0, 0, 50, 10);
-    let result = render_with_scratch(&entries, viewport, 0, None);
+    let (result, buf) = render_with_scratch_and_buffer(&entries, viewport, 0, None);
     let content_x = result.selection_model.content_area.x;
 
     let group = url_overlay_group(&result, url);
@@ -3413,15 +3460,7 @@ fn overlay_pretty_link_url_in_list_wraps_correctly() {
     );
     assert_consecutive_rows(&group);
 
-    // Top-level list items render as "• …" with no quote-bar indent on continuation rows
-    // Continuation OverlayLinks start at content_x (no indent offset)
-    for frag in group.get(1..).into_iter().flatten() {
-        assert_eq!(
-            frag.col_start, content_x,
-            "OverlayLink on list continuation row must start at content_x (no quote-bar indent); got col_start={} but expected {}",
-            frag.col_start, content_x
-        );
-    }
+    assert_list_link_cells(&buf, &group, content_x + 2, url);
 
     // All fragments must be inside the viewport content area.
     for frag in &group {
@@ -3517,7 +3556,7 @@ fn overlay_list_arxiv_pretty_link_wraps_correctly() {
     let entries = vec![make_markdown_entry(&markdown)];
 
     let viewport = Rect::new(0, 0, 35, 10);
-    let result = render_with_scratch(&entries, viewport, 0, None);
+    let (result, buf) = render_with_scratch_and_buffer(&entries, viewport, 0, None);
     let content_x = result.selection_model.content_area.x;
 
     let group = url_overlay_group(&result, url);
@@ -3531,15 +3570,7 @@ fn overlay_list_arxiv_pretty_link_wraps_correctly() {
     );
     assert_consecutive_rows(&group);
 
-    // Top-level list items render as "• …" with no quote-bar indent on continuation rows
-    // Continuation OverlayLinks start at content_x (no indent offset)
-    for frag in group.get(1..).into_iter().flatten() {
-        assert_eq!(
-            frag.col_start, content_x,
-            "OverlayLink on list continuation row must start at content_x (no quote-bar indent); got col_start={} but expected {}",
-            frag.col_start, content_x
-        );
-    }
+    assert_list_link_cells(&buf, &group, content_x + 2, url);
 
     // All fragments must share the same id
     let ids: Vec<_> = group.iter().filter_map(|o| o.id).collect();
@@ -3718,6 +3749,7 @@ fn overlay_pretty_two_wrapping_links_distinct_ids() {
 /// It never registers an inline image (no `inline_media` placement). Rendering is lazy, so the placement holds no path/state.
 #[test]
 fn diagram_emits_affordance_placement_not_inline_image() {
+    let _theme = crate::theme::cache::pin_theme();
     crate::appearance::cache::set_render_mermaid(crate::appearance::RenderMermaid::On);
 
     let entry = make_markdown_entry("intro\n\n```mermaid\nA-->B\n```\n\nbye\n");
@@ -3915,4 +3947,154 @@ fn dim_from_entry_stays_visible_on_terminal_theme() {
         "RGB themes keep the gray_dim fg overwrite"
     );
     assert!(!cell.modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn nested_table_link_hit_map_matches_visible_wide_cells_across_resizes() {
+    let entries = vec![make_markdown_entry(
+        "> - > | A | B |\n>   > |---|---|\n>   > | [链接](https://example.org) | Next |",
+    )];
+    for width in [88, 48, 32, 24, 30, 40, 88] {
+        let viewport = Rect::new(0, 0, width, 20);
+        let (result, buf) = render_with_scratch_and_buffer(&entries, viewport, 0, None);
+        let mut map = crate::scrollback::VisibleLinkMap::default();
+        map.rebuild(1, &result.link_overlay, vec![]);
+        let mut label = String::new();
+        for row in 0..viewport.height {
+            let mut end = 0;
+            for col in 0..width {
+                let symbol = buf[(col, row)].symbol();
+                if matches!(symbol, "链" | "接") {
+                    label.push_str(symbol);
+                    end = col + 2;
+                }
+                let url = map
+                    .link_at(col, row)
+                    .and_then(|hit| resolve_link_target(&hit.target))
+                    .and_then(|resolved| resolved.osc8_url);
+                assert_eq!(
+                    url.as_deref(),
+                    (col < end).then_some("https://example.org"),
+                    "width {width} cell ({col}, {row})"
+                );
+            }
+        }
+        assert_eq!(label, "链接", "width {width}");
+    }
+}
+
+#[test]
+fn wider_compact_viewport_does_not_squeeze_multiline_code_for_the_clock() {
+    let entries = [make_markdown_entry(
+        "Intro\n\n10. 10. 10. ~~~rust\n            Start\n            Next\n            ~~~",
+    )];
+    for width in [32, 48, 32] {
+        let (result, buf) =
+            render_with_scratch_and_buffer(&entries, Rect::new(0, 0, width, 20), 0, None);
+        let rows: Vec<_> = (0..20).map(|y| buffer_row_text(&buf, y)).collect();
+        assert!(
+            rows.windows(2)
+                .any(|pair| { at(pair, 0).contains("Start") && at(pair, 1).contains("Next") }),
+            "{width}: {rows:?}"
+        );
+        let pane = result.selection_model.content_area.width;
+        let block = at(&result.selection_model.visible_blocks, 0);
+        assert_eq!(
+            block.content_width,
+            if width == 32 { pane } else { pane - 10 }
+        );
+    }
+}
+
+#[test]
+fn narrow_scrollback_keeps_nested_code_and_math_inside_the_text_area() {
+    let _theme = crate::theme::cache::pin_theme();
+    let entries = [make_markdown_entry(
+        "10. 10. 10. ~~~rust\n            Start\n            Next\n            ~~~\n\n10. 10. 10. $$\n            x^2+y=1\n            $$",
+    )];
+    let mut previous = 0;
+    for width in 21..=25 {
+        let (result, buf) =
+            render_with_scratch_and_buffer(&entries, Rect::new(0, 0, width, 20), 0, None);
+        let content = result.selection_model.content_area;
+        assert!(
+            content.width >= 18 && content.width >= previous,
+            "{width}: {content:?}"
+        );
+        assert!(content.x >= 2 && content.right() < width);
+        previous = content.width;
+        let rows: Vec<_> = (0..20).map(|y| buffer_row_text(&buf, y)).collect();
+        for body in ["Start", "Next", "x²+y=1"] {
+            assert!(
+                rows.iter()
+                    .any(|row| row.find(body) == Some(usize::from(content.x) + 12)),
+                "{width}, {body}: {rows:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn compact_task_link_tracks_the_painted_body() {
+    let _theme = crate::theme::cache::pin_theme();
+    let url = "https://example.org/long/path/to/the/linked/document";
+    for (marker, indent) in [
+        ("10. 10. 10. - [x] ", 8),
+        ("10. 10. > - [x] ", 10),
+        ("> 10. > - [x] ", 10),
+        ("10. > > - [x] ", 12),
+    ] {
+        let entries = vec![make_markdown_entry(&format!("{marker}[docs]({url})"))];
+        let (result, buf) =
+            render_with_scratch_and_buffer(&entries, Rect::new(0, 0, 21, 16), 0, None);
+        let group = url_overlay_group(&result, url);
+        assert!(group.len() > 1);
+        assert_consecutive_rows(&group);
+        assert_list_link_cells(
+            &buf,
+            &group,
+            result.selection_model.content_area.x + indent,
+            url,
+        );
+    }
+}
+
+#[test]
+fn compact_quoted_tasks_keep_words_and_paired_wide_characters() {
+    let _theme = crate::theme::cache::pin_theme();
+    let entries = [make_markdown_entry(
+        "10. > > - [x] Start\n    > > - [ ] 中文检查",
+    )];
+    for width in 18..=21 {
+        let (result, buf) =
+            render_with_scratch_and_buffer(&entries, Rect::new(0, 0, width, 16), 0, None);
+        let content = result.selection_model.content_area;
+        assert!(content.width >= 17, "{width}: {content:?}");
+        let rows: Vec<_> = (0..16).map(|y| buffer_row_text(&buf, y)).collect();
+        assert!(
+            rows.iter().any(|row| row.contains("Start")),
+            "{width}: {rows:?}"
+        );
+        let x = content.x + 12;
+        let per_row = (content.right() - x) / 2;
+        let first = (0..16)
+            .find(|&y| buf[(x, y)].symbol() == "中")
+            .expect("first task character");
+        for (i, ch) in "中文检查".chars().enumerate() {
+            let i = i as u16;
+            let cell = &buf[(x + (i % per_row) * 2, first + i / per_row)];
+            assert!(cell.symbol().starts_with(ch), "{width} {ch}: {rows:?}");
+        }
+    }
+}
+
+#[test]
+fn compact_scrollbar_gap_preserves_space_for_quoted_tasks() {
+    use crate::scrollback::layout::HorizontalLayout;
+    let config = crate::appearance::LayoutConfig::default();
+    for available in 18..=24 {
+        let gap = HorizontalLayout::scrollbar_gap(available, 1, true, &config);
+        let body = HorizontalLayout::new(Rect::new(1, 0, available - gap, 12), &config).content;
+        assert!(body.width >= 17, "{available}: {body:?}");
+    }
 }

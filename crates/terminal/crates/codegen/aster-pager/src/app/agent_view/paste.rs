@@ -1688,7 +1688,7 @@ pub(super) mod paste_key_tests {
         use ratatui::layout::Rect;
         let theme = Theme::current();
         let source = "flowchart TD\nA-->B\n".to_string();
-        let layout = affordance_row(false);
+        let layout = affordance_row(80, false);
         let cols = layout.buttons.map(|b| b.col);
         let mut agent = make_agent();
         let rect = Rect::new(0, 0, 80, 1);
@@ -1748,7 +1748,7 @@ pub(super) mod paste_key_tests {
         use ratatui::layout::Rect;
         use ratatui::style::Modifier;
         let theme = Theme::current();
-        let cols = affordance_row(false).buttons.map(|b| b.col);
+        let cols = affordance_row(80, false).buttons.map(|b| b.col);
         let placement = |rect: Rect| DiagramAffordancePlacement {
             screen_rect: rect,
             source: "A-->B\n".to_string(),
@@ -1792,41 +1792,36 @@ pub(super) mod paste_key_tests {
             assert!(idle(&buf, col), "no hover ⇒ all buttons idle gray");
         }
     }
-    /// Narrow rows clip whole segments rather than spilling past the row width.
-    /// A row wide enough for the label and `[Open]` paints just those and registers only `[Open]`'s hit-rect; the clipped buttons register none.
     #[test]
     fn paints_affordance_row_clips_segments_to_row_width() {
         use crate::scrollback::render::DiagramAffordancePlacement;
         use ratatui::buffer::Buffer;
         use ratatui::layout::Rect;
         let theme = Theme::current();
-        let mut agent = make_agent();
-        let rect = Rect::new(0, 0, 24, 1);
-        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 1));
-        agent.paint_diagram_affordances(
-            &mut buf,
-            vec![DiagramAffordancePlacement {
-                screen_rect: rect,
-                source: "A-->B\n".to_string(),
-            }],
-            &theme,
-        );
-        let row: String = (0..80)
-            .filter_map(|x| buf.cell((x, 0)).map(|c| c.symbol()))
-            .collect();
-        assert!(
-            row.contains("[Open Image]"),
-            "[Open Image] fits and is painted: {row:?}"
-        );
-        assert!(
-            !row.contains("[Copy"),
-            "clipped segments are not painted: {row:?}"
-        );
-        assert_eq!(
-            agent.inline_media_hits.mermaid_buttons.len(),
-            1,
-            "only the [Open Image] hit-rect is registered",
-        );
+        for (width, expected, count) in [
+            (24, "[Open] [Path] [Source]", 3),
+            (13, "[↗][Path][<>]", 3),
+            (12, "[↗][Path]", 2),
+            (8, "[↗]", 1),
+            (2, "", 0),
+        ] {
+            let mut agent = make_agent();
+            let mut buf = Buffer::empty(Rect::new(0, 0, 80, 1));
+            agent.paint_diagram_affordances(
+                &mut buf,
+                vec![DiagramAffordancePlacement {
+                    screen_rect: Rect::new(2, 0, width, 1),
+                    source: "A-->B\n".to_string(),
+                }],
+                &theme,
+            );
+            let row: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+            assert_eq!(row.trim_end(), format!("  {expected}").trim_end());
+            assert_eq!(agent.inline_media_hits.mermaid_buttons.len(), count);
+            for (hit, _, _) in &agent.inline_media_hits.mermaid_buttons {
+                assert!(hit.x >= 2 && hit.right() <= width + 2);
+            }
+        }
     }
     /// `render_dropdown_chrome` anchors the items band above the prompt by default (full TUI) and below it when `below = true` (minimal mode).
     #[test]

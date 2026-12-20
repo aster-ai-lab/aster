@@ -6973,3 +6973,71 @@ fn workspace_identity_keeps_removed_selection_as_repair_anchor() {
 
     assert_eq!(dashboard.selected, Some(old_row));
 }
+
+#[test]
+fn narrow_dashboard_shortcuts_footer_operates_on_the_current_selection() {
+    use crate::views::{modal_window::footer_tests::click, shortcuts_help as help};
+    use ratatui::{buffer::Buffer, layout::Rect};
+    let reg = crate::actions::ActionRegistry::defaults();
+    let mut state = DashboardState::new();
+    let entries = help::build_entries(
+        &[
+            crate::actions::When::DashboardFocused,
+            crate::actions::When::Always,
+        ],
+        &reg,
+        false,
+    );
+    let mut picker = help::build_initial_picker_state(&entries);
+    picker.selected = 1;
+    state.shortcuts_modal = Some(Box::new(ShortcutsModalState {
+        entries,
+        state: picker,
+        window: Default::default(),
+        filter_active: false,
+        collapsed_sections: Default::default(),
+        expanded_ids: Default::default(),
+        mode: help::ShortcutsHelpMode::Browse,
+    }));
+    for label in [
+        "e/Space/→ expand",
+        "← collapse",
+        "Enter details",
+        "Esc back",
+        "/ search",
+        "Esc clear",
+        "f filter",
+        "f show all",
+        "Esc close",
+    ] {
+        let m = state.shortcuts_modal.as_mut().unwrap();
+        let area = Rect::new(0, 0, 36, 16);
+        let mut buf = Buffer::empty(area);
+        help::render_modal(
+            &mut buf,
+            area,
+            &m.entries,
+            &mut m.state,
+            &mut m.window,
+            m.filter_active,
+            &m.collapsed_sections,
+            &m.expanded_ids,
+            &m.mode,
+            &crate::theme::Theme::current(),
+            false,
+        );
+        let mouse = click(&buf, &m.window, label);
+        let outcome = state.handle_input(&Event::Mouse(mouse), &reg);
+        let m = state.shortcuts_modal.as_ref().unwrap();
+        assert_eq!(m.mode.is_detail(), label == "Enter details");
+        assert_eq!(m.state.search_active, label == "/ search");
+        assert_eq!(m.filter_active, label == "f filter");
+        assert_eq!(m.expanded_ids.is_empty(), label != "e/Space/→ expand");
+        if label == "Esc close" {
+            assert!(matches!(
+                outcome,
+                InputOutcome::Action(Action::DashboardCloseShortcutsHelp)
+            ));
+        }
+    }
+}

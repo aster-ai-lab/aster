@@ -4,6 +4,7 @@
 //! [`draw_live`](super::live::draw_live) maps [`AuthState`] and [`TrustState`] to a [`MinimalAuthHint`] and renders it via [`render_auth`].
 
 use std::path::PathBuf;
+use unicode_width::UnicodeWidthStr;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -67,7 +68,9 @@ pub(super) fn minimal_auth_hint(
     }
 }
 
-/// Rows the no-agent live region needs for `hint` (before path wrap).
+const TRUST_KEYS: &str = "Enter or y to trust · n or Esc to quit";
+
+/// Rows the no-agent live region needs for `hint`, including wrapped text.
 /// Used by the overlay host so the viewport grows enough to show the trust question instead of clipping to the idle prompt height.
 pub(super) fn auth_hint_rows(hint: &MinimalAuthHint, width: u16) -> u16 {
     match hint {
@@ -78,30 +81,57 @@ pub(super) fn auth_hint_rows(hint: &MinimalAuthHint, width: u16) -> u16 {
             url: Some(url),
             code,
         } => {
-            let url_rows = wrapped_char_rows(url, width);
+            let url_rows = wrapped_rows(url, width).len();
             let code_rows = if code.is_some() { 2 } else { 0 }; // blank + "Code: …"
-            3 + url_rows + code_rows + 2
+            u16::try_from(5 + url_rows + code_rows).unwrap_or(u16::MAX)
         }
         // "Sign-in failed" + blank + error
-        MinimalAuthHint::Failed(_) => 3,
+        MinimalAuthHint::Failed(err) => {
+            u16::try_from(2 + error_rows(err, width).len()).unwrap_or(u16::MAX)
+        }
         // question + path rows + blank + 2 warning + blank + 2 menu + blank + hint
         MinimalAuthHint::TrustFolder { workspace } => {
             let path = workspace.display().to_string();
-            let path_rows = wrapped_char_rows(&path, width);
-            1 + path_rows + 1 + 2 + 1 + 2 + 1 + 1
+            let path_rows = wrapped_rows(&path, width).len();
+            let chrome = if usize::from(width) < TRUST_KEYS.width() {
+                6
+            } else {
+                9
+            };
+            u16::try_from(path_rows + chrome).unwrap_or(u16::MAX)
         }
         MinimalAuthHint::Starting => 1,
     }
 }
 
-/// How many rows `text` needs when painted char-by-char at `width` (no wrap-inserted spaces); same layout as [`render_url`].
-fn wrapped_char_rows(text: &str, width: u16) -> u16 {
-    let width = width.max(1) as usize;
-    let chars = text.chars().filter(|c| !c.is_control()).count();
-    if chars == 0 {
-        return 1;
+/// Keep URLs and paths contiguous and split only between display graphemes.
+fn wrapped_rows(text: &str, width: u16) -> Vec<String> {
+    let printable: String = text.chars().filter(|c| !c.is_control()).collect();
+    let mut rest = printable.as_str();
+    let mut rows = Vec::new();
+    while !rest.is_empty() {
+        let end = aster_pager::util::byte_offset_at_width(rest, usize::from(width));
+        if end == 0 {
+            rows.push("…".into());
+            break;
+        }
+        let (row, tail) = rest.split_at(end);
+        rows.push(row.to_owned());
+        rest = tail;
     }
-    chars.div_ceil(width) as u16
+    rows
+}
+
+fn error_rows(text: &str, width: u16) -> Vec<Line<'static>> {
+    text.lines()
+        .flat_map(|line| {
+            let line = Line::from(line.to_owned());
+            aster_pager::render::wrapping::word_wrap_line(&line, usize::from(width.max(1)))
+                .into_iter()
+                .map(|row| Line::from(row.to_string()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// Parse the device-flow `user_code` from a verification URL (`None` if absent or malformed).
@@ -126,56 +156,53 @@ fn put_line(buf: &mut Buffer, area: Rect, y: u16, bottom: u16, line: Line<'_>) -
     }
 }
 
-/// Write `url` char-by-char across as many rows as it needs (no wrap-inserted spaces), so the terminal's native selection copies it verbatim.
-/// Minimal has no mouse capture, so copy is the terminal's job.
-/// Returns the next free row.
 fn render_url(
     buf: &mut Buffer,
     area: Rect,
-    start_y: u16,
+    mut y: u16,
     bottom: u16,
-    url: &str,
+    rows: Vec<String>,
     style: Style,
 ) -> u16 {
-    let width = area.width.max(1);
-    // Snapshot the buffer bounds as values so the `&Rect` borrow doesn't outlive the mutable cell writes below
-    let (max_x, max_y) = {
-        let a = buf.area();
-        (a.right(), a.bottom())
-    };
-    let mut col = 0u16;
-    let mut y = start_y;
-    for ch in url.chars() {
-        // Skip control chars to prevent terminal escape injection.
-        if ch.is_control() {
-            continue;
+    let remaining = usize::from(bottom.saturating_sub(y));
+    let clipped = rows.len() > remaining;
+    for (i, row) in rows.into_iter().take(remaining).enumerate() {
+        if clipped && i + 1 == remaining {
+            let label = aster_pager::util::truncate_to_width(
+                &row,
+                usize::from(area.width.saturating_sub(1)),
+            );
+            return put_line(
+                buf,
+                area,
+                y,
+                bottom,
+                Line::from(Span::styled(
+                    format!("{}…", label.trim_end_matches('…')),
+                    style,
+                )),
+            );
         }
-        if col >= width {
-            col = 0;
-            y = y.saturating_add(1);
-        }
-        if y >= bottom {
-            return bottom;
-        }
-        let x = area.x + col;
-        if x < max_x
-            && y < max_y
-            && let Some(cell) = buf.cell_mut((x, y))
-        {
-            cell.set_char(ch).set_style(style);
-        }
-        col += 1;
+        y = put_line(buf, area, y, bottom, Line::from(Span::styled(row, style)));
     }
-    y.saturating_add(1)
+    y
 }
 
 /// Render the sign-in / trust flow (or transient status) in the live region when no agent exists yet.
 /// Top-aligned in `area`; clips to its height.
 pub(super) fn render_auth(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &MinimalAuthHint) {
+    let area = area.intersection(buf.area);
     if area.width == 0 || area.height == 0 {
         return;
     }
     let bottom = area.y + area.height;
+    let fit = |long: &'static str, short: &'static str| {
+        if long.width() <= usize::from(area.width) {
+            long
+        } else {
+            short
+        }
+    };
     let mut y = area.y;
     let gray = theme.muted().bg(Color::Reset);
     let bold = Style::default()
@@ -192,61 +219,47 @@ pub(super) fn render_auth(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &Mi
                 bottom,
                 Line::from(Span::styled("Sign in to Aster", bold)),
             );
-            y = put_line(buf, area, y, bottom, Line::default());
-            match url {
-                Some(url) => {
+            if let Some(url) = url {
+                let rows = wrapped_rows(url, area.width);
+                let fixed = 3 + rows.len() + usize::from(code.is_some());
+                let spare = usize::from(area.height).saturating_sub(fixed);
+                y += u16::from(spare >= 1);
+                if fixed <= usize::from(area.height) {
+                    let prompt = fit(
+                        "Open this URL in your browser to approve:",
+                        "Open in browser:",
+                    );
+                    y = put_line(buf, area, y, bottom, Line::from(Span::styled(prompt, gray)));
+                }
+                let reserved = 1 + u16::from(code.is_some());
+                y = render_url(
+                    buf,
+                    area,
+                    y,
+                    bottom.saturating_sub(reserved),
+                    rows,
+                    Style::default().fg(theme.accent_user).bg(Color::Reset),
+                );
+                if let Some(code) = code {
+                    y += u16::from(spare >= 3);
                     y = put_line(
                         buf,
                         area,
                         y,
                         bottom,
-                        Line::from(Span::styled(
-                            "Open this URL in your browser to approve:",
-                            gray,
-                        )),
-                    );
-                    y = render_url(
-                        buf,
-                        area,
-                        y,
-                        bottom,
-                        url,
-                        Style::default().fg(theme.accent_user).bg(Color::Reset),
-                    );
-                    if let Some(code) = code {
-                        y = put_line(buf, area, y, bottom, Line::default());
-                        y = put_line(
-                            buf,
-                            area,
-                            y,
-                            bottom,
-                            Line::from(vec![
-                                Span::styled("Code: ", gray),
-                                Span::styled(code.clone(), bold),
-                            ]),
-                        );
-                    }
-                    y = put_line(buf, area, y, bottom, Line::default());
-                    let _ = put_line(
-                        buf,
-                        area,
-                        y,
-                        bottom,
-                        Line::from(Span::styled("Waiting for approval\u{2026}", gray)),
+                        Line::from(vec![
+                            Span::styled("Code: ", gray),
+                            Span::styled(code.clone(), bold),
+                        ]),
                     );
                 }
-                None => {
-                    let _ = put_line(
-                        buf,
-                        area,
-                        y,
-                        bottom,
-                        Line::from(Span::styled(
-                            "Opening your browser to sign in\u{2026}",
-                            gray,
-                        )),
-                    );
-                }
+                y += u16::from(spare >= 2);
+                let status = fit("Waiting for approval…", "Waiting…");
+                put_line(buf, area, y, bottom, Line::from(Span::styled(status, gray)));
+            } else {
+                y += u16::from(area.height >= 3);
+                let status = fit("Opening your browser to sign in…", "Opening browser…");
+                put_line(buf, area, y, bottom, Line::from(Span::styled(status, gray)));
             }
         }
         MinimalAuthHint::Failed(err) => {
@@ -261,85 +274,61 @@ pub(super) fn render_auth(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &Mi
                 bottom,
                 Line::from(Span::styled("Sign-in failed", warn)),
             );
-            y = put_line(buf, area, y, bottom, Line::default());
-            let _ = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(Span::styled(err.clone(), gray)),
-            );
+            let rows = error_rows(err, area.width);
+            y += u16::from(usize::from(area.height) > rows.len() + 1);
+            for row in rows {
+                y = put_line(buf, area, y, bottom, row.style(gray));
+            }
         }
         MinimalAuthHint::TrustFolder { workspace } => {
-            // Mirrors `render_welcome_trust` copy, flush-left for minimal.
-            y = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(Span::styled(
-                    "Do you trust the contents of this directory?",
-                    bold,
-                )),
+            let rows = wrapped_rows(&workspace.display().to_string(), area.width);
+            let spare = usize::from(area.height).saturating_sub(rows.len() + 4);
+            let title = fit(
+                "Do you trust the contents of this directory?",
+                "Trust this folder?",
             );
+            y = put_line(buf, area, y, bottom, Line::from(Span::styled(title, bold)));
             y = render_url(
                 buf,
                 area,
                 y,
-                bottom,
-                &workspace.display().to_string(),
+                bottom.saturating_sub(3),
+                rows,
                 Style::default().fg(theme.accent_user).bg(Color::Reset),
             );
-            y = put_line(buf, area, y, bottom, Line::default());
-            y = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(Span::styled(
+            y += u16::from(spare >= 2);
+            let warning = if area.width >= 50 {
+                [
                     "Aster may run or modify contents in this directory,",
-                    gray,
-                )),
-            );
-            y = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(Span::styled("posing security risks.", gray)),
-            );
-            y = put_line(buf, area, y, bottom, Line::default());
-            y = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(vec![
-                    Span::styled("y", bold),
-                    Span::styled("  Yes, proceed", gray),
-                ]),
-            );
-            y = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(vec![
-                    Span::styled("n", bold),
-                    Span::styled("  No, quit", gray),
-                ]),
-            );
-            y = put_line(buf, area, y, bottom, Line::default());
-            let _ = put_line(
-                buf,
-                area,
-                y,
-                bottom,
-                Line::from(Span::styled(
-                    "Enter or y to trust \u{00b7} n or Esc to quit",
-                    gray,
-                )),
-            );
+                    "posing security risks.",
+                ]
+            } else {
+                ["Risk: Aster may run", "or edit files here."]
+            };
+            for text in warning {
+                if y < bottom.saturating_sub(1) {
+                    y = put_line(buf, area, y, bottom, Line::from(Span::styled(text, gray)));
+                }
+            }
+            y += u16::from(spare >= 1);
+            if spare >= 5 && usize::from(area.width) >= TRUST_KEYS.width() {
+                for (key, label) in [("y", "  Yes, proceed"), ("n", "  No, quit")] {
+                    y = put_line(
+                        buf,
+                        area,
+                        y,
+                        bottom,
+                        Line::from(vec![Span::styled(key, bold), Span::styled(label, gray)]),
+                    );
+                }
+                y += 1;
+            }
+            let keys = if usize::from(area.width) >= TRUST_KEYS.width() {
+                TRUST_KEYS
+            } else {
+                "y: trust · n: quit"
+            };
+            put_line(buf, area, y, bottom, Line::from(Span::styled(keys, gray)));
         }
         MinimalAuthHint::Starting => {
             let _ = put_line(
@@ -348,7 +337,7 @@ pub(super) fn render_auth(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &Mi
                 y,
                 bottom,
                 Line::from(Span::styled(
-                    "Signing in\u{2026} starting your session.",
+                    fit("Signing in… starting your session.", "Starting session…"),
                     gray,
                 )),
             );
@@ -513,3 +502,7 @@ mod tests {
         assert!(rows >= 12, "expected room for wrapped path, got {rows}");
     }
 }
+
+#[cfg(test)]
+#[path = "auth_layout_tests.rs"]
+mod auth_layout_tests;

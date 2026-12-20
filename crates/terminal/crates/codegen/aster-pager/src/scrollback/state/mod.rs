@@ -1344,12 +1344,29 @@ impl ScrollbackState {
         }
 
         // Bump generation when viewport dimensions change: screen coordinates of visible links shift, so the VisibleLinkMap must be rebuilt
-        if height != self.viewport_height || width != self.last_width {
+        let viewport_changed = height != self.viewport_height || width != self.last_width;
+        if viewport_changed {
             self.bump_generation();
         }
 
-        // Update viewport height
+        // A wheel landing at the bottom does not enable follow. Preserve that
+        // edge across reflow without opting the reader into future updates.
+        let keep_manual_bottom = viewport_changed
+            && self.last_width != 0
+            && !self.follow_mode
+            && self.scroll_offset > 0
+            && self.scroll_offset == self.max_scroll_offset();
         self.viewport_height = height;
+        // A height-only resize can reuse the cache without reflow. Anchor
+        // against the old content before applying any pending new rows.
+        if viewport_changed && width == self.last_width && !self.follow_mode {
+            let bottom = self.max_scroll_offset();
+            self.scroll_offset = if keep_manual_bottom {
+                bottom
+            } else {
+                self.scroll_offset.min(bottom)
+            };
+        }
         self.release_pin_reserve_outside_view();
 
         // Take an armed StructuralScrollAnchor unconditionally so it never outlives the first layout pass after its mutation
@@ -1361,12 +1378,15 @@ impl ScrollbackState {
             // A width change re-wraps every entry. The absolute wrapped-row scroll_offset would then point at different
             // content after the rebuild (the resize jump). Anchoring is intentionally limited to the not-following path.
             // Follow mode (including the follow_preserve_scroll page-flip) re-pins each frame, so it needs no anchor.
-            let scroll_anchor =
-                if width != self.last_width && !self.follow_mode && self.scroll_offset > 0 {
-                    self.capture_scroll_anchor()
-                } else {
-                    None
-                };
+            let scroll_anchor = if width != self.last_width
+                && !self.follow_mode
+                && self.scroll_offset > 0
+                && !keep_manual_bottom
+            {
+                self.capture_scroll_anchor()
+            } else {
+                None
+            };
 
             let width_changed = width != self.last_width;
             let resized = width_changed && self.last_width != 0;
@@ -1395,7 +1415,9 @@ impl ScrollbackState {
             }
             self.compute_total_height_from_cache();
             // Re-pin the anchored content to the viewport top now that virtual_y is rebuilt at the new width (before settle clamps / re-pins to it)
-            if let Some(anchor) = scroll_anchor {
+            if width_changed && keep_manual_bottom {
+                self.scroll_offset = self.max_scroll_offset();
+            } else if let Some(anchor) = scroll_anchor {
                 self.restore_scroll_anchor(anchor);
             } else if !width_changed {
                 // Same-width rebuild forced by a structural mutation: re-pin the pre-mutation viewport-top content by stable EntryId
@@ -1411,7 +1433,9 @@ impl ScrollbackState {
             if resized {
                 self.reset_pin_reserve_target();
                 self.compute_total_height_from_cache();
-                if self.follow_mode
+                if width_changed && keep_manual_bottom {
+                    self.scroll_offset = self.max_scroll_offset();
+                } else if self.follow_mode
                     && self.follow_preserve_scroll
                     && self.pin_reserve_active
                     && let Some(target) = self.pin_reserve_target

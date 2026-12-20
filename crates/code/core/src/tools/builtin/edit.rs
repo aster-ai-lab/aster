@@ -254,6 +254,11 @@ impl Tool for EditTool {
         ) {
             return Ok(ToolOutput::error(error));
         }
+        let baseline_file = crate::baseline_snapshot::capture_first_edit_baseline(
+            ctx.session_id.as_deref(),
+            &ctx.workspace,
+            &ctx.workspace.join(workspace_path.as_str()),
+        );
 
         match ctx
             .workspace_services
@@ -268,7 +273,14 @@ impl Tool for EditTool {
                 } else {
                     format!("Replaced {replacement_count} occurrence(s) in {display_path}")
                 };
-                Ok(ToolOutput::success(message).with_metadata(change_metadata()))
+                let mut meta = change_metadata();
+                if let (Some(obj), Some(path)) = (meta.as_object_mut(), baseline_file) {
+                    obj.insert(
+                        "baseline_file".to_string(),
+                        serde_json::json!(path.to_string_lossy()),
+                    );
+                }
+                Ok(ToolOutput::success(message).with_metadata(meta))
             }
             Err(e) => {
                 if newly_acquired {

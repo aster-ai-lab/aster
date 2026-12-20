@@ -53,10 +53,16 @@ impl Default for AppearanceConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct TurnStatusConfig {
     /// When true, add a 1-line gap between the turn status line and the prompt widget.
     pub gap: bool,
+}
+
+impl Default for TurnStatusConfig {
+    fn default() -> Self {
+        Self { gap: true }
+    }
 }
 
 /// Prompt input view configuration (the editor widget, not the scrollback block).

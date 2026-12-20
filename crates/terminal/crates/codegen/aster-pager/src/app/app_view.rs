@@ -601,6 +601,7 @@ pub(crate) const ASTER_EFFECTIVE_COMMANDS: &[&str] = &[
     "config",
     "new",
     "recover",
+    "reconcile",
     "resume",
     "fork",
     "effort",
@@ -926,6 +927,10 @@ pub struct AppView {
     pub welcome_prompt_rect: Option<ratatui::layout::Rect>,
     /// Slash menu painted above the welcome composer. Clicks here must not hit the menu underneath.
     pub welcome_slash_panel_rect: Option<ratatui::layout::Rect>,
+    pub(crate) welcome_slash_hit: Option<(
+        ratatui::layout::Rect,
+        crate::views::slash_dropdown::RenderedDropdown,
+    )>,
     /// Hit-test rect for the auth URL (click-to-open during Authenticating).
     pub welcome_auth_url_rect: Option<ratatui::layout::Rect>,
     /// Whether the mouse pointer was last over the auth URL (for OSC 22 cursor shape).
@@ -1611,6 +1616,7 @@ impl AppView {
             last_cache_evict_at: None,
             welcome_prompt_rect: None,
             welcome_slash_panel_rect: None,
+            welcome_slash_hit: None,
             welcome_auth_url_rect: None,
             welcome_on_auth_url: false,
             welcome_on_changelog_cta: false,
@@ -2519,6 +2525,32 @@ impl AppView {
                     self.welcome_doc_viewer.as_mut()
                 {
                     crate::views::modal::apply_doc_scroll_delta(scroll, lines);
+                } else if self.welcome_prompt.slash_open()
+                    && let Some((items, _)) = &self.welcome_slash_hit
+                    && items.contains((column, row).into())
+                {
+                    self.welcome_prompt.set_slash_hovered(None);
+                    self.welcome_prompt
+                        .slash_scroll_selection(lines.signum() as isize);
+                } else if !self.welcome_prompt.slash_open()
+                    && let Some(index) = self
+                        .welcome_menu_rects
+                        .iter()
+                        .position(|rect| rect.contains((column, row).into()))
+                {
+                    let mut hidden = self
+                        .welcome_menu_rects
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, rect)| rect.is_empty().then_some(i));
+                    let next = if lines > 0 {
+                        hidden.find(|&i| i > index)
+                    } else {
+                        hidden.rfind(|&i| i < index)
+                    };
+                    if let Some(target) = next {
+                        self.welcome_menu_index = Some(target);
+                    }
                 }
             }
             ActiveView::AgentDashboard => {
@@ -2731,6 +2763,7 @@ impl AppView {
                     models: &self.models,
                     prompt_focused: &mut self.welcome_prompt_focused,
                     slash_panel_rect: self.welcome_slash_panel_rect,
+                    slash_hit: self.welcome_slash_hit.as_ref(),
                     new_worktree_dialog: &mut self.new_worktree_dialog,
                     menu_index: &mut self.welcome_menu_index,
                     menu_rects: &self.welcome_menu_rects,
@@ -3392,6 +3425,10 @@ struct WelcomeInputCtx<'a> {
     prompt_focused: &'a mut bool,
     /// Painted slash panel from the last welcome frame.
     slash_panel_rect: Option<ratatui::layout::Rect>,
+    slash_hit: Option<&'a (
+        ratatui::layout::Rect,
+        crate::views::slash_dropdown::RenderedDropdown,
+    )>,
     new_worktree_dialog: &'a mut Option<NewWorktreeDialogState>,
     menu_index: &'a mut Option<usize>,
     menu_rects: &'a [ratatui::layout::Rect],
@@ -3478,6 +3515,14 @@ fn welcome_slash_menu_key(
 ) -> Option<InputOutcome> {
     use crossterm::event::{KeyCode, KeyModifiers};
     match key.code {
+        KeyCode::Left | KeyCode::Right if key.modifiers.is_empty() => {
+            let snap = ctx.prompt.slash_snapshot();
+            let delta = if key.code == KeyCode::Right { 1 } else { -1 };
+            (snap.args_query_is_empty
+                && !snap.cursor_in_command
+                && ctx.prompt.slash_cycle_model_provider(delta, ctx.models))
+            .then_some(InputOutcome::Changed)
+        }
         KeyCode::Up => {
             ctx.prompt.slash_move_selection(-1);
             ctx.prompt.slash_preview_current_selection();
@@ -3594,8 +3639,15 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
             use crate::views::modal_window as mw;
             if let crate::views::modal::ActiveModal::DocViewer { window, scroll, .. } = modal {
                 match mw::handle_modal_mouse(window, mouse.kind, mouse.column, mouse.row) {
-                    mw::ModalWindowOutcome::CloseRequested => {
+                    mw::ModalWindowOutcome::CloseRequested
+                    | mw::ModalWindowOutcome::ShortcutActivated(mw::footer_key::ESC) => {
                         *ctx.welcome_doc_viewer = None;
+                        return InputOutcome::Changed;
+                    }
+                    mw::ModalWindowOutcome::ShortcutActivated(id) => {
+                        if let Some(key) = mw::footer_key::event(id) {
+                            crate::views::modal::apply_doc_scroll(key.code, scroll);
+                        }
                         return InputOutcome::Changed;
                     }
                     mw::ModalWindowOutcome::Unhandled => {
@@ -4245,6 +4297,15 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
                 if let Some(panel) = ctx.slash_panel_rect
                     && panel.contains(ratatui::layout::Position::new(mouse.column, mouse.row))
                 {
+                    if ctx.prompt.slash_open()
+                        && let Some((items, hit)) = ctx.slash_hit
+                        && ctx
+                            .prompt
+                            .click_slash_dropdown(mouse, *items, hit, ctx.models)
+                    {
+                        *ctx.prompt_focused = true;
+                        *ctx.menu_index = None;
+                    }
                     return InputOutcome::Changed;
                 }
                 for (i, rect) in ctx.menu_rects.iter().enumerate() {
@@ -4264,8 +4325,9 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
                         }
                         if ctx.has_claude_import
                             && i == 0
-                            && mouse.column >= rect.x + rect.width.saturating_sub(4)
-                            && mouse.column < rect.x + rect.width.saturating_sub(1)
+                            && let Some(dismiss) = crate::views::welcome::import_dismiss_rect(*rect)
+                            && dismiss
+                                .contains(ratatui::layout::Position::new(mouse.column, mouse.row))
                         {
                             return InputOutcome::Action(Action::DismissClaudeImport);
                         }
@@ -4367,6 +4429,23 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
                 }
             }
             MouseEventKind::Moved => {
+                if ctx.prompt.slash_open()
+                    && let Some((items, hit)) = ctx.slash_hit
+                {
+                    let pos = (mouse.column, mouse.row).into();
+                    let hovered = hit.item_at(*items, pos);
+                    let changed = ctx.prompt.set_slash_hovered(hovered);
+                    if ctx
+                        .slash_panel_rect
+                        .is_some_and(|panel| panel.contains(pos))
+                    {
+                        *ctx.menu_index = None;
+                        return InputOutcome::Changed;
+                    }
+                    if changed {
+                        return InputOutcome::Changed;
+                    }
+                }
                 let mut new_index = None;
                 for (i, rect) in ctx.menu_rects.iter().enumerate() {
                     if mouse.column >= rect.x
@@ -4963,6 +5042,7 @@ impl AppView {
                                     .welcome_local_workspace_ack_pending,
                             };
                             self.welcome_slash_panel_rect = None;
+                            self.welcome_slash_hit = None;
                             let result = crate::views::welcome::render_welcome(
                                 view_area,
                                 f.buffer_mut(),
@@ -4970,18 +5050,20 @@ impl AppView {
                                 &mut self.welcome_prompt,
                                 &mut self.session_picker_state,
                             );
-                            if let Some(prompt_rect) = result.prompt_rect {
-                                let theme = crate::theme::Theme::current();
-                                self.welcome_slash_panel_rect =
+                            if let Some(prompt_rect) = result.prompt_rect
+                                && let Some((chrome, hit)) =
                                     crate::app::agent_view::paint_slash_dropdown_above_prompt(
                                         f.buffer_mut(),
                                         view_area,
                                         prompt_rect,
                                         &self.welcome_prompt,
-                                        &theme,
+                                        &crate::theme::Theme::current(),
                                         &self.appearance.scrollback.layout,
                                         compact,
-                                    );
+                                    )
+                            {
+                                self.welcome_slash_panel_rect = Some(chrome.panel);
+                                self.welcome_slash_hit = Some((chrome.items, hit));
                             }
                             self.welcome_menu_rects = result.menu_rects;
                             self.welcome_show_changelog_action = result.changelog_action_present;
@@ -6128,6 +6210,7 @@ impl AppView {
                     || agent.scrollback_search.is_some()
                     || agent.line_viewer.is_some()
                     || agent.toast.is_some()
+                    || agent.image_copy_rx.is_some()
                     || agent
                         .extensions_modal
                         .as_ref()
@@ -6163,6 +6246,7 @@ impl AppView {
                     )
                     || agent.subagent_views.iter().any(|(sid, child)| {
                         child.toast.is_some()
+                            || child.image_copy_rx.is_some()
                             || child.ephemeral_tip_needs_tick()
                             || child.mode_switch_banner.is_some()
                             || child.has_drag_autoscroll()

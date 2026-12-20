@@ -630,6 +630,10 @@ pub enum LineViewerKind {
 
 #[derive(Default)]
 pub struct PlanViewerExtras {
+    pub save_comment_area: Option<Rect>,
+    pub cancel_comment_area: Option<Rect>,
+    pub save_comment_hovered: bool,
+    pub cancel_comment_hovered: bool,
     pub send_button_area: Option<Rect>,
     pub send_hovered: bool,
     pub show_action_buttons: bool,
@@ -1381,7 +1385,7 @@ fn commenting_band(theme: &Theme) -> (Color, Option<Color>) {
 /// Build a single review-footer shortcut button styled to match the shortcut hints in `modal_window::render_modal_shortcuts`.
 /// The style is a bold key in the primary text color and a dim label, with a hover-highlighted background.
 fn build_shortcut_button<'a>(
-    key: char,
+    key: &str,
     rest: &str,
     hovered: bool,
     theme: &crate::theme::Theme,
@@ -1408,6 +1412,9 @@ fn build_shortcut_button<'a>(
     ]
 }
 
+/// Top and bottom borders, two document lines, divider and two action rows.
+pub(crate) const PLAN_VIEWER_MIN_HEIGHT: u16 = 7;
+
 /// Render the line viewer popup. In normal mode, draws a 75% centered panel with dimmed background
 /// (modifiers reset). In fullscreen mode (`viewer.fullscreen`), fills the entire overlay area
 /// without dimming. Renders the ListPane inside the panel with syntax-highlighted lines.
@@ -1419,32 +1426,52 @@ pub fn render_line_viewer(
     theme: &Theme,
     comment_count: usize,
 ) {
+    let min_height = if viewer.show_footer() {
+        PLAN_VIEWER_MIN_HEIGHT
+    } else {
+        5
+    };
     // Compute the popup area. In enlarge (fullscreen) mode it nearly fills the overlay, leaving 1 row
     // of top and 2 cols of side padding so it doesn't crowd the edges. The caller already excludes the
     // prompt and turn_status from `full_area`. In normal mode it sits in a 75% centered popup.
     let (popup_area, should_dim) = if viewer.fullscreen {
-        const TOP_PAD: u16 = 1;
-        const SIDE_PAD: u16 = 2;
-        let pad_w = SIDE_PAD.saturating_mul(2);
-        let popup_x = full_area.x + SIDE_PAD.min(full_area.width);
-        let popup_y = full_area.y + TOP_PAD.min(full_area.height);
-        let popup_w = full_area.width.saturating_sub(pad_w);
-        let popup_h = full_area.height.saturating_sub(TOP_PAD);
+        let top = full_area.height.saturating_sub(min_height).min(1);
+        let min_width = if viewer.show_footer() { 18 } else { 10 };
+        let side = (full_area.width.saturating_sub(min_width) / 2).min(2);
+        let popup_x = full_area.x + side;
+        let popup_y = full_area.y + top;
+        let popup_w = full_area.width - 2 * side;
+        let popup_h = full_area.height - top;
         (Rect::new(popup_x, popup_y, popup_w, popup_h), false)
     } else {
-        let popup_width = (full_area.width as f32 * 0.75) as u16;
-        let popup_height = (full_area.height as f32 * 0.75) as u16;
+        let mut popup_width = (full_area.width as f32 * 0.75) as u16;
+        if viewer.show_footer() {
+            popup_width = popup_width.max(18.min(full_area.width));
+        }
+        let popup_height = ((full_area.height as f32 * 0.75) as u16)
+            .max(min_height)
+            .min(full_area.height);
         let popup_x = full_area.x + (full_area.width.saturating_sub(popup_width)) / 2;
         let popup_y = full_area.y + (full_area.height.saturating_sub(popup_height)) / 2;
         (Rect::new(popup_x, popup_y, popup_width, popup_height), true)
     };
 
-    // Plan modes (both review and casual) reserve 2 extra rows inside the frame for the divider and action-button footer
-    // They therefore need a slightly taller minimum than ordinary file previews
-    let min_height: u16 = if viewer.show_footer() { 7 } else { 5 };
+    if let Some(plan) = viewer.plan.as_mut() {
+        plan.save_comment_area = None;
+        plan.cancel_comment_area = None;
+        plan.send_button_area = None;
+        plan.approve_button_area = None;
+        plan.abandon_button_area = None;
+        plan.comment_button_area = None;
+        plan.copy_button_area = None;
+    }
     if popup_area.width < 10 || popup_area.height < min_height {
         viewer.last_popup_area = None;
         viewer.last_modal_area = None;
+        viewer.close_button_area = None;
+        viewer.fullscreen_button_area = None;
+        viewer.close_hovered = false;
+        viewer.fullscreen_hovered = false;
         return;
     }
 
@@ -1453,10 +1480,20 @@ pub fn render_line_viewer(
         dim_area(buf, full_area, theme.bg_base, 0.5);
     }
 
-    // 2. Clear the popup area.
-    ratatui::widgets::Clear.render(popup_area, buf);
+    // Fullscreen side gutters otherwise expose fragments of the header and history.
+    let backdrop = if should_dim {
+        popup_area
+    } else {
+        Rect::new(
+            full_area.x,
+            popup_area.y,
+            full_area.width,
+            popup_area.height,
+        )
+    };
+    ratatui::widgets::Clear.render(backdrop, buf);
     buf.set_style(
-        popup_area,
+        backdrop,
         Style::default().fg(theme.text_primary).bg(theme.bg_base),
     );
 
@@ -1469,9 +1506,11 @@ pub fn render_line_viewer(
     let inner = border.inner(popup_area);
     border.render(popup_area, buf);
 
-    // Plan modes reserve 2 rows at the bottom of `inner` for the divider and action-button row
-    // (rendered in step 8 below).
-    let footer_rows: u16 = if viewer.show_footer() { 2 } else { 0 };
+    let footer_rows = if viewer.show_footer() {
+        render_plan_footer(buf, inner, viewer.plan_mut(), theme, comment_count)
+    } else {
+        0
+    };
     let content_area = Rect {
         x: inner.x,
         y: inner.y,
@@ -1481,6 +1520,58 @@ pub fn render_line_viewer(
 
     // 4. Prepare layout (resolves selection index for title + rendering).
     viewer.prepare_layout(content_area.width, content_area.height);
+
+    // Action buttons on the top border, right-aligned. The close [✗] is omitted in plan-review
+    // (feedback) mode because the modal is not user-closeable in that state.
+    let mut right_edge = popup_area.x + popup_area.width - 1;
+
+    if !viewer.feedback_active()
+        && !viewer
+            .plan_ref()
+            .is_some_and(|plan| plan.active_commenting_range.is_some())
+    {
+        let close_text = crate::glyphs::ballot_x(); // ✗ (ASCII on legacy ConHost)
+        // Label is `[✗] ` (trailing space, no leading space)
+        // The fullscreen button's label has no trailing space when the close is visible, so the two buttons abut flush as `[↗][✗]`
+        // They tuck under the top-right corner with one space inside the frame on each side: ` [↗][✗] `
+        let close_w: u16 = 4; // "[✗] "
+        if popup_area.width > close_w + 2 {
+            let close_x = right_edge - close_w;
+            let close_style =
+                crate::views::modal_window::title_button_style(theme, viewer.close_hovered)
+                    .bg(theme.bg_base);
+            let close_span = Span::styled(format!("[{close_text}] "), close_style);
+            buf.set_span(close_x, popup_area.y, &close_span, close_w);
+            viewer.close_button_area = Some(Rect::new(close_x, popup_area.y, close_w, 1));
+            right_edge = close_x;
+        } else {
+            viewer.close_button_area = None;
+        }
+    } else {
+        viewer.close_button_area = None;
+    }
+
+    // Fullscreen toggle button. The icon stays constant regardless of current state: the button is a
+    // toggle, not a status indicator. When the close is hidden (plan-review mode) the fullscreen keeps
+    // its trailing space so it doesn't crowd the corner `╮`.
+    let fs_icon = crate::glyphs::enlarge(); // ↗ (ASCII on legacy ConHost)
+    let close_visible = viewer.close_button_area.is_some();
+    let (fs_label, fs_w): (String, u16) = if close_visible {
+        (format!(" [{fs_icon}]"), 4)
+    } else {
+        (format!(" [{fs_icon}] "), 5)
+    };
+    if right_edge > popup_area.x + fs_w + 2 {
+        let fs_x = right_edge - fs_w;
+        let fs_style =
+            crate::views::modal_window::title_button_style(theme, viewer.fullscreen_hovered)
+                .bg(theme.bg_base);
+        let fs_span = Span::styled(fs_label, fs_style);
+        buf.set_span(fs_x, popup_area.y, &fs_span, fs_w);
+        viewer.fullscreen_button_area = Some(Rect::new(fs_x, popup_area.y, fs_w, 1));
+    } else {
+        viewer.fullscreen_button_area = None;
+    }
 
     // 5. Title bar: styled file path and line range.
     //    Only show the line range when visual selection is active
@@ -1517,81 +1608,13 @@ pub fn render_line_viewer(
         title.spans.insert(0, Span::styled("\u{2500} ", deco));
         title.spans.push(Span::styled(" \u{2500}", deco));
 
-        let title_width = title.width() as u16;
         let title_x = popup_area.x + 1;
-        let max_title_width = popup_area.width.saturating_sub(2);
-        buf.set_line(
-            title_x,
-            popup_area.y,
-            &title,
-            title_width.min(max_title_width),
-        );
-    }
-
-    // Action buttons on the top border, right-aligned. The close [✗] is omitted in plan-review
-    // (feedback) mode because the modal is not user-closeable in that state.
-    let mut right_edge = popup_area.x + popup_area.width - 1;
-
-    if !viewer.feedback_active() {
-        let close_text = crate::glyphs::ballot_x(); // ✗ (ASCII on legacy ConHost)
-        // Label is `[✗] ` (trailing space, no leading space)
-        // The fullscreen button's label has no trailing space when the close is visible, so the two buttons abut flush as `[↗][✗]`
-        // They tuck under the top-right corner with one space inside the frame on each side: ` [↗][✗] `
-        let close_w: u16 = 4; // "[✗] "
-        if popup_area.width > close_w + 2 {
-            let close_x = right_edge - close_w;
-            let close_style = if viewer.close_hovered {
-                Style::default()
-                    .fg(theme.text_primary)
-                    .bg(theme.bg_base)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.gray).bg(theme.bg_base)
-            };
-            let close_span = Span::styled(format!("[{close_text}] "), close_style);
-            buf.set_span(close_x, popup_area.y, &close_span, close_w);
-            viewer.close_button_area = Some(Rect::new(close_x, popup_area.y, close_w, 1));
-            right_edge = close_x;
-        } else {
-            viewer.close_button_area = None;
-        }
-    } else {
-        viewer.close_button_area = None;
-    }
-
-    // Fullscreen toggle button. The icon stays constant regardless of current state: the button is a
-    // toggle, not a status indicator. When the close is hidden (plan-review mode) the fullscreen keeps
-    // its trailing space so it doesn't crowd the corner `╮`.
-    let fs_icon = crate::glyphs::enlarge(); // ↗ (ASCII on legacy ConHost)
-    let close_visible = viewer.close_button_area.is_some();
-    let (fs_label, fs_w): (String, u16) = if close_visible {
-        (format!(" [{fs_icon}]"), 4)
-    } else {
-        (format!(" [{fs_icon}] "), 5)
-    };
-    if right_edge > popup_area.x + fs_w + 2 {
-        let fs_x = right_edge - fs_w;
-        let fs_style = if viewer.fullscreen_hovered {
-            Style::default()
-                .fg(theme.text_primary)
-                .bg(theme.bg_base)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.gray).bg(theme.bg_base)
-        };
-        let fs_span = Span::styled(fs_label, fs_style);
-        buf.set_span(fs_x, popup_area.y, &fs_span, fs_w);
-        viewer.fullscreen_button_area = Some(Rect::new(fs_x, popup_area.y, fs_w, 1));
-    } else {
-        viewer.fullscreen_button_area = None;
-    }
-
-    // The legacy top-border "send" button is gone; both plan-approval and casual modes now render the send action in the modal footer
-    // Clear stale hit-rects so mouse handlers don't act on positions from a previous render
-    if let Some(plan) = viewer.plan.as_mut() {
-        plan.send_button_area = None;
-        plan.approve_button_area = None;
-        plan.abandon_button_area = None;
+        let max_title_width = viewer
+            .fullscreen_button_area
+            .map_or(right_edge, |rect| rect.x)
+            .saturating_sub(title_x);
+        let title = crate::render::line_utils::truncate_line(title, usize::from(max_title_width));
+        buf.set_line(title_x, popup_area.y, &title, max_title_width);
     }
 
     // Render ListPane.
@@ -1638,187 +1661,187 @@ pub fn render_line_viewer(
             }
         }
     }
+}
 
-    // Action buttons inside the modal footer (centered), for both plan-approval and casual
-    // plan-preview modes.
-    if viewer.show_footer() && inner.height >= 2 {
-        let div_y = inner.y + inner.height - 2;
-        let div_style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
-        let line: String = std::iter::repeat_n('\u{2500}', inner.width as usize).collect();
-        buf.set_string(inner.x, div_y, &line, div_style);
-
-        let bottom_y = inner.y + inner.height - 1;
-
-        let abandon_hovered = viewer.plan_ref().is_some_and(|p| p.abandon_hovered);
-        let comment_hovered = viewer.plan_ref().is_some_and(|p| p.comment_hovered);
-        let approve_hovered = viewer.plan_ref().is_some_and(|p| p.approve_hovered);
-        let copy_hovered = viewer.plan_ref().is_some_and(|p| p.copy_hovered);
-        let is_approval = viewer.feedback_active();
-
-        let comment_spans = build_shortcut_button('c', "comment", comment_hovered, theme);
-        let comment_w: u16 = comment_spans.iter().map(|s| s.width() as u16).sum();
-
-        let copy_spans = build_shortcut_button('y', "copy plan", copy_hovered, theme);
-        let copy_w: u16 = copy_spans.iter().map(|s| s.width() as u16).sum();
-
-        // In approval mode, show `a approve` (or `a approve w/ comments` when inline comments are pending)
-        // In casual mode, show `s send` only when comments exist
-        let (_action_label, action_w, action_spans): (&str, u16, Option<Vec<Span>>) = if is_approval
-        {
+/// Lay out complete buttons before sizing the document viewport. Short terminals
+/// keep at least two document rows and never expose a partially drawn action.
+fn render_plan_footer(
+    buf: &mut Buffer,
+    inner: Rect,
+    plan: &mut PlanViewerExtras,
+    theme: &Theme,
+    comment_count: usize,
+) -> u16 {
+    let approval = plan.feedback_active;
+    let mut buttons = Vec::new();
+    let commenting = plan.active_commenting_range.is_some();
+    if commenting {
+        buttons.push((
+            "Enter",
+            "save",
+            plan.save_comment_hovered,
+            &mut plan.save_comment_area,
+        ));
+        buttons.push((
+            "Esc",
+            "cancel",
+            plan.cancel_comment_hovered,
+            &mut plan.cancel_comment_area,
+        ));
+        buttons.push(("Copy", "", plan.copy_hovered, &mut plan.copy_button_area));
+    } else {
+        if approval {
             let label = if comment_count > 0 {
                 "approve w/ comments"
             } else {
                 "approve"
             };
-            let spans = build_shortcut_button('a', label, approve_hovered, theme);
-            let w: u16 = spans.iter().map(|s| s.width() as u16).sum();
-            (label, w, Some(spans))
+            buttons.push((
+                "a",
+                label,
+                plan.approve_hovered,
+                &mut plan.approve_button_area,
+            ));
+            buttons.push((
+                "s",
+                "request changes",
+                plan.send_hovered,
+                &mut plan.send_button_area,
+            ));
         } else if comment_count > 0 {
-            let spans = build_shortcut_button('s', "send", approve_hovered, theme);
-            let w: u16 = spans.iter().map(|s| s.width() as u16).sum();
-            ("send", w, Some(spans))
-        } else {
-            ("", 0, None)
-        };
-
-        // `s revise` button, always visible in approval mode so the user can request changes (switches to prompt for revision notes)
-        let (revise_w, revise_spans): (u16, Option<Vec<Span>>) = if is_approval {
-            let send_hovered = viewer.plan_ref().is_some_and(|p| p.send_hovered);
-            let spans = build_shortcut_button('s', "request changes", send_hovered, theme);
-            let w: u16 = spans.iter().map(|s| s.width() as u16).sum();
-            (w, Some(spans))
-        } else {
-            (0, None)
-        };
-
-        // Quit button only renders in approval mode (casual closes via X).
-        let quit_spans = if is_approval {
-            let s = build_shortcut_button('q', "quit plan", abandon_hovered, theme);
-            let w: u16 = s.iter().map(|s| s.width() as u16).sum();
-            Some((s, w))
-        } else {
-            None
-        };
-
-        // Pending-comment badge rendered after the `c comment` button as ` N ●` in `accent_plan`
-        // Shown whenever comments exist
-        use unicode_width::UnicodeWidthStr;
-        let badge_text: String = if comment_count > 0 {
-            format!(" {comment_count} {}", crate::glyphs::filled_dot())
-        } else {
-            String::new()
-        };
-        let badge_w: u16 = badge_text.width() as u16;
-        let badge_style = Style::default().fg(theme.accent_plan).bg(theme.bg_base);
-
-        let separator = "  |  ";
-        let sep_w: u16 = 5; // separator is fixed-width ASCII; matches modal_window.rs:565
-        let sep_style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
-
-        let mut base_w: u16 = 0;
-        if action_w > 0 {
-            base_w = base_w.saturating_add(action_w).saturating_add(sep_w);
+            buttons.push((
+                "s",
+                "send",
+                plan.approve_hovered,
+                &mut plan.approve_button_area,
+            ));
         }
-        if revise_w > 0 {
-            base_w = base_w.saturating_add(revise_w).saturating_add(sep_w);
-        }
-        base_w = base_w.saturating_add(comment_w).saturating_add(badge_w);
-        if let Some((_, w)) = &quit_spans {
-            base_w = base_w.saturating_add(sep_w).saturating_add(*w);
-        }
-        let with_copy_w = base_w.saturating_add(sep_w).saturating_add(copy_w);
-        let show_copy = with_copy_w <= inner.width;
-        let total_w = if show_copy { with_copy_w } else { base_w };
-
-        if total_w <= inner.width {
-            let mut x = inner.x + (inner.width - total_w) / 2;
-
-            // Action button (approve / send), left-most
-            if let Some(spans) = &action_spans {
-                let approve_x = x;
-                for span in spans {
-                    let w = span.width() as u16;
-                    buf.set_span(x, bottom_y, span, w);
-                    x += w;
-                }
-                viewer.plan_mut().approve_button_area =
-                    Some(Rect::new(approve_x, bottom_y, action_w, 1));
-
-                buf.set_string(x, bottom_y, separator, sep_style);
-                x += sep_w;
-            } else {
-                viewer.plan_mut().approve_button_area = None;
-            }
-
-            // Revise button, approval mode with comments
-            if let Some(spans) = &revise_spans {
-                let revise_x = x;
-                for span in spans {
-                    let w = span.width() as u16;
-                    buf.set_span(x, bottom_y, span, w);
-                    x += w;
-                }
-                viewer.plan_mut().send_button_area =
-                    Some(Rect::new(revise_x, bottom_y, revise_w, 1));
-
-                buf.set_string(x, bottom_y, separator, sep_style);
-                x += sep_w;
-            } else {
-                viewer.plan_mut().send_button_area = None;
-            }
-
-            // Comment button, always present in both modes
-            let comment_x = x;
-            for span in &comment_spans {
-                let w = span.width() as u16;
-                buf.set_span(x, bottom_y, span, w);
-                x += w;
-            }
-            viewer.plan_mut().comment_button_area =
-                Some(Rect::new(comment_x, bottom_y, comment_w, 1));
-
-            if badge_w > 0 {
-                buf.set_string(x, bottom_y, &badge_text, badge_style);
-                x += badge_w;
-            }
-
-            if show_copy {
-                buf.set_string(x, bottom_y, separator, sep_style);
-                x += sep_w;
-                let copy_x = x;
-                for span in &copy_spans {
-                    let w = span.width() as u16;
-                    buf.set_span(x, bottom_y, span, w);
-                    x += w;
-                }
-                viewer.plan_mut().copy_button_area = Some(Rect::new(copy_x, bottom_y, copy_w, 1));
-            } else {
-                viewer.plan_mut().copy_button_area = None;
-            }
-
-            // Quit button, approval mode only
-            if let Some((spans, w)) = quit_spans {
-                buf.set_string(x, bottom_y, separator, sep_style);
-                x += sep_w;
-                let quit_x = x;
-                for span in &spans {
-                    let sw = span.width() as u16;
-                    buf.set_span(x, bottom_y, span, sw);
-                    x += sw;
-                }
-                viewer.plan_mut().abandon_button_area = Some(Rect::new(quit_x, bottom_y, w, 1));
-            } else {
-                viewer.plan_mut().abandon_button_area = None;
-            }
-        } else {
-            // Footer too narrow: disable hit-tests so stale rects from a previous render don't fire
-            let plan = viewer.plan_mut();
-            plan.approve_button_area = None;
-            plan.comment_button_area = None;
-            plan.copy_button_area = None;
-            plan.abandon_button_area = None;
+        buttons.push((
+            "c",
+            "comment",
+            plan.comment_hovered,
+            &mut plan.comment_button_area,
+        ));
+        buttons.push((
+            "y",
+            "copy plan",
+            plan.copy_hovered,
+            &mut plan.copy_button_area,
+        ));
+        if approval {
+            buttons.push((
+                "q",
+                "quit plan",
+                plan.abandon_hovered,
+                &mut plan.abandon_button_area,
+            ));
         }
     }
+    let badge = if commenting || comment_count == 0 {
+        String::new()
+    } else {
+        format!(" {comment_count} {}", crate::glyphs::filled_dot())
+    };
+    let mut accent = Style::default().fg(theme.accent_plan).bg(theme.bg_base);
+    if plan.comment_hovered {
+        accent = if theme.is_bandless() {
+            accent.add_modifier(Modifier::REVERSED)
+        } else {
+            accent.bg(theme.bg_highlight)
+        };
+    }
+    let badge = Span::styled(badge, accent);
+    let width = usize::from(inner.width);
+    let full_width = buttons
+        .iter()
+        .map(|(key, label, _, _)| key.len() + label.len() + usize::from(!label.is_empty()))
+        .sum::<usize>()
+        + badge.width()
+        + 5 * (buttons.len() - 1);
+    let separator = if full_width <= width { "  |  " } else { " " };
+    // Fit the entire action set before painting. Keep two document rows and a divider.
+    let available = usize::from(inner.height.saturating_sub(3));
+    let count = comment_count.to_string();
+    let approval_label = format!("approve +{count}");
+    let mut rows = Vec::new();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Labels {
+        Full,
+        Short,
+        Compact,
+        Keys,
+    }
+    use Labels::{Compact, Full, Keys, Short};
+    for level in [Full, Short, Compact, Keys] {
+        rows.clear();
+        let mut used = 0;
+        for (index, &(key, label, hovered, _)) in buttons.iter().enumerate() {
+            let label = match (level, key) {
+                (Keys, _) => "",
+                (Compact, "Enter") => "",
+                (Compact, "Esc") => "",
+                (Compact, "a") => "approve",
+                (Compact, "s") if approval => "edit",
+                (Compact, "c") if comment_count > 0 && count.len() <= 2 => &count,
+                (Compact, "c") => "+",
+                (Compact, "q") => "×",
+                (Short, "a") if comment_count > 0 => &approval_label,
+                (Short, "c") => "note",
+                (_, "s") if approval && full_width > width => "revise",
+                (_, "q") if full_width > width => "quit",
+                (_, "y") if full_width > width => "copy",
+                _ => label,
+            };
+            let mut spans = build_shortcut_button(key, label, hovered, theme);
+            if label.is_empty() {
+                spans.truncate(1);
+            } else if key == "c" && (level == Full || (level == Short && !approval)) {
+                spans.push(badge.clone());
+            }
+            let line = Line::from(spans);
+            let w = line.width();
+            if w > width {
+                rows.clear();
+                break;
+            }
+            if rows.is_empty() || used + separator.len() + w > width {
+                rows.push((0, Vec::new()));
+                used = 0;
+            }
+            if let Some((total, row)) = rows.last_mut() {
+                if !row.is_empty() {
+                    used += separator.len();
+                }
+                used += w;
+                *total = used;
+                row.push((line, index));
+            }
+        }
+        if !rows.is_empty() && rows.len() <= available {
+            break;
+        }
+    }
+    let height = rows.len() as u16 + 1;
+    let mut y = inner.bottom() - height;
+    let dim = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
+    buf.set_string(inner.x, y, "─".repeat(width), dim);
+    for (total, row) in rows {
+        y += 1;
+        let mut x = inner.x + ((width - total) / 2) as u16;
+        for (i, (line, index)) in row.into_iter().enumerate() {
+            if i != 0 {
+                buf.set_string(x, y, separator, dim);
+                x += separator.len() as u16;
+            }
+            let w = line.width() as u16;
+            buf.set_line(x, y, &line, w);
+            if let Some((_, _, _, target)) = buttons.get_mut(index) {
+                **target = Some(Rect::new(x, y, w, 1));
+            }
+            x += w;
+        }
+    }
+    height
 }
 
 pub use crate::render::color::dim_area;
@@ -1850,7 +1873,7 @@ mod tests {
     fn hovered_shortcut_button_is_reversed_on_terminal_theme() {
         let theme = Theme::terminal();
         for (hovered, expect_reversed) in [(true, true), (false, false)] {
-            let spans = build_shortcut_button('a', "approve", hovered, &theme);
+            let spans = build_shortcut_button("a", "approve", hovered, &theme);
             for span in &spans {
                 assert_eq!(
                     span.style.add_modifier.contains(Modifier::REVERSED),
@@ -1861,7 +1884,7 @@ mod tests {
         }
 
         let theme = Theme::groknight();
-        let spans = build_shortcut_button('a', "approve", true, &theme);
+        let spans = build_shortcut_button("a", "approve", true, &theme);
         for span in &spans {
             assert!(!span.style.add_modifier.contains(Modifier::REVERSED));
             assert_eq!(span.style.bg, Some(theme.bg_highlight));

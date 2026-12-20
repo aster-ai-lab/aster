@@ -321,6 +321,10 @@ impl FileSearchState {
         } else if self.selected >= self.scroll_offset + visible_rows {
             self.scroll_offset = self.selected + 1 - visible_rows;
         }
+        // Backfill the viewport after a resize or a shorter search result.
+        self.scroll_offset = self
+            .scroll_offset
+            .min(self.result_count().saturating_sub(visible_rows));
     }
 
     /// Select the hovered item (for click-to-accept).

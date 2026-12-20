@@ -55,7 +55,7 @@ pub(super) fn active(agent: &AgentView) -> Option<ListPanel> {
     None
 }
 
-/// Target viewport height for the active list panel: chrome + the exact body height, clamped to `[CHROME_ROWS + 1, ceiling]`.
+/// Target viewport height for the active list panel: chrome + the exact body height, limited by the live viewport ceiling.
 /// Sizing to the exact content height keeps the footer directly under the last row (no blank band).
 /// When the body exceeds `ceiling` the list scrolls internally.
 pub(super) fn panel_height(agent: &AgentView, kind: ListPanel, width: u16, ceiling: u16) -> u16 {
@@ -65,7 +65,8 @@ pub(super) fn panel_height(agent: &AgentView, kind: ListPanel, width: u16, ceili
     };
     CHROME_ROWS
         .saturating_add(body)
-        .clamp(CHROME_ROWS + 1, ceiling.max(CHROME_ROWS + 1))
+        .max(CHROME_ROWS + 1)
+        .min(ceiling)
 }
 
 /// Render the active list panel into `area` (the whole live region).
@@ -77,7 +78,31 @@ pub(super) fn render(
     kind: ListPanel,
     theme: &Theme,
 ) -> Option<(u16, u16)> {
-    if area.height < 2 || area.width < 8 {
+    if area.height == 0 || area.width < 8 {
+        return None;
+    }
+    let title = match kind {
+        ListPanel::Resume if area.width >= 15 => "Resume session",
+        ListPanel::Resume => "Resume",
+        ListPanel::Mcps if area.width >= 19 => "Manage MCP servers",
+        ListPanel::Mcps if area.width >= 12 => "MCP servers",
+        ListPanel::Mcps => "MCP",
+    };
+    render_title(buf, Rect { height: 1, ..area }, theme, title);
+    if area.height < 3 {
+        if area.height > 1 {
+            let bottom = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            render_dim_line(
+                buf,
+                bottom,
+                theme,
+                if area.width >= 11 {
+                    "esc cancel"
+                } else {
+                    "esc"
+                },
+            );
+        }
         return None;
     }
     match kind {
@@ -88,30 +113,23 @@ pub(super) fn render(
 
 // ─────────────────────────────── chrome ─────────────────────────────────────
 
-/// Split `area` into (title_row, second_row, divider_row, list_area, footer_row).
-/// `second_row` hosts the subtitle (mcps) or the search bar (resume).
-fn chrome_layout(area: Rect) -> (Rect, Rect, Rect, Rect, Rect) {
-    let row = |dy: u16| Rect {
-        x: area.x,
-        y: area.y + dy,
-        width: area.width,
-        height: 1,
+/// Keep one list row between title and footer even on short terminals.
+fn chrome_layout(area: Rect) -> (Rect, Rect, Rect, Rect) {
+    let row = |dy| Rect::new(area.x, area.y + dy, area.width, 1);
+    let secondary = if area.height >= 4 {
+        row(1)
+    } else {
+        Rect::default()
     };
-    let title = row(0);
-    let second = row(1);
-    let divider = row(2);
-    let footer = Rect {
-        x: area.x,
-        y: area.y + area.height - 1,
-        ..row(0)
+    let divider = if area.height >= 5 {
+        row(2)
+    } else {
+        Rect::default()
     };
-    let list = Rect {
-        x: area.x,
-        y: area.y + 3,
-        width: area.width,
-        height: area.height.saturating_sub(CHROME_ROWS),
-    };
-    (title, second, divider, list, footer)
+    let top = area.y + 1 + secondary.height + divider.height;
+    let footer = row(area.height - 1);
+    let list = Rect::new(area.x, top, area.width, footer.y - top);
+    (secondary, divider, list, footer)
 }
 
 fn render_title(buf: &mut Buffer, row: Rect, theme: &Theme, title: &str) {
@@ -120,23 +138,28 @@ fn render_title(buf: &mut Buffer, row: Rect, theme: &Theme, title: &str) {
         .fg(theme.accent_user)
         .bg(Color::Reset)
         .add_modifier(Modifier::BOLD);
-    buf.set_span(row.x + 1, row.y, &Span::styled(title, style), row.width);
+    buf.set_span(row.x + 1, row.y, &Span::styled(title, style), row.width - 1);
 }
 
 fn render_dim_line(buf: &mut Buffer, row: Rect, theme: &Theme, text: &str) {
     buf.set_style(row, Style::default().bg(Color::Reset));
     let style = theme.dim().bg(Color::Reset);
-    buf.set_span(row.x + 1, row.y, &Span::styled(text, style), row.width);
+    if row.width > 1 {
+        buf.set_span(row.x + 1, row.y, &Span::styled(text, style), row.width - 1);
+    }
 }
 
-/// `/resume` session picker: Enter picks a session.
-const RESUME_FOOTER: &str = "\u{2191}/\u{2193} navigate \u{00b7} enter confirm \u{00b7} esc cancel";
-
-/// `/mcps` list: Enter expands tools; reconnect is space (off then on); `r` re-lists status.
-const MCPS_FOOTER: &str = "\u{2191}/\u{2193} navigate \u{00b7} space enable/disable \u{00b7} r refresh \u{00b7} enter expand \u{00b7} esc cancel";
-
-fn render_footer(buf: &mut Buffer, row: Rect, theme: &Theme, text: &str) {
-    render_dim_line(buf, row, theme, text);
+fn mcps_footer(width: u16) -> &'static str {
+    [
+        "↑/↓ navigate · space enable/disable · r refresh · enter expand · esc cancel",
+        "↑/↓ · space toggle · r refresh · enter expand · esc",
+        "↑↓ space r enter esc",
+        "space r esc",
+        "esc",
+    ]
+    .into_iter()
+    .find(|hint| Span::raw(*hint).width() <= usize::from(width))
+    .unwrap_or_default()
 }
 
 fn render_divider(buf: &mut Buffer, row: Rect, theme: &Theme) {
@@ -205,7 +228,7 @@ fn render_resume(
     else {
         return None;
     };
-    let (title_row, search_row, divider_row, mut list_area, footer_row) = chrome_layout(area);
+    let (mut search_row, divider_row, mut list_area, footer_row) = chrome_layout(area);
 
     let entries_data = entries.as_deref().unwrap_or(&[]);
     let content_width = area.width.saturating_sub(2);
@@ -235,25 +258,32 @@ fn render_resume(
         .then(|| minimal_api::hidden_external_hint(entries.as_deref(), *source_filter))
         .flatten();
 
-    render_title(buf, title_row, theme, "Resume session");
-    // Focus-aware search bar (cursor only when search is focused).
-    minimal_api::render_picker_search_bar(
-        buf,
-        Rect::new(
-            search_row.x + 1,
-            search_row.y,
-            search_row.width.saturating_sub(1),
-            1,
-        ),
-        theme,
-        state,
-        true,
-        None,
-    );
-    render_divider(buf, divider_row, theme);
+    if search_row.is_empty() && state.search_active {
+        search_row = Rect { height: 1, ..area };
+        ratatui::widgets::Widget::render(ratatui::widgets::Clear, search_row, buf);
+    }
+    if !search_row.is_empty() {
+        // Focus-aware search bar (cursor only when search is focused).
+        minimal_api::render_picker_search_bar(
+            buf,
+            Rect::new(
+                search_row.x + 1,
+                search_row.y,
+                search_row.width.saturating_sub(1),
+                1,
+            ),
+            theme,
+            state,
+            true,
+            None,
+        );
+    }
+    if !divider_row.is_empty() {
+        render_divider(buf, divider_row, theme);
+    }
 
     // Pinned above the list so it stays visible regardless of list scroll.
-    if let Some(hint) = hidden_hint.as_deref() {
+    if let Some(hint) = hidden_hint.as_deref().filter(|_| list_area.height > 1) {
         render_dim_line(
             buf,
             Rect {
@@ -288,7 +318,12 @@ fn render_resume(
         filter_rect: None,
     });
 
-    render_footer(buf, footer_row, theme, RESUME_FOOTER);
+    render_dim_line(
+        buf,
+        footer_row,
+        theme,
+        minimal_api::picker_footer(footer_row.width.saturating_sub(1)),
+    );
     None
 }
 
@@ -319,8 +354,7 @@ fn render_mcps(
     agent: &mut AgentView,
     theme: &Theme,
 ) -> Option<(u16, u16)> {
-    let (title_row, subtitle_row, divider_row, list_area, footer_row) = chrome_layout(area);
-    render_title(buf, title_row, theme, "Manage MCP servers");
+    let (subtitle_row, divider_row, list_area, footer_row) = chrome_layout(area);
 
     // Phase 1 (immutable): build the row mapping and owned per-row render data
     let labels: Vec<String>;
@@ -462,8 +496,14 @@ fn render_mcps(
     }
     let n = labels.len();
 
-    render_dim_line(buf, subtitle_row, theme, &subtitle);
-    render_divider(buf, divider_row, theme);
+    if !subtitle_row.is_empty() {
+        render_dim_line(buf, subtitle_row, theme, &subtitle);
+    } else if n == 0 && !loading {
+        render_dim_line(buf, list_area, theme, &subtitle);
+    }
+    if !divider_row.is_empty() {
+        render_divider(buf, divider_row, theme);
+    }
 
     // Phase 2 (mutable): mirror the row mapping onto state for the input handler.
     {
@@ -526,7 +566,12 @@ fn render_mcps(
         filter_rect: None,
     });
 
-    render_footer(buf, footer_row, theme, MCPS_FOOTER);
+    render_dim_line(
+        buf,
+        footer_row,
+        theme,
+        mcps_footer(footer_row.width.saturating_sub(1)),
+    );
     None
 }
 
@@ -603,7 +648,7 @@ mod tests {
         a
     }
 
-    fn session_entry(id: &str) -> aster_pager::app::app_view::SessionPickerEntry {
+    pub(super) fn session_entry(id: &str) -> aster_pager::app::app_view::SessionPickerEntry {
         aster_pager::app::app_view::SessionPickerEntry {
             id: id.into(),
             summary: id.into(),
@@ -626,7 +671,9 @@ mod tests {
         }
     }
 
-    fn with_resume(entries: Vec<aster_pager::app::app_view::SessionPickerEntry>) -> AgentView {
+    pub(super) fn with_resume(
+        entries: Vec<aster_pager::app::app_view::SessionPickerEntry>,
+    ) -> AgentView {
         let mut a = agent();
         a.active_modal = Some(ActiveModal::SessionPicker {
             state: picker::PickerState::default(),
@@ -757,46 +804,50 @@ mod tests {
     fn resume_search_uses_picker_grapheme_viewport_at_narrow_width() {
         let grapheme = "👩🏽\u{200d}💻";
         let combining = "e\u{301}";
-        let mut agent = with_resume(vec![session_entry("match")]);
-        let Some(ActiveModal::SessionPicker { state, .. }) = &mut agent.active_modal else {
-            panic!("expected session picker");
-        };
-        state.set_query(format!("a{grapheme}{combining}"));
-        state.search_active = true;
+        // The compact " / " label leaves nine query columns plus the cursor.
+        // Exercise both a fully visible query and scrolling at the right edge.
+        for (prefix, cursor) in [("a", 8), ("abcdef", 13), ("abcdefg", 13)] {
+            let mut agent = with_resume(vec![session_entry("match")]);
+            let Some(ActiveModal::SessionPicker { state, .. }) = &mut agent.active_modal else {
+                panic!("expected session picker");
+            };
+            state.set_query(format!("{prefix}{grapheme}{combining}"));
+            state.search_active = true;
 
-        let theme = Theme::current();
-        let area = Rect::new(0, 0, 14, 5);
-        let mut actual = Buffer::empty(area);
-        render(&mut actual, area, &mut agent, ListPanel::Resume, &theme);
+            let theme = Theme::current();
+            let area = Rect::new(0, 0, 14, 5);
+            let mut actual = Buffer::empty(area);
+            render(&mut actual, area, &mut agent, ListPanel::Resume, &theme);
 
-        let Some(ActiveModal::SessionPicker { state, .. }) = &agent.active_modal else {
-            panic!("expected session picker");
-        };
-        let mut expected = Buffer::empty(area);
-        minimal_api::render_picker_search_bar(
-            &mut expected,
-            Rect::new(1, 1, 13, 1),
-            &theme,
-            state,
-            true,
-            None,
-        );
-        for x in 1..14 {
-            let actual_cell = actual.cell((x, 1)).expect("actual search cell");
-            let expected_cell = expected.cell((x, 1)).expect("expected search cell");
-            assert_eq!(actual_cell.symbol(), expected_cell.symbol(), "column {x}");
-            assert_eq!(actual_cell.style(), expected_cell.style(), "column {x}");
+            let Some(ActiveModal::SessionPicker { state, .. }) = &agent.active_modal else {
+                panic!("expected session picker");
+            };
+            let mut expected = Buffer::empty(area);
+            minimal_api::render_picker_search_bar(
+                &mut expected,
+                Rect::new(1, 1, 13, 1),
+                &theme,
+                state,
+                true,
+                None,
+            );
+            for x in 1..14 {
+                let actual_cell = actual.cell((x, 1)).expect("actual search cell");
+                let expected_cell = expected.cell((x, 1)).expect("expected search cell");
+                assert_eq!(actual_cell.symbol(), expected_cell.symbol(), "column {x}");
+                assert_eq!(actual_cell.style(), expected_cell.style(), "column {x}");
+            }
+            let text = crate::buffer_text(&actual);
+            assert!(text.contains(grapheme), "ZWJ grapheme was split: {text:?}");
+            assert!(
+                text.contains(combining),
+                "combining grapheme was split: {text:?}"
+            );
+            assert_eq!(
+                actual.cell((cursor, 1)).expect("cursor cell").bg,
+                theme.text_primary
+            );
         }
-        let text = crate::buffer_text(&actual);
-        assert!(text.contains(grapheme), "ZWJ grapheme was split: {text:?}");
-        assert!(
-            text.contains(combining),
-            "combining grapheme was split: {text:?}"
-        );
-        assert_eq!(
-            actual.cell((13, 1)).expect("cursor cell").bg,
-            theme.text_primary
-        );
     }
 
     #[test]
@@ -811,3 +862,7 @@ mod tests {
         assert_eq!(panel_height(&a, ListPanel::Mcps, 80, 5), 5);
     }
 }
+
+#[cfg(test)]
+#[path = "panel_layout_tests.rs"]
+mod layout_tests;

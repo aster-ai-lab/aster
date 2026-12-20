@@ -345,6 +345,7 @@ impl AgentView {
             btw_focused: false,
             hit_btw_close: Default::default(),
             toast: None,
+            image_copy_rx: None,
             ephemeral_tip: Default::default(),
             word_select_tip_prompt_snapshot: None,
             last_word_select_probe: None,

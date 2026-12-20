@@ -442,6 +442,10 @@ pub fn item_top_offset(
     heights.get(..clamped).unwrap_or(&[]).iter().sum()
 }
 
+// The total includes one freeform row. The scrollbar and wheel operate only
+// on the options, whether the freeform control is sticky, inline or hidden.
+pub(crate) const FREEFORM_ROW_HEIGHT: u16 = 1;
+
 pub fn scroll_offset_for_item_delta(
     question: &Question,
     content_w: usize,
@@ -449,13 +453,13 @@ pub fn scroll_offset_for_item_delta(
     delta: i32,
     viewport_height: u16,
     cursor: usize,
-    phantom_freeform_h: u16,
+    excluded_rows: u16,
 ) -> u16 {
     // Line-based scrolling: add delta directly to the scroll offset, clamped to [0, max_scroll]. Each
     // visual line (including wrapped description lines) is independent, so we scroll by individual
     // lines instead of jumping whole items.
     let max_scroll = total_options_height(question, content_w, cursor)
-        .saturating_sub(phantom_freeform_h)
+        .saturating_sub(excluded_rows)
         .saturating_sub(viewport_height);
     ((current_scroll as i32) + delta).clamp(0, max_scroll as i32) as u16
 }
@@ -1191,6 +1195,7 @@ pub fn build_flat_option_lines(
     if show_freeform {
         let freeform_idx = question.options.len();
         all_lines.push(build_freeform_line(
+            content_w.saturating_sub(prefix_w),
             freeform_idx == cursor,
             hovered == Some(freeform_idx),
             freeform_text,
@@ -1420,10 +1425,13 @@ fn build_single_option_lines(
     }
 }
 
-/// Build the freeform row line. `prefix_w` is the total prefix width used by option rows (number
-/// and marker), so the freeform row aligns with the option labels. `freeform_text` is the
-/// per-question freeform text; when non-empty the row shows as ticked with a preview of the answer.
+/// Reserve the same number and marker columns as the option labels.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The freeform row shares the option renderer’s state and width budget"
+)]
 fn build_freeform_line(
+    label_width: usize,
     is_cursor: bool,
     is_hovered: bool,
     freeform_text: &str,
@@ -1496,7 +1504,13 @@ fn build_freeform_line(
     } else {
         // Empty: show placeholder
         (
-            "Type your answer here".to_string(),
+            match label_width {
+                21.. => "Type your answer here",
+                11.. => "Type answer",
+                5.. => "Other",
+                _ => "",
+            }
+            .to_string(),
             Style::default().fg(fg(theme.gray)).bg(row_bg),
         )
     };
@@ -1654,8 +1668,9 @@ pub fn render_question_view(
         if freeform_y >= y {
             let freeform_idx = question.options.len();
             let is_multi = question.multi_select.unwrap_or(false);
-            let _prefix_w = option_prefix_w(question);
+            let prefix_w = option_prefix_w(question);
             let freeform_line = build_freeform_line(
+                content_w.saturating_sub(prefix_w),
                 freeform_idx == cursor,
                 hovered_item == Some(freeform_idx),
                 freeform_text,
@@ -1671,7 +1686,12 @@ pub fn render_question_view(
                 height: 1,
             };
             buf.set_style(row_rect, freeform_line.style);
-            buf.set_line(content_x, freeform_y, &freeform_line, content_width);
+            buf.set_line(
+                content_x,
+                freeform_y,
+                &truncate_line(freeform_line, content_w),
+                content_width,
+            );
         }
     }
 
@@ -1704,8 +1724,7 @@ pub fn render_question_scrollbar(
     // Content width for height computation; use a reasonable estimate
     let total_option_h = {
         let cw = buf.area.width.saturating_sub(QUESTION_VIEW_HPAD) as usize;
-        total_options_height(question, cw, state.cursor())
-            .saturating_sub(state.phantom_freeform_h())
+        total_options_height(question, cw, state.cursor()).saturating_sub(FREEFORM_ROW_HEIGHT)
     };
 
     let scroll = state.per_question_scroll.get(q_idx).copied().unwrap_or(0);
@@ -1720,6 +1739,12 @@ pub fn render_question_scrollbar(
         // Use visible colors against bg_light: dim track, bright thumb.
         let track_style = Style::default().fg(theme.gray_dim).bg(theme.bg_light);
         let thumb_style = Style::default().fg(theme.gray).bg(theme.bg_light);
+        if visible_options_h == 1 {
+            let cell = buf.cell_mut((scrollbar_x, scroll_top))?;
+            cell.set_symbol(if scroll == 0 { "▼" } else { "▲" })
+                .set_style(thumb_style);
+            return Some(scrollbar_area);
+        }
         crate::render::scrollbar::render_scrollbar_styled(
             buf,
             Some(scrollbar_area),
@@ -2101,7 +2126,7 @@ mod tests {
         );
 
         // Freeform row on cursor: same accent treatment.
-        let freeform_cursor = build_freeform_line(true, false, "", false, false, &theme, true);
+        let freeform_cursor = build_freeform_line(30, true, false, "", false, false, &theme, true);
         assert!(
             freeform_cursor
                 .spans

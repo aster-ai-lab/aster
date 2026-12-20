@@ -428,6 +428,16 @@ fn gutter_drag_while_commenting_does_not_clobber_freeform_stash() {
             "second gutter drag must not replace freeform with comment draft"
         );
     }
+    assert_eq!(agent.prompt.text(), "unsaved comment draft");
+    let _ = agent.handle_input(
+        &mouse(MouseEventKind::Down(MouseButton::Left), TRACK_X, 5),
+        &registry,
+    );
+    assert_eq!(agent.prompt.text(), "unsaved comment draft");
+    assert_eq!(
+        agent.plan_approval_view.as_ref().unwrap().focus,
+        PlanApprovalFocus::Commenting
+    );
     // Cancel commenting: freeform must restore, not the abandoned draft.
     agent.prompt.set_text("another draft");
     let esc = crossterm::event::KeyEvent::new(

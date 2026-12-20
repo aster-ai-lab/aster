@@ -213,6 +213,8 @@ pub struct TableHyperlink {
 /// Formatted table replacement for pretty mode rendering.
 #[derive(Debug, Clone)]
 pub struct TableReplace {
+    /// The first table or display-math row follows an already rendered list marker.
+    pub after_list_marker: bool,
     /// Formatted table lines (plain strings for ANSI rendering).
     pub lines: Vec<String>,
     /// Styled table lines for ratatui rendering.

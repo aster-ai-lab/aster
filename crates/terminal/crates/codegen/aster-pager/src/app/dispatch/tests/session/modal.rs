@@ -387,3 +387,40 @@ fn marketplace_fetch_fires_immediately_when_idle() {
     );
     assert_eq!(count_marketplace_fetches(&effects), 1);
 }
+
+#[test]
+fn code_extensions_modal_never_schedules_unsupported_requests() {
+    use crate::views::extensions_modal::ExtensionsTab;
+    use aster_telemetry::events::ExtensionsModalTrigger;
+
+    for bound in [true, false] {
+        let mut app = test_app_with_agent();
+        app.is_aster = true;
+        let id = AgentId(0);
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.prompt.set_text("keep 草稿");
+        if !bound {
+            agent.session.session_id = None;
+        }
+        for &tab in ExtensionsTab::ALL {
+            let effects = dispatch(
+                Action::OpenExtensionsModal {
+                    tab,
+                    trigger: ExtensionsModalTrigger::KeyboardShortcut,
+                },
+                &mut app,
+            );
+            assert!(effects.is_empty());
+            let agent = app.agents.get(&id).unwrap();
+            assert!(agent.extensions_modal.is_none());
+            assert!(!agent.pending_extensions_fetch);
+            assert_eq!(agent.prompt.text(), "keep 草稿");
+            assert!(
+                agent
+                    .toast
+                    .as_ref()
+                    .is_some_and(|(text, _)| text == "Extension manager unavailable in Code")
+            );
+        }
+    }
+}

@@ -91,6 +91,7 @@ fn verification_permissions() -> PermissionPolicy {
             "office_file",
             "task",
             "parallel_task",
+            crate::permissions::policy::DENY_MUTATING_BASH_RULE,
         ]);
     policy.default_decision = PermissionDecision::Deny;
     policy
@@ -140,6 +141,44 @@ mod tests {
                 policy.check("office_file", &json!({"file_path":"report.xlsx"})),
                 PermissionDecision::Deny
             );
+        }
+    }
+
+    #[test]
+    fn verification_and_review_allow_read_only_bash_and_deny_mutating_bash() {
+        for style in [AgentStyle::Verification, AgentStyle::CodeReview] {
+            let policy = specialty_permission_policy(style).expect("specialty policy");
+            assert!(policy.expose_to_model("bash"));
+            for allowed in [
+                "cargo test -p aster-core",
+                "pytest -q",
+                "test -f score.musicxml",
+                "git status",
+                "cat Cargo.toml",
+            ] {
+                assert_eq!(
+                    policy.check("bash", &json!({ "command": allowed })),
+                    PermissionDecision::Allow,
+                    "expected read-only command allowed: {allowed}"
+                );
+            }
+            for denied in [
+                "echo hi > out.txt",
+                "rm -f out.txt",
+                "mv a.txt b.txt",
+                "cp a.txt b.txt",
+                "sed -i 's/a/b/' file.txt",
+                "touch marker.tmp",
+                "mkdir -p tmpdir",
+                "git checkout -- file.txt",
+                "cat foo | tee bar.txt",
+            ] {
+                assert_eq!(
+                    policy.check("bash", &json!({ "command": denied })),
+                    PermissionDecision::Deny,
+                    "expected mutating command denied: {denied}"
+                );
+            }
         }
     }
 }

@@ -19,14 +19,14 @@ use crate::views::modal_window::{
     handle_modal_key, handle_modal_mouse, render_modal_window,
 };
 
-/// Sentinel ID for non-clickable hint shortcuts. Not routable because only `clickable: true` shortcuts generate hit-test areas.
-const SHORTCUT_ID_HINT: usize = usize::MAX;
-
 /// Shortcut IDs for the import-claude modal footer.
 const SHORTCUT_ID_SELECT_ALL: usize = 0;
 const SHORTCUT_ID_SELECT_NONE: usize = 1;
 const SHORTCUT_ID_CONFIRM: usize = 2;
 const SHORTCUT_ID_CANCEL: usize = 3;
+const SHORTCUT_ID_TOGGLE: usize = 4;
+const SHORTCUT_ID_LEFT: usize = 5;
+const SHORTCUT_ID_RIGHT: usize = 6;
 
 /// State for the import-claude modal.
 pub struct ImportClaudeModalState {
@@ -350,7 +350,17 @@ impl ImportClaudeModalState {
 
     /// Apply the action associated with a clicked footer shortcut (by ID).
     fn dispatch_shortcut_by_id(&mut self, id: usize) -> ImportClaudeModalOutcome {
+        use crate::views::modal_window::footer_key;
         match id {
+            footer_key::UP => self.handle_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+            footer_key::DOWN => self.handle_key(&KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+            SHORTCUT_ID_TOGGLE => {
+                self.handle_key(&KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE))
+            }
+            SHORTCUT_ID_LEFT => self.handle_key(&KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)),
+            SHORTCUT_ID_RIGHT => {
+                self.handle_key(&KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
+            }
             SHORTCUT_ID_SELECT_ALL => {
                 self.selected.iter_mut().for_each(|s| *s = true);
                 ImportClaudeModalOutcome::Changed
@@ -577,22 +587,29 @@ pub fn render_import_claude_modal(
     theme: &Theme,
     compact: bool,
 ) {
+    let rows = build_rows(&state.plan, &state.cwd, &state.collapsed);
+    let (fold_label, fold_id) = match rows.get(state.focus) {
+        Some(Row::ScopeHeader { section_key, .. } | Row::TypeHeader { section_key, .. })
+            if state.collapsed.contains(section_key) =>
+        {
+            ("→ expand", SHORTCUT_ID_RIGHT)
+        }
+        Some(Row::ScopeHeader { .. } | Row::TypeHeader { .. }) => ("← fold", SHORTCUT_ID_LEFT),
+        _ => ("← parent", SHORTCUT_ID_LEFT),
+    };
     let confirm_label = format!("Enter import {}", state.selected_count());
     let shortcuts = [
-        Shortcut {
-            label: "\u{2191}\u{2193} navigate",
-            clickable: false,
-            id: SHORTCUT_ID_HINT,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "space toggle",
-            clickable: false,
-            id: SHORTCUT_ID_HINT,
+            clickable: true,
+            id: SHORTCUT_ID_TOGGLE,
         },
         Shortcut {
-            label: "\u{2190}\u{2192} fold",
-            clickable: false,
-            id: SHORTCUT_ID_HINT,
+            label: fold_label,
+            clickable: true,
+            id: fold_id,
         },
         Shortcut {
             label: "a all",
@@ -619,7 +636,10 @@ pub fn render_import_claude_modal(
         title: "Import Claude settings",
         tabs: None,
         shortcuts: &shortcuts,
-        sizing: ModalSizing::default().with_compact(compact),
+        sizing: ModalSizing::default()
+            .with_compact(compact)
+            .fit_picker(area, &shortcuts)
+            .limit_body(area, rows.len()),
         fold_info: None,
     };
 
@@ -631,8 +651,6 @@ pub fn render_import_claude_modal(
     // Stash the rendered content rect so the mouse handler can map clicks back to row indices without re-deriving the layout
     state.content_area = Some(content_area);
 
-    // Build rows and ensure focus is in viewport
-    let rows = build_rows(&state.plan, &state.cwd, &state.collapsed);
     if state.focus >= rows.len() {
         state.focus = rows.len().saturating_sub(1);
     }
@@ -1057,12 +1075,12 @@ fn is_selectable(row: &Row) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use aster_shell::claude_import::PathKind;
     use aster_workspace::permission::types::{PatternMode, PermissionRule, ToolFilter};
 
-    fn sample_plan() -> ImportPlan {
+    pub(crate) fn sample_plan() -> ImportPlan {
         ImportPlan {
             global_items: vec![
                 ImportableItem::Permission(PermissionRule {

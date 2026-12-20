@@ -431,3 +431,61 @@ fn a_failed_tool_search_viewer_shows_the_error() {
         .collect();
     assert_eq!(text, ["0 results", "", "no such server"]);
 }
+
+#[test]
+fn web_viewers_keep_error_lines_and_partial_output() {
+    use crate::scrollback::blocks::tool::{WebFetchToolCallBlock, WebSearchToolCallBlock};
+
+    let fetch =
+        WebFetchToolCallBlock::new("https://example.org").with_error("request failed\ntry later");
+    let entry = ScrollbackEntry::new(RenderBlock::ToolCall(ToolCallBlock::WebFetch(fetch)));
+    let pane = BlockViewerPane::for_web_fetch(entry.id, &entry).unwrap();
+    let rows = |pane: &BlockViewerPane| {
+        pane.items
+            .iter()
+            .map(|item| item.plain_text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&pane), ["request failed", "try later"]);
+
+    let mut search = WebSearchToolCallBlock::new("alpha").with_error("search failed");
+    search.content = Some("partial result".into());
+    search.citations.push("https://example.org".into());
+    let entry = ScrollbackEntry::new(RenderBlock::ToolCall(ToolCallBlock::WebSearch(search)));
+    let pane = BlockViewerPane::for_web_search(entry.id, &entry).unwrap();
+    assert_eq!(
+        rows(&pane),
+        [
+            "search failed",
+            "",
+            "partial result",
+            "",
+            "Sources (1)",
+            "[1] https://example.org"
+        ]
+    );
+}
+
+#[test]
+fn accepted_query_stays_inside_the_viewer_with_a_complete_suffix() {
+    for (query, expected) in [
+        ("alpha", "[f:alpha]"),
+        ("目录无法匹配查询词", "[f:目录无…]"),
+    ] {
+        let mut pane = pane("alpha\nbeta");
+        let area = Rect::new(2, 1, 12, 5);
+        let entry = ScrollbackEntry::new(RenderBlock::agent_message("alpha\nbeta"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 18, 8));
+        pane.render_content(area, &mut buf, &entry, true, &[]);
+        for c in std::iter::once('f').chain(query.chars()) {
+            assert!(pane.handle_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+        }
+        assert!(pane.handle_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        pane.render_content(area, &mut buf, &entry, true, &[]);
+        let row = (area.x..area.right())
+            .map(|x| buf[(x, area.bottom() - 1)].symbol())
+            .collect::<String>();
+        assert_eq!(row.replace(' ', ""), expected);
+        assert_eq!(buf[(area.right(), area.bottom() - 1)].symbol(), " ");
+    }
+}

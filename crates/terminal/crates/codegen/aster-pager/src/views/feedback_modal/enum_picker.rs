@@ -93,25 +93,17 @@ impl FeedbackModalMetadata {
 impl FeedbackModalState {
     // Esc closes the picker back to the label rows, never the modal, so no cancel hint here.
     pub(super) const PICKER_SHORTCUTS: &[Shortcut<'static>] = &[
-        Shortcut {
-            label: "↑↓ move",
-            clickable: false,
-            id: 0,
-        },
-        Shortcut {
-            label: "type filter",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "Enter select",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         },
         Shortcut {
             label: "Esc back",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         },
     ];
 

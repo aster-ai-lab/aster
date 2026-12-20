@@ -208,15 +208,37 @@ impl ContextInfoBlock {
         }
     }
 
-    /// Build the styled lines for an arbitrary content width.
-    /// The usage modal's "Context usage" tab reuses it, so the modal and the minimal-mode scrollback block render the same breakdown.
-    pub(crate) fn lines_for_width(&self, theme: &Theme, width: u16) -> Vec<Line<'static>> {
-        self.build_lines(theme, BarLayout::for_width(width))
+    /// The enclosing tab supplies the heading. Keep totals on its first row.
+    pub(crate) fn tab_lines(&self, theme: &Theme, width: u16, height: u16) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        let bar = BarLayout::for_width(width);
+        // A partial chart repeats indistinguishable rows while scrolling.
+        // The legend below it retains each category and its exact numbers.
+        let show_bar = usize::from(height) >= bar.rows && usize::from(width) >= 2 * bar.row_len - 1;
+        self.append_breakdown(theme, bar, show_bar, &mut lines);
+        lines
     }
 
-    /// Build the styled lines using the supplied theme and bar layout. Called from `output()` on every redraw so theme
-    /// switches take effect without re-running `/context`. The theme is passed in rather than re-resolved here.
     fn build_lines(&self, theme: &Theme, bar: BarLayout) -> Vec<Line<'static>> {
+        let primary = Style::default()
+            .fg(theme.text_primary)
+            .add_modifier(Modifier::BOLD);
+
+        let mut lines = vec![
+            Line::from(Span::styled("Context", primary)),
+            Line::default(),
+        ];
+        self.append_breakdown(theme, bar, true, &mut lines);
+        lines
+    }
+
+    fn append_breakdown(
+        &self,
+        theme: &Theme,
+        bar: BarLayout,
+        show_bar: bool,
+        lines: &mut Vec<Line<'static>>,
+    ) {
         let snapshot = &self.snapshot;
         let model = &self.model;
 
@@ -243,10 +265,6 @@ impl ContextInfoBlock {
         let free_tokens = tokens.free;
 
         let muted = theme.muted();
-        let primary = Style::default()
-            .fg(theme.text_primary)
-            .add_modifier(Modifier::BOLD);
-
         // Per-category colors used in both the bar and the legend so the two visualizations are scannable side-by-side
         // Messages get the brightest treatment (primary): they dominate the breakdown and are the conversation the user is actually steering
         // System prompt uses the same diamond glyph as messages but in muted gray so it reads as a quiet base layer
@@ -264,52 +282,6 @@ impl ContextInfoBlock {
         let messages_glyph = crate::glyphs::diamond_filled(); // ◆ (primary)
         let free_glyph = crate::glyphs::diamond_hollow(); // ◇
         let overhead_glyph = crate::glyphs::diamond_filled(); // ◆ (violet)
-
-        let total_cells = bar.total();
-        let cells_for = |tokens: u64| -> usize {
-            if total == 0 {
-                0
-            } else {
-                ((tokens as f64 / total as f64) * total_cells as f64).round() as usize
-            }
-        };
-        let used_cells = cells_for(used).min(total_cells);
-        let system_cells = cells_for(system_tokens).min(used_cells);
-        let messages_cells = cells_for(message_tokens).min(used_cells - system_cells);
-        let overhead_cells = used_cells - system_cells - messages_cells;
-        let free_cells = total_cells - used_cells;
-
-        let mut cells: Vec<(&'static str, Color)> = Vec::with_capacity(total_cells);
-        for _ in 0..system_cells {
-            cells.push((system_glyph, system_color));
-        }
-        for _ in 0..messages_cells {
-            cells.push((messages_glyph, messages_color));
-        }
-        for _ in 0..overhead_cells {
-            cells.push((overhead_glyph, overhead_color));
-        }
-        for _ in 0..free_cells {
-            cells.push((free_glyph, empty_color));
-        }
-        debug_assert_eq!(cells.len(), total_cells);
-
-        let mut bar_lines: Vec<Line<'static>> = Vec::with_capacity(bar.rows);
-        for row_idx in 0..bar.rows {
-            let start = row_idx * bar.row_len;
-            let end = (start + bar.row_len).min(cells.len());
-            let mut spans = Vec::with_capacity(bar.row_len * 2);
-            for (i, (glyph, color)) in cells.get(start..end).into_iter().flatten().enumerate() {
-                if i > 0 {
-                    spans.push(Span::raw(" "));
-                }
-                spans.push(Span::styled(
-                    (*glyph).to_string(),
-                    Style::default().fg(*color),
-                ));
-            }
-            bar_lines.push(Line::from(spans));
-        }
 
         // Tool definitions are already in Reasoning/overhead
         // Usage categories are already in Messages
@@ -377,11 +349,7 @@ impl ContextInfoBlock {
         let layout = RowLayout::measure(legend_rows.iter().chain(info_rows.iter()), total);
         let label_style = Style::default().fg(theme.text_secondary);
 
-        let mut lines: Vec<Line<'static>> = vec![
-            // Header: bold white "Context"
-            Line::from(Span::styled("Context", primary)),
-            // Blank row between header and the at-a-glance summary
-            Line::from(""),
+        lines.extend([
             // Sub-header: token totals and percent. Uses `text_secondary` for a touch more contrast than `muted` so the
             // at-a-glance numbers stand apart from the breakdown/footer rows. The percentage is recomputed from `used / total`
             // so we get two decimal places of precision.
@@ -405,10 +373,58 @@ impl ContextInfoBlock {
             )),
             // Blank space before the bar
             Line::from(""),
-        ];
+        ]);
         if reported {
-            lines.extend(bar_lines);
-            lines.push(Line::from(""));
+            if show_bar {
+                let total_cells = bar.total();
+                let cells_for = |tokens: u64| -> usize {
+                    if total == 0 {
+                        0
+                    } else {
+                        ((tokens as f64 / total as f64) * total_cells as f64).round() as usize
+                    }
+                };
+                let used_cells = cells_for(used).min(total_cells);
+                let system_cells = cells_for(system_tokens).min(used_cells);
+                let messages_cells = cells_for(message_tokens).min(used_cells - system_cells);
+                let overhead_cells = used_cells - system_cells - messages_cells;
+                let free_cells = total_cells - used_cells;
+
+                let mut cells: Vec<(&'static str, Color)> = Vec::with_capacity(total_cells);
+                for _ in 0..system_cells {
+                    cells.push((system_glyph, system_color));
+                }
+                for _ in 0..messages_cells {
+                    cells.push((messages_glyph, messages_color));
+                }
+                for _ in 0..overhead_cells {
+                    cells.push((overhead_glyph, overhead_color));
+                }
+                for _ in 0..free_cells {
+                    cells.push((free_glyph, empty_color));
+                }
+                debug_assert_eq!(cells.len(), total_cells);
+
+                for row_idx in 0..bar.rows {
+                    let start = row_idx * bar.row_len;
+                    let end = (start + bar.row_len).min(cells.len());
+                    let mut spans = Vec::with_capacity(bar.row_len * 2);
+                    for (i, (glyph, color)) in
+                        cells.get(start..end).into_iter().flatten().enumerate()
+                    {
+                        if i > 0 {
+                            spans.push(Span::raw(" "));
+                        }
+                        spans.push(Span::styled(
+                            (*glyph).to_string(),
+                            Style::default().fg(*color),
+                        ));
+                    }
+                    lines.push(Line::from(spans));
+                }
+
+                lines.push(Line::from(""));
+            }
             for row in &legend_rows {
                 lines.extend(layout.render(row, bar, total, label_style, muted));
             }
@@ -478,8 +494,6 @@ impl ContextInfoBlock {
                 Style::default().fg(quantize(theme.warning)),
             )));
         }
-
-        lines
     }
 }
 

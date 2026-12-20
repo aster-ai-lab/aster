@@ -127,3 +127,145 @@ fn prompt_info_keeps_context_and_transcript_visible_beside_a_long_model() {
         }
     }
 }
+
+#[test]
+fn minimal_hints_fit_whole_commands_and_modes_even_when_narrow() {
+    use aster_pager::app::agent_view::PromptInputMode;
+    let mut agent = super::tests::agent();
+    agent.session.models.current = Some("mock/gpt".into());
+    agent.context_state = Some(aster_shell::session::ContextInfo {
+        total: 128_000,
+        usage_available: Some(false),
+        ..Default::default()
+    });
+    let theme = Theme::current();
+    for width in 4..=80 {
+        let area = Rect::new(0, 0, width, 1);
+        let mut buf = Buffer::empty(area);
+        render_idle_hint(&mut buf, area, None, &theme);
+        let idle = crate::buffer_text(&buf);
+        if width >= 5 {
+            assert!(idle.trim_end().ends_with("/help"), "{width} {idle:?}");
+        }
+        for mode in [
+            PromptInputMode::Normal,
+            PromptInputMode::Bash,
+            PromptInputMode::Remember,
+        ] {
+            agent.prompt_input_mode = mode;
+            for hint in ["ctrl+o transcript", "/transcript"] {
+                buf.reset();
+                render_prompt_info(&mut buf, area, &agent, 0, hint, &theme);
+                let line = crate::buffer_text(&buf);
+                let text = line.trim_end();
+                if mode == PromptInputMode::Normal && hint == TRANSCRIPT_HINT && width >= 17 {
+                    assert!(text.starts_with("mock/gpt · "), "{width} {text:?}");
+                }
+                assert!(!text.ends_with('·'), "{width} {text}");
+                for seg in text.split(" · ") {
+                    assert!(
+                        matches!(
+                            seg,
+                            "" | "!"
+                                | "#"
+                                | "mock/gpt"
+                                | "— / 128K"
+                                | "ctrl+o"
+                                | "ctrl+o transcript"
+                                | "/transcript"
+                                | "Run shell command"
+                                | "Save memory note"
+                                | "Shell"
+                                | "Memory"
+                        ) || (seg.ends_with('…') && seg != "…"),
+                        "{width} {seg:?} in {text:?}"
+                    );
+                }
+                if mode == PromptInputMode::Bash && width >= 5 {
+                    assert!(
+                        text.starts_with("Shell") || text.starts_with("Run shell command"),
+                        "{width} {text:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_permission_indicator_and_transcript_counts_stay_complete() {
+    let mut agent = super::tests::agent();
+    minimal_api::set_plan_mode_pending(&mut agent, Some(true));
+    minimal_api::set_yolo_mode_for_test(&mut agent.session, true);
+    let theme = Theme::current();
+    for width in 4..=40 {
+        let area = Rect::new(0, 0, width, 1);
+        let mut buf = Buffer::empty(area);
+        render_prompt_info(&mut buf, area, &agent, 3, TRANSCRIPT_HINT, &theme);
+        let text = crate::buffer_text(&buf);
+        assert!(text.contains("YOLO"), "{width} {text}");
+        assert_eq!(text.contains("plan"), width >= 11);
+        buf.reset();
+        render_minimal_status(&mut buf, area, &agent, &None, Some((62, 120)), &theme);
+        let text = crate::buffer_text(&buf);
+        if width < 6 {
+            assert_eq!(text.trim(), "…");
+        } else {
+            assert!(text.trim_end().ends_with("62/120"), "{width} {text}");
+        }
+    }
+}
+
+#[test]
+fn narrow_todos_keep_the_overflow_chord_and_mark_clipped_text() {
+    use aster_shell::tools::{TodoItem, TodoStatus};
+    let mut agent = super::tests::agent();
+    agent.todo.update_todos(
+        ["检查历史消息滚动和窗口缩放", "second", "third"]
+            .into_iter()
+            .map(|content| TodoItem {
+                content: content.into(),
+                priority: Default::default(),
+                status: TodoStatus::Pending,
+                meta: None,
+            })
+            .collect(),
+    );
+    for width in [14, 20, 24] {
+        let lines = crate::todo::todo_panel_lines(&agent, 2, false, width);
+        let area = Rect::new(0, 0, width, 2);
+        let mut buf = Buffer::empty(area);
+        crate::todo::render_todo_panel(&mut buf, area, &Theme::current(), &lines);
+        let text = crate::buffer_text(&buf);
+        assert!(
+            text.lines().next().unwrap().trim_end().ends_with('…'),
+            "{text}"
+        );
+        assert!(text.trim_end().ends_with("ctrl+t"), "{text}");
+        assert!(text.contains("+2"), "{text}");
+    }
+}
+
+#[test]
+fn narrow_warning_marks_clipped_text() {
+    let area = Rect::new(0, 0, 20, 1);
+    let mut buf = Buffer::empty(area);
+    render_warning_hint(
+        &mut buf,
+        area,
+        &Theme::current(),
+        "Long warning • 请检查当前运行状态",
+    );
+    assert!(crate::buffer_text(&buf).trim_end().ends_with('…'));
+}
+
+#[test]
+#[serial_test::serial]
+fn short_feedback_keeps_close_key_visible() {
+    use aster_pager::views::feedback_modal::{FeedbackModalState, OpenFeedbackModal};
+    let area = Rect::new(0, 0, 20, 4);
+    let mut buf = Buffer::empty(area);
+    let mut modal = FeedbackModalState::new(OpenFeedbackModal::default());
+    crate::feedback::render(&mut buf, area, &mut modal, &Theme::current(), false);
+    assert!(crate::buffer_text(&buf).contains("Esc"));
+}

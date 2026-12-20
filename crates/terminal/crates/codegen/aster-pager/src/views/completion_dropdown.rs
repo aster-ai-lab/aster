@@ -36,8 +36,12 @@ pub fn dropdown_height(state: &CompletionDropdownState) -> u16 {
 
 /// Compute the scroll offset so the selected row stays centred.
 pub fn scroll_offset(state: &CompletionDropdownState) -> usize {
+    scroll_offset_for_height(state, MAX_VISIBLE_ROWS)
+}
+
+pub(crate) fn scroll_offset_for_height(state: &CompletionDropdownState, height: u16) -> usize {
     let total = state.items.len();
-    let visible = MAX_VISIBLE_ROWS as usize;
+    let visible = usize::from(height.max(1));
     let selected = state.selected.min(total.saturating_sub(1));
     if total <= visible || selected < visible / 2 {
         0
@@ -49,14 +53,17 @@ pub fn scroll_offset(state: &CompletionDropdownState) -> usize {
 }
 
 fn compute_label_column_w(items: &[CompletionItemParsed], content_w: usize) -> usize {
+    if items.iter().all(|item| item.description.is_empty()) {
+        return content_w;
+    }
     let budget = (content_w * 3 / 5).min(LABEL_CAP);
-    let max_w = items
-        .iter()
-        .map(|r| r.display.width())
-        .filter(|&w| w <= LABEL_CAP)
-        .max()
-        .unwrap_or(0);
-    max_w.min(budget)
+    let max_w = items.iter().map(|r| r.display.width()).max().unwrap_or(0);
+    let label = max_w.min(budget);
+    if content_w.saturating_sub(label + LABEL_DESC_GAP) < super::slash_dropdown::MIN_DESC_WIDTH {
+        content_w
+    } else {
+        label
+    }
 }
 
 /// Render completion dropdown items into `area`; the caller draws the borders.
@@ -85,7 +92,7 @@ pub fn render_dropdown(
 
     let label_col_w = compute_label_column_w(items, row_w.saturating_sub(PREFIX_W));
 
-    let scroll = scroll_offset(state);
+    let scroll = scroll_offset_for_height(state, area.height);
 
     for vis_row in 0..visible_rows {
         let item_idx = scroll + vis_row;
@@ -194,14 +201,14 @@ fn build_item_line(
         if is_selected { normal } else { bg_style },
     );
 
-    let label = truncate_str(&item.display, label_col_w);
+    let label = super::slash_dropdown::fit_suggestion_label(&item.display, label_col_w);
     let label_w = label.width();
     let padding = label_col_w.saturating_sub(label_w);
 
     let label_span = Span::styled(label, normal);
 
     let desc_indent = PREFIX_W + label_col_w + LABEL_DESC_GAP;
-    let desc_w = total_w.saturating_sub(desc_indent).max(1);
+    let desc_w = total_w.saturating_sub(desc_indent);
     let desc = truncate_str(&item.description, desc_w);
 
     let mut spans = vec![prefix_span, label_span];
@@ -444,3 +451,7 @@ mod tests {
         assert_eq!(state.request_cursor, 1);
     }
 }
+
+#[cfg(test)]
+#[path = "completion_dropdown_layout_tests.rs"]
+mod layout_tests;

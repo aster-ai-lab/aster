@@ -758,6 +758,21 @@ pub fn prompt_suggestions(pw: &PromptWidget) -> &SuggestionController {
 
 // ── Dropdown chrome ──────────────────────────────────────────────────────────
 
+/// Complete navigation hints fitting the available cells after left padding.
+pub fn picker_footer(width: u16) -> &'static str {
+    [
+        "↑/↓ navigate · enter confirm · esc cancel",
+        "↑/↓ · enter confirm · esc cancel",
+        "↑/↓ · enter · esc",
+        "↑↓ enter esc",
+        "enter esc",
+        "esc",
+    ]
+    .into_iter()
+    .find(|hint| ratatui::text::Span::raw(*hint).width() <= usize::from(width))
+    .unwrap_or_default()
+}
+
 /// Lay out the inline dropdown chrome and return the item area rect (`DropdownChrome::items`), or `None` when it doesn't fit.
 /// Wraps [`crate::app::agent_view::render_dropdown_chrome`]; the `DropdownChrome` DTO itself stays crate-internal.
 #[allow(clippy::too_many_arguments)]

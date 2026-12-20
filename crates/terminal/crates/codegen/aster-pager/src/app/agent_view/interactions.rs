@@ -590,9 +590,12 @@ impl AgentView {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             for &(key_ch, rect) in &self.question_nav_buttons {
                 if rect.contains((mouse.column, mouse.row).into()) {
-                    if self.question_view.as_ref().is_some_and(|qv| {
-                        qv.focus == crate::views::question_view::QuestionFocus::InputMode
-                    }) {
+                    // Enter commits the draft itself. Switching to navigation first would reopen it.
+                    if key_ch != '\n'
+                        && self.question_view.as_ref().is_some_and(|qv| {
+                            qv.focus == crate::views::question_view::QuestionFocus::InputMode
+                        })
+                    {
                         self.commit_question_freeform();
                     }
                     let key_event = KeyEvent::new(
@@ -662,7 +665,10 @@ impl AgentView {
                     .hit_question_scrollbar
                     .contains(mouse.column, mouse.row)
                 {
-                    self.question_scrollbar_dragging = true;
+                    self.question_scrollbar_dragging = self
+                        .hit_question_scrollbar
+                        .rect
+                        .is_some_and(|r| r.height > 1);
                     self.apply_question_scrollbar_click(mouse.row);
                     return InputOutcome::Changed;
                 }
@@ -688,13 +694,11 @@ impl AgentView {
                     return InputOutcome::Changed;
                 };
                 let prompt_area = self.pane_areas.prompt;
-                let footer_h = 3u16;
-                let question_area_bottom =
-                    prompt_area.y + prompt_area.height.saturating_sub(footer_h);
-                let sticky_freeform_y = question_area_bottom.saturating_sub(1);
                 let on_sticky_freeform = !qv.no_freeform
                     && qv.focus != crate::views::question_view::QuestionFocus::InputMode
-                    && mouse.row == sticky_freeform_y
+                    && self
+                        .question_scroll_region
+                        .is_some_and(|(_, end)| mouse.row == end)
                     && mouse.column >= prompt_area.x
                     && mouse.column < prompt_area.x + prompt_area.width;
                 if on_sticky_freeform {
@@ -871,7 +875,7 @@ impl AgentView {
             delta,
             visible_h,
             qv.cursor(),
-            qv.phantom_freeform_h(),
+            crate::views::question_view::FREEFORM_ROW_HEIGHT,
         );
         if let Some(s) = qv.per_question_scroll.get_mut(qv.active_tab) {
             *s = new_scroll;
@@ -901,7 +905,7 @@ impl AgentView {
         };
         let total_h =
             crate::views::question_view::total_options_height(question, content_w, qv.cursor())
-                .saturating_sub(qv.phantom_freeform_h());
+                .saturating_sub(crate::views::question_view::FREEFORM_ROW_HEIGHT);
         let visible_h = question_visible_h(
             self.question_scroll_region,
             self.pane_areas.prompt.height,
@@ -917,6 +921,11 @@ impl AgentView {
         let result = scrollbar_click_to_offset(cell_index, sb.height, total_h, visible_h);
         let max_scroll = total_h.saturating_sub(visible_h);
         if let Some(s) = qv.per_question_scroll.get_mut(qv.active_tab) {
+            // A one-row track has no separate endpoints. Follow its painted arrow.
+            if sb.height == 1 {
+                *s = if *s == 0 { max_scroll } else { 0 };
+                return;
+            }
             match result {
                 ScrollbarClickResult::Top => *s = 0,
                 ScrollbarClickResult::Bottom => *s = max_scroll,
@@ -1243,10 +1252,10 @@ impl AgentView {
     }
     /// Map a screen position to a permission option index.
     /// Uses the prompt area and permission chrome height to determine which option row the mouse is over. Returns `None` if outside the options.
-    pub(super) fn permission_item_at(&self, _col: u16, row: u16) -> Option<usize> {
+    pub(super) fn permission_item_at(&self, col: u16, row: u16) -> Option<usize> {
         let perm = self.permission_queue.front()?;
         let prompt_area = self.pane_areas.prompt;
-        if prompt_area.area() == 0 {
+        if !prompt_area.contains((col, row).into()) || prompt_area.width <= QUESTION_VIEW_HPAD {
             return None;
         }
         let content_w = prompt_area.width.saturating_sub(QUESTION_VIEW_HPAD) as usize;
@@ -1259,7 +1268,8 @@ impl AgentView {
         if row < options_start_y {
             return None;
         }
-        let idx = (row - options_start_y) as usize;
+        let idx =
+            perm.first_visible_option(prompt_area.height) + usize::from(row - options_start_y);
         if idx < perm.options.len() {
             Some(idx)
         } else {

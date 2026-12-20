@@ -471,6 +471,8 @@ pub struct DashboardState {
     pub open_session_button_hit: crate::app::agent_view::HitArea,
     /// Hit area for the actions row's `Worktree Ctrl+w` hint; a click toggles worktree mode like the chord does.
     pub worktree_toggle_hit: crate::app::agent_view::HitArea,
+    /// Complete painted dropdown, including separators, borders and provider tabs.
+    pub(super) dropdown_panel: Option<Rect>,
     /// Items-area rect of the open slash-completion dropdown (set by `render_slash_dropdown`).
     /// Lets the mouse handler route a wheel / click inside the dropdown to the completion list rather than the row list.
     /// `None` when the dropdown is closed.
@@ -1138,6 +1140,7 @@ impl DashboardState {
             new_agent_button_hit: crate::app::agent_view::HitArea::default(),
             open_session_button_hit: crate::app::agent_view::HitArea::default(),
             worktree_toggle_hit: crate::app::agent_view::HitArea::default(),
+            dropdown_panel: None,
             slash_dropdown_items_area: None,
             slash_dropdown_hit: Default::default(),
             file_search_dropdown_items_area: None,
@@ -1243,6 +1246,7 @@ impl DashboardState {
     /// Called once per frame before any renderer, so a rect never outlives its paint.
     /// `set(None)` keeps mouse-driven `hovered` flags.
     pub fn clear_chrome_hit_areas(&mut self) {
+        self.dropdown_panel = None;
         self.location_hit.set(None);
         self.upgrade_cta_hit.set(None);
         self.new_agent_button_hit.set(None);
@@ -3366,19 +3370,24 @@ impl DashboardState {
 
         self.last_mouse_pos = Some((mouse.column, mouse.row));
 
+        let pos = (mouse.column, mouse.row).into();
+        let over_dropdown = self.dropdown_panel.is_some_and(|panel| panel.contains(pos));
         // Update hover state when the mouse moves over a row or one of the header / actions-row affordances
         if matches!(mouse.kind, MouseEventKind::Moved) {
-            let mut changed = self
-                .new_agent_button_hit
-                .update_hover(mouse.column, mouse.row);
-            changed |= self
-                .open_session_button_hit
-                .update_hover(mouse.column, mouse.row);
-            changed |= self
-                .worktree_toggle_hit
-                .update_hover(mouse.column, mouse.row);
-            changed |= self.location_hit.update_hover(mouse.column, mouse.row);
-            changed |= self.upgrade_cta_hit.update_hover(mouse.column, mouse.row);
+            let mut changed = false;
+            for hit in [
+                &mut self.new_agent_button_hit,
+                &mut self.open_session_button_hit,
+                &mut self.worktree_toggle_hit,
+                &mut self.location_hit,
+                &mut self.upgrade_cta_hit,
+            ] {
+                if over_dropdown {
+                    changed |= std::mem::take(&mut hit.hovered);
+                } else {
+                    changed |= hit.update_hover(mouse.column, mouse.row);
+                }
+            }
 
             // Slash / @-file dropdown hover wins over row hover so the completion list
             // tracks the pointer while open (mirrors agent-view mouse handling in `app/mouse.rs`)
@@ -3417,6 +3426,17 @@ impl DashboardState {
                 changed |= self.dropdown_file_search_mut().set_hovered(None);
             }
 
+            if over_dropdown {
+                changed |= self.hovered_row.take().is_some();
+                changed |= self.hovered_delete.take().is_some();
+                changed |= self.hovered_section.take().is_some();
+                changed |= std::mem::take(&mut self.hovered_idle_overflow);
+                return if changed {
+                    InputOutcome::Changed
+                } else {
+                    InputOutcome::Unchanged
+                };
+            }
             let new_hover = self
                 .row_rects
                 .iter()
@@ -3541,45 +3561,14 @@ impl DashboardState {
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-            // Slash dropdown click must run BEFORE row attach: the model list (and other arg suggestions) paints over agent rows, so without this a
-            // mouse click falls through to `DashboardAttach` and opens the underlying session
-            if let Some(index) = self
-                .slash_dropdown_hit
-                .provider_tab_rects
-                .iter()
-                .position(|rect| rect.width > 0 && rect.contains((mouse.column, mouse.row).into()))
-                && self
-                    .dispatch
-                    .slash_select_model_provider(index, &self.models)
+            if let Some(items) = self.slash_dropdown_items_area
+                && self.dispatch.click_slash_dropdown(
+                    mouse,
+                    items,
+                    &self.slash_dropdown_hit,
+                    &self.models,
+                )
             {
-                return InputOutcome::Changed;
-            }
-            if let Some(dd_area) = self.slash_dropdown_items_area
-                && dd_area.contains((mouse.column, mouse.row).into())
-            {
-                let snap = self.dispatch.slash_snapshot();
-                let has_scrollbar = self.slash_dropdown_hit.has_scrollbar;
-                let on_scrollbar =
-                    has_scrollbar && mouse.column >= dd_area.x + dd_area.width.saturating_sub(2);
-
-                if on_scrollbar {
-                    let click_frac = (mouse.row - dd_area.y) as f64 / dd_area.height.max(1) as f64;
-                    let target = (click_frac * snap.matches.len() as f64) as usize;
-                    let max = snap.matches.len().saturating_sub(1);
-                    let delta = target.min(max) as isize - snap.selected as isize;
-                    self.dispatch.slash_move_selection(delta);
-                    self.dispatch.slash_preview_current_selection();
-                } else if let Some(&item_idx) = self
-                    .slash_dropdown_hit
-                    .row_items
-                    .get((mouse.row - dd_area.y) as usize)
-                {
-                    self.dispatch.set_slash_hovered(Some(item_idx));
-                    if self.dispatch.select_slash_hovered() {
-                        self.dispatch.slash_commit_preview();
-                        self.dispatch.accept_slash_completion(&self.models);
-                    }
-                }
                 self.set_list_focused(false);
                 return InputOutcome::Changed;
             }
@@ -3621,6 +3610,11 @@ impl DashboardState {
                 }
                 self.set_list_focused(false);
                 return InputOutcome::Changed;
+            }
+
+            // Empty cells in the overlay must not activate the session or header underneath.
+            if over_dropdown {
+                return InputOutcome::Unchanged;
             }
 
             if let Some(id) = self
@@ -3854,6 +3848,12 @@ impl DashboardState {
             ModalWindowOutcome::CloseRequested => {
                 return InputOutcome::Action(Action::DashboardCloseLocationPicker);
             }
+            ModalWindowOutcome::ShortcutActivated(id) => {
+                if let Some(key) = crate::views::modal_window::footer_key::event(id) {
+                    return self.handle_location_picker_input(&Event::Key(key));
+                }
+                return InputOutcome::Unchanged;
+            }
             ModalWindowOutcome::Handled => return InputOutcome::Changed,
             _ => {}
         }
@@ -3993,6 +3993,12 @@ impl DashboardState {
                 ) {
                     crate::views::modal_window::ModalWindowOutcome::CloseRequested => {
                         return InputOutcome::Action(Action::DashboardCloseShortcutsHelp);
+                    }
+                    crate::views::modal_window::ModalWindowOutcome::ShortcutActivated(id) => {
+                        if let Some(key) = crate::views::modal_window::footer_key::event(id) {
+                            return self.handle_shortcuts_modal_input(&Event::Key(key));
+                        }
+                        return InputOutcome::Unchanged;
                     }
                     crate::views::modal_window::ModalWindowOutcome::Handled => {
                         return InputOutcome::Changed;

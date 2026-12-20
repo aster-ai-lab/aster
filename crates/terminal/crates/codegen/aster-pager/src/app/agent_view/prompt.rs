@@ -512,7 +512,9 @@ impl AgentView {
         if self.multiline_mode && crate::input::is_mod_enter(key) {
             if let Some(text) = self.prompt.try_send() {
                 let action = self.prompt_input_mode.send_action(text);
-                self.prompt_input_mode = PromptInputMode::Normal;
+                if !matches!(&action, Action::SendBashCommand(_)) {
+                    self.prompt_input_mode = PromptInputMode::Normal;
+                }
                 return InputOutcome::Action(action);
             }
             return InputOutcome::Changed;
@@ -560,7 +562,9 @@ impl AgentView {
                             self.prompt_input_mode
                         };
                         let action = action_mode.send_action(text);
-                        self.prompt_input_mode = PromptInputMode::Normal;
+                        if !matches!(&action, Action::SendBashCommand(_)) {
+                            self.prompt_input_mode = PromptInputMode::Normal;
+                        }
                         return InputOutcome::Action(action);
                     }
                     // Mid-turn with a queued follow-up: bare Enter force-sends the top queue row so users discover send-now without a chord
@@ -591,6 +595,9 @@ impl AgentView {
                     let text = self.prompt.text().trim().to_string();
                     let can_send_now = self.can_send_now();
                     if !text.is_empty() {
+                        if self.prompt_input_mode != PromptInputMode::Normal {
+                            return InputOutcome::Changed;
+                        }
                         if can_send_now {
                             // Paste-then-immediate-send: an image probe is still off-thread
                             // Stash (draft untouched) and re-issue on completion so the not-yet-attached chip isn't dropped

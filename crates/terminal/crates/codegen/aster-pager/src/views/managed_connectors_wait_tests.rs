@@ -219,3 +219,34 @@ fn clicks_outside_targets_are_absorbed_not_ignored() {
         );
     }
 }
+
+#[test]
+fn narrow_wait_keeps_text_and_clicks_inside_the_overlay() {
+    let theme = Theme::current();
+    for (width, height) in [(24, 8), (18, 4), (12, 2), (8, 1)] {
+        let mut wait = ManagedConnectorsWaitState::new(None);
+        let area = Rect::new(4, 1, width, height);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        render_managed_connectors_wait(&mut buf, area, &mut wait, &theme);
+        let copy = wait.copy_rect.expect("visible copy action");
+        for target in std::iter::once(&copy).chain(&wait.url_rects) {
+            assert_eq!(target.intersection(area), *target);
+        }
+        for y in area.y..area.bottom() {
+            for x in area.right()..buf.area.right() {
+                assert_eq!(buf[(x, y)].symbol(), " ");
+            }
+        }
+        if height >= 2 {
+            assert!(!wait.url_rects.is_empty());
+        }
+        if height == 8 {
+            let text = buf
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(text.contains("R to refresh."));
+        }
+    }
+}

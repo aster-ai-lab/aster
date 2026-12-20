@@ -192,3 +192,71 @@ fn detail_editor_uses_canonical_graphemes_and_keeps_cursor_visible() {
         Some(theme.text_primary)
     );
 }
+
+#[test]
+fn persona_footer_edits_and_constrains_wrapped_fields_to_the_body() {
+    let (_dir, path, mut state) = editable_state();
+    let original = std::fs::read(&path).unwrap();
+    let area = Rect::new(1, 2, 36, 16);
+    state.selected_field = PersonaField::Description;
+    for label in ["e edit field", "Esc cancel", "e edit field", "Enter save"] {
+        let mut buf = Buffer::empty(area);
+        render_persona_detail(&mut buf, area, &mut state, &Theme::default(), false);
+        let event = modal_window::footer_tests::click(&buf, &state.window, label);
+        handle_persona_detail_mouse(&mut state, &event);
+        if state.is_editing() {
+            handle_persona_detail_paste(&mut state, " update");
+        } else if label == "Esc cancel" {
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+    }
+    assert_eq!(state.description, "old description update");
+    assert!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains("old description update")
+    );
+    state.description = "很长的描述".repeat(50);
+    state.instructions = "指令".repeat(80);
+    for &field in PersonaField::ALL {
+        state.selected_field = field;
+        let mut buf = Buffer::empty(area);
+        render_persona_detail(&mut buf, area, &mut state, &Theme::default(), false);
+        let popup = state.window.popup_area.unwrap();
+        assert_eq!(popup.width, area.width);
+        assert_eq!(buf[(popup.right() - 1, popup.y)].symbol(), "┐");
+        assert_eq!(buf[(popup.right() - 1, popup.bottom() - 1)].symbol(), "┘");
+        let end = state.window.shortcut_hits[0].rect.y;
+        let row = |y| {
+            (area.x..area.right())
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert!(
+            (popup.y + 1..end - 1).any(|y| row(y).contains(field.label())),
+            "{field:?}"
+        );
+        assert_eq!(row(end - 1).trim_matches('│').trim(), "");
+        for y in popup.y + 1..popup.bottom() - 1 {
+            assert_eq!(buf[(popup.x, y)].symbol(), "│");
+            assert_eq!(buf[(area.right() - 1, y)].symbol(), "│");
+        }
+    }
+}
+
+#[test]
+fn persona_footer_arrows_preserve_keyboard_field_order() {
+    let (_dir, _path, mut state) = editable_state();
+    let area = Rect::new(1, 2, 36, 16);
+    state.selected_field = PersonaField::Description;
+    for label in ["↓ j", "↑ k"] {
+        let mut buf = Buffer::empty(area);
+        render_persona_detail(&mut buf, area, &mut state, &Theme::default(), false);
+        let event = modal_window::footer_tests::click(&buf, &state.window, label);
+        handle_persona_detail_mouse(&mut state, &event);
+        assert_eq!(
+            state.selected_field == PersonaField::Description,
+            label == "↑ k"
+        );
+    }
+}

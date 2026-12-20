@@ -124,12 +124,23 @@ pub(crate) fn render_managed_connectors_wait(
     theme: &Theme,
 ) {
     fill_overlay_content(buf, msg_area, theme);
+    let msg_area = msg_area.inner(ratatui::layout::Margin {
+        horizontal: msg_area.width.saturating_sub(8).min(4) / 2,
+        vertical: 0,
+    });
 
+    if msg_area.is_empty() {
+        return;
+    }
+    let width = usize::from(msg_area.width);
     let btn = if wait.url_copied {
         "[copied]"
+    } else if width < "[copy the url]".len() {
+        "[copy]"
     } else {
         "[copy the url]"
     };
+    let btn = crate::util::truncate_to_width(btn, width);
     // Chunks borrow a local handle so the paint loop below can still record rects on `wait`.
     let url = Arc::clone(&wait.url);
     let url_chunks = word_wrap(&url, msg_area.width as usize);
@@ -141,18 +152,26 @@ pub(crate) fn render_managed_connectors_wait(
         Btn(&'a str),
         Url(&'a str),
     }
-    let mut lines = vec![
-        Line::Text("Finish in the browser."),
-        Line::Spacer,
-        Line::Text("Refresh when you're done."),
-        Line::Spacer,
-        Line::Btn(btn),
-    ];
+    let mut lines = Vec::new();
+    let short = width < "Refresh when you're done.".len();
+    let instructions = if short {
+        ["Finish in browser.", "R to refresh."]
+    } else {
+        ["Finish in the browser.", "Refresh when you're done."]
+    };
+    for instruction in instructions {
+        lines.extend(word_wrap(instruction, width).into_iter().map(Line::Text));
+        lines.push(Line::Spacer);
+    }
+    lines.push(Line::Btn(&btn));
     lines.extend(url_chunks.iter().copied().map(Line::Url));
     // Truncation cuts from the end, where the copy button and URL sit. Give up the spacers first
     // so a short overlay still shows both targets.
     if lines.len() > msg_area.height as usize {
         lines.retain(|line| !matches!(line, Line::Spacer));
+    }
+    if lines.len() > usize::from(msg_area.height) {
+        lines.retain(|line| !matches!(line, Line::Text(_)));
     }
     let wrap_url = url_chunks.len() > 1;
     let msg_height = lines.len().min(msg_area.height as usize);

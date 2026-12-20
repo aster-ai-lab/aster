@@ -1,7 +1,7 @@
 use ratatui::text::{Line, Span};
 
 use crate::appearance::AppearanceConfig;
-use crate::render::wrapping::word_wrap_lines;
+use crate::render::wrapping::{RtOptions, word_wrap_lines};
 use crate::scrollback::block::BlockContent;
 use crate::scrollback::types::{AccentStyle, BlockContext, BlockLine, BlockOutput, Selectable};
 use crate::theme::Theme;
@@ -27,7 +27,13 @@ impl BlockContent for SystemMessageBlock {
             .lines()
             .map(|line| Line::from(Span::styled(line.to_string(), style)))
             .collect();
-        let wrapped = word_wrap_lines(styled_lines, ctx.width as usize);
+        let mut options = RtOptions::new(usize::from(ctx.width));
+        // Unicode line breaking can leave a bare slash at the end of a row.
+        // Keep command hints intact without changing CJK break opportunities.
+        if self.text.is_ascii() && self.text.contains(" /") {
+            options = options.word_separator(textwrap::WordSeparator::AsciiSpace);
+        }
+        let wrapped = word_wrap_lines(styled_lines, options);
         let all_lines: Vec<BlockLine> = wrapped
             .into_iter()
             .map(|line| BlockLine::styled(line).with_selection_range(Some(0)))
@@ -88,3 +94,7 @@ impl BlockContent for SystemMessageBlock {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "system_tests.rs"]
+mod tests;

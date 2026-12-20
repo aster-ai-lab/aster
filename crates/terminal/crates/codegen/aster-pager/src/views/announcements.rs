@@ -6,7 +6,7 @@
 //!   Message…  hide: /announcements hide            (message default fg, CTA dim gray)
 //! ```
 //!
-//! The message row indents past the `! ` prefix so its column matches the title's; the CTA keeps its full reserved width and the message truncates.
+//! The message row indents past the `! ` prefix so its column matches the title's; the command hint yields to the message on narrow terminals.
 //!
 //! Promo layout (1 row, only when no critical is selected; caption pinned-only, hide affordances dismissible-only, so they never co-occur):
 //! ```text
@@ -398,8 +398,7 @@ pub fn render_banner(
     }
 }
 
-/// The selected critical announcement, two lines. The CTA width is reserved up front so a long
-/// message truncates with `…` instead of pushing the CTA off-screen.
+/// The selected critical announcement, two lines. Show the command hint in full or omit it.
 fn render_critical_rows(
     area: Rect,
     buf: &mut Buffer,
@@ -482,9 +481,11 @@ fn render_critical_rows(
         let mut remaining = max_w.saturating_sub(prefix_w);
         let cta_w = UnicodeWidthStr::width(HIDE_CTA);
 
-        // Reserve the CTA (plus gap) up front: the message truncates, never the CTA
-        // Non-dismissible reserves nothing; the message reclaims the full row past the prefix (`W−2`)
-        let msg_budget = if dismissible {
+        // The clickable hide button remains on row zero. Its duplicate command
+        // hint must leave a readable preview, especially for untitled alerts.
+        let preview = message.map_or(0, |m| m.width().min(8) + GAP);
+        let show_hint = dismissible && remaining >= cta_w + preview;
+        let msg_budget = if show_hint {
             remaining.saturating_sub(cta_w + GAP)
         } else {
             remaining
@@ -497,18 +498,15 @@ fn render_critical_rows(
             let m_w = UnicodeWidthStr::width(m_disp.as_str()).min(msg_budget);
             if m_w > 0 {
                 buf.set_span(x, row1, &Span::styled(m_disp, msg_style), m_w as u16);
-                // Dismissible: m_w <= msg_budget keeps the gap and the full CTA fitting after it; non-dismissible paints no CTA below
                 x = x.saturating_add((m_w + GAP) as u16);
                 remaining = remaining.saturating_sub(m_w + GAP);
             }
         }
-        if dismissible && remaining > 0 {
-            // Degenerate widths still truncate the CTA itself rather than panic.
-            let cta_disp = truncate_str(HIDE_CTA, remaining);
+        if show_hint {
             buf.set_span(
                 x,
                 row1,
-                &Span::styled(cta_disp, dim_style),
+                &Span::styled(HIDE_CTA, dim_style),
                 remaining as u16,
             );
         }
@@ -1578,3 +1576,7 @@ mod tests {
         assert_eq!(hits.hide, Some(Rect::new(14, 0, 6, 1)));
     }
 }
+
+#[cfg(test)]
+#[path = "announcements_tests.rs"]
+mod announcements_tests;

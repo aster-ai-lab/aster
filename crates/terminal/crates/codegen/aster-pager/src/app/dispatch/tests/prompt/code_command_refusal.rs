@@ -124,3 +124,48 @@ fn code_direct_shell_refusal_preserves_draft_without_queue_or_turn() {
         );
     }
 }
+
+#[test]
+fn repeated_enter_on_refused_shell_draft_never_sends_it_as_chat() {
+    use crate::app::agent_view::{AgentPane, PromptInputMode};
+    use crate::app::app_view::InputOutcome;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    let mut app = code_app();
+    let id = AgentId(0);
+    let agent = app.agents.get_mut(&id).unwrap();
+    agent.set_active_pane(AgentPane::Prompt, true);
+    agent.prompt_input_mode = PromptInputMode::Bash;
+    agent.prompt.set_text("printf retained-command");
+    for _ in 0..2 {
+        let outcome = app.handle_input(&Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )));
+        let InputOutcome::Action(action @ Action::SendBashCommand(_)) = outcome else {
+            panic!("shell draft must stay on the shell action path");
+        };
+        assert!(dispatch(action, &mut app).is_empty());
+        let agent = agent_ref(&app, id);
+        assert_eq!(agent.prompt_input_mode, PromptInputMode::Bash);
+        assert_eq!(agent.prompt.text(), "printf retained-command");
+        assert!(agent.session.prompt_history.is_empty());
+        assert_eq!(agent.session.queue_len(), 0);
+    }
+}
+
+#[test]
+fn narrow_shell_refusal_leads_with_the_reason() {
+    let mut app = code_app();
+    let id = AgentId(0);
+    app.agents.get_mut(&id).unwrap().last_terminal_size = (22, 18);
+    let effects = dispatch(Action::SendBashCommand(":".into()), &mut app);
+    assert!(effects.is_empty());
+    assert_eq!(
+        agent_ref(&app, id)
+            .toast
+            .as_ref()
+            .map(|(text, _)| text.as_str()),
+        Some("Shell disabled")
+    );
+}

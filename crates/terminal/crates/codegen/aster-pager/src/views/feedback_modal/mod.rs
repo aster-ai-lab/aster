@@ -266,6 +266,7 @@ pub struct FeedbackModalState {
     field_order: Vec<MetadataField>,
     /// Label-row rects from the last render, for click-to-focus; empty whenever no rows drew.
     metadata_row_areas: Vec<(MetadataField, Rect)>,
+    trace_rows: Rect,
     /// Open only from Enter on a focused label row; owns the keys until commit (Enter) or back-out (Esc).
     enum_picker: Option<EnumPicker>,
     step: FeedbackModalStep,
@@ -301,6 +302,7 @@ pub struct FeedbackModalState {
     drafts_viewport_start: usize,
     draft_search_area: Option<Rect>,
     draft_row_areas: Vec<(FeedbackDraftId, Rect)>,
+    draft_pointer_down: Option<(std::time::Instant, u16, u16)>,
     last_draft_click: Option<(std::time::Instant, FeedbackDraftId)>,
 }
 
@@ -376,6 +378,7 @@ impl FeedbackModalState {
             metadata_focus: None,
             field_order,
             metadata_row_areas: Vec::new(),
+            trace_rows: Rect::default(),
             enum_picker: None,
             step: FeedbackModalStep::Write,
             composition_id: FeedbackCompositionId(1),
@@ -402,6 +405,7 @@ impl FeedbackModalState {
             drafts_viewport_start: 0,
             draft_search_area: None,
             draft_row_areas: Vec::new(),
+            draft_pointer_down: None,
             last_draft_click: None,
         }
     }
@@ -534,6 +538,7 @@ impl FeedbackModalState {
             selected: FeedbackTraceChoice::FeedbackOnly,
             decided: None,
         };
+        self.trace_rows = Rect::default();
         // Backing out of the trace step must land in the composer, not a stale label focus or picker.
         self.metadata_focus = None;
         self.enum_picker = None;
@@ -972,8 +977,19 @@ impl FeedbackModalState {
     }
 
     pub fn handle_mouse(&mut self, mouse: &MouseEvent) -> FeedbackModalOutcome {
-        // Close, tab, and content clicks must not escape an in-flight or terminal draft send.
-        if self.submit_pending || self.is_draft_submit_terminal() {
+        if self.is_draft_submit_terminal() {
+            if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                && self.window.shortcut_hits.iter().any(|hit| {
+                    hit.id == CANCEL_SHORTCUT_ID
+                        && hit.clickable
+                        && hit.rect.contains((mouse.column, mouse.row).into())
+                })
+            {
+                return FeedbackModalOutcome::Cancel;
+            }
+            return FeedbackModalOutcome::Changed;
+        }
+        if self.submit_pending {
             return FeedbackModalOutcome::Changed;
         }
         // Only a click cancels an in-flight draft load. Mouse-move would drop the get
@@ -983,10 +999,33 @@ impl FeedbackModalState {
         {
             self.invalidate_draft_load();
         }
-        if (self.draft_delete.is_some() || self.delete_confirm.is_some())
+        if self.draft_delete.is_some() {
+            return FeedbackModalOutcome::Changed;
+        }
+        if self.active_tab() == FeedbackTab::Drafts
             && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
         {
-            return FeedbackModalOutcome::Changed;
+            let previous = self.draft_pointer_down.replace((
+                std::time::Instant::now(),
+                mouse.column,
+                mouse.row,
+            ));
+            if self.delete_confirm.is_some() || self.discard_confirm.is_some() {
+                // In a narrow window the confirm button can replace the Open button
+                // under the pointer between the two presses of a double-click.
+                if previous.is_some_and(|(when, x, y)| {
+                    when.elapsed() < DRAFT_DOUBLE_CLICK_TIMEOUT
+                        && x == mouse.column
+                        && y == mouse.row
+                }) || !self.window.shortcut_hits.iter().any(|hit| {
+                    matches!(
+                        hit.id,
+                        modal_window::footer_key::YES | modal_window::footer_key::ESC
+                    ) && hit.rect.contains((mouse.column, mouse.row).into())
+                }) {
+                    return FeedbackModalOutcome::Changed;
+                }
+            }
         }
         match modal_window::handle_modal_mouse(
             &mut self.window,
@@ -997,6 +1036,13 @@ impl FeedbackModalState {
             ModalWindowOutcome::CloseRequested
             | ModalWindowOutcome::ShortcutActivated(CANCEL_SHORTCUT_ID) => {
                 FeedbackModalOutcome::Cancel
+            }
+            ModalWindowOutcome::ShortcutActivated(id) => {
+                if self.in_trace_step() && id != modal_window::footer_key::ESC {
+                    return FeedbackModalOutcome::Changed;
+                }
+                modal_window::footer_key::event(id)
+                    .map_or(FeedbackModalOutcome::Changed, |key| self.handle_key(&key))
             }
             ModalWindowOutcome::TabChanged(index) => {
                 if FeedbackTab::from_index(index) == FeedbackTab::Drafts {
@@ -1018,6 +1064,21 @@ impl FeedbackModalState {
                 // An open picker owns the content area: clicks pick rows via its hit areas.
                 if self.enum_picker.is_some() {
                     return self.handle_enum_picker_event(&crossterm::event::Event::Mouse(*mouse));
+                }
+                // A pointer can move the highlight. Only Enter can confirm a trace choice.
+                if self.active_tab() == FeedbackTab::Write
+                    && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && self.in_trace_step()
+                    && self.trace_rows.contains((mouse.column, mouse.row).into())
+                    && let Some(&choice) =
+                        FeedbackTraceChoice::ALL.get(usize::from(mouse.row - self.trace_rows.y))
+                {
+                    self.step = FeedbackModalStep::Trace {
+                        selected: choice,
+                        decided: None,
+                    };
+                    self.error = None;
+                    return FeedbackModalOutcome::Changed;
                 }
                 // Drafts, in-flight send/load, and the trace step hide or lock the composer.
                 if !self.blocks_composer_input() {

@@ -1437,6 +1437,42 @@ impl PromptWidget {
         true
     }
 
+    /// Apply a click using the last painted rows, including wrapped continuations.
+    pub(crate) fn click_slash_dropdown(
+        &mut self,
+        mouse: &crossterm::event::MouseEvent,
+        items: ratatui::layout::Rect,
+        hit: &crate::views::slash_dropdown::RenderedDropdown,
+        models: &crate::acp::model_state::ModelState,
+    ) -> bool {
+        let pos = (mouse.column, mouse.row).into();
+        if let Some(index) = hit
+            .provider_tab_rects
+            .iter()
+            .position(|rect| rect.contains(pos))
+        {
+            self.set_slash_hovered(None);
+            self.slash_select_model_provider(index, models);
+            return true;
+        }
+        if hit.on_scrollbar(items, pos) {
+            let snap = self.slash_snapshot();
+            let count = snap.matches.len();
+            let target = usize::from(pos.y - items.y) * count / usize::from(items.height);
+            self.set_slash_hovered(None);
+            let selected = snap.selected;
+            self.slash_move_selection(target as isize - selected as isize);
+            self.slash_preview_current_selection();
+        } else if let Some(index) = hit.item_at(items, pos) {
+            self.set_slash_hovered(Some(index));
+            if self.select_slash_hovered() {
+                self.slash_commit_preview();
+                self.accept_slash_completion(models);
+            }
+        }
+        items.contains(pos)
+    }
+
     /// Scroll the slash dropdown selection by `delta`, clamping at the ends (no wrap-around).
     /// Used for mouse-wheel and page-key scrolling.
     pub fn slash_scroll_selection(&mut self, delta: isize) {
@@ -3165,14 +3201,14 @@ impl PromptWidget {
         let borderless = style.chrome && !style.show_borders;
         let (pad_top, text_h, pad_bottom, info_h) = if borderless {
             let mut remain = area.height;
-            let info_h = info_block.min(remain);
+            let info_h = info_block.min(remain.saturating_sub(1));
             remain = remain.saturating_sub(info_h);
             // Keep at least one draft row; prefer preserving pads over growing text.
             let pad_top = vpad_top.min(remain.saturating_sub(1));
             remain = remain.saturating_sub(pad_top);
             let pad_bottom = vpad_bottom.min(remain.saturating_sub(1));
             remain = remain.saturating_sub(pad_bottom);
-            let text_h = natural_text_h.min(remain.max(1));
+            let text_h = natural_text_h.min(remain);
             (pad_top, text_h, pad_bottom, info_h)
         } else {
             let max_text = area.height.saturating_sub(vpad_top + info_block).max(1);
@@ -3498,11 +3534,14 @@ impl PromptWidget {
             false
         };
 
-        // Placeholder text when empty (unfocused, or opted in while focused).
+        // A short completion would leave the tail of a longer placeholder visible.
         if self.textarea.text().is_empty()
             && ta_area.width > 0
-            && (!style.focused || style.placeholder_when_focused)
             && !voice_interim_shown
+            && (!style.focused
+                || (style.placeholder_when_focused
+                    && !self.has_ghost_text()
+                    && !self.prompt_suggestion_visible()))
         {
             let placeholder = style.placeholder_override.unwrap_or("Build anything");
             // Leave the terminal's block caret cell clear on an empty borderless composer.

@@ -1014,6 +1014,7 @@ fn index_files_within_cancellable(
                 || name == ".aster-agent-retrievals"
                 || name == ".kbox"
                 || name == "__pycache__"
+                || name.to_str().is_some_and(is_tool_byproduct_name)
             {
                 continue;
             }
@@ -1382,11 +1383,41 @@ fn source_paths(mut paths: Vec<String>) -> Vec<String> {
     paths
 }
 
+/// Unambiguous tool-generated backup, bytecode, or editor swap side effects
+/// that are never user source deliverables (FreeCAD `*.FCBak` / `*.FCBak<n>`,
+/// Python `*.pyc`/`*.pyo`, macOS `.DS_Store`, Vim `.*.swp`/`.*.swo`, and
+/// tilde backups `*~`). Plain `*.bak` files stay tracked because tasks or
+/// users may explicitly create them.
+fn is_tool_byproduct_name(name: &str) -> bool {
+    if name == ".DS_Store" || name.ends_with(".pyc") || name.ends_with(".pyo") {
+        return true;
+    }
+    if name.starts_with('.') && (name.ends_with(".swp") || name.ends_with(".swo")) {
+        return true;
+    }
+    if name.len() > 1 && name.ends_with('~') {
+        return true;
+    }
+    if let Some((_, suffix)) = name.rsplit_once(".FCBak") {
+        return suffix.is_empty() || suffix.bytes().all(|byte| byte.is_ascii_digit());
+    }
+    false
+}
+
 pub(crate) fn is_harness_path(path: &str) -> bool {
     // Separators belong to the host filesystem. A Unix backslash is a literal
     // byte in the name, so `.aster\\file` is not the `.aster` directory.
-    // `__pycache__` is Python's own bytecode side effect, not a user edit.
-    Path::new(path).components().any(|component| {
+    // `__pycache__` and tool backup/swap byproducts are execution side effects,
+    // not user edits.
+    let parsed = Path::new(path);
+    if parsed
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_tool_byproduct_name)
+    {
+        return true;
+    }
+    parsed.components().any(|component| {
         matches!(
             component,
             std::path::Component::Normal(name)

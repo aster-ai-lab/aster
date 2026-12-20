@@ -8,6 +8,26 @@ use indexmap::IndexMap;
 use std::collections::HashSet;
 /// Offset added to content-hit indices in the picker `expanded` set so they don't collide with fuzzy-entry indices.
 pub const CONTENT_EXPAND_OFFSET: usize = 100_000;
+
+/// Keep enough of each session name to distinguish it from nearby results.
+/// Expanded session fields still show the update time on narrow lists.
+pub(crate) fn fit_session_ages(entries: &mut [PickerEntry<'_>], width: u16) {
+    use unicode_width::UnicodeWidthStr;
+
+    for entry in entries {
+        if let PickerEntry::Row(row) = entry {
+            // Two cells per indent, fold marker, column gap and trailing pad.
+            let fixed = 2 * usize::from(row.indent) + 5;
+            let badge = row.badge.width() + usize::from(!row.badge.is_empty());
+            if fixed + badge + row.label.width().min(16) + row.right_label.width()
+                > usize::from(width)
+            {
+                row.right_label = "";
+            }
+        }
+    }
+}
+
 /// Session id for free-text Enter (`SubmitQuery` with no selectable rows).
 ///
 /// Only a trimmed UUID is loadable; pasted garbage must not call `LoadSession` (that left the TUI stuck mid-load).
@@ -1000,6 +1020,68 @@ mod tests {
         assert_eq!(effective_filter_query(" hit ", Some("hit")), "");
         assert_eq!(effective_filter_query("", None), "");
     }
+    #[test]
+    fn short_session_picker_fits_grouped_rows_without_losing_the_last_item() {
+        use crate::views::session_picker_surface::{
+            SessionPickerRenderCtx, SessionPickerRenderMode, render_session_picker,
+        };
+        use ratatui::{buffer::Buffer, layout::Rect};
+
+        for sessions in [
+            vec![make_entry("last-item", "a")],
+            vec![make_entry("first-item", "a"), make_entry("last-item", "a")],
+            vec![make_entry("first-item", "a"), make_entry("last-item", "b")],
+        ] {
+            let mut state = crate::views::picker::PickerState::default();
+            let mut window = crate::views::modal_window::ModalWindowState::default();
+            let area = Rect::new(0, 0, 80, 30);
+            let mut buf = Buffer::empty(area);
+            render_session_picker(
+                area,
+                &mut buf,
+                &crate::theme::Theme::terminal(),
+                SessionPickerRenderMode::Modal {
+                    window: &mut window,
+                    title: "Open session",
+                },
+                &mut SessionPickerRenderCtx {
+                    state: &mut state,
+                    sessions: Some(&sessions),
+                    cwd: std::path::Path::new("a"),
+                    loading: false,
+                    pending_hint: None,
+                    shortcuts_area: None,
+                    content_results: None,
+                    content_loading: false,
+                    entries_query: None,
+                    tick: 0,
+                    grouped: true,
+                    source_filter: SourceFilter::All,
+                    pending_delete: false,
+                    chat_mode: false,
+                },
+            );
+            let last = (0..area.height)
+                .find(|&y| {
+                    (0..area.width)
+                        .filter_map(|x| buf.cell((x, y)).map(|cell| cell.symbol()))
+                        .collect::<String>()
+                        .contains("last-item")
+                })
+                .expect("last session visible");
+            let footer = window
+                .shortcut_hits
+                .iter()
+                .map(|hit| hit.rect.y)
+                .min()
+                .expect("footer");
+            assert!(
+                (last + 2..=last + 3).contains(&footer),
+                "last {last}, footer {footer}"
+            );
+        }
+    }
+
     fn make_entry(id: &str, repo: &str) -> SessionPickerEntry {
         SessionPickerEntry {
             id: id.into(),

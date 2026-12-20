@@ -2435,3 +2435,69 @@ fn paint_window_extends_through_offscreen_verb_group_members() {
     assert_eq!(content_y0, at(virtual_y, range.start));
     assert_eq!(range.end, header + 50);
 }
+
+#[test]
+fn resize_keeps_the_same_words_visible_inside_a_single_wrapped_paragraph() {
+    let _theme = pin_theme();
+    let mut state = ScrollbackState::new();
+    let text = (1..=95)
+        .map(|i| format!("MARKER{i:03} content for mouse scroll and click verification"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    state.push_block(RenderBlock::agent_message(text));
+    state.prepare_layout(88, 12);
+    state.set_scroll_offset(55);
+    state.prepare_layout(88, 12);
+    let visible = |state: &ScrollbackState| {
+        let output = state.entries.get_index(0).unwrap().1.cached_output_ref();
+        output
+            .lines
+            .iter()
+            .skip(state.scroll_offset())
+            .take(10)
+            .map(crate::scrollback::types::derive_selection_text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let before = visible(&state);
+    let marker = before
+        .split_whitespace()
+        .find(|s| s.starts_with("MARKER"))
+        .unwrap();
+    state.prepare_layout(48, 12);
+    let after = visible(&state);
+    assert!(
+        after.contains(marker),
+        "{marker} missing after narrowing: {after}"
+    );
+}
+
+#[test]
+fn resize_preserves_manual_bottom_without_arming_follow() {
+    let _theme = pin_theme();
+    let mut state = resize_anchor_state();
+    state.prepare_layout(88, 34);
+    state.set_scroll_offset(usize::MAX);
+    assert!(!state.is_follow_mode());
+    for (width, height) in [(88, 18), (88, 36), (48, 22), (120, 40)] {
+        state.prepare_layout(width, height);
+        assert_eq!(state.scroll_offset(), state.max_scroll_offset());
+        assert!(!state.is_follow_mode());
+    }
+}
+
+#[test]
+fn height_only_resize_preserves_reading_position_until_the_tail_fits() {
+    let _theme = pin_theme();
+    let mut state = resize_anchor_state();
+    state.prepare_layout(88, 34);
+    state.set_scroll_offset(usize::MAX);
+    state.scroll_up(4);
+    let reading = state.scroll_offset();
+    state.prepare_layout(88, 18);
+    assert_eq!(state.scroll_offset(), reading);
+    assert!(state.has_content_below());
+    state.prepare_layout(88, 40);
+    assert_eq!(state.scroll_offset(), state.max_scroll_offset());
+    assert!(!state.is_follow_mode());
+}

@@ -75,14 +75,23 @@ impl Compactor for SessionCompact {
         let retain_source = artifacts.is_some();
         Box::pin(async move {
             // The bounded original-log read may finish after caller cancellation.
-            let (([messages, kept], continuation_tokens), original_text) =
+            let (([messages, kept], continuation_tokens), original_text, workspace) =
                 tokio::task::spawn_blocking(move || {
                     let facts = log.read(&thread)?;
-                    let original = retain_source
-                        .then(|| checkpoints::original_public_transcript_from_facts(&facts));
+                    let workspace = workspace_history(&facts, &thread);
+                    let original = retain_source.then(|| {
+                        let mut transcript =
+                            checkpoints::original_public_transcript_from_facts(&facts);
+                        if !workspace.is_empty() {
+                            transcript.push_str("\n\n");
+                            transcript.push_str(&workspace);
+                        }
+                        transcript
+                    });
                     Ok::<_, ActorError>((
                         history_seed::with_original_tool_text(&messages, &kept, facts)?,
                         original,
+                        workspace,
                     ))
                 })
                 .await
@@ -145,6 +154,20 @@ impl Compactor for SessionCompact {
                         .map_or(0, crate::compaction::CompactionSource::estimated_tokens),
                 )
                 .max(1);
+            let mut visible_history = workspace.as_str();
+            if crate::llm::estimate_text_tokens(&workspace) > budget.summary_token_limit() {
+                visible_history = if original.is_some() {
+                    "## Session file changes\nThe full file history is in the attached context source. Current files may have been edited."
+                } else {
+                    "## Session file changes\nFile history exceeds the context budget. Current files may have been edited. Original versions are unknown."
+                };
+            }
+            if !visible_history.is_empty() {
+                budget.message_token_limit = budget
+                    .message_token_limit
+                    .saturating_sub(crate::llm::estimate_text_tokens(visible_history))
+                    .max(1);
+            }
             let mut ledger = crate::compaction::CompactionLedger::open(
                 window,
                 used,
@@ -171,6 +194,14 @@ impl Compactor for SessionCompact {
                 .unwrap_or_else(|| Arc::clone(&client));
             let mut summary =
                 compact_handoff(compact_client.as_ref(), &messages, budget, source.as_ref()).await;
+            while summary.contains("## Session file changes") {
+                summary =
+                    crate::compaction_carry::strip_heading(&summary, "## Session file changes");
+            }
+            if !visible_history.is_empty() {
+                summary.push_str("\n\n");
+                summary.push_str(visible_history);
+            }
             if let Some(original) = original {
                 if let Err(error) = original.attach(&mut summary).await {
                     // E8: never leave the ledger stuck in Started after a
@@ -306,4 +337,49 @@ pub(super) fn char_boundary_before(text: &str, index: usize) -> usize {
         .rev()
         .find(|cursor| text.is_char_boundary(*cursor))
         .unwrap_or(0)
+}
+
+/// First and latest observations are reconstructed from receipts on every
+/// compaction. A model summary cannot supply or replace a file identity.
+fn workspace_history(facts: &[aster_effect::Fact], session_id: &str) -> String {
+    use super::receipts::{fold_cache_evidence, ReceiptProjection};
+    use std::collections::BTreeMap;
+
+    let evidence = fold_cache_evidence(facts);
+    let mut files = BTreeMap::new();
+    for item in evidence.projection_order {
+        let effects = match item {
+            ReceiptProjection::Tool(index) => &evidence.results[index].1.effects,
+            ReceiptProjection::Background(index) => &evidence.background_results[index].1,
+        };
+        for change in &effects.changes {
+            if crate::porcelain::is_harness_path(&change.path) {
+                continue;
+            }
+            let row = files
+                .entry(&change.path)
+                .or_insert((change.before.as_ref(), &change.after));
+            row.1 = &change.after;
+        }
+    }
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut section = String::from("## Session file changes\nFirst observed before and latest observed after. A null baseline is unknown. Do not use edited files as originals. When baseline_file is present, read or diff against that immutable baseline copy instead of scraping session logs.");
+    for (path, (before, after)) in files {
+        let mut row = serde_json::json!({"path": path, "before": before, "after": after});
+        if let Some(baseline_path) =
+            crate::baseline_snapshot::lookup_baseline_file(session_id, path)
+        {
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert(
+                    "baseline_file".to_string(),
+                    serde_json::json!(baseline_path.to_string_lossy()),
+                );
+            }
+        }
+        section.push('\n');
+        section.push_str(&row.to_string());
+    }
+    section
 }

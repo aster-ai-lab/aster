@@ -20,6 +20,8 @@ use crate::views::modal_window::{
 use crate::views::picker;
 use aster_tools::implementations::skills::types::SkillInfo;
 
+#[cfg(test)]
+mod layout_tests;
 mod workflows_picker_rows;
 use workflows_picker_rows::build_workflows_picker_rows;
 
@@ -1081,6 +1083,7 @@ pub const MCP_SERVERS_ACTION_KEYS: &[(char, &str)] = &[
     ('x', "remove"),
 ];
 
+pub(crate) const OPEN_CONNECTORS_SHORTCUT_ID: usize = 96;
 /// Footer label for the MCP tab Ctrl+O shortcut (not in [`MCP_SERVERS_ACTION_KEYS`]).
 pub const MCP_SERVERS_OPEN_CONNECTORS_FOOTER: &str = "ctrl-o open";
 
@@ -1944,6 +1947,22 @@ impl Default for ExtensionsModalState {
 }
 
 impl ExtensionsModalState {
+    pub(crate) fn open_mcp_setup(&mut self, form: McpSetupFormState) {
+        self.picker_state.hit_areas = None;
+        self.picker_state.search_active = false;
+        self.mcp_setup = Some(form);
+    }
+
+    pub(crate) fn active_filter(&self) -> Option<StatusFilter> {
+        match self.active_tab {
+            ExtensionsTab::Hooks => Some(self.hooks_filter),
+            ExtensionsTab::Plugins => Some(self.plugins_filter),
+            ExtensionsTab::McpServers => Some(self.mcps_filter),
+            ExtensionsTab::Skills => Some(self.skills_filter),
+            _ => None,
+        }
+    }
+
     pub fn new(tab: ExtensionsTab) -> Self {
         Self {
             window: ModalWindowState::with_tabs(ExtensionsTab::ALL.len()),
@@ -2771,15 +2790,43 @@ pub fn render_extensions_modal(
 ) {
     let theme = Theme::current();
 
+    let previous_first = state
+        .picker_state
+        .hit_areas
+        .take()
+        .and_then(|hit| hit.entry_indices.first().copied());
     // Drop the wait overlay's hit rects before any early return below. A frame that cannot paint
     // must not leave last-frame coordinates live for mouse input or OSC8 links.
     if let Some(ref mut wait) = state.managed_connectors_wait {
         wait.clear_hit_rects();
     }
 
-    // Guard: if terminal is too small, bail.
-    if full_area.width < 40 || full_area.height < 12 {
+    const MIN_WIDTH: u16 = 36;
+    const MIN_HEIGHT: u16 = 12;
+    if full_area.width < MIN_WIDTH || full_area.height < MIN_HEIGHT {
+        use ratatui::widgets::{Clear, Paragraph, Widget};
+
+        // A resize must invalidate both the chrome and the picker hit maps.
+        state.window = ModalWindowState {
+            active_tab: state.window.active_tab,
+            tabs_focused: state.window.tabs_focused,
+            ..ModalWindowState::with_tabs(ExtensionsTab::ALL.len())
+        };
+        state.picker_state.tab_hit_areas = None;
+        state.picker_state.filter_area = None;
         state.button_areas.clear();
+        Clear.render(full_area, buf);
+        let reserved = buf.area.bottom().saturating_sub(full_area.bottom());
+        let message = format!(
+            "Resize to {MIN_WIDTH}x{}",
+            MIN_HEIGHT.saturating_add(reserved)
+        );
+        let line = Rect {
+            y: full_area.y + full_area.height / 2,
+            height: full_area.height.min(1),
+            ..full_area
+        };
+        Paragraph::new(message).centered().render(line, buf);
         return;
     }
 
@@ -2798,22 +2845,8 @@ pub fn render_extensions_modal(
     state.window.active_tab = active_idx;
     state.window.tabs_focused = state.picker_state.tabs_focused;
 
-    // Determine filter for current tab.
-    let has_filter = matches!(
-        state.active_tab,
-        ExtensionsTab::Hooks
-            | ExtensionsTab::Plugins
-            | ExtensionsTab::McpServers
-            | ExtensionsTab::Skills
-    );
-    let filter = match state.active_tab {
-        ExtensionsTab::Hooks => state.hooks_filter,
-        ExtensionsTab::Plugins => state.plugins_filter,
-        ExtensionsTab::McpServers => state.mcps_filter,
-        ExtensionsTab::Skills => state.skills_filter,
-        _ => StatusFilter::All,
-    };
-
+    let current_filter = state.active_filter();
+    let filter = current_filter.unwrap_or(StatusFilter::All);
     let loading = state.active_tab_is_loading();
 
     // Input mode hides the entry list (form overlay owns the content area).
@@ -2821,6 +2854,7 @@ pub fn render_extensions_modal(
 
     // Rebuild the entry list before footer action labels so Space enable/disable can use this frame's
     // mapping, not last frame's filter/tab/query.
+    let mut notice = None;
     let mut entry_labels: Vec<String> = Vec::new();
     let mut entry_right_labels: Vec<String> = Vec::new();
     let mut entry_desc_lines: Vec<Vec<String>> = Vec::new();
@@ -2930,18 +2964,7 @@ pub fn render_extensions_modal(
                         }
                     }
                 } else if let TabDataState::Error(ref msg) = state.skills_data {
-                    entry_labels.push(format!("Error: {}", msg));
-                    entry_right_labels.push(String::new());
-                    entry_desc_lines.push(vec![]);
-                    entry_summary_lines.push(vec![]);
-                    entry_fields.push(vec![]);
-                    entry_is_header.push(false);
-                    entry_dimmed.push(false);
-                    entry_indent.push(0);
-                    entry_data_indices.push(None);
-                    entry_group_keys.push(None);
-                    entry_badge_text.push(String::new());
-                    entry_badge_color.push(None);
+                    notice = Some(format!("Error: {msg}"));
                 }
             }
             ExtensionsTab::Workflows => {
@@ -2949,6 +2972,10 @@ pub fn render_extensions_modal(
                 for row in
                     build_workflows_picker_rows(&state.workflows_data, state.picker_state.query())
                 {
+                    if row.dimmed {
+                        // Keep the catalog placeholder in the workflow label cache.
+                        notice = Some(row.label.clone());
+                    }
                     entry_labels.push(row.label);
                     entry_right_labels.push(row.right_label);
                     entry_desc_lines.push(row.desc_lines);
@@ -3054,18 +3081,7 @@ pub fn render_extensions_modal(
                         }
                     }
                 } else if let TabDataState::Error(ref msg) = state.plugins_data {
-                    entry_labels.push(format!("Error: {}", msg));
-                    entry_right_labels.push(String::new());
-                    entry_desc_lines.push(vec![]);
-                    entry_summary_lines.push(vec![]);
-                    entry_fields.push(vec![]);
-                    entry_is_header.push(false);
-                    entry_dimmed.push(false);
-                    entry_indent.push(0);
-                    entry_data_indices.push(None);
-                    entry_group_keys.push(None);
-                    entry_badge_text.push(String::new());
-                    entry_badge_color.push(None);
+                    notice = Some(format!("Error: {msg}"));
                 }
             }
             ExtensionsTab::Hooks => {
@@ -3137,18 +3153,7 @@ pub fn render_extensions_modal(
                         }
                     }
                 } else if let TabDataState::Error(ref msg) = state.hooks_data {
-                    entry_labels.push(format!("Error: {}", msg));
-                    entry_right_labels.push(String::new());
-                    entry_desc_lines.push(vec![]);
-                    entry_summary_lines.push(vec![]);
-                    entry_fields.push(vec![]);
-                    entry_is_header.push(false);
-                    entry_dimmed.push(false);
-                    entry_indent.push(0);
-                    entry_data_indices.push(None);
-                    entry_group_keys.push(None);
-                    entry_badge_text.push(String::new());
-                    entry_badge_color.push(None);
+                    notice = Some(format!("Error: {msg}"));
                 }
             }
             ExtensionsTab::Marketplace => {
@@ -3198,10 +3203,16 @@ pub fn render_extensions_modal(
                             if !fuzzy_matches(&plugin.name, state.picker_state.query()) {
                                 continue;
                             }
-                            let status_label = match plugin.install_status.as_str() {
-                                "installed" => "[installed]",
-                                "update_available" => "[update available]",
-                                _ => "",
+                            let (status, badge, color) = match plugin.install_status.as_str() {
+                                "installed" => {
+                                    ("installed", "[installed]", Some(theme.accent_success))
+                                }
+                                "update_available" => (
+                                    "update available",
+                                    "[update available]",
+                                    Some(theme.warning),
+                                ),
+                                other => (other, "", None),
                             };
                             entry_labels.push(plugin.name.clone());
                             let right = match (plugin.version.as_deref(), plugin.author.as_deref())
@@ -3256,7 +3267,7 @@ pub fn render_extensions_modal(
                                 }
                             }
                             if plugin.install_status != "not_installed" {
-                                fields.push(("status".to_string(), plugin.install_status.clone()));
+                                fields.push(("status".to_string(), status.to_owned()));
                                 if let Some(ref iv) = plugin.installed_version {
                                     fields.push(("installed".to_string(), iv.clone()));
                                 }
@@ -3267,27 +3278,12 @@ pub fn render_extensions_modal(
                             entry_indent.push(1);
                             entry_data_indices.push(Some(si));
                             entry_group_keys.push(None);
-                            entry_badge_text.push(status_label.to_string());
-                            entry_badge_color.push(match plugin.install_status.as_str() {
-                                "installed" => Some(theme.accent_success),
-                                "update_available" => Some(theme.warning),
-                                _ => None,
-                            });
+                            entry_badge_text.push(badge.to_string());
+                            entry_badge_color.push(color);
                         }
                     }
                 } else if let TabDataState::Error(ref msg) = state.marketplace_data {
-                    entry_labels.push(format!("Error: {}", msg));
-                    entry_right_labels.push(String::new());
-                    entry_desc_lines.push(vec![]);
-                    entry_summary_lines.push(vec![]);
-                    entry_fields.push(vec![]);
-                    entry_is_header.push(false);
-                    entry_dimmed.push(false);
-                    entry_indent.push(0);
-                    entry_data_indices.push(None);
-                    entry_group_keys.push(None);
-                    entry_badge_text.push(String::new());
-                    entry_badge_color.push(None);
+                    notice = Some(format!("Error: {msg}"));
                 }
             }
             ExtensionsTab::McpServers => {
@@ -3432,18 +3428,7 @@ pub fn render_extensions_modal(
                         }
                     }
                 } else if let TabDataState::Error(ref msg) = state.mcps_data {
-                    entry_labels.push(format!("Error: {}", msg));
-                    entry_right_labels.push(String::new());
-                    entry_desc_lines.push(vec![]);
-                    entry_summary_lines.push(vec![]);
-                    entry_fields.push(vec![]);
-                    entry_is_header.push(false);
-                    entry_dimmed.push(false);
-                    entry_indent.push(0);
-                    entry_data_indices.push(None);
-                    entry_group_keys.push(None);
-                    entry_badge_text.push(String::new());
-                    entry_badge_color.push(None);
+                    notice = Some(format!("Error: {msg}"));
                 }
             }
         }
@@ -3495,7 +3480,10 @@ pub fn render_extensions_modal(
         .collect();
 
     // Build non_selectable mask (MCP section labels are not focusable rows).
-    let non_selectable = build_entry_non_selectable(&entry_is_header, &entry_group_keys);
+    let mut non_selectable = build_entry_non_selectable(&entry_is_header, &entry_group_keys);
+    if notice.is_some() {
+        non_selectable.fill(true);
+    }
     let non_selectable_clickable = build_entry_non_selectable_clickable(&entry_group_keys);
 
     // Min-clamp and skip rows marked non-selectable for this frame's footer and highlight
@@ -3516,8 +3504,8 @@ pub fn render_extensions_modal(
         selected,
     );
 
-    // Build owned labels for dynamic action-key shortcuts so we can borrow from them without leaking memory
-    // Each entry is `(original_index, label)` so the shortcut `id` stays aligned with `action_keys` even when some keys have no display string
+    // Keep original indices so filtered actions still dispatch the correct key.
+    let selected_index = data_index_at(&entry_data_indices, selected);
     let action_labels: Vec<(usize, String)> = action_keys
         .iter()
         .enumerate()
@@ -3527,21 +3515,36 @@ pub fn render_extensions_modal(
                 return None;
             }
             // Don't advertise actions the selection will refuse; the keys still answer with the refusal if pressed
-            let suppressed = match ch {
-                ' ' => {
-                    selected_hook_policy_enforced_at(
-                        state,
-                        &entry_data_indices,
-                        &entry_group_keys,
-                        selected,
-                    ) || selected_mcp_policy_blocked_at(state, &entry_data_indices, selected)
+            let suppressed = match (state.active_tab, ch) {
+                (ExtensionsTab::Plugins, 'u' | 'x') | (ExtensionsTab::McpServers, 'i') => {
+                    selected_index.is_none()
                 }
-                'x' => !selected_hook_source_removable_at(
-                    state,
-                    &entry_data_indices,
-                    &entry_group_keys,
-                    selected,
-                ),
+                (ExtensionsTab::McpServers, 'x') => match &state.mcps_data {
+                    TabDataState::Loaded(servers) => !selected_index
+                        .and_then(|i| servers.get(i))
+                        .is_some_and(crate::views::mcps_modal::is_removable),
+                    _ => true,
+                },
+                (_, ' ') => {
+                    selected_index.is_none()
+                        || selected_hook_policy_enforced_at(
+                            state,
+                            &entry_data_indices,
+                            &entry_group_keys,
+                            selected,
+                        )
+                        || selected_mcp_policy_blocked_at(state, &entry_data_indices, selected)
+                }
+                (ExtensionsTab::Hooks, 'x') => {
+                    (selected_index.is_none()
+                        && !entry_group_keys.get(selected).is_some_and(Option::is_some))
+                        || !selected_hook_source_removable_at(
+                            state,
+                            &entry_data_indices,
+                            &entry_group_keys,
+                            selected,
+                        )
+                }
                 _ => false,
             } || marketplace_row
                 .as_ref()
@@ -3561,17 +3564,28 @@ pub fn render_extensions_modal(
         })
         .collect();
 
-    // Custom render is used because the dismissal keys ("any key") are multi-word and would not split
-    // correctly in the default Shortcut renderer. Connectors wait uses real clickable Shortcuts so
-    // hover/click match the rest of the modal chrome (`esc back` dismisses the overlay only).
-    let modal_msg_kind = match &state.modal_message {
-        Some(ModalMessage::Error(_) | ModalMessage::Info(_)) => Some(ModalMsgKind::Error),
-        Some(ModalMessage::Confirmation { .. }) => Some(ModalMsgKind::Confirm),
-        None if state.is_managed_connectors_wait() => Some(ModalMsgKind::ConnectorsWait),
-        None => None,
-    };
+    use modal_window::footer_key;
     let mut shortcuts: Vec<Shortcut<'_>> = Vec::new();
-    if matches!(modal_msg_kind, Some(ModalMsgKind::ConnectorsWait)) {
+    if let Some(message) = &state.modal_message {
+        if matches!(message, ModalMessage::Confirmation { .. }) {
+            shortcuts.push(Shortcut {
+                label: "y confirm",
+                clickable: true,
+                id: footer_key::YES,
+            });
+            shortcuts.push(Shortcut {
+                label: "Esc cancel",
+                clickable: true,
+                id: footer_key::ESC,
+            });
+        } else {
+            shortcuts.push(Shortcut {
+                label: "Esc back",
+                clickable: true,
+                id: footer_key::ESC,
+            });
+        }
+    } else if state.is_managed_connectors_wait() {
         // Same label and id as the list footer's refresh entry, so the binding cannot drift.
         if let Some(&(i, ref label)) = action_labels.iter().find(|&&(i, _)| {
             action_keys
@@ -3584,48 +3598,57 @@ pub fn render_extensions_modal(
                 id: 100 + i,
             });
         }
-        // Same non-clickable hint as the list footer; the painted URL is the mouse target.
         shortcuts.push(Shortcut {
             label: MCP_SERVERS_OPEN_CONNECTORS_FOOTER,
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: OPEN_CONNECTORS_SHORTCUT_ID,
         });
         shortcuts.push(Shortcut {
             label: "esc back",
             clickable: true,
             id: WAIT_BACK_SHORTCUT_ID,
         });
-    } else if modal_msg_kind.is_some() {
-        // Modal message overlay (error/confirmation) is rendered with its own dismissal hint in the footer below
-        // Leave the standard shortcuts list empty
+    } else if state.pending_action.is_some() {
+        shortcuts.push(Shortcut {
+            label: "Esc close",
+            clickable: true,
+            id: 99,
+        });
     } else if state.picker_state.search_active && state.input.is_none() && state.mcp_setup.is_none()
     {
-        // Search bar has focus: hide the shortcuts footer entirely so it doesn't compete visually with the typing cursor
-        // Hiding also stops typed letters appearing to map to advertised actions (they go into the query, not shortcuts)
-        // Input-mode is handled below; it owns its own footer.
-    } else if state.mcp_setup.is_some() {
         shortcuts.push(Shortcut {
-            label: "Enter save and authenticate",
-            clickable: false,
-            id: 0,
+            label: "Esc exit search",
+            clickable: true,
+            id: footer_key::ESC,
         });
+    } else if let Some(setup) = &state.mcp_setup {
+        shortcuts.extend([
+            Shortcut {
+                clickable: setup.selected > 0,
+                ..Shortcut::UP
+            },
+            Shortcut {
+                clickable: setup.selected + 1 < setup.field.options.len(),
+                ..Shortcut::DOWN
+            },
+        ]);
         shortcuts.push(Shortcut {
-            label: "↑/↓ select",
-            clickable: false,
-            id: 0,
+            label: "Enter save",
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         });
         shortcuts.push(Shortcut {
             label: "Esc cancel",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         });
     } else if let Some(ref input) = state.input {
         // "Add"/input mode: show the keys the input form actually handles
         // Tab is either path completion (single-field) or field navigation (multi-field)
         shortcuts.push(Shortcut {
             label: "Enter submit",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         });
         shortcuts.push(Shortcut {
             label: if input.is_multi_field() {
@@ -3633,13 +3656,13 @@ pub fn render_extensions_modal(
             } else {
                 "Tab complete"
             },
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::TAB,
         });
         shortcuts.push(Shortcut {
             label: "Esc cancel",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         });
     } else {
         // Tab/Shift+Tab cycles tabs (handled in picker.rs). Click on the hint cycles to the next tab only
@@ -3659,8 +3682,8 @@ pub fn render_extensions_modal(
         if state.active_tab == ExtensionsTab::McpServers {
             shortcuts.push(Shortcut {
                 label: MCP_SERVERS_OPEN_CONNECTORS_FOOTER,
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: OPEN_CONNECTORS_SHORTCUT_ID,
             });
         }
         // `e` / Shift+e / Enter still expands and collapses (handled by the picker's built-in expandable branch)
@@ -3677,111 +3700,9 @@ pub fn render_extensions_modal(
             .iter()
             .any(|&(ch, _)| ch == 'i');
         if !i_is_action_key {
-            modal_window::push_vim_nav_search_hint(
-                &mut shortcuts,
-                state.picker_state.search_active,
-            );
+            modal_window::push_vim_search_button(&mut shortcuts, state.picker_state.search_active);
         }
     }
-
-    // Render modal window chrome.
-    let modal_config = ModalWindowConfig {
-        // Empty title; the tab bar identifies the modal contents
-        title: "",
-        tabs: Some(&labels),
-        shortcuts: &shortcuts,
-        sizing: ModalSizing {
-            width_pct: 0.65,
-            max_width: 160,
-            min_width: 40,
-            v_margin: 3,
-            h_pad: 2,
-            v_pad: 2,
-            footer_lines: 2,
-        }
-        .with_compact(compact),
-        fold_info: None,
-    };
-    let Some(ModalContentArea {
-        content: content_area,
-        footer: footer_area,
-        inner_x,
-        inner_width,
-    }) =
-        modal_window::render_modal_window(buf, full_area, &mut state.window, &modal_config, &theme)
-    else {
-        // Too small to paint: leave the selection and entry caches unchanged together (see clamp comment above)
-        return;
-    };
-
-    // Commit the clamped selection now that paint will continue and entry maps will be published later this frame
-    state.picker_state.selected = selected;
-
-    // In input ("Add") mode the search bar, filter indicator, and divider are hidden so the bordered input form can own the full content area
-    // The search controls are irrelevant while the user is typing into a form, and the divider would float above the form awkwardly
-
-    let search_width = content_area.width;
-    if !in_input_mode {
-        // Search bar at top of content area.
-        let search_active_render = state.picker_state.search_active;
-        picker::render_picker_search_bar(
-            buf,
-            content_area.x,
-            content_area.y,
-            search_width,
-            &theme,
-            &state.picker_state,
-            search_active_render,
-            true, // show_search_hint
-            Some(theme.bg_base),
-        );
-    }
-
-    // Filter indicator (optional, right-aligned on search row).
-    if has_filter && !in_input_mode {
-        let rect = picker::render_filter_indicator(
-            buf,
-            content_area.x,
-            content_area.y,
-            search_width,
-            &theme,
-            filter.label(),
-            "f",
-            filter != StatusFilter::All,
-            state.picker_state.filter_hovered,
-        );
-        state.picker_state.filter_area = Some(rect);
-    } else {
-        state.picker_state.filter_area = None;
-    }
-
-    // Divider below search; spans full inner width (border to border)
-    // Suppressed in input mode (no search bar above to divide from).
-    let sep_y = content_area.y + 1;
-    if !in_input_mode && sep_y < content_area.y + content_area.height {
-        picker::render_divider(
-            buf,
-            inner_x,
-            sep_y,
-            inner_width,
-            &theme,
-            Some(theme.bg_base),
-        );
-    }
-
-    // In input mode the form takes the full content area (no search/divider chrome above)
-    // Otherwise entries start one row below the divider
-    let entries_start_y = if in_input_mode {
-        content_area.y
-    } else {
-        sep_y + 1
-    };
-    // Search-bar hit area: zero-rect in input mode so a click in that (now empty) row doesn't accidentally activate search underneath
-    let search_bar_rect = if in_input_mode {
-        Rect::default()
-    } else {
-        Rect::new(content_area.x, content_area.y, content_area.width, 1)
-    };
 
     // Underline the Managed section's last description line (the connectors URL) so it reads as a link
     let managed_section_key =
@@ -3819,7 +3740,7 @@ pub fn render_extensions_modal(
                     label: label.as_str(),
                     right_label: entry_right_labels.get(i).map(|s| s.as_str()).unwrap_or(""),
                     // Stays painted while the tab bar holds focus: row-scoped action keys still act on this row there
-                    selected: !state.picker_state.search_active && i == state.picker_state.selected,
+                    selected: !state.picker_state.search_active && i == selected,
                     expanded: is_expanded,
                     fields: field_slices.get(i).map(|s| s.as_slice()).unwrap_or(&[]),
                     description_lines: desc_line_refs.get(i).map(|s| s.as_slice()).unwrap_or(&[]),
@@ -3839,6 +3760,116 @@ pub fn render_extensions_modal(
         })
         .collect();
 
+    // Render modal window chrome.
+    let mut modal_config = ModalWindowConfig {
+        // Empty title; the tab bar identifies the modal contents
+        title: "",
+        tabs: Some(&labels),
+        shortcuts: &shortcuts,
+        sizing: ModalSizing {
+            width_pct: 0.65,
+            max_width: 160,
+            min_width: 40,
+            v_margin: 3.min(full_area.height.saturating_sub(16) / 2),
+            h_pad: 2,
+            v_pad: 2,
+            footer_lines: 2,
+        }
+        .with_compact(compact || full_area.width < 40)
+        .fit_picker(full_area, &shortcuts),
+        fold_info: None,
+    };
+    let show_notice = state.modal_message.is_none()
+        && !state.is_managed_connectors_wait()
+        && state.result_notice.is_some();
+    if show_notice {
+        modal_config.sizing.footer_lines += 1;
+    }
+    if let Some(setup) = &state.mcp_setup {
+        // Reserve the hint, separator, error line and room for wrapped tabs.
+        modal_config.sizing = modal_config
+            .sizing
+            .fit_body_rows(full_area, setup.field.options.len() + 6);
+    }
+    let full_area = if in_input_mode
+        || notice.is_some()
+        || state.modal_message.is_some()
+        || state.has_tab_wide_pending_overlay()
+        || state.is_managed_connectors_wait()
+        || matches!(state.picker_state.mode, picker::PickerMode::FullScreen)
+    {
+        full_area
+    } else {
+        picker::search_picker_area(full_area, &modal_config, &picker_entries)
+    };
+    let Some(ModalContentArea {
+        content: content_area,
+        footer: footer_area,
+        inner_x,
+        inner_width,
+    }) =
+        modal_window::render_modal_window(buf, full_area, &mut state.window, &modal_config, &theme)
+    else {
+        // Too small to paint: leave the selection and entry caches unchanged together (see clamp comment above)
+        return;
+    };
+
+    // Commit the clamped selection now that paint will continue and entry maps will be published later this frame
+    state.picker_state.selected = selected;
+
+    // In input ("Add") mode the search bar, filter indicator, and divider are hidden so the bordered input form can own the full content area
+    // The search controls are irrelevant while the user is typing into a form, and the divider would float above the form awkwardly
+
+    let search_bar_rect = state.picker_state.render_search_filter(
+        buf,
+        if in_input_mode {
+            Rect::default()
+        } else {
+            Rect::new(
+                content_area.x,
+                content_area.y,
+                content_area.width,
+                content_area.height.min(1),
+            )
+        },
+        &theme,
+        current_filter.map(|status| (status.label(), "f", status != StatusFilter::All)),
+    );
+    if !search_bar_rect.is_empty() {
+        picker::render_picker_search_bar(
+            buf,
+            search_bar_rect.x,
+            search_bar_rect.y,
+            search_bar_rect.width,
+            &theme,
+            &state.picker_state,
+            state.picker_state.search_active,
+            true,
+            Some(theme.bg_base),
+        );
+    }
+
+    // Divider below search; spans full inner width (border to border)
+    // Suppressed in input mode (no search bar above to divide from).
+    let sep_y = content_area.y + 1;
+    if !in_input_mode && sep_y < content_area.y + content_area.height {
+        picker::render_divider(
+            buf,
+            inner_x,
+            sep_y,
+            inner_width,
+            &theme,
+            Some(theme.bg_base),
+        );
+    }
+
+    // In input mode the form takes the full content area (no search/divider chrome above)
+    // Otherwise entries start one row below the divider
+    let entries_start_y = if in_input_mode {
+        content_area.y
+    } else {
+        sep_y + 1
+    };
     // Render entries into the area below the divider.
     let entries_area = Rect {
         x: content_area.x,
@@ -3851,8 +3882,18 @@ pub fn render_extensions_modal(
     // In input mode the entry list is intentionally empty (we skip the entry-builder loop above). That
     // message would mislead: there are no entries because we're showing a form, not because nothing
     // matched.
-    let (item_rects, entry_indices) = if in_input_mode {
-        // No picker render in input mode: clear any stale recorded link band.
+    let (item_rects, entry_indices) = if let Some(setup) = &state.mcp_setup {
+        state.picker_state.link_band = None;
+        render_mcp_setup_form(buf, entries_area, setup, previous_first, &theme)
+    } else if in_input_mode || notice.is_some() {
+        // A status message is not a selectable item or a link.
+        if let Some(message) = notice {
+            use ratatui::widgets::{Paragraph, Widget, Wrap};
+            Paragraph::new(message)
+                .style(theme.muted())
+                .wrap(Wrap { trim: true })
+                .render(entries_area, buf);
+        }
         state.picker_state.link_band = None;
         (Vec::new(), Vec::new())
     } else {
@@ -3890,64 +3931,40 @@ pub fn render_extensions_modal(
     state.entry_non_selectable_clickable = non_selectable_clickable;
 
     // Render input form overlay (when in input mode).
-    if let Some(ref setup) = state.mcp_setup {
-        let form_y = entries_start_y;
-        let form_height = entries_area.height;
-        if form_height > 0 {
-            let form_area = Rect::new(content_area.x, form_y, content_area.width, form_height);
-            render_mcp_setup_form(buf, form_area, setup, &theme);
-        }
-    } else if let Some(ref input) = state.input {
-        let form_y = entries_start_y;
-        let form_height = entries_area.height;
-        if form_height > 0 {
-            let form_area = Rect::new(content_area.x, form_y, content_area.width, form_height);
-            render_input_form(buf, form_area, input, &theme);
-        }
+    if let Some(input) = &state.input {
+        render_input_form(buf, entries_area, input, &theme);
     }
 
-    // Render the full-screen pending overlay when no specific entry is targeted
-    // AddSource is one: the new row doesn't exist yet, so there's no entry badge to show
-    // Covers the picker content with a centered spinner and message
-    if state.has_tab_wide_pending_overlay()
-        && let Some(popup_rect) = state.window.popup_area
-        && let Some(msg_area) = overlay_content_rect(
-            popup_rect,
-            popup_rect.y + popup_rect.height.saturating_sub(1),
-        )
-    {
-        let label = state.pending_action.as_deref().unwrap_or("Processing...");
-        let frames = crate::glyphs::braille_spinner_frames();
-        let frame_idx = (tick / SPINNER_DIVISOR) as usize % frames.len();
-        let display = format!("{} {label}", frames.get(frame_idx).copied().unwrap_or(""));
-        fill_overlay_content(buf, msg_area, &theme);
-        let text_style = Style::reset().fg(theme.accent_tool).bg(theme.bg_base);
-        let msg_y = msg_area.y + msg_area.height / 2;
-        let msg_x = msg_area.x + msg_area.width.saturating_sub(display.width() as u16) / 2;
-        buf.set_string(msg_x, msg_y, &display, text_style);
-    }
-
-    if let Some(popup_rect) = state.window.popup_area
-        && let Some(msg_area) = overlay_content_rect(popup_rect, footer_area.y)
+    let overlay = state
+        .window
+        .popup_area
+        .and_then(|popup| overlay_content_rect(popup, content_area.y, footer_area.y));
+    if let Some(msg_area) = overlay
         && let Some(wait) = state.active_managed_connectors_wait_mut()
     {
         crate::views::managed_connectors_wait::render_managed_connectors_wait(
             buf, msg_area, wait, &theme,
         );
     }
-    // Stop the overlay above the footer so the dismissal hint we render into the footer below
-    // stays visible. Applies to errors, info, and confirmations.
+    let pending_text;
     let overlay_text: Option<(&str, ratatui::style::Color)> = match &state.modal_message {
         Some(ModalMessage::Error(e)) => Some((e.as_str(), theme.accent_error)),
         Some(ModalMessage::Info(m)) => Some((m.as_str(), theme.text_secondary)),
         Some(ModalMessage::Confirmation { message, .. }) => {
             Some((message.as_str(), theme.accent_tool))
         }
+        None if state.has_tab_wide_pending_overlay() => {
+            let label = state.pending_action.as_deref().unwrap_or("Processing...");
+            let frames = crate::glyphs::braille_spinner_frames();
+            let frame_idx = (tick / SPINNER_DIVISOR) as usize % frames.len();
+            let frame = frames.get(frame_idx).copied().unwrap_or("");
+            pending_text = format!("{frame} {label}");
+            Some((pending_text.as_str(), theme.accent_tool))
+        }
         None => None,
     };
     if let Some((text, fg)) = overlay_text
-        && let Some(popup_rect) = state.window.popup_area
-        && let Some(msg_area) = overlay_content_rect(popup_rect, footer_area.y)
+        && let Some(msg_area) = overlay
     {
         fill_overlay_content(buf, msg_area, &theme);
         let text_style = Style::reset().fg(fg).bg(theme.bg_base);
@@ -3964,22 +3981,16 @@ pub fn render_extensions_modal(
         }
     }
 
-    // Custom render (not via Shortcut) is needed because dismissal keys ("any key") are multi-word.
-    if let Some(kind) = modal_msg_kind {
-        let segments: &[(&str, &str)] = match kind {
-            ModalMsgKind::Error => &[("any key", " back")],
-            ModalMsgKind::Confirm => &[("y", " confirm"), ("any other key", " cancel")],
-            ModalMsgKind::ConnectorsWait => &[],
-        };
-        if !segments.is_empty() {
-            render_footer_hint_segments(buf, footer_area, segments, &theme);
-        }
-    } else if let Some(ref n) = state.result_notice
-        && footer_area.height > 0
+    if show_notice
+        && let Some(notice) = &state.result_notice
+        && footer_area.height > 1
+        && state
+            .window
+            .shortcut_hits
+            .iter()
+            .all(|hit| hit.rect.y > footer_area.y)
     {
-        // Result status line (per-row and tab-wide): a non-covering success line in the footer so the list stays visible above it
-        // Auto-expires; the per-row case also gets a "✓" on its row
-        let text = n.message.lines().next().unwrap_or(n.message.as_str());
+        let text = notice.message.lines().next().unwrap_or(&notice.message);
         let avail = footer_area.width.saturating_sub(2) as usize;
         let shown: String = if UnicodeWidthStr::width(text) > avail {
             // Truncate by display width (file convention) so wide chars can't overflow the footer, then add an ellipsis
@@ -3998,11 +4009,7 @@ pub fn render_extensions_modal(
         } else {
             text.to_string()
         };
-        let y = footer_area.y + footer_area.height.saturating_sub(1);
-        // The shortcuts bar renders underneath this row and its keys are BOLD
-        // `set_string` only *merges* style, so `Style::default()` would leave that bold on any cell the message overwrites (partial-bold bleed)
-        // `Style::reset()` clears all existing modifiers first.
-        let clear_style = Style::reset().bg(theme.bg_base);
+        let y = footer_area.y;
         let text_style = Style::reset().fg(theme.accent_success).bg(theme.bg_base);
         // Centered like the footer hint segments and the covering overlay.
         let shown_x = footer_area.x
@@ -4010,24 +4017,28 @@ pub fn render_extensions_modal(
                 .width
                 .saturating_sub(UnicodeWidthStr::width(shown.as_str()) as u16)
                 / 2;
-        buf.set_string(
-            footer_area.x,
-            y,
-            " ".repeat(footer_area.width as usize),
-            clear_style,
-        );
         buf.set_string(shown_x, y, &shown, text_style);
     }
 }
 
-fn render_mcp_setup_form(buf: &mut Buffer, area: Rect, setup: &McpSetupFormState, theme: &Theme) {
-    if area.height < 6 || area.width < 20 {
-        return;
+fn render_mcp_setup_form(
+    buf: &mut Buffer,
+    area: Rect,
+    setup: &McpSetupFormState,
+    previous_first: Option<usize>,
+    theme: &Theme,
+) -> (Vec<Rect>, Vec<usize>) {
+    if area.height < 3 || area.width < 20 {
+        return (Vec::new(), Vec::new());
     }
     let h_inset: u16 = 2;
     let x = area.x + h_inset;
     let w = area.width.saturating_sub(h_inset * 2);
-    let rows = (setup.field.options.len() as u16).saturating_add(4);
+    // Reserve the error row even when empty so selecting a choice never moves the targets.
+    let header = area.height.saturating_sub(3).clamp(1, 3);
+    let rows = u16::try_from(setup.field.options.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(header + 1);
     let top = area.y + area.height.saturating_sub(rows) / 2;
     let title = format!("{} · {}", setup.server_name, setup.field.label);
     buf.set_string(
@@ -4039,18 +4050,34 @@ fn render_mcp_setup_form(buf: &mut Buffer, area: Rect, setup: &McpSetupFormState
             .bg(theme.bg_base)
             .add_modifier(Modifier::BOLD),
     );
-    let hint = "Save and authenticate";
-    buf.set_string(
-        x,
-        top.saturating_add(1),
-        hint,
-        Style::default().fg(theme.gray).bg(theme.bg_base),
-    );
-    for (idx, option) in setup.field.options.iter().enumerate() {
-        let y = top.saturating_add(3).saturating_add(idx as u16);
-        if y >= area.y + area.height {
-            break;
-        }
+    if header >= 2 {
+        buf.set_string(
+            x,
+            top + 1,
+            take_by_width("Save and authenticate", w as usize),
+            Style::default().fg(theme.gray).bg(theme.bg_base),
+        );
+    }
+    let visible = usize::from(area.height - header - 1);
+    let mut rects = Vec::new();
+    let mut indices = Vec::new();
+    // Keep a clicked option under the pointer until the selection leaves the viewport.
+    let start = previous_first
+        .unwrap_or(0)
+        .min(setup.field.options.len().saturating_sub(visible))
+        .min(setup.selected)
+        .max(setup.selected.saturating_add(1).saturating_sub(visible));
+    for (idx, option) in setup
+        .field
+        .options
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+    {
+        let y = top + header + (idx - start) as u16;
+        rects.push(Rect::new(x, y, w, 1));
+        indices.push(idx);
         let selected = idx == setup.selected;
         let marker = if selected { "❯" } else { " " };
         let label = format!("{marker} {}", option.label);
@@ -4065,7 +4092,7 @@ fn render_mcp_setup_form(buf: &mut Buffer, area: Rect, setup: &McpSetupFormState
         buf.set_string(x, y, take_by_width(&label, w as usize), style);
     }
     if let Some(ref err) = setup.error {
-        let y = area.y + area.height.saturating_sub(1);
+        let y = top + header + rects.len() as u16;
         buf.set_string(
             x,
             y,
@@ -4073,65 +4100,7 @@ fn render_mcp_setup_form(buf: &mut Buffer, area: Rect, setup: &McpSetupFormState
             Style::default().fg(theme.accent_error).bg(theme.bg_base),
         );
     }
-}
-
-/// Which full-window overlay owns the footer: a message (error/info/confirm) with its dismissal
-/// hint, or the connectors wait with its own shortcuts. Either one also suppresses the result notice.
-#[derive(Debug, Clone, Copy)]
-enum ModalMsgKind {
-    Error,
-    Confirm,
-    ConnectorsWait,
-}
-
-/// Render a centered list of (key, label) hint segments into the bottom row of `footer_area`, joined by `  |  ` separators.
-/// Mirrors the styling used by `modal_window::render_modal_shortcuts` so custom dismissal hints look the same as standard footer shortcuts.
-fn render_footer_hint_segments(
-    buf: &mut Buffer,
-    footer_area: Rect,
-    segments: &[(&str, &str)],
-    theme: &Theme,
-) {
-    if footer_area.width == 0 || footer_area.height == 0 || segments.is_empty() {
-        return;
-    }
-    let separator = "  |  ";
-    let sep_w = separator.width() as u16;
-
-    let mut total_w: u16 = 0;
-    for (i, (key, label)) in segments.iter().enumerate() {
-        if i > 0 {
-            total_w = total_w.saturating_add(sep_w);
-        }
-        total_w = total_w.saturating_add(key.width() as u16);
-        total_w = total_w.saturating_add(label.width() as u16);
-    }
-    if total_w == 0 || total_w > footer_area.width {
-        return;
-    }
-
-    let key_style = Style::default()
-        .fg(theme.text_secondary)
-        .bg(theme.bg_base)
-        .add_modifier(ratatui::style::Modifier::BOLD);
-    let label_style = Style::default().fg(theme.gray).bg(theme.bg_base);
-    let sep_style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
-
-    let mut x = footer_area.x + footer_area.width.saturating_sub(total_w) / 2;
-    let y = footer_area.y + footer_area.height.saturating_sub(1);
-    for (i, (key, label)) in segments.iter().enumerate() {
-        if i > 0 {
-            buf.set_string(x, y, separator, sep_style);
-            x += sep_w;
-        }
-        let kw = key.width() as u16;
-        buf.set_string(x, y, *key, key_style);
-        x += kw;
-        if !label.is_empty() {
-            buf.set_string(x, y, *label, label_style);
-            x += label.width() as u16;
-        }
-    }
+    (rects, indices)
 }
 
 /// Render an inline input form for commands that need arguments. Each field gets its own rounded
@@ -4145,14 +4114,15 @@ fn render_input_form(buf: &mut Buffer, area: Rect, input: &ModalInput, theme: &T
     // Per field: 1 label row + 3 rows for the bordered input (top border + content + bottom border)
     let field_count = input.fields().len() as u16;
     const ROWS_PER_FIELD: u16 = 4;
-    let separators = field_count.saturating_sub(1); // 1 blank row between fields
-    let form_rows = field_count * ROWS_PER_FIELD + separators;
-    // Reserve room for an inline error row when present (1 spacer + 1 line).
-    let error_rows: u16 = if input.error.is_some() { 2 } else { 0 };
-    let total_rows = form_rows + error_rows;
-
-    // Center vertically within the available area.
-    let form_top = area.y + area.height.saturating_sub(total_rows) / 2;
+    // Validation must not move the cursor or switch between bordered and compact fields.
+    let separators = field_count.saturating_sub(1);
+    let compact = field_count * ROWS_PER_FIELD + separators > area.height;
+    let field_height = if compact { 1 } else { 3 };
+    let field_rows = field_count * (field_height + 1);
+    let gap = u16::from(field_rows + separators <= area.height);
+    let spare = area.height.saturating_sub(field_rows + gap * separators);
+    let form_top = area.y + spare / 2;
+    let error_style = Style::default().fg(theme.accent_error).bg(theme.bg_base);
     // Horizontal inset so the bordered box doesn't sit flush against the outer modal border
     let h_inset: u16 = 2;
     let box_x = area.x + h_inset;
@@ -4190,29 +4160,47 @@ fn render_input_form(buf: &mut Buffer, area: Rect, input: &ModalInput, theme: &T
         } else {
             label_dim_style
         };
-        buf.set_string(label_x, cur_y, field.label(), ls);
+        // In an exact fit the required-field message includes the label itself.
+        if spare == 0
+            && field.required()
+            && field.text().trim().is_empty()
+            && let Some(err) = &input.error
+        {
+            buf.set_string(
+                label_x,
+                cur_y,
+                crate::render::line_utils::truncate_str(err, box_w as usize),
+                error_style,
+            );
+        } else {
+            buf.set_stringn(label_x, cur_y, field.label(), box_w as usize, ls);
+        }
         cur_y += 1;
 
-        // Rows 2-4: Rounded border around the single-line input.
-        // Need at least 3 rows to fit top/content/bottom borders.
+        // Drop the box before dropping the focused field on short screens.
         let remaining = (area.y + area.height).saturating_sub(cur_y);
-        if remaining < 3 {
+        if remaining < field_height {
             break;
         }
-        let box_rect = Rect::new(box_x, cur_y, box_w, 3);
-        let border_color = if is_focused {
-            theme.prompt_border_active
+        let box_rect = Rect::new(box_x, cur_y, box_w, field_height);
+        let inner = if compact {
+            box_rect
         } else {
-            theme.prompt_border
+            let border_color = if is_focused {
+                theme.prompt_border_active
+            } else {
+                theme.prompt_border
+            };
+            let border_style = Style::default().fg(border_color).bg(theme.bg_base);
+            let block = ratatui::widgets::Block::default()
+                .borders(ratatui::widgets::Borders::ALL)
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(border_style)
+                .style(Style::default().bg(theme.bg_base));
+            let inner = block.inner(box_rect);
+            ratatui::widgets::Widget::render(block, box_rect, buf);
+            inner
         };
-        let border_style = Style::default().fg(border_color).bg(theme.bg_base);
-        let block = ratatui::widgets::Block::default()
-            .borders(ratatui::widgets::Borders::ALL)
-            .border_type(ratatui::widgets::BorderType::Rounded)
-            .border_style(border_style)
-            .style(Style::default().bg(theme.bg_base));
-        let inner = block.inner(box_rect);
-        ratatui::widgets::Widget::render(block, box_rect, buf);
 
         // Content row: the prompt prefix, then the input text or placeholder
         // Pad 1 cell from the left side of the bordered inner area.
@@ -4228,7 +4216,7 @@ fn render_input_form(buf: &mut Buffer, area: Rect, input: &ModalInput, theme: &T
             // Placeholder only renders when the field is NOT focused
             // This matches the prompt widget convention so the cursor isn't overlapping placeholder text on the active row
             if !is_focused && let Some(ph) = field.placeholder() {
-                let display: String = take_by_width(ph, max_text_w);
+                let display = crate::render::line_utils::truncate_str(ph, max_text_w);
                 buf.set_string(text_x, content_y, &display, placeholder_style);
             }
             if is_focused && let Some(cell) = buf.cell_mut((text_x, content_y)) {
@@ -4252,27 +4240,24 @@ fn render_input_form(buf: &mut Buffer, area: Rect, input: &ModalInput, theme: &T
             }
         }
 
-        cur_y += 3; // top border + content + bottom border
+        cur_y += field_height;
 
-        // Blank separator between fields (skip after last field).
         if fi + 1 < input.fields().len() {
-            cur_y += 1;
+            cur_y += gap;
         }
     }
 
-    // Inline error message below the form (outside the field borders).
-    if let Some(ref err) = input.error {
-        cur_y += 1;
-        if cur_y < area.y + area.height {
-            let error_style = Style::default().fg(theme.accent_error).bg(theme.bg_base);
-            let display = take_by_width(err, box_w.saturating_sub(2) as usize);
-            buf.set_string(label_x, cur_y, &display, error_style);
-        }
+    if spare > 0
+        && let Some(err) = &input.error
+    {
+        let error_y = cur_y.saturating_add(1).min(area.bottom() - 1);
+        let display = crate::render::line_utils::truncate_str(err, box_w as usize);
+        buf.set_string(label_x, error_y, display, error_style);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
 
@@ -5304,6 +5289,48 @@ mod tests {
     }
 
     #[test]
+    fn extension_notice_wraps_without_creating_an_actionable_row() {
+        let area = Rect::new(0, 0, 36, 12);
+        let mut buf = Buffer::empty(area);
+        let mut s = ExtensionsModalState::new(ExtensionsTab::Skills);
+        s.skills_data = TabDataState::Loaded(vec![make_skill("alpha", "a")]);
+        render_extensions_modal(&mut buf, area, &mut s, None, false, 0);
+        assert!(
+            !s.picker_state
+                .hit_areas
+                .as_ref()
+                .unwrap()
+                .item_rects
+                .is_empty()
+        );
+        s.skills_data = TabDataState::Error("Service unavailable. Please retry.".into());
+        render_extensions_modal(&mut buf, area, &mut s, None, false, 0);
+        assert_eq!(buffer_count(&buf, "Please retry."), 1);
+        assert!(
+            s.picker_state
+                .hit_areas
+                .as_ref()
+                .unwrap()
+                .item_rects
+                .is_empty()
+        );
+        assert!(s.entry_labels_cache.is_empty());
+        s.active_tab = ExtensionsTab::Workflows;
+        s.workflows_data = TabDataState::Loaded(vec![]);
+        render_extensions_modal(&mut buf, area, &mut s, None, false, 0);
+        assert_eq!(s.entry_non_selectable, [true]);
+        assert_eq!(buffer_count(&buf, "one!"), 1);
+        assert!(
+            s.picker_state
+                .hit_areas
+                .as_ref()
+                .unwrap()
+                .item_rects
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn workflows_tab_loading_shows_spinner_not_placeholder() {
         // `ExtensionsModalState::new` starts `workflows_data` at Loading.
         let mut state = ExtensionsModalState::new(ExtensionsTab::Workflows);
@@ -5714,7 +5741,7 @@ mod tests {
         )
     }
 
-    fn mcp_add_input() -> ModalInput {
+    pub(crate) fn mcp_add_input() -> ModalInput {
         // Field order matches `extensions_action_keys`: URL first, Name second.
         ModalInput::from_specs(
             "mcp_add".into(),
@@ -7558,8 +7585,8 @@ mod tests {
             .collect();
         assert_eq!(
             clickable,
-            [true, false, true],
-            "refresh and esc back take clicks; the ctrl-o hint is display only"
+            [true, true, true],
+            "refresh, open and back accept clicks"
         );
         let underlined: Vec<(u16, u16)> = (0..area.height)
             .flat_map(|y| (0..area.width).map(move |x| (x, y)))
@@ -8020,3 +8047,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "extensions_footer_tests.rs"]
+mod extensions_footer_tests;

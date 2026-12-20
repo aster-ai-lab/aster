@@ -169,6 +169,19 @@ impl AgentView {
     fn card_esc_hint(&self) -> HintItem {
         HintItem::new(key!(Esc), self.card_esc().map_or("back", EscStep::label))
     }
+    fn question_enter_label(qv: &crate::views::question_view::QuestionViewState) -> &'static str {
+        use crate::views::question_view::QuestionFocus;
+        let editing = qv.focus == QuestionFocus::InputMode;
+        if !editing && qv.is_on_freeform_row() {
+            "edit"
+        } else if qv.active_tab >= qv.questions.len().saturating_sub(1) {
+            "submit"
+        } else if editing {
+            "next"
+        } else {
+            "select"
+        }
+    }
     /// Shortcut hints for an open `ask_user_question` card.
     fn question_shortcut_hints(
         &self,
@@ -185,7 +198,12 @@ impl AgentView {
                     esc,
                 ]
             }
-            QuestionFocus::InputMode => vec![HintItem::new(key!(Enter), "submit"), esc],
+            QuestionFocus::InputMode => {
+                vec![
+                    esc,
+                    HintItem::new(key!(Enter), Self::question_enter_label(qv)),
+                ]
+            }
             QuestionFocus::Navigation if qv.is_prompt_blocked() => {
                 vec![HintItem::new(key!(Tab), "next answer"), esc]
             }
@@ -452,6 +470,7 @@ impl AgentView {
             self.parked_card()
                 .map_or_else(agent::prompt_focus_hint, BlockingCard::focus_hint),
             &self.prompt,
+            self.prompt_input_mode,
             registry,
             is_editing,
             fold_label,
@@ -513,7 +532,17 @@ impl AgentView {
             if !self.in_dashboard_overlay
                 && let Some(def) = registry.find(ActionId::CommandPalette)
             {
-                hints.push(HintItem::new(def.default_key, def.label));
+                let commands = HintItem::new(def.default_key, def.label);
+                // Keep the mouse target stable when the running turn loses its cancel
+                // hint. The two-slot compact bar still prioritizes cancellation.
+                if self.last_terminal_size.0 >= 80
+                    && !self.prompt.can_send()
+                    && self.visible_queue_is_empty()
+                {
+                    hints.insert(hints.len().min(1), commands);
+                } else {
+                    hints.push(commands);
+                }
             }
         }
         if self.in_dashboard_overlay {
@@ -558,12 +587,23 @@ impl AgentView {
         qv: &crate::views::question_view::QuestionViewState,
         hint_style: Style,
         hint_key: Style,
+        width: u16,
     ) -> Vec<Span<'static>> {
         let mut left_spans: Vec<Span<'static>> = Vec::new();
+        let mut remaining = usize::from(width);
         if qv.questions.len() > 1 {
             let theme = Theme::current();
             let counter = format!("[{}/{}] ", qv.active_tab + 1, qv.questions.len());
+            if counter.len() > remaining {
+                return left_spans;
+            }
+            remaining -= counter.len();
             left_spans.push(Span::styled(counter, hint_style));
+            let dots_width = qv.questions.len() * 2 + 1;
+            if dots_width > remaining {
+                return left_spans;
+            }
+            remaining -= dots_width;
             let answered_style = Style::default().fg(theme.accent_success);
             for i in 0..qv.questions.len() {
                 let is_answered = qv
@@ -591,17 +631,27 @@ impl AgentView {
             }
             left_spans.push(Span::styled(" ", hint_style));
         }
-        left_spans.push(Span::styled("\u{2191}/\u{2193}", hint_key));
-        left_spans.push(Span::styled(" navigate", hint_style));
-        if qv.questions.len() > 1 {
-            left_spans.push(Span::styled(" \u{b7} ", hint_style));
-            left_spans.push(Span::styled("\u{2190}/\u{2192}", hint_key));
-            left_spans.push(Span::styled(" question", hint_style));
+        if qv.focus == crate::views::question_view::QuestionFocus::InputMode {
+            return left_spans;
         }
-        if !qv.is_prompt_blocked() {
-            left_spans.push(Span::styled(" \u{b7} ", hint_style));
-            left_spans.push(Span::styled("y", hint_key));
-            left_spans.push(Span::styled(" copy", hint_style));
+        for (separator, key, label, show) in [
+            ("", "↑/↓", " navigate", true),
+            (" · ", "←/→", " question", qv.questions.len() > 1),
+            (" · ", "y", " copy", !qv.is_prompt_blocked()),
+        ] {
+            if !show {
+                continue;
+            }
+            let separator = Span::styled(separator, hint_style);
+            let key = Span::styled(key, hint_key);
+            let needed = separator.width() + key.width() + label.len();
+            if needed > remaining {
+                break;
+            }
+            remaining -= needed;
+            left_spans.push(separator);
+            left_spans.push(key);
+            left_spans.push(Span::styled(label, hint_style));
         }
         left_spans
     }
@@ -789,11 +839,23 @@ impl AgentView {
         } else {
             None
         };
-        let mode_placeholder = if let Some(placeholder) = self
+        let shell_blocked =
+            self.prompt_input_mode == super::PromptInputMode::Bash && crate::app::aster_active();
+        let mode_placeholder = if shell_blocked {
+            Some("No shell here")
+        } else if let Some(placeholder) = self
             .prompt_input_mode
             .placeholder_override(self.multiline_mode)
+            .or(self.prompt_input_mode.prompt_info_override())
         {
-            Some(placeholder)
+            // Leave room for the outer gutters, prompt prefix and caret.
+            if placeholder.width() + 8 <= usize::from(area.width) {
+                Some(placeholder)
+            } else if self.prompt_input_mode == super::PromptInputMode::Remember {
+                Some("Memory note")
+            } else {
+                Some("Command")
+            }
         } else if casual_commenting
             || self
                 .plan_approval_view
@@ -880,6 +942,16 @@ impl AgentView {
         } else {
             banner_height
         };
+        // Drop the hint before reserving its row when Enter no longer sends the queue head.
+        if self.ephemeral_tip.current_key() == Some(crate::tips::send_now::SEND_NOW_TIP_KEY)
+            && (!self.can_send_now()
+                || !self.held_queue_top_sendable()
+                || !matches!(self.prompt_mode, PromptMode::Normal)
+                || !self.prompt.text().trim().is_empty())
+        {
+            self.ephemeral_tip
+                .clear(crate::tips::send_now::SEND_NOW_TIP_KEY);
+        }
         let tip_row_visible =
             self.ephemeral_tip_renderable(area.height) && self.ephemeral_tip.is_active();
         let banner_height = banner_height.max(u16::from(tip_row_visible));
@@ -994,11 +1066,12 @@ impl AgentView {
         } else {
             self.freeform_editor_h(inner_width, inline_prompt_max, &question_input_style)
         };
-        let is_permission_followup = self.permission_queue.front().is_some_and(|p| {
-            p.focus == crate::views::permission_view::PermissionFocus::FollowupInput
-        });
+        let expand_followup = self
+            .permission_queue
+            .front()
+            .is_some_and(|p| p.followup_can_expand());
         let perm_inline_prompt_max = ((area.height as u32) / 3).clamp(3, 15) as u16;
-        let perm_inline_prompt_h: u16 = if permission_view_h > 0 && is_permission_followup {
+        let perm_inline_prompt_h: u16 = if permission_view_h > 0 && expand_followup {
             let style = PromptStyle {
                 focused: true,
                 show_prefix: false,
@@ -1028,7 +1101,7 @@ impl AgentView {
         };
         let question_footer_h: u16 = if question_view_h > 0 { 3 } else { 0 };
         let prompt_height = if permission_view_h > 0 {
-            if is_permission_followup && perm_inline_prompt_h > 1 {
+            if expand_followup && perm_inline_prompt_h > 1 {
                 permission_view_h + perm_inline_prompt_h.saturating_sub(1)
             } else {
                 permission_view_h
@@ -1200,21 +1273,76 @@ impl AgentView {
             dock_height,
             prompt_gap,
             voice_recording_height,
-            shortcuts_height: 1,
+            shortcuts_height: u16::from(self.active_modal.is_none()),
             status_line_height: status_line.height(),
             compact: compact_viewport,
         };
+        let mut prioritize_question = false;
+        let mut question_footer_h = question_footer_h;
         if question_view_h > 0 {
-            layout_params.prompt_height =
-                prompt_height.min(AgentViewLayout::rows_available_for_prompt(layout_params));
+            let available = AgentViewLayout::rows_available_for_prompt(layout_params);
+            layout_params.prompt_height = prompt_height.min(available);
+            if prompt_height > available
+                && let Some(qv) = &self.question_view
+                && let Some(question) = qv.questions.get(qv.active_tab)
+            {
+                // Keep one selectable option above the fixed freeform row. Sacrifice
+                // footer padding before borrowing space from the background panes.
+                let chrome = crate::views::question_view::chrome_height(
+                    question,
+                    overlay_content_w,
+                    qv.focused_preview(),
+                    qv.fullscreen,
+                    qv.cached_desc_cap,
+                    qv.cached_preview_cap,
+                );
+                let sticky = u16::from(!is_question_input_mode && !qv.no_freeform);
+                let minimum = chrome
+                    .saturating_add(sticky + 1)
+                    .saturating_add(question_prompt_body_h);
+                if available < minimum.saturating_add(question_footer_h) {
+                    question_footer_h = 1;
+                    let needed = minimum
+                        .saturating_add(question_footer_h)
+                        .min(prompt_height.saturating_sub(2));
+                    prioritize_question = needed > available;
+                    layout_params.prompt_height = available.max(needed);
+                }
+            }
         }
-        let mut layout = if elicitation_view_h > 0
-            && elicitation_view_h > AgentViewLayout::rows_available_for_prompt(layout_params)
+        let mut layout = if prioritize_question
+            || permission_view_h
+                .max(elicitation_view_h)
+                .max(cancel_turn_view_h)
+                > AgentViewLayout::rows_available_for_prompt(layout_params)
         {
             AgentViewLayout::compute_for_elicitation(layout_params)
         } else {
             AgentViewLayout::compute(layout_params)
         };
+        let viewer_height = |layout: &AgentViewLayout| {
+            let bottom = if layout.turn_status.height > 0 {
+                layout.turn_status.y
+            } else if layout.voice_recording.height > 0 {
+                layout.voice_recording.y
+            } else {
+                layout.prompt.y
+            };
+            bottom.saturating_sub(area.y)
+        };
+        // A wrapping draft or restored prompt can otherwise push the entire
+        // plan off screen. Let the textarea scroll within the remaining rows.
+        if self.line_viewer.as_ref().is_some_and(|v| v.show_footer())
+            && layout_params.prompt_height > 1
+        {
+            use crate::views::file_search::line_viewer::PLAN_VIEWER_MIN_HEIGHT;
+            let deficit = PLAN_VIEWER_MIN_HEIGHT.saturating_sub(viewer_height(&layout));
+            if deficit > 0 {
+                layout_params.prompt_height =
+                    layout_params.prompt_height.saturating_sub(deficit).max(1);
+                layout = AgentViewLayout::compute(layout_params);
+            }
+        }
         let search_active =
             self.scrollback_search.is_some() && self.active_pane == AgentPane::Scrollback;
         let search_reserved_rows =
@@ -1690,6 +1818,7 @@ impl AgentView {
                 }
                 let query = search.query();
                 let counter = match search.current_index() {
+                    _ if search.is_searching() => Some("searching…".to_string()),
                     Some(i) => Some(format!("{}/{}", i + 1, search.match_count())),
                     None if search.has_error() => Some("bad pattern".to_string()),
                     None if !query.is_empty() => Some("no matches".to_string()),
@@ -1790,12 +1919,16 @@ impl AgentView {
                 self.drag_selection.is_some() || self.block_drag_selection.is_some();
             if !any_drag_active
                 && !overlay_focused
-                && let Some(ref selection_box) = sb_output.selection_box
+                && let Some(mut selection_box) = sb_output.selection_box
             {
+                // Corners and their buttons use the rows just outside the selected entry.
+                selection_box.top_clipped |= selection_box.inner_area.y <= layout.scrollback.y;
+                selection_box.bottom_clipped |=
+                    selection_box.inner_area.bottom() >= layout.scrollback.bottom();
                 selection_box.render(buf);
                 self.render_selection_buttons(
                     buf,
-                    selection_box,
+                    &selection_box,
                     sb_output.selected_entry_area,
                     &theme,
                 );
@@ -1891,10 +2024,21 @@ impl AgentView {
             }
         }
         let indicator_center_x = layout.scrollback.x + layout.scrollback.width / 2;
+        // Without a separator the next row belongs to the composer. Keep the
+        // entire three-cell target in an empty part of the history margin.
+        let mut follow_x = indicator_center_x;
+        if follow_indicator_y == Some(layout.prompt.y) && !layout.prompt.is_empty() {
+            let history = layout.scrollback_content;
+            follow_x = history.x.saturating_add(1);
+            follow_indicator_y = (history.y..history.bottom()).rev().find(|&y| {
+                history.width >= 3
+                    && (history.x..history.x + 3).all(|x| buf[(x, y)].symbol() == " ")
+            });
+        }
         draw_scroll_arrow(
             buf,
             &theme,
-            indicator_center_x,
+            follow_x,
             follow_indicator_y,
             "▼",
             &mut self.hit_follow_indicator,
@@ -1907,29 +2051,13 @@ impl AgentView {
             "▲",
             &mut self.hit_response_top_indicator,
         );
-        if let Some(msg) = self.active_toast_message() {
-            let sb = layout.scrollback;
-            if let Some(toast_text) = fit_toast_text(msg, sb.width) {
-                let w = toast_text.chars().count() as u16;
-                if sb.height > 0 {
-                    let x = sb.right().saturating_sub(w + 1);
-                    let y = sb.bottom().saturating_sub(1);
-                    for (i, ch) in toast_text.chars().enumerate() {
-                        if let Some(cell) = buf.cell_mut((x + i as u16, y)) {
-                            cell.set_char(ch);
-                            cell.fg = theme.accent_user;
-                            cell.bg = theme.bg_base;
-                            cell.modifier = ratatui::prelude::Modifier::BOLD;
-                        }
-                    }
-                    self.frame_occluder_rects.push(Rect {
-                        x,
-                        y,
-                        width: w,
-                        height: 1,
-                    });
-                }
-            }
+        if !matches!(
+            self.active_modal,
+            Some(crate::views::modal::ActiveModal::Settings { .. })
+        ) && let Some(msg) = self.active_toast_message()
+            && let Some(rect) = draw_toast(buf, layout.scrollback, msg, &theme)
+        {
+            self.frame_occluder_rects.push(rect);
         }
         if tasks_height > 0 {
             let bg_focused = self.active_pane == ActivePane::Tasks && !overlay_focused;
@@ -1953,6 +2081,9 @@ impl AgentView {
             )
             .and_then(|sel| sel.close_button_rect());
             self.hit_bg_close.set(close_rect);
+        } else {
+            self.hit_bg_close.clear();
+            self.tasks.clear_button_rects();
         }
         if todo_height > 0 {
             let todo_focused = self.active_pane == ActivePane::Todo && !overlay_focused;
@@ -1971,6 +2102,7 @@ impl AgentView {
         } else {
             self.hit_todo_close.clear();
         }
+        let mut queue_rendered = false;
         if queue_height > 0 {
             let queue_focused = self.active_pane == ActivePane::Queue && !overlay_focused;
             self.queue.render(
@@ -1981,6 +2113,7 @@ impl AgentView {
                 Some(layout.scrollback),
                 self.can_send_now(),
             );
+            queue_rendered = true;
             let close_rect = agent::render_todo_chrome_with_close_label(
                 buf,
                 layout.queue,
@@ -2013,7 +2146,11 @@ impl AgentView {
                     Some(layout.scrollback),
                     self.can_send_now(),
                 );
+                queue_rendered = true;
             }
+        }
+        if !queue_rendered {
+            self.queue.clear_action_buttons();
         }
         self.last_btw_selection_model = ResolvedSelectionModel::default();
         self.last_btw_area = Rect::default();
@@ -2135,7 +2272,6 @@ impl AgentView {
             if activity != self.last_activity {
                 self.last_activity = activity.clone();
             }
-            self.hit_plan_approval_status.clear();
             if let Some(ref pav) = self.plan_approval_view {
                 let diamond_color = crate::views::turn_status::pending_diamond_color(
                     &theme,
@@ -2151,6 +2287,15 @@ impl AgentView {
                 };
                 let status_label =
                     crate::views::plan_approval_view::plan_approval_status_label(pav.has_plan);
+                let status_label = if status_label.len() + 2 <= usize::from(turn_area.width) {
+                    status_label
+                } else if !pav.has_plan {
+                    "No plan"
+                } else if turn_area.width >= 15 {
+                    "Plan approval"
+                } else {
+                    "Review"
+                };
                 let spans = vec![
                     Span::styled(
                         format!("{} ", crate::glyphs::diamond_filled()),
@@ -2175,6 +2320,7 @@ impl AgentView {
                 self.hit_bg_button.rect = None;
                 self.hit_watching_cue.rect = None;
             } else {
+                self.hit_plan_approval_status.clear();
                 let has_running_execute = self.surface() == ViewSurface::Root
                     && wake_display_state.is_none()
                     && self
@@ -2335,11 +2481,8 @@ impl AgentView {
                     crate::tips::render::HINT_INSET,
                 );
             }
-            if !announcement_banner_owns_slot
-                && tip_row_visible
-                && let Some(line) = self.ephemeral_tip.line()
-            {
-                crate::tips::render::render_ephemeral_tip(layout.banner, buf, line);
+            if !announcement_banner_owns_slot && tip_row_visible {
+                crate::tips::render::render_active_tip(layout.banner, buf, &self.ephemeral_tip);
             }
         }
         self.draw_plugin_cta(buf, layout.plugin_cta, &theme);
@@ -2490,8 +2633,18 @@ impl AgentView {
             }
         };
         let info = if let Some(label) = self.prompt_input_mode.prompt_info_override() {
+            let label = if shell_blocked {
+                if self.prompt.text().is_empty() {
+                    "Esc to exit"
+                } else {
+                    "Shell unavailable"
+                }
+            } else {
+                label
+            };
+            let fits = label.width() + telemetry.width() + 4 <= usize::from(layout.prompt.width);
             PromptInfo {
-                telemetry: Some(&telemetry),
+                telemetry: fits.then_some(telemetry.as_str()),
                 model_name: label,
                 flags: &[],
                 multiline: false,
@@ -2505,7 +2658,9 @@ impl AgentView {
         let mut prompt_post_flush: Option<crate::terminal::overlay::PostFlush> = None;
         if permission_view_h > 0 {
             let perm_area = layout.prompt;
-            if let Some(perm) = self.permission_queue.front() {
+            if let Some(perm) = self.permission_queue.front_mut() {
+                // Keep the clicked option under the pointer when focus moves within the window.
+                perm.options_scroll_offset = perm.first_visible_option(perm_area.height);
                 let followup_text = self.prompt.text();
                 let render_result = crate::views::permission_view::render_permission_view(
                     buf,
@@ -2540,7 +2695,11 @@ impl AgentView {
                         title: None,
                         image_preview: !self.resize_hides_prompt_preview(),
                     };
-                    let prompt_h = remaining_h.saturating_sub(1).max(1);
+                    let prompt_h = if expand_followup {
+                        remaining_h.saturating_sub(1).max(1)
+                    } else {
+                        1
+                    };
                     let prompt_draw_area = Rect {
                         x: iarea.text_x,
                         y: iarea.y,
@@ -2765,7 +2924,10 @@ impl AgentView {
                 self.inline_prompt_area = None;
             }
             if let Some(ref qv) = self.question_view {
-                let footer_y = question_area.y + question_area.height + inline_prompt_h + 1;
+                let footer_y = question_area.y
+                    + question_area.height
+                    + inline_prompt_h
+                    + question_footer_h / 2;
                 let footer_x = layout.prompt.x;
                 let footer_w = layout.prompt.width;
                 self.question_nav_buttons.clear();
@@ -2812,18 +2974,7 @@ impl AgentView {
                         .fg(question_accent)
                         .bg(footer_bg)
                         .add_modifier(Modifier::BOLD);
-                    let left_spans = Self::answer_footer_hints(qv, hint_style, hint_key);
-                    let left_line = Line::from(left_spans);
-                    let avail_w = footer_w.saturating_sub(3);
-                    buf.set_line_safe(content_x, footer_y, &left_line, avail_w);
-                    let is_last = qv.active_tab >= qv.questions.len().saturating_sub(1);
-                    let enter_label = if qv.is_on_freeform_row() {
-                        "edit"
-                    } else if is_last {
-                        "submit"
-                    } else {
-                        "select"
-                    };
+                    let enter_label = Self::question_enter_label(qv);
                     let btn_key = "Enter";
                     let btn_bg = theme.bg_base;
                     let bkey_style = Style::default()
@@ -2833,8 +2984,18 @@ impl AgentView {
                     let blabel_style = Style::default().fg(theme.gray).bg(btn_bg);
                     let bpad_style = Style::default().bg(btn_bg);
                     let bw = (1 + btn_key.len() + 1 + enter_label.len() + 1) as u16;
-                    let btn_x = footer_x + footer_w.saturating_sub(3).saturating_sub(bw);
-                    if btn_x > content_x {
+                    let fits = footer_w >= bw + 2;
+                    let padding = 3.min(footer_w.saturating_sub(bw) / 2);
+                    let btn_x = footer_x + footer_w.saturating_sub(padding + bw);
+                    let hints_end = if fits {
+                        btn_x.saturating_sub(1)
+                    } else {
+                        footer_x + footer_w - 1
+                    };
+                    let available = hints_end.saturating_sub(content_x);
+                    let hints = Self::answer_footer_hints(qv, hint_style, hint_key, available);
+                    buf.set_line_safe(content_x, footer_y, &Line::from(hints), available);
+                    if fits {
                         buf.set_span_safe(btn_x, footer_y, &Span::styled(" ", bpad_style), 1);
                         buf.set_span_safe(
                             btn_x + 1,
@@ -3008,12 +3169,13 @@ impl AgentView {
                 } else {
                     item_rows
                 };
+                let item_rows = item_rows.min(available_rows);
                 self.prompt.file_search.ensure_visible(item_rows as usize);
                 let panel_height = item_rows + 2;
                 let top_border_y = bottom_border_y.saturating_sub(panel_height - 1);
                 let panel_x = layout.prompt.x;
                 let panel_width = layout.prompt.width;
-                if top_border_y < bottom_border_y && panel_width > 4 {
+                if item_rows > 0 && panel_width > 4 {
                     let panel_area = Rect {
                         x: panel_x,
                         y: top_border_y,
@@ -3434,18 +3596,11 @@ impl AgentView {
                 .plan_approval_view
                 .as_ref()
                 .is_some_and(|p| p.focus != PlanApprovalFocus::Preview);
-            let overlay_bottom = if layout.turn_status.height > 0 {
-                layout.turn_status.y
-            } else if layout.voice_recording.height > 0 {
-                layout.voice_recording.y
-            } else {
-                layout.prompt.y
-            };
             let overlay_area = Rect {
                 x: area.x,
                 y: area.y,
                 width: area.width,
-                height: overlay_bottom.saturating_sub(area.y),
+                height: viewer_height(&layout),
             };
             let approval_comment_count = self
                 .plan_approval_view
@@ -3490,21 +3645,8 @@ impl AgentView {
                 .last_popup_area
                 .or(viewer.last_modal_area)
                 .unwrap_or(overlay_area);
-            if let Some(ref msg) = line_viewer_toast
-                && toast_area.height > 0
-                && let Some(toast_text) = fit_toast_text(msg, toast_area.width.saturating_sub(1))
-            {
-                let w = toast_text.chars().count() as u16;
-                let tx = toast_area.right().saturating_sub(w + 1);
-                let ty = toast_area.bottom().saturating_sub(1);
-                for (i, ch) in toast_text.chars().enumerate() {
-                    if let Some(cell) = buf.cell_mut((tx + i as u16, ty)) {
-                        cell.set_char(ch);
-                        cell.fg = theme.accent_user;
-                        cell.bg = theme.bg_base;
-                        cell.modifier = ratatui::prelude::Modifier::BOLD;
-                    }
-                }
+            if let Some(ref msg) = line_viewer_toast {
+                draw_toast(buf, toast_area, msg, &theme);
             }
             let in_plan_approval = self.plan_approval_view.is_some();
             let on_comment = in_plan_approval
@@ -3886,7 +4028,6 @@ impl AgentView {
         }
         let block_viewer_toast = self.active_toast_message().map(|s| s.to_string());
         if let Some(ref mut viewer) = self.block_viewer {
-            use ratatui::style::Modifier;
             use ratatui::widgets::{Block as RBlock, BorderType, Borders, Clear, Widget};
             let overlay_area = Rect {
                 x: area.x,
@@ -3945,6 +4086,9 @@ impl AgentView {
             let inner_w = popup_w.saturating_sub(2);
             let content_w = inner_w.saturating_sub(h_pad * 2);
             if popup_h.saturating_sub(2) < 3 || inner_w < 10 {
+                viewer.modal.close_button_rect = None;
+                viewer.modal.close_hovered = false;
+                viewer.modal.popup_area = None;
                 self.pane_areas = layout.pane_areas();
                 return (prompt_cursor_pos, prompt_post_flush);
             }
@@ -3958,10 +4102,6 @@ impl AgentView {
                 .border_style(Style::default().fg(theme.gray_dim))
                 .style(base_style);
             let inner = border.inner(popup_area);
-            if inner.height < 3 || inner.width < 10 {
-                self.pane_areas = layout.pane_areas();
-                return (prompt_cursor_pos, prompt_post_flush);
-            }
             crate::views::file_search::line_viewer::dim_area(buf, overlay_area, theme.bg_base, 0.5);
             Clear.render(popup_area, buf);
             buf.set_style(popup_area, base_style);
@@ -3974,13 +4114,10 @@ impl AgentView {
             for (i, &ch) in close_chars.iter().enumerate() {
                 if let Some(cell) = buf.cell_mut((close_x + i as u16, close_y)) {
                     cell.set_char(ch);
-                    let style = if viewer.modal.close_hovered {
-                        Style::default()
-                            .fg(theme.text_primary)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(theme.gray_dim)
-                    };
+                    let style = crate::views::modal_window::title_button_style(
+                        &theme,
+                        viewer.modal.close_hovered,
+                    );
                     cell.set_style(style);
                 }
             }
@@ -4026,54 +4163,27 @@ impl AgentView {
             };
             viewer.render_content(content_area, buf, &entry, true, &prepend_lines);
             viewer.render_text_drag_overlay(buf);
-            let has_input_bar =
-                viewer.list_state.input_mode().is_some() || viewer.list_state.matcher().is_some();
-            let in_visual = viewer.list_state.visual_mode;
-            if (has_input_bar || in_visual) && content_area.height > 2 {
-                let div_y = content_area.y + content_area.height - 2;
-                for x in inner.x..inner.x + inner.width {
-                    if let Some(cell) = buf.cell_mut((x, div_y)) {
-                        cell.reset();
-                        cell.set_char('\u{2500}');
-                        cell.fg = theme.gray_dim;
-                        cell.bg = theme.bg_base;
-                    }
+            if viewer.list_state.visual_mode {
+                let count = viewer
+                    .list_state
+                    .copy_range()
+                    .map_or(1, |range| range.len());
+                let suffix = if count == 1 { "line" } else { "lines" };
+                let available = close_x.saturating_sub(content_x + 1) as usize;
+                let mut status = format!("Selected: {count} {suffix}");
+                if status.len() > available {
+                    status = format!("{count} {suffix}");
                 }
-                if in_visual && !has_input_bar {
-                    let status_y = div_y + 1;
-                    for x in inner.x..inner.x + inner.width {
-                        if let Some(cell) = buf.cell_mut((x, status_y)) {
-                            cell.reset();
-                            cell.set_char(' ');
-                            cell.fg = theme.text_secondary;
-                            cell.bg = theme.bg_base;
-                        }
-                    }
-                    let n = viewer.list_state.copy_range().map(|r| r.len()).unwrap_or(1);
-                    let s = if n == 1 { "" } else { "s" };
-                    let status = format!("Selected: {n} line{s}");
-                    let status_style = Style::default().fg(theme.text_secondary).bg(theme.bg_base);
-                    buf.set_string(content_x, status_y, &status, status_style);
+                if status.len() > available {
+                    status = count.to_string();
                 }
+                let style = Style::default().fg(theme.text_secondary).bg(theme.bg_base);
+                buf.set_stringn(content_x, close_y, status, available, style);
             }
-            if let Some(ref msg) = block_viewer_toast
-                && popup_area.height > 2
-                && let Some(toast_text) = fit_toast_text(msg, popup_area.width.saturating_sub(1))
-            {
-                let w = toast_text.chars().count() as u16;
-                let tx = popup_area.right().saturating_sub(w + 2);
-                let ty = popup_area.bottom().saturating_sub(2);
-                for (i, ch) in toast_text.chars().enumerate() {
-                    if let Some(cell) = buf.cell_mut((tx + i as u16, ty)) {
-                        cell.set_char(ch);
-                        cell.fg = theme.accent_user;
-                        cell.bg = theme.bg_base;
-                        cell.modifier = ratatui::prelude::Modifier::BOLD;
-                    }
-                }
+            if let Some(ref msg) = block_viewer_toast {
+                let inner = popup_area.inner(ratatui::layout::Margin::new(1, 1));
+                draw_toast(buf, inner, msg, &theme);
             }
-            let hints = viewer.shortcuts_hints();
-            ShortcutsBar::new(&hints).render(layout.shortcuts, buf);
             self.pane_areas = layout.pane_areas();
             return (prompt_cursor_pos, prompt_post_flush);
         }
@@ -4086,13 +4196,6 @@ impl AgentView {
             };
             let compact = self.scrollback.appearance().prompt.compact;
             let theme = Theme::current();
-            crate::views::agents_modal::render_agents_modal(
-                buf,
-                overlay_area,
-                modal_state,
-                compact,
-                &theme,
-            );
             if let Some(ref mut detail) = self.persona_detail {
                 crate::views::persona_detail::render_persona_detail(
                     buf,
@@ -4100,6 +4203,14 @@ impl AgentView {
                     detail,
                     &theme,
                     compact,
+                );
+            } else {
+                crate::views::agents_modal::render_agents_modal(
+                    buf,
+                    overlay_area,
+                    modal_state,
+                    compact,
+                    &theme,
                 );
             }
             self.pane_areas = layout.pane_areas();
@@ -4203,20 +4314,28 @@ impl AgentView {
                 if !crate::terminal::image::scrollback_inline_overlay_active() {
                     continue;
                 }
-                if !self.inline_media_cache.contains_key(path) && placement.screen_rect.height >= 1
-                {
+                let escapes = self.build_inline_media_escapes(placement);
+                if escapes.is_none() && placement.screen_rect.height >= 1 {
                     let rect = placement.screen_rect;
                     let center_x = |len: usize| rect.x + rect.width.saturating_sub(len as u16) / 2;
                     if placement.info.is_video && !crate::inline_media_ffmpeg::ffmpeg_available() {
                         use crate::inline_media_ffmpeg::{FFMPEG_HINT_TEXT, ffmpeg_install_cmd};
-                        let warn = Style::default().fg(theme.warning);
-                        buf.set_string_safe(
-                            center_x(FFMPEG_HINT_TEXT.len()),
-                            rect.y,
-                            FFMPEG_HINT_TEXT,
-                            warn,
-                        );
-                        if let Some(cmd) = ffmpeg_install_cmd() {
+                        let hint = [FFMPEG_HINT_TEXT, "Install ffmpeg", "Need ffmpeg", "ffmpeg"]
+                            .into_iter()
+                            .find(|label| label.len() <= usize::from(rect.width));
+                        if let Some(hint) = hint {
+                            buf.set_string_safe(
+                                center_x(hint.len()),
+                                rect.y,
+                                hint,
+                                Style::default().fg(theme.warning),
+                            );
+                        }
+                        // A clipped shell command could be mistaken for a complete instruction.
+                        if rect.height >= 2
+                            && let Some(cmd) = ffmpeg_install_cmd()
+                            && cmd.len() <= usize::from(rect.width)
+                        {
                             let dim = Style::default().fg(theme.gray_dim);
                             buf.set_string_safe(center_x(cmd.len()), rect.y + 1, cmd, dim);
                         }
@@ -4237,7 +4356,7 @@ impl AgentView {
                         );
                     }
                 }
-                if let Some(esc) = self.build_inline_media_escapes(placement) {
+                if let Some(esc) = escapes {
                     all_escapes.push_str(&esc);
                     if let Some(&id) = self.inline_media_ids.get(path) {
                         this_frame_ids.insert(id);
@@ -4247,112 +4366,49 @@ impl AgentView {
                         continue;
                     }
                     let button_y = rect.y + rect.height + 1;
-                    let sb_area = self.pane_areas.scrollback;
-                    let button_visible =
-                        button_y >= sb_area.y && button_y < sb_area.y + sb_area.height;
+                    let button_visible = button_y < layout.scrollback_content.bottom();
+                    let hits = &mut self.inline_media_hits;
                     if placement.info.is_video {
-                        self.inline_media_hits
-                            .video_play_areas
-                            .push((rect, path.clone()));
-                        if button_visible {
-                            let is_playing = matches!(
-                                self.inline_video,
-                                Some(ref vid) if vid.path == *path && !vid.finished
-                            );
-                            let play_label: String = if is_playing {
-                                let vid = self.inline_video.as_ref().unwrap();
-                                let dur_s = vid.frames.len() as f64 / vid.fps;
-                                let pos_s = vid.current_frame as f64 / vid.fps;
-                                format!(
-                                    "{}:{:02} / {}:{:02}",
-                                    pos_s as u32 / 60,
-                                    pos_s as u32 % 60,
-                                    dur_s as u32 / 60,
-                                    dur_s as u32 % 60,
-                                )
-                            } else {
-                                "[Play]".to_string()
-                            };
-                            let open_label = "[Open]";
-                            let gap = 3u16;
-                            let total = play_label.len() as u16 + gap + open_label.len() as u16;
-                            let start_x = rect.x + rect.width.saturating_sub(total) / 2;
-                            buf.set_string_safe(
-                                start_x,
-                                button_y,
-                                &play_label,
-                                Style::default().fg(theme.gray),
-                            );
-                            if !is_playing {
-                                self.inline_media_hits.play_buttons.push((
-                                    Rect {
-                                        x: start_x,
-                                        y: button_y,
-                                        width: play_label.len() as u16,
-                                        height: 1,
-                                    },
-                                    path.clone(),
-                                ));
-                            }
-                            let open_x = start_x + play_label.len() as u16 + gap;
-                            buf.set_string_safe(
-                                open_x,
-                                button_y,
-                                open_label,
-                                Style::default().fg(theme.gray),
-                            );
-                            self.inline_media_hits.open_buttons.push((
-                                Rect {
-                                    x: open_x,
-                                    y: button_y,
-                                    width: open_label.len() as u16,
-                                    height: 1,
-                                },
-                                path.clone(),
-                            ));
-                        }
+                        hits.video_play_areas.push((rect, path.clone()));
                     } else {
-                        self.inline_media_hits
-                            .media_areas
-                            .push((rect, path.clone()));
-                        if button_visible {
-                            let open_label = "[Open]";
-                            let copy_label = "[Copy]";
-                            let gap = 3u16;
-                            let total = open_label.len() as u16 + gap + copy_label.len() as u16;
-                            let start_x = rect.x + rect.width.saturating_sub(total) / 2;
-                            buf.set_string_safe(
-                                start_x,
-                                button_y,
-                                open_label,
-                                Style::default().fg(theme.gray),
-                            );
-                            self.inline_media_hits.open_buttons.push((
-                                Rect {
-                                    x: start_x,
-                                    y: button_y,
-                                    width: open_label.len() as u16,
-                                    height: 1,
-                                },
-                                path.clone(),
-                            ));
-                            let copy_x = start_x + open_label.len() as u16 + gap;
-                            buf.set_string_safe(
-                                copy_x,
-                                button_y,
-                                copy_label,
-                                Style::default().fg(theme.gray),
-                            );
-                            self.inline_media_hits.copy_image_buttons.push((
-                                Rect {
-                                    x: copy_x,
-                                    y: button_y,
-                                    width: copy_label.len() as u16,
-                                    height: 1,
-                                },
-                                path.clone(),
-                            ));
+                        hits.media_areas.push((rect, path.clone()));
+                    }
+                    if !button_visible {
+                        continue;
+                    }
+                    let row = Rect::new(rect.x, button_y, rect.width, 1);
+                    let style = Style::default().fg(theme.gray);
+                    if placement.info.is_video {
+                        let playing = self
+                            .inline_video
+                            .as_ref()
+                            .filter(|v| v.path == *path && !v.finished);
+                        let time = playing.map(|vid| {
+                            let duration = (vid.frames.len() as f64 / vid.fps) as u32;
+                            let elapsed = (vid.current_frame as f64 / vid.fps) as u32;
+                            let position = format!("{}:{:02}", elapsed / 60, elapsed % 60);
+                            let full =
+                                format!("{position} / {}:{:02}", duration / 60, duration % 60);
+                            if full.len() + 1 + "[Open]".len() <= usize::from(row.width) {
+                                full
+                            } else {
+                                position
+                            }
+                        });
+                        let label = time.as_deref().unwrap_or("[Play]");
+                        let (play, open) = draw_media_actions(buf, row, style, label, "[Open]");
+                        if playing.is_none()
+                            && let Some(play) = play
+                        {
+                            hits.play_buttons.push((play, path.clone()));
                         }
+                        hits.open_buttons.push((open, path.clone()));
+                    } else {
+                        let (open, copy) = draw_media_actions(buf, row, style, "[Open]", "[Copy]");
+                        if let Some(open) = open {
+                            hits.open_buttons.push((open, path.clone()));
+                        }
+                        hits.copy_image_buttons.push((copy, path.clone()));
                     }
                 }
             }
@@ -4444,6 +4500,8 @@ impl AgentView {
             );
             self.hit_goal_close.rect = close_rect;
             self.frame_occluder_rects.push(overlay_rect);
+        } else {
+            self.hit_goal_close.clear();
         }
         if self.show_workflows {
             let runs = self.workflow_runs_newest_first();
@@ -4543,6 +4601,41 @@ impl AgentView {
         (prompt_cursor_pos, prompt_post_flush)
     }
 }
+
+/// Paint ASCII media labels and derive their targets from the same positions.
+/// At least four columns are guaranteed by the placement collector. The poster
+/// also provides the first action when only the second label fits.
+fn draw_media_actions(
+    buf: &mut Buffer,
+    row: Rect,
+    style: Style,
+    mut left: &str,
+    mut right: &str,
+) -> (Option<Rect>, Rect) {
+    let width = usize::from(row.width);
+    if left.len() + right.len() > width {
+        if width < "[Play][Open]".len() {
+            left = left.trim_matches(['[', ']']);
+            right = right.trim_matches(['[', ']']);
+        }
+        if left.len() + 1 + right.len() > width {
+            left = "";
+        }
+    }
+    let remaining = width - left.len() - right.len();
+    let gap = if left.is_empty() { 0 } else { remaining.min(3) };
+    let x = row.x + ((remaining - gap) / 2) as u16;
+    let first = if left.is_empty() {
+        None
+    } else {
+        buf.set_string_safe(x, row.y, left, style);
+        Some(Rect::new(x, row.y, left.len() as u16, 1))
+    };
+    let x = x + (left.len() + gap) as u16;
+    buf.set_string_safe(x, row.y, right, style);
+    (first, Rect::new(x, row.y, right.len() as u16, 1))
+}
+
 /// Draw one ▼/▲ scroll-indicator arrow centered on row `y`, or clear its hit area when hidden (`y: None`).
 /// The unconditional set-or-clear is the point: a hit rect must never outlive the frame that painted its arrow.
 /// An invisible click target would keep firing under whatever covers it (e.g. an open block viewer).
@@ -4569,24 +4662,85 @@ fn draw_scroll_arrow(
     }
     hit.set(Some(Rect::new(center_x.saturating_sub(1), y, 3, 1)));
 }
-/// Pad `msg` for the toast slot, truncating with a trailing ellipsis when it cannot fit in `avail_width` columns.
-/// (Long clipboard toasts embed backup file paths; dropping the whole toast would hide the copy feedback entirely.)
-/// Returns `None` only when the slot is too narrow for any text.
-fn fit_toast_text(msg: &str, avail_width: u16) -> Option<String> {
-    let max_msg_chars = (avail_width as usize).saturating_sub(4);
-    if max_msg_chars == 0 {
+/// Prefer unused cells near the bottom without moving the viewport. A fully
+/// occupied pane still needs to show copy errors and sticky status.
+fn draw_toast(buf: &mut Buffer, area: Rect, msg: &str, theme: &Theme) -> Option<Rect> {
+    use unicode_width::UnicodeWidthStr;
+
+    let area = area.intersection(buf.area);
+    if area.is_empty() {
         return None;
     }
-    let msg_chars = msg.chars().count();
-    if msg_chars <= max_msg_chars {
-        return Some(format!(" {msg} "));
+    let style = Style::reset()
+        .fg(theme.accent_user)
+        .bg(theme.bg_base)
+        .add_modifier(ratatui::prelude::Modifier::BOLD);
+    // When "label: value" overflows, keep the value intact on a second
+    // line only if both lines can be painted without obscuring content.
+    let budget = usize::from(area.width.saturating_sub(4));
+    if area.height >= 2
+        && msg.width() > budget
+        && let Some((label, value)) = msg.split_once(": ")
+        && !value.is_empty()
+        && label.width() < budget
+        && value.width() <= budget
+    {
+        let width = (label.width() + 1).max(value.width()) as u16 + 2;
+        let x = area.right() - width - 1;
+        if let Some(y) = (area.top()..area.bottom() - 1).rev().find(|&row| {
+            (row..=row + 1).all(|line| (x..x + width).all(|col| buf[(col, line)].symbol() == " "))
+        }) {
+            buf.set_string(x + 1, y, format!("{label}:"), style);
+            buf.set_string(x + 1, y + 1, value, style);
+            return Some(Rect::new(x, y, width, 2));
+        }
     }
-    let truncated: String = msg.chars().take(max_msg_chars.saturating_sub(1)).collect();
-    Some(format!(" {}… ", truncated.trim_end()))
+    let text = fit_toast_text(msg, area.width)?;
+    let width = text.width() as u16;
+    let x = area.right() - width - 1;
+    let y = (area.top()..area.bottom())
+        .rev()
+        .find(|&row| (x..x + width).all(|col| buf[(col, row)].symbol() == " "))
+        .unwrap_or(area.bottom() - 1);
+    buf.set_stringn(x, y, text, usize::from(width), style);
+    Some(Rect::new(x, y, width, 1))
 }
+
+/// Leave a margin and a padding cell on each side of the message.
+fn fit_toast_text(msg: &str, avail_width: u16) -> Option<String> {
+    let budget = usize::from(avail_width.saturating_sub(4));
+    if budget == 0 {
+        return None;
+    }
+    let text = crate::util::truncate_to_width(msg, budget);
+    Some(format!(" {text} "))
+}
+#[cfg(test)]
+#[path = "toast_value_tests.rs"]
+mod toast_value_tests;
+
 #[cfg(test)]
 mod toast_fit_tests {
     use super::fit_toast_text;
+
+    #[test]
+    fn toast_paints_wide_glyphs_in_the_lowest_free_slot() {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        let area = Rect::new(4, 2, 9, 3);
+        let mut buf = Buffer::empty(area);
+        let theme = crate::theme::Theme::current();
+        buf[(8, 4)].set_symbol("x");
+        let painted = super::draw_toast(&mut buf, area, "已复制文件", &theme);
+        assert_eq!(painted, Some(Rect::new(5, 3, 7, 1)));
+        assert_eq!(buf[(6, 3)].symbol(), "已");
+        assert_eq!(buf[(8, 3)].symbol(), "复");
+        assert_eq!(buf[(10, 3)].symbol(), "…");
+        assert_eq!(buf[(8, 4)].symbol(), "x");
+        assert_eq!(
+            super::draw_toast(&mut buf, Rect::default(), "x", &theme),
+            None
+        );
+    }
     #[test]
     fn short_message_is_padded_untouched() {
         assert_eq!(fit_toast_text("Copied!", 40).as_deref(), Some(" Copied! "));
@@ -4598,6 +4752,14 @@ mod toast_fit_tests {
         assert!(fitted.chars().count() <= 58);
         assert!(fitted.ends_with("… "));
         assert!(fitted.contains("also saved to"));
+    }
+    #[test]
+    fn toast_width_counts_cells_and_keeps_combining_marks() {
+        assert_eq!(fit_toast_text("已复制文件", 9).as_deref(), Some(" 已复… "));
+        assert_eq!(
+            fit_toast_text("e\u{301}!", 6).as_deref(),
+            Some(" e\u{301}! ")
+        );
     }
     #[test]
     fn zero_width_slot_yields_none() {
@@ -5072,6 +5234,7 @@ mod permission_hint_tests {
 }
 #[cfg(test)]
 mod status_line_draw_tests {
+    include!("settings_toast_tests.rs");
     use super::super::test_fixtures::make_agent;
     use super::AgentView;
     use crate::actions::ActionRegistry;

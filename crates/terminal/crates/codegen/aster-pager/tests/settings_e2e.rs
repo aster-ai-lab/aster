@@ -1998,7 +1998,7 @@ fn defaults_round_trip_through_registry() {
     aster_pager::appearance::cache::set_show_thinking_blocks(true);
     aster_pager::appearance::cache::set_prompt_suggestions(true);
     aster_pager::appearance::cache::set_group_tool_verbs(true);
-    aster_pager::appearance::cache::set_page_flip_on_send(true);
+    aster_pager::appearance::cache::set_page_flip_on_send(ui.page_flip_on_send_enabled());
     aster_pager::appearance::cache::set_combine_queued_prompts(false);
     aster_pager::appearance::cache::set_follow_up_behavior(
         aster_pager::appearance::FollowUpBehavior::Queue,
@@ -2015,7 +2015,7 @@ fn defaults_round_trip_through_registry() {
             "screen_mode" => SettingValue::Enum("fullscreen"),
             "show_timestamps" => SettingValue::Bool(true),
             "show_timeline" => SettingValue::Bool(false),
-            "page_flip_on_send" => SettingValue::Bool(true),
+            "page_flip_on_send" => SettingValue::Bool(false),
             "dashboard_preview" => SettingValue::Bool(true),
             "confirm_before_rewind" => SettingValue::Bool(true),
             "combine_queued_prompts" => SettingValue::Bool(false),

@@ -102,6 +102,8 @@ impl Watchers {
     }
 }
 
+const RUNNING_SUFFIX: &str = " still running";
+
 /// Format a `"… still running"` cue from `(count, noun)` pairs, listing only the non-zero kinds (plain-`s` plurals).
 /// Returns e.g. `"1 command · 2 monitors still running"`, or `None` when every count is zero.
 /// This is the single owner of the format mechanics, so the agent view's idle cue and the dashboard's background-work label cannot drift.
@@ -123,7 +125,7 @@ pub(crate) fn format_still_running<'a>(
     if label.is_empty() {
         return None;
     }
-    label.push_str(" still running");
+    label.push_str(RUNNING_SUFFIX);
     Some(label)
 }
 
@@ -137,6 +139,77 @@ fn still_running_label(watchers: Watchers) -> Option<String> {
         (watchers.subagents, "subagent"),
         (watchers.workflows, "workflow"),
     ])
+}
+
+fn watcher_cue(
+    watchers: Watchers,
+    parked: bool,
+    queued: usize,
+    sendable: bool,
+    width: usize,
+) -> Option<String> {
+    let label = still_running_label(watchers).or_else(|| parked.then(|| "waiting".to_owned()))?;
+    let suffix = if !parked {
+        String::new()
+    } else if queued == 0 {
+        " · send a message to interrupt".to_owned()
+    } else if sendable {
+        format!(" · {queued} queued, Enter to send now")
+    } else {
+        format!(" · {queued} queued")
+    };
+    if label.width() + suffix.width() <= width {
+        return Some(label + suffix.as_str());
+    }
+
+    let counts = label.strip_suffix(RUNNING_SUFFIX).unwrap_or(&label);
+    let total = watchers.total();
+    let summary = if total == 0 {
+        "waiting".to_owned()
+    } else {
+        format!("{total} running")
+    };
+    if parked {
+        let hint = if queued == 0 {
+            "send to interrupt".to_owned()
+        } else if sendable {
+            format!("{queued} queued, Enter sends")
+        } else {
+            format!("{queued} queued")
+        };
+        for prefix in [counts, &summary] {
+            if prefix.width() + 3 + hint.width() <= width {
+                return Some(format!("{prefix} · {hint}"));
+            }
+        }
+        if queued > 0 {
+            let short = format!("{summary} · {queued} queued");
+            if sendable && total > 0 && !crate::glyphs::is_legacy_windows_console() {
+                for key in [" ↵ send", " ↵"] {
+                    if short.width() + key.width() <= width {
+                        return Some(short + key);
+                    }
+                }
+            }
+            if hint.width() <= width {
+                return Some(hint);
+            }
+            if short.width() <= width {
+                return Some(short);
+            }
+            return Some(truncate_str(&format!("{queued} queued"), width));
+        }
+        if total == 0 {
+            return Some(if hint.width() <= width { hint } else { label });
+        }
+    }
+    if counts.width() + " running".len() <= width {
+        return Some(format!("{counts} running"));
+    }
+    if counts.width() <= width {
+        return Some(counts.to_owned());
+    }
+    Some(truncate_str(&summary, width))
 }
 
 /// Whether the turn is blocked in a wait the shell aborts as soon as the user sends a message.
@@ -253,29 +326,17 @@ pub fn render_turn_status(
     // through to the running-turn chrome (spinner/timers/[stop]). The wait aborts the moment the user
     // types, so that chrome would lie.
     if state.is_idle() || parked {
-        // Parked with held queued rows: the queued hint says what Enter does (act on the queue now), so it replaces the generic interrupt copy
-        let parked_suffix = if held_queue > 0 && held_queue_top_sendable {
-            format!(" \u{00b7} {held_queue} queued, Enter to send now")
-        } else if held_queue > 0 {
-            format!(" \u{00b7} {held_queue} queued")
-        } else {
-            " \u{00b7} send a message to interrupt".to_string()
+        // Pulsing concentric circle (○ ◎ ◉ ◎) on a calm cadence
+        // The agent is idle, so this breath runs slower than the active turn spinner (see MONITOR_PULSE_DIVISOR)
+        let frames = crate::glyphs::monitor_icon_frames();
+        let frame_idx = (tick / MONITOR_PULSE_DIVISOR) as usize % frames.len();
+        let Some(frame) = frames.get(frame_idx) else {
+            return TurnStatusOutput::default();
         };
-        let cue = match (still_running_label(watchers), parked) {
-            (Some(label), true) => Some(format!("{label}{parked_suffix}")),
-            (Some(label), false) => Some(label),
-            (None, true) => Some(format!("waiting{parked_suffix}")),
-            (None, false) => None,
-        };
-        if let Some(cue) = cue {
-            // Pulsing concentric circle (○ ◎ ◉ ◎) on a calm cadence
-            // The agent is idle, so this breath runs slower than the active turn spinner (see MONITOR_PULSE_DIVISOR)
-            let frames = crate::glyphs::monitor_icon_frames();
-            let frame_idx = (tick / MONITOR_PULSE_DIVISOR) as usize % frames.len();
-            let Some(frame) = frames.get(frame_idx) else {
-                return TurnStatusOutput::default();
-            };
-            let icon = format!("{frame} ");
+        let icon = format!("{frame} ");
+        let width = usize::from(area.width).saturating_sub(icon.width());
+        if let Some(cue) = watcher_cue(watchers, parked, held_queue, held_queue_top_sendable, width)
+        {
             let label_fg = if buttons.is_some_and(|b| b.watching_hovered) {
                 theme.text_primary
             } else {
@@ -308,8 +369,21 @@ pub fn render_turn_status(
                 | AgentState::CommandCancelling { .. }
         );
 
-    let (activity_style, label, is_tool) =
-        compute_activity(&theme, state, activity, is_bash_turn, goal_verifying);
+    let waiting_for_input = is_pending_user_input
+        && matches!(state, AgentState::TurnRunning)
+        && matches!(
+            activity,
+            Some(TurnActivity::Thinking | TurnActivity::Responding)
+        );
+    let (activity_style, label, is_tool) = if waiting_for_input {
+        (
+            Style::default().fg(theme.text_secondary),
+            "Waiting for input".to_string(),
+            false,
+        )
+    } else {
+        compute_activity(&theme, state, activity, is_bash_turn, goal_verifying)
+    };
 
     // Early return for idle (shouldn't happen if should_show is respected, but be safe).
     if matches!(state, AgentState::Idle) {
@@ -325,7 +399,7 @@ pub fn render_turn_status(
         );
 
     // Phase timer (gray, same as turn timer); hidden for ask tools and on narrow rows
-    let phase_timer_str = if is_asking || area.width < PHASE_TIMER_MIN_WIDTH {
+    let phase_timer_str = if waiting_for_input || is_asking || area.width < PHASE_TIMER_MIN_WIDTH {
         String::new()
     } else {
         activity_started_at
@@ -1153,7 +1227,7 @@ mod tests {
     }
 
     /// Collect every rendered glyph in `area` into a single string.
-    fn buffer_text(buf: &Buffer, area: Rect) -> String {
+    pub(super) fn buffer_text(buf: &Buffer, area: Rect) -> String {
         (area.y..area.y + area.height)
             .map(|y| {
                 (area.x..area.x + area.width)
@@ -1165,7 +1239,7 @@ mod tests {
     }
 
     /// Baseline render args: idle agent on a mouse host with the given watchers.
-    fn idle_args<'a>(watchers: Watchers) -> TurnStatusArgs<'a> {
+    pub(super) fn idle_args<'a>(watchers: Watchers) -> TurnStatusArgs<'a> {
         TurnStatusArgs {
             output_language: None,
             state: &AgentState::Idle,
@@ -1190,7 +1264,7 @@ mod tests {
     }
 
     /// Render `args` into a `width`×1 row.
-    fn render_row(args: TurnStatusArgs<'_>, width: u16) -> (TurnStatusOutput, Buffer) {
+    pub(super) fn render_row(args: TurnStatusArgs<'_>, width: u16) -> (TurnStatusOutput, Buffer) {
         let area = Rect::new(0, 0, width, 1);
         let mut buf = Buffer::empty(area);
         let output = render_turn_status(&mut buf, area, args);
@@ -1403,8 +1477,7 @@ mod tests {
 
     #[test]
     fn narrow_area_clips_cue_tail_keeping_counts() {
-        // 40 cols with three kinds: the row clips at the right edge with no ellipsis, so the leading counts survive and the trailing suffix is cut
-        // This pins the tradeoff of leading with the counts on narrow panes
+        // Drop the suffix before dropping any of the counts.
         let watchers = Watchers {
             commands: 1,
             monitors: 2,
@@ -1672,3 +1745,11 @@ mod tests {
         assert_eq!(USER_WAITING_PULSE_SPEED, 0.08);
     }
 }
+
+#[cfg(test)]
+#[path = "turn_status_pending_tests.rs"]
+mod pending_tests;
+
+#[cfg(test)]
+#[path = "turn_status_watcher_tests.rs"]
+mod watcher_tests;

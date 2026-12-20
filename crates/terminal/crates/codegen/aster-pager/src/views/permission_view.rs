@@ -189,6 +189,38 @@ pub const REJECT_ALWAYS_COMMAND_OPTION_ID: &str = "reject-always-command";
 pub const ALLOW_ALWAYS_MCP_OPTION_ID: &str = "allow-always-mcp";
 
 impl PermissionViewState {
+    fn first_reject(&self) -> Option<usize> {
+        self.options
+            .iter()
+            .position(|o| o.kind == acp::PermissionOptionKind::RejectOnce)
+    }
+
+    /// A rejection editor may expand downwards only after the last choice.
+    pub fn followup_can_expand(&self) -> bool {
+        self.focus == PermissionFocus::FollowupInput
+            && self
+                .first_reject()
+                .is_some_and(|i| i + 1 == self.options.len())
+    }
+
+    pub(crate) fn first_visible_option(&self, height: u16) -> usize {
+        // Descriptions and both padding rows disappear before choices scroll.
+        let rows =
+            usize::from(height.saturating_sub(permission_fixed_height(self).saturating_sub(2)));
+        if rows == 0 || rows >= self.options.len() {
+            return 0;
+        }
+        let selected = if self.focus == PermissionFocus::FollowupInput {
+            self.first_reject().unwrap_or(self.active_idx)
+        } else {
+            self.active_idx
+        }
+        .min(self.options.len() - 1);
+        self.options_scroll_offset
+            .min(self.options.len() - rows)
+            .clamp((selected + 1).saturating_sub(rows), selected)
+    }
+
     pub fn has_adjustable_scope(&self) -> bool {
         let has_row = |id: &str| self.options.iter().any(|o| o.option_id.0.as_ref() == id);
         let bash_adjustable = self.bash_highlights.as_ref().is_some_and(|h| {
@@ -276,7 +308,15 @@ impl PermissionViewState {
         })
     }
 
+    // ACP questions carry the full prompt in the description, including the title.
+    fn has_question_body(&self) -> bool {
+        self.question.is_some() && !self.description.is_empty()
+    }
+
     pub fn has_collapsible_display(&self, content_w: usize) -> bool {
+        if self.has_question_body() {
+            return self.args_expanded || mcp_args_visible_rows(self, content_w).1;
+        }
         let has_bash_body = self.bash_highlights.is_some() || self.bash_command_raw.is_some();
         let is_edit_prompt = self
             .options
@@ -314,31 +354,37 @@ pub fn permission_chrome_height_pub(
     let uncapped = permission_chrome_height(state, content_w);
     let options_and_pad = state.options.len() as u16 + 1;
     let max_chrome = area_h.saturating_sub(options_and_pad);
-    uncapped.min(max_chrome)
+    uncapped
+        .min(max_chrome.max(permission_fixed_height(state)))
+        .saturating_sub(permission_padding_reduction(state, area_h))
+        .min(area_h)
+}
+
+// Sacrifice the top margin, then the separator, before hiding choices.
+fn permission_padding_reduction(state: &PermissionViewState, area_h: u16) -> u16 {
+    permission_fixed_height(state)
+        .saturating_add(state.options.len() as u16)
+        .saturating_sub(area_h)
+        .min(2)
+}
+
+fn permission_fixed_height(state: &PermissionViewState) -> u16 {
+    let extra = if state.focus == PermissionFocus::PatternEdit {
+        2
+    } else {
+        u16::from(state.has_adjustable_scope() || state.has_editable_bash_pattern())
+    };
+    2 + u16::from(state.subagent_label.is_some()) + u16::from(!state.has_question_body()) + extra
 }
 
 fn permission_chrome_height(state: &PermissionViewState, content_w: usize) -> u16 {
     let (bash_rows, bash_indicator) = bash_visible_rows(state, content_w);
-    let bash_line_count = bash_rows
-        .saturating_add(bash_indicator as usize)
-        .min(u16::MAX as usize) as u16;
-    let mut h: u16 = 1;
-    if state.subagent_label.is_some() {
-        h += 1;
-    }
-    h += 1;
-    h = h.saturating_add(bash_line_count);
-    let (args_rows, indicator) = mcp_args_visible_rows(state, content_w);
-    let args_rows = args_rows
-        .saturating_add(indicator as usize)
-        .min(u16::MAX as usize) as u16;
-    h = h.saturating_add(args_rows);
-    if state.focus == PermissionFocus::PatternEdit {
-        h = h.saturating_add(2);
-    } else if state.has_adjustable_scope() || state.has_editable_bash_pattern() {
-        h = h.saturating_add(1);
-    }
-    h.saturating_add(1)
+    let (args_rows, args_indicator) = mcp_args_visible_rows(state, content_w);
+    let rows = bash_rows
+        .saturating_add(usize::from(bash_indicator))
+        .saturating_add(args_rows)
+        .saturating_add(usize::from(args_indicator));
+    permission_fixed_height(state).saturating_add(rows.min(u16::MAX as usize) as u16)
 }
 
 pub fn permission_view_height(state: &PermissionViewState, screen_h: u16, content_w: usize) -> u16 {
@@ -545,9 +591,8 @@ pub fn render_permission_view(
 
     let content_x = area.x + 3;
     let content_width = area.width.saturating_sub(5);
-    let mut y = area.y;
-
-    y += 1;
+    let reduction = permission_padding_reduction(state, area.height);
+    let mut y = area.y + u16::from(reduction == 0);
 
     let area_bottom = area.y + area.height;
 
@@ -564,11 +609,14 @@ pub fn render_permission_view(
         y += 1;
     }
 
-    if y < area_bottom {
+    if !state.has_question_body() && y < area_bottom {
         let title_style = Style::default()
             .fg(theme.text_primary)
             .add_modifier(Modifier::BOLD);
-        let mut title_spans = vec![Span::styled(state.title.clone(), title_style)];
+        let mut title_spans = vec![Span::styled(
+            crate::render::line_utils::truncate_str(&state.title, usize::from(content_width)),
+            title_style,
+        )];
         if let Some(badge) = risk_badge {
             let badge_text = format!("  [{}]", badge.label);
             let used = state.title.width();
@@ -583,7 +631,7 @@ pub fn render_permission_view(
         }
         buf.set_line(content_x, y, &Line::from(title_spans), content_width);
     }
-    y += 1;
+    y += u16::from(!state.has_question_body());
 
     let (bash_rows, bash_indicator) = bash_visible_rows(state, content_width as usize);
     let mut bash_lines: Vec<Line<'_>> =
@@ -603,12 +651,25 @@ pub fn render_permission_view(
     }
     {
         let (args_rows, indicator) = mcp_args_visible_rows(state, content_width as usize);
-        bash_lines.extend(build_mcp_args_lines(
-            &state.description,
-            theme,
-            content_width as usize,
-            args_rows,
-        ));
+        if state.has_question_body() {
+            let style = Style::default()
+                .fg(theme.text_primary)
+                .add_modifier(Modifier::BOLD);
+            let lines = state.description.iter().flat_map(|text| {
+                char_wrap_spans(
+                    vec![Span::styled(text.clone(), style)],
+                    content_width as usize,
+                )
+            });
+            bash_lines.extend(lines.take(args_rows));
+        } else {
+            bash_lines.extend(build_mcp_args_lines(
+                &state.description,
+                theme,
+                content_width as usize,
+                args_rows,
+            ));
+        }
         if indicator {
             bash_lines.push(truncation_indicator_line(theme));
         }
@@ -678,11 +739,20 @@ pub fn render_permission_view(
             spans.push(Span::styled("e", key_style));
             spans.push(Span::styled(" edit pattern", hint_style));
         }
-        buf.set_line(content_x, y, &Line::from(spans), content_width);
+        let mut hint = Line::from(spans);
+        if hint.width() > usize::from(content_width) && show_scope_hint && show_edit_hint {
+            hint = Line::from(vec![
+                Span::styled("←→", key_style),
+                Span::styled(" scope · ", hint_style),
+                Span::styled("e", key_style),
+                Span::styled(" edit", hint_style),
+            ]);
+        }
+        buf.set_line(content_x, y, &hint, content_width);
         y += 1;
     }
 
-    y += 1;
+    y += u16::from(reduction < 2);
 
     let visible_bottom = area.y + area.height;
     let hover_bg = hovered_bg(theme);
@@ -707,13 +777,11 @@ pub fn render_permission_view(
     // option. A normal permission has exactly one such row; a question riding
     // the permission channel has one per choice, and every row must not become
     // an input line.
-    let first_reject_idx = state
-        .options
-        .iter()
-        .position(|o| o.kind == acp::PermissionOptionKind::RejectOnce);
+    let first_reject_idx = state.first_reject();
+    let first_visible = state.first_visible_option(area.height);
     let is_question = state.question.is_some();
 
-    for (i, option) in state.options.iter().enumerate() {
+    for (i, option) in state.options.iter().enumerate().skip(first_visible) {
         if y >= visible_bottom {
             break;
         }
@@ -771,7 +839,7 @@ pub fn render_permission_view(
             continue;
         }
 
-        let is_cursor = i == state.active_idx;
+        let is_cursor = !is_followup && i == state.active_idx;
         let is_hovered = hovered_item == Some(i);
         // When the panel is unfocused, drop the cursor-row overlay so it
         // reads as "no active selection" - same rule as question_view.
@@ -918,55 +986,64 @@ fn render_pattern_preview_line(
     let dim = Style::default()
         .fg(theme.text_secondary)
         .add_modifier(Modifier::DIM);
-    let sep = Span::styled("  \u{00b7}  ", dim);
-
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    match edit.trimmed() {
-        None => {
-            spans.push(Span::styled(
-                "type a command pattern to allow (e.g. gh api repos/*)",
-                dim,
-            ));
-        }
-        Some(pattern) if aster_workspace::permission::bash_glob_is_catchall(pattern) => {
-            spans.push(Span::styled(
-                "\u{2717} matches everything, won't be saved",
-                Style::default().fg(theme.accent_error),
-            ));
-            spans.push(sep);
-            spans.push(Span::styled("Esc", Style::default().fg(theme.accent_user)));
-            spans.push(Span::styled(" cancel", dim));
-        }
+    let key = Style::default().fg(theme.accent_user);
+    let error = Style::default().fg(theme.accent_error);
+    let width = usize::from(content_width);
+    let (full, short, style, broad, save) = match edit.trimmed() {
+        None => (
+            "type a command pattern to allow (e.g. gh api repos/*)",
+            "type a pattern",
+            dim,
+            false,
+            false,
+        ),
+        Some(pattern) if aster_workspace::permission::bash_glob_is_catchall(pattern) => (
+            "✗ matches everything, won't be saved",
+            "✗ all: no save",
+            error,
+            false,
+            false,
+        ),
         Some(pattern) => {
+            let broad = aster_workspace::permission::bash_pattern_is_broad(pattern);
             if aster_workspace::permission::bash_pattern_matches_command(pattern, command) {
-                spans.push(Span::styled(
-                    "\u{2713} matches this command",
+                (
+                    "✓ matches this command",
+                    "✓ match",
                     Style::default().fg(theme.accent_success),
-                ));
+                    broad,
+                    true,
+                )
             } else {
-                spans.push(Span::styled(
-                    "\u{2717} won't match this command",
-                    Style::default().fg(theme.accent_error),
-                ));
+                ("✗ won't match this command", "✗ miss", error, broad, true)
             }
-            if aster_workspace::permission::bash_pattern_is_broad(pattern) {
-                spans.push(sep.clone());
-                spans.push(Span::styled(
-                    "\u{26a0} very broad",
-                    Style::default().fg(theme.warning),
-                ));
-            }
-            spans.push(sep);
-            spans.push(Span::styled(
-                "Enter",
-                Style::default().fg(theme.accent_user),
-            ));
-            spans.push(Span::styled(" save  ", dim));
-            spans.push(Span::styled("Esc", Style::default().fg(theme.accent_user)));
-            spans.push(Span::styled(" cancel", dim));
+        }
+    };
+    let mut line = Line::from(Span::styled(full, style));
+    let warning = Style::default().fg(theme.warning);
+    if broad {
+        line.push_span(Span::styled("  ·  ", dim));
+        line.push_span(Span::styled("⚠ very broad", warning));
+    }
+    if line.width() > width {
+        line = Line::from(Span::styled(short, style));
+        if broad {
+            line.push_span(Span::styled(" ⚠ broad", warning));
         }
     }
-    buf.set_line(content_x, y, &Line::from(spans), content_width);
+    if edit.trimmed().is_some() {
+        let mut keys = Line::from(Span::styled("  ·  ", dim));
+        if save {
+            keys.push_span(Span::styled("Enter", key));
+            keys.push_span(Span::styled(" save  ", dim));
+        }
+        keys.push_span(Span::styled("Esc", key));
+        keys.push_span(Span::styled(" cancel", dim));
+        if line.width() + keys.width() <= width {
+            line.spans.extend(keys.spans);
+        }
+    }
+    buf.set_line(content_x, y, &line, content_width);
 }
 
 pub(crate) fn render_bash_command_display_lines(
@@ -1571,7 +1648,7 @@ fn build_permission_option_line<'a>(
     // drain must not answer them); their labels are the choice texts, so only
     // a real permission's reject row renders the fixed free-text label.
     if !question && option.kind == acp::PermissionOptionKind::RejectOnce {
-        return build_reject_once_line(sc, is_cursor, row_bg, followup_text, theme);
+        return build_reject_once_line(sc, is_cursor, row_bg, followup_text, row_width, theme);
     }
 
     let (label_prefix, scope_words) = dynamic_option_label(option, selected_words, mcp_scope);
@@ -1599,11 +1676,15 @@ fn build_permission_option_line<'a>(
             Modifier::empty()
         });
 
-    let mut spans = vec![
-        Span::styled(format!("{sc} "), num_style),
-        Span::styled(format!("{marker} "), marker_style),
-        Span::styled(label_prefix, label_style),
-    ];
+    let number = Span::styled(format!("{sc} "), num_style);
+    let indicator = Span::styled(format!("{marker} "), marker_style);
+    let available = usize::from(row_width).saturating_sub(number.width() + indicator.width());
+    let label = if label_prefix.width() > available {
+        crate::render::line_utils::truncate_str(&label_prefix, available)
+    } else {
+        label_prefix
+    };
+    let mut spans = vec![number, indicator, Span::styled(label, label_style)];
 
     if let Some(scope) = scope_words {
         let prefix_w: usize = spans.iter().map(|s| s.width()).sum();
@@ -1630,6 +1711,7 @@ fn build_reject_once_line<'a>(
     is_cursor: bool,
     row_bg: ratatui::style::Color,
     followup_text: &str,
+    row_width: u16,
     theme: &Theme,
 ) -> Line<'a> {
     let num_style = Style::default().fg(theme.accent_user).bg(row_bg);
@@ -1657,8 +1739,17 @@ fn build_reject_once_line<'a>(
         let preview = crate::render::line_utils::truncate_str(first_line, 50);
         (preview, Style::default().fg(theme.text_primary).bg(row_bg))
     } else {
+        let label = "No, reject (type to add feedback)";
+        let available = usize::from(row_width.saturating_sub(6));
+        let label = if available >= label.len() {
+            label
+        } else if available >= "No, reject".len() {
+            "No, reject"
+        } else {
+            "Reject"
+        };
         (
-            "No, reject (type to add feedback)".to_string(),
+            label.to_string(),
             Style::default().fg(theme.gray).bg(row_bg),
         )
     };
@@ -1747,6 +1838,10 @@ pub(crate) fn option_label_for_selection(
         None => prefix,
     }
 }
+
+#[cfg(test)]
+#[path = "permission_question_tests.rs"]
+mod permission_question_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1943,7 +2038,7 @@ mod tests {
         assert_eq!(scope_text.as_deref(), Some("(Linear) List Issues"));
     }
 
-    fn empty_view_state(mcp_scope: Option<McpScopeState>) -> PermissionViewState {
+    pub(super) fn empty_view_state(mcp_scope: Option<McpScopeState>) -> PermissionViewState {
         let (response_tx, _rx) = tokio::sync::oneshot::channel();
         let request = acp::RequestPermissionRequest::new(
             acp::SessionId::new(Arc::from("test")),
@@ -2165,7 +2260,10 @@ mod tests {
         assert!(text.contains("Yes"), "options row missing:\n{text}");
     }
 
-    fn question_view_state(labels: &[&str], allow_free_text: bool) -> PermissionViewState {
+    pub(super) fn question_view_state(
+        labels: &[&str],
+        allow_free_text: bool,
+    ) -> PermissionViewState {
         let mut state = empty_view_state(None);
         state.title = "Which one?".to_string();
         state.options = labels
@@ -2239,7 +2337,7 @@ mod tests {
         state
     }
 
-    fn render_to_text(state: &PermissionViewState, area: Rect) -> String {
+    pub(super) fn render_to_text(state: &PermissionViewState, area: Rect) -> String {
         let theme = Theme::current();
         let mut buf = Buffer::empty(area);
         let _ = render_permission_view(&mut buf, area, state, "", None, None, &theme, true);

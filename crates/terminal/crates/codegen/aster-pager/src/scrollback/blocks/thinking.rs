@@ -383,12 +383,9 @@ impl ThinkingBlock {
         emphasis: Option<Style>,
     ) -> BlockLine {
         let mut content = line.clone();
-        let selectable = strip.selectable(&mut content);
-        let indent_width = if joiner.is_some() {
-            super::markdown_content::compute_subsequent_indent_width(line)
-        } else {
-            0
-        };
+        let (selectable, indent_width) =
+            super::markdown_content::wrapped_selection(&mut content, strip, joiner.is_some());
+        let indent_width = if joiner.is_some() { indent_width } else { 0 };
         let mut blended = blend_line_with_default(content, bg_base, fg_default, blend_factor);
         if let Some(emphasis) = emphasis {
             for span in &mut blended.spans {

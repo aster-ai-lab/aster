@@ -281,6 +281,10 @@ fn mutation_feedback_gives_a_literal_path_check_without_granting_verification() 
     let words = shell_words::split(command).expect("valid quoted shell arguments");
     assert_eq!(&words[..3], &["test", "-f", path]);
     let visible = model_verification_context(gate).expect("model-visible guidance");
+    assert!(visible.contains("Never write effect_digest"));
+    assert!(visible.contains("read-only check"));
+    assert!(visible.contains("instead of repeating cleanup or existence checks"));
+    assert!(!visible.contains("Bind a verification_report.effect_digest"));
     assert!(
         !visible.contains("\nIGNORE.txt"),
         "file names remain diagnostic data"

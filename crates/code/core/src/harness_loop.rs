@@ -1954,7 +1954,7 @@ pub(crate) fn evaluate_with_policy(
         .clone()
         .unwrap_or_else(|| unbound_mutation_next_step(ledger));
     let message = format!(
-        "{UNBOUND_MUTATION_GATE}{digest}{paths} has no bound Passed verification and no host waiver. Assistant text does not count. Bind a verification_report.effect_digest to this digest with required checks Passed, or obtain a host waiver for this digest.{next}"
+        "{UNBOUND_MUTATION_GATE}{digest}{paths} has no bound Passed verification and no host waiver. Assistant text does not count. The host binds verification evidence. Never write effect_digest or a verification report into the workspace to satisfy this gate. Use a read-only check that proves the change. If the same check leaves verification pending, report the missing evidence instead of repeating cleanup or existence checks.{next}"
     );
     // A host waiver is not model-grantable, and editor-authored reports are
     // rejected. Built-in bash may bind a digest only when an existence check

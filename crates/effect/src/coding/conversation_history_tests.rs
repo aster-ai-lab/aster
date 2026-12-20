@@ -260,3 +260,21 @@ fn tool_turn_public_progress_reaches_compaction_once() {
         .all(|line| line.starts_with("assistant\ntool ")));
     assert_eq!(state.messages[start..].len(), 5);
 }
+
+#[test]
+fn compact_tail_does_not_rescue_replies_to_evicted_questions_as_tool_progress() {
+    let messages = vec![
+        format!("user\n{}", "old question ".repeat(100)),
+        "assistant\nold answer".into(),
+        format!("user\n{}", "intermediate question ".repeat(100)),
+        "assistant\nrecent answer".into(),
+        "user\ncurrent question".into(),
+    ];
+    let keep = [&messages[1], &messages[3], &messages[4]]
+        .into_iter()
+        .map(|m| estimate_tokens(m))
+        .sum();
+    let (prefix, tail) = split_compact_tail(&messages, keep);
+    assert_eq!(prefix, messages[..3]);
+    assert_eq!(tail, messages[3..]);
+}

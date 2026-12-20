@@ -4,7 +4,7 @@
 use agent_client_protocol as acp;
 use aster_shell::sampling::types::{ReasoningEffortOption, supports_reasoning_effort_meta};
 
-use crate::acp::model_state::ModelState;
+use crate::acp::model_state::{ModelState, canonical_model_query};
 use crate::app::actions::Action;
 use crate::slash::command::{
     AppCtx, ArgItem, CommandExecCtx, CommandResult, SlashCommand, slash_meta,
@@ -158,6 +158,19 @@ pub(crate) fn model_args_in_effort_phase(models: &ModelState, args_query: &str) 
 /// Reasoning models get a trailing space in `insert_text` so the prompt widget chains into the effort sub-menu.
 fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
     let current_id = models.current.as_ref();
+    // Names are for display. Only insert a name if it identifies one catalog entry.
+    let mut keys = std::collections::HashMap::new();
+    for (id, info) in &models.available {
+        for key in [info.name.as_str(), id.0.as_ref()] {
+            keys.entry(canonical_model_query(key))
+                .and_modify(|owner| {
+                    if *owner != Some(id) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(id));
+        }
+    }
     let mut items: Vec<ArgItem> = Vec::with_capacity(models.available.len());
     for (id, info) in &models.available {
         let is_current = current_id == Some(id);
@@ -171,11 +184,14 @@ fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
 
         // A trailing space on reasoning models signals "more input expected" to the prompt widget
         // Enter then advances to the effort phase instead of submitting
-        let insert_text = if supports {
-            format!("{} ", info.name)
-        } else {
+        let mut insert_text = if keys.get(&canonical_model_query(&info.name)) == Some(&Some(id)) {
             info.name.clone()
+        } else {
+            id.0.to_string()
         };
+        if supports {
+            insert_text.push(' ');
+        }
 
         items.push(ArgItem {
             display,
@@ -245,20 +261,6 @@ pub(crate) fn initial_provider_tab(models: &ModelState, tabs: &[String]) -> usiz
     tabs.iter().position(|tab| tab == provider).unwrap_or(0)
 }
 
-/// Whether an ArgPicker row belongs to `provider` (matched via catalog name → id).
-pub(crate) fn arg_item_belongs_to_provider(
-    models: &ModelState,
-    item: &ArgItem,
-    provider: &str,
-) -> bool {
-    let name = item.insert_text.trim_end();
-    models
-        .available
-        .iter()
-        .find(|(_, info)| info.name == name || info.name == item.match_text)
-        .is_some_and(|(id, _)| provider_of_model_id(id.0.as_ref()) == provider)
-}
-
 /// Filter model-phase ArgPicker rows to one provider, optionally also by type-to-find query.
 pub(crate) fn filter_model_items_for_provider(
     models: &ModelState,
@@ -266,10 +268,20 @@ pub(crate) fn filter_model_items_for_provider(
     provider: &str,
     query: &str,
 ) -> Vec<ArgItem> {
+    let by_key: std::collections::HashMap<_, _> = models
+        .available
+        .iter()
+        .map(|(id, info)| (info.name.as_str(), id))
+        .chain(models.available.keys().map(|id| (id.0.as_ref(), id)))
+        .collect();
     let q = query.trim().to_lowercase();
     items
         .iter()
-        .filter(|item| arg_item_belongs_to_provider(models, item, provider))
+        .filter(|item| {
+            by_key
+                .get(item.insert_text.trim_end())
+                .is_some_and(|id| provider_of_model_id(id.0.as_ref()) == provider)
+        })
         .filter(|item| {
             q.is_empty()
                 || item.match_text.to_lowercase().contains(&q)

@@ -55,13 +55,19 @@ fn running_turn_uses_the_full_height_and_keeps_one_column_for_each_edge() {
     let mut agent = test_fixtures::make_agent();
     agent.session.session_id = Some(agent_client_protocol::SessionId::new("running-layout"));
     agent.session.state = AgentState::TurnRunning;
-    for (width, height) in [(96, 48), (80, 20), (120, 42)] {
+    for (width, height) in [(157, 73), (80, 20), (120, 42)] {
         agent.note_terminal_resize();
         let (buf, _) = draw(&mut agent, width, height, false);
         let panes = &agent.pane_areas;
-        assert_eq!(panes.scrollback.y, 1);
+        let gap = u16::from(height > crate::views::agent::AUTO_COMPACT_MAX_ROWS);
+        assert_eq!(panes.scrollback.y, 1 + gap);
+        assert!(row_text(&buf, height - 1).contains(":mode"));
+        if gap > 0 {
+            assert!(row_text(&buf, 1).trim().is_empty());
+            assert!(row_text(&buf, panes.prompt.y - 1).trim().is_empty());
+        }
         assert_eq!((panes.prompt.x, panes.prompt.right()), (1, width - 1));
-        let row = row_text(&buf, panes.prompt.y - 1);
+        let row = row_text(&buf, panes.prompt.y - 1 - gap);
         assert!(row.contains("[stop]"), "{row:?}");
     }
 }

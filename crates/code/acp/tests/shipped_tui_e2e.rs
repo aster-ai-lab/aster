@@ -2452,7 +2452,8 @@ impl PtySession {
         while Instant::now() < deadline {
             self.drain();
             let screen = self.parser.screen().contents();
-            if tui_readiness::is_input_frame(&screen) {
+            if tui_readiness::is_input_frame(&screen) && tui_readiness::frame_is_complete(&self.raw)
+            {
                 if welcome_since.is_some_and(|start| start.elapsed() > Duration::from_millis(200)) {
                     return screen;
                 }
@@ -2472,7 +2473,7 @@ impl PtySession {
         while Instant::now() < deadline {
             self.drain();
             last = self.parser.screen().contents();
-            if last.contains(needle) {
+            if last.contains(needle) && tui_readiness::frame_is_complete(&self.raw) {
                 return last;
             }
             std::thread::sleep(Duration::from_millis(40));

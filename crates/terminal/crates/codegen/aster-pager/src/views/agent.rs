@@ -9,7 +9,7 @@
 //! The drawing itself happens in [`AgentView::draw()`](crate::app::agent_view::AgentView::draw).
 //! It renders the shared widgets (StatusBar, ScrollbackPane, PromptWidget, ShortcutsBar) and uses these helpers for the agent-specific glue.
 use crate::actions::{ActionId, ActionRegistry, When};
-use crate::app::agent_view::ViewSurface;
+use crate::app::agent_view::{PromptInputMode, ViewSurface};
 use crate::appearance::{LayoutConfig, ScrollbarConfig};
 use crate::render::SafeBuf;
 use crate::render::scrollbar::render_scrollbar_styled;
@@ -256,17 +256,20 @@ impl AgentViewLayout {
             constraints.push(Constraint::Length(pane_gap));
             constraints.push(Constraint::Length(todo_height));
         }
-        let status_gap = if top_vpad == 0 { 0u16 } else { 1 };
+        let status_gap = u16::from(!compact && !is_compact_viewport(area.height));
         constraints.push(Constraint::Length(status_gap));
+        let history = constraints.len();
         constraints.push(Constraint::Min(scrollback_min));
         if btw_height > 0 {
             constraints.push(Constraint::Length(1));
             constraints.push(Constraint::Length(btw_height));
         }
+        let queue_gap = constraints.len();
         if queue_height > 0 {
             constraints.push(Constraint::Length(1));
             constraints.push(Constraint::Length(queue_height));
         }
+        let turn_gap = constraints.len();
         if turn_status_height > 0 {
             constraints.push(Constraint::Length(1));
             constraints.push(Constraint::Length(turn_status_height));
@@ -301,7 +304,49 @@ impl AgentViewLayout {
                 Constraint::Percentage(_) | Constraint::Ratio(_, _) | Constraint::Fill(_) => 0,
             })
             .fold(0u16, u16::saturating_add);
-        let reserved = pushed.saturating_add(shortcuts_height);
+        let mut reserved = pushed.saturating_add(shortcuts_height);
+        // Sacrifice the separator before the solver clips the first task below its header.
+        if tasks_height > 1
+            && queue_height == 0
+            && turn_status_height > 0
+            && reserved > inner_area.height
+            && let Some(gap) = constraints.get_mut(turn_gap)
+        {
+            *gap = Constraint::Length(0);
+            reserved -= 1;
+        }
+        // The queue frame needs both separators. Preserve its selected row and
+        // the stop action before asking the solver to compress individual rows.
+        let running_queue = queue_height > 0 && turn_status_height > 0;
+        // A fixed history minimum can collapse the header to zero rows while
+        // its text still paints over the first visible message.
+        if (running_queue || area.height <= SHORT_TERMINAL_ROWS)
+            && reserved > inner_area.height
+            && let Some(minimum) = constraints.get_mut(history)
+        {
+            let reclaim = (reserved - inner_area.height).min(scrollback_min.saturating_sub(1));
+            *minimum = Constraint::Min(scrollback_min - reclaim);
+            reserved -= reclaim;
+        }
+        let mut shortcuts_height = shortcuts_height;
+        if running_queue && reserved > inner_area.height {
+            let reclaim = (reserved - inner_area.height).min(queue_height - 1);
+            if let Some(rows) = constraints.get_mut(queue_gap + 1) {
+                *rows = Constraint::Length(queue_height - reclaim);
+                reserved -= reclaim;
+            }
+            if reserved > inner_area.height
+                && prompt_height > 1
+                && let Some(prompt) = constraints.last_mut()
+            {
+                let reclaim = (reserved - inner_area.height).min(prompt_height - 1);
+                *prompt = Constraint::Length(prompt_height - reclaim);
+                reserved -= reclaim;
+            }
+            let hints = shortcuts_height.min(reserved.saturating_sub(inner_area.height));
+            shortcuts_height -= hints;
+            reserved -= hints;
+        }
         let status_line_height = status_line_height.min(inner_area.height.saturating_sub(reserved));
         if status_line_height > 0 {
             constraints.push(Constraint::Length(status_line_height));
@@ -390,9 +435,16 @@ impl AgentViewLayout {
         let timeline_x = (scrollbar_x + 1).saturating_sub(timeline_width);
         let content_end_x = if timeline_width > 0 {
             timeline_x.saturating_sub(scrollbar_cfg.gap_left)
+        } else if !scrollbar_cfg.enabled {
+            scrollbar_x
         } else {
-            // Short viewports keep the scrollbar flush with the message and composer edges.
-            scrollbar_x.saturating_sub(if compact { 0 } else { scrollbar_cfg.gap_left })
+            let gap = HorizontalLayout::scrollbar_gap(
+                scrollbar_x.saturating_sub(scrollback.x),
+                scrollbar_cfg.gap_left,
+                compact,
+                &layout_cfg,
+            );
+            scrollbar_x.saturating_sub(gap)
         };
         let scrollback_right = scrollback.x + scrollback.width;
         let scrollback_content = if !scrollbar_cfg.enabled || content_end_x >= scrollback_right {
@@ -693,6 +745,7 @@ pub(crate) fn build_hints(
     active_pane: ActivePane,
     focus_hint: HintItem,
     prompt: &PromptWidget,
+    input_mode: PromptInputMode,
     registry: &ActionRegistry,
     is_editing_queued: bool,
     fold_label: Option<&'static str>,
@@ -792,19 +845,32 @@ pub(crate) fn build_hints(
             } else {
                 crate::key!(Enter, SHIFT)
             };
-            let submit_label = if is_turn_running { "queue" } else { "send" };
+            let submit_label = match input_mode {
+                PromptInputMode::Bash if crate::app::aster_active() => None,
+                PromptInputMode::Bash => Some("run"),
+                PromptInputMode::Remember => Some("save"),
+                PromptInputMode::Normal if is_turn_running => Some("queue"),
+                PromptInputMode::Normal => Some("send"),
+            };
             if let Some(key) = registry.key_for(ActionId::SendPrompt) {
                 if prompt.paste_element_at_cursor().is_some() {
                     hints.push(HintItem::new(key, "expand"));
-                } else if multiline_mode && prompt.can_send() {
-                    hints.push(HintItem::new(newline_key, submit_label));
                 } else if prompt.can_send() {
-                    hints.push(HintItem::new(key, submit_label));
+                    if let Some(label) = submit_label {
+                        let submit = if multiline_mode && input_mode != PromptInputMode::Bash {
+                            newline_key
+                        } else {
+                            key
+                        };
+                        hints.push(HintItem::new(submit, label));
+                    } else {
+                        hints.push(HintItem::new(crate::key!('u', CONTROL), "clear line"));
+                    }
                 } else if is_turn_running && has_queued_follow_up {
                     hints.push(HintItem::new(key, "send now"));
                 }
             }
-            if !multiline_mode && prompt.can_send() {
+            if submit_label.is_some() && !multiline_mode && prompt.can_send() {
                 hints.push(if prefer_alt_enter_newline {
                     HintItem::new(newline_key, "newline")
                 } else {
@@ -1004,6 +1070,7 @@ pub(crate) fn build_hints(
     }
     let has_composer_payload = !prompt.text().trim().is_empty() || is_editing_queued;
     if matches!(active_pane, ActivePane::Prompt)
+        && input_mode == PromptInputMode::Normal
         && ActionRegistry::interjection_possible(is_turn_running, has_composer_payload)
         && let Some(def) = registry.find(ActionId::InterjectPrompt)
     {
@@ -1017,6 +1084,10 @@ pub(crate) fn build_hints(
     }
     hints
 }
+#[cfg(test)]
+#[path = "agent_short_history_tests.rs"]
+mod short_history_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,6 +1126,7 @@ mod tests {
             ActivePane::Scrollback,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             registry,
             false,
             fold_label,
@@ -1089,6 +1161,7 @@ mod tests {
             ActivePane::Scrollback,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             &registry,
             false,
             None,
@@ -1124,6 +1197,7 @@ mod tests {
             ActivePane::Queue,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             &registry,
             false,
             None,
@@ -1191,6 +1265,7 @@ mod tests {
             pane,
             focus_hint,
             prompt,
+            PromptInputMode::Normal,
             &ActionRegistry::defaults(),
             false,
             None,
@@ -1254,6 +1329,7 @@ mod tests {
             ActivePane::Scrollback,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             &registry,
             false,
             Some("expand"),
@@ -1423,6 +1499,7 @@ mod tests {
             ActivePane::Scrollback,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             registry,
             false,
             None,
@@ -1528,6 +1605,7 @@ mod tests {
             ActivePane::Prompt,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             &registry,
             false,
             None,
@@ -1560,10 +1638,17 @@ mod tests {
         multiline_mode: bool,
         prefer_alt_enter_newline: bool,
     ) -> Vec<HintItem> {
-        prompt_hints_with_text_and_turn("hello", multiline_mode, prefer_alt_enter_newline, false)
+        prompt_hints_with_text_and_turn(
+            "hello",
+            PromptInputMode::Normal,
+            multiline_mode,
+            prefer_alt_enter_newline,
+            false,
+        )
     }
     fn prompt_hints_with_text_and_turn(
         text: &str,
+        input_mode: PromptInputMode,
         multiline_mode: bool,
         prefer_alt_enter_newline: bool,
         is_turn_running: bool,
@@ -1575,6 +1660,7 @@ mod tests {
             ActivePane::Prompt,
             prompt_focus_hint(),
             &prompt,
+            input_mode,
             &registry,
             false,
             None,
@@ -1600,8 +1686,24 @@ mod tests {
         )
     }
     #[test]
+    fn prompt_special_drafts_do_not_offer_chat_actions() {
+        for mode in [PromptInputMode::Bash, PromptInputMode::Remember] {
+            let hints = prompt_hints_with_text_and_turn("draft", mode, false, false, true);
+            assert!(
+                !hints
+                    .iter()
+                    .any(|h| matches!(h.label.as_ref(), "send" | "queue" | "send now"))
+            );
+            if mode == PromptInputMode::Remember {
+                assert!(hints.iter().any(|h| h.label == "save"));
+            }
+        }
+    }
+
+    #[test]
     fn prompt_idle_submit_hint_is_send() {
-        let hints = prompt_hints_with_text_and_turn("hello", false, false, false);
+        let hints =
+            prompt_hints_with_text_and_turn("hello", PromptInputMode::Normal, false, false, false);
         let labels: Vec<&str> = hints.iter().map(|h| h.label.as_ref()).collect();
         assert!(
             labels.contains(&"send") && !labels.contains(&"queue"),
@@ -1610,7 +1712,8 @@ mod tests {
     }
     #[test]
     fn prompt_running_submit_hint_is_queue_and_send_now() {
-        let hints = prompt_hints_with_text_and_turn("hello", false, false, true);
+        let hints =
+            prompt_hints_with_text_and_turn("hello", PromptInputMode::Normal, false, false, true);
         let labels: Vec<&str> = hints.iter().map(|h| h.label.as_ref()).collect();
         assert!(
             labels.contains(&"queue"),
@@ -1636,6 +1739,7 @@ mod tests {
                 ActivePane::Prompt,
                 prompt_focus_hint(),
                 &prompt,
+                PromptInputMode::Normal,
                 &registry,
                 false,
                 None,
@@ -1681,6 +1785,7 @@ mod tests {
                 pane,
                 prompt_focus_hint(),
                 &prompt,
+                PromptInputMode::Normal,
                 &registry,
                 false,
                 None,
@@ -1732,6 +1837,7 @@ mod tests {
             ActivePane::Scrollback,
             prompt_focus_hint(),
             &PromptWidget::default(),
+            PromptInputMode::Normal,
             &registry,
             false,
             None,
@@ -1783,6 +1889,7 @@ mod tests {
             ActivePane::Prompt,
             prompt_focus_hint(),
             &prompt,
+            PromptInputMode::Normal,
             &registry,
             true,
             None,
@@ -1875,7 +1982,8 @@ mod tests {
     }
     #[test]
     fn prompt_empty_draft_no_newline_hint() {
-        let hints = prompt_hints_with_text_and_turn("", false, false, false);
+        let hints =
+            prompt_hints_with_text_and_turn("", PromptInputMode::Normal, false, false, false);
         let labels: Vec<&str> = hints.iter().map(|h| h.label.as_ref()).collect();
         assert!(
             !labels.contains(&"newline"),
@@ -1884,7 +1992,13 @@ mod tests {
     }
     #[test]
     fn prompt_btw_draft_shows_newline_hint() {
-        let hints = prompt_hints_with_text_and_turn("/btw what about retries", false, true, false);
+        let hints = prompt_hints_with_text_and_turn(
+            "/btw what about retries",
+            PromptInputMode::Normal,
+            false,
+            true,
+            false,
+        );
         assert!(
             hints.iter().any(|h| h.label == "newline"),
             "/btw draft must show newline; got {:?}",
@@ -2056,7 +2170,7 @@ mod tests {
     #[test]
     fn the_status_row_takes_the_one_row_left_over() {
         let area = Rect::new(0, 0, 80, 21);
-        let layout = layout_with_status_line(area, area.height - SCROLLBACK_MIN_ROWS - 3, 1);
+        let layout = layout_with_status_line(area, area.height - SCROLLBACK_MIN_ROWS - 4, 1);
         assert_eq!(
             layout.status_line.height, 1,
             "the one row left over goes to the status row, got {:?}",
@@ -2095,7 +2209,7 @@ mod tests {
         let plain = base_params(area);
         assert_eq!(
             AgentViewLayout::rows_available_for_prompt(plain),
-            25 - 7,
+            25 - 8,
             "a frame with no optional row gives everything else to the prompt"
         );
         let with_rows = AgentViewLayoutParams {
@@ -2105,7 +2219,7 @@ mod tests {
         };
         assert_eq!(
             AgentViewLayout::rows_available_for_prompt(with_rows),
-            25 - 7 - 4,
+            25 - 8 - 4,
             "each row above the prompt takes its own height plus the gap above it"
         );
     }
@@ -2173,6 +2287,30 @@ mod tests {
             ..base_params(area)
         })
     }
+    #[test]
+    fn narrow_scrollback_shares_the_gap_without_shifting_the_text() {
+        let cfg = ScrollbarConfig::default();
+        for (height, compact) in [(36, false), (18, true)] {
+            let mut previous = 0;
+            for width in 22..=30 {
+                let area = Rect::new(7, 2, width, height);
+                let layout = AgentViewLayout::compute(AgentViewLayoutParams {
+                    compact,
+                    scrollbar_cfg: cfg,
+                    ..base_params(area)
+                });
+                let body = HorizontalLayout::new_default(layout.scrollback_content).content;
+                assert!(
+                    body.width >= 17 && body.width >= previous,
+                    "{width}x{height}: {body:?}"
+                );
+                assert_eq!(body.x, area.x + 4, "{width}x{height}: {body:?}");
+                assert!(body.right() <= layout.scrollbar_x);
+                previous = body.width;
+            }
+        }
+    }
+
     #[test]
     fn timeline_rail_replaces_the_scrollbar_column() {
         let area = Rect::new(0, 0, 80, 40);

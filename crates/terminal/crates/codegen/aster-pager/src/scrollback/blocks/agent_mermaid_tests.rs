@@ -48,7 +48,7 @@ fn mermaid_preview_waits_for_the_fence_and_refits_the_same_message() {
     assert_eq!(affordances.len(), 1);
     assert_eq!(affordances[0].source, source);
     assert_eq!(
-        affordance_row(false).buttons.map(|button| button.kind),
+        affordance_row(70, false).buttons.map(|button| button.kind),
         [
             AffordanceKind::Open,
             AffordanceKind::CopyPath,

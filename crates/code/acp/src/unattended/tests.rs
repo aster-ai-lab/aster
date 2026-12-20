@@ -44,7 +44,7 @@ fn provider_retries_leave_task_admission_budgets_untouched() {
 fn distinct_mutation_digests_do_not_consume_the_idle_retry_budget() {
     let mut bound = HashSet::new();
     let mut budget = HostAdmissionBudget::default();
-    for index in 0..32 {
+    for index in 0..(HOST_MAX_GATE_BINDS as u32) {
         assert_eq!(
             host_admission_step(
                 &mut bound,
@@ -55,10 +55,11 @@ fn distinct_mutation_digests_do_not_consume_the_idle_retry_budget() {
             HostAdmissionStep::BindNewDigest,
         );
     }
-    assert_eq!(bound.len(), 32);
+    assert_eq!(bound.len(), HOST_MAX_GATE_BINDS);
     assert_eq!(budget.idle_used, 0);
     assert_eq!(budget.non_terminal_used, 0);
     assert_eq!(budget.unproven_stops, 0);
+    // An already-bound digest fails closed before budget exhaustion.
     assert_eq!(
         host_admission_step(
             &mut bound,
@@ -67,6 +68,16 @@ fn distinct_mutation_digests_do_not_consume_the_idle_retry_budget() {
             true
         ),
         HostAdmissionStep::SameDigestStillOpen,
+    );
+    // A further distinct digest past HOST_MAX_GATE_BINDS fails closed (#392).
+    assert_eq!(
+        host_admission_step(
+            &mut bound,
+            &mut budget,
+            &facts(Some(digest(HOST_MAX_GATE_BINDS as u32)), 3, true),
+            true
+        ),
+        HostAdmissionStep::GateBindBudgetExhausted,
     );
 }
 
@@ -172,11 +183,15 @@ fn host_report_binds_a_passed_required_check_to_the_digest() {
 fn host_notes_keep_the_bind_distinct_from_the_grader() {
     let digest = digest(1);
     let gate = "completion gate: workspace mutation digest (work/explore.py) has no bound Passed verification. Next step: run one `bash` command that exits 0 and includes `test -f work/explore.py`.";
-    let bound = bind_continuation(&digest, Some(gate));
+    let bound = bind_continuation(&digest, Some(gate), 1);
     assert!(bound.contains(&digest));
     assert!(bound.contains(gate));
     assert!(bound.contains("Next step: run one `bash` command"));
-    assert!(!bind_continuation(&digest, Some("unrelated error")).contains("unrelated error"));
+    assert!(!bound.contains("Repeated host gate bind"));
+    assert!(!bind_continuation(&digest, Some("unrelated error"), 1).contains("unrelated error"));
+    let repeated = bind_continuation(&digest, Some(gate), 2);
+    assert!(repeated.contains("Repeated host gate bind (2/8)"));
+    assert!(repeated.contains("remove any temporary or backup side-effect files"));
     for note in [
         TASK_PROOF_NOTE,
         bound.as_str(),
@@ -409,4 +424,31 @@ fn note_event_preserves_typed_tool_effect_unresolved_reconciliation() {
         reason,
         result::TerminalReason::ToolEffectUnresolved
     ));
+}
+
+#[test]
+fn gate_continuations_count_events_across_attempts_without_claiming_host_binds() {
+    let mut progress = RunProgress::new();
+    for turn in [2, 4] {
+        let mut facts = AttemptFacts::default();
+        note_event(
+            &mut progress,
+            &mut facts,
+            &AgentEvent::CompletionGateContinued {
+                turn,
+                observation_digests: vec![digest(1)],
+                gate_continuation_count: 1,
+            },
+        );
+        assert!(facts.gate_digest.is_none());
+        assert!(!facts.failed);
+    }
+    let report = serde_json::to_value(progress.report(
+        aster_core::execution_identity::ExecutionResultOutcomeV1::Failed,
+        result::TerminalReason::ExecutionFailed,
+    ))
+    .unwrap();
+    assert_eq!(report["gateContinuationCount"], 2);
+    assert_eq!(report["hostGateBindCount"], 0);
+    assert_eq!(report["errorCount"], 0);
 }

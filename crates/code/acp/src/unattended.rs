@@ -38,6 +38,10 @@ pub(crate) struct LoopPolicy {
     /// Unproven stops tolerated before the attempt is treated as
     /// non-terminal. Origin: verifier latency spikes mid-run.
     pub(crate) host_unproven_stops: usize,
+    /// Distinct host gate-bind digests allowed in one unattended run.
+    /// Origin: #392 — unbounded distinct binds allowed 16-25+ cycle spin loops
+    /// when edits kept producing new side-effect files or failing to converge.
+    pub(crate) host_max_gate_binds: usize,
     /// Tool rounds inside one unattended attempt. Origin: terminal-bench
     /// long tasks need >50 interactive rounds; 256 leaves 5x headroom.
     pub(crate) max_tool_rounds: usize,
@@ -50,6 +54,7 @@ pub(crate) const LOOP_POLICY: LoopPolicy = LoopPolicy {
     host_idle_attempts: HOST_IDLE_ATTEMPTS,
     host_provider_attempts: HOST_PROVIDER_ATTEMPTS,
     host_unproven_stops: HOST_UNPROVEN_STOPS,
+    host_max_gate_binds: HOST_MAX_GATE_BINDS,
     max_tool_rounds: MAX_TOOL_ROUNDS,
     max_continuation_turns: MAX_CONTINUATION_TURNS,
 };
@@ -57,14 +62,16 @@ pub(crate) const LOOP_POLICY: LoopPolicy = LoopPolicy {
 /// Retries when a stream makes no new workspace mutation: the model ends
 /// before any admission gate, ends idle after a bind, or the stream dies
 /// without a terminal event. A distinct mutation digest is progress and does
-/// not consume this budget. The same digest twice still fails closed. The
-/// execution deadline bounds a run that keeps producing new digests.
+/// not consume this budget, up to `HOST_MAX_GATE_BINDS`. The same digest twice
+/// still fails closed.
 const HOST_IDLE_ATTEMPTS: usize = 16;
 /// Separate provider cycles after Core's HTTP retries (#295).
 const HOST_PROVIDER_ATTEMPTS: usize = 3;
 /// A tool call after a host bind is not evidence the task grader would pass.
 /// Ask the model to prove the original requirements again, this many times.
 const HOST_UNPROVEN_STOPS: usize = 3;
+/// Maximum distinct host-bound mutation digests per unattended run (#392).
+const HOST_MAX_GATE_BINDS: usize = 8;
 /// One streamed model call. The resilience default of 120s cancels a
 /// deep-effort turn that is still emitting tokens.
 const LLM_TIMEOUT_MS: u64 = 600_000;
@@ -236,11 +243,27 @@ pub(crate) fn first_prompt(task: &str) -> String {
     format!("{task}\n\n{TASK_PROOF_NOTE}")
 }
 
-pub(crate) fn bind_continuation(digest: &str, gate_message: Option<&str>) -> String {
+pub(crate) fn bind_continuation(
+    digest: &str,
+    gate_message: Option<&str>,
+    bind_count: usize,
+) -> String {
     let guidance = gate_message
         .filter(|message| message.starts_with("completion gate:"))
         .map(|message| format!("Previous completion gate guidance:\n{message}\n\n"))
         .unwrap_or_default();
+    let spin_warning = if bind_count >= 2 {
+        format!(
+            " Repeated host gate bind ({bind_count}/{}): you are repeatedly \
+             mutating the workspace without converging. Inspect which files \
+             changed, remove any temporary or backup side-effect files, run \
+             one read-only verification pass across all requirements, and do \
+             not modify files further unless a concrete check fails.",
+            LOOP_POLICY.host_max_gate_binds
+        )
+    } else {
+        String::new()
+    };
     format!(
         "{guidance}Continue the task. The host bound admission digest {digest} only so \
          the completion gate can reopen. That bind is not the task grader. \
@@ -249,7 +272,7 @@ pub(crate) fn bind_continuation(digest: &str, gate_message: Option<&str>) -> Str
          prove each one with a tool. A warning or forbidden output means that \
          requirement is still open. Prove it on an input the task says must \
          work and that is not the unchanged sample. Do not stop with a status \
-         summary."
+         summary.{spin_warning}"
     )
 }
 
@@ -286,6 +309,8 @@ pub(crate) fn non_terminal_continuation(detail: &str) -> String {
 pub(crate) enum HostAdmissionStep {
     BindNewDigest,
     SameDigestStillOpen,
+    /// Distinct mutation digests exceeded `LOOP_POLICY.host_max_gate_binds`.
+    GateBindBudgetExhausted,
     NudgeIdleAfterBind,
     NudgeBeforeAnyGate,
     /// Tools ran after a bind, then the model stopped. That is not a grade.
@@ -344,6 +369,9 @@ pub(crate) fn host_admission_step(
         if !bound_digests.insert(digest.clone()) {
             return HostAdmissionStep::SameDigestStillOpen;
         }
+        if bound_digests.len() > LOOP_POLICY.host_max_gate_binds {
+            return HostAdmissionStep::GateBindBudgetExhausted;
+        }
         return HostAdmissionStep::BindNewDigest;
     }
     if facts.tools == 0 && !bound_digests.is_empty() {
@@ -397,6 +425,9 @@ pub(crate) fn host_verification_report(digest: &str) -> VerificationReport {
 /// Count one core event into the run record and this attempt's facts.
 pub(crate) fn note_event(progress: &mut RunProgress, facts: &mut AttemptFacts, event: &AgentEvent) {
     match event {
+        AgentEvent::CompletionGateContinued { .. } => {
+            progress.gate_continuation_count += 1;
+        }
         // Core may emit turn 0 for the first round; count starts as well.
         AgentEvent::TurnStart { turn } => {
             progress.turns = progress.turns.saturating_add(1).max(*turn);

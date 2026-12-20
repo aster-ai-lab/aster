@@ -8,6 +8,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Widget};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::prompt_images::VideoViewerState;
 use crate::render::safe_buf::SafeBuf;
 
@@ -49,21 +51,20 @@ pub fn render_video_overlay(
         .render(popup_rect, buf);
 
     // Title centered in top border.
-    let title = match viewer.title {
-        Some(ref name) => format!(
-            " {} ({}\u{00d7}{}) ",
-            name, viewer.video_width, viewer.video_height
-        ),
-        None => format!(
-            " Video ({}\u{00d7}{}) ",
-            viewer.video_width, viewer.video_height
-        ),
+    let name = viewer.title.as_deref().unwrap_or("Video");
+    let dimensions = format!(" ({}×{})", viewer.video_width, viewer.video_height);
+    // Reserve the corners, a dash and a space on each side.
+    let available = usize::from(popup_rect.width.saturating_sub(6));
+    let title = if name.width() + dimensions.width() <= available {
+        format!(" {name}{dimensions} ")
+    } else {
+        format!(" {} ", crate::util::truncate_to_width(name, available))
     };
     let title_style = Style::default()
         .fg(text_fg)
         .bg(bg)
         .add_modifier(Modifier::BOLD);
-    let tw = title.len() as u16;
+    let tw = title.width() as u16;
     let tx = popup_rect.x + (popup_rect.width.saturating_sub(tw)) / 2;
     buf.set_span_safe(tx, popup_rect.y, &Span::styled(&title, title_style), tw);
 
@@ -93,15 +94,12 @@ fn render_progress_bar(
     } else {
         "\u{23f8}"
     };
-    let time_label = format!(
-        "{icon} {}/{}  ",
-        format_time(viewer.position_secs()),
-        format_time(viewer.duration_secs),
-    );
-    let bar_width = inner_width.saturating_sub(time_label.len());
-    if bar_width <= 4 {
-        return;
+    let position = format_time(viewer.position_secs());
+    let mut time_label = format!("{icon} {position}/{}  ", format_time(viewer.duration_secs));
+    if time_label.width() + 4 > inner_width {
+        time_label = format!("{icon} {position} ");
     }
+    let bar_width = inner_width.saturating_sub(time_label.width());
 
     let filled = ((viewer.progress() * bar_width as f64).round() as usize).min(bar_width);
     let empty = bar_width.saturating_sub(filled);
@@ -145,3 +143,7 @@ mod tests {
         assert_eq!(format_time(90.0), "1:30");
     }
 }
+
+#[cfg(test)]
+#[path = "video_overlay_tests.rs"]
+mod video_overlay_tests;

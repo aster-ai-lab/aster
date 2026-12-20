@@ -36,7 +36,16 @@ pub(super) fn render(
                 height: 1u16.min(area.height),
                 ..area
             };
-            super::live::render_warning_hint(buf, row, theme, FEEDBACK_BAND_TOO_SMALL_HINT);
+            let width = usize::from(row.intersection(buf.area).width);
+            let hint = [
+                FEEDBACK_BAND_TOO_SMALL_HINT,
+                "Feedback - Esc close",
+                "Esc close",
+            ]
+            .into_iter()
+            .find(|hint| hint.len() <= width)
+            .unwrap_or("Esc");
+            super::live::render_warning_hint(buf, row, theme, hint);
             (None, terminal::overlay::clear().map(PostFlush::from))
         }
     }

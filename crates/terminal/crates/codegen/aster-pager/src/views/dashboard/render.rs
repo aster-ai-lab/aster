@@ -248,6 +248,7 @@ pub(crate) fn render_dashboard(
                 layout.dispatch,
                 &theme,
                 &mut state.peek_reply.file_search,
+                &mut state.dropdown_panel,
             );
         } else {
             state.file_search_dropdown_items_area = None;
@@ -537,42 +538,59 @@ fn render_location_picker(
     modal: &mut LocationPickerState,
 ) {
     use crate::views::modal_window::{
-        ModalSizing, ModalWindowConfig, Shortcut, push_vim_nav_search_hint, render_modal_window,
+        ModalSizing, ModalWindowConfig, Shortcut, push_vim_search_button, render_modal_window,
     };
     use crate::views::picker::{
         PickerEntry, PickerRow, render_divider, render_picker_content,
         render_picker_search_bar_with_label,
     };
 
+    let visible = modal.visible_candidates();
+    let selected = visible.get(modal.picker.selected).is_some();
     let mut shortcuts = vec![
-        Shortcut {
-            label: "\u{2191}\u{2193} nav",
-            clickable: false,
-            id: 0,
-        },
+        Shortcut::UP,
+        Shortcut::DOWN,
         Shortcut {
             label: "Tab complete",
-            clickable: false,
-            id: 1,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::TAB,
         },
         Shortcut {
             label: "Enter select",
-            clickable: false,
-            id: 2,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ENTER,
         },
         Shortcut {
             label: "Esc close",
-            clickable: false,
-            id: 3,
+            clickable: true,
+            id: crate::views::modal_window::footer_key::ESC,
         },
     ];
     // Show `i search` in the footer when vim nav mode is active (the picker starts in input mode, but Esc drops to nav under vim)
-    push_vim_nav_search_hint(&mut shortcuts, modal.picker.search_active);
+    push_vim_search_button(&mut shortcuts, modal.picker.search_active);
+    if visible.is_empty() {
+        shortcuts.retain(|s| {
+            !matches!(
+                s.id,
+                crate::views::modal_window::footer_key::UP
+                    | crate::views::modal_window::footer_key::DOWN
+            )
+        });
+    }
+    if !selected {
+        shortcuts.retain(|s| {
+            s.id != crate::views::modal_window::footer_key::TAB
+                && (s.id != crate::views::modal_window::footer_key::ENTER
+                    || !modal.picker.query().trim().is_empty())
+        });
+    }
     let config = ModalWindowConfig {
         title: "Change directory",
         tabs: None,
         shortcuts: &shortcuts,
-        sizing: ModalSizing::medium(),
+        sizing: ModalSizing::medium()
+            .fit_picker(area, &shortcuts)
+            .limit_body(area, 3 + modal.recents.len().max(visible.len()).max(3)),
         fold_info: None,
     };
     let Some(content) = render_modal_window(buf, area, &mut modal.window, &config, theme) else {
@@ -583,7 +601,6 @@ fn render_location_picker(
     let mut content_area = content.content;
 
     // The effective candidate list, computed once and reused for both the worktree-eligibility check and the rows below
-    let visible = modal.visible_candidates();
     // Worktrees require a git repo
     // The directory a selection would land in (the highlighted row, else the base cwd) decides whether the worktree toggle is meaningful
     // In a non-repo it's hidden and dispatch proceeds normally
@@ -2477,6 +2494,7 @@ fn render_slash_dropdown(
         theme,
     );
     hit.provider_tab_rects = tab_rects;
+    state.dropdown_panel = Some(panel_area);
     state.slash_dropdown_hit = hit;
     state.slash_dropdown_items_area = Some(items_area);
 }
@@ -2497,6 +2515,7 @@ fn render_file_search_dropdown(
         dispatch_rect,
         theme,
         &mut state.dispatch.file_search,
+        &mut state.dropdown_panel,
     );
 }
 
@@ -2509,6 +2528,7 @@ fn render_file_search_dropdown_for(
     anchor_rect: Rect,
     theme: &Theme,
     file_search: &mut crate::views::file_search::FileSearchState,
+    panel: &mut Option<Rect>,
 ) -> Option<Rect> {
     use ratatui::widgets::{Clear, Widget};
 
@@ -2518,19 +2538,13 @@ fn render_file_search_dropdown_for(
         return None;
     }
     let item_count = file_search.result_count();
-    let item_rows = (item_count as u16).min(MAX_DROPDOWN_ROWS);
+    let available = anchor_rect.y.saturating_sub(area.y).saturating_sub(2);
+    let item_rows = item_count.min(usize::from(MAX_DROPDOWN_ROWS.min(available))) as u16;
     if item_rows == 0 {
         return None;
     }
-    let panel_h = item_rows.saturating_add(2);
-    let max_top = anchor_rect.y.saturating_sub(1);
-    if max_top <= area.y {
-        return None;
-    }
-    let top_y = max_top.saturating_sub(panel_h - 1);
-    if top_y < area.y {
-        return None;
-    }
+    let panel_h = item_rows + 2;
+    let top_y = anchor_rect.y - panel_h;
     let panel_x = anchor_rect.x;
     let panel_width = anchor_rect.width;
     if panel_width < 4 {
@@ -2584,6 +2598,7 @@ fn render_file_search_dropdown_for(
         width: items_width,
         height: item_rows,
     };
+    *panel = Some(panel_area);
     render_files(buf, items_area, file_search, theme);
     Some(items_area)
 }

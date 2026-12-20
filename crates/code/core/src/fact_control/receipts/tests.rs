@@ -1409,3 +1409,94 @@ fn recovery_seed_and_legacy_reset_preserve_the_authoritative_prefix() {
 }
 
 mod batch_evidence;
+
+#[tokio::test]
+async fn repeated_compaction_retains_first_observed_identity_without_git() {
+    use crate::agent::tests::MockLlmClient;
+    use crate::fact_control::{Compactor, FileLog, LogStore, NewFact, SessionCompact};
+    use std::sync::atomic::AtomicU64;
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let target = workspace.path().join("解析 src/main.rs");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, "original").unwrap();
+    let session_id = format!("compact-baseline-{}", uuid::Uuid::new_v4());
+    let baseline = crate::baseline_snapshot::capture_first_edit_baseline(
+        Some(&session_id),
+        workspace.path(),
+        &target,
+    )
+    .expect("first-edit baseline captured");
+    let log = Arc::new(FileLog::open(root.path()).unwrap());
+    let compactor = SessionCompact {
+        artifacts: None,
+        client: Arc::new(MockLlmClient::new(vec![
+            MockLlmClient::text_response("Task ongoing"),
+            MockLlmClient::text_response("Task ongoing"),
+        ])),
+        history: (log.clone(), session_id.clone()),
+        source: None,
+        events: None,
+        budget: crate::compaction::CompactionBudget::for_auto_compaction(8000, 0.8, 0),
+        fixed_prompt_tokens: Arc::new(AtomicU64::new(8000)),
+        prompt_tokens: Arc::new(AtomicU64::new(8000)),
+    };
+    let identity = |text| ToolFileIdentityV1 {
+        kind: ToolFileKind::File,
+        content_digest: Some(format!(
+            "sha256:{}",
+            crate::content_digest::sha256_hex(text)
+        )),
+        mode: None,
+    };
+    let mut lines = vec!["user\nUpdate the parser".into()];
+    for (id, before, after) in [("one", "original", "edited"), ("two", "edited", "final")] {
+        std::fs::write(&target, after).unwrap();
+        let _ = crate::baseline_snapshot::capture_first_edit_baseline(
+            Some(&session_id),
+            workspace.path(),
+            &target,
+        );
+        let prepared = preparation(id);
+        let mut observed = result(&prepared, ToolExecutionOutcome::Failed);
+        observed.effects.changes[0] = ToolPathChangeV1 {
+            path: "解析 src/main.rs".into(),
+            before: Some(identity(before)),
+            after: identity(after),
+        };
+        let turn = fact(
+            "model.turn",
+            "model",
+            json!({
+                "kind": "tool", "call": {"id": id, "name": "bash", "args": {"command":"write"}, "needs_confirmation":false}
+            }),
+        );
+        let entries =
+            [turn, prepared_fact(&prepared), result_fact(&observed)].map(|fact| NewFact {
+                key: format!("{id}-{}", fact.key),
+                kind: fact.kind,
+                payload: fact.payload,
+            });
+        log.append(&session_id, &entries, None).unwrap();
+        lines.push(format!("tool\n{}", "earlier observation".repeat(500)));
+        let summary = compactor.compact(&lines).await.unwrap();
+        assert_eq!(summary.matches("解析 src/main.rs").count(), 1);
+        assert!(summary.contains(&crate::content_digest::sha256_hex("original")));
+        assert!(summary.contains(&crate::content_digest::sha256_hex(after)));
+        assert!(summary.contains(&baseline.to_string_lossy().into_owned()));
+        assert_eq!(std::fs::read_to_string(&baseline).unwrap(), "original");
+        log.append(
+            &session_id,
+            &[NewFact {
+                kind: "compaction.done".into(),
+                key: format!("{id}-compacted"),
+                payload: json!({"summary":summary}),
+            }],
+            None,
+        )
+        .unwrap();
+        lines = vec![format!("user\n{summary}")];
+    }
+}

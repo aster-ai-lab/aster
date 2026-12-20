@@ -414,6 +414,11 @@ impl AgentView {
     ) -> InputOutcome {
         use crossterm::event::{MouseButton, MouseEventKind};
 
+        let commenting = self.is_casual_commenting()
+            || self
+                .plan_approval_view
+                .as_ref()
+                .is_some_and(|p| p.focus == PlanApprovalFocus::Commenting);
         let Some(ref mut viewer) = self.line_viewer else {
             return InputOutcome::Changed;
         };
@@ -456,15 +461,15 @@ impl AgentView {
                 viewer.plan_mut().gutter_drag_start = None;
                 viewer.plan_mut().gutter_drag_end = None;
             }
-            if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-                let was_commenting = self
-                    .plan_approval_view
-                    .as_ref()
-                    .is_some_and(|pav| pav.focus == PlanApprovalFocus::Commenting);
-                if let Some(ref mut pav) = self.plan_approval_view {
-                    pav.focus = PlanApprovalFocus::Preview;
-                }
-                if was_commenting {
+            if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                && let Some(pav) = self.plan_approval_view.as_mut()
+                && (!commenting
+                    || (self.prompt.text().is_empty() && pav.editing_comment_id.is_none()))
+            {
+                // A lost gutter release may have opened an empty draft. Only drop that
+                // provisional selection, never typed text or an edit of a saved note.
+                pav.focus = PlanApprovalFocus::Preview;
+                if commenting {
                     self.discard_in_progress_comment();
                 }
             }
@@ -473,17 +478,50 @@ impl AgentView {
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                // A click on the close button cancels
-                if close_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into())) {
-                    if self.plan_approval_view.is_none() {
-                        self.cancel_line_viewer();
-                    }
-                    return InputOutcome::Changed;
-                }
                 // A click on the fullscreen button toggles fullscreen
                 if fs_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into())) {
                     if let Some(ref mut v) = self.line_viewer {
                         v.fullscreen = !v.fullscreen;
+                    }
+                    return InputOutcome::Changed;
+                }
+                if copy_btn_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into())) {
+                    return self.copy_plan_full();
+                }
+                // A draft owns the prompt until save or cancel. A stale review hit,
+                // footer gap or click outside must not submit or replace its text.
+                if commenting {
+                    let point = (mouse.column, mouse.row).into();
+                    let plan = viewer.plan_ref();
+                    if plan
+                        .and_then(|p| p.save_comment_area)
+                        .is_some_and(|a| a.contains(point))
+                    {
+                        return if self.plan_approval_view.is_some() {
+                            self.save_plan_comment()
+                        } else {
+                            self.save_casual_plan_comment()
+                        };
+                    }
+                    if plan
+                        .and_then(|p| p.cancel_comment_area)
+                        .is_some_and(|a| a.contains(point))
+                    {
+                        if let Some(pav) = self.plan_approval_view.as_mut() {
+                            pav.focus = PlanApprovalFocus::Preview;
+                            self.discard_in_progress_comment();
+                            return InputOutcome::Changed;
+                        }
+                        return self.cancel_casual_plan_commenting();
+                    }
+                    if popup_area.is_none_or(|a| !a.contains(point)) {
+                        return InputOutcome::Unchanged;
+                    }
+                }
+                // A click on the close button cancels
+                if close_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into())) {
+                    if self.plan_approval_view.is_none() {
+                        self.cancel_line_viewer();
                     }
                     return InputOutcome::Changed;
                 }
@@ -509,9 +547,6 @@ impl AgentView {
                     // The comment button is only set on plan viewers, so the two arms above are exhaustive in practice
                     // Return here to make the dead fall-through explicit and to match the abandon/approve hit patterns just above
                     return InputOutcome::Changed;
-                }
-                if copy_btn_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into())) {
-                    return self.copy_plan_full();
                 }
                 if send_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into())) {
                     if self.plan_approval_view.is_some() {
@@ -552,27 +587,8 @@ impl AgentView {
                     self.cancel_line_viewer();
                     return InputOutcome::Changed;
                 }
-                let was_commenting = self
-                    .plan_approval_view
-                    .as_ref()
-                    .is_some_and(|pav| pav.focus == PlanApprovalFocus::Commenting);
-                if let Some(ref mut pav) = self.plan_approval_view {
+                if !commenting && let Some(pav) = self.plan_approval_view.as_mut() {
                     pav.focus = PlanApprovalFocus::Preview;
-                    if was_commenting {
-                        pav.commenting_range = None;
-                        pav.editing_comment_id = None;
-                    }
-                }
-                if was_commenting {
-                    let stashed = self
-                        .plan_approval_view
-                        .as_mut()
-                        .and_then(|pav| pav.stashed_feedback_prompt.take());
-                    if let Some(stashed) = stashed {
-                        self.prompt.restore(stashed);
-                    } else {
-                        self.prompt.set_text("");
-                    }
                 }
                 // Forward below.
             }
@@ -603,6 +619,17 @@ impl AgentView {
                 if fs_hover != viewer.fullscreen_hovered {
                     viewer.fullscreen_hovered = fs_hover;
                     changed = true;
+                }
+                if let Some(plan) = viewer.plan.as_mut() {
+                    for (area, hovered) in [
+                        (plan.save_comment_area, &mut plan.save_comment_hovered),
+                        (plan.cancel_comment_area, &mut plan.cancel_comment_hovered),
+                    ] {
+                        let over =
+                            area.is_some_and(|a| a.contains((mouse.column, mouse.row).into()));
+                        changed |= over != *hovered;
+                        *hovered = over;
+                    }
                 }
                 let send_hover =
                     send_area.is_some_and(|a| a.contains((mouse.column, mouse.row).into()));
@@ -694,6 +721,14 @@ impl AgentView {
                     if let (Some(start), Some(end)) = (drag_start, drag_end)
                         && start != end
                     {
+                        if self
+                            .plan_approval_view
+                            .as_ref()
+                            .is_some_and(|p| p.editing_comment_id.is_some())
+                            || self.casual_editing_comment_id.is_some()
+                        {
+                            return InputOutcome::Changed;
+                        }
                         let lo = start.min(end);
                         let hi = start.max(end);
                         let range = lo..hi + 1;
@@ -706,7 +741,9 @@ impl AgentView {
                             pav.commenting_range = Some(range);
                             pav.editing_comment_id = None;
                             pav.focus = PlanApprovalFocus::Commenting;
-                            self.prompt.set_text("");
+                            if !commenting {
+                                self.prompt.set_text("");
+                            }
                         } else {
                             // Stash only on the first entry; see enter_casual_plan_commenting
                             if self.casual_stashed_prompt.is_none() {
@@ -714,7 +751,9 @@ impl AgentView {
                             }
                             self.casual_commenting_range = Some(range);
                             self.casual_editing_comment_id = None;
-                            self.prompt.set_text("");
+                            if !commenting {
+                                self.prompt.set_text("");
+                            }
                         }
                         return InputOutcome::Changed;
                     }
@@ -782,17 +821,10 @@ impl AgentView {
                 // Skip the click-to-comment trigger if the user is already composing a comment
                 // Without this guard, any click on a list row would re-enter commenting and re-stash the prompt, now holding the comment draft
                 // That clobbers the user's pre-comment text and makes any mouse click commit to a fresh comment instead of just moving the cursor
-                let in_pav_commenting = self
-                    .plan_approval_view
-                    .as_ref()
-                    .is_some_and(|pav| pav.focus == PlanApprovalFocus::Commenting);
-                let in_casual_commenting =
-                    self.plan_approval_view.is_none() && self.casual_commenting_range.is_some();
                 if on_list_row
                     && is_plan_preview
                     && viewer.list_state.input_mode().is_none()
-                    && !in_pav_commenting
-                    && !in_casual_commenting
+                    && !commenting
                 {
                     if self.plan_approval_view.is_some() {
                         should_enter_plan_commenting = true;
@@ -872,8 +904,10 @@ impl AgentView {
         let sel = &selection_box.inner_area;
         let right_x = sel.x + sel.width.saturating_sub(1);
 
-        let btn_base = Style::default().fg(theme.selection_border);
-        let btn_hover = Style::default().fg(theme.text_primary);
+        let btn_base = Style::default().fg(theme.text_secondary);
+        let btn_hover = Style::default()
+            .fg(theme.text_primary)
+            .add_modifier(ratatui::style::Modifier::BOLD);
 
         // Build button array based on capabilities.
         if has_copy && has_view {

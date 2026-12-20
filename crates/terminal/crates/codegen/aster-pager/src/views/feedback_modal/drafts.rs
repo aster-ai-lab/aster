@@ -430,7 +430,7 @@ impl FeedbackModalState {
         }
     }
 
-    fn selected_draft_id(&self) -> Option<FeedbackDraftId> {
+    pub(super) fn selected_draft_id(&self) -> Option<FeedbackDraftId> {
         let DraftsState::Browse { selected_id, .. } = &self.drafts else {
             return None;
         };

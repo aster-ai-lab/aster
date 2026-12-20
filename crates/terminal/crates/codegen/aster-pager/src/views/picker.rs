@@ -49,6 +49,49 @@ pub enum PickerEntry<'a> {
     Row(PickerRow<'a>),
 }
 
+impl PickerEntry<'_> {
+    pub(crate) fn height(&self, index: usize, width: u16) -> usize {
+        match self {
+            Self::Header { .. } => 1 + usize::from(index != 0),
+            Self::Row(row) => compute_row_height(row, width),
+        }
+    }
+}
+
+/// Trim unused rows below the results while keeping the search bar fixed.
+pub(crate) fn search_picker_area(
+    area: Rect,
+    config: &super::modal_window::ModalWindowConfig<'_>,
+    entries: &[PickerEntry<'_>],
+) -> Rect {
+    if super::modal_window::embedded() {
+        return area;
+    }
+    let sizing = &config.sizing;
+    let width = sizing.content_width(area);
+    // Wrapped tabs and their divider replace top padding.
+    let header = match config.tabs {
+        Some(tabs) => {
+            super::modal_window::tab_rows(width + 2 * sizing.h_pad, tabs).len() as u16 + 1
+        }
+        None => sizing.v_pad,
+    };
+    // Borders, search bar, divider, padding and footer.
+    let chrome = 4 + header + sizing.footer_lines + 2 * sizing.v_margin;
+    let capacity = usize::from(area.height.saturating_sub(chrome));
+    let mut rows = 0;
+    for (index, entry) in entries.iter().enumerate() {
+        rows += entry.height(index, width);
+        if rows >= capacity {
+            return area;
+        }
+    }
+    Rect {
+        height: area.height.min(chrome + rows.max(2) as u16),
+        ..area
+    }
+}
+
 pub struct PickerRow<'a> {
     /// Primary label text (left-aligned).
     pub label: &'a str,
@@ -134,14 +177,24 @@ pub fn render_picker_frame(
 ) -> Option<PickerFrame> {
     match mode {
         PickerMode::Floating => render_floating_frame(buf, area, theme, close_hovered),
-        PickerMode::Popup(popup_cfg) => {
-            // Use the popup frame (configurable dimensions), then wrap in PickerFrame.
-            let inner = render_popup_frame(buf, area, theme, &popup_cfg)?;
-            // In Popup mode the close button is rendered later (by tab bar or search bar)
-            // Return a default close_button rect that will be overwritten
+        PickerMode::Popup(mut popup_cfg) => {
+            // Prefer the configured size, but let the picker use the whole
+            // viewport when the border, controls and a list row still fit.
+            popup_cfg.min_width = popup_cfg.min_width.min(area.width);
+            popup_cfg.min_height = popup_cfg.min_height.min(area.height);
+            let content = render_popup_frame(buf, area, theme, &popup_cfg)?;
+            let close_button = render_close_button(
+                buf,
+                content.x,
+                content.y,
+                content.width,
+                theme,
+                close_hovered,
+                Some(theme.bg_base),
+            );
             Some(PickerFrame {
-                content: inner,
-                close_button: Rect::default(),
+                content,
+                close_button,
             })
         }
         PickerMode::FullScreen => render_fullscreen_frame(buf, area, theme, title, close_hovered),
@@ -169,6 +222,7 @@ pub fn compute_scroll_offset(
 }
 
 const SEARCH_BAR_LABEL: &str = " search: ";
+
 const SEARCH_BAR_TRAILING_GAP: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,7 +338,18 @@ pub(crate) fn render_picker_search_bar(
     show_hint: bool,
     bg: Option<ratatui::style::Color>,
 ) {
-    render_line_editor_search_bar(buf, x, y, width, theme, &state.query, active, show_hint, bg);
+    render_picker_search_bar_with_label(
+        buf,
+        x,
+        y,
+        width,
+        theme,
+        state.search_label(width),
+        state,
+        active,
+        show_hint,
+        bg,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -509,7 +574,11 @@ fn render_search_bar_with_label_viewport(
             x,
             y,
             &Line::from(Span::styled(
-                " / to search",
+                match width {
+                    0..=8 => " /",
+                    9..=11 => " / search",
+                    _ => " / to search",
+                },
                 bg_style(Style::default().fg(theme.gray_dim)),
             )),
             width,
@@ -586,17 +655,30 @@ pub fn render_tab_bar(
     // Close button right-aligned (reuse shared helper).
     let close_rect = render_close_button(buf, x, y, width, theme, close_hovered, None);
 
-    // Tab labels.
+    // Drop padding before abbreviating labels. Reserve a gutter on both
+    // sides and a gap between tabs, even on a narrow terminal.
     let mut tab_rects = Vec::with_capacity(labels.len());
-    let mut cx = x + 1; // 1 char left padding
+    let mut cx = x + 1;
+    let end = close_rect.x.saturating_sub(1);
+    let available = usize::from(end.saturating_sub(cx));
+    let padded = labels.iter().map(|label| label.width() + 4).sum::<usize>() <= available + 2;
+    let padding = u16::from(padded);
+    let gap = padding + 1;
     for (i, label) in labels.iter().enumerate() {
+        let remaining = usize::from(end.saturating_sub(cx));
+        let count = labels.len() - i;
+        let budget = if padded {
+            label.width()
+        } else {
+            remaining.saturating_sub(count - 1) / count
+        };
+        let label = super::modal_window::fit_tip_line(&[label], budget);
         let label_w = label.width() as u16;
-        let tab_w = label_w + 2; // " Label "
-
-        if cx + tab_w > close_rect.x.saturating_sub(1) {
+        if label_w == 0 {
             tab_rects.push(None);
             continue;
         }
+        let tab_w = label_w + padding * 2;
 
         let (fg, bg, mods) = if i == active {
             (theme.text_primary, theme.bg_light, Modifier::BOLD)
@@ -605,14 +687,16 @@ pub fn render_tab_bar(
         };
 
         let style = Style::default().fg(fg).bg(bg).add_modifier(mods);
-        let pad = Style::default().bg(bg);
-
-        buf.set_span(cx, y, &Span::styled(" ", pad), 1);
-        buf.set_span(cx + 1, y, &Span::styled(*label, style), label_w);
-        buf.set_span(cx + 1 + label_w, y, &Span::styled(" ", pad), 1);
-
-        tab_rects.push(Some(Rect::new(cx, y, tab_w, 1)));
-        cx += tab_w + 2; // 2 chars gap between tabs
+        let rect = Rect::new(cx, y, tab_w, 1);
+        buf.set_style(rect, Style::default().bg(bg));
+        buf.set_span(
+            cx + padding,
+            y,
+            &Span::styled(label.as_ref(), style),
+            label_w,
+        );
+        tab_rects.push(Some(rect));
+        cx += tab_w + gap;
     }
 
     TabBarHitAreas {
@@ -708,35 +792,44 @@ pub fn render_filter_indicator(
     active: bool,
     hovered: bool,
 ) -> Rect {
+    let hint_w = u16::try_from(key_hint.width()).unwrap_or(u16::MAX);
+    if width <= hint_w {
+        return Rect::default();
+    }
+    // An ellipsis alone identifies no filter. Give that column back to the query.
+    let label_budget = usize::from(width.saturating_sub(hint_w.saturating_add(3)));
+    let label = if label_budget < 2 && label.width() > label_budget {
+        std::borrow::Cow::Borrowed("")
+    } else {
+        super::modal_window::fit_tip_line(&[label], label_budget)
+    };
     let label_w = label.width() as u16;
-    let hint_w = key_hint.width() as u16;
-    let total_w = label_w + 1 + hint_w + 1; // "Label k "
-    let start_x = x + width.saturating_sub(total_w + 1);
+    let gap = u16::from(label_w != 0);
+    let total_w = label_w + gap + hint_w;
+    let start_x = x + width - total_w - 1;
 
     let label_fg = if hovered {
         theme.text_primary
     } else if active {
+        theme.text_secondary
+    } else {
         theme.gray
-    } else {
-        theme.gray_dim
     };
-    let label_mods = if hovered {
-        Modifier::BOLD
-    } else {
-        Modifier::empty()
-    };
-    let label_style = Style::default()
-        .fg(label_fg)
-        .bg(theme.bg_base)
-        .add_modifier(label_mods);
-    let hint_style = Style::default()
-        .fg(label_fg)
-        .bg(theme.bg_base)
-        .add_modifier(Modifier::BOLD);
+    let mut label_style = Style::default().fg(label_fg).bg(theme.bg_base);
+    if hovered {
+        label_style = label_style.add_modifier(Modifier::BOLD);
+        if theme.is_bandless() {
+            label_style = label_style.add_modifier(Modifier::REVERSED);
+        }
+    }
+    let hint_style = label_style.add_modifier(Modifier::BOLD);
 
     buf.set_span(start_x, y, &Span::styled(label, label_style), label_w);
+    if gap > 0 {
+        buf.set_string(start_x + label_w, y, " ", label_style);
+    }
     buf.set_span(
-        start_x + label_w + 1,
+        start_x + label_w + gap,
         y,
         &Span::styled(key_hint, hint_style),
         hint_w,
@@ -832,6 +925,29 @@ fn description_visual_rows(desc: &str, max_w: usize) -> usize {
 /// Left indent (columns) for picker row description and detail lines.
 const DESC_INDENT: u16 = 4;
 
+/// Measurement and painting must agree on word breaks, including rows without labels.
+fn wrapped_fields<'a>(
+    fields: &'a [PickerField<'_>],
+    available: usize,
+) -> impl Iterator<Item = (&'a str, usize, Vec<&'a str>)> {
+    let label_column = fields
+        .iter()
+        .map(|field| field.label.width() + 1)
+        .max()
+        .unwrap_or(0)
+        .min(13)
+        .min(available / 2);
+    fields.iter().map(move |field| {
+        let column = if field.label.is_empty() {
+            0
+        } else {
+            label_column
+        };
+        let lines = crate::views::modal_window::word_wrap(field.value, available - column);
+        (field.label, column, lines)
+    })
+}
+
 /// Compute the exact number of visual rows a picker row will consume at the given width.
 /// Used for scroll offset calculation.
 pub fn compute_row_height(row: &PickerRow<'_>, width: u16) -> usize {
@@ -853,16 +969,8 @@ pub fn compute_row_height(row: &PickerRow<'_>, width: u16) -> usize {
     for desc in row.description_lines {
         rows += description_visual_rows(desc, max_w);
     }
-    // Expanded field values (word-wrapped).
-    let label_col = 13usize; // "{:<12} "
-    let val_w = max_w.saturating_sub(label_col).max(1);
-    for field in row.fields {
-        let val_len = field.value.width();
-        rows += if val_len <= val_w {
-            1
-        } else {
-            val_len.div_ceil(val_w)
-        };
+    for (_, _, lines) in wrapped_fields(row.fields, max_w) {
+        rows += lines.len().max(1);
     }
     rows
 }
@@ -939,20 +1047,24 @@ pub fn render_picker_row(
 
     let prefix_width = indent_str.width() as u16 + fold_width;
     let trailing_pad = 1u16; // space before border/scrollbar
-    let badge_width = if row.badge.is_empty() {
-        0u16
-    } else {
-        row.badge.width() as u16 + 1
-    }; // +1 space before badge
-    // Cap right column at half width so long descriptions don't crush labels.
-    let fixed = prefix_width + trailing_pad + badge_width;
-    let content_width = width.saturating_sub(fixed);
+    // Leave space for the entry name even when an in-flight status is wider than the row.
+    let available = width.saturating_sub(prefix_width + trailing_pad);
+    let budget = usize::from(available.saturating_sub(1));
+    let columns = row.label.width()
+        + row.right_label.width()
+        + if row.right_label.is_empty() { 0 } else { 2 };
+    let badge =
+        crate::util::truncate_to_width(row.badge, (budget / 2).max(budget.saturating_sub(columns)));
+    let badge_width = badge.width() as u16;
+    let content_width = available.saturating_sub(badge_width + u16::from(!badge.is_empty()));
+    // Let the right column use any space the full label leaves free.
     let (max_label_width, truncated_right) = if row.right_label.is_empty() {
         (content_width as usize, String::new())
     } else {
         let gap = 2u16;
         let usable = content_width.saturating_sub(gap);
-        let max_right = (usable / 2) as usize;
+        let max_right =
+            (usize::from(usable) / 2).max(usize::from(usable).saturating_sub(row.label.width()));
         let right = truncate_str(row.right_label, max_right);
         let right_cols = right.width() as u16;
         let max_label = usable.saturating_sub(right_cols) as usize;
@@ -1035,16 +1147,11 @@ pub fn render_picker_row(
     let full_label_width = prefix_width + truncated_label.width() as u16;
 
     // Badge (right after label).
-    if !row.badge.is_empty() {
+    if !badge.is_empty() {
         let badge_x = x + full_label_width + 1;
         let badge_fg = row.badge_color.unwrap_or(meta_fg);
         let badge_style = Style::default().fg(badge_fg).bg(row_bg);
-        buf.set_span(
-            badge_x,
-            y,
-            &Span::styled(row.badge, badge_style),
-            row.badge.width() as u16,
-        );
+        buf.set_span(badge_x, y, &Span::styled(badge, badge_style), badge_width);
     }
 
     if right_width > 0 {
@@ -1098,75 +1205,40 @@ pub fn render_picker_row(
         }
     }
 
-    // Expanded detail fields.
-    if row.expanded && !row.fields.is_empty() {
-        let indent = DESC_INDENT;
-        let field_label_style = Style::default().fg(theme.gray).bg(base_bg);
-        let field_value_style = Style::default().fg(theme.gray_bright).bg(base_bg);
-
-        for field in row.fields {
+    let available = width.saturating_sub(DESC_INDENT);
+    if row.expanded && available > 0 {
+        let label_style = Style::default().fg(theme.gray).bg(base_bg);
+        for (label, column, lines) in wrapped_fields(row.fields, usize::from(available)) {
             if rows >= max_rows {
                 break;
             }
-            let fy = y + rows;
-            if field.label.is_empty() {
-                // Loading indicator or similar: no label column
-                let line = Line::from(Span::styled(
-                    field.value,
-                    Style::default().fg(theme.gray_dim).bg(base_bg),
-                ));
-                buf.set_line(x + indent, fy, &line, width.saturating_sub(indent));
-            } else {
-                let label_text = format!("{:<12} ", field.label);
-                let label_col = label_text.len() as u16;
-                let max_val_w = width.saturating_sub(indent + label_col) as usize;
-                // First line: label then the start of the value
-                let val = field.value;
-                let first_chunk_len = byte_offset_for_width(val, max_val_w);
-                let first_break = if val.width() <= max_val_w {
-                    val.len()
-                } else if let Some(pos) = val.get(..first_chunk_len).and_then(|s| s.rfind(' ')) {
-                    pos + 1
-                } else {
-                    first_chunk_len
-                };
-                let (first_val, mut remaining) =
-                    val.split_at_checked(first_break).unwrap_or((val, ""));
-                remaining = remaining.trim_start();
-                let line = Line::from(vec![
-                    Span::styled(label_text, field_label_style),
-                    Span::styled(first_val, field_value_style),
-                ]);
-                buf.set_line(x + indent, fy, &line, width.saturating_sub(indent));
-                // Continuation lines (indented to align with value column).
-                while !remaining.is_empty() {
-                    rows += 1;
-                    if rows >= max_rows {
-                        break;
-                    }
-                    let cy = y + rows;
-                    let chunk_len = byte_offset_for_width(remaining, max_val_w);
-                    let break_at = if remaining.width() <= max_val_w {
-                        remaining.len()
-                    } else if let Some(pos) = remaining.get(..chunk_len).and_then(|s| s.rfind(' '))
-                    {
-                        pos + 1
-                    } else {
-                        chunk_len
-                    };
-                    let Some((chunk, rest)) = remaining.split_at_checked(break_at) else {
-                        break;
-                    };
-                    buf.set_span(
-                        x + indent + label_col,
-                        cy,
-                        &Span::styled(chunk, field_value_style),
-                        chunk.width() as u16,
-                    );
-                    remaining = rest.trim_start();
-                }
+            let start = x + DESC_INDENT;
+            if column > 0 {
+                buf.set_string(
+                    start,
+                    y + rows,
+                    truncate_str(label, column - 1),
+                    label_style,
+                );
             }
-            rows += 1;
+            let fg = if label.is_empty() {
+                theme.gray_dim
+            } else {
+                theme.gray_bright
+            };
+            let style = Style::default().fg(fg).bg(base_bg);
+            let value_width = usize::from(available) - column;
+            let count = lines.len().max(1).min(usize::from(max_rows - rows));
+            for (offset, value) in lines.into_iter().take(count).enumerate() {
+                buf.set_stringn(
+                    start + column as u16,
+                    y + rows + offset as u16,
+                    value,
+                    value_width,
+                    style,
+                );
+            }
+            rows += count as u16;
         }
     }
 
@@ -1247,21 +1319,10 @@ pub fn render_close_button(
     let text = crate::glyphs::ballot_x_button();
     let w: u16 = 3;
     let bx = x + width.saturating_sub(w);
-    let style = if hovered {
-        let mut s = Style::default()
-            .fg(theme.text_primary)
-            .add_modifier(Modifier::BOLD);
-        if let Some(c) = bg {
-            s = s.bg(c);
-        }
-        s
-    } else {
-        let mut s = Style::default().fg(theme.gray);
-        if let Some(c) = bg {
-            s = s.bg(c);
-        }
-        s
-    };
+    let mut style = super::modal_window::title_button_style(theme, hovered);
+    if let Some(bg) = bg {
+        style = style.bg(bg);
+    }
     buf.set_span(bx, y, &Span::styled(text, style), w);
     Rect::new(bx, y, w, 1)
 }
@@ -1277,7 +1338,7 @@ pub fn render_floating_frame(
 ) -> Option<PickerFrame> {
     use ratatui::widgets::{Block, BorderType, Borders, Clear, Widget};
 
-    if area.height < 8 || area.width < 30 {
+    if area.height < 8 || area.width < 12 {
         return None;
     }
 
@@ -1412,36 +1473,29 @@ pub fn render_fullscreen_frame(
 ) -> Option<PickerFrame> {
     let frame = render_bordered_frame(buf, area, theme.gray_dim, theme.bg_base)?;
 
-    if title.is_some() {
-        // Fill title row.
-        if let Some(title_text) = title {
-            let title_line = Line::from(vec![
-                Span::styled("  ", Style::default().bg(theme.bg_base)),
-                Span::styled(
-                    title_text,
-                    Style::default()
-                        .fg(theme.text_primary)
-                        .bg(theme.bg_base)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]);
-            buf.set_line(
-                frame.title_row.x,
-                frame.title_row.y,
-                &title_line,
-                frame.title_row.width,
-            );
-        }
-
+    if let Some(title_text) = title {
         // Close button on the title row.
         let close_button = render_close_button(
             buf,
             frame.title_row.x,
             frame.title_row.y,
-            frame.title_row.width,
+            frame.title_row.width.saturating_sub(1),
             theme,
             close_hovered,
             Some(theme.bg_base),
+        );
+        let title_x = frame.title_row.x + 2;
+        let width = close_button.x.saturating_sub(title_x + 1);
+        let title = super::modal_window::fit_tip_line(&[title_text], usize::from(width));
+        buf.set_stringn(
+            title_x,
+            frame.title_row.y,
+            title,
+            usize::from(width),
+            Style::default()
+                .fg(theme.text_primary)
+                .bg(theme.bg_base)
+                .add_modifier(Modifier::BOLD),
         );
 
         Some(PickerFrame {
@@ -1530,6 +1584,59 @@ impl Default for PickerState {
 }
 
 impl PickerState {
+    // The filter label can reclaim two cells when it first fits. Contract
+    // the prompt instead of moving the clickable filter as the user types.
+    pub(crate) fn search_label(&self, width: u16) -> &'static str {
+        let query = self.query();
+        if width < 6 {
+            "/ "
+        } else if self.filter_area.is_some() && (width < 8 || width == 9) && query.width() >= 3 {
+            if width == 6 { "/" } else { "/ " }
+        } else if width < 12
+            || ((self.filter_area.is_some() || self.query.cursor_byte() == query.len())
+                && query.width() + SEARCH_BAR_LABEL.len() + 1 > usize::from(width))
+        {
+            " / "
+        } else {
+            SEARCH_BAR_LABEL
+        }
+    }
+
+    /// Reserve a separate search viewport and one blank column before the filter.
+    pub(crate) fn render_search_filter(
+        &mut self,
+        buf: &mut Buffer,
+        row: Rect,
+        theme: &Theme,
+        filter: Option<(&str, &str, bool)>,
+    ) -> Rect {
+        self.filter_area = None;
+        if let Some((label, key, active)) = filter
+            && row.height > 0
+        {
+            // Keep a short query, its caret and a gap before the filter. The
+            // shortcut stays anchored while the user types or clears a query.
+            let reserved = row.width.saturating_sub(7).clamp(6, 11).min(row.width);
+            let rect = render_filter_indicator(
+                buf,
+                row.x + reserved,
+                row.y,
+                row.width - reserved,
+                theme,
+                label,
+                key,
+                active,
+                self.filter_hovered,
+            );
+            if !rect.is_empty() {
+                self.filter_area = Some(rect);
+                return Rect::new(row.x, row.y, rect.x.saturating_sub(row.x + 1), 1);
+            }
+        }
+        self.filter_hovered = false;
+        row
+    }
+
     pub fn with_mode(mode: PickerMode) -> Self {
         Self {
             mode,
@@ -1844,6 +1951,10 @@ pub fn render_picker_in_modal_inner(
     search_active: bool,
     show_search_hint: bool,
 ) {
+    if content_area.is_empty() {
+        state.hit_areas = None;
+        return;
+    }
     render_picker_search_bar(
         buf,
         content_area.x,
@@ -1965,16 +2076,7 @@ fn render_picker_content_inner(
         entries
             .iter()
             .enumerate()
-            .map(|(idx, e)| match e {
-                PickerEntry::Header { .. } => {
-                    if idx == 0 {
-                        1
-                    } else {
-                        2
-                    }
-                }
-                PickerEntry::Row(row) => compute_row_height(row, wrap_w),
-            })
+            .map(|(idx, entry)| entry.height(idx, wrap_w))
             .collect()
     };
 
@@ -2135,7 +2237,13 @@ pub fn render_picker(
         state.close_hovered,
     ) {
         Some(f) => f,
-        None => return empty_hit,
+        None => {
+            state.filter_area = None;
+            state.filter_hovered = false;
+            state.tab_hit_areas = None;
+            state.close_hovered = false;
+            return empty_hit;
+        }
     };
 
     let bg = match state.mode {
@@ -2213,19 +2321,28 @@ pub fn render_picker(
         Some(tab_rects_out.clone())
     };
 
-    let search_bar_rect = Rect::new(content.x, content.y, content.width, 1);
-
-    // Search bar width: floating/popup mode subtracts space for close button in same row.
-    // When tabs are present, close button is in the tab bar row, not the search row.
-    let search_width = if config.tabs.is_some() {
-        content.width // close button already in tab bar
+    // The filter already includes a trailing gutter. Reserving another
+    // one here makes "All" and "Aster Code" both appear as "A…" at 18 columns.
+    let search_width = if !close_button.is_empty() && close_button.y == content.y {
+        let gap = u16::from(config.filter_label.is_none());
+        close_button.x.saturating_sub(content.x + gap)
     } else {
-        match state.mode {
-            PickerMode::Floating | PickerMode::Popup(_) => content.width.saturating_sub(4),
-            PickerMode::FullScreen => content.width,
-        }
+        content.width
     };
 
+    let search_bar_rect = state.render_search_filter(
+        buf,
+        Rect::new(content.x, content.y, search_width, content.height.min(1)),
+        theme,
+        config.filter_label.map(|label| {
+            (
+                label,
+                config.filter_key_hint.unwrap_or("f"),
+                config.filter_active,
+            )
+        }),
+    );
+    let search_width = search_bar_rect.width;
     if config.disable_search {
         // Replace the search bar row with a plain title (e.g. "Keyboard Shortcuts" for the cheatsheet modal).
         // Mirrors the search-bar padding for visual consistency
@@ -2268,10 +2385,7 @@ pub fn render_picker(
                 rest,
             );
         }
-        // Render the [\u{2717}] close button on the right edge of the title row, matching the floating-frame close-button style
-        // Popup-mode pickers don't draw one in the frame, so this keeps a discoverable close affordance
-        // Stash its rect in close_button so handle_picker_input can hit-test clicks
-        if config.tabs.is_none() {
+        if config.tabs.is_none() && close_button.is_empty() {
             close_button = render_close_button(
                 buf,
                 content.x,
@@ -2297,26 +2411,6 @@ pub fn render_picker(
             bg,
         );
     }
-
-    let filter_rect_out = if let Some(filter_label) = config.filter_label {
-        let key_hint = config.filter_key_hint.unwrap_or("f");
-        let rect = render_filter_indicator(
-            buf,
-            content.x,
-            content.y,
-            search_width,
-            theme,
-            filter_label,
-            key_hint,
-            config.filter_active,
-            state.filter_hovered,
-        );
-        state.filter_area = Some(rect);
-        Some(rect)
-    } else {
-        state.filter_area = None;
-        None
-    };
 
     // Divider below search.
     let sep_y = content.y + 1;
@@ -2439,7 +2533,7 @@ pub fn render_picker(
         item_rects,
         entry_indices,
         tab_rects: tab_rects_out,
-        filter_rect: filter_rect_out,
+        filter_rect: state.filter_area,
     }
 }
 
@@ -3109,7 +3203,7 @@ mod tests {
 
     // Minimal picker config for input tests
     // Flip `vim_normal_first` per-test to exercise the dormant nav mode; everything else mirrors a basic picker
-    fn cfg(show_search_hint: bool, vim_normal_first: bool) -> PickerConfig<'static> {
+    pub(super) fn cfg(show_search_hint: bool, vim_normal_first: bool) -> PickerConfig<'static> {
         PickerConfig {
             title: None,
             show_search_hint,
@@ -4048,3 +4142,11 @@ mod tests {
         assert_eq!(state.query(), "axyb");
     }
 }
+
+#[cfg(test)]
+#[path = "picker_filter_tests.rs"]
+mod filter_tests;
+
+#[cfg(test)]
+#[path = "picker_field_tests.rs"]
+mod field_tests;

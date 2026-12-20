@@ -295,10 +295,26 @@ fn absent_metadata_renders_a_neutral_write_step() {
 }
 
 #[test]
-fn tight_height_drops_the_label_rows_before_the_composer() {
-    // v_margin(14) + borders(2) + tabs/divider(2) + footer(2) leaves a 2-row content area: below
-    // the three label rows plus the composer's two-row reserve.
+fn feedback_footer_reclaims_margins_before_hiding_labels() {
     let area = Rect::new(0, 0, 100, 22);
+    let mut buf = Buffer::empty(area);
+    let mut modal = open_with_all_metadata("tight");
+    modal
+        .render(&mut buf, area, &Theme::current(), false)
+        .unwrap();
+    let rendered = buffer_text(&buf);
+    assert!(rendered.contains("Type: Bug"));
+    assert!(rendered.contains("tight"));
+    assert_eq!(modal.text(), "tight");
+    modal.handle_key(&key(KeyCode::Tab, KeyModifiers::NONE));
+    assert_eq!(modal.metadata_focus, Some(MetadataField::Type));
+}
+
+#[test]
+fn tight_height_drops_the_label_rows_before_the_composer() {
+    // Adaptive margins reach zero before the label rows yield. Borders,
+    // tabs and footer take six rows, leaving exactly two for the composer.
+    let area = Rect::new(0, 0, 100, 8);
     let mut buf = Buffer::empty(area);
     let mut modal = open_with_all_metadata("tight");
 
@@ -566,7 +582,7 @@ fn up_below_the_top_visual_row_moves_the_caret_before_the_labels() {
 fn tab_and_up_never_focus_rows_a_tight_render_dropped() {
     // Same 2-row content area as the tight-height render test: the label rows are dropped,
     // so keyboard entry must not park focus (and hide the caret) on an invisible row.
-    let area = Rect::new(0, 0, 100, 22);
+    let area = Rect::new(0, 0, 100, 8);
     let mut buf = Buffer::empty(area);
     let mut modal = open_with_all_metadata("tight");
     modal
@@ -1596,4 +1612,384 @@ fn cancel_deletes_staged_temp_files_of_owned_images() {
 
     assert!(agent.feedback_modal.is_none());
     assert!(!staged.exists(), "cancel must delete the staged temp file");
+}
+
+#[test]
+fn feedback_footer_tracks_focus_and_never_confirms_trace_by_click() {
+    let _theme = crate::theme::cache::pin_theme();
+    let area = Rect::new(0, 0, 36, 16);
+    let mut modal = open_with_all_metadata("Review 中文 layout");
+    for label in [
+        "↑/Tab labels",
+        "Enter edit",
+        "Esc back",
+        "Tab done",
+        "Enter submit",
+        "Esc back",
+        "Esc close",
+    ] {
+        let mut buf = Buffer::empty(area);
+        modal
+            .render(&mut buf, area, &Theme::current(), false)
+            .unwrap();
+        let mouse = crate::views::modal_window::footer_tests::click(&buf, &modal.window, label);
+        let result = modal.handle_mouse(&mouse);
+        match label {
+            "Enter submit" => {
+                assert_eq!(result, FeedbackModalOutcome::Submit);
+                modal.begin_trace_step();
+                assert_eq!(modal.handle_mouse(&mouse), FeedbackModalOutcome::Changed);
+                assert!(modal.decided_trace_choice().is_none());
+            }
+            "Esc back" if modal.metadata_focus.is_none() => {
+                assert!(!modal.in_trace_step());
+                modal.mark_draft_cleanup_failed();
+            }
+            "Esc close" => assert_eq!(result, FeedbackModalOutcome::Cancel),
+            _ => assert_eq!(result, FeedbackModalOutcome::Changed),
+        }
+    }
+}
+
+#[test]
+fn feedback_footer_arrows_move_between_labels_and_picker_values() {
+    let _theme = crate::theme::cache::pin_theme();
+    let area = Rect::new(0, 0, 36, 16);
+    let mut modal = open_with_all_metadata("Review 中文 layout");
+    let press = |modal: &mut FeedbackModalState, label: &str| {
+        let mut buf = Buffer::empty(area);
+        modal
+            .render(&mut buf, area, &Theme::current(), false)
+            .unwrap();
+        let mouse = crate::views::modal_window::footer_tests::click(&buf, &modal.window, label);
+        assert_eq!(modal.handle_mouse(&mouse), FeedbackModalOutcome::Changed);
+    };
+    press(&mut modal, "↑/Tab labels");
+    press(&mut modal, "↓");
+    assert_eq!(modal.metadata_focus, Some(MetadataField::Task));
+    press(&mut modal, "↑");
+    assert_eq!(modal.metadata_focus, Some(MetadataField::Type));
+    let original = modal.metadata().r#type;
+    press(&mut modal, "Enter edit");
+    press(&mut modal, "↓");
+    press(&mut modal, "Enter select");
+    assert_ne!(modal.metadata().r#type, original);
+}
+
+#[test]
+fn feedback_resize_drops_hidden_actions_and_keeps_trace_choices_visible() {
+    let _theme = crate::theme::cache::pin_theme();
+    let mut modal = open_with_all_metadata("Review");
+    render_wide(&mut modal);
+    modal.handle_key(&key(KeyCode::Tab, KeyModifiers::NONE));
+    let small = Rect::new(0, 0, 26, 10);
+    let mut buf = Buffer::empty(small);
+    modal
+        .render(&mut buf, small, &Theme::current(), false)
+        .unwrap();
+    assert_eq!(modal.metadata_focus, None);
+    assert!(!buffer_text(&buf).contains("Enter edit"));
+    assert!(buffer_text(&buf).contains("Enter submit"));
+    modal.begin_trace_step();
+    modal
+        .render(&mut buf, small, &Theme::current(), false)
+        .unwrap();
+    let text = buffer_text(&buf);
+    for choice in ["Send trace once", "Feedback only", "Never ask again"] {
+        assert!(text.contains(choice), "{text}");
+    }
+    let tiny = Rect::new(3, 2, 18, 10);
+    let mut buf = Buffer::empty(tiny);
+    assert!(
+        modal
+            .render(&mut buf, tiny, &Theme::current(), false)
+            .is_none()
+    );
+    assert!(buffer_text(&buf).contains("Resize terminal"));
+    assert!(modal.window.shortcut_hits.is_empty());
+}
+
+#[test]
+fn draft_footer_navigation_keeps_the_selected_preview_in_a_single_free_row() {
+    let _theme = crate::theme::cache::pin_theme();
+    let mut modal = FeedbackModalState::new(OpenFeedbackModal::default());
+    modal.start_open_draft_list();
+    let FeedbackDraftRequest::List {
+        modal_id,
+        generation,
+    } = modal.take_pending_request().unwrap()
+    else {
+        panic!("expected a draft list request");
+    };
+    modal.apply_draft_list(
+        modal_id,
+        generation,
+        vec![
+            draft("first", "First draft", FeedbackTaxonomy::default()),
+            draft("second", "Second draft", FeedbackTaxonomy::default()),
+        ],
+    );
+    let area = Rect::new(0, 0, 26, 10);
+    for (arrow, expected) in [("↓", "Second draft"), ("↑", "First draft")] {
+        let mut buf = Buffer::empty(area);
+        modal
+            .render(&mut buf, area, &Theme::current(), false)
+            .unwrap();
+        let click = crate::views::modal_window::footer_tests::click(&buf, &modal.window, arrow);
+        assert_eq!(modal.handle_mouse(&click), FeedbackModalOutcome::Changed);
+        let mut buf = Buffer::empty(area);
+        modal
+            .render(&mut buf, area, &Theme::current(), false)
+            .unwrap();
+        assert!(
+            buffer_text(&buf).contains(expected),
+            "{}",
+            buffer_text(&buf)
+        );
+    }
+}
+
+#[test]
+fn short_draft_list_stays_centered_while_filtering() {
+    let _theme = crate::theme::cache::pin_theme();
+    let mut modal = FeedbackModalState::new(OpenFeedbackModal::default());
+    modal.activate_drafts_tab();
+    let FeedbackDraftRequest::List {
+        modal_id,
+        generation,
+    } = modal.take_pending_request().unwrap()
+    else {
+        panic!("expected list");
+    };
+    modal.apply_draft_list(
+        modal_id,
+        generation,
+        vec![
+            draft("first", "First draft", FeedbackTaxonomy::default()),
+            draft("second", "Second draft", FeedbackTaxonomy::default()),
+        ],
+    );
+    let mut buf = Buffer::empty(Rect::new(0, 0, 120, 40));
+    let area = buf.area;
+    modal
+        .render(&mut buf, area, &Theme::current(), false)
+        .unwrap();
+    let popup = modal.window.popup_area.unwrap();
+    assert!(popup.height <= 12);
+    assert_eq!(popup.y, area.height - popup.bottom());
+    assert_eq!(modal.draft_row_areas.len(), 2);
+    let search = modal.draft_search_area.unwrap();
+    for c in "/firstx".chars() {
+        modal.handle_key(&key(KeyCode::Char(c), KeyModifiers::NONE));
+        modal
+            .render(&mut buf, area, &Theme::current(), false)
+            .unwrap();
+        assert_eq!(modal.draft_search_area, Some(search));
+        assert_eq!(modal.window.popup_area, Some(popup));
+    }
+    assert!(modal.draft_row_areas.is_empty());
+    assert!(buffer_text(&buf).contains("No matching drafts."));
+    assert_eq!(modal.window.shortcut_hits.len(), 1);
+    let exit = crate::views::modal_window::footer_tests::click(&buf, &modal.window, "Esc clear");
+    modal.handle_mouse(&exit);
+    modal
+        .render(&mut buf, area, &Theme::current(), false)
+        .unwrap();
+    assert_eq!(modal.draft_row_areas.len(), 2);
+}
+
+#[test]
+fn repeated_open_click_cannot_confirm_discard_in_a_short_window() {
+    let _theme = crate::theme::cache::pin_theme();
+    let mut modal = open_with_text("unsaved work");
+    modal.activate_drafts_tab();
+    let FeedbackDraftRequest::List {
+        modal_id,
+        generation,
+    } = modal.take_pending_request().unwrap()
+    else {
+        panic!("expected list");
+    };
+    modal.apply_draft_list(
+        modal_id,
+        generation,
+        vec![
+            draft("first", "First draft", FeedbackTaxonomy::default()),
+            draft("second", "Second draft", FeedbackTaxonomy::default()),
+        ],
+    );
+    let area = Rect::new(0, 0, 26, 10);
+    let mut buf = Buffer::empty(area);
+    modal
+        .render(&mut buf, area, &Theme::current(), false)
+        .unwrap();
+    let mut open =
+        crate::views::modal_window::footer_tests::click(&buf, &modal.window, "Enter open");
+    open.column -= 1;
+    modal.handle_mouse(&open);
+    modal
+        .render(&mut buf, area, &Theme::current(), false)
+        .unwrap();
+    let yes = crate::views::modal_window::footer_tests::click(&buf, &modal.window, "y discard");
+    assert_eq!((open.column, open.row), (yes.column, yes.row));
+    modal.handle_mouse(&open);
+    assert!(modal.discard_confirm.is_some());
+    assert!(modal.take_pending_request().is_none());
+    assert_eq!(modal.text(), "unsaved work");
+    let cancel = crate::views::modal_window::footer_tests::click(&buf, &modal.window, "Esc cancel");
+    modal.handle_mouse(&cancel);
+    assert!(modal.discard_confirm.is_none());
+    assert_eq!(modal.text(), "unsaved work");
+}
+
+#[test]
+fn failed_draft_fetch_does_not_claim_the_list_is_empty() {
+    let _theme = crate::theme::cache::pin_theme();
+    let mut modal = FeedbackModalState::new(OpenFeedbackModal::default());
+    modal.activate_drafts_tab();
+    let FeedbackDraftRequest::List {
+        modal_id,
+        generation,
+    } = modal.take_pending_request().unwrap()
+    else {
+        panic!("expected list");
+    };
+    modal.fail_draft_list(modal_id, generation, "Cannot load drafts".into());
+    let text = render_to_text(&mut modal);
+    assert!(text.contains("Cannot load drafts"));
+    assert!(!text.contains("No drafts."));
+}
+
+#[test]
+fn filtering_drafts_keeps_the_search_row_fixed_on_odd_heights() {
+    let _theme = crate::theme::cache::pin_theme();
+    for (w, h) in [(35, 17), (37, 21), (45, 31), (53, 25), (57, 27), (79, 29)] {
+        let mut modal = FeedbackModalState::new(OpenFeedbackModal::default());
+        modal.activate_drafts_tab();
+        let FeedbackDraftRequest::List {
+            modal_id,
+            generation,
+        } = modal.take_pending_request().unwrap()
+        else {
+            panic!()
+        };
+        modal.apply_draft_list(
+            modal_id,
+            generation,
+            (1..=3)
+                .map(|i| {
+                    draft(
+                        &i.to_string(),
+                        &format!("Draft {i}"),
+                        FeedbackTaxonomy::default(),
+                    )
+                })
+                .collect(),
+        );
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let mut start = None;
+        for c in "/2x".chars() {
+            modal.handle_key(&key(KeyCode::Char(c), KeyModifiers::NONE));
+            modal
+                .render(&mut buf, area, &Theme::current(), false)
+                .unwrap();
+            let row = modal.draft_search_area.unwrap().y;
+            assert_eq!(*start.get_or_insert(row), row, "{w} × {h} after {c}");
+        }
+    }
+}
+
+#[test]
+fn trace_click_moves_highlight_without_granting_consent() {
+    let _theme = crate::theme::cache::pin_theme();
+    let mut modal = open_with_text("review");
+    modal.begin_trace_step();
+    for (w, h) in [(80, 24), (24, 8), (32, 10)] {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        modal
+            .render(&mut buf, area, &Theme::current(), false)
+            .unwrap();
+        let text = buffer_text(&buf);
+        let mut last = left_click(0, 0);
+        for (idx, choice) in FeedbackTraceChoice::ALL.into_iter().enumerate() {
+            let row = row_of(&text, &format!("{}. ", idx + 1));
+            let line = text.lines().nth(row).unwrap();
+            assert!(
+                line.contains(choice.label())
+                    || line.contains(["Send trace once", "Feedback only", "Never ask again"][idx])
+            );
+            let col = line.chars().position(|ch| ch == '.').unwrap();
+            last = left_click(col as u16, row as u16);
+            assert_eq!(modal.handle_mouse(&last), FeedbackModalOutcome::Changed);
+            assert!(
+                matches!(modal.step,FeedbackModalStep::Trace{selected,decided:None} if selected==choice)
+            );
+        }
+        let tiny = Rect::new(0, 0, 12, 4);
+        modal.render(&mut Buffer::empty(tiny), tiny, &Theme::current(), false);
+        modal.handle_key(&key(KeyCode::Char('2'), KeyModifiers::NONE));
+        modal.handle_mouse(&last);
+        assert!(matches!(
+            modal.step,
+            FeedbackModalStep::Trace {
+                selected: FeedbackTraceChoice::FeedbackOnly,
+                decided: None
+            }
+        ));
+    }
+}
+
+#[test]
+fn short_feedback_keeps_error_and_draft_notice_readable() {
+    let _theme = crate::theme::cache::pin_theme();
+    for (w, h) in [(24, 8), (32, 10)] {
+        for compact in [false, true] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            let mut modal = open_with_text("Review");
+            modal.error = Some("Please retry after reconnecting.".into());
+            modal
+                .render(&mut buf, area, &Theme::current(), compact)
+                .unwrap();
+            let text = buffer_text(&buf);
+            assert!(
+                text.contains("Review") && text.contains("reconnecting."),
+                "{text}"
+            );
+            modal.window.active_tab = FeedbackTab::Drafts.index();
+            modal
+                .render(&mut buf, area, &Theme::current(), compact)
+                .unwrap();
+            let text = buffer_text(&buf);
+            assert!(text.contains("feedback."), "{text}");
+        }
+    }
+}
+
+#[test]
+fn trace_disclosure_takes_priority_over_outer_margin() {
+    let _theme = crate::theme::cache::pin_theme();
+    for compact in [false, true] {
+        let mut m = open_with_text("feedback");
+        m.begin_trace_step();
+        let area = Rect::new(0, 0, 36, 16);
+        let mut buf = Buffer::empty(area);
+        m.render(&mut buf, area, &Theme::current(), compact)
+            .unwrap();
+        let text = buffer_text(&buf)
+            .replace('│', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for label in [
+            "One archive of this session is sent with this report only. Nothing is turned on for future sessions.",
+            "Send this session's trace",
+            "No, just the feedback",
+            "No, and don't ask again",
+        ] {
+            assert!(text.contains(label), "{text}");
+        }
+    }
 }

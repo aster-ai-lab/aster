@@ -6,6 +6,7 @@
 use crate::app::bundle::{BundleState, PersonaDetail};
 use crate::input::line_editor::{LineEditOutcome, LineEditor};
 use crate::theme::Theme;
+use crate::views::modal_window::footer_key;
 use crate::views::modal_window::{
     self, ModalContentArea, ModalSizing, ModalWindowConfig, ModalWindowState, Shortcut,
 };
@@ -161,6 +162,8 @@ pub struct PersonaCreateInput {
     instructions: LineEditor,
     scope: ConfigFileScope,
     active_field: CreateField,
+    field_rows: Vec<(CreateField, u16)>,
+    scope_button: Rect,
 }
 impl PersonaCreateInput {
     fn new() -> Self {
@@ -170,6 +173,8 @@ impl PersonaCreateInput {
             instructions: LineEditor::default(),
             scope: ConfigFileScope::User,
             active_field: CreateField::Name,
+            field_rows: Vec::new(),
+            scope_button: Rect::default(),
         }
     }
     pub fn name(&self) -> &str {
@@ -186,15 +191,6 @@ impl PersonaCreateInput {
     }
     pub fn active_field(&self) -> CreateField {
         self.active_field
-    }
-    fn name_editor(&self) -> &LineEditor {
-        &self.name
-    }
-    fn description_editor(&self) -> &LineEditor {
-        &self.description
-    }
-    fn instructions_editor(&self) -> &LineEditor {
-        &self.instructions
     }
     fn active_editor_mut(&mut self) -> Option<&mut LineEditor> {
         let field = self.active_field;
@@ -922,6 +918,23 @@ impl AgentsModalState {
             .map(|(i, _)| i)
             .collect()
     }
+    // Empty search results retain the previous index so clearing the query
+    // can restore it. Never act on that index while its row is hidden.
+    fn visible_agent(&self) -> Option<&AgentListEntry> {
+        self.agents.get(self.selected).filter(|_| {
+            self.search_query().is_empty() || self.filtered_indices().contains(&self.selected)
+        })
+    }
+
+    fn visible_persona(&self) -> Option<&PersonaDetail> {
+        self.personas.get(self.persona_selected).filter(|_| {
+            self.search_query().is_empty()
+                || self
+                    .filtered_persona_indices()
+                    .contains(&self.persona_selected)
+        })
+    }
+
     /// Move selection to the next visible item.
     pub fn select_next(&mut self) {
         let indices = self.filtered_indices();
@@ -1048,20 +1061,118 @@ pub fn render_agents_modal(
         .unwrap_or(0);
     state.window.active_tab = active_idx;
     let tab_labels: Vec<&str> = AgentsTab::ALL.iter().map(|t| t.label()).collect();
-    let shortcuts: Vec<Shortcut<'_>> = match state.active_tab {
-        AgentsTab::Agents => build_agents_tab_shortcuts(state),
-        AgentsTab::Personas => build_personas_tab_shortcuts(state),
+    let mut shortcuts = if state.search_active {
+        vec![
+            Shortcut {
+                label: "Enter done",
+                clickable: true,
+                id: footer_key::ENTER,
+            },
+            Shortcut {
+                label: "Tab switch tab",
+                clickable: true,
+                id: footer_key::TAB,
+            },
+            Shortcut {
+                label: "Esc clear",
+                clickable: true,
+                id: footer_key::ESC,
+            },
+        ]
+    } else {
+        match state.active_tab {
+            AgentsTab::Agents => build_agents_tab_shortcuts(state),
+            AgentsTab::Personas => build_personas_tab_shortcuts(state),
+        }
     };
+    let mut sizing = modal_sizing(compact);
+    // Preserve room for the four create fields, a heading and an error before
+    // spending rows on outer margins. The frame, tabs and divider use four rows.
+    let measure = |buttons: &[Shortcut<'_>]| {
+        modal_window::footer_lines_with_tip_gap(
+            area,
+            &ModalSizing {
+                v_margin: 0,
+                ..sizing
+            },
+            buttons,
+        )
+    };
+    let mut footer = measure(&shortcuts);
+    if !state.search_active && state.persona_input.is_none() && state.persona_confirm.is_none() {
+        let other = match state.active_tab {
+            AgentsTab::Agents => build_personas_tab_shortcuts(state),
+            AgentsTab::Personas => build_agents_tab_shortcuts(state),
+        };
+        footer = footer.max(measure(&other));
+    }
+    let min_body = if state.persona_input.is_some() {
+        4
+    } else if state.search_active || !state.search_query().is_empty() {
+        3
+    } else {
+        1
+    };
+    if area.height < footer.saturating_sub(1) + 4 + min_body {
+        sizing.h_pad = 1;
+        for button in &mut shortcuts {
+            button.label = match button.id {
+                footer_key::RIGHT => "→",
+                footer_key::LEFT => "←",
+                _ => modal_window::split_shortcut_label(button.label).0,
+            };
+        }
+        footer = modal_window::shortcuts_rows_needed(&shortcuts, sizing.content_width(area));
+    }
+    sizing.footer_lines = footer
+        .min(area.height.saturating_sub(10))
+        .max(sizing.footer_lines);
+    sizing.v_margin = sizing
+        .v_margin
+        .min(1)
+        .min(area.height.saturating_sub(4 + sizing.footer_lines + 6) / 2);
+    let width = usize::from(sizing.content_width(area));
+    let mut agents = Vec::new();
+    let mut personas = Vec::new();
+    let body_rows = if state.persona_input.is_some() {
+        // Spaced fields, heading and error plus the scope hint.
+        12
+    } else if state.persona_confirm.is_some() {
+        4
+    } else {
+        // Size both tabs together so switching tabs keeps the frame in place.
+        agents = agent_rows(state, width);
+        personas = persona_rows(state, width);
+        let message = if state.message.is_some() { 2 } else { 0 };
+        let search = if state.search_active || !state.search_query().is_empty() {
+            2
+        } else {
+            0
+        };
+        // Two lines of persona guidance followed by a blank line.
+        agents.len().max(3 + personas.len().max(1)).max(6) + message + search
+    };
+    // Tab strip and divider replace vertical padding.
+    sizing.v_pad = 2;
+    sizing = sizing.fit_body_rows(area, body_rows);
     let config = ModalWindowConfig {
         title: "Agents",
         tabs: Some(&tab_labels),
         shortcuts: &shortcuts,
-        sizing: modal_sizing(compact),
+        sizing,
         fold_info: None,
     };
-    let Some(content) =
-        modal_window::render_modal_window(buf, area, &mut state.window, &config, theme)
-    else {
+    state.content_rect = None;
+    state.row_map.clear();
+
+    let Some(content) = modal_window::render_modal_with_body_minimum(
+        buf,
+        area,
+        &mut state.window,
+        &config,
+        theme,
+        min_body,
+    ) else {
         return;
     };
     let ModalContentArea {
@@ -1069,61 +1180,74 @@ pub fn render_agents_modal(
         ..
     } = content;
     state.content_rect = Some(content_area);
-    state.row_map.clear();
+    if content_area.is_empty() {
+        return;
+    }
     match state.active_tab {
-        AgentsTab::Agents => render_agents_tab(buf, &content_area, state, theme),
-        AgentsTab::Personas => render_personas_tab(buf, &content_area, state, theme),
+        AgentsTab::Agents => render_agents_tab(buf, &content_area, state, theme, &agents),
+        AgentsTab::Personas => render_personas_tab(buf, &content_area, state, theme, &personas),
     }
 }
 /// Build footer shortcuts for the Agents tab.
 fn build_agents_tab_shortcuts<'a>(state: &AgentsModalState) -> Vec<Shortcut<'a>> {
     let mut shortcuts = vec![
         Shortcut {
-            label: "j/k nav",
-            clickable: false,
-            id: 0,
+            label: "↑ k",
+            ..Shortcut::UP
+        },
+        Shortcut {
+            label: "↓ j",
+            ..Shortcut::DOWN
         },
         Shortcut {
             label: "e/\u{2192} expand",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::RIGHT,
         },
         Shortcut {
             label: "E/\u{2190} collapse",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::LEFT,
         },
         Shortcut {
             label: "Enter view",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::ENTER,
         },
         Shortcut {
             label: "/ search",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::SEARCH,
         },
         Shortcut {
             label: "t toggle",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::TOGGLE,
         },
         Shortcut {
             label: "s default",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::DEFAULT,
         },
         Shortcut {
             label: "Tab switch tab",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::TAB,
         },
         Shortcut {
             label: "Esc close",
-            clickable: false,
-            id: 0,
+            clickable: true,
+            id: footer_key::ESC,
         },
     ];
+    let selected = state.visible_agent();
+    shortcuts.retain(|item| match item.id {
+        footer_key::SEARCH | footer_key::TAB | footer_key::ESC => true,
+        footer_key::DEFAULT => selected.is_some_and(|entry| entry.definition.plugin_name.is_none()),
+        footer_key::RIGHT => selected.is_some_and(|entry| !entry.expanded),
+        footer_key::LEFT => selected.is_some_and(|entry| entry.expanded),
+        _ => selected.is_some(),
+    });
     modal_window::push_vim_nav_search_hint(&mut shortcuts, state.search_active);
     shortcuts
 }
@@ -1133,81 +1257,93 @@ fn build_personas_tab_shortcuts<'a>(state: &AgentsModalState) -> Vec<Shortcut<'a
         vec![
             Shortcut {
                 label: "Tab switch field",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::TAB,
             },
             Shortcut {
                 label: "Enter create",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ENTER,
             },
             Shortcut {
                 label: "Esc cancel",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ]
     } else if state.persona_confirm.is_some() {
         vec![
             Shortcut {
                 label: "y confirm",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::YES,
             },
             Shortcut {
                 label: "n/Esc cancel",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ]
     } else {
         let mut shortcuts = vec![
             Shortcut {
-                label: "j/k nav",
-                clickable: false,
-                id: 0,
+                label: "↑ k",
+                ..Shortcut::UP
+            },
+            Shortcut {
+                label: "↓ j",
+                ..Shortcut::DOWN
             },
             Shortcut {
                 label: "e/\u{2192} expand",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::RIGHT,
             },
             Shortcut {
                 label: "E/\u{2190} collapse",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::LEFT,
             },
             Shortcut {
                 label: "Enter view",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ENTER,
             },
             Shortcut {
                 label: "/ search",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::SEARCH,
             },
             Shortcut {
                 label: "n new",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::NEW,
             },
             Shortcut {
                 label: "d delete",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::DELETE,
             },
             Shortcut {
                 label: "Tab switch tab",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::TAB,
             },
             Shortcut {
                 label: "Esc close",
-                clickable: false,
-                id: 0,
+                clickable: true,
+                id: footer_key::ESC,
             },
         ];
+        let selected = state.visible_persona();
+        let expanded = state.persona_expanded.contains(&state.persona_selected);
+        shortcuts.retain(|item| match item.id {
+            footer_key::SEARCH | footer_key::NEW | footer_key::TAB | footer_key::ESC => true,
+            footer_key::DELETE => selected.is_some_and(|persona| persona.source_path.is_some()),
+            footer_key::RIGHT => selected.is_some() && !expanded,
+            footer_key::LEFT => selected.is_some() && expanded,
+            _ => selected.is_some(),
+        });
         modal_window::push_vim_nav_search_hint(&mut shortcuts, state.search_active);
         shortcuts
     }
@@ -1267,47 +1403,17 @@ fn render_agents_search(
         }
     }
 }
-/// Render the Agents tab content (existing agents list).
-fn render_agents_tab(
-    buf: &mut Buffer,
-    content_area: &Rect,
-    state: &mut AgentsModalState,
-    theme: &Theme,
-) {
-    let mut y = content_area.y;
-    let w = content_area.width as usize;
-    if let Some(ref msg) = state.message {
-        y = render_modal_message_line(buf, content_area.x, y, w, msg, theme);
+// The backing buffer covers the whole terminal, including the modal footer.
+fn write_body(buf: &mut Buffer, area: &Rect, x: u16, y: u16, text: impl AsRef<str>, style: Style) {
+    if area.contains((x, y).into()) {
+        buf.set_stringn(x, y, text, usize::from(area.right() - x), style);
     }
-    if state.search_active || !state.search_query().is_empty() {
-        render_agents_search(
-            buf,
-            Rect::new(content_area.x, y, content_area.width, 1),
-            state.search_editor(),
-            state.search_active,
-            theme,
-        );
-        y += 1;
-        y += 1;
-    }
-    let visible_height = content_area.height.saturating_sub(y - content_area.y) as usize;
-    if visible_height == 0 {
-        return;
-    }
-    let filtered = state.filtered_indices();
-    if filtered.is_empty() {
-        let msg = if state.search_query().is_empty() {
-            "No agents found"
-        } else {
-            "No matching agents"
-        };
-        buf.set_string(content_area.x, y, msg, Style::default().fg(theme.gray_dim));
-        return;
-    }
-    let visible_width = content_area.width as usize;
+}
+
+fn agent_rows(state: &AgentsModalState, visible_width: usize) -> Vec<FlatRow> {
     let mut rows: Vec<FlatRow> = Vec::new();
     let mut current_group: Option<AgentGroup> = None;
-    for &idx in &filtered {
+    for idx in state.filtered_indices() {
         let Some(entry) = state.agents.get(idx) else {
             continue;
         };
@@ -1332,6 +1438,53 @@ fn render_agents_tab(
                 rows.push(FlatRow::Detail(line));
             }
         }
+    }
+    rows
+}
+
+/// Render the Agents tab content (existing agents list).
+fn render_agents_tab(
+    buf: &mut Buffer,
+    content_area: &Rect,
+    state: &mut AgentsModalState,
+    theme: &Theme,
+    rows: &[FlatRow],
+) {
+    let mut y = content_area.y;
+    let w = content_area.width as usize;
+    if let Some(ref msg) = state.message {
+        y = render_modal_message_line(buf, content_area.x, y, w, msg, theme);
+    }
+    if y < content_area.bottom() && (state.search_active || !state.search_query().is_empty()) {
+        render_agents_search(
+            buf,
+            Rect::new(content_area.x, y, content_area.width, 1),
+            state.search_editor(),
+            state.search_active,
+            theme,
+        );
+        y += 1;
+        y += 1;
+    }
+    let visible_height = content_area.height.saturating_sub(y - content_area.y) as usize;
+    if visible_height == 0 {
+        return;
+    }
+    if rows.is_empty() {
+        let msg = if state.search_query().is_empty() {
+            "No agents found"
+        } else {
+            "No matching agents"
+        };
+        write_body(
+            buf,
+            content_area,
+            content_area.x,
+            y,
+            msg,
+            Style::default().fg(theme.gray_dim),
+        );
+        return;
     }
     let selected_row = rows
         .iter()
@@ -1384,7 +1537,7 @@ fn render_agents_tab(
                 let style = Style::default()
                     .fg(theme.gray_dim)
                     .add_modifier(Modifier::BOLD);
-                buf.set_string(content_area.x, row_y, label, style);
+                write_body(buf, content_area, content_area.x, row_y, label, style);
             }
             Some(FlatRow::Agent(idx)) => {
                 state.row_map.push((row_y, *idx));
@@ -1417,7 +1570,7 @@ fn render_agents_tab(
                 } else {
                     ind_style
                 };
-                buf.set_string(x, row_y, indicator, ind_style);
+                write_body(buf, content_area, x, row_y, indicator, ind_style);
                 x += 2;
                 let status = if entry.enabled {
                     format!("{} ", crate::glyphs::filled_dot())
@@ -1435,7 +1588,7 @@ fn render_agents_tab(
                 } else {
                     status_style
                 };
-                buf.set_string(x, row_y, status, status_style);
+                write_body(buf, content_area, x, row_y, status, status_style);
                 x += 2;
                 let remaining = (content_area.x + content_area.width).saturating_sub(x) as usize;
                 let name_display = crate::render::line_utils::truncate_str(&entry.name, remaining);
@@ -1445,7 +1598,7 @@ fn render_agents_tab(
                 if let Some(bg_color) = bg {
                     name_style = name_style.bg(bg_color);
                 }
-                buf.set_string(x, row_y, &name_display, name_style);
+                write_body(buf, content_area, x, row_y, &name_display, name_style);
                 x += name_display.width() as u16;
                 let is_active = state
                     .active_agent
@@ -1462,7 +1615,7 @@ fn render_agents_tab(
                         if let Some(bg_color) = bg {
                             active_style = active_style.bg(bg_color);
                         }
-                        buf.set_string(x, row_y, active_label, active_style);
+                        write_body(buf, content_area, x, row_y, active_label, active_style);
                         x += active_label.width() as u16;
                     }
                 }
@@ -1478,7 +1631,7 @@ fn render_agents_tab(
                         if let Some(bg_color) = bg {
                             default_style = default_style.bg(bg_color);
                         }
-                        buf.set_string(x, row_y, default_label, default_style);
+                        write_body(buf, content_area, x, row_y, default_label, default_style);
                         x += default_label.width() as u16;
                     }
                 }
@@ -1491,7 +1644,7 @@ fn render_agents_tab(
                         if let Some(bg_color) = bg {
                             off_style = off_style.bg(bg_color);
                         }
-                        buf.set_string(x, row_y, off_label, off_style);
+                        write_body(buf, content_area, x, row_y, off_label, off_style);
                         x += off_label.len() as u16;
                     }
                 }
@@ -1509,7 +1662,7 @@ fn render_agents_tab(
                 let badge_remaining =
                     (content_area.x + content_area.width).saturating_sub(x + 1) as usize;
                 if badge_remaining >= badge_text.width() {
-                    buf.set_string(x + 1, row_y, &badge_text, badge_style);
+                    write_body(buf, content_area, x + 1, row_y, &badge_text, badge_style);
                 }
             }
             Some(FlatRow::Description(idx, line)) => {
@@ -1532,77 +1685,27 @@ fn render_agents_tab(
                         }
                     }
                 }
-                buf.set_string(desc_x, row_y, line, desc_style);
+                write_body(buf, content_area, desc_x, row_y, line, desc_style);
             }
             Some(FlatRow::Detail(text)) => {
                 let detail_style = Style::default().fg(theme.gray);
                 let display = crate::render::line_utils::truncate_str(text, w);
-                buf.set_string(content_area.x, row_y, &display, detail_style);
+                write_body(
+                    buf,
+                    content_area,
+                    content_area.x,
+                    row_y,
+                    &display,
+                    detail_style,
+                );
             }
             None => continue,
         }
     }
 }
-/// Render the Personas tab content.
-fn render_personas_tab(
-    buf: &mut Buffer,
-    content_area: &Rect,
-    state: &mut AgentsModalState,
-    theme: &Theme,
-) {
-    if let Some(ref input) = state.persona_input {
-        render_persona_create_form(
-            buf,
-            content_area,
-            input,
-            state.message.as_ref().map(|m| m.text.as_str()),
-            theme,
-        );
-        return;
-    }
-    if let Some(ref confirm) = state.persona_confirm {
-        render_persona_confirm_dialog(buf, content_area, confirm, theme);
-        return;
-    }
-    let mut y = content_area.y;
-    let w = content_area.width as usize;
-    if let Some(ref msg) = state.message {
-        y = render_modal_message_line(buf, content_area.x, y, w, msg, theme);
-    }
-    let blurb = "Personas shape subagent behavior via the persona parameter on spawn_subagent.";
-    let blurb_style = Style::default().fg(theme.gray_dim);
-    buf.set_string(content_area.x, y, blurb, blurb_style);
-    y += 1;
-    let blurb2 = "Used by skills (e.g. /implement) and by the model when spawning subagents.";
-    buf.set_string(content_area.x, y, blurb2, blurb_style);
-    y += 2;
-    if state.search_active || !state.search_query().is_empty() {
-        render_agents_search(
-            buf,
-            Rect::new(content_area.x, y, content_area.width, 1),
-            state.search_editor(),
-            state.search_active,
-            theme,
-        );
-        y += 1;
-        y += 1;
-    }
-    let visible_height = content_area.height.saturating_sub(y - content_area.y) as usize;
-    if visible_height == 0 {
-        return;
-    }
-    let filtered = state.filtered_persona_indices();
-    if filtered.is_empty() {
-        let msg = if state.personas.is_empty() {
-            "No personas available"
-        } else {
-            "No matching personas"
-        };
-        buf.set_string(content_area.x, y, msg, Style::default().fg(theme.gray_dim));
-        return;
-    }
+fn persona_rows(state: &AgentsModalState, w: usize) -> Vec<PersonaFlatRow> {
     let mut rows: Vec<PersonaFlatRow> = Vec::new();
-    for &idx in &filtered {
+    for idx in state.filtered_persona_indices() {
         rows.push(PersonaFlatRow::Name(idx));
         let Some(persona) = state.personas.get(idx) else {
             continue;
@@ -1635,6 +1738,75 @@ fn render_personas_tab(
                 "Enter to view full definition".to_string(),
             ));
         }
+    }
+    rows
+}
+
+/// Render the Personas tab content.
+fn render_personas_tab(
+    buf: &mut Buffer,
+    content_area: &Rect,
+    state: &mut AgentsModalState,
+    theme: &Theme,
+    rows: &[PersonaFlatRow],
+) {
+    if let Some(ref mut input) = state.persona_input {
+        render_persona_create_form(
+            buf,
+            content_area,
+            input,
+            state.message.as_ref().map(|m| m.text.as_str()),
+            theme,
+        );
+        return;
+    }
+    if let Some(ref confirm) = state.persona_confirm {
+        render_persona_confirm_dialog(buf, content_area, confirm, theme);
+        return;
+    }
+    let mut y = content_area.y;
+    let w = content_area.width as usize;
+    if let Some(ref msg) = state.message {
+        y = render_modal_message_line(buf, content_area.x, y, w, msg, theme);
+    }
+    if content_area.bottom().saturating_sub(y) >= 6 {
+        let blurb_style = Style::default().fg(theme.gray_dim);
+        for text in ["Personas guide subagents.", "Skills and models choose one."] {
+            write_body(buf, content_area, content_area.x, y, text, blurb_style);
+            y += 1;
+        }
+        y += 1;
+    }
+    if y < content_area.bottom() && (state.search_active || !state.search_query().is_empty()) {
+        render_agents_search(
+            buf,
+            Rect::new(content_area.x, y, content_area.width, 1),
+            state.search_editor(),
+            state.search_active,
+            theme,
+        );
+        y += 1;
+        y += 1;
+    }
+    let visible_height = content_area.height.saturating_sub(y - content_area.y) as usize;
+    if visible_height == 0 {
+        return;
+    }
+    if rows.is_empty() {
+        let msg = if state.personas.is_empty() {
+            "No personas found"
+        } else {
+            "No matches"
+        };
+        write_body(
+            buf,
+            content_area,
+            content_area.x,
+            y,
+            msg,
+            Style::default().fg(theme.gray_dim),
+        );
+        return;
     }
     let selected_row = rows
         .iter()
@@ -1701,7 +1873,7 @@ fn render_personas_tab(
                 if let Some(bg_color) = bg {
                     ind_style = ind_style.bg(bg_color);
                 }
-                buf.set_string(x, row_y, indicator, ind_style);
+                write_body(buf, content_area, x, row_y, indicator, ind_style);
                 x += 2;
                 let Some(persona) = state.personas.get(*idx) else {
                     continue;
@@ -1715,7 +1887,7 @@ fn render_personas_tab(
                 if let Some(bg_color) = bg {
                     name_style = name_style.bg(bg_color);
                 }
-                buf.set_string(x, row_y, &name_display, name_style);
+                write_body(buf, content_area, x, row_y, &name_display, name_style);
                 x += name_display.width() as u16;
                 if let Some(ref scope) = persona.scope_label {
                     let badge = format!(" {scope} ");
@@ -1723,7 +1895,7 @@ fn render_personas_tab(
                     if let Some(bg_color) = bg {
                         scope_style = scope_style.bg(bg_color);
                     }
-                    buf.set_string(x, row_y, &badge, scope_style);
+                    write_body(buf, content_area, x, row_y, &badge, scope_style);
                     x += badge.width() as u16;
                 }
                 if !is_expanded
@@ -1738,12 +1910,12 @@ fn render_personas_tab(
                         if let Some(bg_color) = bg {
                             desc_style = desc_style.bg(bg_color);
                         }
-                        buf.set_string(x, row_y, sep, desc_style);
+                        write_body(buf, content_area, x, row_y, sep, desc_style);
                         x += sep.width() as u16;
                         let max_desc =
                             (content_area.x + content_area.width).saturating_sub(x) as usize;
                         let truncated = crate::render::line_utils::truncate_str(desc, max_desc);
-                        buf.set_string(x, row_y, &truncated, desc_style);
+                        write_body(buf, content_area, x, row_y, &truncated, desc_style);
                     }
                 }
             }
@@ -1767,7 +1939,7 @@ fn render_personas_tab(
                         }
                     }
                 }
-                buf.set_string(desc_x, row_y, line, desc_style);
+                write_body(buf, content_area, desc_x, row_y, line, desc_style);
             }
             Some(PersonaFlatRow::Tags(idx, tags)) => {
                 state.row_map.push((row_y, *idx));
@@ -1790,7 +1962,7 @@ fn render_personas_tab(
                     }
                 }
                 let display = format!("[{tags}]");
-                buf.set_string(tag_x, row_y, &display, tag_style);
+                write_body(buf, content_area, tag_x, row_y, &display, tag_style);
             }
             Some(PersonaFlatRow::Hint(idx, text)) => {
                 state.row_map.push((row_y, *idx));
@@ -1812,7 +1984,7 @@ fn render_personas_tab(
                         }
                     }
                 }
-                buf.set_string(hint_x, row_y, text, hint_style);
+                write_body(buf, content_area, hint_x, row_y, text, hint_style);
             }
             None => continue,
         }
@@ -1846,21 +2018,24 @@ fn render_create_text_field(
     buf: &mut Buffer,
     content_area: &Rect,
     y: u16,
-    w: usize,
+    step: u16,
     label: &str,
     editor: &LineEditor,
     active: bool,
     theme: &Theme,
 ) -> u16 {
+    if y >= content_area.bottom() {
+        return y;
+    }
     let label_style = if active {
         Style::default().fg(theme.accent_user)
     } else {
         Style::default().fg(theme.gray)
     };
-    buf.set_string(content_area.x, y, label, label_style);
+    write_body(buf, content_area, content_area.x, y, label, label_style);
     let label_width = label.width();
     let field_x = content_area.x + label_width as u16;
-    let remaining = w.saturating_sub(label_width);
+    let remaining = usize::from(content_area.width).saturating_sub(label_width);
     let viewport = editor.viewport(remaining);
     let leading;
     let display: &str = if active {
@@ -1873,7 +2048,7 @@ fn render_create_text_field(
         &leading
     };
     let field_style = Style::default().fg(theme.text_primary);
-    buf.set_string(field_x, y, display, field_style);
+    write_body(buf, content_area, field_x, y, display, field_style);
     if active {
         let cursor_x = field_x + viewport.cursor_display_column as u16;
         if cursor_x < content_area.x + content_area.width
@@ -1882,63 +2057,76 @@ fn render_create_text_field(
             cell.set_style(theme.block_cursor_over(theme.bg_base));
         }
     }
-    y + 2
+    y + step
 }
 /// Render the create-persona form overlay.
 fn render_persona_create_form(
     buf: &mut Buffer,
     content_area: &Rect,
-    input: &PersonaCreateInput,
+    input: &mut PersonaCreateInput,
     message: Option<&str>,
     theme: &Theme,
 ) {
     let mut y = content_area.y;
-    let w = content_area.width as usize;
-    let title = "Create New Persona";
-    let title_style = Style::default()
-        .fg(theme.text_primary)
-        .add_modifier(Modifier::BOLD);
-    buf.set_string(content_area.x, y, title, title_style);
-    y += 2;
-    if let Some(msg) = message {
-        buf.set_string(
+    input.field_rows.clear();
+    input.scope_button = Rect::default();
+    let step = if content_area.height < 12 { 1 } else { 2 };
+    if content_area.height >= 6 {
+        write_body(
+            buf,
+            content_area,
+            content_area.x,
+            y,
+            "Create New Persona",
+            Style::default()
+                .fg(theme.text_primary)
+                .add_modifier(Modifier::BOLD),
+        );
+        y += step;
+    }
+    if let Some(msg) = message.filter(|_| content_area.height >= 5) {
+        write_body(
+            buf,
+            content_area,
             content_area.x,
             y,
             msg,
             Style::default().fg(theme.accent_error),
         );
-        y += 2;
+        y += step;
     }
-    y = render_create_text_field(
-        buf,
-        content_area,
-        y,
-        w,
-        "Name: ",
-        input.name_editor(),
-        input.active_field == CreateField::Name,
-        theme,
-    );
-    y = render_create_text_field(
-        buf,
-        content_area,
-        y,
-        w,
-        "Description: ",
-        input.description_editor(),
-        input.active_field == CreateField::Description,
-        theme,
-    );
-    y = render_create_text_field(
-        buf,
-        content_area,
-        y,
-        w,
-        "Instructions: ",
-        input.instructions_editor(),
-        input.active_field == CreateField::Instructions,
-        theme,
-    );
+    for (field, label, editor) in [
+        (CreateField::Name, "Name: ", &input.name),
+        (
+            CreateField::Description,
+            "Description: ",
+            &input.description,
+        ),
+        (
+            CreateField::Instructions,
+            "Instructions: ",
+            &input.instructions,
+        ),
+    ] {
+        if y >= content_area.bottom() {
+            return;
+        }
+        input.field_rows.push((field, y));
+        y = render_create_text_field(
+            buf,
+            content_area,
+            y,
+            step,
+            label,
+            editor,
+            input.active_field == field,
+            theme,
+        );
+    }
+    if y >= content_area.bottom() {
+        return;
+    }
+    input.field_rows.push((CreateField::Scope, y));
     let scope_label = "Scope: ";
     let scope_active = input.active_field == CreateField::Scope;
     let label_style = if scope_active {
@@ -1946,17 +2134,40 @@ fn render_persona_create_form(
     } else {
         Style::default().fg(theme.gray)
     };
-    buf.set_string(content_area.x, y, scope_label, label_style);
+    write_body(
+        buf,
+        content_area,
+        content_area.x,
+        y,
+        scope_label,
+        label_style,
+    );
     let scope_text = format!("[{}]", input.scope.label());
-    buf.set_string(
+    input.scope_button = Rect::new(
         content_area.x + scope_label.len() as u16,
+        y,
+        scope_text.len() as u16,
+        1,
+    )
+    .intersection(*content_area);
+    write_body(
+        buf,
+        content_area,
+        input.scope_button.x,
         y,
         &scope_text,
         Style::default().fg(theme.text_primary),
     );
-    y += 2;
-    let hint = "Tab/↑↓: field | Space/←→ on scope: user/project | Enter: create | Esc: cancel";
-    buf.set_string(content_area.x, y, hint, Style::default().fg(theme.gray_dim));
+    y += 1;
+    let hint = "Space/←→ change scope";
+    write_body(
+        buf,
+        content_area,
+        content_area.x,
+        y,
+        hint,
+        Style::default().fg(theme.gray_dim),
+    );
 }
 /// Render the confirm-delete persona dialog.
 fn render_persona_confirm_dialog(
@@ -1971,10 +2182,12 @@ fn render_persona_confirm_dialog(
     let title_style = Style::default()
         .fg(theme.accent_error)
         .add_modifier(Modifier::BOLD);
-    buf.set_string(content_area.x, y, title, title_style);
+    write_body(buf, content_area, content_area.x, y, title, title_style);
     y += 2;
     let msg = format!("Delete persona '{name}'?");
-    buf.set_string(
+    write_body(
+        buf,
+        content_area,
         content_area.x,
         y,
         &msg,
@@ -1982,15 +2195,14 @@ fn render_persona_confirm_dialog(
     );
     y += 1;
     let path_msg = format!("  {}", path.display());
-    buf.set_string(
+    write_body(
+        buf,
+        content_area,
         content_area.x,
         y,
         &path_msg,
         Style::default().fg(theme.gray),
     );
-    y += 2;
-    let hint = "y: confirm | n/Esc: cancel";
-    buf.set_string(content_area.x, y, hint, Style::default().fg(theme.gray_dim));
 }
 /// Group an agent entry belongs to in the flat list: its scope, or the dedicated plugins group for plugin-provided agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2031,8 +2243,7 @@ fn render_modal_message_line(
     msg: &AgentsModalMessage,
     theme: &Theme,
 ) -> u16 {
-    let display: String = msg.text.chars().take(w).collect();
-    buf.set_string(x, y, &display, message_line_style(msg.kind, theme));
+    buf.set_stringn(x, y, &msg.text, w, message_line_style(msg.kind, theme));
     y += 1;
     y + 1
 }
@@ -2201,7 +2412,7 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
             AgentsModalOutcome::Changed
         }
         KeyCode::Enter | KeyCode::Char('o') => {
-            if let Some(entry) = state.agents.get(state.selected) {
+            if let Some(entry) = state.visible_agent() {
                 if let Some(ref path) = entry.source_path {
                     let title = format!("{} \u{00b7} prompt extension", entry.name);
                     return AgentsModalOutcome::ViewAgent {
@@ -2229,7 +2440,7 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
         }
         KeyCode::Char('q') => AgentsModalOutcome::Close,
         KeyCode::Char('s') => {
-            if let Some(entry) = state.agents.get(state.selected) {
+            if let Some(entry) = state.visible_agent() {
                 if entry.definition.plugin_name.is_some() {
                     state.message = Some(AgentsModalMessage::info(
                         "Plugin agents can't be the session default \u{2014} \
@@ -2267,7 +2478,7 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
             AgentsModalOutcome::Changed
         }
         KeyCode::Char('t') => {
-            if let Some(entry) = state.agents.get(state.selected) {
+            if let Some(entry) = state.visible_agent() {
                 let new_enabled = !entry.enabled;
                 let name = entry.name.clone();
                 match toggle_agent(&name, new_enabled) {
@@ -2333,7 +2544,7 @@ fn handle_personas_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agen
             AgentsModalOutcome::Changed
         }
         KeyCode::Enter | KeyCode::Char('o') => {
-            if let Some(persona) = state.personas.get(state.persona_selected) {
+            if let Some(persona) = state.visible_persona() {
                 let source_path = persona.source_path.as_ref().map(PathBuf::from);
                 let editable = persona_is_editable(persona);
                 let scope_label = persona
@@ -2354,7 +2565,7 @@ fn handle_personas_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agen
             AgentsModalOutcome::Changed
         }
         KeyCode::Char('d') => {
-            if let Some(persona) = state.personas.get(state.persona_selected) {
+            if let Some(persona) = state.visible_persona() {
                 if !persona_is_deletable(persona) {
                     state.message =
                         Some(AgentsModalMessage::error("Cannot delete bundled personas"));
@@ -2520,6 +2731,12 @@ pub fn handle_agents_mouse(state: &mut AgentsModalState, mouse: &MouseEvent) -> 
             }
             AgentsModalOutcome::Changed
         }
+        modal_window::ModalWindowOutcome::ShortcutActivated(id) => {
+            let Some(key) = footer_key::event(id) else {
+                return AgentsModalOutcome::Unchanged;
+            };
+            handle_agents_key(state, &key)
+        }
         modal_window::ModalWindowOutcome::Handled => AgentsModalOutcome::Changed,
         _ => {
             let in_content = state.content_rect.is_some_and(|r| {
@@ -2530,6 +2747,22 @@ pub fn handle_agents_mouse(state: &mut AgentsModalState, mouse: &MouseEvent) -> 
                 && let Some(input) = state.persona_input.as_mut()
             {
                 match mouse.kind {
+                    MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
+                        if let Some(&(field, _)) =
+                            input.field_rows.iter().find(|(_, y)| *y == mouse.row)
+                        {
+                            input.active_field = field;
+                            if field == CreateField::Scope
+                                && input
+                                    .scope_button
+                                    .contains((mouse.column, mouse.row).into())
+                            {
+                                input.scope = input.scope.toggle();
+                            }
+                            return AgentsModalOutcome::Changed;
+                        }
+                        return AgentsModalOutcome::Unchanged;
+                    }
                     MouseEventKind::ScrollDown => {
                         input.active_field =
                             persona_create_form_field_nav_scroll(input.active_field, true);
@@ -2610,6 +2843,80 @@ pub fn handle_agents_mouse(state: &mut AgentsModalState, mouse: &MouseEvent) -> 
 mod tests {
     use super::*;
     use aster_shell::agent::config::DEFAULT_AGENT_TYPE;
+    #[test]
+    fn narrow_persona_list_and_form_keep_clickable_rows_after_resize() {
+        let _theme = crate::theme::cache::pin_theme();
+        let click = |x, y| MouseEvent {
+            kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        };
+        for compact in [false, true] {
+            let mut state = make_persona_state(three_personas(), "", 0);
+            let draw = |state: &mut AgentsModalState, w, h| {
+                let area = Rect::new(0, 0, w, h);
+                let mut buf = Buffer::empty(area);
+                render_agents_modal(
+                    &mut buf,
+                    area,
+                    state,
+                    compact,
+                    &crate::theme::Theme::current(),
+                );
+                buf
+            };
+            for (w, h) in [(24, 8), (32, 10), (36, 12)] {
+                draw(&mut state, w, h);
+                assert!(state.window.tab_rects.iter().all(Option::is_some));
+                assert!(!state.row_map.is_empty(), "{w}x{h}");
+                assert_eq!(
+                    state.window.shortcut_hits.len(),
+                    build_personas_tab_shortcuts(&state).len()
+                );
+            }
+            let new = state
+                .window
+                .shortcut_hits
+                .iter()
+                .find(|hit| hit.id == footer_key::NEW)
+                .unwrap()
+                .rect;
+            handle_agents_mouse(&mut state, &click(new.x, new.y));
+            for (w, h) in [(80, 24), (24, 8)] {
+                let buf = draw(&mut state, w, h);
+                for (label, field) in [
+                    ("Description:", CreateField::Description),
+                    ("Instructions:", CreateField::Instructions),
+                    ("Name:", CreateField::Name),
+                    ("Scope:", CreateField::Scope),
+                ] {
+                    let y = (0..h)
+                        .find(|&y| {
+                            (0..w)
+                                .map(|x| buf[(x, y)].symbol())
+                                .collect::<String>()
+                                .contains(label)
+                        })
+                        .unwrap();
+                    let x = state.content_rect.unwrap().x;
+                    handle_agents_mouse(&mut state, &click(x, y));
+                    assert_eq!(state.persona_input.as_ref().unwrap().active_field(), field);
+                    if field == CreateField::Scope {
+                        let before = state.persona_input.as_ref().unwrap().scope();
+                        handle_agents_mouse(&mut state, &click(x + 7, y));
+                        assert_eq!(
+                            state.persona_input.as_ref().unwrap().scope(),
+                            before.toggle()
+                        );
+                    }
+                }
+            }
+            draw(&mut state, 10, 4);
+            assert!(state.content_rect.is_none());
+            assert!(state.row_map.is_empty());
+        }
+    }
     #[test]
     fn agents_tab_next_cycles() {
         assert_eq!(AgentsTab::Agents.next(), AgentsTab::Personas);
@@ -2870,7 +3177,7 @@ mod tests {
         assert!(s.filtered_persona_indices().is_empty());
     }
     /// Helper: build a minimal `AgentsModalState` for persona navigation tests.
-    fn make_persona_state(
+    pub(super) fn make_persona_state(
         personas: Vec<PersonaDetail>,
         query: &str,
         selected: usize,
@@ -2902,7 +3209,7 @@ mod tests {
         state.set_search_query(query);
         state
     }
-    fn three_personas() -> Vec<PersonaDetail> {
+    pub(super) fn three_personas() -> Vec<PersonaDetail> {
         vec![
             PersonaDetail {
                 name: "alpha".to_string(),
@@ -3398,9 +3705,9 @@ mod tests {
         let _ = input.set_field_cursor_byte(CreateField::Name, text.len() - 1);
         let create_area = Rect::new(0, 0, 24, 12);
         let mut create_buffer = Buffer::empty(create_area);
-        render_persona_create_form(&mut create_buffer, &create_area, &input, None, &theme);
+        render_persona_create_form(&mut create_buffer, &create_area, &mut input, None, &theme);
         let editor_width = create_area.width as usize - "Name: ".len();
-        let create_view = input.name_editor().viewport(editor_width);
+        let create_view = input.name.viewport(editor_width);
         let Some(create_visible) = input.name().get(create_view.visible_byte_range.clone()) else {
             panic!("create viewport out of range: {create_view:?}");
         };
@@ -3415,7 +3722,7 @@ mod tests {
         input.set_field_text(CreateField::Description, &text);
         let _ = input.set_field_cursor_byte(CreateField::Description, text.len() - 1);
         let mut inactive_buffer = Buffer::empty(create_area);
-        render_persona_create_form(&mut inactive_buffer, &create_area, &input, None, &theme);
+        render_persona_create_form(&mut inactive_buffer, &create_area, &mut input, None, &theme);
         let description_text = ("Description: ".len() as u16..create_area.width)
             .filter_map(|x| inactive_buffer.cell((x, 4)).map(|c| c.symbol()))
             .collect::<String>();
@@ -3488,3 +3795,7 @@ mod tests {
         assert!(!entry.enabled);
     }
 }
+
+#[cfg(test)]
+#[path = "agents_modal_layout_tests.rs"]
+mod layout_tests;

@@ -7,6 +7,8 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
+use ratatui::widgets::{Clear, Widget};
+use unicode_width::UnicodeWidthStr;
 
 use aster_pager::app::PagerTerminal;
 use aster_pager::app::app_view::{ActiveView, AppView};
@@ -293,8 +295,18 @@ fn paint_committed(
         // The footer uses dim default-fg chrome (not hard-coded DarkGray) so it follows the terminal-native palette
         let style = footer_style.bg(Color::Reset);
         // Clear any clipped content that landed on the footer row first.
+        Clear.render(row, buf);
         buf.set_style(row, style);
-        let text = format!("\u{2026} {hidden} more lines \u{00b7} /transcript to view");
+        let count = format!("… {hidden} more lines");
+        let command = " · /transcript";
+        let available = usize::from(width).saturating_sub(count.width());
+        let text = if available >= command.width() + " to view".len() {
+            format!("{count}{command} to view")
+        } else if available >= command.width() {
+            format!("{count}{command}")
+        } else {
+            aster_pager::render::line_utils::truncate_str(&count, usize::from(width))
+        };
         buf.set_span(buf.area.x, y, &Span::styled(text, style), width);
     }
     super::full_view::trim_trailing_pads(buf);

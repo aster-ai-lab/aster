@@ -1644,6 +1644,37 @@ impl AgentView {
                     }
                     return InputOutcome::Changed;
                 }
+                ModalWindowOutcome::ShortcutActivated(id) => {
+                    if let Some(ActiveModal::SessionPicker {
+                        state,
+                        pending_delete,
+                        ..
+                    }) = &self.active_modal
+                    {
+                        let confirmation = matches!(id, mw::footer_key::YES | mw::footer_key::NEW);
+                        if confirmation != pending_delete.is_some() {
+                            return InputOutcome::Unchanged;
+                        }
+                        if id == mw::footer_key::FILTER {
+                            return InputOutcome::Action(Action::CycleSessionSourceFilter);
+                        }
+                        if state.search_active
+                            && matches!(
+                                id,
+                                mw::footer_key::SEARCH
+                                    | mw::footer_key::EDIT
+                                    | mw::footer_key::LEFT
+                                    | mw::footer_key::DELETE
+                            )
+                        {
+                            return InputOutcome::Unchanged;
+                        }
+                    }
+                    let Some(key) = mw::footer_key::event(id) else {
+                        return InputOutcome::Unchanged;
+                    };
+                    return self.handle_modal_key_with_registry(&key, registry);
+                }
                 ModalWindowOutcome::Handled => {
                     return InputOutcome::Changed;
                 }
@@ -1727,6 +1758,22 @@ impl AgentView {
                     self.active_modal = None;
                     return InputOutcome::Changed;
                 }
+                ModalWindowOutcome::ShortcutActivated(id) => {
+                    use crate::views::memory_modal::MemoryModalMode;
+                    let confirming = matches!(state.mode, MemoryModalMode::ConfirmingDelete { .. });
+                    if matches!(id, mw::footer_key::REMOVE | mw::footer_key::CONFIRM_REMOVE)
+                        && confirming != (id == mw::footer_key::CONFIRM_REMOVE)
+                    {
+                        return InputOutcome::Changed;
+                    }
+                    if let Some(key) = mw::footer_key::event(id) {
+                        if confirming {
+                            return crate::views::memory_modal::handle_memory_key(state, &key);
+                        }
+                        return self.handle_modal_key_with_registry(&key, registry);
+                    }
+                    return InputOutcome::Changed;
+                }
                 ModalWindowOutcome::Handled => return InputOutcome::Changed,
                 ModalWindowOutcome::Unhandled => {
                     return crate::views::memory_modal::handle_memory_mouse(
@@ -1740,13 +1787,30 @@ impl AgentView {
             }
         }
 
-        // Models: close button dismisses the provider editor.
         if let Some(ActiveModal::ModelConfig { state }) = &mut self.active_modal {
             let outcome =
                 mw::handle_modal_mouse(&mut state.window, mouse.kind, mouse.column, mouse.row);
             return match outcome {
                 ModalWindowOutcome::CloseRequested => {
                     self.active_modal = None;
+                    InputOutcome::Changed
+                }
+                ModalWindowOutcome::ShortcutActivated(id) => {
+                    let Some(code) = state.shortcut_key(id) else {
+                        return InputOutcome::Unchanged;
+                    };
+                    self.handle_modal_key_with_registry(
+                        &KeyEvent::new(code, KeyModifiers::NONE),
+                        registry,
+                    )
+                }
+                ModalWindowOutcome::Unhandled
+                    if matches!(
+                        mouse.kind,
+                        MouseEventKind::Down(crossterm::event::MouseButton::Left)
+                    ) =>
+                {
+                    state.click_body(mouse.column, mouse.row);
                     InputOutcome::Changed
                 }
                 _ => InputOutcome::Changed,
@@ -1761,6 +1825,12 @@ impl AgentView {
                 ModalWindowOutcome::CloseRequested => {
                     self.active_modal = None;
                     return InputOutcome::Changed;
+                }
+                ModalWindowOutcome::ShortcutActivated(id) => {
+                    let Some(key) = mw::footer_key::event(id) else {
+                        return InputOutcome::Unchanged;
+                    };
+                    return self.handle_modal_key_with_registry(&key, registry);
                 }
                 ModalWindowOutcome::Handled => {
                     if matches!(mouse.kind, MouseEventKind::Moved) {
@@ -1915,24 +1985,32 @@ impl AgentView {
             };
             use crate::views::picker::{self, PickerEntry, PickerRow};
 
-            // Standard footer shortcuts for picker-style modals.
-            let mut picker_shortcuts: Vec<Shortcut> = vec![
-                Shortcut {
-                    label: "\u{2191}/\u{2193} nav",
-                    clickable: false,
-                    id: 0,
-                },
-                Shortcut {
-                    label: "Enter select",
-                    clickable: false,
-                    id: 0,
-                },
-                Shortcut {
-                    label: "Esc close",
-                    clickable: false,
-                    id: 0,
-                },
-            ];
+            let picker_controls = |choices: usize, clear_query: bool| {
+                vec![
+                    Shortcut {
+                        clickable: choices > 1,
+                        ..Shortcut::UP
+                    },
+                    Shortcut {
+                        clickable: choices > 1,
+                        ..Shortcut::DOWN
+                    },
+                    Shortcut {
+                        label: "Enter select",
+                        clickable: choices > 0,
+                        id: mw::footer_key::ENTER,
+                    },
+                    Shortcut {
+                        label: if clear_query {
+                            "Esc clear"
+                        } else {
+                            "Esc close"
+                        },
+                        clickable: true,
+                        id: mw::footer_key::ESC,
+                    },
+                ]
+            };
 
             // EditConfirm has no draw arm and is no longer armed anywhere (the dirty pane-switch lock blocks instead)
             // Arming it would capture all input invisibly
@@ -1952,6 +2030,30 @@ impl AgentView {
                     .iter()
                     .map(|e| matches!(e.command, modal::PaletteCommand::SectionHeader(_)))
                     .collect();
+                let choices = non_sel.iter().filter(|&&header| !header).count();
+                let mut picker_shortcuts = picker_controls(choices, !state.query().is_empty());
+                // Surface `i search` in the footer when vim nav mode is active.
+                mw::push_vim_search_button(&mut picker_shortcuts, state.search_active);
+                let sizing = ModalSizing {
+                    width_pct: 0.50,
+                    max_width: 80,
+                    min_width: 44,
+                    v_margin: 4,
+                    h_pad: 2,
+                    v_pad: 1,
+                    footer_lines: 2,
+                }
+                .with_compact(compact)
+                .fit_picker(area, &picker_shortcuts)
+                .reserve_body(area, &mut picker_shortcuts, 4);
+                let modal_config = ModalWindowConfig {
+                    title: "Commands",
+                    tabs: None,
+                    shortcuts: &picker_shortcuts,
+                    sizing,
+                    fold_info: None,
+                };
+                let narrow = modal_config.sizing.content_width(area) < 30;
                 let picker_entries: Vec<PickerEntry> = filtered
                     .iter()
                     .enumerate()
@@ -1960,8 +2062,16 @@ impl AgentView {
                             PickerEntry::Header { label: &e.label }
                         } else {
                             PickerEntry::Row(PickerRow {
-                                label: &e.label,
-                                right_label: &e.shortcut,
+                                label: if narrow
+                                    && matches!(
+                                        e.command,
+                                        modal::PaletteCommand::NewSessionInWorktree
+                                    ) {
+                                    "New Worktree"
+                                } else {
+                                    &e.label
+                                },
+                                right_label: if narrow { "" } else { &e.shortcut },
                                 selected: state.hovered == Some(i)
                                     || (state.hovered.is_none() && i == state.selected),
                                 expanded: false,
@@ -1978,25 +2088,7 @@ impl AgentView {
                         }
                     })
                     .collect();
-                let compact = self.scrollback.appearance().prompt.compact;
-                // Surface `i search` in the footer when vim nav mode is active.
-                mw::push_vim_nav_search_hint(&mut picker_shortcuts, state.search_active);
-                let modal_config = ModalWindowConfig {
-                    title: "Commands",
-                    tabs: None,
-                    shortcuts: &picker_shortcuts,
-                    sizing: ModalSizing {
-                        width_pct: 0.50,
-                        max_width: 80,
-                        min_width: 44,
-                        v_margin: 4,
-                        h_pad: 2,
-                        v_pad: 1,
-                        footer_lines: 2,
-                    }
-                    .with_compact(compact),
-                    fold_info: None,
-                };
+                let area = picker::search_picker_area(area, &modal_config, &picker_entries);
                 if let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, &theme)
                 {
                     picker::render_picker_in_modal(
@@ -2015,17 +2107,18 @@ impl AgentView {
                 command,
                 args_query,
                 items,
+                original_items,
                 state,
                 window,
                 ..
             } = active_modal
             {
                 // Arg picker: ModalWindow chrome and picker content
-                let title = match command.as_str() {
-                    "model" | "m" if !args_query.is_empty() => "Pick reasoning effort",
-                    "model" | "m" => "Pick model",
-                    "theme" | "t" => "Pick theme",
-                    _ => "Pick option",
+                let (title, short_title) = match command.as_str() {
+                    "model" | "m" if !args_query.is_empty() => ("Pick reasoning effort", "Effort"),
+                    "model" | "m" => ("Pick model", "Model"),
+                    "theme" | "t" => ("Pick theme", "Theme"),
+                    _ => ("Pick option", "Option"),
                 };
                 let provider_tabs =
                     if matches!(command.as_str(), "model" | "m") && args_query.is_empty() {
@@ -2034,19 +2127,107 @@ impl AgentView {
                         Vec::new()
                     };
                 let tab_refs: Vec<&str> = provider_tabs.iter().map(String::as_str).collect();
+                let mut picker_shortcuts = picker_controls(items.len(), false);
+                // Surface `i search` in the footer when vim nav mode is active.
+                mw::push_vim_search_button(&mut picker_shortcuts, state.search_active);
+                let mut sizing = ModalSizing {
+                    width_pct: 0.50,
+                    max_width: 80,
+                    min_width: 44,
+                    v_margin: 4,
+                    h_pad: 2,
+                    v_pad: 1,
+                    footer_lines: 2,
+                }
+                .with_compact(compact)
+                .fit_picker(area, &picker_shortcuts)
+                .reserve_body(
+                    area,
+                    &mut picker_shortcuts,
+                    if tab_refs.is_empty() { 4 } else { 5 },
+                );
+
+                let narrow_model = matches!(command.as_str(), "model" | "m")
+                    && args_query.is_empty()
+                    && sizing.content_width(area) < 30;
+                if matches!(command.as_str(), "model" | "m") {
+                    let rows = if tab_refs.is_empty() {
+                        original_items.len()
+                    } else {
+                        let mut counts = std::collections::HashMap::new();
+                        for id in self.session.models.available.keys() {
+                            let provider =
+                                crate::slash::commands::model::provider_of_model_id(id.0.as_ref());
+                            *counts.entry(provider).or_insert(0usize) += 1;
+                        }
+                        counts.into_values().max().unwrap_or_default()
+                    };
+                    sizing = sizing.fit_model_picker(
+                        area,
+                        &tab_refs,
+                        rows.max(items.len())
+                            + usize::from(narrow_model && self.session.models.current.is_some()),
+                    );
+                }
+                let modal_config = ModalWindowConfig {
+                    title: sizing.fit_title(area, title, short_title),
+                    tabs: (!tab_refs.is_empty()).then_some(tab_refs.as_slice()),
+                    shortcuts: &picker_shortcuts,
+                    sizing,
+                    fold_info: None,
+                };
+                let narrow_theme = modal_config.sizing.content_width(area) < 30
+                    && matches!(command.as_str(), "theme" | "t");
+                let models = &self.session.models;
+                // Model names need not be unique. Use the same value that Enter resolves.
+                let current = models
+                    .current
+                    .as_ref()
+                    .filter(|_| narrow_model)
+                    .and_then(|id| {
+                        let info = models.available.get(id)?;
+                        items.iter().position(|item| {
+                            item.match_text == info.name
+                                && models
+                                    .resolve_by_name_or_id(item.insert_text.trim_end())
+                                    .as_ref()
+                                    == Some(id)
+                        })
+                    });
+                let summaries: Vec<_> = if narrow_theme {
+                    items.iter().map(|item| item.description.as_str()).collect()
+                } else {
+                    Vec::new()
+                };
                 let picker_entries: Vec<PickerEntry> = items
                     .iter()
                     .enumerate()
                     .map(|(i, item)| {
                         PickerEntry::Row(PickerRow {
-                            label: &item.display,
-                            right_label: &item.description,
+                            label: if current == Some(i) {
+                                &item.match_text
+                            } else {
+                                &item.display
+                            },
+                            right_label: if narrow_model || narrow_theme {
+                                ""
+                            } else {
+                                &item.description
+                            },
                             selected: state.hovered == Some(i)
                                 || (state.hovered.is_none() && i == state.selected),
                             expanded: false,
                             fields: &[],
                             description_lines: &[],
-                            summary_lines: &[],
+                            summary_lines: if current == Some(i) {
+                                &["(current)"]
+                            } else {
+                                summaries
+                                    .get(i)
+                                    .filter(|text| !text.is_empty())
+                                    .map(std::slice::from_ref)
+                                    .unwrap_or_default()
+                            },
                             dimmed: false,
                             indent: 0,
                             badge: "",
@@ -2056,24 +2237,10 @@ impl AgentView {
                         })
                     })
                     .collect();
-                let compact = self.scrollback.appearance().prompt.compact;
-                // Surface `i search` in the footer when vim nav mode is active.
-                mw::push_vim_nav_search_hint(&mut picker_shortcuts, state.search_active);
-                let modal_config = ModalWindowConfig {
-                    title,
-                    tabs: (!tab_refs.is_empty()).then_some(tab_refs.as_slice()),
-                    shortcuts: &picker_shortcuts,
-                    sizing: ModalSizing {
-                        width_pct: 0.50,
-                        max_width: 80,
-                        min_width: 44,
-                        v_margin: 4,
-                        h_pad: 2,
-                        v_pad: 1,
-                        footer_lines: 2,
-                    }
-                    .with_compact(compact),
-                    fold_info: None,
+                let area = if matches!(command.as_str(), "model" | "m") {
+                    area
+                } else {
+                    picker::search_picker_area(area, &modal_config, &picker_entries)
                 };
                 if let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, &theme)
                 {
@@ -2107,108 +2274,286 @@ impl AgentView {
                 use crate::app::app_view::filter_session_entries;
                 use crate::views::picker::PickerField;
                 use crate::views::session_picker::{
-                    build_content_entry_data, build_content_header_label, build_entry_map,
-                    loading_spinner_active,
+                    CONTENT_EXPAND_OFFSET, PickerItem, build_content_entry_data,
+                    build_content_header_label, build_entry_map, loading_spinner_active,
                 };
                 use crate::views::session_picker_surface::{
-                    render_session_detail_area, selected_session, session_picker_columns,
+                    render_session_detail_area, selected_session, session_modal_area,
+                    session_picker_columns,
                 };
                 // While a delete confirmation is armed, the footer swaps to a "y confirm / n cancel" prompt
                 // Otherwise show the normal hints plus the `d delete` action
                 // Chat mode drops the deep-search / filter / delete hints (local-disk-row actions)
                 let chat_mode = self.app_chat_mode;
-                let session_shortcuts: Vec<Shortcut> = if pending_delete.is_some() {
-                    vec![
+                let filter_query = crate::views::session_picker::effective_filter_query(
+                    state.query(),
+                    entries_query.as_deref(),
+                );
+                let current_repo = crate::views::session_picker::repo_name_from_cwd(
+                    &self.session.cwd.to_string_lossy(),
+                );
+                let hits = content_results.as_deref();
+                let map = build_entry_map(
+                    entries.as_deref(),
+                    hits,
+                    filter_query,
+                    true,
+                    *content_loading,
+                    *source_filter,
+                    Some(current_repo.as_str()),
+                );
+                let focused = map.get(state.selected).and_then(Option::as_ref);
+                let local_index = match focused {
+                    Some(PickerItem::Fuzzy { original_index }) => entries
+                        .as_ref()
+                        .and_then(|items| items.get(*original_index))
+                        .filter(|entry| !crate::app::is_foreign_picker_source(&entry.source))
+                        .map(|_| *original_index),
+                    Some(PickerItem::Content { hit_index }) => {
+                        Some(CONTENT_EXPAND_OFFSET + hit_index)
+                    }
+                    None => None,
+                };
+                let external =
+                    *source_filter == crate::views::session_picker::SourceFilter::External;
+                let mut shortcuts = Vec::new();
+                // Even a single session cycles through the search field.
+                if map.iter().any(Option::is_some) {
+                    shortcuts.extend([Shortcut::UP, Shortcut::DOWN]);
+                }
+                if focused.is_some() {
+                    shortcuts.push(Shortcut {
+                        label: "Enter select",
+                        clickable: true,
+                        id: mw::footer_key::ENTER,
+                    });
+                }
+                shortcuts.push(Shortcut {
+                    label: if !state.query().is_empty() {
+                        "Esc clear"
+                    } else {
+                        "Esc close"
+                    },
+                    clickable: true,
+                    id: mw::footer_key::ESC,
+                });
+                if !external && let Some(index) = local_index {
+                    let (label, id) = if state.expanded.contains(&index) {
+                        ("← collapse", mw::footer_key::LEFT)
+                    } else {
+                        ("e expand", mw::footer_key::EDIT)
+                    };
+                    shortcuts.push(Shortcut {
+                        label,
+                        clickable: true,
+                        id,
+                    });
+                }
+                shortcuts.push(Shortcut {
+                    label: "/ search",
+                    clickable: true,
+                    id: mw::footer_key::SEARCH,
+                });
+                if !chat_mode {
+                    shortcuts.push(Shortcut {
+                        label: "f filter",
+                        clickable: true,
+                        id: mw::footer_key::FILTER,
+                    });
+                    if !external && local_index.is_some() {
+                        shortcuts.push(Shortcut {
+                            label: "d delete",
+                            clickable: true,
+                            id: mw::footer_key::DELETE,
+                        });
+                    }
+                }
+                let mut sizing = ModalSizing {
+                    width_pct: 0.65,
+                    max_width: 120,
+                    min_width: 48,
+                    v_margin: 4,
+                    h_pad: if area.width < 32 || area.height < 18 {
+                        1
+                    } else {
+                        2
+                    },
+                    v_pad: u16::from(area.height >= 18),
+                    footer_lines: 2,
+                }
+                .with_compact(compact)
+                .fit_picker(area, &shortcuts);
+
+                if pending_delete.is_some() {
+                    shortcuts = vec![
                         Shortcut {
                             label: "y confirm delete",
-                            clickable: false,
-                            id: 0,
+                            clickable: true,
+                            id: mw::footer_key::YES,
                         },
                         Shortcut {
                             label: "n cancel",
-                            clickable: false,
-                            id: 0,
+                            clickable: true,
+                            id: mw::footer_key::NEW,
                         },
-                    ]
-                } else {
-                    let external =
-                        *source_filter == crate::views::session_picker::SourceFilter::External;
-                    let mut shortcuts = vec![Shortcut {
-                        label: "\u{2191}\u{2193} nav",
-                        clickable: false,
-                        id: 0,
-                    }];
-                    if !external {
-                        shortcuts.push(Shortcut {
-                            label: "e expand",
-                            clickable: false,
-                            id: 0,
-                        });
-                    }
-                    shortcuts.push(Shortcut {
-                        label: "/ search",
-                        clickable: false,
-                        id: 0,
+                    ];
+                } else if state.search_active {
+                    shortcuts.retain(|shortcut| {
+                        !matches!(
+                            shortcut.id,
+                            mw::footer_key::EDIT | mw::footer_key::LEFT | mw::footer_key::DELETE
+                        )
                     });
-                    if !chat_mode {
-                        shortcuts.push(Shortcut {
-                            label: "f filter",
-                            clickable: false,
-                            id: 0,
-                        });
-                        if !external {
-                            shortcuts.push(Shortcut {
-                                label: "d delete",
-                                clickable: false,
-                                id: 0,
-                            });
-                        }
+                    if let Some(esc) = shortcuts
+                        .iter_mut()
+                        .find(|shortcut| shortcut.id == mw::footer_key::ESC)
+                    {
+                        esc.label = "Esc list";
                     }
-                    shortcuts
+                }
+                let body_rows = if state.expanded.is_empty() { 4 } else { 6 };
+                sizing = sizing.reserve_body(area, &mut shortcuts, body_rows);
+                // The search field stays at the same origin while results grow down.
+                sizing.v_margin = 0;
+                let content_width = sizing.content_width(area);
+                // Build session picker entries (shared helper)
+                // The same effective query must drive filtering AND the content header/rows gates below
+                // Otherwise this render and the input handler's `build_entry_map` (which receives the effective query) disagree on row indices
+                let entries_data = entries.as_deref().unwrap_or(&[]);
+                let filtered_indices =
+                    filter_session_entries(entries.as_deref(), filter_query, *source_filter);
+                let built = crate::views::session_picker::build_session_entry_data(
+                    entries_data,
+                    &filtered_indices,
+                    state,
+                    content_width,
+                );
+                let fields_vecs: Vec<Vec<PickerField>> = built
+                    .iter()
+                    .map(|b| {
+                        b.field_data
+                            .iter()
+                            .map(|(l, v)| PickerField { label: l, value: v })
+                            .collect()
+                    })
+                    .collect();
+                let (mut picker_entries, mut non_sel_flags) =
+                    crate::views::session_picker::build_grouped_picker_entries(
+                        entries_data,
+                        &filtered_indices,
+                        &built,
+                        &fields_vecs,
+                        state,
+                        Some(current_repo.as_str()),
+                    );
+
+                // Append content search result rows (same pattern as welcome).
+                let content_start = picker_entries.len() + 1;
+                let content_entry_data = if let Some(hits) = content_results.as_deref()
+                    && !source_filter.is_content_search_disabled()
+                    && !filter_query.is_empty()
+                {
+                    build_content_entry_data(
+                        hits,
+                        entries_data,
+                        &filtered_indices,
+                        state,
+                        content_start,
+                    )
+                } else {
+                    Vec::new()
                 };
-                let compact = self.scrollback.appearance().prompt.compact;
+                let has_content_rows = !content_entry_data.is_empty();
+                let effective_content_loading =
+                    *content_loading && !source_filter.is_content_search_disabled();
+                let spinner_label = build_content_header_label(
+                    effective_content_loading,
+                    has_content_rows,
+                    self.scrollback.tick_count(),
+                );
+                let show_content_header = has_content_rows
+                    || (effective_content_loading && !filter_query.trim().is_empty());
+                if show_content_header {
+                    picker_entries.push(PickerEntry::Header {
+                        label: &spinner_label,
+                    });
+                    non_sel_flags.push(true);
+                }
+                let content_fields: Vec<Vec<PickerField>> = content_entry_data
+                    .iter()
+                    .map(|b| {
+                        b.field_data
+                            .iter()
+                            .map(|(l, v)| PickerField { label: l, value: v })
+                            .collect()
+                    })
+                    .collect();
+                let content_snippets: Vec<[&str; 1]> = content_entry_data
+                    .iter()
+                    .map(|b| [b.snippet_preview.as_deref().unwrap_or("")])
+                    .collect();
+
+                for (i, (b, fields)) in content_entry_data
+                    .iter()
+                    .zip(content_fields.iter())
+                    .enumerate()
+                {
+                    let has_snippet = b.snippet_preview.is_some();
+                    picker_entries.push(PickerEntry::Row(PickerRow {
+                        label: &b.summary,
+                        right_label: &b.right_text,
+                        selected: b.is_selected,
+                        expanded: b.is_expanded,
+                        fields,
+                        description_lines: if has_snippet {
+                            content_snippets
+                                .get(i)
+                                .map_or(&[] as &[_], |s| s.as_slice())
+                        } else {
+                            &[]
+                        },
+                        summary_lines: &[],
+                        dimmed: false,
+                        indent: 1,
+                        badge: if has_snippet { "match" } else { "" },
+                        badge_color: Some(theme.accent_user),
+                        collapsible: true,
+                        underline_last_desc: false,
+                    }));
+                    non_sel_flags.push(false);
+                }
+
+                let hidden_hint = if chat_mode {
+                    None
+                } else {
+                    crate::views::session_picker::hidden_external_hint(
+                        entries.as_deref(),
+                        *source_filter,
+                    )
+                };
+
+                let loading =
+                    loading_spinner_active(entries.as_deref(), *source_filter, *loading, lanes);
+
+                let selected = selected_session(&map, state.selected, entries_data, hits);
+                let area = session_modal_area(
+                    area,
+                    &sizing,
+                    &picker_entries,
+                    selected,
+                    hidden_hint.is_some(),
+                    loading,
+                );
                 let modal_config = ModalWindowConfig {
-                    title: "Resume session",
+                    title: sizing.fit_title(area, "Resume session", "Resume"),
                     tabs: None,
-                    shortcuts: &session_shortcuts,
-                    sizing: ModalSizing {
-                        width_pct: 0.65,
-                        max_width: 120,
-                        min_width: 48,
-                        v_margin: 4,
-                        h_pad: 2,
-                        v_pad: 1,
-                        footer_lines: 2,
-                    }
-                    .with_compact(compact),
+                    shortcuts: &shortcuts,
+                    sizing,
                     fold_info: None,
                 };
                 if let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, &theme)
                 {
                     let content_area = mca.content;
-                    crate::views::session_picker_surface::render_session_picker_search_bar(
-                        buf,
-                        Rect::new(content_area.x, content_area.y, content_area.width, 1),
-                        &theme,
-                        state,
-                    );
-                    // Render filter indicator on the search bar row (hidden in chat mode; every row is a conversation)
-                    if chat_mode {
-                        state.filter_area = None;
-                    } else {
-                        let filter_rect = picker::render_filter_indicator(
-                            buf,
-                            content_area.x,
-                            content_area.y,
-                            content_area.width,
-                            &theme,
-                            source_filter.label(),
-                            "f",
-                            source_filter.is_active(),
-                            state.filter_hovered,
-                        );
-                        state.filter_area = Some(filter_rect);
-                    }
                     // Divider; spans full inner width
                     let sep_y = content_area.y + 1;
                     if sep_y < content_area.y + content_area.height {
@@ -2222,132 +2567,24 @@ impl AgentView {
                         );
                     }
                     let entries_start_y = sep_y + 1;
-                    let search_bar_rect =
-                        Rect::new(content_area.x, content_area.y, content_area.width, 1);
-
-                    // Build session picker entries (shared helper)
-                    // The same effective query must drive filtering AND the content header/rows gates below
-                    // Otherwise this render and the input handler's `build_entry_map` (which receives the effective query) disagree on row indices
-                    let filter_query = crate::views::session_picker::effective_filter_query(
-                        state.query(),
-                        entries_query.as_deref(),
+                    let search_bar_rect = state.render_search_filter(
+                        buf,
+                        Rect::new(
+                            content_area.x,
+                            content_area.y,
+                            content_area.width,
+                            content_area.height.min(1),
+                        ),
+                        &theme,
+                        (!chat_mode)
+                            .then(|| (source_filter.label(), "f", source_filter.is_active())),
                     );
-                    let entries_data = entries.as_deref().unwrap_or(&[]);
-                    let filtered_indices =
-                        filter_session_entries(entries.as_deref(), filter_query, *source_filter);
-                    let built = crate::views::session_picker::build_session_entry_data(
-                        entries_data,
-                        &filtered_indices,
+                    crate::views::session_picker_surface::render_session_picker_search_bar(
+                        buf,
+                        search_bar_rect,
+                        &theme,
                         state,
-                        content_area.width,
                     );
-                    let fields_vecs: Vec<Vec<PickerField>> = built
-                        .iter()
-                        .map(|b| {
-                            b.field_data
-                                .iter()
-                                .map(|(l, v)| PickerField { label: l, value: v })
-                                .collect()
-                        })
-                        .collect();
-                    let current_repo = crate::views::session_picker::repo_name_from_cwd(
-                        &self.session.cwd.to_string_lossy(),
-                    );
-                    let (mut picker_entries, mut non_sel_flags) =
-                        crate::views::session_picker::build_grouped_picker_entries(
-                            entries_data,
-                            &filtered_indices,
-                            &built,
-                            &fields_vecs,
-                            state,
-                            Some(current_repo.as_str()),
-                        );
-
-                    // Append content search result rows (same pattern as welcome).
-                    let content_start = picker_entries.len() + 1;
-                    let content_entry_data = if let Some(hits) = content_results.as_deref()
-                        && !source_filter.is_content_search_disabled()
-                        && !filter_query.is_empty()
-                    {
-                        build_content_entry_data(
-                            hits,
-                            entries_data,
-                            &filtered_indices,
-                            state,
-                            content_start,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    let has_content_rows = !content_entry_data.is_empty();
-                    let effective_content_loading =
-                        *content_loading && !source_filter.is_content_search_disabled();
-                    let spinner_label = build_content_header_label(
-                        effective_content_loading,
-                        has_content_rows,
-                        self.scrollback.tick_count(),
-                    );
-                    let show_content_header = has_content_rows
-                        || (effective_content_loading && !filter_query.trim().is_empty());
-                    if show_content_header {
-                        picker_entries.push(PickerEntry::Header {
-                            label: &spinner_label,
-                        });
-                        non_sel_flags.push(true);
-                    }
-                    let content_fields: Vec<Vec<PickerField>> = content_entry_data
-                        .iter()
-                        .map(|b| {
-                            b.field_data
-                                .iter()
-                                .map(|(l, v)| PickerField { label: l, value: v })
-                                .collect()
-                        })
-                        .collect();
-                    let content_snippets: Vec<[&str; 1]> = content_entry_data
-                        .iter()
-                        .map(|b| [b.snippet_preview.as_deref().unwrap_or("")])
-                        .collect();
-
-                    for (i, (b, fields)) in content_entry_data
-                        .iter()
-                        .zip(content_fields.iter())
-                        .enumerate()
-                    {
-                        let has_snippet = b.snippet_preview.is_some();
-                        picker_entries.push(PickerEntry::Row(PickerRow {
-                            label: &b.summary,
-                            right_label: &b.right_text,
-                            selected: b.is_selected,
-                            expanded: b.is_expanded,
-                            fields,
-                            description_lines: if has_snippet {
-                                content_snippets
-                                    .get(i)
-                                    .map_or(&[] as &[_], |s| s.as_slice())
-                            } else {
-                                &[]
-                            },
-                            summary_lines: &[],
-                            dimmed: false,
-                            indent: 1,
-                            badge: if has_snippet { "match" } else { "" },
-                            badge_color: Some(theme.accent_user),
-                            collapsible: true,
-                            underline_last_desc: false,
-                        }));
-                        non_sel_flags.push(false);
-                    }
-
-                    let hidden_hint = if chat_mode {
-                        None
-                    } else {
-                        crate::views::session_picker::hidden_external_hint(
-                            entries.as_deref(),
-                            *source_filter,
-                        )
-                    };
-
                     let mut entries_area = Rect {
                         x: content_area.x,
                         y: entries_start_y,
@@ -2372,25 +2609,14 @@ impl AgentView {
                         entries_area.y += 1;
                         entries_area.height -= 1;
                     }
-                    let loading =
-                        loading_spinner_active(entries.as_deref(), *source_filter, *loading, lanes);
                     let (list_area, detail_area) = session_picker_columns(
                         entries_area,
                         !loading && (!filtered_indices.is_empty() || has_content_rows),
                     );
-                    let hits = content_results.as_deref();
-                    let detail = detail_area.map(|area| {
-                        let map = build_entry_map(
-                            entries.as_deref(),
-                            hits,
-                            filter_query,
-                            true,
-                            *content_loading,
-                            *source_filter,
-                            Some(current_repo.as_str()),
-                        );
-                        (area, map)
-                    });
+                    crate::views::session_picker::fit_session_ages(
+                        &mut picker_entries,
+                        list_area.width,
+                    );
                     let content_hit = picker::render_picker_content_with_scrollbar_x(
                         buf,
                         list_area,
@@ -2402,14 +2628,13 @@ impl AgentView {
                         Some(theme.bg_base),
                         loading,
                         self.scrollback.tick_count(),
-                        if detail.is_some() {
+                        if detail_area.is_some() {
                             list_area.right() - 1
                         } else {
                             mca.inner_x + mca.inner_width - 1
                         },
                     );
-                    if let Some((detail_area, map)) = detail {
-                        let selected = selected_session(&map, state.selected, entries_data, hits);
+                    if let Some(detail_area) = detail_area {
                         render_session_detail_area(buf, detail_area, selected, &theme);
                     }
                     state.hit_areas = Some(picker::PickerHitAreas {
@@ -2418,7 +2643,7 @@ impl AgentView {
                         item_rects: content_hit.item_rects,
                         entry_indices: content_hit.entry_indices,
                         tab_rects: vec![],
-                        filter_rect: None,
+                        filter_rect: state.filter_area,
                     });
                 }
             } else if let modal::ActiveModal::DocPicker {
@@ -2428,7 +2653,6 @@ impl AgentView {
                 ..
             } = active_modal
             {
-                let compact = self.scrollback.appearance().prompt.compact;
                 modal::render_doc_picker_overlay(
                     buf, area, window, entries, state, compact, &theme,
                 );
@@ -2441,7 +2665,6 @@ impl AgentView {
                 ..
             } = active_modal
             {
-                let compact = self.scrollback.appearance().prompt.compact;
                 modal::render_doc_viewer_overlay(
                     buf,
                     area,
@@ -2467,81 +2690,112 @@ impl AgentView {
 
                 let has_enhanced = enhanced_content.is_some();
                 let tab_label = if showing_enhanced {
-                    "Tab raw"
+                    "Tab original"
                 } else if has_enhanced {
                     "Tab enhanced"
                 } else {
                     "enhancing\u{2026}"
                 };
 
-                let shortcuts: Vec<Shortcut> = vec![
-                    Shortcut {
-                        label: "\u{2191}/\u{2193} scroll",
-                        clickable: false,
-                        id: 0,
-                    },
+                let mut shortcuts = [
+                    Shortcut::UP,
+                    Shortcut::DOWN,
                     Shortcut {
                         label: "Enter save",
-                        clickable: false,
-                        id: 0,
+                        clickable: true,
+                        id: mw::footer_key::ENTER,
                     },
-                    Shortcut {
-                        label: tab_label,
-                        clickable: false,
-                        id: 0,
+                    if has_enhanced {
+                        Shortcut {
+                            label: tab_label,
+                            clickable: true,
+                            id: mw::footer_key::TAB,
+                        }
+                    } else {
+                        Shortcut {
+                            label: tab_label,
+                            clickable: false,
+                            id: 0,
+                        }
                     },
                     Shortcut {
                         label: "Esc cancel",
-                        clickable: false,
-                        id: 0,
+                        clickable: true,
+                        id: mw::footer_key::ESC,
                     },
                 ];
 
-                let compact = self.scrollback.appearance().prompt.compact;
-                let modal_config = mw::ModalWindowConfig {
-                    title: "Memory Note",
-                    tabs: None,
-                    shortcuts: &shortcuts,
-                    sizing: mw::ModalSizing {
-                        width_pct: 0.65,
-                        max_width: 100,
-                        min_width: 40,
-                        v_margin: 4,
-                        h_pad: 2,
-                        v_pad: 1,
-                        footer_lines: 2,
+                let sizing = mw::ModalSizing {
+                    width_pct: 0.65,
+                    max_width: 100,
+                    min_width: 40,
+                    v_margin: 4,
+                    h_pad: 2,
+                    v_pad: 1,
+                    footer_lines: 2,
+                }
+                .with_compact(compact)
+                .fit_picker(area, &shortcuts)
+                .reserve_body(area, &mut shortcuts, 4);
+                let display_content = if showing_enhanced {
+                    enhanced_content.as_deref().unwrap_or(raw_content)
+                } else {
+                    raw_content
+                };
+
+                let all_lines = modal::markdown_modal_lines(
+                    display_content,
+                    sizing.content_width(area),
+                    cached_lines,
+                );
+                // Measure the non-scrolling layout first. Even a short note may
+                // overflow after the footer wraps on a small terminal.
+                let [_, _, actions @ ..] = &shortcuts;
+                let mut preview = area;
+                let mut sizing = sizing.fit_body_rows(area, all_lines.len());
+                let footer = sizing
+                    .footer_lines
+                    .min(mw::footer_lines_with_tip_gap(area, &sizing, actions));
+                let chrome = 2 + sizing.v_pad + footer;
+                if all_lines.len() <= usize::from(area.height.saturating_sub(chrome)) {
+                    sizing.footer_lines = footer;
+                    if !mw::embedded() {
+                        let height = (chrome + all_lines.len() as u16).max(6).min(area.height);
+                        preview.y += (area.height - height) / 2;
+                        preview.height = height;
+                        sizing.v_margin = 0;
                     }
-                    .with_compact(compact),
+                }
+                let modal_config = mw::ModalWindowConfig {
+                    title: if area.width < 23 {
+                        "Note"
+                    } else {
+                        "Memory Note"
+                    },
+                    tabs: None,
+                    shortcuts: &[],
+                    sizing,
                     fold_info: None,
                 };
 
                 if let Some(mw::ModalContentArea {
                     content: content_area,
+                    footer,
                     ..
-                }) = mw::render_modal_window(buf, area, window, &modal_config, &theme)
+                }) = mw::render_modal_window(buf, preview, window, &modal_config, &theme)
                 {
-                    let display_content = if showing_enhanced {
-                        enhanced_content.as_deref().unwrap_or(raw_content)
-                    } else {
-                        raw_content
-                    };
-
-                    let w = content_area.width;
-                    let needs_reparse = cached_lines
-                        .as_ref()
-                        .is_none_or(|(cached_w, _)| *cached_w != w);
-                    if needs_reparse {
-                        let mc = crate::scrollback::blocks::markdown_content::MarkdownContent::new(
-                            display_content.to_string(),
-                        );
-                        let output = mc.output(w as usize);
-                        let lines: Vec<ratatui::text::Line<'static>> =
-                            output.lines.into_iter().map(|b| b.content).collect();
-                        *cached_lines = Some((w, lines));
-                    }
-                    let all_lines = &cached_lines.as_ref().unwrap().1;
                     let max_scroll = all_lines.len().saturating_sub(content_area.height as usize);
+                    let controls: &[Shortcut] = if max_scroll == 0 { actions } else { &shortcuts };
                     *scroll = (*scroll as usize).min(max_scroll) as u16;
+                    mw::render_scroll_footer(
+                        buf,
+                        footer,
+                        window,
+                        controls,
+                        &theme,
+                        usize::from(*scroll),
+                        max_scroll,
+                    );
                     let start = *scroll as usize;
                     let visible: Vec<Line> = all_lines
                         .iter()
@@ -2563,46 +2817,19 @@ impl AgentView {
                 mode,
             } = active_modal
             {
-                use crate::views::shortcuts_help;
-                // Detail screen reuses the same modal chrome with a different footer
-                if mode.is_detail() {
-                    shortcuts_help::render_detail(buf, area, window, mode, &theme, compact);
-                    return;
-                }
-                let rows = shortcuts_help::CheatsheetRows::build(
+                crate::views::shortcuts_help::render_modal(
+                    buf,
+                    area,
                     entries,
-                    state.query(),
+                    state,
+                    window,
                     *filter_active,
                     collapsed_sections,
+                    expanded_ids,
+                    mode,
+                    &theme,
+                    compact,
                 );
-                let help_refs = rows.help_refs();
-                let picker_entries = rows.picker_entries(state, expanded_ids, &help_refs);
-                let non_sel: Vec<bool> = vec![false; picker_entries.len()];
-                let footer = shortcuts_help::modal_footer(*filter_active);
-                let modal_config = mw::ModalWindowConfig {
-                    title: "Keyboard Shortcuts",
-                    tabs: None,
-                    shortcuts: &footer,
-                    sizing: shortcuts_help::modal_sizing(compact),
-                    fold_info: None,
-                };
-                if let Some(mca) = mw::render_modal_window(buf, area, window, &modal_config, &theme)
-                {
-                    let searching = state.search_active || !state.query().is_empty();
-                    picker::render_picker_in_modal_inner(
-                        buf,
-                        mca.content,
-                        mca.inner_x,
-                        mca.inner_width,
-                        &theme,
-                        state,
-                        &picker_entries,
-                        &non_sel,
-                        false,
-                        searching,
-                        !searching,
-                    );
-                }
             } else if let modal::ActiveModal::UsageInfo { state } = active_modal {
                 crate::views::usage_modal::render_usage_modal(
                     buf,
@@ -2618,12 +2845,13 @@ impl AgentView {
                 state: settings_state,
             } = active_modal
             {
-                crate::views::settings_modal::render_settings_modal(
+                crate::views::settings_modal::render_settings_with_notice(
                     buf,
                     area,
                     settings_state,
                     compact,
                     None,
+                    self.toast.as_ref().map(|(message, _)| message.as_str()),
                 );
             } else if let modal::ActiveModal::ModelConfig { state } = active_modal {
                 crate::views::model_config::render_model_config(buf, area, state, compact);

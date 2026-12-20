@@ -22,6 +22,20 @@ use crate::parse::ParsedMarkdown;
 use crate::source_map::SourceMap;
 use crate::style::{all_hidden, merge_styles};
 
+// A style boundary can split CR from LF. Strip the CR at line emission
+// so the source offsets used for hyperlinks and checkpoints stay intact.
+fn finish_terminated_line(spans: &mut Vec<Span<'static>>) -> Line<'static> {
+    if let Some(last) = spans.last_mut()
+        && last.content.ends_with('\r')
+    {
+        last.content.to_mut().pop();
+        if last.content.is_empty() {
+            spans.pop();
+        }
+    }
+    Line::from(std::mem::take(spans))
+}
+
 /// Trait for converting anstyle to ratatui style.
 trait StyleInto<T> {
     fn style_into(self) -> T;
@@ -449,7 +463,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                         // Styled chunks end with a reset sequence after the newline, so check both forms
                         let at_line_start =
                             out.is_empty() || out.ends_with('\n') || out.ends_with("\n\x1b[0m");
-                        if !at_line_start {
+                        if !at_line_start && !trepl.after_list_marker {
                             out.push('\n');
                             rendered_offset += 1;
                         }
@@ -543,7 +557,6 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
         let mut table_replace: Option<usize> = None;
         let mut mermaid_replace: Option<usize> = None;
         let mut skip_leading_newline = false;
-        let mut in_hidden_code_block = false;
         let mut next_link_idx: usize = 0;
         // Running display-column tracker for the in-progress line.
         let mut cur_col_in_line: usize = 0;
@@ -659,17 +672,20 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                             let is_code_fence =
                                 hidden_text.starts_with("```") || hidden_text.starts_with("~~~");
 
-                            if is_code_fence {
-                                // Emit a blank separator before an OPENING fence (not closing)
-                                // Otherwise adjacent blocks (a list then a code block) collapse together once pretty mode hides the fence markers
-                                if !in_hidden_code_block
-                                    && lines.last().is_some_and(|l| l.width() > 0)
-                                {
-                                    line_source_map.push(current_source_line);
-                                    lines.push(Line::default());
-                                    cur_col_in_line = 0;
-                                }
-                                in_hidden_code_block = !in_hidden_code_block;
+                            // An opener after a list marker is not at the start of a line.
+                            // Use the parser's block range so its closer cannot add a separator.
+                            if is_code_fence
+                                && lines.last().is_some_and(|line| line.width() > 0)
+                                && self.buffers.active_highlights.iter().any(|&i| {
+                                    self.buffers.highlights.get(i).is_some_and(|h| {
+                                        h.range.start == range_start
+                                            && h.style == Some(self.ms.code_outer)
+                                    })
+                                })
+                            {
+                                line_source_map.push(current_source_line);
+                                lines.push(Line::default());
+                                cur_col_in_line = 0;
                             }
                             skip_leading_newline = true;
                         }
@@ -734,7 +750,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                 if idx > 0 {
                                     line_source_map.push(current_source_line);
                                     let line =
-                                        Line::from(std::mem::take(&mut self.buffers.current_spans));
+                                        finish_terminated_line(&mut self.buffers.current_spans);
                                     lines.push(if is_in_code {
                                         line.style(code_bg_style)
                                     } else {
@@ -764,9 +780,33 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                 }
 
                                 if !segment.is_empty() {
-                                    self.buffers
-                                        .current_spans
-                                        .push(Span::styled(segment.to_string(), ratatui_style));
+                                    // A visual break inside a single source line can also
+                                    // come from a compact task nested in a quote.
+                                    if pretty
+                                        && idx > 0
+                                        && (crate::parse::is_br_tag(text)
+                                            || (!text.contains('\n') && segment.contains('│')))
+                                    {
+                                        // Keep rail spans separate so the pager can exclude them from selection.
+                                        let rail: ratatui::style::Style =
+                                            self.ms.blockquote_outer.style_into();
+                                        for (index, pad) in segment.split('│').enumerate() {
+                                            if index > 0 {
+                                                self.buffers
+                                                    .current_spans
+                                                    .push(Span::styled("│", rail));
+                                            }
+                                            if !pad.is_empty() {
+                                                self.buffers
+                                                    .current_spans
+                                                    .push(Span::raw(pad.to_owned()));
+                                            }
+                                        }
+                                    } else {
+                                        self.buffers
+                                            .current_spans
+                                            .push(Span::styled(segment.to_owned(), ratatui_style));
+                                    }
                                     cur_col_in_line += unicode_display_width(segment);
                                 }
                                 byte_offset += segment.len() + 1;
@@ -812,11 +852,9 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                 for (idx, segment) in text.split('\n').enumerate() {
                                     if idx > 0 {
                                         line_source_map.push(current_source_line);
-                                        let line = Line::from(std::mem::take(
-                                            &mut self.buffers.current_spans,
-                                        ))
-                                        .style(code_bg_style);
-                                        lines.push(line);
+                                        let line =
+                                            finish_terminated_line(&mut self.buffers.current_spans);
+                                        lines.push(line.style(code_bg_style));
                                         current_source_line += 1;
                                         cur_col_in_line = 0;
                                     }
@@ -862,13 +900,11 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                         };
                         table_replace = Some(ev.index);
 
-                        // Tables always start at a line boundary, so for them this is a no-op
-                        // A display-math block replacement can occur mid-paragraph (`text $$x$$ more`)
-                        // Without the flush, the pending "text " spans would be emitted AFTER the block lines
-                        if !self.buffers.current_spans.is_empty() {
+                        // Keep the styled bullet, number or task checkbox on the
+                        // first table or equation row. Ordinary lead-in prose gets its own row.
+                        if !trepl.after_list_marker && !self.buffers.current_spans.is_empty() {
                             line_source_map.push(current_source_line);
                             lines.push(Line::from(std::mem::take(&mut self.buffers.current_spans)));
-                            // cur_col_in_line is reset unconditionally after the block lines are emitted below
                         }
 
                         // Update source line to table start
@@ -890,7 +926,13 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                 .unwrap_or(0);
                             current_source_line = table_start_source_line + offset;
                             line_source_map.push(current_source_line);
-                            lines.push(styled_line.clone());
+                            if line_idx == 0 && trepl.after_list_marker {
+                                let mut spans = std::mem::take(&mut self.buffers.current_spans);
+                                spans.extend(styled_line.spans.iter().cloned());
+                                lines.push(Line::from(spans));
+                            } else {
+                                lines.push(styled_line.clone());
+                            }
                         }
                         // Translate table-local hyperlink coordinates into absolute line indices and append to the global list
                         for link in &trepl.hyperlinks {
@@ -1031,7 +1073,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                 for (idx, segment) in text.split('\n').enumerate() {
                     if idx > 0 {
                         line_source_map.push(current_source_line);
-                        let line = Line::from(std::mem::take(&mut self.buffers.current_spans));
+                        let line = finish_terminated_line(&mut self.buffers.current_spans);
                         lines.push(if is_in_code {
                             line.style(code_bg_style)
                         } else {
