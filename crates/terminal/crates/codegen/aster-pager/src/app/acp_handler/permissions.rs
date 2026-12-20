@@ -159,6 +159,12 @@ fn enqueue_permission(
 
     let active_idx = crate::appearance::permission_cursor::resolve_initial_cursor(&options);
 
+    let now = std::time::Instant::now();
+    let timeout = crate::views::permission_view::PermissionTimeoutState::from_meta(
+        perm.request.meta.as_ref(),
+        now,
+    );
+
     agent.permission_queue.push_back(PermissionViewState {
         request: perm,
         id: perm_id,
@@ -178,9 +184,10 @@ fn enqueue_permission(
         subagent_label,
         options_area_height: 0,
         options_scroll_offset: 0,
+        timeout,
     });
 
-    agent.last_active_at = Some(std::time::Instant::now());
+    agent.last_active_at = Some(now);
 
     true
 }

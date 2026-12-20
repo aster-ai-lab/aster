@@ -5362,6 +5362,78 @@ fn shipped_tui_permission_reject_and_cancel_skip_the_side_effect() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// An unanswered permission card in the shipped TUI renders its live remaining-time
+/// badge, automatically dismisses once the ACP timeout expires, displays the timeout
+/// cause with continue/retry guidance, and leaves the guarded write unrun.
+#[test]
+fn shipped_tui_permission_timeout_evicts_prompt_and_explains_cause() {
+    let binary = tui_binary();
+    assert!(
+        binary.is_file(),
+        "build aster before this test: {}",
+        binary.display()
+    );
+    let workspace = isolate_dir("pty-perm-timeout");
+    let home = isolate_dir("pty-perm-timeout-home");
+    let write_path = workspace.join("side-effect.txt");
+    let (addr, _state) = spawn_mock(&write_path, &workspace.join("late.txt"));
+    let config = write_acl(&home, &workspace, &format!("http://{addr}/v1"));
+    let mut owned = child_env(&binaries::acp_binary(), &config, &home);
+    owned.push((
+        "ASTER_PERMISSION_ASK_TIMEOUT_SECS".to_string(),
+        "2".to_string(),
+    ));
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let cwd = workspace.to_str().expect("cwd");
+    let mut pty = open_pty(&binary, &["--cwd", cwd], &env, &workspace);
+    let ready = pty.wait_for("mock/gpt", Duration::from_secs(45));
+    assert!(
+        ready.contains("Aster"),
+        "welcome did not show Aster\n{ready}"
+    );
+
+    pty.type_text("ASK-WRITE wait for timeout");
+    pty.enter();
+    let prompt_screen = pty.wait_for("Yes, proceed", Duration::from_secs(25));
+    assert!(
+        prompt_screen.contains("left]") || prompt_screen.contains("timed out]"),
+        "permission card did not render remaining-time badge\n{prompt_screen}"
+    );
+    assert!(
+        !write_path.exists(),
+        "write ran before permission timed out"
+    );
+
+    // Leave the permission unanswered; after 2s ACP times out and emits
+    // `_meta["aster/confirmationTimedOut"]`, which must evict the stale card
+    // and show a clear timeout explanation.
+    let timeout_screen = pty.wait_for("timed out after 2 seconds", Duration::from_secs(25));
+    assert!(
+        !timeout_screen.contains("Yes, proceed"),
+        "stale permission card stayed visible after timeout\n{timeout_screen}"
+    );
+    assert!(
+        !write_path.exists(),
+        "timed-out write must not touch disk\n{timeout_screen}"
+    );
+    oracle(
+        "shipped_tui_permission_timeout_evicts_prompt_and_explains_cause",
+        "permission-timeout",
+        "card evicted, timeout explained, side-effect.txt absent",
+    );
+
+    pty.write_bytes(b"\x15");
+    pty.type_text("/quit");
+    pty.enter();
+    let status = pty.child.wait().expect("quit after timeout");
+    assert!(status.success(), "/quit exited {status:?}");
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 const REAL_GOAL_TEST: &str = "shipped_bound_goal_real_llm";
 /// Live bound-goal pin: operator DeepSeek from `./.aster/config.acl`, not boyue.
 const REAL_GOAL_MODEL: &str = "deepseek/deepseek-flash";

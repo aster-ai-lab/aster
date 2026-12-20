@@ -543,6 +543,53 @@ impl AsterCodeAgent {
         .await;
     }
 
+    /// Notify clients that a pending interactive confirmation/question/form timed out
+    /// on the agent side so stale approval buttons are disabled/dismissed and the
+    /// exact timeout cause is surfaced.
+    pub(super) async fn emit_confirmation_timed_out(
+        &self,
+        session_id: &acp::SessionId,
+        tool_id: &str,
+        tool_name: &str,
+        timeout_secs: Option<u64>,
+        reason: &str,
+    ) {
+        let message = match timeout_secs {
+            Some(secs) => format!(
+                "User confirmation for `{tool_name}` timed out after {} without a response. The action was not executed; you can send a message to continue or retry.",
+                permission_ask::format_timeout_duration(secs)
+            ),
+            None => format!(
+                "User confirmation for `{tool_name}` timed out without a response. The action was not executed; you can send a message to continue or retry."
+            ),
+        };
+        let fields = acp::ToolCallUpdateFields::new()
+            .status(acp::ToolCallStatus::Failed)
+            .content(vec![acp::ToolCallContent::from(acp::ContentBlock::Text(
+                acp::TextContent::new(message.clone()),
+            ))]);
+        let mut meta = self.notification_meta(session_id);
+        meta.insert(
+            permission_ask::CONFIRMATION_TIMED_OUT_META_KEY.into(),
+            serde_json::json!({
+                "toolCallId": tool_id,
+                "toolName": tool_name,
+                "timeoutSecs": timeout_secs,
+                "reason": reason,
+                "message": message,
+            }),
+        );
+        let mut notification = acp::SessionNotification::new(
+            session_id.clone(),
+            acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(tool_id),
+                fields,
+            )),
+        );
+        notification.meta = Some(meta);
+        self.emit(notification).await;
+    }
+
     pub(super) async fn emit_thought(&self, session_id: &acp::SessionId, text: impl Into<String>) {
         let text = text.into();
         if text.is_empty() {

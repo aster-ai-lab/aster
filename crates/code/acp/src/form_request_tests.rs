@@ -96,3 +96,104 @@ fn cancelled_forms_return_an_explicit_error() {
         assert!(submitted_values(reply).unwrap_err().contains("cancelled"));
     }
 }
+
+#[tokio::test]
+async fn form_request_with_timeout_carries_meta_and_honors_short_and_never_timeouts() {
+    use std::rc::Rc;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+    let workspace = tempfile::tempdir().expect("empty workspace");
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let handler = crate::agent::AsterCodeAgent::new(crate::config::LaunchConfig {
+                workspace: workspace.path().to_owned(),
+                model_id: String::new(),
+                config: aster_core::CodeConfig::default(),
+            });
+            let (raw_client, agent_end) = tokio::io::duplex(8192);
+            let (agent_read, agent_write) = tokio::io::split(agent_end);
+            let (connection, io) = agent_client_protocol::AgentSideConnection::new(
+                handler,
+                agent_write.compat_write(),
+                agent_read.compat(),
+                |future| {
+                    tokio::task::spawn_local(future);
+                },
+            );
+            let io_task = tokio::task::spawn_local(io);
+            let connection = Rc::new(connection);
+            let spec = r#"{"root":"root","elements":{"root":{"type":"Card","props":{"title":"确认"},"children":[]}}}"#;
+
+            let (read, mut write) = tokio::io::split(raw_client);
+            let mut reader = BufReader::new(read);
+
+            // 1. Finite short timeout: expires cleanly and carries _meta timeoutSecs=1.
+            let short_client = async {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).await.expect("short req") > 0);
+                let frame: Value = serde_json::from_str(&line).expect("json");
+                assert_eq!(frame["method"], "_aster/form/request");
+                assert_eq!(
+                    frame["params"]["_meta"]["aster/confirmationTimeout"],
+                    json!({"timeoutSecs": 1, "neverExpires": false})
+                );
+                // Do not answer — let the 1s timeout fire.
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            };
+            let (timed_out, ()) = tokio::join!(
+                request_form_in_session_with_timeout(
+                    &connection,
+                    "session-timeout",
+                    "form-short",
+                    "请填写",
+                    spec,
+                    Some(std::time::Duration::from_secs(1)),
+                ),
+                short_client
+            );
+            assert!(
+                timed_out
+                    .as_ref()
+                    .is_err_and(|err| err.contains("timed out after 1s")),
+                "unexpected result: {timed_out:?}"
+            );
+
+            // 2. Never-timeout (`None`): carries neverExpires=true and resolves when client answers.
+            let never_client = async {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).await.expect("never req") > 0);
+                let frame: Value = serde_json::from_str(&line).expect("json");
+                assert_eq!(
+                    frame["params"]["_meta"]["aster/confirmationTimeout"],
+                    json!({"timeoutSecs": null, "neverExpires": true})
+                );
+                let reply = json!({
+                    "jsonrpc": "2.0",
+                    "id": frame["id"],
+                    "result": {"values": {"ok": true}}
+                });
+                write
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .expect("reply");
+            };
+            let (never_res, ()) = tokio::join!(
+                request_form_in_session_with_timeout(
+                    &connection,
+                    "session-timeout",
+                    "form-never",
+                    "请填写",
+                    spec,
+                    None,
+                ),
+                never_client
+            );
+            assert_eq!(never_res, Ok(json!({"ok": true})));
+
+            io_task.abort();
+            let _ = io_task.await;
+        })
+        .await;
+}

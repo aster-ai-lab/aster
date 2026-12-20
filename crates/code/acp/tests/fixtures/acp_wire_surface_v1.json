@@ -28,6 +28,7 @@
       "aster/session/list",
       "aster/session/delete",
       "aster/permission_posture",
+      "aster/session/confirmation_timeout",
       "aster/session/transcript/page/v1",
       "aster/session/fork/prefix/v1",
       "aster/session/tooling/v1",

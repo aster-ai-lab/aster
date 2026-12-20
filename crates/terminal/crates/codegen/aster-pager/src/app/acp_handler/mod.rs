@@ -404,6 +404,12 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                                 meta.prompt_id.as_deref(),
                                 std::time::Instant::now(),
                             );
+                            if let Some(ref timed_out) = meta.confirmation_timed_out {
+                                crate::app::dispatch::permissions::expire_permission_by_tool_call_id(
+                                    agent,
+                                    timed_out,
+                                );
+                            }
                         }
                         let (is_visible_kind, is_bash) = if meta.is_replay {
                             (

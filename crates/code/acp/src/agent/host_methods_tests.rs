@@ -1241,3 +1241,229 @@ async fn session_recover_run_and_reconcile_effects_host_methods() {
     assert_eq!(reconcile["reconciledObligations"], json!([]));
     fixture.source.close().await;
 }
+
+#[tokio::test]
+async fn confirmation_timeout_host_method_updates_acp_and_core_policy_and_emits_expiry_update() {
+    use tokio::io::AsyncBufReadExt;
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut launch = test_launch(Some(root.path().join("sessions")));
+            launch.workspace = root.path().to_path_buf();
+            let host = AsterCodeAgent::new(launch);
+
+            // 0. Invalid _meta["aster/confirmationTimeoutSecs"] on session/new fails closed.
+            assert!(host
+                .new_session(
+                    acp::NewSessionRequest::new(root.path()).meta(
+                        json!({"aster/confirmationTimeoutSecs": -1})
+                            .as_object()
+                            .unwrap()
+                            .clone(),
+                    ),
+                )
+                .await
+                .is_err());
+
+            // 1. session/new with _meta["aster/confirmationTimeoutSecs"] = 3600 initializes
+            //    BOTH ACP session timeout and Core ConfirmationPolicy to 1 hour.
+            let opened = host
+                .new_session(
+                    acp::NewSessionRequest::new(root.path()).meta(
+                        json!({
+                            "asterEngineering": {"policy": "none"},
+                            "aster/confirmationTimeoutSecs": 3600
+                        })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    ),
+                )
+                .await
+                .unwrap();
+            let session_id = opened.session_id;
+            let session_key = session_id.0.to_string();
+            let core_session = {
+                let sessions = host.sessions.lock().await;
+                Arc::clone(&sessions.get(&session_key).unwrap().session)
+            };
+            assert_eq!(
+                host.session_confirmation_timeout(&session_id).await,
+                permission_ask::ConfirmationTimeout::Seconds(3600)
+            );
+            assert_eq!(
+                core_session
+                    .confirmation_policy()
+                    .await
+                    .expect("real host session confirmation policy")
+                    .default_timeout_ms,
+                3_600_000
+            );
+
+            // 2. Fail closed on missing/invalid parameters and unknown session.
+            for bad in [
+                json!({"sessionId": "missing-session", "timeoutSecs": 3600}),
+                json!({"sessionId": session_key}),
+                json!({"sessionId": session_key, "timeoutSecs": -5}),
+                json!({"sessionId": session_key, "timeoutSecs": "4h"}),
+                json!({"sessionId": session_key, "timeoutSecs": 1.5}),
+            ] {
+                assert!(
+                    ext(&host, "aster/session/confirmation_timeout", bad.clone())
+                        .await
+                        .is_err(),
+                    "must reject invalid payload {bad}"
+                );
+            }
+
+            // 3. Extend timeout to 4 hours (14400s) and verify Core policy stays in sync.
+            let four_hours = ext(
+                &host,
+                "aster/session/confirmation_timeout",
+                json!({"sessionId": session_key, "timeoutSecs": 14_400}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(four_hours["result"]["timeoutSecs"], 14_400);
+            assert_eq!(four_hours["result"]["neverExpires"], false);
+            assert_eq!(
+                host.session_confirmation_timeout(&session_id).await,
+                permission_ask::ConfirmationTimeout::Seconds(14_400)
+            );
+            assert_eq!(
+                core_session
+                    .confirmation_policy()
+                    .await
+                    .expect("core confirmation policy")
+                    .default_timeout_ms,
+                14_400_000
+            );
+
+            // 4. Posture change must preserve the configured confirmation timeout.
+            ext(
+                &host,
+                "aster/permission_posture",
+                json!({"sessionId": session_key, "posture": "auto"}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                host.session_confirmation_timeout(&session_id).await,
+                permission_ask::ConfirmationTimeout::Seconds(14_400)
+            );
+
+            // 5. Disable timeout ("never expire") via 0; Core receives u64::MAX sentinel.
+            let never = ext(
+                &host,
+                "aster/session/confirmation_timeout",
+                json!({"sessionId": session_key, "timeoutSecs": 0}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(never["result"]["timeoutSecs"], Value::Null);
+            assert_eq!(never["result"]["neverExpires"], true);
+            assert_eq!(
+                core_session
+                    .confirmation_policy()
+                    .await
+                    .expect("core confirmation policy")
+                    .default_timeout_ms,
+                aster_core::ask_user::NO_INTERACTIVE_WAIT_TIMEOUT_MS
+            );
+
+            // 6. Shorten to 1 second over a live JSON-RPC client that never answers:
+            //    request_permission carries authoritative timeout metadata, and expiry
+            //    emits ToolCallUpdate(Failed) with _meta["aster/confirmationTimedOut"].
+            let short = ext(
+                &host,
+                "aster/session/confirmation_timeout",
+                json!({"sessionId": session_key, "timeoutSecs": 1}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(short["result"]["timeoutSecs"], 1);
+            assert_eq!(short["result"]["neverExpires"], false);
+
+            let (client_end, agent_end) = tokio::io::duplex(64 * 1024);
+            let (agent_read, agent_write) = tokio::io::split(agent_end);
+            let dummy_handler = AsterCodeAgent::new(tests::test_launch(None));
+            let (conn, io) = acp::AgentSideConnection::new(
+                dummy_handler,
+                agent_write.compat_write(),
+                agent_read.compat(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+            );
+            let io_task = tokio::task::spawn_local(io);
+            host.set_client(std::rc::Rc::new(conn));
+
+            let frames_task = tokio::task::spawn_local(async move {
+                let (client_read, _client_write) = tokio::io::split(client_end);
+                let mut reader = tokio::io::BufReader::new(client_read);
+                let mut frames = Vec::new();
+                for _ in 0..2 {
+                    let mut line = String::new();
+                    let read = tokio::time::timeout(
+                        std::time::Duration::from_secs(4),
+                        reader.read_line(&mut line),
+                    )
+                    .await
+                    .expect("wire frame arrives")
+                    .expect("read line");
+                    assert!(read > 0);
+                    frames.push(serde_json::from_str::<Value>(line.trim()).expect("json frame"));
+                }
+                frames
+            });
+
+            let answer = host
+                .request_tool_permission(
+                    &session_id,
+                    "call-timeout-e2e",
+                    "bash",
+                    &json!({"command": "echo hi"}),
+                    core_session.workspace(),
+                )
+                .await;
+            assert_eq!(answer, permission_ask::ToolPermissionAnswer::TimedOut);
+
+            let frames = frames_task.await.unwrap();
+            let ask_frame = frames
+                .iter()
+                .find(|frame| frame["method"] == "session/request_permission")
+                .expect("request_permission frame");
+            assert_eq!(
+                ask_frame["params"]["_meta"]["aster/confirmationTimeout"],
+                json!({"timeoutSecs": 1, "neverExpires": false})
+            );
+            let timeout_update = frames
+                .iter()
+                .find(|frame| {
+                    frame["method"] == "session/update"
+                        && frame["params"]["_meta"]["aster/confirmationTimedOut"].is_object()
+                })
+                .expect("confirmationTimedOut ToolCallUpdate notification");
+            assert_eq!(timeout_update["params"]["update"]["status"], "failed");
+            assert_eq!(
+                timeout_update["params"]["_meta"]["aster/confirmationTimedOut"]["toolCallId"],
+                "call-timeout-e2e"
+            );
+            assert_eq!(
+                timeout_update["params"]["_meta"]["aster/confirmationTimedOut"]["timeoutSecs"],
+                1
+            );
+            assert_eq!(
+                timeout_update["params"]["_meta"]["aster/confirmationTimedOut"]["reason"],
+                "permission_timeout"
+            );
+
+            io_task.abort();
+            let _ = io_task.await;
+            core_session.close().await;
+        })
+        .await;
+}

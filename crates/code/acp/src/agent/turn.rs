@@ -211,7 +211,18 @@ impl AsterCodeAgent {
                     )
                     .await;
                 let approved = answer == permission_ask::ToolPermissionAnswer::Approved;
-                let reason = Some(answer.as_str().into());
+                let reason = if answer == permission_ask::ToolPermissionAnswer::TimedOut {
+                    let timeout = self.session_confirmation_timeout(session_id).await;
+                    match timeout.timeout_secs() {
+                        Some(secs) => Some(format!(
+                            "permission request timed out after {} without an answer",
+                            permission_ask::format_timeout_duration(secs)
+                        )),
+                        None => Some(answer.as_str().into()),
+                    }
+                } else {
+                    Some(answer.as_str().into())
+                };
                 if let Err(error) = session.confirm_tool_use(&tool_id, approved, reason).await {
                     self.emit_text(
                         session_id,
@@ -501,16 +512,30 @@ impl AsterCodeAgent {
                     // Closed-catalog form: the client renders it and answers
                     // with the submitted values JSON.
                     let client = self.client.borrow().clone();
+                    let timeout = self.session_confirmation_timeout(session_id).await;
                     let values = match client {
                         Some(client) => {
-                            crate::form_request::request_form_in_session(
+                            let res = crate::form_request::request_form_in_session_with_timeout(
                                 &client,
                                 session_id.0.as_ref(),
                                 &question_id,
                                 &question,
                                 form,
+                                timeout.as_duration(),
                             )
-                            .await
+                            .await;
+                            if matches!(&res, Err(msg) if msg.starts_with("form request timed out"))
+                            {
+                                self.emit_confirmation_timed_out(
+                                    session_id,
+                                    &question_id,
+                                    "ask_user_form",
+                                    timeout.timeout_secs(),
+                                    "form_timeout",
+                                )
+                                .await;
+                            }
+                            res
                         }
                         None => Err("form client is unavailable".into()),
                     };

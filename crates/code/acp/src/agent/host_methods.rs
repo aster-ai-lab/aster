@@ -30,6 +30,7 @@ pub(super) enum HostMethod {
     SessionList,
     SessionDelete,
     PermissionPosture,
+    ConfirmationTimeout,
     SessionTranscriptPage,
     SessionPrefixFork,
     SessionTooling,
@@ -48,7 +49,7 @@ pub(super) enum HostMethod {
 
 impl HostMethod {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 34] = [
+    pub(super) const ALL: [Self; 35] = [
         Self::ModelsList,
         Self::FollowUp,
         Self::SuggestPrompt,
@@ -69,6 +70,7 @@ impl HostMethod {
         Self::SessionList,
         Self::SessionDelete,
         Self::PermissionPosture,
+        Self::ConfirmationTimeout,
         Self::SessionTranscriptPage,
         Self::SessionPrefixFork,
         Self::SessionTooling,
@@ -111,6 +113,7 @@ impl HostMethod {
             "aster/session/list" => Self::SessionList,
             "aster/session/delete" => Self::SessionDelete,
             "aster/permission_posture" => Self::PermissionPosture,
+            "aster/session/confirmation_timeout" => Self::ConfirmationTimeout,
             "aster/session/transcript/page/v1" => Self::SessionTranscriptPage,
             "aster/session/fork/prefix/v1" => Self::SessionPrefixFork,
             "aster/session/tooling/v1" => Self::SessionTooling,
@@ -154,6 +157,7 @@ impl HostMethod {
             Self::SessionList => "aster/session/list",
             Self::SessionDelete => "aster/session/delete",
             Self::PermissionPosture => "aster/permission_posture",
+            Self::ConfirmationTimeout => "aster/session/confirmation_timeout",
             Self::SessionTranscriptPage => "aster/session/transcript/page/v1",
             Self::SessionPrefixFork => "aster/session/fork/prefix/v1",
             Self::SessionTooling => "aster/session/tooling/v1",
@@ -457,6 +461,7 @@ impl AsterCodeAgent {
             HostMethod::SessionList => self.handle_session_list(args).await,
             HostMethod::SessionDelete => self.handle_session_delete(args).await,
             HostMethod::PermissionPosture => self.handle_permission_posture(args).await,
+            HostMethod::ConfirmationTimeout => self.handle_confirmation_timeout(args).await,
             HostMethod::SessionTranscriptPage => self.handle_transcript_page(args).await,
             HostMethod::SessionPrefixFork => self.handle_prefix_fork(args).await,
             HostMethod::SessionTooling => self.handle_session_tooling(args).await,
@@ -476,6 +481,41 @@ impl AsterCodeAgent {
             }
             HostMethod::Health => ext_json(serde_json::json!({ "ok": true })),
         }
+    }
+
+    async fn handle_confirmation_timeout(
+        &self,
+        args: &acp::ExtRequest,
+    ) -> acp::Result<acp::ExtResponse> {
+        let request: serde_json::Value =
+            serde_json::from_str(args.params.get()).map_err(|error| {
+                acp::Error::invalid_params().data(format!("confirmation timeout request: {error}"))
+            })?;
+        let session_id = request
+            .get("sessionId")
+            .or_else(|| request.get("session_id"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| {
+                acp::Error::invalid_params().data("confirmation timeout request: sessionId")
+            })?;
+        require_session_id(session_id)?;
+        let raw_timeout = request
+            .get("timeoutSecs")
+            .or_else(|| request.get("timeout_secs"))
+            .ok_or_else(|| {
+                acp::Error::invalid_params().data("confirmation timeout request: timeoutSecs")
+            })?;
+        let timeout = permission_ask::ConfirmationTimeout::from_wire_value(raw_timeout)?;
+        self.update_session_confirmation_timeout(session_id, timeout)
+            .await?;
+        ext_json(serde_json::json!({
+            "result": {
+                "sessionId": session_id,
+                "timeoutSecs": timeout.timeout_secs(),
+                "neverExpires": matches!(timeout, permission_ask::ConfirmationTimeout::Never),
+            }
+        }))
     }
 
     async fn handle_prompt_status(&self, args: &acp::ExtRequest) -> acp::Result<acp::ExtResponse> {

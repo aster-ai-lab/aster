@@ -8,6 +8,128 @@ use aster_core::permissions::{
 };
 use std::path::Path;
 
+/// Wire `_meta` key emitted on `session/request_permission` (and `_aster/form/request`)
+/// carrying the authoritative agent-side confirmation timeout (`{"timeoutSecs": <u64|null>, "neverExpires": <bool>}`).
+pub(super) const CONFIRMATION_TIMEOUT_META_KEY: &str = "aster/confirmationTimeout";
+/// Wire `_meta` key accepted on `session/new`, `session/load`, and `session/prompt`
+/// to configure confirmation wait timeout in seconds (`0` or `null` disables expiry).
+pub(super) const CONFIRMATION_TIMEOUT_SECS_META_KEY: &str = "aster/confirmationTimeoutSecs";
+/// Wire `_meta` key emitted on a terminal `ToolCallUpdate(Failed)` when a confirmation
+/// or question prompt expires unanswered so clients dismiss stale buttons and explain why.
+pub(super) const CONFIRMATION_TIMED_OUT_META_KEY: &str = "aster/confirmationTimedOut";
+
+/// Authoritative interactive confirmation wait budget for a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConfirmationTimeout {
+    /// Positive bound in seconds.
+    Seconds(u64),
+    /// Explicitly disabled ("never expire"; wire `0` or `null`).
+    Never,
+}
+
+impl ConfirmationTimeout {
+    pub(super) const DEFAULT_SECS: u64 = 1800;
+
+    pub(super) fn from_env() -> Self {
+        let configured = std::env::var("ASTER_PERMISSION_ASK_TIMEOUT_SECS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        match configured {
+            Some(0) => Self::Never,
+            Some(secs) => Self::Seconds(secs),
+            None => Self::Seconds(Self::DEFAULT_SECS),
+        }
+    }
+
+    /// Parse a wire JSON value: `null` or `0` => `Never`, positive integer => `Seconds(n)`.
+    /// Rejects negative numbers, floats, strings, booleans, arrays, and objects (fail closed).
+    pub(super) fn from_wire_value(value: &serde_json::Value) -> acp::Result<Self> {
+        match value {
+            serde_json::Value::Null => Ok(Self::Never),
+            serde_json::Value::Number(number) => match number.as_u64() {
+                Some(0) => Ok(Self::Never),
+                Some(secs) => Ok(Self::Seconds(secs)),
+                None => Err(acp::Error::invalid_params().data(
+                    "confirmation timeout must be null, 0 (never), or a positive integer number of seconds",
+                )),
+            },
+            _ => Err(acp::Error::invalid_params().data(
+                "confirmation timeout must be null, 0 (never), or a positive integer number of seconds",
+            )),
+        }
+    }
+
+    pub(super) fn from_meta(meta: Option<&acp::Meta>) -> acp::Result<Option<Self>> {
+        let Some(value) = meta.and_then(|map| map.get(CONFIRMATION_TIMEOUT_SECS_META_KEY)) else {
+            return Ok(None);
+        };
+        Self::from_wire_value(value).map(Some)
+    }
+
+    pub(super) fn as_duration(self) -> Option<std::time::Duration> {
+        match self {
+            Self::Seconds(secs) => Some(std::time::Duration::from_secs(secs)),
+            Self::Never => None,
+        }
+    }
+
+    pub(super) fn timeout_secs(self) -> Option<u64> {
+        match self {
+            Self::Seconds(secs) => Some(secs),
+            Self::Never => None,
+        }
+    }
+
+    pub(super) fn policy_timeout_ms(self) -> u64 {
+        match self {
+            Self::Never => aster_core::ask_user::NO_INTERACTIVE_WAIT_TIMEOUT_MS,
+            Self::Seconds(secs) => secs.saturating_mul(1_000),
+        }
+    }
+
+    pub(super) fn meta_value(self) -> serde_json::Value {
+        serde_json::json!({
+            "timeoutSecs": self.timeout_secs(),
+            "neverExpires": matches!(self, Self::Never),
+        })
+    }
+}
+
+pub(super) fn format_timeout_duration(secs: u64) -> String {
+    if secs >= 3600 && secs.is_multiple_of(3600) {
+        let hours = secs / 3600;
+        if hours == 1 {
+            "1 hour".to_string()
+        } else {
+            format!("{hours} hours")
+        }
+    } else if secs >= 60 && secs.is_multiple_of(60) {
+        let mins = secs / 60;
+        if mins == 1 {
+            "1 minute".to_string()
+        } else {
+            format!("{mins} minutes")
+        }
+    } else if secs >= 3600 {
+        let hours = secs / 3600;
+        let mins = (secs % 3600) / 60;
+        let rem = secs % 60;
+        if rem == 0 {
+            format!("{hours}h {mins}m")
+        } else {
+            format!("{hours}h {mins}m {rem}s")
+        }
+    } else if secs >= 60 {
+        let mins = secs / 60;
+        let rem = secs % 60;
+        format!("{mins}m {rem}s")
+    } else if secs == 1 {
+        "1 second".to_string()
+    } else {
+        format!("{secs} seconds")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolPermissionAnswer {
     Approved,
@@ -105,6 +227,7 @@ pub(super) fn interactive_mode_for_posture(posture: PermissionPosture) -> Intera
     }
 }
 
+#[cfg(test)]
 pub(super) fn tool_permission_ask(
     session_id: &acp::SessionId,
     tool_id: &str,
@@ -112,6 +235,26 @@ pub(super) fn tool_permission_ask(
     args: &serde_json::Value,
     workspace: Option<&Path>,
     posture: PermissionPosture,
+) -> acp::RequestPermissionRequest {
+    tool_permission_ask_with_timeout(
+        session_id,
+        tool_id,
+        tool_name,
+        args,
+        workspace,
+        posture,
+        ConfirmationTimeout::from_env(),
+    )
+}
+
+pub(super) fn tool_permission_ask_with_timeout(
+    session_id: &acp::SessionId,
+    tool_id: &str,
+    tool_name: &str,
+    args: &serde_json::Value,
+    workspace: Option<&Path>,
+    posture: PermissionPosture,
+    timeout: ConfirmationTimeout,
 ) -> acp::RequestPermissionRequest {
     let boundary = ExecutionBoundary::from_tool(tool_name, args);
     let raw_input = prepared_raw_input(tool_name, args);
@@ -153,11 +296,14 @@ pub(super) fn tool_permission_ask(
         "No",
         acp::PermissionOptionKind::RejectOnce,
     ));
+    let mut meta = acp::Meta::new();
+    meta.insert(CONFIRMATION_TIMEOUT_META_KEY.into(), timeout.meta_value());
     acp::RequestPermissionRequest::new(
         session_id.clone(),
         acp::ToolCallUpdate::new(acp::ToolCallId::new(tool_id), fields),
         options,
     )
+    .meta(Some(meta))
 }
 
 #[cfg(test)]
@@ -293,6 +439,24 @@ impl AsterCodeAgent {
             .unwrap_or_default()
     }
 
+    /// Session confirmation wait budget. Falls back to `ASTER_PERMISSION_ASK_TIMEOUT_SECS`
+    /// (default 30 minutes) when the session has no explicit override.
+    pub(super) async fn session_confirmation_timeout(
+        &self,
+        session_id: &acp::SessionId,
+    ) -> ConfirmationTimeout {
+        let sessions = self.sessions.lock().await;
+        sessions
+            .get(session_id.0.as_ref())
+            .and_then(|live| {
+                live.permissions
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .confirmation_timeout
+            })
+            .unwrap_or_else(ConfirmationTimeout::from_env)
+    }
+
     /// Ask the ACP client (pager) whether a tool may run. Fail closed when no client is wired.
     /// A pager allow is a confirmation fact. Core still projects the admitted policy, and a deny is not executed.
     pub(super) async fn request_tool_permission(
@@ -325,13 +489,15 @@ impl AsterCodeAgent {
             return ToolPermissionAnswer::Approved;
         }
         let posture = self.session_permission_posture(session_id).await;
-        let request = permission_ask::tool_permission_ask(
+        let timeout = self.session_confirmation_timeout(session_id).await;
+        let request = permission_ask::tool_permission_ask_with_timeout(
             session_id,
             tool_id,
             tool_name,
             args,
             Some(workspace),
             posture,
+            timeout,
         );
         let client = self.client.borrow().clone();
         let Some(client) = client else {
@@ -356,20 +522,33 @@ impl AsterCodeAgent {
         }
         let mut elicitation_guard = ElicitationCancelGuard::new(elicitation_id.clone());
         let ask = client.request_permission(request);
-        let response = match tokio::time::timeout(ask_deadline(), ask).await {
-            Ok(result) => result,
-            Err(_elapsed) => {
-                // Fail closed: an unanswered ask denies the call instead of
-                // parking the turn forever. The bell rang; nobody came.
-                tracing::warn!(
-                    session = %session_id.0,
-                    tool = tool_name,
-                    "permission ask timed out unanswered; denying"
-                );
-                let _ = aster_core::elicitation::cancel(&elicitation_id);
-                elicitation_guard.disarm();
-                return ToolPermissionAnswer::TimedOut;
-            }
+        let response = match timeout.as_duration() {
+            Some(deadline) => match tokio::time::timeout(deadline, ask).await {
+                Ok(result) => result,
+                Err(_elapsed) => {
+                    // Fail closed: an unanswered ask denies the call instead of
+                    // parking the turn forever. Notify the client explicitly so
+                    // stale approval buttons are disabled/dismissed with the cause.
+                    tracing::warn!(
+                        session = %session_id.0,
+                        tool = tool_name,
+                        timeout_secs = ?timeout.timeout_secs(),
+                        "permission ask timed out unanswered; denying"
+                    );
+                    let _ = aster_core::elicitation::cancel(&elicitation_id);
+                    elicitation_guard.disarm();
+                    self.emit_confirmation_timed_out(
+                        session_id,
+                        tool_id,
+                        tool_name,
+                        timeout.timeout_secs(),
+                        "permission_timeout",
+                    )
+                    .await;
+                    return ToolPermissionAnswer::TimedOut;
+                }
+            },
+            None => ask.await,
         };
         match response {
             Ok(response) => {
@@ -443,28 +622,42 @@ impl AsterCodeAgent {
         options: &[String],
         allow_free_text: bool,
     ) -> Option<String> {
-        let request = question_permission_request(
+        let timeout = self.session_confirmation_timeout(session_id).await;
+        let request = question_permission_request_with_timeout(
             session_id,
             question_id,
             question,
             options,
             allow_free_text,
+            timeout,
         )?;
         let client = self.client.borrow().clone();
         let client = client?;
         let ask = client.request_permission(request);
-        let response = match tokio::time::timeout(ask_deadline(), ask).await {
-            Ok(result) => result.ok()?,
-            Err(_elapsed) => {
-                // Unanswered: the run keeps its existing unanswered-question
-                // behavior instead of parking on the wire forever.
-                tracing::warn!(
-                    session = %session_id.0,
-                    question_id = %question_id,
-                    "question ask timed out unanswered"
-                );
-                return None;
-            }
+        let response = match timeout.as_duration() {
+            Some(deadline) => match tokio::time::timeout(deadline, ask).await {
+                Ok(result) => result.ok()?,
+                Err(_elapsed) => {
+                    // Unanswered: notify the client explicitly before returning
+                    // so stale prompts are dismissed with a clear timeout reason.
+                    tracing::warn!(
+                        session = %session_id.0,
+                        question_id = %question_id,
+                        timeout_secs = ?timeout.timeout_secs(),
+                        "question ask timed out unanswered"
+                    );
+                    self.emit_confirmation_timed_out(
+                        session_id,
+                        question_id,
+                        "ask_user",
+                        timeout.timeout_secs(),
+                        "question_timeout",
+                    )
+                    .await;
+                    return None;
+                }
+            },
+            None => ask.await.ok()?,
         };
         // A typed free-text answer rides the followup meta and outranks the
         // choice-row mapping: the selected row only names how the dialog was
@@ -563,6 +756,24 @@ pub(super) fn question_permission_request(
     options: &[String],
     allow_free_text: bool,
 ) -> Option<acp::RequestPermissionRequest> {
+    question_permission_request_with_timeout(
+        session_id,
+        question_id,
+        question,
+        options,
+        allow_free_text,
+        ConfirmationTimeout::from_env(),
+    )
+}
+
+pub(super) fn question_permission_request_with_timeout(
+    session_id: &acp::SessionId,
+    question_id: &str,
+    question: &str,
+    options: &[String],
+    allow_free_text: bool,
+    timeout: ConfirmationTimeout,
+) -> Option<acp::RequestPermissionRequest> {
     let mut choices = question_permission_options(options);
     if choices.is_empty() {
         // A free-text-only ask still needs a dialog to type into: one row
@@ -598,6 +809,7 @@ pub(super) fn question_permission_request(
                     "allowFreeText": allow_free_text,
                     "hasChoices": question_has_choices(options),
                 },
+                CONFIRMATION_TIMEOUT_META_KEY: timeout.meta_value(),
             })
             .as_object()
             .cloned(),
@@ -615,17 +827,10 @@ pub(super) fn question_has_choices(options: &[String]) -> bool {
 /// unanswered questionnaire); `ASTER_PERMISSION_ASK_TIMEOUT_SECS`
 /// overrides, `0` disables the bound entirely.
 pub(super) fn ask_deadline() -> std::time::Duration {
-    const DEFAULT_SECS: u64 = 1800;
-    let configured = std::env::var("ASTER_PERMISSION_ASK_TIMEOUT_SECS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok());
-    let secs = match configured {
-        // Explicit disable: no bound.
-        Some(0) => u64::MAX,
-        Some(secs) => secs,
-        None => DEFAULT_SECS,
-    };
-    std::time::Duration::from_secs(secs)
+    match ConfirmationTimeout::from_env() {
+        ConfirmationTimeout::Never => std::time::Duration::from_secs(u64::MAX),
+        ConfirmationTimeout::Seconds(secs) => std::time::Duration::from_secs(secs),
+    }
 }
 
 pub(super) fn answer_from_permission_outcome(
@@ -824,6 +1029,87 @@ mod execution_boundary_tests {
         assert_eq!(
             interactive_mode_for_posture(PermissionPosture::Yolo),
             InteractiveApprovalMode::Force
+        );
+    }
+
+    #[test]
+    fn confirmation_timeout_wire_parsing_and_metadata_fail_closed() {
+        assert_eq!(
+            ConfirmationTimeout::from_wire_value(&json!(0)).unwrap(),
+            ConfirmationTimeout::Never
+        );
+        assert_eq!(
+            ConfirmationTimeout::from_wire_value(&json!(null)).unwrap(),
+            ConfirmationTimeout::Never
+        );
+        assert_eq!(
+            ConfirmationTimeout::from_wire_value(&json!(1800)).unwrap(),
+            ConfirmationTimeout::Seconds(1800)
+        );
+        assert_eq!(
+            ConfirmationTimeout::from_wire_value(&json!(14_400)).unwrap(),
+            ConfirmationTimeout::Seconds(14_400)
+        );
+        assert_eq!(
+            ConfirmationTimeout::Never.policy_timeout_ms(),
+            aster_core::ask_user::NO_INTERACTIVE_WAIT_TIMEOUT_MS
+        );
+        assert_eq!(ConfirmationTimeout::Never.as_duration(), None);
+        assert_eq!(
+            ConfirmationTimeout::Never.meta_value(),
+            json!({"timeoutSecs": null, "neverExpires": true})
+        );
+        assert_eq!(
+            ConfirmationTimeout::Seconds(3600).meta_value(),
+            json!({"timeoutSecs": 3600, "neverExpires": false})
+        );
+        for invalid in [json!(-1), json!(1.5), json!("30m"), json!(true), json!([])] {
+            assert!(
+                ConfirmationTimeout::from_wire_value(&invalid).is_err(),
+                "must reject invalid wire timeout {invalid}"
+            );
+        }
+        assert_eq!(format_timeout_duration(1800), "30 minutes");
+        assert_eq!(format_timeout_duration(3600), "1 hour");
+        assert_eq!(format_timeout_duration(14_400), "4 hours");
+        assert_eq!(format_timeout_duration(90), "1m 30s");
+        assert_eq!(format_timeout_duration(1), "1 second");
+    }
+
+    #[test]
+    fn permission_and_question_asks_carry_authoritative_timeout_meta() {
+        let session_id = acp::SessionId::new("s-meta");
+        let ask = tool_permission_ask_with_timeout(
+            &session_id,
+            "t-meta",
+            "bash",
+            &json!({"command": "echo hi"}),
+            None,
+            PermissionPosture::Default,
+            ConfirmationTimeout::Seconds(14_400),
+        );
+        assert_eq!(
+            ask.meta
+                .as_ref()
+                .and_then(|meta| meta.get(CONFIRMATION_TIMEOUT_META_KEY)),
+            Some(&json!({"timeoutSecs": 14_400, "neverExpires": false}))
+        );
+
+        let never_q = question_permission_request_with_timeout(
+            &session_id,
+            "q-never",
+            "Proceed?",
+            &["yes".to_string()],
+            false,
+            ConfirmationTimeout::Never,
+        )
+        .expect("question request");
+        assert_eq!(
+            never_q
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get(CONFIRMATION_TIMEOUT_META_KEY)),
+            Some(&json!({"timeoutSecs": null, "neverExpires": true}))
         );
     }
 

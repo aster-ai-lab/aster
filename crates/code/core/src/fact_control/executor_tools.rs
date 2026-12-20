@@ -466,20 +466,25 @@ impl ToolRunner for ExecutorTools {
                                 &cancellation,
                             );
                             let settle = async {
-                                let timeout = std::time::Duration::from_millis(
-                                    timeout_ms.max(1),
-                                );
-                                match tokio::time::timeout(timeout, settlement_future).await {
-                                    Ok(resolution) => resolution,
-                                    Err(_) => {
-                                        if crate::tool_confirmation::cancel_confirmation(manager.as_ref(), &call.id).await.is_none() {
-                                            tools.emit(crate::tool_confirmation::cancellation_unresolved_event(&call.id)).await;
-                                        }
-                                        crate::tool_confirmation::ToolConfirmationResolution::Rejected {
-                                            output: format!(
-                                                "Tool '{}' confirmation timed out; execution rejected.",
-                                                call.name
-                                            ),
+                                if timeout_ms == crate::ask_user::NO_INTERACTIVE_WAIT_TIMEOUT_MS {
+                                    settlement_future.await
+                                } else {
+                                    let timeout = std::time::Duration::from_millis(
+                                        timeout_ms.max(1),
+                                    );
+                                    match tokio::time::timeout(timeout, settlement_future).await {
+                                        Ok(resolution) => resolution,
+                                        Err(_) => {
+                                            if crate::tool_confirmation::cancel_confirmation(manager.as_ref(), &call.id).await.is_none() {
+                                                tools.emit(crate::tool_confirmation::cancellation_unresolved_event(&call.id)).await;
+                                            }
+                                            crate::tool_confirmation::ToolConfirmationResolution::Rejected {
+                                                output: format!(
+                                                    "Tool '{}' confirmation timed out after {}s; execution rejected.",
+                                                    call.name,
+                                                    timeout.as_secs()
+                                                ),
+                                            }
                                         }
                                     }
                                 }

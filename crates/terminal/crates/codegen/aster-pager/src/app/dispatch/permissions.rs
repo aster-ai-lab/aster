@@ -275,6 +275,53 @@ pub(crate) fn drain_permission_queue(agent: &mut AgentView) {
     restore_permission_stashes(agent);
 }
 
+/// Evict an expired confirmation/question prompt when the agent announces an
+/// authoritative confirmation timeout (`_meta["aster/confirmationTimedOut"]`),
+/// restore the user's composer/pane if the queue empties, and record a clear
+/// system notice explaining why the action was not executed and how to continue.
+pub(crate) fn expire_permission_by_tool_call_id(
+    agent: &mut AgentView,
+    info: &crate::acp::meta::ConfirmationTimedOutMeta,
+) -> bool {
+    let mut removed_any = false;
+    if let Some(pos) = agent.permission_queue.iter().position(|perm| {
+        perm.request.request.tool_call.tool_call_id.0.as_ref() == info.tool_call_id.as_str()
+    }) && let Some(perm) = agent.permission_queue.remove(pos)
+    {
+        perm.request
+            .response_tx
+            .send(Ok(acp::RequestPermissionResponse::new(
+                acp::RequestPermissionOutcome::Cancelled,
+            )))
+            .ok();
+        removed_any = true;
+        if pos == 0 || agent.permission_queue.is_empty() {
+            resolve_permission_queue_transition(agent);
+        }
+    }
+    let notice = info
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let subject = info.tool_name.as_deref().unwrap_or(&info.tool_call_id);
+            match info.timeout_secs {
+                Some(secs) => format!(
+                    "Confirmation for `{subject}` timed out after {secs}s without a response. Send a message to continue or retry."
+                ),
+                None => format!(
+                    "Confirmation for `{subject}` timed out without a response. Send a message to continue or retry."
+                ),
+            }
+        });
+    agent
+        .scrollback
+        .push_block(crate::scrollback::RenderBlock::system(notice));
+    removed_any
+}
+
 /// Handle queue transition after resolving (select/followup/cancel) the front permission request.
 /// Queue now empty: restore the stashed prompt/pane.
 /// Queue still has items: clear prompt text and reset the next front to Options.

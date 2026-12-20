@@ -317,6 +317,22 @@ impl AgentSession {
         HitlControl::from_session(self).cancel_confirmations().await
     }
 
+    /// Return the live HITL confirmation policy for this session, if configured.
+    pub async fn confirmation_policy(&self) -> Option<crate::hitl::ConfirmationPolicy> {
+        HitlControl::from_session(self).confirmation_policy().await
+    }
+
+    /// Update the live HITL confirmation timeout (in milliseconds) for this session.
+    ///
+    /// Pass [`crate::ask_user::NO_INTERACTIVE_WAIT_TIMEOUT_MS`] (`u64::MAX`) to disable
+    /// interactive wait expiry ("never expire"). Returns `false` when no confirmation
+    /// manager is attached to the session.
+    pub async fn set_confirmation_timeout_ms(&self, timeout_ms: u64) -> bool {
+        HitlControl::from_session(self)
+            .set_confirmation_timeout_ms(timeout_ms)
+            .await
+    }
+
     /// Return structured verification reports recorded for this session.
     pub fn verification_reports(&self) -> Vec<crate::verification::VerificationReport> {
         VerificationRuntime::from_session(self).reports()

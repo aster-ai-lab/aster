@@ -175,13 +175,47 @@ pub fn answer(question_id: &str, text: &str) -> bool {
 pub(crate) const DEFAULT_INTERACTIVE_WAIT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(30 * 60);
 
+/// Sentinel `timeout_ms` value (`u64::MAX`) indicating an explicitly disabled
+/// interactive wait timeout ("never expire", matching `ASTER_PERMISSION_ASK_TIMEOUT_SECS=0`).
+pub const NO_INTERACTIVE_WAIT_TIMEOUT_MS: u64 = u64::MAX;
+
+/// Resolve the core-side wait ceiling from a confirmation policy's `timeout_ms`.
+///
+/// - [`NO_INTERACTIVE_WAIT_TIMEOUT_MS`] disables the ceiling (`None`) so the wait
+///   stays open until answered or cancelled.
+/// - Any finite value keeps at least [`DEFAULT_INTERACTIVE_WAIT_TIMEOUT`] as the
+///   inner safety floor (so short legacy policy defaults never prematurely
+///   auto-approve or auto-reject in flight) while honoring explicit longer
+///   deadlines (1h, 4h, 8h, custom >30m).
+pub(crate) fn interactive_wait_ceiling(timeout_ms: u64) -> Option<std::time::Duration> {
+    if timeout_ms == NO_INTERACTIVE_WAIT_TIMEOUT_MS {
+        None
+    } else {
+        Some(std::time::Duration::from_millis(timeout_ms).max(DEFAULT_INTERACTIVE_WAIT_TIMEOUT))
+    }
+}
+
 /// Wait until [`answer`] stores text for `question_id`, the question is
-/// cancelled, the run is cancelled, or the safety timeout expires.
+/// cancelled, the run is cancelled, or the default safety timeout expires.
 pub async fn wait_for_answer(
     question_id: &str,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Option<String> {
-    let deadline = tokio::time::Instant::now() + DEFAULT_INTERACTIVE_WAIT_TIMEOUT;
+    wait_for_answer_with_timeout(question_id, cancel, Some(DEFAULT_INTERACTIVE_WAIT_TIMEOUT)).await
+}
+
+/// Wait until [`answer`] stores text for `question_id`, the question is
+/// cancelled, the run is cancelled, or `timeout` (when `Some`) expires.
+///
+/// Passing `None` disables the wait timeout so the elicitation remains parked
+/// until answered or cancelled.
+pub async fn wait_for_answer_with_timeout(
+    question_id: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+    timeout: Option<std::time::Duration>,
+) -> Option<String> {
+    // Use `checked_add` so huge finite durations degrade to unbounded instead of panicking.
+    let deadline = timeout.and_then(|dur| tokio::time::Instant::now().checked_add(dur));
     loop {
         let notified = answer_notify().notified();
         tokio::pin!(notified);
@@ -203,19 +237,44 @@ pub async fn wait_for_answer(
             let _ = crate::elicitation::cancel(question_id);
             return None;
         }
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                let _ = crate::elicitation::cancel(question_id);
-                return None;
+        if let Some(deadline) = deadline {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    let _ = crate::elicitation::cancel(question_id);
+                    return None;
+                }
+                _ = tokio::time::sleep_until(deadline) => {
+                    let _ = crate::elicitation::cancel(question_id);
+                    return None;
+                }
+                _ = &mut notified => {}
             }
-            _ = tokio::time::sleep_until(deadline) => {
-                let _ = crate::elicitation::cancel(question_id);
-                return None;
+        } else {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    let _ = crate::elicitation::cancel(question_id);
+                    return None;
+                }
+                _ = &mut notified => {}
             }
-            _ = &mut notified => {}
         }
     }
+}
+
+/// Wait for an interactive question/form answer honoring the session's
+/// confirmation policy wait ceiling when one is attached.
+pub(crate) async fn wait_for_answer_for_policy(
+    question_id: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+    confirmation: Option<&std::sync::Arc<dyn crate::hitl::ConfirmationProvider>>,
+) -> Option<String> {
+    let ceiling = match confirmation {
+        Some(provider) => interactive_wait_ceiling(provider.policy().await.default_timeout_ms),
+        None => Some(DEFAULT_INTERACTIVE_WAIT_TIMEOUT),
+    };
+    wait_for_answer_with_timeout(question_id, cancel, ceiling).await
 }
 
 /// Mark the elicitation cancelled and wake any active [`wait_for_answer`] waiter.
@@ -392,5 +451,81 @@ mod tests {
             .expect("cancel must wake wait_for_answer without deadlocking")
             .unwrap();
         assert!(answer.is_none());
+    }
+
+    #[test]
+    fn interactive_wait_ceiling_preserves_floor_extends_long_and_disables_on_sentinel() {
+        assert_eq!(
+            interactive_wait_ceiling(5),
+            Some(DEFAULT_INTERACTIVE_WAIT_TIMEOUT)
+        );
+        assert_eq!(
+            interactive_wait_ceiling(1_800_000),
+            Some(std::time::Duration::from_secs(1800))
+        );
+        assert_eq!(
+            interactive_wait_ceiling(14_400_000),
+            Some(std::time::Duration::from_secs(14_400))
+        );
+        assert_eq!(
+            interactive_wait_ceiling(NO_INTERACTIVE_WAIT_TIMEOUT_MS),
+            None
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_for_answer_with_timeout_honors_extended_and_never_expiring_budgets() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let extended_id = format!("wait-4h-{}", std::process::id());
+        crate::elicitation::begin(
+            &extended_id,
+            crate::elicitation::ElicitationChannel::AskUser,
+        )
+        .unwrap();
+        let id_clone = extended_id.clone();
+        let poster = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(31 * 60)).await;
+            let _ = answer(&id_clone, "answered-at-31m");
+        });
+        let got = wait_for_answer_with_timeout(
+            &extended_id,
+            &cancel,
+            Some(std::time::Duration::from_secs(4 * 3600)),
+        )
+        .await;
+        poster.await.unwrap();
+        assert_eq!(got.as_deref(), Some("answered-at-31m"));
+
+        let never_id = format!("wait-never-{}", std::process::id());
+        crate::elicitation::begin(&never_id, crate::elicitation::ElicitationChannel::AskUser)
+            .unwrap();
+        let never_clone = never_id.clone();
+        let late_poster = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+            let _ = answer(&never_clone, "answered-after-24h");
+        });
+        let got_never = wait_for_answer_with_timeout(&never_id, &cancel, None).await;
+        late_poster.await.unwrap();
+        assert_eq!(got_never.as_deref(), Some("answered-after-24h"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_for_answer_with_timeout_expires_cleanly_at_extended_deadline() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let expired_id = format!("wait-expire-2h-{}", std::process::id());
+        crate::elicitation::begin(&expired_id, crate::elicitation::ElicitationChannel::AskUser)
+            .unwrap();
+        let got = wait_for_answer_with_timeout(
+            &expired_id,
+            &cancel,
+            Some(std::time::Duration::from_secs(2 * 3600)),
+        )
+        .await;
+        assert!(got.is_none());
+        let record = crate::elicitation::get(&expired_id).expect("elicitation recorded");
+        assert_eq!(
+            record.phase,
+            crate::elicitation::ElicitationPhase::Cancelled
+        );
     }
 }

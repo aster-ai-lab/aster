@@ -2221,6 +2221,7 @@ pub(crate) mod test_fixtures {
             subagent_label: None,
             options_area_height: 0,
             options_scroll_offset: 0,
+            timeout: None,
         }
     }
     pub(crate) fn make_plan_approval_view_state()

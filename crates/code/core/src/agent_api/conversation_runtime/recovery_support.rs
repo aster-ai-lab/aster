@@ -104,8 +104,12 @@ pub(crate) async fn settle_host_input(
             let _ = crate::ask_user::cancel(&pending.question_id);
             break;
         }
-        let Some(text) =
-            crate::ask_user::wait_for_answer(&pending.question_id, &surface.cancel).await
+        let Some(text) = crate::ask_user::wait_for_answer_for_policy(
+            &pending.question_id,
+            &surface.cancel,
+            surface.confirmation.as_ref(),
+        )
+        .await
         else {
             break;
         };
@@ -153,6 +157,8 @@ async fn await_host_confirmation(
             reason: Some("No interactive confirmation authority is available.".into()),
         };
     };
+    let policy_timeout_ms = manager.policy().await.default_timeout_ms;
+    let ceiling = crate::ask_user::interactive_wait_ceiling(policy_timeout_ms);
     let mut requested = false;
     let mut announced = false;
     let response = {
@@ -167,7 +173,7 @@ async fn await_host_confirmation(
                     tool_id: pending.tool_call_id.clone(),
                     tool_name: pending.name.clone(),
                     args: pending.args.clone(),
-                    timeout_ms: 0,
+                    timeout_ms: policy_timeout_ms,
                 },
             )
             .await;
@@ -177,13 +183,20 @@ async fn await_host_confirmation(
             announced = delivered;
             Some(receiver.await)
         };
-        let deadline =
-            tokio::time::Instant::now() + crate::ask_user::DEFAULT_INTERACTIVE_WAIT_TIMEOUT;
-        tokio::select! {
-            biased;
-            _ = surface.cancel.cancelled() => None,
-            _ = tokio::time::sleep_until(deadline) => None,
-            response = protocol => response,
+        let deadline = ceiling.and_then(|dur| tokio::time::Instant::now().checked_add(dur));
+        if let Some(deadline) = deadline {
+            tokio::select! {
+                biased;
+                _ = surface.cancel.cancelled() => None,
+                _ = tokio::time::sleep_until(deadline) => None,
+                response = protocol => response,
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _ = surface.cancel.cancelled() => None,
+                response = protocol => response,
+            }
         }
     };
     let reason = Some(

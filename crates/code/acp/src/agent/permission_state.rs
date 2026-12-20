@@ -126,6 +126,7 @@ pub(super) struct SessionPermissions {
     pub(super) posture: PermissionPosture,
     pub(super) denies: Vec<String>,
     pub(super) client_rules: ClientPermissionRules,
+    pub(super) confirmation_timeout: Option<permission_ask::ConfirmationTimeout>,
     research_admission: bool,
 }
 
@@ -174,9 +175,56 @@ impl AsterCodeAgent {
         let _reservation = live.turn_queue.reserve_replacement()?;
         live.set_posture(posture, extra_denies)
     }
+
+    pub(super) async fn update_session_confirmation_timeout(
+        &self,
+        session_id: &str,
+        timeout: permission_ask::ConfirmationTimeout,
+    ) -> acp::Result<()> {
+        let live = {
+            let sessions = self.sessions.lock().await;
+            sessions
+                .get(session_id)
+                .cloned()
+                .ok_or_else(|| acp::Error::invalid_params().data("unknown session id"))?
+        };
+        live.set_confirmation_timeout(timeout).await;
+        Ok(())
+    }
 }
 
 impl LiveSession {
+    pub(super) async fn set_confirmation_timeout(
+        &self,
+        timeout: permission_ask::ConfirmationTimeout,
+    ) {
+        {
+            let mut state = self
+                .permissions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.confirmation_timeout = Some(timeout);
+        }
+        let _ = self
+            .session
+            .set_confirmation_timeout_ms(timeout.policy_timeout_ms())
+            .await;
+    }
+
+    pub(super) async fn sync_confirmation_timeout(&self) {
+        let configured = self
+            .permissions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .confirmation_timeout;
+        if let Some(timeout) = configured {
+            let _ = self
+                .session
+                .set_confirmation_timeout_ms(timeout.policy_timeout_ms())
+                .await;
+        }
+    }
+
     pub(super) fn set_posture(
         &self,
         posture: PermissionPosture,
@@ -190,6 +238,7 @@ impl LiveSession {
             posture,
             denies: state.denies.clone(),
             client_rules: state.client_rules.clone(),
+            confirmation_timeout: state.confirmation_timeout,
             research_admission: state.research_admission,
             computer: state.computer,
         };

@@ -168,6 +168,8 @@ impl acp::Agent for AsterCodeAgent {
             None => self.model_id.lock().await.clone(),
         };
         let posture = PermissionPosture::from_meta(args.meta.as_ref())?;
+        let confirmation_timeout =
+            permission_ask::ConfirmationTimeout::from_meta(args.meta.as_ref())?;
         let mut host = crate::host_context::studio_host_from_meta(args.meta.as_ref())
             .map_err(|error| acp::Error::invalid_params().data(error))?;
         if self.unattended.is_none()
@@ -311,6 +313,9 @@ impl acp::Agent for AsterCodeAgent {
         if let Some(posture) = posture {
             live.set_posture(posture, Vec::new())?;
         }
+        if let Some(timeout) = confirmation_timeout {
+            live.set_confirmation_timeout(timeout).await;
+        }
         let modes = live
             .permissions
             .lock()
@@ -392,6 +397,8 @@ impl acp::Agent for AsterCodeAgent {
         args: acp::LoadSessionRequest,
     ) -> acp::Result<acp::LoadSessionResponse> {
         let posture = PermissionPosture::from_meta(args.meta.as_ref())?;
+        let confirmation_timeout =
+            permission_ask::ConfirmationTimeout::from_meta(args.meta.as_ref())?;
         let host = crate::host_context::studio_host_from_meta(args.meta.as_ref())
             .map_err(|error| acp::Error::invalid_params().data(error))?;
         self.validate_plugin_selection(args.meta.as_ref(), &args.mcp_servers)?;
@@ -484,7 +491,7 @@ impl acp::Agent for AsterCodeAgent {
             components: &components,
             mcp_servers: session_mcp,
         };
-        let prepare = async |live| {
+        let prepare = async |live: LiveSession| {
             let live = self.finish_plugin_tools(live, plugin_tools).await?;
             let goal = match legacy_goal {
                 Some(goal) => goal,
@@ -493,6 +500,11 @@ impl acp::Agent for AsterCodeAgent {
             let commands = commands::session_commands(&live.session)?;
             if let Some(posture) = posture {
                 live.set_posture(posture, Vec::new())?;
+            }
+            if let Some(timeout) = confirmation_timeout {
+                live.set_confirmation_timeout(timeout).await;
+            } else {
+                live.sync_confirmation_timeout().await;
             }
             Ok((live, goal, commands))
         };
@@ -724,6 +736,7 @@ impl acp::Agent for AsterCodeAgent {
                 },
                 false,
                 async |live| {
+                    live.sync_confirmation_timeout().await;
                     self.finish_plugin_tools(live, current.plugin_tools.clone())
                         .await
                 },
@@ -786,6 +799,7 @@ impl acp::Agent for AsterCodeAgent {
     async fn prompt(&self, args: acp::PromptRequest) -> acp::Result<acp::PromptResponse> {
         tracing::info!(target: "perf_probe", "prompt_enter");
         let requested_posture = PermissionPosture::from_meta(args.meta.as_ref())?;
+        let requested_timeout = permission_ask::ConfirmationTimeout::from_meta(args.meta.as_ref())?;
         let send_now = match args.meta.as_ref().and_then(|meta| meta.get("sendNow")) {
             Some(serde_json::Value::Bool(value)) => *value,
             Some(_) => {
@@ -1041,21 +1055,26 @@ impl acp::Agent for AsterCodeAgent {
         }
         let session = {
             let mut sessions = self.sessions.lock().await;
-            let session_result: acp::Result<Arc<AgentSession>> =
+            let session_result: acp::Result<(Arc<LiveSession>, Arc<AgentSession>)> =
                 match sessions.get_mut(&session_key) {
                     Some(live) => {
                         if let Some(posture) = requested_posture {
                             live.set_posture(posture, Vec::new())
-                                .map(|()| Arc::clone(&live.session))
+                                .map(|()| (Arc::clone(live), Arc::clone(&live.session)))
                         } else {
-                            Ok(Arc::clone(&live.session))
+                            Ok((Arc::clone(live), Arc::clone(&live.session)))
                         }
                     }
                     None => Err(acp::Error::invalid_params().data("unknown session id")),
                 };
             drop(sessions);
             match session_result {
-                Ok(session) => session,
+                Ok((live, session)) => {
+                    if let Some(timeout) = requested_timeout {
+                        live.set_confirmation_timeout(timeout).await;
+                    }
+                    session
+                }
                 Err(error) => {
                     let finished = self
                         .finish_prompt(

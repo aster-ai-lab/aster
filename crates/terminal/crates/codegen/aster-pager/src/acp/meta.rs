@@ -6,6 +6,29 @@
 use agent_client_protocol as acp;
 use serde::{Deserialize, Serialize};
 
+/// Wire `_meta` key stamped on `session/request_permission` naming the
+/// authoritative confirmation timeout (`{"timeoutSecs": <u64|null>, "neverExpires": <bool>}`).
+pub const CONFIRMATION_TIMEOUT_META_KEY: &str = "aster/confirmationTimeout";
+
+/// Wire `_meta` key stamped on a terminal `ToolCallUpdate(Failed)` when a
+/// pending user confirmation/question/form timed out unanswered on the agent side.
+pub const CONFIRMATION_TIMED_OUT_META_KEY: &str = "aster/confirmationTimedOut";
+
+/// Structured payload carried under [`CONFIRMATION_TIMED_OUT_META_KEY`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmationTimedOutMeta {
+    pub tool_call_id: String,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
 /// Parsed fields from `SessionNotification._meta`.
 ///
 /// Extracted once in [`acp_handler`](super::super::app::acp_handler) and passed downstream to the tracker and agent state.
@@ -39,6 +62,9 @@ pub struct NotificationMeta {
     /// util::event_id`). Per-session events arrive in increasing order, so the pager keeps a highwater and drops
     /// anything at or below it. such updates always apply.
     pub event_seq: Option<u64>,
+    /// Present when this live notification announces an agent-side confirmation/question/form timeout.
+    #[serde(default)]
+    pub confirmation_timed_out: Option<ConfirmationTimedOutMeta>,
 }
 
 /// Serializable counterpart of the replay stamp the agent injects on replayed notifications.
@@ -160,6 +186,10 @@ impl NotificationMeta {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
         let event_seq = event_id.as_deref().and_then(event_id_counter);
+        let confirmation_timed_out = m
+            .get(CONFIRMATION_TIMED_OUT_META_KEY)
+            .and_then(|v| serde_json::from_value::<ConfirmationTimedOutMeta>(v.clone()).ok())
+            .filter(|info| !info.tool_call_id.trim().is_empty());
         Self {
             subagent_background: m.get("subagentBackground").and_then(|v| v.as_bool()),
             output_language: m
@@ -178,6 +208,7 @@ impl NotificationMeta {
             is_replay: m.get("isReplay").and_then(|v| v.as_bool()).unwrap_or(false),
             event_id,
             event_seq,
+            confirmation_timed_out,
         }
     }
 }

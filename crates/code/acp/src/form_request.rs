@@ -21,9 +21,17 @@ pub async fn request_form(
     question: &str,
     form: &str,
 ) -> Option<Value> {
-    request_form_inner(client, None, question_id, question, form)
-        .await
-        .ok()
+    request_form_inner(
+        client,
+        None,
+        question_id,
+        question,
+        form,
+        Some(DEFAULT_FORM_REQUEST_TIMEOUT),
+        false,
+    )
+    .await
+    .ok()
 }
 
 pub async fn request_form_in_session(
@@ -33,7 +41,39 @@ pub async fn request_form_in_session(
     question: &str,
     form: &str,
 ) -> Result<Value, String> {
-    request_form_inner(client, Some(session_id), question_id, question, form).await
+    request_form_inner(
+        client,
+        Some(session_id),
+        question_id,
+        question,
+        form,
+        Some(DEFAULT_FORM_REQUEST_TIMEOUT),
+        false,
+    )
+    .await
+}
+
+/// Send one session-scoped form request using the session's resolved
+/// confirmation timeout (`None` disables the wait timeout entirely) and attach
+/// authoritative `_meta["aster/confirmationTimeout"]` metadata for countdown UX.
+pub async fn request_form_in_session_with_timeout(
+    client: &std::rc::Rc<AgentSideConnection>,
+    session_id: &str,
+    question_id: &str,
+    question: &str,
+    form: &str,
+    timeout: Option<std::time::Duration>,
+) -> Result<Value, String> {
+    request_form_inner(
+        client,
+        Some(session_id),
+        question_id,
+        question,
+        form,
+        timeout,
+        true,
+    )
+    .await
 }
 
 async fn request_form_inner(
@@ -42,6 +82,8 @@ async fn request_form_inner(
     question_id: &str,
     question: &str,
     form: &str,
+    timeout: Option<std::time::Duration>,
+    include_timeout_meta: bool,
 ) -> Result<Value, String> {
     let mut params = json!({
         "formId": question_id,
@@ -52,14 +94,25 @@ async fn request_form_inner(
     if let Some(session_id) = session_id {
         params["sessionId"] = session_id.into();
     }
+    if include_timeout_meta {
+        params["_meta"] = json!({
+            "aster/confirmationTimeout": {
+                "timeoutSecs": timeout.map(|d| d.as_secs()),
+                "neverExpires": timeout.is_none(),
+            }
+        });
+    }
     let params = serde_json::value::to_raw_value(&params).map_err(|_| "invalid form request")?;
-    let response = tokio::time::timeout(
-        DEFAULT_FORM_REQUEST_TIMEOUT,
-        client.ext_method(ExtRequest::new(FORM_REQUEST_METHOD, params.into())),
-    )
-    .await
-    .map_err(|_| "form request timed out".to_string())?
-    .map_err(|error| format!("form request failed: {}", error.message))?;
+    let call = client.ext_method(ExtRequest::new(FORM_REQUEST_METHOD, params.into()));
+    let response = match timeout {
+        Some(deadline) => tokio::time::timeout(deadline, call)
+            .await
+            .map_err(|_| format!("form request timed out after {}s", deadline.as_secs()))?
+            .map_err(|error| format!("form request failed: {}", error.message))?,
+        None => call
+            .await
+            .map_err(|error| format!("form request failed: {}", error.message))?,
+    };
     let values = response.0.get();
     submitted_values(values)
 }

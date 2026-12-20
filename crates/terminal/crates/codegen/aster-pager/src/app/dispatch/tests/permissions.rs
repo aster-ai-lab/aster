@@ -98,6 +98,7 @@ fn set_yolo_mode_on_drains_permission_queue_with_allow_once() {
         subagent_label: None,
         options_area_height: 0,
         options_scroll_offset: 0,
+        timeout: None,
     });
     assert_eq!(agent.permission_queue.len(), 1);
 
@@ -574,6 +575,7 @@ fn push_bash_allow_always(
         subagent_label: None,
         options_area_height: 0,
         options_scroll_offset: 0,
+        timeout: None,
     });
     rx
 }
@@ -732,5 +734,240 @@ fn retyped_same_text_is_still_glob() {
     assert!(
         terms.is_glob,
         "dirty editor is a glob even when text matches pre-fill"
+    );
+}
+
+#[test]
+fn confirmation_timeout_notification_evicts_stale_prompt_restores_composer_and_explains_cause() {
+    use crate::acp::meta::{CONFIRMATION_TIMED_OUT_META_KEY, CONFIRMATION_TIMEOUT_META_KEY};
+    use aster_acp_lib::AcpClientMessage;
+    use std::sync::Arc;
+
+    let mut app = test_app_with_agent();
+    let sid = acp::SessionId::new(Arc::from("sess-timeout-tui"));
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.session.session_id = Some(sid.clone());
+        agent.prompt.set_text("keep my unsent draft");
+    }
+
+    // 1. Live RequestPermission arrives with authoritative 30-minute timeout metadata.
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let mut req_meta = acp::Meta::new();
+    req_meta.insert(
+        CONFIRMATION_TIMEOUT_META_KEY.into(),
+        serde_json::json!({"timeoutSecs": 1800, "neverExpires": false}),
+    );
+    let perm_req = acp::RequestPermissionRequest::new(
+        sid.clone(),
+        acp::ToolCallUpdate::new(
+            acp::ToolCallId::new(Arc::from("call-expired-1")),
+            acp::ToolCallUpdateFields::new()
+                .title("Execute `cargo test`")
+                .kind(acp::ToolKind::Execute)
+                .status(acp::ToolCallStatus::Pending),
+        ),
+        vec![
+            acp::PermissionOption::new(
+                acp::PermissionOptionId::new(Arc::from("allow-once")),
+                "Yes, proceed",
+                acp::PermissionOptionKind::AllowOnce,
+            ),
+            acp::PermissionOption::new(
+                acp::PermissionOptionId::new(Arc::from("reject-once")),
+                "No",
+                acp::PermissionOptionKind::RejectOnce,
+            ),
+        ],
+    )
+    .meta(Some(req_meta));
+
+    crate::app::acp_handler::handle(
+        AcpClientMessage::RequestPermission(aster_acp_lib::AcpArgs {
+            request: perm_req,
+            response_tx: tx,
+        }),
+        &mut app,
+    );
+    {
+        let agent = agent_ref(&app, AgentId(0));
+        assert_eq!(agent.permission_queue.len(), 1);
+        assert_eq!(
+            agent
+                .permission_queue
+                .front()
+                .and_then(|p| p.timeout)
+                .and_then(|t| t.timeout_secs),
+            Some(1800)
+        );
+        assert_eq!(agent.prompt.text(), "");
+    }
+
+    // 2. Agent-side timeout emits ToolCallUpdate(Failed) with _meta["aster/confirmationTimedOut"].
+    let mut notif_meta = acp::Meta::new();
+    notif_meta.insert(
+        CONFIRMATION_TIMED_OUT_META_KEY.into(),
+        serde_json::json!({
+            "toolCallId": "call-expired-1",
+            "toolName": "bash",
+            "timeoutSecs": 1800,
+            "reason": "permission_timeout",
+            "message": "User confirmation for `bash` timed out after 30 minutes without a response. The action was not executed; you can send a message to continue or retry."
+        }),
+    );
+    let mut notif = acp::SessionNotification::new(
+        sid,
+        acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+            acp::ToolCallId::new(Arc::from("call-expired-1")),
+            acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Failed),
+        )),
+    );
+    notif.meta = Some(notif_meta);
+    let (notif_tx, _notif_rx) = tokio::sync::oneshot::channel();
+    crate::app::acp_handler::handle(
+        AcpClientMessage::SessionNotification(aster_acp_lib::AcpArgs {
+            request: notif,
+            response_tx: notif_tx,
+        }),
+        &mut app,
+    );
+
+    // 3. Stale permission prompt is evicted, response channel closed as Cancelled,
+    //    stashed composer draft is restored, and a clear timeout notice is recorded.
+    let agent = agent_ref(&app, AgentId(0));
+    assert!(
+        agent.permission_queue.is_empty(),
+        "expired permission dialog must be evicted immediately"
+    );
+    assert_eq!(
+        agent.prompt.text(),
+        "keep my unsent draft",
+        "stashed composer draft must be restored once expired prompt is dismissed"
+    );
+    let resp = rx.try_recv().expect("cancelled response").expect("ok");
+    assert!(matches!(
+        resp.outcome,
+        acp::RequestPermissionOutcome::Cancelled
+    ));
+    let has_timeout_notice = (0..agent.scrollback.len())
+        .filter_map(|i| agent.scrollback.entry(i))
+        .any(|entry| {
+            matches!(
+                &entry.block,
+                crate::scrollback::RenderBlock::System(sys)
+                    if sys.text.contains("timed out after 30 minutes")
+                        && sys.text.contains("continue or retry")
+            )
+        });
+    assert!(
+        has_timeout_notice,
+        "scrollback must contain a clear confirmation timeout notice with recovery hint"
+    );
+}
+
+#[test]
+fn confirmation_timeout_selectively_evicts_only_matching_queued_permission() {
+    use crate::acp::meta::CONFIRMATION_TIMED_OUT_META_KEY;
+    use aster_acp_lib::AcpClientMessage;
+    use std::sync::Arc;
+
+    let mut app = test_app_with_agent();
+    let sid = acp::SessionId::new(Arc::from("sess-selective-evict"));
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.session.session_id = Some(sid.clone());
+        agent.prompt.set_text("draft while two prompts queued");
+    }
+
+    let make_req = |call_id: &'static str| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let req = acp::RequestPermissionRequest::new(
+            sid.clone(),
+            acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(Arc::from(call_id)),
+                acp::ToolCallUpdateFields::new()
+                    .title(format!("Allow {call_id}?"))
+                    .kind(acp::ToolKind::Execute)
+                    .status(acp::ToolCallStatus::Pending),
+            ),
+            vec![acp::PermissionOption::new(
+                acp::PermissionOptionId::new(Arc::from("allow-once")),
+                "Yes, proceed",
+                acp::PermissionOptionKind::AllowOnce,
+            )],
+        );
+        (
+            AcpClientMessage::RequestPermission(aster_acp_lib::AcpArgs {
+                request: req,
+                response_tx: tx,
+            }),
+            rx,
+        )
+    };
+
+    let (req1, mut rx1) = make_req("call-1");
+    let (req2, mut rx2) = make_req("call-2");
+    crate::app::acp_handler::handle(req1, &mut app);
+    crate::app::acp_handler::handle(req2, &mut app);
+    assert_eq!(agent_ref(&app, AgentId(0)).permission_queue.len(), 2);
+
+    // Expire ONLY call-1; call-2 must remain intact and composer must stay stashed.
+    let mut notif_meta = acp::Meta::new();
+    notif_meta.insert(
+        CONFIRMATION_TIMED_OUT_META_KEY.into(),
+        serde_json::json!({
+            "toolCallId": "call-1",
+            "toolName": "bash",
+            "timeoutSecs": 60,
+            "reason": "permission_timeout"
+        }),
+    );
+    let mut notif = acp::SessionNotification::new(
+        sid,
+        acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+            acp::ToolCallId::new(Arc::from("call-1")),
+            acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Failed),
+        )),
+    );
+    notif.meta = Some(notif_meta);
+    let (notif_tx, _notif_rx) = tokio::sync::oneshot::channel();
+    crate::app::acp_handler::handle(
+        AcpClientMessage::SessionNotification(aster_acp_lib::AcpArgs {
+            request: notif,
+            response_tx: notif_tx,
+        }),
+        &mut app,
+    );
+
+    let agent = agent_ref(&app, AgentId(0));
+    assert_eq!(agent.permission_queue.len(), 1);
+    assert_eq!(
+        agent
+            .permission_queue
+            .front()
+            .unwrap()
+            .request
+            .request
+            .tool_call
+            .tool_call_id
+            .0
+            .as_ref(),
+        "call-2"
+    );
+    assert_eq!(
+        agent.prompt.text(),
+        "",
+        "composer stays stashed while second permission prompt is still open"
+    );
+    assert!(matches!(
+        rx1.try_recv()
+            .expect("call-1 cancelled")
+            .expect("ok")
+            .outcome,
+        acp::RequestPermissionOutcome::Cancelled
+    ));
+    assert!(
+        rx2.try_recv().is_err(),
+        "call-2 must remain pending and unanswered"
     );
 }

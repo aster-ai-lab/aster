@@ -130,9 +130,15 @@ impl Tool for AskUserFormTool {
             ));
         }
         let cancel = ctx.cancellation_token();
-        let Some(answer) = ask_user::wait_for_answer(&event.question_id, &cancel).await else {
+        let Some(answer) = ask_user::wait_for_answer_for_policy(
+            &event.question_id,
+            &cancel,
+            ctx.run_confirmation_manager.as_ref(),
+        )
+        .await
+        else {
             return Ok(ToolOutput::error(
-                "form was cancelled before it was submitted",
+                "form was cancelled or timed out before it was submitted",
             ));
         };
         let values = match submitted_values(&answer) {

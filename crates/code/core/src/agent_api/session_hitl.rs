@@ -29,4 +29,21 @@ impl<'a> HitlControl<'a> {
             None => 0,
         }
     }
+
+    pub(super) async fn confirmation_policy(&self) -> Option<crate::hitl::ConfirmationPolicy> {
+        match &self.session.config.confirmation_manager {
+            Some(manager) => Some(manager.policy().await),
+            None => None,
+        }
+    }
+
+    pub(super) async fn set_confirmation_timeout_ms(&self, timeout_ms: u64) -> bool {
+        let Some(manager) = &self.session.config.confirmation_manager else {
+            return false;
+        };
+        let mut policy = manager.policy().await;
+        policy.default_timeout_ms = timeout_ms;
+        manager.set_policy(policy).await;
+        true
+    }
 }

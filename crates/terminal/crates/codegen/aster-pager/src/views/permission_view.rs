@@ -143,6 +143,80 @@ impl McpScopeState {
     }
 }
 
+/// Authoritative agent-side confirmation wait deadline carried via
+/// `RequestPermissionRequest._meta["aster/confirmationTimeout"]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermissionTimeoutState {
+    /// `Some(secs)` = expires after `secs` seconds; `None` = explicitly never expires.
+    pub timeout_secs: Option<u64>,
+    /// Monotonic arrival timestamp for live remaining-time display.
+    pub received_at: std::time::Instant,
+}
+
+impl PermissionTimeoutState {
+    /// Parse authoritative timeout metadata from `RequestPermissionRequest._meta`.
+    /// Returns `None` when absent or malformed (fail-closed: never fabricate a countdown).
+    pub fn from_meta(
+        meta: Option<&serde_json::Map<String, serde_json::Value>>,
+        received_at: std::time::Instant,
+    ) -> Option<Self> {
+        let obj = meta?
+            .get(crate::acp::meta::CONFIRMATION_TIMEOUT_META_KEY)?
+            .as_object()?;
+        if obj.get("neverExpires").and_then(|v| v.as_bool()) == Some(true) {
+            return Some(Self {
+                timeout_secs: None,
+                received_at,
+            });
+        }
+        let secs = obj.get("timeoutSecs").and_then(|v| v.as_u64())?;
+        if secs == 0 {
+            return Some(Self {
+                timeout_secs: None,
+                received_at,
+            });
+        }
+        Some(Self {
+            timeout_secs: Some(secs),
+            received_at,
+        })
+    }
+
+    /// Format a compact remaining-time badge (`"29m 42s left"`, `"no timeout"`, `"timed out"`)
+    /// plus whether the remaining time is urgent (`<= 60s`).
+    pub fn format_badge_at(&self, now: std::time::Instant) -> (String, bool) {
+        let Some(total_secs) = self.timeout_secs else {
+            return ("no timeout".to_string(), false);
+        };
+        let elapsed = now.saturating_duration_since(self.received_at).as_secs();
+        let remaining = total_secs.saturating_sub(elapsed);
+        if remaining == 0 {
+            return ("timed out".to_string(), true);
+        }
+        let urgent = remaining <= 60;
+        let text = if remaining >= 3600 {
+            let hours = remaining / 3600;
+            let mins = (remaining % 3600) / 60;
+            if mins == 0 {
+                format!("{hours}h left")
+            } else {
+                format!("{hours}h {mins}m left")
+            }
+        } else if remaining >= 60 {
+            let mins = remaining / 60;
+            let secs = remaining % 60;
+            if secs == 0 {
+                format!("{mins}m left")
+            } else {
+                format!("{mins}m {secs:02}s left")
+            }
+        } else {
+            format!("{remaining}s left")
+        };
+        (text, urgent)
+    }
+}
+
 pub struct PermissionViewState {
     pub request: aster_acp_lib::AcpArgs<acp::RequestPermissionRequest>,
 
@@ -182,6 +256,8 @@ pub struct PermissionViewState {
     pub options_area_height: usize,
 
     pub options_scroll_offset: usize,
+
+    pub timeout: Option<PermissionTimeoutState>,
 }
 
 pub const ALLOW_ALWAYS_COMMAND_OPTION_ID: &str = "allow-always-command";
@@ -610,18 +686,19 @@ pub fn render_permission_view(
     }
 
     if !state.has_question_body() && y < area_bottom {
+        const MIN_TITLE_COLS: usize = 16;
         let title_style = Style::default()
             .fg(theme.text_primary)
             .add_modifier(Modifier::BOLD);
-        let mut title_spans = vec![Span::styled(
-            crate::render::line_utils::truncate_str(&state.title, usize::from(content_width)),
-            title_style,
-        )];
+        let max_width = usize::from(content_width);
+        let mut suffix_spans: Vec<Span<'_>> = Vec::new();
+        let mut reserved = 0usize;
         if let Some(badge) = risk_badge {
             let badge_text = format!("  [{}]", badge.label);
-            let used = state.title.width();
-            if used + badge_text.width() <= content_width as usize {
-                title_spans.push(Span::styled(
+            let badge_w = badge_text.width();
+            if reserved + badge_w + MIN_TITLE_COLS <= max_width {
+                reserved += badge_w;
+                suffix_spans.push(Span::styled(
                     badge_text,
                     Style::default()
                         .fg(badge.tier.accent_color(theme))
@@ -629,6 +706,28 @@ pub fn render_permission_view(
                 ));
             }
         }
+        if let Some(timeout) = state.timeout {
+            let (label, urgent) = timeout.format_badge_at(std::time::Instant::now());
+            let timeout_text = format!("  [{label}]");
+            let timeout_w = timeout_text.width();
+            if reserved + timeout_w + MIN_TITLE_COLS <= max_width {
+                reserved += timeout_w;
+                let style = if urgent {
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.gray)
+                };
+                suffix_spans.push(Span::styled(timeout_text, style));
+            }
+        }
+        let title_budget = max_width.saturating_sub(reserved);
+        let mut title_spans = vec![Span::styled(
+            crate::render::line_utils::truncate_str(&state.title, title_budget),
+            title_style,
+        )];
+        title_spans.extend(suffix_spans);
         buf.set_line(content_x, y, &Line::from(title_spans), content_width);
     }
     y += u16::from(!state.has_question_body());
@@ -1954,6 +2053,7 @@ mod tests {
             subagent_label: Some("subagent: worker".to_string()),
             options_area_height: 0,
             options_scroll_offset: 0,
+            timeout: None,
         }
     }
 
@@ -2071,6 +2171,7 @@ mod tests {
             subagent_label: None,
             options_area_height: 0,
             options_scroll_offset: 0,
+            timeout: None,
         }
     }
 
@@ -3371,5 +3472,69 @@ mod tests {
                 label: "ACTION",
             })
         );
+    }
+
+    #[test]
+    fn permission_timeout_state_parses_formats_and_renders_safely() {
+        let now = std::time::Instant::now();
+        // Absent meta -> None (never fabricates a countdown).
+        assert_eq!(PermissionTimeoutState::from_meta(None, now), None);
+
+        // Finite timeout (30 minutes).
+        let finite_meta = serde_json::json!({
+            "aster/confirmationTimeout": { "timeoutSecs": 1800, "neverExpires": false }
+        });
+        let finite =
+            PermissionTimeoutState::from_meta(finite_meta.as_object(), now).expect("finite");
+        assert_eq!(finite.timeout_secs, Some(1800));
+        assert_eq!(finite.format_badge_at(now), ("30m left".to_string(), false));
+        assert_eq!(
+            finite.format_badge_at(now + std::time::Duration::from_secs(1755)),
+            ("45s left".to_string(), true)
+        );
+        assert_eq!(
+            finite.format_badge_at(now + std::time::Duration::from_secs(1805)),
+            ("timed out".to_string(), true)
+        );
+
+        // Extended 4-hour timeout.
+        let four_h = PermissionTimeoutState {
+            timeout_secs: Some(4 * 3600),
+            received_at: now,
+        };
+        assert_eq!(four_h.format_badge_at(now), ("4h left".to_string(), false));
+        assert_eq!(
+            four_h.format_badge_at(now + std::time::Duration::from_secs(90 * 60)),
+            ("2h 30m left".to_string(), false)
+        );
+
+        // Never-timeout ("永不超时").
+        let never_meta = serde_json::json!({
+            "aster/confirmationTimeout": { "timeoutSecs": null, "neverExpires": true }
+        });
+        let never = PermissionTimeoutState::from_meta(never_meta.as_object(), now).expect("never");
+        assert_eq!(never.timeout_secs, None);
+        assert_eq!(
+            never.format_badge_at(now),
+            ("no timeout".to_string(), false)
+        );
+
+        // Rendering shows the countdown badge on wide viewports, preserves it even when
+        // the title is an overwide path, and never panics on narrow viewports.
+        let mut state = permission_state_with_title("Allow bash?", 2);
+        state.timeout = Some(never);
+        let wide = render_to_text(&state, Rect::new(0, 0, 80, 12));
+        assert!(wide.contains("[no timeout]"), "wide render:\n{wide}");
+        state.title = format!(
+            "Allow Edit to /{}/side-effect.txt?",
+            "deep-segment/".repeat(8)
+        );
+        state.timeout = Some(finite);
+        let long_path = render_to_text(&state, Rect::new(0, 0, 80, 12));
+        assert!(
+            long_path.contains("[30m left]") || long_path.contains("[29m 5"),
+            "long-path render must reserve space for timeout badge:\n{long_path}"
+        );
+        let _narrow = render_to_text(&state, Rect::new(0, 0, 18, 6));
     }
 }
