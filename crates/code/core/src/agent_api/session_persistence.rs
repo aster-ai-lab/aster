@@ -424,6 +424,12 @@ pub(super) fn apply_persisted_runtime_options(
         Path::new(&data.config.workspace),
         opts.work_policy.as_ref(),
     )?;
+    if !data.config.workspace.is_empty() {
+        crate::baseline_snapshot::register_session_workspace(
+            &data.id,
+            Path::new(&data.config.workspace),
+        );
+    }
     if opts.work_policy.is_none() {
         opts.work_policy = restored_policy;
     }
@@ -460,6 +466,23 @@ pub(super) fn apply_persisted_runtime_options(
         && data.config.max_context_length > 0
     {
         opts.max_context_tokens = Some(data.config.max_context_length as usize);
+    }
+    let mode_was_explicit = opts.compaction_mode_explicit
+        || (!opts.compaction_mode.is_default() && !opts.compaction_from_acl);
+    if !mode_was_explicit {
+        // Persisted session mode wins over ACL defaults on resume; mark
+        // explicit so downstream `apply_acl_compaction_defaults` preserves it.
+        opts.compaction_mode = data.config.compaction_mode;
+        opts.compaction_mode_explicit = true;
+        opts.compaction_from_acl = false;
+    }
+    let budget_was_explicit =
+        opts.deterministic_snapshot_max_bytes.is_some() && !opts.snapshot_budget_from_acl;
+    if !budget_was_explicit {
+        if let Some(saved_max_bytes) = data.config.deterministic_snapshot_max_bytes {
+            opts.deterministic_snapshot_max_bytes = Some(saved_max_bytes);
+            opts.snapshot_budget_from_acl = false;
+        }
     }
     match opts.tool_presentation_profile.as_ref() {
         Some(requested) if requested != &data.config.tool_presentation_profile => {
@@ -693,6 +716,10 @@ async fn build_session_data_snapshot(input: SessionDataSnapshotInput<'_>) -> Ses
     data.config.max_context_length = input.config.max_context_tokens.min(u32::MAX as usize) as u32;
     data.config.auto_compact = input.config.auto_compact;
     data.config.auto_compact_threshold = input.config.auto_compact_threshold;
+    data.config.compaction_mode = input.config.compaction_mode;
+    data.config.deterministic_snapshot_max_bytes = (input.config.deterministic_snapshot_max_bytes
+        != crate::compaction::DEFAULT_DETERMINISTIC_SNAPSHOT_MAX_BYTES)
+        .then_some(input.config.deterministic_snapshot_max_bytes);
     data.config.queue_config = input.config.queue_config.clone();
     data.config.confirmation_policy = confirmation_policy;
     data.config.permission_policy = input.config.permission_policy.clone();

@@ -334,6 +334,10 @@ pub(crate) struct AgentConfig {
     /// Context usage percentage threshold to trigger auto-compaction (0.0 - 1.0).
     /// Default: 0.80 (80%).
     pub auto_compact_threshold: f32,
+    /// Compaction strategy (`llm` default, or `deterministic_snapshot` for zero-LLM snapshots).
+    pub compaction_mode: crate::compaction::CompactionModeV1,
+    /// Byte budget for deterministic PreCompact snapshot bodies (default: 2048).
+    pub deterministic_snapshot_max_bytes: usize,
     /// Maximum context window size in tokens (used for auto-compact calculation).
     /// Default: 200_000.
     pub max_context_tokens: usize,
@@ -452,6 +456,11 @@ impl std::fmt::Debug for AgentConfig {
             )
             .field("auto_compact", &self.auto_compact)
             .field("auto_compact_threshold", &self.auto_compact_threshold)
+            .field("compaction_mode", &self.compaction_mode)
+            .field(
+                "deterministic_snapshot_max_bytes",
+                &self.deterministic_snapshot_max_bytes,
+            )
             .field("max_context_tokens", &self.max_context_tokens)
             .field("continuation_enabled", &self.continuation_enabled)
             .field("max_continuation_turns", &self.max_continuation_turns)
@@ -496,6 +505,9 @@ impl Default for AgentConfig {
             duplicate_tool_call_threshold: 3,
             auto_compact: false,
             auto_compact_threshold: 0.80,
+            compaction_mode: crate::compaction::CompactionModeV1::default(),
+            deterministic_snapshot_max_bytes:
+                crate::compaction::DEFAULT_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
             max_context_tokens: 200_000,
             memory: None,
             continuation_enabled: true,

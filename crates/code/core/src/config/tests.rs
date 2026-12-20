@@ -1390,6 +1390,68 @@ fn notifications_block_parses_with_closed_sets_and_defaults() {
 }
 
 #[test]
+fn compaction_block_parses_with_closed_sets_and_bounds() {
+    use super::CompactionConfig;
+    use crate::compaction::CompactionModeV1;
+
+    let config = CodeConfig::from_acl(
+        "compaction {\n  mode = \"deterministic_snapshot\"\n  deterministic_snapshot_max_bytes = 4096\n}",
+    )
+    .unwrap();
+    assert_eq!(
+        config.compaction,
+        Some(CompactionConfig {
+            mode: CompactionModeV1::DeterministicSnapshot,
+            deterministic_snapshot_max_bytes: Some(4096),
+        })
+    );
+
+    let mode_only =
+        CodeConfig::from_acl("compaction { mode = \"deterministic_snapshot\" }").unwrap();
+    assert_eq!(
+        mode_only.compaction,
+        Some(CompactionConfig {
+            mode: CompactionModeV1::DeterministicSnapshot,
+            deterministic_snapshot_max_bytes: None,
+        })
+    );
+
+    let budget_only =
+        CodeConfig::from_acl("compaction { deterministic_snapshot_max_bytes = 1024 }").unwrap();
+    assert_eq!(
+        budget_only.compaction,
+        Some(CompactionConfig {
+            mode: CompactionModeV1::Llm,
+            deterministic_snapshot_max_bytes: Some(1024),
+        })
+    );
+
+    let absent = CodeConfig::from_acl("default_model = \"p/m\"").unwrap();
+    assert_eq!(absent.compaction, None);
+
+    // Fail-closed on unknown mode, empty block, unknown attribute, nested block, and out-of-range budget.
+    let err = CodeConfig::from_acl("compaction { mode = \"hybrid\" }").unwrap_err();
+    assert!(
+        format!("{err}").contains("llm") && format!("{err}").contains("deterministic_snapshot")
+    );
+    let err = CodeConfig::from_acl("compaction {}").unwrap_err();
+    assert!(format!("{err}").contains("requires at least one"));
+    let err = CodeConfig::from_acl("compaction { mode = \"llm\", extra = 1 }").unwrap_err();
+    assert!(format!("{err}").contains("closed set mode, deterministic_snapshot_max_bytes"));
+    let err = CodeConfig::from_acl("compaction { mode = \"llm\" nested {} }").unwrap_err();
+    assert!(format!("{err}").contains("nested blocks"));
+    let err =
+        CodeConfig::from_acl("compaction { deterministic_snapshot_max_bytes = 100 }").unwrap_err();
+    assert!(format!("{err}").contains("256"));
+    let err = CodeConfig::from_acl("compaction { deterministic_snapshot_max_bytes = 999999 }")
+        .unwrap_err();
+    assert!(format!("{err}").contains("32768"));
+    let err = CodeConfig::from_acl("compaction { deterministic_snapshot_max_bytes = 1024.5 }")
+        .unwrap_err();
+    assert!(format!("{err}").contains("integer"));
+}
+
+#[test]
 fn unknown_block_error_names_the_real_dispatch_set() {
     // The refusal message once drifted (a stale hand-written set that
     // omitted real arms). It is now formatted from KNOWN_CONFIG_BLOCKS;

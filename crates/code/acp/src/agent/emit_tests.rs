@@ -187,3 +187,72 @@ fn subagent_finished_wire_copies_parent_tool_call_id() {
     assert_eq!(update["toolCallId"], "call-parent");
     assert_eq!(update["sessionUpdate"], "subagent_finished");
 }
+
+#[tokio::test]
+async fn emit_plan_deduplicates_consecutive_identical_updates_and_publishes_changes() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent = AsterCodeAgent::new(crate::agent::tests::test_launch(None));
+            let (client_end, agent_end) = tokio::io::duplex(64 * 1024);
+            let (read, write) = tokio::io::split(agent_end);
+            let (connection, io) = acp::AgentSideConnection::new(
+                AsterCodeAgent::new(crate::agent::tests::test_launch(None)),
+                write.compat_write(),
+                read.compat(),
+                |future| {
+                    tokio::task::spawn_local(future);
+                },
+            );
+            let transport = tokio::task::spawn_local(io);
+            agent.set_client(Rc::new(connection));
+            let mut lines = tokio::io::BufReader::new(client_end).lines();
+
+            let session_id = acp::SessionId::new("plan-dedup");
+            let mut last_emitted = None;
+            let pending = vec![aster_core::planning::Task::new("s1", "First step")];
+            let completed = vec![aster_core::planning::Task::new("s1", "First step")
+                .with_status(aster_core::planning::TaskStatus::Completed)];
+
+            agent
+                .emit_plan(&session_id, &pending, &mut last_emitted)
+                .await;
+            agent
+                .emit_plan(&session_id, &pending, &mut last_emitted)
+                .await;
+            agent
+                .emit_plan(&session_id, &completed, &mut last_emitted)
+                .await;
+
+            let first: serde_json::Value = serde_json::from_str(
+                &tokio::time::timeout(std::time::Duration::from_secs(1), lines.next_line())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+            let second: serde_json::Value = serde_json::from_str(
+                &tokio::time::timeout(std::time::Duration::from_secs(1), lines.next_line())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(first["params"]["update"]["entries"][0]["status"], "pending");
+            assert_eq!(
+                second["params"]["update"]["entries"][0]["status"],
+                "completed"
+            );
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(80), lines.next_line())
+                    .await
+                    .is_err(),
+                "consecutive identical plan update must not be emitted twice"
+            );
+
+            transport.abort();
+            let _ = transport.await;
+        })
+        .await;
+}

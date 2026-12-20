@@ -53,6 +53,7 @@ impl ResolvedSessionConfig {
         mut options: SessionOptions,
     ) -> Result<Self> {
         let session_id = validate_session_options(&options)?;
+        apply_acl_compaction_defaults(&mut options, agent.code_config.compaction)?;
         let llm_client =
             resolve_session_llm_client(&agent.code_config, &options, Some(&session_id))?;
         let model_name = resolved_model_name(&agent.code_config, &options);
@@ -101,6 +102,7 @@ impl ResolvedSessionConfig {
         mut options: SessionOptions,
     ) -> Result<Self> {
         let session_id = validate_session_options(&options)?;
+        apply_acl_compaction_defaults(&mut options, agent.code_config.compaction)?;
         if resolve_rl_trajectory_config(&options)?.is_some() {
             return Err(CodeError::AsyncSessionBuildRequired {
                 resource: SessionBuildResource::RlTrajectory,
@@ -242,6 +244,34 @@ async fn resolve_rl_trajectory_recorder(
     })
 }
 
+fn apply_acl_compaction_defaults(
+    options: &mut SessionOptions,
+    acl: Option<crate::config::CompactionConfig>,
+) -> Result<()> {
+    let explicit_mode = (options.compaction_mode_explicit
+        || (!options.compaction_mode.is_default() && !options.compaction_from_acl))
+        .then_some(options.compaction_mode);
+    let explicit_budget = options
+        .deterministic_snapshot_max_bytes
+        .filter(|_| !options.snapshot_budget_from_acl);
+    let resolved =
+        crate::config::CompactionConfig::resolve(acl, None, None, explicit_mode, explicit_budget)
+            .map_err(|reason| CodeError::SessionConfiguration {
+            field: "deterministic_snapshot_max_bytes",
+            message: reason,
+        })?;
+    options.compaction_mode = resolved.mode;
+    if (options.deterministic_snapshot_max_bytes.is_none() || options.snapshot_budget_from_acl)
+        && (explicit_budget.is_some()
+            || acl
+                .and_then(|c| c.deterministic_snapshot_max_bytes)
+                .is_some())
+    {
+        options.deterministic_snapshot_max_bytes = Some(resolved.snapshot_budget.max_bytes());
+    }
+    Ok(())
+}
+
 fn validate_session_options(options: &SessionOptions) -> Result<String> {
     if let Some(profile) = &options.tool_presentation_profile {
         profile
@@ -340,6 +370,14 @@ fn validate_session_options(options: &SessionOptions) -> Result<String> {
             "auto_compact_threshold",
             "must be finite and between 0.0 and 1.0 inclusive",
         ));
+    }
+    if let Some(max_bytes) = options.deterministic_snapshot_max_bytes {
+        if let Err(reason) = crate::compaction::DeterministicSnapshotBudget::new(max_bytes) {
+            return Err(CodeError::SessionConfiguration {
+                field: "deterministic_snapshot_max_bytes",
+                message: reason,
+            });
+        }
     }
     if options.max_context_tokens == Some(0) {
         return Err(invalid_numeric_option(

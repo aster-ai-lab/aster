@@ -78,6 +78,66 @@ fn acl_f32_attr(block: &aster_acl::Block, keys: &[&str]) -> Option<f32> {
     }
 }
 
+fn parse_compaction_block(
+    block: &aster_acl::Block,
+    base: Option<&super::CompactionConfig>,
+) -> std::result::Result<super::CompactionConfig, CodeError> {
+    if !block.blocks.is_empty() {
+        return Err(CodeError::Config(
+            "compaction block does not accept nested blocks".to_string(),
+        ));
+    }
+    if block.attributes.is_empty() {
+        return Err(CodeError::Config(
+            "compaction block requires at least one of: mode, deterministic_snapshot_max_bytes"
+                .to_string(),
+        ));
+    }
+    let mut config = base.copied().unwrap_or_default();
+    for (name, value) in &block.attributes {
+        match name.as_str() {
+            "mode" => match value {
+                aster_acl::Value::String(text) => {
+                    config.mode = crate::compaction::CompactionModeV1::parse(text)
+                        .map_err(|error| CodeError::Config(format!("compaction block: {error}")))?;
+                }
+                _ => {
+                    return Err(CodeError::Config(
+                        "compaction mode must be a string (\"llm\" or \"deterministic_snapshot\")"
+                            .to_string(),
+                    ));
+                }
+            },
+            "deterministic_snapshot_max_bytes" => match value {
+                aster_acl::Value::Number(number)
+                    if number.is_finite()
+                        && number.fract() == 0.0
+                        && *number >= 0.0
+                        && *number <= usize::MAX as f64 =>
+                {
+                    let bytes = *number as usize;
+                    let budget = crate::compaction::DeterministicSnapshotBudget::new(bytes)
+                        .map_err(|error| CodeError::Config(format!("compaction block: {error}")))?;
+                    config.deterministic_snapshot_max_bytes = Some(budget.max_bytes());
+                }
+                _ => {
+                    return Err(CodeError::Config(format!(
+                        "compaction deterministic_snapshot_max_bytes must be an integer between {} and {}",
+                        crate::compaction::MIN_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
+                        crate::compaction::MAX_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
+                    )));
+                }
+            },
+            other => {
+                return Err(CodeError::Config(format!(
+                    "compaction attribute `{other}` is not in the closed set mode, deterministic_snapshot_max_bytes"
+                )));
+            }
+        }
+    }
+    Ok(config)
+}
+
 fn parse_auto_delegation_block(
     block: &aster_acl::Block,
     base: &AutoDelegationConfig,
@@ -543,6 +603,7 @@ const KNOWN_CONFIG_BLOCKS: &[&str] = &[
     "agent_dirs",
     "auto_delegation",
     "auto_parallel",
+    "compaction",
     "default_model",
     "reasoning_effort",
     "goal_control",
@@ -1251,6 +1312,10 @@ impl CodeConfig {
                         // The long-run floor; absent means one minute.
                         min_seconds: min_seconds.unwrap_or(60),
                     });
+                }
+                "compaction" => {
+                    config.compaction =
+                        Some(parse_compaction_block(&block, config.compaction.as_ref())?);
                 }
                 "skill_dirs" | "skills" => {
                     if let Some(paths) = acl_path_list_attr(&block, &["skill_dirs", "skills"]) {

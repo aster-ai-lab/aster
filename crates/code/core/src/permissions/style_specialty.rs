@@ -172,6 +172,8 @@ mod tests {
                 "mkdir -p tmpdir",
                 "git checkout -- file.txt",
                 "cat foo | tee bar.txt",
+                "bash -c 'echo hi > out.txt'",
+                "sh -c 'touch marker.tmp'",
             ] {
                 assert_eq!(
                     policy.check("bash", &json!({ "command": denied })),

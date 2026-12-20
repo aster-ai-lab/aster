@@ -70,6 +70,11 @@ impl Tool for WebFetchTool {
                     "maximum": MAX_CONTENT_CHARS,
                     "default": DEFAULT_MAX_CHARS,
                     "description": "Max chars."
+                },
+                "intent": {
+                    "type": "string",
+                    "maxLength": crate::tools::intent_filter::MAX_INTENT_BYTES,
+                    "description": "Pass a short keyword query whenever fetched content may exceed 4KB (docs, API refs, logs) to return BM25-ranked sections directly while retaining full text as an artifact."
                 }
             },
             "required": ["url"],
@@ -81,6 +86,10 @@ impl Tool for WebFetchTool {
                     "url": "https://example.com",
                     "format": "text",
                     "timeout": 15
+                },
+                {
+                    "url": "https://docs.example.com/api",
+                    "intent": "authentication rate limits"
                 }
             ]
         })
@@ -99,6 +108,10 @@ impl Tool for WebFetchTool {
         let (url, request_url) = match parse_safe_request_url(url) {
             Ok(parsed) => parsed,
             Err(error) => return Ok(ToolOutput::error(error)),
+        };
+        let intent = match crate::tools::intent_filter::validate_intent(args) {
+            Ok(intent) => intent,
+            Err(error) => return Ok(invalid_fetch_argument(&error)),
         };
 
         let format = args
@@ -170,15 +183,6 @@ impl Tool for WebFetchTool {
         };
 
         let max_bytes = page_byte_budget(ctx.result_budget_bytes());
-        let mut range = match content_range(&page.content, offset, max_chars, max_bytes) {
-            Ok(range) => range,
-            Err(error) => return Ok(invalid_fetch_argument(&error)),
-        };
-        let artifact_uri = retain_full_text(ctx, &page.content, &range, offset);
-        if let Some(uri) = &artifact_uri {
-            range.content.push_str(&full_text_note(uri));
-        }
-
         let mut source_anchors = vec![request_url];
         let Some(final_url) = super::safe_http_source_url(page.final_url.as_str()) else {
             return Ok(ToolOutput::error(
@@ -187,6 +191,51 @@ impl Tool for WebFetchTool {
         };
         if source_anchors.first() != Some(&final_url) {
             source_anchors.push(final_url);
+        }
+
+        if let Some(intent) = intent.as_deref() {
+            let needs_artifact = page.content.len()
+                > crate::tools::intent_filter::INTENT_FILTER_THRESHOLD_BYTES
+                || page.content.len() > max_bytes;
+            let artifact_uri = if needs_artifact {
+                retain_full_text_unconditionally(ctx, &page.content)
+            } else {
+                None
+            };
+            let outcome = crate::tools::intent_filter::filter_output_by_intent(
+                &page.content,
+                intent,
+                max_bytes,
+                artifact_uri.as_deref(),
+            );
+            return Ok(ToolOutput::success_external(outcome.content).with_metadata(
+                serde_json::json!({
+                    "source_anchors": source_anchors,
+                    "document_kind": page.document_kind,
+                    "content_type": page.content_type,
+                    "artifact_uri": artifact_uri,
+                    "intent_filter": {
+                        "intent": intent,
+                        "tier": outcome.tier.as_str(),
+                        "was_filtered": outcome.was_filtered,
+                        "original_bytes": outcome.original_bytes,
+                        "filtered_bytes": outcome.filtered_bytes,
+                        "saved_bytes": outcome.original_bytes.saturating_sub(outcome.filtered_bytes),
+                        "matched_chunks": outcome.matched_chunks,
+                        "total_chunks": outcome.total_chunks,
+                        "artifact_uri": artifact_uri,
+                    },
+                }),
+            ));
+        }
+
+        let mut range = match content_range(&page.content, offset, max_chars, max_bytes) {
+            Ok(range) => range,
+            Err(error) => return Ok(invalid_fetch_argument(&error)),
+        };
+        let artifact_uri = retain_full_text(ctx, &page.content, &range, offset);
+        if let Some(uri) = &artifact_uri {
+            range.content.push_str(&full_text_note(uri));
         }
         Ok(
             ToolOutput::success_external(range.content).with_metadata(serde_json::json!({
@@ -432,7 +481,7 @@ fn page_byte_budget(result_budget: usize) -> usize {
 
 fn full_text_note(uri: &str) -> String {
     format!(
-        "Full fetched text: {uri} (`read` pages it and `search` with mode=grep searches it without fetching again)\n"
+        "Full fetched text: {uri} (`read` pages it and `search` with mode=grep or bm25 searches it without fetching again)\n"
     )
 }
 
@@ -447,6 +496,10 @@ fn retain_full_text(
     if offset == 0 && range.next_offset.is_none() {
         return None;
     }
+    retain_full_text_unconditionally(ctx, content)
+}
+
+fn retain_full_text_unconditionally(ctx: &ToolContext, content: &str) -> Option<String> {
     let store = ctx.artifact_store.as_ref()?;
     let artifact = crate::tools::tool_output_artifact("web_fetch", content, 0);
     // The URI is the content digest, so a conflict can only be differing metadata.

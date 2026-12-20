@@ -21,8 +21,20 @@ use anyhow::{Context, Result};
 use std::sync::Arc;
 
 mod ledger;
+mod snapshot;
 mod source;
 pub(crate) use ledger::CompactionLedger;
+pub(crate) use snapshot::{
+    extract_session_events_from_folded, render_deterministic_snapshot_with_limit,
+};
+pub use snapshot::{
+    extract_session_events_from_messages, render_deterministic_snapshot,
+    resolve_compaction_settings, CommandExecutionRecord, CompactionModeV1,
+    DeterministicSessionEvents, DeterministicSnapshot, DeterministicSnapshotBudget,
+    DeterministicSnapshotReport, FileMutationRecord, ResolvedCompactionSettings, SnapshotTier,
+    ToolFailureRecord, DEFAULT_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
+    MAX_DETERMINISTIC_SNAPSHOT_MAX_BYTES, MIN_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
+};
 pub(crate) use source::CompactionSource;
 
 /// Number of recent messages to keep intact during compaction
@@ -92,6 +104,8 @@ pub(crate) struct CompactionBudget {
     pub(crate) target_context_tokens: usize,
     pub(crate) message_token_limit: usize,
     trigger_threshold: f32,
+    mode: CompactionModeV1,
+    snapshot_budget: DeterministicSnapshotBudget,
 }
 
 impl CompactionBudget {
@@ -110,8 +124,31 @@ impl CompactionBudget {
             target_context_tokens: 0,
             message_token_limit: 0,
             trigger_threshold,
+            mode: CompactionModeV1::Llm,
+            snapshot_budget: DeterministicSnapshotBudget::default(),
         }
         .with_fixed_prompt_tokens(fixed_prompt_tokens)
+    }
+
+    pub(crate) fn with_mode(mut self, mode: CompactionModeV1) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    pub(crate) fn with_snapshot_budget(
+        mut self,
+        snapshot_budget: DeterministicSnapshotBudget,
+    ) -> Self {
+        self.snapshot_budget = snapshot_budget;
+        self
+    }
+
+    pub(crate) const fn mode(self) -> CompactionModeV1 {
+        self.mode
+    }
+
+    pub(crate) const fn snapshot_budget(self) -> DeterministicSnapshotBudget {
+        self.snapshot_budget
     }
 
     pub(crate) fn with_fixed_prompt_tokens(mut self, fixed_prompt_tokens: usize) -> Self {
@@ -177,6 +214,132 @@ pub(crate) async fn compact_messages_or_fallback(
         session_id, messages, llm_client, budget, focus, source, original, true,
     )
     .await
+}
+
+/// Zero-LLM deterministic compaction over native messages.
+///
+/// Takes no [`LlmClient`] by construction: compiles a priority-tiered, strictly
+/// byte-bounded state snapshot from typed session observations, seals all
+/// [`crate::compaction_carry::CarriedObligations`], attaches the retained
+/// [`CompactionSource`] artifact when available, and trims recent messages to
+/// `budget.message_token_limit`.
+pub(crate) async fn compact_messages_deterministic(
+    session_id: &str,
+    messages: &[Message],
+    budget: CompactionBudget,
+    focus: Option<&str>,
+    source: Option<&crate::store::SessionFactSourceV1>,
+    original: Option<CompactionSource>,
+) -> Result<Option<CompactedMessages>> {
+    if messages.len() < MIN_MESSAGES_FOR_COMPACTION {
+        tracing::debug!(
+            "Session {} has {} messages, no deterministic compaction needed (threshold: {})",
+            session_id,
+            messages.len(),
+            MIN_MESSAGES_FOR_COMPACTION
+        );
+        return Ok(None);
+    }
+
+    let total = messages.len();
+    let recent_count = KEEP_RECENT_MESSAGES.min((total / 2).max(1));
+    let summarize_end = safe_recent_start(messages, total.saturating_sub(recent_count));
+    if summarize_end == 0 {
+        tracing::debug!("No safe history boundary available for deterministic compaction");
+        return Ok(None);
+    }
+
+    let mut carried = crate::compaction_carry::obligations_from_messages(messages);
+    carried.durable_source = source.cloned();
+    let events = extract_session_events_from_messages(messages);
+
+    let pruned = prune_tool_outputs(messages, budget.target_context_tokens);
+    let messages = pruned.as_deref().unwrap_or(messages);
+    let recent_messages = messages[summarize_end..].to_vec();
+
+    let summary_overhead =
+        estimate_message_tokens(&[Message::user(crate::prompts::CONTEXT_SUMMARY_PREFIX)]);
+    let available = budget
+        .message_token_limit
+        .saturating_sub(summary_overhead)
+        .clamp(1, MAX_COMPACT_SUMMARY_TOKENS);
+    let original = original.filter(|original| original.estimated_tokens() < available);
+    let summary_token_limit = available
+        .saturating_sub(
+            original
+                .as_ref()
+                .map_or(0, CompactionSource::estimated_tokens),
+        )
+        .max(1);
+
+    let max_snapshot_bytes = budget
+        .snapshot_budget()
+        .max_bytes()
+        .min(summary_token_limit.saturating_mul(4));
+    let snapshot = render_deterministic_snapshot_with_limit(&events, focus, max_snapshot_bytes);
+    let body = crate::compaction_carry::strip_model_sections(&snapshot.body);
+    let mut summary_text = crate::compaction_carry::seal_summary(body.trim(), &carried);
+    if let Some(original) = original {
+        original.attach(&mut summary_text).await?;
+    }
+
+    tracing::info!(
+        session_id,
+        snapshot_bytes = snapshot.report.bytes_used,
+        snapshot_max_bytes = snapshot.report.max_bytes,
+        unresolved_errors = snapshot.report.unresolved_errors,
+        resolved_errors = snapshot.report.resolved_errors,
+        mutated_files = snapshot.report.mutated_files,
+        commands = snapshot.report.commands_recorded,
+        artifacts = snapshot.report.artifacts_recorded,
+        omitted_items = snapshot.report.omitted_items,
+        "Deterministic zero-LLM compaction complete"
+    );
+
+    let summary_message = Message::user_wire(&format!(
+        "{}{}",
+        crate::prompts::CONTEXT_SUMMARY_PREFIX,
+        summary_text
+    ));
+    let recent_messages = retain_recent_within_budget(
+        &summary_message,
+        recent_messages,
+        budget.message_token_limit,
+    );
+    let mut new_messages = vec![summary_message];
+    new_messages.extend(recent_messages);
+
+    Ok(Some(CompactedMessages {
+        messages: new_messages,
+        summary: summary_text,
+    }))
+}
+
+/// Zero-LLM deterministic handoff using pre-extracted typed fact-log events
+/// when available, falling back to folded-line extraction.
+pub(crate) fn deterministic_folded_handoff_with_events(
+    messages: &[String],
+    budget: CompactionBudget,
+    source: Option<&crate::store::SessionFactSourceV1>,
+    typed_events: Option<&DeterministicSessionEvents>,
+) -> String {
+    let mut carried = crate::compaction_carry::obligations_from_folded(messages);
+    carried.durable_source = source.cloned();
+    let fallback_events;
+    let events = match typed_events {
+        Some(events) => events,
+        None => {
+            fallback_events = extract_session_events_from_folded(messages);
+            &fallback_events
+        }
+    };
+    let max_snapshot_bytes = budget
+        .snapshot_budget()
+        .max_bytes()
+        .min(budget.summary_token_limit().saturating_mul(4));
+    let snapshot = render_deterministic_snapshot_with_limit(events, None, max_snapshot_bytes);
+    let body = crate::compaction_carry::strip_model_sections(&snapshot.body);
+    crate::compaction_carry::seal_summary(body.trim(), &carried)
 }
 
 #[allow(clippy::too_many_arguments)]

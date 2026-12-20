@@ -174,7 +174,12 @@ fn transcript_replay_notifications(
                         .title(tool_title(&call.name))
                         .kind(kind)
                         .status(status)
-                        .content(tool_call_content(&call.name, Some(&call.args), &output))
+                        .content(tool_call_content(
+                            &call.name,
+                            Some(&call.args),
+                            &output,
+                            result.ok,
+                        ))
                         .raw_output(serde_json::Value::String(output));
                     notifications.push(replay_session(
                         session_id,
@@ -259,6 +264,7 @@ impl AsterCodeAgent {
             .or_else(|| request.get("user_context"))
             .and_then(|value| value.as_str())
             .map(str::to_string);
+        let (mode_override, snapshot_budget_override) = parse_compact_request_overrides(&request)?;
         let session = {
             let sessions = self.sessions.lock().await;
             sessions
@@ -286,10 +292,18 @@ impl AsterCodeAgent {
             session_id,
         };
         let result = session
-            .compact_conversation_with_cancel(user_context.as_deref(), &cancellation)
+            .compact_conversation_with_options(
+                user_context.as_deref(),
+                mode_override,
+                snapshot_budget_override,
+                &cancellation,
+            )
             .await;
         drop(guard);
         result.map_err(|error| match error {
+            aster_core::CodeError::SessionConfiguration { message, .. } => {
+                acp::Error::invalid_params().data(message)
+            }
             aster_core::CodeError::TaskAdmissionCancelled { .. } => acp::Error::internal_error()
                 .data(
                     serde_json::json!({"kind":"compact_cancelled","message":"compact cancelled"}),
@@ -878,6 +892,41 @@ pub(super) fn remove_recorded_session(session_id: &str) -> Result<(), String> {
         std::env::var_os("HOME").as_deref(),
     );
     remove_recorded_session_under(session_id, &homes)
+}
+
+pub(super) fn parse_compact_request_overrides(
+    request: &serde_json::Value,
+) -> acp::Result<(
+    Option<aster_core::CompactionModeV1>,
+    Option<aster_core::DeterministicSnapshotBudget>,
+)> {
+    let raw_mode = match request.get("mode") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(value)) => Some(value.as_str()),
+        Some(_) => {
+            return Err(acp::Error::invalid_params().data(
+                "compact request: mode must be a string (\"llm\" or \"deterministic_snapshot\")",
+            ));
+        }
+    };
+    let raw_budget_value = request
+        .get("snapshotMaxBytes")
+        .or_else(|| request.get("snapshot_max_bytes"));
+    let raw_snapshot_max_bytes = match raw_budget_value {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => {
+            let parsed = value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| {
+                    acp::Error::invalid_params()
+                        .data("compact request: snapshotMaxBytes must be a non-negative integer")
+                })?;
+            Some(parsed)
+        }
+    };
+    aster_core::CompactionModeV1::validate_call_overrides(raw_mode, raw_snapshot_max_bytes)
+        .map_err(|reason| acp::Error::invalid_params().data(format!("compact request: {reason}")))
 }
 
 #[cfg(test)]

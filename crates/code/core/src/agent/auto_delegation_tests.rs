@@ -25,6 +25,8 @@ async fn auto_delegation_does_not_route_host_checks_or_implementation_work() {
         "Create the output and verify it with test -f output",
         "Write a test for the parser",
         "Create the output\nHost execution protocol:\n@verification verify it",
+        "Create the output\n## Host execution protocol:\n@verification test -f score.musicxml",
+        "Create the output\n### Host execution protocol (mandatory):\ntest -f score.musicxml",
         "Build the CAD model.\n\nHost note: A host admission bind only reopens the completion gate. Before you stop, verify every requirement and run tests.",
     ] {
         assert!(

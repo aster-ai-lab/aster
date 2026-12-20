@@ -14,6 +14,7 @@ mod artifacts;
 pub(crate) mod builtin;
 pub(crate) mod deferred_catalog;
 mod immutable_content;
+pub(crate) mod intent_filter;
 mod invocation;
 mod pagination;
 mod presentation;
@@ -53,6 +54,10 @@ pub use immutable_content::{
     SdkImmutableContentWriteRequestV1, IMMUTABLE_CONTENT_ADAPTER_BINDING_SCHEMA_V1,
     IMMUTABLE_CONTENT_DESCRIPTOR_SCHEMA_V1, IMMUTABLE_CONTENT_REFERENCE_SCHEMA_V1,
     TOOL_RESULT_CONTENT_MEDIA_TYPE,
+};
+pub use intent_filter::{
+    IntentMatchTier, DEFAULT_INTENT_MAX_RESULTS, INTENT_FILTER_THRESHOLD_BYTES, MAX_INTENT_BYTES,
+    MAX_INTENT_RESULTS,
 };
 pub(crate) use invocation::{
     registry_bound_tool_invoker, registry_tool_invoker, HostDirectPolicy, InvocationOrigin,
@@ -153,7 +158,7 @@ pub(crate) fn transform_tool_output_with_artifact(
     let artifact = tool_output_artifact(tool_name, output, transformed.retained_original_bytes);
     let artifact_uri = artifact.artifact_uri.clone();
     let reader_hint = if model_readable {
-        " — page it with read (file_path=this URI, offset) or search (mode=grep, path=this URI)"
+        " — page it with read (file_path=this URI, offset) or search (mode=grep or bm25, path=this URI)"
     } else {
         ""
     };

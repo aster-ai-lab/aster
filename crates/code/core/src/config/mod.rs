@@ -176,6 +176,46 @@ impl RunCompletionSignal {
     }
 }
 
+/// Parsed `compaction { mode, deterministic_snapshot_max_bytes }` block:
+/// session default compaction strategy and byte budget for deterministic
+/// `PreCompact` snapshots. Explicit [`crate::SessionOptions`] and persisted
+/// resumed session settings take precedence over this ACL default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CompactionConfig {
+    /// Compaction strategy (`llm` default or `deterministic_snapshot`).
+    #[serde(default)]
+    pub mode: crate::compaction::CompactionModeV1,
+    /// Optional byte budget for deterministic `PreCompact` snapshot bodies (`[256, 32768]`).
+    #[serde(
+        default,
+        alias = "deterministic_snapshot_max_bytes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub deterministic_snapshot_max_bytes: Option<usize>,
+}
+
+impl CompactionConfig {
+    /// Resolve effective compaction mode and budget across
+    /// `explicit > persisted > acl > builtin_default`.
+    pub fn resolve(
+        acl: Option<Self>,
+        persisted_mode: Option<crate::compaction::CompactionModeV1>,
+        persisted_max_bytes: Option<usize>,
+        explicit_mode: Option<crate::compaction::CompactionModeV1>,
+        explicit_max_bytes: Option<usize>,
+    ) -> std::result::Result<crate::compaction::ResolvedCompactionSettings, String> {
+        crate::compaction::resolve_compaction_settings(
+            explicit_mode,
+            explicit_max_bytes,
+            persisted_mode,
+            persisted_max_bytes,
+            acl.map(|config| config.mode),
+            acl.and_then(|config| config.deterministic_snapshot_max_bytes),
+        )
+    }
+}
+
 /// Sanitize a URL for `Debug` and diagnostic messages by stripping userinfo,
 /// query parameters, and fragments while keeping scheme, host, port, and path.
 /// Unparseable strings fail closed as `"[REDACTED]"`.
@@ -232,6 +272,9 @@ pub struct CodeConfig {
     /// Parsed `notifications` block, when declared; absent = off.
     #[serde(default)]
     pub notifications: Option<NotificationsConfig>,
+    /// Parsed `compaction` block, when declared; absent keeps built-in LLM default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<CompactionConfig>,
 
     /// Session storage backend
     #[serde(default)]
@@ -368,6 +411,7 @@ impl std::fmt::Debug for CodeConfig {
             .field("workspace_retrieval", &self.workspace_retrieval)
             .field("tool_presentation_profile", &self.tool_presentation_profile)
             .field("notifications", &self.notifications)
+            .field("compaction", &self.compaction)
             .field("storage_backend", &self.storage_backend)
             .field("sessions_dir", &self.sessions_dir)
             .field("memory_dir", &self.memory_dir)

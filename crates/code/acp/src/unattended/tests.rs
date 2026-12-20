@@ -452,3 +452,23 @@ fn gate_continuations_count_events_across_attempts_without_claiming_host_binds()
     assert_eq!(report["hostGateBindCount"], 0);
     assert_eq!(report["errorCount"], 0);
 }
+
+#[test]
+fn permission_denied_is_counted_as_unsuccessful_tool_call() {
+    let mut progress = RunProgress::new();
+    let mut facts = AttemptFacts::default();
+    note_event(
+        &mut progress,
+        &mut facts,
+        &AgentEvent::PermissionDenied {
+            tool_id: "call-1".into(),
+            tool_name: "bash".into(),
+            args: serde_json::json!({"command": "echo hi"}),
+            reason: "child_checker_denied".into(),
+        },
+    );
+    assert_eq!(progress.tool_calls, 1);
+    assert_eq!(progress.successful_tool_calls, 0);
+    assert_eq!(facts.tools, 1);
+    assert!(!facts.failed);
+}

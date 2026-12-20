@@ -453,6 +453,13 @@ pub(crate) fn note_event(progress: &mut RunProgress, facts: &mut AttemptFacts, e
                 facts.last_error = Some(output.clone());
             }
         }
+        AgentEvent::PermissionDenied { .. } => {
+            // Permission-denied calls do not emit `ToolEnd`, but ACP emits a
+            // failed `tool_call` / `tool_call_update`; count them so `toolCalls`
+            // matches the wire tool stream without inflating `successfulToolCalls`.
+            progress.tool_calls += 1;
+            facts.tools += 1;
+        }
         AgentEvent::ToolEffectUnresolved { error } => {
             progress.error_count += 1;
             let rendered = error.to_string();

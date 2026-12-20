@@ -233,10 +233,12 @@ impl AsterCodeAgent {
                 }
             }
             AgentEvent::TaskUpdated { tasks, .. } => {
-                self.emit_plan(session_id, &tasks).await;
+                self.emit_plan(session_id, &tasks, &mut state.last_emitted_plan)
+                    .await;
             }
             AgentEvent::PlanningEnd { plan, .. } => {
-                self.emit_plan(session_id, &plan.steps).await;
+                self.emit_plan(session_id, &plan.steps, &mut state.last_emitted_plan)
+                    .await;
             }
             AgentEvent::SubagentStart {
                 task_id,

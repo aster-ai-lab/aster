@@ -1155,3 +1155,333 @@ async fn computer_use_local_approval_is_scoped_to_active_desktop_steps() {
     assert!(policy().is_denied("computer_use", &args));
     live.session.close().await;
 }
+
+#[tokio::test]
+async fn acl_compaction_config_propagates_to_acp_session_options() {
+    let root = tempfile::tempdir().unwrap();
+    let parsed = CodeConfig::from_acl(
+        r#"
+        compaction {
+          mode = "deterministic_snapshot"
+          deterministic_snapshot_max_bytes = 1536
+        }
+        "#,
+    )
+    .expect("parse compaction ACL");
+    let mut launch = super::tests::test_launch(Some(root.path().join("sessions")));
+    launch.config.compaction = parsed.compaction;
+    let agent = AsterCodeAgent::new(launch);
+    let setup = SessionSetup {
+        workspace: root.path().into(),
+        model_id: "anthropic/claude-sonnet-4-20250514",
+        effort: None,
+        host: Default::default(),
+        components: &[],
+        mcp_servers: Vec::new(),
+    };
+    let options = agent
+        .session_options_for("acl-compaction", &setup, &root.path().join("store"))
+        .await
+        .expect("session_options_for");
+    assert_eq!(
+        options.compaction_mode,
+        aster_core::CompactionModeV1::DeterministicSnapshot
+    );
+    assert_eq!(options.deterministic_snapshot_max_bytes, Some(1536));
+}
+
+#[test]
+fn acp_compact_request_override_validation_is_fail_closed() {
+    use super::extensions::parse_compact_request_overrides;
+    use aster_core::{CompactionModeV1, DeterministicSnapshotBudget};
+    use serde_json::json;
+
+    assert_eq!(
+        parse_compact_request_overrides(&json!({"sessionId": "s1"})).unwrap(),
+        (None, None)
+    );
+    assert_eq!(
+        parse_compact_request_overrides(&json!({
+            "sessionId": "s1",
+            "mode": "deterministic_snapshot",
+            "snapshotMaxBytes": 1024
+        }))
+        .unwrap(),
+        (
+            Some(CompactionModeV1::DeterministicSnapshot),
+            Some(DeterministicSnapshotBudget::new(1024).unwrap())
+        )
+    );
+    assert_eq!(
+        parse_compact_request_overrides(&json!({
+            "sessionId": "s1",
+            "mode": "deterministic_snapshot",
+            "snapshot_max_bytes": 2048
+        }))
+        .unwrap(),
+        (
+            Some(CompactionModeV1::DeterministicSnapshot),
+            Some(DeterministicSnapshotBudget::new(2048).unwrap())
+        )
+    );
+    assert_eq!(
+        parse_compact_request_overrides(&json!({"sessionId": "s1", "mode": "llm"})).unwrap(),
+        (Some(CompactionModeV1::Llm), None)
+    );
+
+    for bad in [
+        json!({"sessionId": "s1", "mode": "bogus"}),
+        json!({"sessionId": "s1", "mode": 42}),
+        json!({"sessionId": "s1", "mode": "deterministic_snapshot", "snapshotMaxBytes": 100}),
+        json!({"sessionId": "s1", "mode": "deterministic_snapshot", "snapshotMaxBytes": 999999}),
+        json!({"sessionId": "s1", "mode": "deterministic_snapshot", "snapshotMaxBytes": "1024"}),
+        json!({"sessionId": "s1", "mode": "llm", "snapshotMaxBytes": 1024}),
+    ] {
+        let err = parse_compact_request_overrides(&bad)
+            .expect_err(&format!("expected fail-closed refusal for {bad}"));
+        assert_eq!(err.code, acp::ErrorCode::InvalidParams, "{bad}: {err:?}");
+    }
+}
+
+#[tokio::test]
+async fn acp_compact_extension_deterministic_override_runs_without_llm_calls() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock openai");
+    let addr = listener.local_addr().expect("addr");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let compact_requests = Arc::new(AtomicUsize::new(0));
+    let requests_server = Arc::clone(&requests);
+    let compact_requests_server = Arc::clone(&compact_requests);
+    let server = tokio::spawn(async move {
+        let sse = concat!(
+            "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Acknowledged turn.\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":8,\"total_tokens\":128}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        while let Ok((mut socket, _)) = listener.accept().await {
+            requests_server.fetch_add(1, Ordering::SeqCst);
+            let mut buf = vec![0u8; 32_768];
+            let read = socket.read(&mut buf).await.unwrap_or(0);
+            let req_text = String::from_utf8_lossy(&buf[..read]);
+            if req_text.contains("context-compaction engine") {
+                compact_requests_server.fetch_add(1, Ordering::SeqCst);
+            }
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                sse.len(),
+                sse
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+
+    let root = tempfile::tempdir().unwrap();
+    let mut launch = super::tests::test_launch(Some(root.path().join("sessions")));
+    launch.workspace = root.path().into();
+    launch.model_id = "openai/gpt-4o".to_string();
+    launch.config.default_model = Some("openai/gpt-4o".to_string());
+    launch.config.providers[1].base_url = Some(format!("http://{addr}/v1"));
+    launch.config.providers.retain(|p| p.name == "openai");
+    launch.config.memory = Some(aster_core::memory::MemoryConfig {
+        llm_extraction: false,
+        prune_policy: None,
+        ..Default::default()
+    });
+    let agent = AsterCodeAgent::new(launch);
+    agent
+        .initialize(acp::InitializeRequest::new(acp::ProtocolVersion::V1))
+        .await
+        .unwrap();
+    let opened = agent
+        .new_session(acp::NewSessionRequest::new(root.path()))
+        .await
+        .unwrap();
+
+    // Execute one real ACP prompt turn so the fact log has >= 2 visible messages.
+    agent
+        .prompt(acp::PromptRequest::new(
+            opened.session_id.clone(),
+            vec![acp::ContentBlock::from(
+                "Goal: preserve ACP deterministic compaction. Must not: call LLM on deterministic compact.",
+            )],
+        ))
+        .await
+        .expect("acp prompt");
+    let llm_calls_before = requests.load(Ordering::SeqCst);
+    assert!(llm_calls_before >= 1);
+
+    // Invalid override on an Llm session fails closed with InvalidParams before touching the LLM.
+    for bad_params in [
+        serde_json::json!({"sessionId": opened.session_id.0.as_ref(), "mode": "unknown"}),
+        serde_json::json!({"sessionId": opened.session_id.0.as_ref(), "snapshotMaxBytes": 1024}),
+    ] {
+        let raw = serde_json::value::to_raw_value(&bad_params).unwrap();
+        let err = agent
+            .ext_method(acp::ExtRequest::new(
+                "aster/compact_conversation",
+                Arc::from(raw),
+            ))
+            .await
+            .expect_err(&format!("expected invalid_params for {bad_params}"));
+        assert_eq!(err.code, acp::ErrorCode::InvalidParams, "{err:?}");
+    }
+
+    // Explicit deterministic_snapshot override succeeds with ZERO additional LLM requests.
+    let ok_params = serde_json::json!({
+        "sessionId": opened.session_id.0.as_ref(),
+        "mode": "deterministic_snapshot",
+        "snapshotMaxBytes": 1024,
+        "userContext": "Keep ACP deterministic focus"
+    });
+    let raw = serde_json::value::to_raw_value(&ok_params).unwrap();
+    agent
+        .ext_method(acp::ExtRequest::new(
+            "aster/compact_conversation",
+            Arc::from(raw),
+        ))
+        .await
+        .expect("deterministic ACP compact");
+    assert_eq!(
+        compact_requests.load(Ordering::SeqCst),
+        0,
+        "deterministic_snapshot override via ACP must make zero LLM compaction requests"
+    );
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        llm_calls_before,
+        "deterministic_snapshot override via ACP must make zero LLM calls (with memory extraction off)"
+    );
+
+    let facts =
+        aster_core::fact_control::read_workspace_facts(root.path(), opened.session_id.0.as_ref())
+            .expect("read workspace facts");
+    let summary = facts
+        .iter()
+        .rev()
+        .find(|fact| fact.kind == "compaction.done")
+        .and_then(|fact| fact.payload["summary"].as_str())
+        .expect("compaction.done summary");
+    assert!(
+        summary.contains("Keep ACP deterministic focus"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Must not: call LLM on deterministic compact."),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("aster://tool-output/compaction/"),
+        "{summary}"
+    );
+
+    let live = agent.sessions.lock().await[opened.session_id.0.as_ref()].clone();
+    live.session.close().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn unattended_ensure_core_agent_disables_llm_memory_extraction_and_keeps_session_skills() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct CountingClient(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl aster_core::llm::LlmClient for CountingClient {
+        async fn complete(
+            &self,
+            _: &[aster_core::llm::Message],
+            _: Option<&str>,
+            _: &[aster_core::llm::ToolDefinition],
+        ) -> anyhow::Result<aster_core::llm::LlmResponse> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(aster_core::llm::LlmResponse {
+                message: aster_core::llm::Message::assistant("Done."),
+                usage: Default::default(),
+                stop_reason: None,
+                token_logprobs: vec![],
+                meta: None,
+            })
+        }
+
+        async fn complete_streaming(
+            &self,
+            _: &[aster_core::llm::Message],
+            _: Option<&str>,
+            _: &[aster_core::llm::ToolDefinition],
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<tokio::sync::mpsc::Receiver<aster_core::llm::StreamEvent>> {
+            anyhow::bail!("non-streaming fixture")
+        }
+    }
+
+    let root = tempfile::tempdir().expect("workspace");
+    let skill_dir = root.path().join(".kcode").join("skills");
+    std::fs::create_dir_all(&skill_dir).expect("workspace skill dir");
+    let mut launch = super::tests::test_launch(None);
+    launch.workspace = root.path().to_path_buf();
+    launch.config.skill_dirs = vec![std::path::PathBuf::from(".kcode/skills")];
+    launch.config.memory = None;
+
+    let agent = AsterCodeAgent::new(launch)
+        .with_unattended(crate::unattended::Unattended::new(60_000, None).unwrap());
+    agent.ensure_core_agent().await.expect("ensure core agent");
+
+    let core = agent
+        .core_agent
+        .lock()
+        .await
+        .clone()
+        .expect("core agent installed");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let session = core
+        .session_async(
+            root.path().display().to_string(),
+            Some(
+                aster_core::SessionOptions::new()
+                    .with_llm_client(Arc::new(CountingClient(Arc::clone(&calls))))
+                    .with_planning_mode(aster_core::PlanningMode::Disabled),
+            ),
+        )
+        .await
+        .expect("open session");
+    session
+        .send(
+            "Remember our project invariant: always preserve UTF-8 line endings.",
+            None,
+        )
+        .await
+        .expect("send turn");
+    session.close().await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "unattended session must not fire a second LLM call for background memory extraction"
+    );
+
+    // `self.launch.config.skill_dirs` remains intact for per-session workspace resolution.
+    let setup = SessionSetup {
+        workspace: root.path().to_owned(),
+        model_id: "fixture/model",
+        effort: None,
+        host: Default::default(),
+        components: &[],
+        mcp_servers: Vec::new(),
+    };
+    let options = agent
+        .session_options_for("unattended-skills", &setup, &root.path().join("store"))
+        .await
+        .expect("session options");
+    assert!(
+        options.skill_dirs.contains(&skill_dir),
+        "workspace-relative skill_dirs must still resolve per session: {:?}",
+        options.skill_dirs
+    );
+    core.close().await;
+}

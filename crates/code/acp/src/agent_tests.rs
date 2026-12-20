@@ -2073,17 +2073,17 @@ fn tui_mappings_cover_cards_catalog_and_questions() {
     assert_eq!(search["pattern"], "q");
 
     let edit = serde_json::json!({"path": "a.rs", "old_string": "a", "new_string": "b"});
-    assert_eq!(tool_call_content("edit", Some(&edit), "").len(), 1);
-    assert!(tool_call_content("read", None, "").is_empty());
+    assert_eq!(tool_call_content("edit", Some(&edit), "", true).len(), 1);
+    assert!(tool_call_content("read", None, "", true).is_empty());
     let long = "x".repeat(4_001);
-    assert_eq!(tool_call_content("read", None, &long).len(), 1);
+    assert_eq!(tool_call_content("read", None, &long, true).len(), 1);
     // Line 1 is 3,985 chars + '\n' (3,986); the 4,000-char cap splits line 2
     // mid-token and must snap back to the newline boundary.
     let multiline = format!(
         "     1\t{}\n     2\t-webkit-font-smoothing: antialiased;",
         "a".repeat(3_978),
     );
-    let clipped = tool_call_content("read", None, &multiline);
+    let clipped = tool_call_content("read", None, &multiline, true);
     assert_eq!(clipped.len(), 1);
     let clipped_json = serde_json::to_string(&clipped[0]).unwrap();
     assert!(

@@ -75,10 +75,16 @@ impl Compactor for SessionCompact {
         let retain_source = artifacts.is_some();
         Box::pin(async move {
             // The bounded original-log read may finish after caller cancellation.
-            let (([messages, kept], continuation_tokens), original_text, workspace) =
+            let is_deterministic =
+                budget.mode() == crate::compaction::CompactionModeV1::DeterministicSnapshot;
+            let (([messages, kept], continuation_tokens), original_text, workspace, typed_events) =
                 tokio::task::spawn_blocking(move || {
                     let facts = log.read(&thread)?;
                     let workspace = workspace_history(&facts, &thread);
+                    let typed_events = is_deterministic.then(|| {
+                        let typed_msgs = checkpoints::checkpoint_messages_from_facts(&facts, None);
+                        crate::compaction::extract_session_events_from_messages(&typed_msgs)
+                    });
                     let original = retain_source.then(|| {
                         let mut transcript =
                             checkpoints::original_public_transcript_from_facts(&facts);
@@ -92,6 +98,7 @@ impl Compactor for SessionCompact {
                         history_seed::with_original_tool_text(&messages, &kept, facts)?,
                         original,
                         workspace,
+                        typed_events,
                     ))
                 })
                 .await
@@ -189,11 +196,21 @@ impl Compactor for SessionCompact {
                         .await;
                 }
             }
-            let compact_client = client
-                .with_minimal_reasoning()
-                .unwrap_or_else(|| Arc::clone(&client));
-            let mut summary =
-                compact_handoff(compact_client.as_ref(), &messages, budget, source.as_ref()).await;
+            let mut summary = if budget.mode()
+                == crate::compaction::CompactionModeV1::DeterministicSnapshot
+            {
+                crate::compaction::deterministic_folded_handoff_with_events(
+                    &messages,
+                    budget,
+                    source.as_ref(),
+                    typed_events.as_ref(),
+                )
+            } else {
+                let compact_client = client
+                    .with_minimal_reasoning()
+                    .unwrap_or_else(|| Arc::clone(&client));
+                compact_handoff(compact_client.as_ref(), &messages, budget, source.as_ref()).await
+            };
             while summary.contains("## Session file changes") {
                 summary =
                     crate::compaction_carry::strip_heading(&summary, "## Session file changes");
@@ -342,6 +359,17 @@ pub(super) fn char_boundary_before(text: &str, index: usize) -> usize {
 /// First and latest observations are reconstructed from receipts on every
 /// compaction. A model summary cannot supply or replace a file identity.
 fn workspace_history(facts: &[aster_effect::Fact], session_id: &str) -> String {
+    workspace_history_for_workspace(facts, session_id, None)
+}
+
+/// First and latest observations reconstructed from durable receipts, using
+/// `workspace` when available so read-only `baseline_file` snapshots survive
+/// process restarts without relying on process-local memory.
+pub(crate) fn workspace_history_for_workspace(
+    facts: &[aster_effect::Fact],
+    session_id: &str,
+    workspace: Option<&std::path::Path>,
+) -> String {
     use super::receipts::{fold_cache_evidence, ReceiptProjection};
     use std::collections::BTreeMap;
 
@@ -368,14 +396,20 @@ fn workspace_history(facts: &[aster_effect::Fact], session_id: &str) -> String {
     let mut section = String::from("## Session file changes\nFirst observed before and latest observed after. A null baseline is unknown. Do not use edited files as originals. When baseline_file is present, read or diff against that immutable baseline copy instead of scraping session logs.");
     for (path, (before, after)) in files {
         let mut row = serde_json::json!({"path": path, "before": before, "after": after});
-        if let Some(baseline_path) =
-            crate::baseline_snapshot::lookup_baseline_file(session_id, path)
-        {
-            if let Some(obj) = row.as_object_mut() {
-                obj.insert(
-                    "baseline_file".to_string(),
-                    serde_json::json!(baseline_path.to_string_lossy()),
-                );
+        let existed_before =
+            before.is_some_and(|identity| identity.kind == aster_effect::ToolFileKind::File);
+        if existed_before {
+            if let Some(baseline_path) =
+                crate::baseline_snapshot::lookup_baseline_file_for_workspace(
+                    workspace, session_id, path,
+                )
+            {
+                if let Some(obj) = row.as_object_mut() {
+                    obj.insert(
+                        "baseline_file".to_string(),
+                        serde_json::json!(baseline_path.to_string_lossy()),
+                    );
+                }
             }
         }
         section.push('\n');

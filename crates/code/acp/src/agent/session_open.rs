@@ -32,6 +32,18 @@ impl AsterCodeAgent {
             return Ok(());
         }
         let mut config = self.launch.config.clone();
+        // Every ACP session resolves `self.launch.config.skill_dirs` against its own
+        // workspace (`session_skill_dirs`). Clearing the shared agent copy prevents
+        // `Agent::from_config` from loading relative paths against the process CWD
+        // and logging duplicate missing-directory errors.
+        config.skill_dirs.clear();
+        if self.unattended.is_some() {
+            // Unattended single-shot runs use an ephemeral temp state root and exit
+            // right after `session/prompt`; background LLM memory extraction wastes
+            // tokens and stalls `session_close` drain timeout on shutdown.
+            let memory = config.memory.get_or_insert_with(Default::default);
+            memory.llm_extraction = false;
+        }
         if config.goal_control.is_none() {
             let now = crate::goal::host_clock_ms()
                 .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
@@ -154,6 +166,9 @@ impl AsterCodeAgent {
         embedding: Option<Arc<dyn aster_core::EmbeddingProvider>>,
     ) -> acp::Result<SessionOptions> {
         let mut options = Self::core_session_options(session_id, setup.model_id, setup.effort);
+        if let Some(compaction) = config.compaction {
+            options = options.with_compaction_config_defaults(compaction);
+        }
         if let Some(effort) = setup.effort {
             if let Some((provider_id, model_id)) = setup.model_id.split_once('/') {
                 if config
@@ -289,6 +304,9 @@ impl AsterCodeAgent {
             Some(profile) => options.with_tool_presentation_profile(profile.clone()),
             None => options,
         };
+        if let Some(compaction) = self.launch.config.compaction {
+            options = options.with_compaction_config_defaults(compaction);
+        }
         if self.unattended.is_some() {
             options.reasoning_effort = setup.effort.map(|effort| effort.token.to_string());
         }

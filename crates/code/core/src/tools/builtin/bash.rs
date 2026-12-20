@@ -487,9 +487,10 @@ impl CommandSpan {
         workspace: &std::path::Path,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Self {
+        let ambient_path = std::env::var_os("PATH");
         Self {
             watch: Arc::new(crate::porcelain::Watch::start_cancellable(workspace, cancel).await),
-            witness: GitWitness::install(workspace),
+            witness: GitWitness::install_for_path(workspace, ambient_path.as_deref()),
         }
     }
 
@@ -504,9 +505,17 @@ impl CommandSpan {
                 .await,
             ),
         };
+        let effective_path = ctx
+            .command_env
+            .as_deref()
+            .and_then(|env| env.get("PATH").map(std::ffi::OsString::from))
+            .or_else(|| std::env::var_os("PATH"));
         Self {
             watch,
-            witness: GitWitness::install(ctx.workspace.as_path()),
+            witness: GitWitness::install_for_path(
+                ctx.workspace.as_path(),
+                effective_path.as_deref(),
+            ),
         }
     }
 
@@ -521,7 +530,9 @@ impl CommandSpan {
             .as_ref()
             .map(|env| env.as_ref().clone())
             .unwrap_or_default();
-        witness.apply(&mut merged);
+        if !witness.apply(&mut merged) {
+            return base;
+        }
         Some(Arc::new(merged))
     }
 
@@ -553,15 +564,48 @@ struct GitWitness {
     witness: std::path::PathBuf,
 }
 
+#[cfg(unix)]
+fn has_real_git_on_path(path_env: Option<&std::ffi::OsStr>) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(path_env) = path_env else {
+        return false;
+    };
+    std::env::split_paths(path_env).any(|dir| {
+        if dir.as_os_str().is_empty()
+            || dir.components().any(|component| {
+                component
+                    .as_os_str()
+                    .to_str()
+                    .is_some_and(|segment| segment.starts_with("command-git-witness-"))
+            })
+        {
+            return false;
+        }
+        let candidate = dir.join("git");
+        std::fs::metadata(&candidate)
+            .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111) != 0)
+    })
+}
+
 impl GitWitness {
-    fn install(workspace: &std::path::Path) -> Option<Self> {
+    fn install_for_path(
+        workspace: &std::path::Path,
+        path_env: Option<&std::ffi::OsStr>,
+    ) -> Option<Self> {
         #[cfg(not(unix))]
         {
-            let _ = workspace;
+            let _ = (workspace, path_env);
             return None;
         }
         #[cfg(unix)]
         {
+            // Never prepend a `git` shim on systems without a real `git` binary:
+            // otherwise `command -v git` resolves the ephemeral harness shim and
+            // `git` invocations leak internal witness paths on failure.
+            if !has_real_git_on_path(path_env) {
+                return None;
+            }
             let unique = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|elapsed| elapsed.as_nanos())
@@ -624,7 +668,12 @@ if [ -n "$ASTER_GIT_REAL_PATH" ]; then
   PATH=$ASTER_GIT_REAL_PATH
   export PATH
 fi
-exec git "$@"
+real_git="$(command -v git 2>/dev/null || true)"
+if [ -z "$real_git" ]; then
+  printf 'git: command not found\n' >&2
+  exit 127
+fi
+exec "$real_git" "$@"
 "#;
             if std::fs::write(&script, body).is_err() {
                 let _ = std::fs::remove_dir_all(&root);
@@ -643,12 +692,16 @@ exec git "$@"
         }
     }
 
-    fn apply(&self, env: &mut HashMap<String, String>) {
+    fn apply(&self, env: &mut HashMap<String, String>) -> bool {
         let original = env
             .get("PATH")
             .cloned()
             .or_else(|| std::env::var("PATH").ok())
             .unwrap_or_default();
+        #[cfg(unix)]
+        if !has_real_git_on_path(Some(std::ffi::OsStr::new(&original))) {
+            return false;
+        }
         env.insert(
             "PATH".to_string(),
             format!("{}:{original}", self.bin.display()),
@@ -658,6 +711,7 @@ exec git "$@"
             "ASTER_GIT_WITNESS".to_string(),
             self.witness.display().to_string(),
         );
+        true
     }
 
     fn moved_head(&self) -> bool {
@@ -946,6 +1000,11 @@ impl Tool for BashTool {
                     },
                     "required": ["host"],
                     "description": "For request_network_grant."
+                },
+                "intent": {
+                    "type": "string",
+                    "maxLength": crate::tools::intent_filter::MAX_INTENT_BYTES,
+                    "description": "Pass a short keyword query whenever command output may exceed 4KB (logs, builds, tests, dumps) to return BM25-ranked matches directly while retaining full output as an artifact."
                 }
             },
             "required": ["command"],
@@ -956,6 +1015,10 @@ impl Tool for BashTool {
                 {
                     "command": "npm test",
                     "timeout": 900000
+                },
+                {
+                    "command": "python3 run_build.py",
+                    "intent": "failure error code traceback"
                 }
             ]
         })
@@ -1001,6 +1064,13 @@ impl Tool for BashTool {
         let command = match args.get("command").and_then(|v| v.as_str()) {
             Some(c) => c,
             None => return Ok(ToolOutput::error("command parameter is required")),
+        };
+        let intent = match crate::tools::intent_filter::validate_intent(args) {
+            Ok(intent) => intent,
+            Err(error) => {
+                return Ok(ToolOutput::error(&error)
+                    .with_error_kind(ToolErrorKind::InvalidArgument { message: error }));
+            }
         };
         let command = prefix_session_cwd(command, ctx);
         let command = command.as_str();
@@ -1339,7 +1409,7 @@ impl Tool for BashTool {
                     base_metadata["network_grant"] = grant;
                 }
                 let changed_paths = span.finish(ctx).await;
-                return Ok(ToolOutput {
+                let completed = ToolOutput {
                     content: output,
                     success: result.exit_code == 0,
                     metadata: crate::verification::merge_shell_verification_metadata(
@@ -1352,7 +1422,8 @@ impl Tool for BashTool {
                     images: vec![],
                     error_kind: None,
                     trust: crate::tools::ToolResultTrustV1::WorkspaceData,
-                });
+                };
+                return Ok(apply_bash_intent_filter(ctx, intent.as_deref(), completed));
             }
         }
 
@@ -1450,7 +1521,7 @@ impl Tool for BashTool {
             return Ok(output);
         }
 
-        Ok(ToolOutput {
+        let completed = ToolOutput {
             content: clean_output,
             success: result.exit_code == 0,
             metadata: crate::verification::merge_shell_verification_metadata(
@@ -1470,8 +1541,81 @@ impl Tool for BashTool {
             images: vec![],
             error_kind: None,
             trust: crate::tools::ToolResultTrustV1::WorkspaceData,
-        })
+        };
+        Ok(apply_bash_intent_filter(ctx, intent.as_deref(), completed))
     }
+}
+
+fn apply_bash_intent_filter(
+    ctx: &ToolContext,
+    intent: Option<&str>,
+    mut output: ToolOutput,
+) -> ToolOutput {
+    let Some(intent) = intent else {
+        return output;
+    };
+    let budget = ctx.result_budget_bytes();
+    let needs_artifact = output.content.len()
+        > crate::tools::intent_filter::INTENT_FILTER_THRESHOLD_BYTES
+        || output.content.len() > budget;
+    let retained_artifact = if needs_artifact {
+        ctx.artifact_store.as_ref().map(|store| {
+            let meta = crate::tools::tool_output_artifact("bash", &output.content, 0);
+            let _ = store.put_content_addressed(crate::tools::ToolArtifact {
+                artifact_id: meta.artifact_id.clone(),
+                artifact_uri: meta.artifact_uri.clone(),
+                tool_name: "bash".to_string(),
+                content: output.content.clone(),
+                original_bytes: meta.original_bytes,
+                shown_bytes: 0,
+            });
+            meta
+        })
+    } else {
+        None
+    };
+
+    let outcome = crate::tools::intent_filter::filter_output_by_intent(
+        &output.content,
+        intent,
+        budget,
+        retained_artifact
+            .as_ref()
+            .map(|artifact| artifact.artifact_uri.as_str()),
+    );
+    if outcome.was_filtered {
+        output.content = outcome.content;
+    }
+    let intent_meta = serde_json::json!({
+        "intent": intent,
+        "tier": outcome.tier.as_str(),
+        "was_filtered": outcome.was_filtered,
+        "original_bytes": outcome.original_bytes,
+        "filtered_bytes": outcome.filtered_bytes,
+        "saved_bytes": outcome.original_bytes.saturating_sub(outcome.filtered_bytes),
+        "matched_chunks": outcome.matched_chunks,
+        "total_chunks": outcome.total_chunks,
+        "artifact_uri": retained_artifact.as_ref().map(|artifact| artifact.artifact_uri.as_str()),
+    });
+    let mut metadata = match output.metadata.take() {
+        Some(serde_json::Value::Object(map)) => map,
+        Some(other) => {
+            let mut map = serde_json::Map::new();
+            map.insert("previous_metadata".to_string(), other);
+            map
+        }
+        None => serde_json::Map::new(),
+    };
+    metadata.insert("intent_filter".to_string(), intent_meta);
+    let mut wrapped = Some(serde_json::Value::Object(metadata));
+    if let Some(mut artifact) = retained_artifact {
+        artifact.shown_bytes = outcome.filtered_bytes;
+        wrapped = Some(crate::tools::merge_tool_output_artifact_metadata(
+            wrapped, &artifact,
+        ));
+    }
+    output.metadata = wrapped;
+    output
 }
 
 /// A command that does not name its files must not hide a path another

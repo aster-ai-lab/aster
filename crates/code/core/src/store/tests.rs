@@ -35,6 +35,8 @@ fn create_test_session_data() -> SessionData {
             max_context_length: 200000,
             auto_compact: false,
             auto_compact_threshold: DEFAULT_AUTO_COMPACT_THRESHOLD,
+            compaction_mode: crate::compaction::CompactionModeV1::default(),
+            deterministic_snapshot_max_bytes: None,
             storage_type: crate::config::StorageBackend::File,
             queue_config: None,
             confirmation_policy: None,

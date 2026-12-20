@@ -62,6 +62,15 @@ pub struct SessionConfig {
     /// Only used when `auto_compact` is true. Default: 0.80 (80%).
     #[serde(default = "default_auto_compact_threshold")]
     pub auto_compact_threshold: f32,
+    /// Compaction strategy (`llm` default or `deterministic_snapshot` for zero-LLM snapshots).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::compaction::CompactionModeV1::is_default"
+    )]
+    pub compaction_mode: crate::compaction::CompactionModeV1,
+    /// Optional byte budget for deterministic PreCompact snapshot bodies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deterministic_snapshot_max_bytes: Option<usize>,
     /// Storage type for this session.
     #[serde(default)]
     pub storage_type: crate::config::StorageBackend,
@@ -119,6 +128,8 @@ impl Default for SessionConfig {
             max_context_length: 0,
             auto_compact: false,
             auto_compact_threshold: DEFAULT_AUTO_COMPACT_THRESHOLD,
+            compaction_mode: crate::compaction::CompactionModeV1::default(),
+            deterministic_snapshot_max_bytes: None,
             storage_type: crate::config::StorageBackend::default(),
             queue_config: None,
             confirmation_policy: None,

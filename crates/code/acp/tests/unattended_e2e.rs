@@ -1293,6 +1293,36 @@ async fn a_goal_launch_runs_the_first_attempt_as_the_bound_task_slice() {
                 std::fs::read_to_string(workspace.join("answer.txt")).expect("answer"),
                 "42\n"
             );
+            let plan_updates: Vec<serde_json::Value> = agent
+                .notifications
+                .borrow()
+                .iter()
+                .filter(|note| note["update"]["sessionUpdate"] == "plan")
+                .map(|note| note["update"].clone())
+                .collect();
+            assert!(
+                !plan_updates.is_empty(),
+                "bound unattended goal must publish SessionUpdate::Plan updates"
+            );
+            for pair in plan_updates.windows(2) {
+                assert_ne!(
+                    pair[0], pair[1],
+                    "must not emit back-to-back duplicate identical plan notifications: {plan_updates:#?}"
+                );
+            }
+            let final_plan = plan_updates.last().expect("final plan");
+            let final_entries = final_plan["entries"].as_array().expect("final plan entries");
+            assert!(
+                !final_entries.is_empty()
+                    && final_entries
+                        .iter()
+                        .all(|entry| entry["status"] == "completed"),
+                "final unattended goal plan must mark every step completed, not pending: {final_plan:#?}"
+            );
+            assert_eq!(
+                final_plan["_meta"]["asterGoalPlanStatus"]["state"], "completed",
+                "final unattended goal plan must carry completed goal status meta: {final_plan:#?}"
+            );
         })
         .await;
 }
@@ -1476,6 +1506,327 @@ async fn turn_zero_host_checks_do_not_launch_verification_or_record_mutations() 
                 assert!(tools.iter().any(|tool| tool["function"]["name"] == "task"));
             }
             assert!(generations > 0);
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn unattended_tb_regressions_e2e_no_git_shim_no_failed_diff_no_memory_hang_no_dup_skill_err()
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().join("workspace");
+            let home = root.path().join("home");
+            let tmp = root.path().join("tmp");
+            let no_git_bin = root.path().join("no_git_bin");
+            let outside_file = root.path().join("escaped.txt");
+            for dir in [&workspace, &home, &tmp, &no_git_bin] {
+                std::fs::create_dir(dir).unwrap();
+            }
+            // Populate a minimal PATH with sh/bash only (explicitly no `git`).
+            for tool in ["sh", "bash"] {
+                for candidate in [format!("/bin/{tool}"), format!("/usr/bin/{tool}")] {
+                    let src = PathBuf::from(candidate);
+                    if src.is_file() {
+                        let dst = no_git_bin.join(tool);
+                        if !dst.exists() {
+                            std::os::unix::fs::symlink(&src, &dst).unwrap();
+                        }
+                        break;
+                    }
+                }
+            }
+
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+            let addr = listener.local_addr().expect("mock addr");
+            let step = Arc::new(AtomicUsize::new(0));
+            let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+            let outside_path = outside_file.display().to_string();
+            let ok_path = workspace.join("ok.txt").display().to_string();
+
+            let step_bg = Arc::clone(&step);
+            let bodies_bg = Arc::clone(&bodies);
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let step_bg = Arc::clone(&step_bg);
+                    let bodies_bg = Arc::clone(&bodies_bg);
+                    let outside_path = outside_path.clone();
+                    let ok_path = ok_path.clone();
+                    std::thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(20)));
+                        let Some(body) = read_http_body(&mut stream) else {
+                            return;
+                        };
+                        bodies_bg.lock().unwrap().push(body.clone());
+                        let streaming = body.contains("\"stream\":true");
+                        let turn = step_bg.fetch_add(1, Ordering::SeqCst);
+                        let response = match turn {
+                            0 => reply_tool(
+                                "bash",
+                                serde_json::json!({
+                                    "command": "if command -v git >/dev/null 2>&1; then echo FOUND:$(command -v git); else echo NO_GIT; fi; git status 2>&1 || true"
+                                }),
+                                1,
+                                streaming,
+                            ),
+                            1 => reply_tool(
+                                "write",
+                                serde_json::json!({
+                                    "file_path": outside_path,
+                                    "content": "must not be written\n"
+                                }),
+                                2,
+                                streaming,
+                            ),
+                            2 => reply_tool(
+                                "write",
+                                serde_json::json!({
+                                    "file_path": ok_path,
+                                    "content": "inside ok\n"
+                                }),
+                                3,
+                                streaming,
+                            ),
+                            _ => reply_text("all checks finished", streaming),
+                        };
+                        let _ = write_http(&mut stream, &response);
+                    });
+                }
+            });
+
+            // Default ACL (no `memory` override) plus relative `skill_dirs = [".kcode/skills"]`.
+            let config = root.path().join("config.acl");
+            std::fs::write(
+                &config,
+                format!(
+                    r#"
+skill_dirs = [".kcode/skills"]
+providers "mock" {{
+  base_url = "http://{addr}/v1"
+  api_key = "test"
+  models "gpt" {{
+  }}
+}}
+default_model = "{MODEL_ID}"
+"#
+                ),
+            )
+            .unwrap();
+            let result_file = root.path().join("result.json");
+            let stderr_file = root.path().join("aster-acp.stderr.log");
+            let stderr_handle = std::fs::File::create(&stderr_file).unwrap();
+
+            let bin = candidate::Candidate::acp_binary(
+                env!("CARGO_BIN_EXE_aster-acp"),
+                env!("ASTER_PAIR_BUILD_ID"),
+            );
+            let mut child = tokio::process::Command::new(bin)
+                .args([
+                    "--unattended",
+                    "--no-goal-continuation",
+                    "--engineering-policy",
+                    "none",
+                    "--result-file",
+                    result_file.to_str().unwrap(),
+                    "--cwd",
+                    workspace.to_str().unwrap(),
+                ])
+                .current_dir(root.path())
+                .env("PATH", &no_git_bin)
+                .env("ASTER_CONFIG", &config)
+                .env("ASTER_ALLOW_PROCESS_HOST_SANDBOX", "1")
+                .env("ASTER_DISABLE_GROK_ACCOUNT", "1")
+                .env("ASTER_DISABLE_CURSOR_ACCOUNT", "1")
+                .env("ASTER_DISABLE_CODEX_ACCOUNT", "1")
+                .env("ASTER_DISABLE_QUARK_ACCOUNT", "1")
+                .env("HOME", &home)
+                .env("GROK_HOME", home.join("grok"))
+                .env("TMPDIR", &tmp)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::from(stderr_handle))
+                .spawn()
+                .expect("spawn aster-acp");
+
+            let stdout = child.stdout.take().unwrap().compat();
+            let stdin = child.stdin.take().unwrap().compat_write();
+            let notifications = Rc::new(RefCell::new(Vec::new()));
+            let client = TestClient {
+                permission_asks: Rc::new(Cell::new(0)),
+                approve_permissions: Rc::new(Cell::new(true)),
+                permission_ids: Rc::new(RefCell::new(Vec::new())),
+                notifications: Rc::clone(&notifications),
+            };
+            let (conn, io) = acp::ClientSideConnection::new(client, stdin, stdout, |fut| {
+                tokio::task::spawn_local(fut);
+            });
+            let io_handle = tokio::task::spawn_local(async move {
+                let _ = io.await;
+            });
+            let conn = Rc::new(conn);
+
+            acp::Agent::initialize(
+                conn.as_ref(),
+                acp::InitializeRequest::new(acp::ProtocolVersion::V1),
+            )
+            .await
+            .expect("initialize");
+            let session_id = acp::Agent::new_session(
+                conn.as_ref(),
+                acp::NewSessionRequest::new(workspace.clone()),
+            )
+            .await
+            .expect("new_session")
+            .session_id;
+            let response = tokio::time::timeout(
+                Duration::from_secs(90),
+                acp::Agent::prompt(
+                    conn.as_ref(),
+                    acp::PromptRequest::new(
+                        session_id,
+                        vec![acp::ContentBlock::Text(acp::TextContent::new(
+                            "Run git check, attempted outside write, and valid workspace write.",
+                        ))],
+                    ),
+                ),
+            )
+            .await
+            .expect("prompt timeout")
+            .expect("prompt ok");
+            assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+
+            // Close transport so `aster-acp` runs clean `session_close` and exits promptly.
+            drop(conn);
+            io_handle.abort();
+            let exit = tokio::time::timeout(Duration::from_secs(10), child.wait())
+                .await
+                .expect("aster-acp must exit promptly without memory extraction close hang")
+                .expect("wait");
+            assert!(exit.success(), "aster-acp exit status: {exit}");
+
+            // Inspect ACP notifications for Fix 1 (no git shim) and Fix 3 (no diff on failed write).
+            let notes = notifications.borrow();
+            let mut call_meta: std::collections::HashMap<String, (String, serde_json::Value)> =
+                std::collections::HashMap::new();
+            for note in notes.iter() {
+                let upd = &note["update"];
+                if upd["sessionUpdate"] == "tool_call" {
+                    if let Some(id) = upd["toolCallId"].as_str() {
+                        let title = upd["title"].as_str().unwrap_or("").to_string();
+                        call_meta.insert(id.to_string(), (title, upd["rawInput"].clone()));
+                    }
+                }
+            }
+            let mut saw_no_git = false;
+            let mut saw_failed_write_text = false;
+            let mut saw_ok_write_diff = false;
+            for note in notes.iter() {
+                let upd = &note["update"];
+                if upd["sessionUpdate"] != "tool_call_update" {
+                    continue;
+                }
+                let call_id = upd["toolCallId"].as_str().unwrap_or("");
+                let status = upd["status"].as_str().unwrap_or("");
+                let Some((title, raw_input)) = call_meta.get(call_id) else {
+                    continue;
+                };
+                if title == "bash" && status == "completed" {
+                    let out = upd["rawOutput"]["output"].as_str().unwrap_or("");
+                    assert!(
+                        out.contains("NO_GIT"),
+                        "command -v git must fail when no real git exists: {out}"
+                    );
+                    assert!(
+                        !out.contains("command-git-witness"),
+                        "bash output must not leak command-git-witness: {out}"
+                    );
+                    saw_no_git = true;
+                } else if title == "write"
+                    && status == "failed"
+                    && raw_input["file_path"]
+                        .as_str()
+                        .is_some_and(|p| p.ends_with("escaped.txt"))
+                {
+                    let content = upd["content"].as_array().expect("failed write content");
+                    assert_eq!(
+                        content[0]["type"], "content",
+                        "failed write must emit text error content, never a diff: {upd}"
+                    );
+                    let text = content[0]["content"]["text"].as_str().unwrap_or("");
+                    assert!(
+                        text.contains("Workspace boundary"),
+                        "failed write content must surface boundary error: {text}"
+                    );
+                    saw_failed_write_text = true;
+                } else if title == "write"
+                    && status == "completed"
+                    && raw_input["file_path"]
+                        .as_str()
+                        .is_some_and(|p| p.ends_with("ok.txt"))
+                {
+                    let content = upd["content"].as_array().expect("ok write content");
+                    assert_eq!(
+                        content[0]["type"], "diff",
+                        "successful write must still emit diff: {upd}"
+                    );
+                    saw_ok_write_diff = true;
+                }
+            }
+            let tool_updates: Vec<_> = notes
+                .iter()
+                .filter(|note| note["update"]["sessionUpdate"] == "tool_call_update")
+                .collect();
+            assert!(
+                saw_no_git,
+                "missing completed bash check notification; updates={tool_updates:#?}\nstderr={}",
+                std::fs::read_to_string(&stderr_file).unwrap_or_default()
+            );
+            assert!(
+                saw_failed_write_text,
+                "missing failed write notification with text content"
+            );
+            assert!(
+                saw_ok_write_diff,
+                "missing successful write notification with diff content"
+            );
+            assert!(!outside_file.exists(), "escaped write must not succeed");
+            assert_eq!(
+                std::fs::read_to_string(workspace.join("ok.txt")).unwrap(),
+                "inside ok\n"
+            );
+
+            // Fix 2: Zero background LLM memory extraction HTTP calls and zero shutdown errors.
+            let recorded_bodies = bodies.lock().unwrap();
+            assert!(
+                !recorded_bodies.iter().any(|b| b.contains("durable memory")
+                    || b.contains("memory_extraction")
+                    || b.contains("Extract durable")),
+                "unattended mode must not send background LLM memory extraction calls"
+            );
+
+            let stderr = std::fs::read_to_string(&stderr_file).unwrap();
+            assert!(
+                !stderr.contains("Completed-turn memory extraction did not drain"),
+                "stderr must not warn on memory extraction drain timeout:\n{stderr}"
+            );
+            assert!(
+                !stderr.contains("HTTP request was cancelled"),
+                "stderr must not log cancelled HTTP request errors:\n{stderr}"
+            );
+            assert!(
+                !stderr.contains("LLM memory extraction failed"),
+                "stderr must not log memory extraction failure:\n{stderr}"
+            );
+            // Fix 4: Zero duplicate CWD skill error from `aster_core::skills::registry`.
+            assert!(
+                !stderr.contains("skill directory does not exist"),
+                "ensure_core_agent must not eagerly load relative skill_dirs against process CWD:\n{stderr}"
+            );
         })
         .await;
 }

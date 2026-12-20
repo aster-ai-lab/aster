@@ -164,6 +164,7 @@ impl Tool for WriteTool {
                         content.len(),
                         resulting_size,
                         true,
+                        None,
                     ));
                 }
                 return Ok(ToolOutput::error(format!(
@@ -179,7 +180,7 @@ impl Tool for WriteTool {
                 Ok(acquired) => acquired,
                 Err(output) => return Ok(output),
             };
-            let _ = crate::baseline_snapshot::capture_first_edit_baseline(
+            let baseline_file = crate::baseline_snapshot::capture_first_edit_baseline(
                 ctx.session_id.as_deref(),
                 &ctx.workspace,
                 &ctx.workspace.join(workspace_path.as_str()),
@@ -196,6 +197,7 @@ impl Tool for WriteTool {
                     content.len(),
                     resulting_size,
                     false,
+                    baseline_file.as_deref(),
                 )),
                 Err(error) => {
                     release_new_write_claim(ctx, file_path, newly_acquired);
@@ -251,6 +253,11 @@ impl Tool for WriteTool {
                 &ctx.workspace.join(workspace_path.as_str()),
             )
         } else {
+            crate::baseline_snapshot::record_created_file(
+                ctx.session_id.as_deref(),
+                &ctx.workspace,
+                &ctx.workspace.join(workspace_path.as_str()),
+            );
             None
         };
         match ctx
@@ -331,6 +338,7 @@ fn append_success_output(
     appended_bytes: usize,
     resulting_size: usize,
     already_applied: bool,
+    baseline_file: Option<&std::path::Path>,
 ) -> ToolOutput {
     let mut metadata = serde_json::Map::new();
     metadata.insert("file_path".to_string(), serde_json::json!(file_path));
@@ -348,6 +356,12 @@ fn append_success_output(
         "already_applied".to_string(),
         serde_json::json!(already_applied),
     );
+    if let Some(path) = baseline_file {
+        metadata.insert(
+            "baseline_file".to_string(),
+            serde_json::json!(path.to_string_lossy()),
+        );
+    }
 
     let content = if already_applied {
         format!(

@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -10,6 +11,10 @@ use thiserror::Error;
 
 const DEFAULT_MAX_ARTIFACTS: usize = 256;
 const DEFAULT_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum number of pre-chunked artifact views retained in the in-memory
+/// BM25 search cache. Every entry is validated by SHA-256 against the owning
+/// artifact and evicted automatically on overwrite, limit eviction, or GC.
+pub(crate) const MAX_CACHED_ARTIFACT_CHUNKS: usize = 64;
 /// Hard safety boundary for the on-disk artifact manifest.
 ///
 /// Artifact contents are already bounded by [`ArtifactStoreLimits`], but the
@@ -61,6 +66,12 @@ impl Default for ArtifactStoreLimits {
     }
 }
 
+#[derive(Debug, Clone)]
+struct CachedArtifactChunks {
+    content_sha256: [u8; 32],
+    chunks: Arc<Vec<super::intent_filter::TextChunk>>,
+}
+
 #[derive(Debug, Default)]
 struct ArtifactStoreState {
     artifacts: HashMap<String, ToolArtifact>,
@@ -68,6 +79,10 @@ struct ArtifactStoreState {
     total_bytes: usize,
     /// URIs that must survive limit eviction and explicit GC until unpinned.
     retained_uris: HashSet<String>,
+    /// Bounded, content-verified cache of Markdown-fence-aware chunks for
+    /// repeated `search(mode="bm25")` queries over retained session artifacts.
+    chunk_cache: HashMap<String, CachedArtifactChunks>,
+    chunk_cache_order: VecDeque<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +109,7 @@ impl ArtifactStore {
         if let Some(existing) = state.artifacts.remove(&artifact_uri) {
             state.total_bytes = state.total_bytes.saturating_sub(existing.content.len());
             state.insertion_order.retain(|uri| uri != &artifact_uri);
+            remove_chunk_cache_entry(&mut state, &artifact_uri);
         }
 
         // Accounting is part of the eviction invariant. Saturating here
@@ -207,6 +223,7 @@ impl ArtifactStore {
             if let Some(artifact) = state.artifacts.remove(&uri) {
                 state.total_bytes = state.total_bytes.saturating_sub(artifact.content.len());
                 state.insertion_order.retain(|queued| queued != &uri);
+                remove_chunk_cache_entry(&mut state, &uri);
                 removed += 1;
             }
         }
@@ -315,8 +332,64 @@ impl ArtifactStore {
             };
             if let Some(removed) = state.artifacts.remove(&uri) {
                 state.total_bytes = state.total_bytes.saturating_sub(removed.content.len());
+                remove_chunk_cache_entry(state, &uri);
             }
         }
+    }
+
+    /// Return Markdown-fence-aware chunks for `artifact`, reusing a bounded
+    /// SHA-256-verified in-memory cache when the same artifact is still stored
+    /// unchanged. Returns `(chunks, cache_hit)`.
+    pub(crate) fn chunks_for_artifact(
+        &self,
+        artifact: &ToolArtifact,
+    ) -> (Arc<Vec<super::intent_filter::TextChunk>>, bool) {
+        let digest: [u8; 32] = Sha256::digest(artifact.content.as_bytes()).into();
+        {
+            let state = self.inner.read().unwrap();
+            if let Some(cached) = state.chunk_cache.get(&artifact.artifact_uri) {
+                if cached.content_sha256 == digest {
+                    return (Arc::clone(&cached.chunks), true);
+                }
+            }
+        }
+        // Parse chunks outside the store lock so concurrent readers are never blocked.
+        let computed = Arc::new(super::intent_filter::chunk_text_preserving_fences(
+            &artifact.content,
+        ));
+        let mut state = self.inner.write().unwrap();
+        let still_current = state
+            .artifacts
+            .get(&artifact.artifact_uri)
+            .is_some_and(|stored| {
+                let stored_digest: [u8; 32] = Sha256::digest(stored.content.as_bytes()).into();
+                stored_digest == digest
+            });
+        if still_current {
+            remove_chunk_cache_entry(&mut state, &artifact.artifact_uri);
+            while state.chunk_cache.len() >= MAX_CACHED_ARTIFACT_CHUNKS {
+                let Some(oldest) = state.chunk_cache_order.pop_front() else {
+                    break;
+                };
+                state.chunk_cache.remove(&oldest);
+            }
+            state
+                .chunk_cache_order
+                .push_back(artifact.artifact_uri.clone());
+            state.chunk_cache.insert(
+                artifact.artifact_uri.clone(),
+                CachedArtifactChunks {
+                    content_sha256: digest,
+                    chunks: Arc::clone(&computed),
+                },
+            );
+        }
+        (computed, false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chunk_cache_len(&self) -> usize {
+        self.inner.read().unwrap().chunk_cache.len()
     }
 
     fn ordered_artifacts(&self) -> Vec<ToolArtifact> {
@@ -326,6 +399,12 @@ impl ArtifactStore {
             .iter()
             .filter_map(|uri| state.artifacts.get(uri).cloned())
             .collect()
+    }
+}
+
+fn remove_chunk_cache_entry(state: &mut ArtifactStoreState, uri: &str) {
+    if state.chunk_cache.remove(uri).is_some() {
+        state.chunk_cache_order.retain(|queued| queued != uri);
     }
 }
 

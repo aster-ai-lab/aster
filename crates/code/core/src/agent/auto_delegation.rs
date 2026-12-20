@@ -217,11 +217,11 @@ fn routing_request(prompt: &str) -> &str {
     let mut offset = 0;
     for line in prompt.split_inclusive('\n') {
         let trimmed = line.trim();
-        if matches!(
-            trimmed,
-            "Host execution protocol:" | "Host execution protocol"
-        ) || trimmed.starts_with("Host note: A host admission bind")
-        {
+        let heading_stripped = trimmed.trim_start_matches('#').trim();
+        let is_host_protocol = heading_stripped
+            .strip_prefix("Host execution protocol")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('('));
+        if is_host_protocol || trimmed.starts_with("Host note: A host admission bind") {
             return prompt[..offset].trim_end();
         }
         offset += line.len();

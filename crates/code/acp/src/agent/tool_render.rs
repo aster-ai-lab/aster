@@ -120,9 +120,12 @@ pub(super) fn tool_call_content(
     name: &str,
     args: Option<&serde_json::Value>,
     output: &str,
+    succeeded: bool,
 ) -> Vec<acp::ToolCallContent> {
-    if let Some(diff) = edit_diff(name, args) {
-        return vec![acp::ToolCallContent::from(diff)];
+    if succeeded {
+        if let Some(diff) = edit_diff(name, args) {
+            return vec![acp::ToolCallContent::from(diff)];
+        }
     }
     if output.is_empty() {
         return Vec::new();
@@ -427,6 +430,44 @@ mod permission_denial_tests {
         assert_eq!(raw["type"], "PermissionDenial");
         assert_eq!(raw["permission_denial"]["code"], "permission.denied");
         assert!(raw["output"].as_str().unwrap().contains("rejected"));
+    }
+
+    #[test]
+    fn failed_write_edit_and_patch_emit_error_text_instead_of_diff() {
+        let cases = [
+            (
+                "write",
+                serde_json::json!({"file_path": "/tmp/outside.py", "content": "print(1)\n"}),
+                "Workspace boundary violation: path '/tmp/outside.py' escapes workspace '/app'",
+            ),
+            (
+                "edit",
+                serde_json::json!({"file_path": "/app/a.py", "old_string": "x", "new_string": "y"}),
+                "old_string not found",
+            ),
+            (
+                "patch",
+                serde_json::json!({"file_path": "/app/a.py", "old_string": "x", "new_string": "y"}),
+                "patch rejected",
+            ),
+        ];
+        for (tool, args, error_text) in cases {
+            let ok = serde_json::to_value(tool_call_content(tool, Some(&args), "ok", true))
+                .expect("serialize ok");
+            assert_eq!(
+                ok[0]["type"], "diff",
+                "successful {tool} must keep diff content"
+            );
+
+            let failed =
+                serde_json::to_value(tool_call_content(tool, Some(&args), error_text, false))
+                    .expect("serialize failed");
+            assert_eq!(
+                failed[0]["type"], "content",
+                "failed {tool} must not emit a bogus diff: {failed}"
+            );
+            assert_eq!(failed[0]["content"]["text"], error_text);
+        }
     }
 }
 

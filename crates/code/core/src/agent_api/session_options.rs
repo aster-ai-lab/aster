@@ -93,6 +93,11 @@ impl std::fmt::Debug for SessionOptions {
             .field("workspace_retrieval", &self.workspace_retrieval)
             .field("auto_compact", &self.auto_compact)
             .field("auto_compact_threshold", &self.auto_compact_threshold)
+            .field("compaction_mode", &self.compaction_mode)
+            .field(
+                "deterministic_snapshot_max_bytes",
+                &self.deterministic_snapshot_max_bytes,
+            )
             .field("max_context_tokens", &self.max_context_tokens)
             .field("continuation_enabled", &self.continuation_enabled)
             .field("max_continuation_turns", &self.max_continuation_turns)
@@ -789,6 +794,42 @@ impl SessionOptions {
     /// Set the auto-compact threshold (0.0 - 1.0). Default: 0.80 (80%).
     pub fn with_auto_compact_threshold(mut self, threshold: f32) -> Self {
         self.auto_compact_threshold = Some(threshold.clamp(0.0, 1.0));
+        self
+    }
+
+    /// Select the session compaction strategy (`llm` default, or
+    /// `deterministic_snapshot` for zero-LLM structured state snapshots).
+    pub fn with_compaction_mode(mut self, mode: crate::compaction::CompactionModeV1) -> Self {
+        self.compaction_mode = mode;
+        self.compaction_mode_explicit = true;
+        self.compaction_from_acl = false;
+        self
+    }
+
+    /// Override the byte budget for deterministic PreCompact snapshot bodies
+    /// (valid range: 256..=32768 bytes; validated at session build).
+    pub fn with_deterministic_snapshot_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.deterministic_snapshot_max_bytes = Some(max_bytes);
+        self.snapshot_budget_from_acl = false;
+        self
+    }
+
+    /// Apply ACL `compaction { ... }` defaults without overriding explicit
+    /// caller choices or persisted settings on resume.
+    pub fn with_compaction_config_defaults(
+        mut self,
+        config: crate::config::CompactionConfig,
+    ) -> Self {
+        if !self.compaction_mode_explicit && self.compaction_mode.is_default() {
+            self.compaction_mode = config.mode;
+            self.compaction_from_acl = true;
+        }
+        if self.deterministic_snapshot_max_bytes.is_none() {
+            if let Some(max_bytes) = config.deterministic_snapshot_max_bytes {
+                self.deterministic_snapshot_max_bytes = Some(max_bytes);
+                self.snapshot_budget_from_acl = true;
+            }
+        }
         self
     }
 

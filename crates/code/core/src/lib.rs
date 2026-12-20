@@ -92,6 +92,13 @@ pub(crate) mod compaction;
 pub mod package_context;
 #[doc(hidden)]
 pub use compaction::{compaction_system_prompt, render_message_for_summary};
+pub use compaction::{
+    extract_session_events_from_messages, render_deterministic_snapshot, CommandExecutionRecord,
+    CompactionModeV1, DeterministicSessionEvents, DeterministicSnapshot,
+    DeterministicSnapshotBudget, DeterministicSnapshotReport, FileMutationRecord, SnapshotTier,
+    ToolFailureRecord, DEFAULT_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
+    MAX_DETERMINISTIC_SNAPSHOT_MAX_BYTES, MIN_DETERMINISTIC_SNAPSHOT_MAX_BYTES,
+};
 pub(crate) mod compaction_carry;
 pub mod completion_attestor;
 pub mod config;

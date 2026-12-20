@@ -393,7 +393,10 @@ impl Tool for SearchTool {
             .and_then(serde_json::Value::as_str)
             .filter(|path| crate::tools::artifact_view::is_tool_output_uri(path))
         {
-            return Ok(with_search_mode(artifact_grep(mode, uri, args, ctx), mode));
+            return Ok(with_search_mode(
+                artifact_search(mode, uri, args, ctx),
+                mode,
+            ));
         }
         let adapted = match self.adapted_args(mode, args) {
             Ok(adapted) => adapted,
@@ -518,18 +521,48 @@ fn stamp_match(output: &mut ToolOutput, kind: &str) {
     }
 }
 
-fn artifact_grep(
+fn artifact_search(
     mode: SearchMode,
     uri: &str,
     args: &serde_json::Value,
     ctx: &ToolContext,
 ) -> ToolOutput {
-    if mode != SearchMode::Grep {
-        return ToolOutput::error(format!(
-            "a tool-output artifact path supports mode='grep' only, not mode='{}'",
-            mode.as_str()
-        ));
+    match mode {
+        SearchMode::Grep => artifact_grep(uri, args, ctx),
+        SearchMode::Bm25 => artifact_bm25(uri, args, ctx),
+        other => ToolOutput::error(format!(
+            "a tool-output artifact path supports mode='grep' or mode='bm25' only, not mode='{}'",
+            other.as_str()
+        )),
     }
+}
+
+fn artifact_bm25(uri: &str, args: &serde_json::Value, ctx: &ToolContext) -> ToolOutput {
+    let Some(query) = args
+        .get("query")
+        .and_then(serde_json::Value::as_str)
+        .filter(|query| !query.trim().is_empty())
+    else {
+        return ToolOutput::error("query parameter is required");
+    };
+    let limit = match args.get("limit") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match value.as_u64().and_then(|v| usize::try_from(v).ok()) {
+            Some(v) => Some(v),
+            None => return ToolOutput::error("limit must be a positive integer"),
+        },
+    };
+    let context = match args.get("context") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match value.as_u64().and_then(|v| usize::try_from(v).ok()) {
+            Some(v) => Some(v),
+            None => return ToolOutput::error("context must be a non-negative integer"),
+        },
+    };
+    crate::tools::artifact_view::bm25_search(ctx, uri, query, limit, context)
+}
+
+fn artifact_grep(uri: &str, args: &serde_json::Value, ctx: &ToolContext) -> ToolOutput {
     let Some(query) = args
         .get("query")
         .and_then(serde_json::Value::as_str)

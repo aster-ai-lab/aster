@@ -22,7 +22,7 @@ mod patch;
 pub(crate) mod read;
 mod safe_http;
 mod search;
-mod search_fallback;
+pub(crate) mod search_fallback;
 mod search_snippet;
 mod semantic_search;
 mod task_control;

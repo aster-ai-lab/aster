@@ -484,7 +484,8 @@ impl AsterCodeAgent {
         exit_code: i32,
         metadata: Option<&serde_json::Value>,
     ) {
-        let status = if exit_code == 0 {
+        let succeeded = exit_code == 0;
+        let status = if succeeded {
             acp::ToolCallStatus::Completed
         } else {
             acp::ToolCallStatus::Failed
@@ -493,7 +494,7 @@ impl AsterCodeAgent {
         // completion to avoid another prepared_raw_input args.clone() + JSON.
         let mut fields = acp::ToolCallUpdateFields::new()
             .status(status)
-            .content(tool_call_content(name, args, output));
+            .content(tool_call_content(name, args, output, succeeded));
         if let Some(raw_output) = tool_publication_output(name, metadata, exit_code)
             .or_else(|| tool_raw_output(name, args, output, exit_code, metadata))
         {
@@ -608,11 +609,16 @@ impl AsterCodeAgent {
         &self,
         session_id: &acp::SessionId,
         tasks: &[aster_core::planning::Task],
+        last_emitted: &mut Option<Vec<acp::PlanEntry>>,
     ) {
         if tasks.is_empty() {
             return;
         }
         let entries = tasks.iter().map(task_to_plan_entry).collect::<Vec<_>>();
+        if last_emitted.as_ref() == Some(&entries) {
+            return;
+        }
+        *last_emitted = Some(entries.clone());
         self.emit(acp::SessionNotification::new(
             session_id.clone(),
             acp::SessionUpdate::Plan(acp::Plan::new(entries)),

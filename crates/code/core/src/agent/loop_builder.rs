@@ -79,11 +79,17 @@ impl crate::agent::TurnEngine {
     }
 
     pub(crate) fn fact_compaction_budget(&self) -> crate::compaction::CompactionBudget {
+        let snapshot_budget = crate::compaction::DeterministicSnapshotBudget::new(
+            self.config.deterministic_snapshot_max_bytes,
+        )
+        .unwrap_or_default();
         crate::compaction::CompactionBudget::for_auto_compaction(
             self.config.max_context_tokens,
             self.config.auto_compact_threshold,
             0,
         )
+        .with_mode(self.config.compaction_mode)
+        .with_snapshot_budget(snapshot_budget)
     }
 
     pub(crate) fn duplicate_tool_threshold(&self) -> u32 {

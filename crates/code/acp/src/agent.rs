@@ -1296,6 +1296,10 @@ struct TurnState {
     model_calls: u64,
     cached_user_tokens: Option<usize>,
     verifying_active: bool,
+    /// Deduplicates back-to-back identical `SessionUpdate::Plan` payloads
+    /// (for example `PlanningEnd` immediately followed by `TaskUpdated` with
+    /// the same `plan.steps`).
+    last_emitted_plan: Option<Vec<acp::PlanEntry>>,
 }
 
 #[derive(Clone, Default)]

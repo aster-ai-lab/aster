@@ -526,3 +526,53 @@ async fn a_multi_page_fetch_retains_the_full_text_for_read_and_grep() {
     let bare = ToolContext::new(std::env::temp_dir());
     assert_eq!(retain_full_text(&bare, &page, &range, 0), None);
 }
+
+#[tokio::test]
+async fn web_fetch_rejects_invalid_intent_before_network_and_retains_for_bm25() {
+    let store = crate::tools::ArtifactStore::new();
+    let ctx = ToolContext::new(std::env::temp_dir()).with_artifact_store(store.clone());
+
+    for bad_intent in [
+        serde_json::json!(""),
+        serde_json::json!(123),
+        serde_json::json!("a".repeat(crate::tools::intent_filter::MAX_INTENT_BYTES + 1)),
+    ] {
+        let out = WebFetchTool
+            .execute(
+                &serde_json::json!({"url": "https://example.com", "intent": bad_intent}),
+                &ctx,
+            )
+            .await
+            .expect("execute");
+        assert!(!out.success);
+        assert!(out.content.contains("intent"), "{}", out.content);
+    }
+
+    let doc = format!(
+        "# Service Docs\n{}\n## Auth Rate Limits\nUse Retry-After exponential backoff on HTTP 429.\n",
+        "boilerplate overview line padding-padding\n".repeat(250)
+    );
+    let uri = retain_full_text_unconditionally(&ctx, &doc).expect("retain");
+    let budget = page_byte_budget(ctx.result_budget_bytes());
+    let filtered = crate::tools::intent_filter::filter_output_by_intent(
+        &doc,
+        "Retry-After exponential backoff 429",
+        budget,
+        Some(&uri),
+    );
+    assert_eq!(filtered.tier, crate::tools::IntentMatchTier::Bm25);
+    assert!(filtered.content.contains("Retry-After"));
+    assert!(filtered.content.contains(&uri));
+    assert!(filtered.content.len() <= budget);
+
+    let bm25 = crate::tools::artifact_view::bm25_search(
+        &ctx,
+        "aster://tool-output/web_fetch",
+        "HTTP 429 backoff",
+        Some(3),
+        Some(2),
+    );
+    assert!(bm25.success, "{}", bm25.content);
+    assert!(bm25.content.contains(&uri), "{}", bm25.content);
+    assert!(bm25.content.contains("Retry-After"), "{}", bm25.content);
+}

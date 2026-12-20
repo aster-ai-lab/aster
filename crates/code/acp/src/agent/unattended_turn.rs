@@ -136,6 +136,7 @@ impl AsterCodeAgent {
                     result.map_err(|_| ExecutionDeadline)?.context("bind the task goal")?
                 }
             };
+            self.emit_goal_plan(session_id, session, true).await;
             Some(tick)
         } else {
             None
@@ -254,18 +255,27 @@ impl AsterCodeAgent {
                 let next = tokio::select! {
                     biased;
                     _ = self.wait_for_turn_cancel(session_id.0.as_ref(), generation) => {
+                        self.emit_goal_plan(session_id, session, false).await;
                         return Ok(Some(Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))));
                     }
-                    _ = tokio::time::sleep(remaining()) => return Err(ExecutionDeadline.into()),
+                    _ = tokio::time::sleep(remaining()) => {
+                        self.emit_goal_plan(session_id, session, false).await;
+                        return Err(ExecutionDeadline.into());
+                    }
                     next = crate::goal::bound_goal_step(session) => next.context("next goal slice")?,
                 };
                 match next {
                     crate::goal::BoundGoalStep::Advance(tick) => {
+                        self.emit_goal_plan(session_id, session, true).await;
                         goal_tick = Some(tick);
                         continue;
                     }
-                    crate::goal::BoundGoalStep::Finished => return Ok(None),
+                    crate::goal::BoundGoalStep::Finished => {
+                        self.emit_goal_plan(session_id, session, false).await;
+                        return Ok(None);
+                    }
                     crate::goal::BoundGoalStep::Stopped(reason) => {
+                        self.emit_goal_plan(session_id, session, false).await;
                         return Err(crate::goal::GoalContinuationStopped(reason).into());
                     }
                 }

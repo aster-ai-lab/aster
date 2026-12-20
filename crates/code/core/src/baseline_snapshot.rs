@@ -93,9 +93,57 @@ fn record_session_state_dir(sanitized_session: &str, state_dir: &Path) {
     }
 }
 
+fn is_git_workspace(workspace: &Path) -> bool {
+    let probe = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    probe.ancestors().any(|dir| dir.join(".git").exists())
+}
+
+/// Record the workspace state directory for `session_id` so subsequent
+/// compactions without an explicit workspace parameter (e.g. after resume)
+/// still locate persisted first-edit baselines on disk.
+pub(crate) fn register_session_workspace(session_id: &str, workspace: &Path) {
+    if let Some(sanitized) = sanitize_session_id(session_id) {
+        let state_dir = crate::state_root::workspace_state_dir(workspace);
+        record_session_state_dir(&sanitized, &state_dir);
+    }
+}
+
+/// Record that `target` did not exist before this session created it, so later
+/// `edit`/`write`/`patch` calls to the same path never mistake the model's
+/// first draft for a pre-session original baseline.
+pub(crate) fn record_created_file(session_id: Option<&str>, workspace: &Path, target: &Path) {
+    let Some(sanitized_session) = session_id.and_then(sanitize_session_id) else {
+        return;
+    };
+    if is_git_workspace(workspace) {
+        return;
+    }
+    let Some(rel_key) = relative_key(workspace, target) else {
+        return;
+    };
+    let state_dir = crate::state_root::workspace_state_dir(workspace);
+    record_session_state_dir(&sanitized_session, &state_dir);
+    let session_dir = state_dir.join("baselines").join(&sanitized_session);
+    let key = key_filename(&rel_key);
+    let snapshot_path = session_dir.join(&key);
+    if snapshot_path.is_file() {
+        return;
+    }
+    let marker_path = session_dir.join(format!("{key}.created"));
+    if marker_path.is_file() {
+        return;
+    }
+    if fs::create_dir_all(&session_dir).is_ok() {
+        let _ = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker_path);
+    }
+}
+
 /// Capture an immutable first-edit baseline snapshot of `target` when
-/// `workspace` is not a Git repository and `target` is an existing regular
-/// non-symlink file within [`MAX_BASELINE_BYTES`].
+/// `workspace` is not inside a Git repository and `target` is an existing
+/// regular non-symlink file within [`MAX_BASELINE_BYTES`].
 ///
 /// Returns the snapshot path if captured or already present; returns `None`
 /// without failing the caller when skipped (Git repo, newly created file,
@@ -106,7 +154,7 @@ pub(crate) fn capture_first_edit_baseline(
     target: &Path,
 ) -> Option<PathBuf> {
     let sanitized_session = sanitize_session_id(session_id?)?;
-    if workspace.join(".git").exists() {
+    if is_git_workspace(workspace) {
         return None;
     }
     let rel_key = relative_key(workspace, target)?;
@@ -118,7 +166,12 @@ pub(crate) fn capture_first_edit_baseline(
     let state_dir = crate::state_root::workspace_state_dir(workspace);
     record_session_state_dir(&sanitized_session, &state_dir);
     let session_dir = state_dir.join("baselines").join(&sanitized_session);
-    let snapshot_path = session_dir.join(key_filename(&rel_key));
+    let key = key_filename(&rel_key);
+    let marker_path = session_dir.join(format!("{key}.created"));
+    if marker_path.is_file() {
+        return None;
+    }
+    let snapshot_path = session_dir.join(&key);
     if snapshot_path.is_file() {
         return Some(snapshot_path);
     }
@@ -127,6 +180,12 @@ pub(crate) fn capture_first_edit_baseline(
     let existing_count = fs::read_dir(&session_dir)
         .ok()?
         .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| !name.ends_with(".created"))
+        })
         .count();
     if existing_count >= MAX_BASELINES_PER_SESSION {
         return None;
@@ -160,17 +219,28 @@ pub(crate) fn capture_first_edit_baseline(
     }
 }
 
-/// Look up an existing baseline snapshot for `(session_id, rel_path)` so
-/// compaction can project its read-only path into `## Session file changes`.
-pub(crate) fn lookup_baseline_file(session_id: &str, rel_path: &str) -> Option<PathBuf> {
+/// Look up an existing baseline snapshot for `(session_id, rel_path)` using
+/// an optional workspace root first (surviving process restarts without
+/// relying on process-local memory), falling back to registered state roots.
+pub(crate) fn lookup_baseline_file_for_workspace(
+    workspace: Option<&Path>,
+    session_id: &str,
+    rel_path: &str,
+) -> Option<PathBuf> {
     let sanitized_session = sanitize_session_id(session_id)?;
     let normalized = normalize_rel_key(Path::new(rel_path))?;
     let filename = key_filename(&normalized);
 
     let mut candidate_roots = Vec::new();
+    if let Some(workspace) = workspace {
+        let root = crate::state_root::workspace_state_dir(workspace);
+        candidate_roots.push(root);
+    }
     if let Ok(map) = session_registry().lock() {
         if let Some(root) = map.get(&sanitized_session) {
-            candidate_roots.push(root.clone());
+            if !candidate_roots.contains(root) {
+                candidate_roots.push(root.clone());
+            }
         }
     }
     if let Some(override_root) = crate::state_root::state_root_override() {
@@ -181,16 +251,35 @@ pub(crate) fn lookup_baseline_file(session_id: &str, rel_path: &str) -> Option<P
     }
 
     for state_dir in candidate_roots {
-        let candidate = state_dir
-            .join("baselines")
-            .join(&sanitized_session)
-            .join(&filename);
+        let session_dir = state_dir.join("baselines").join(&sanitized_session);
+        if session_dir.join(format!("{filename}.created")).is_file() {
+            return None;
+        }
+        let candidate = session_dir.join(&filename);
         if candidate.is_file() {
             return Some(candidate);
         }
     }
     None
 }
+
+/// Look up an existing baseline snapshot for `(session_id, rel_path)` so
+/// compaction can project its read-only path into `## Session file changes`.
+#[cfg(test)]
+pub(crate) fn lookup_baseline_file(session_id: &str, rel_path: &str) -> Option<PathBuf> {
+    lookup_baseline_file_for_workspace(None, session_id, rel_path)
+}
+
+#[cfg(test)]
+pub(crate) fn clear_session_registry_for_test() {
+    if let Ok(mut map) = session_registry().lock() {
+        map.clear();
+    }
+}
+
+#[cfg(test)]
+#[path = "baseline_snapshot_formal_verification.rs"]
+mod formal_verification;
 
 #[cfg(test)]
 mod tests {
@@ -218,18 +307,40 @@ mod tests {
         let looked_up = lookup_baseline_file(&session_id, "src/模块 1.py")
             .expect("compaction lookup finds persisted baseline");
         assert_eq!(looked_up, first);
+
+        // Simulate a cold process restart by clearing the in-memory registry:
+        // workspace-anchored lookup must still locate the immutable snapshot on disk.
+        clear_session_registry_for_test();
+        let after_restart = lookup_baseline_file_for_workspace(
+            Some(workspace.path()),
+            &session_id,
+            "src/模块 1.py",
+        )
+        .expect("workspace-anchored lookup survives cold restart");
+        assert_eq!(after_restart, first);
+        assert_eq!(
+            fs::read_to_string(&after_restart).unwrap(),
+            "original = 1\n"
+        );
     }
 
     #[test]
-    fn git_workspace_skips_redundant_baseline_snapshot() {
+    fn git_workspace_and_nested_subdir_skip_redundant_baseline_snapshot() {
         let workspace = tempfile::tempdir().unwrap();
         fs::create_dir_all(workspace.path().join(".git")).unwrap();
         let target = workspace.path().join("lib.rs");
         fs::write(&target, "fn v1() {}\n").unwrap();
+        let nested_ws = workspace.path().join("crates/sub");
+        fs::create_dir_all(&nested_ws).unwrap();
+        let nested_target = nested_ws.join("mod.rs");
+        fs::write(&nested_target, "fn v2() {}\n").unwrap();
 
         let session_id = format!("baseline-git-{}", uuid::Uuid::new_v4());
         assert!(
             capture_first_edit_baseline(Some(&session_id), workspace.path(), &target).is_none()
+        );
+        assert!(
+            capture_first_edit_baseline(Some(&session_id), &nested_ws, &nested_target).is_none()
         );
     }
 

@@ -19,7 +19,7 @@ const FUZZY_SCAN_STOPPED: &str =
     "fuzzy scan stopped before the workspace was finished; later files were not read.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FuzzyHit {
+pub(crate) struct FuzzyHit {
     pub score: i32,
 }
 
@@ -40,7 +40,7 @@ pub(super) fn grep_is_empty(content: &str, matching_lines: Option<u64>) -> bool 
 }
 
 /// Best in-limit fuzzy hit of `needle` inside `line`.
-pub(super) fn find_fuzzy(needle: &str, line: &str, case_insensitive: bool) -> Option<FuzzyHit> {
+pub(crate) fn find_fuzzy(needle: &str, line: &str, case_insensitive: bool) -> Option<FuzzyHit> {
     if !case_insensitive {
         let needle_lower = needle.to_ascii_lowercase();
         let line_lower = line.to_ascii_lowercase();

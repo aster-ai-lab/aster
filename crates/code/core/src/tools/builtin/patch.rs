@@ -593,6 +593,12 @@ impl Tool for PatchTool {
             )));
         }
 
+        let baseline_file = crate::baseline_snapshot::capture_first_edit_baseline(
+            ctx.session_id.as_deref(),
+            &ctx.workspace,
+            &ctx.workspace.join(workspace_path.as_str()),
+        );
+
         match ctx
             .workspace_services
             .write_for_edit(&workspace_path, &final_content, version.as_deref())
@@ -603,6 +609,12 @@ impl Tool for PatchTool {
                 metadata.insert("file_path".to_string(), serde_json::json!(file_path));
                 metadata.insert("before".to_string(), serde_json::json!(content));
                 metadata.insert("after".to_string(), serde_json::json!(final_content));
+                if let Some(path) = baseline_file {
+                    metadata.insert(
+                        "baseline_file".to_string(),
+                        serde_json::json!(path.to_string_lossy()),
+                    );
+                }
                 Ok(ToolOutput::success(format!(
                     "Applied {} hunk(s) to {}",
                     hunks.len(),
@@ -862,8 +874,13 @@ impl PatchTool {
                 )));
             }
         }
-        let mut written: Vec<&StagedPatch> = Vec::new();
+        let mut written: Vec<(&StagedPatch, Option<std::path::PathBuf>)> = Vec::new();
         for patch in &staged {
+            let baseline_file = crate::baseline_snapshot::capture_first_edit_baseline(
+                ctx.session_id.as_deref(),
+                &ctx.workspace,
+                &ctx.workspace.join(patch.workspace_path.as_str()),
+            );
             match ctx
                 .workspace_services
                 .write_for_edit(
@@ -873,10 +890,11 @@ impl PatchTool {
                 )
                 .await
             {
-                Ok(_) => written.push(patch),
+                Ok(_) => written.push((patch, baseline_file)),
                 Err(e) => {
                     let typed = crate::tools::ToolErrorKind::from_workspace_error(&e);
-                    let applied: Vec<&str> = written.iter().map(|p| p.file_path.as_str()).collect();
+                    let applied: Vec<&str> =
+                        written.iter().map(|(p, _)| p.file_path.as_str()).collect();
                     let code = if matches!(e, WorkspaceError::VersionConflict(_)) {
                         PatchFailureCode::VersionConflict
                     } else {
@@ -905,13 +923,22 @@ impl PatchTool {
         let mut metadata = serde_json::Map::new();
         metadata.insert(
             "files".to_string(),
-            serde_json::json!(staged
+            serde_json::json!(written
                 .iter()
-                .map(|p| serde_json::json!({
-                    "file_path": p.file_path,
-                    "before": p.before,
-                    "after": p.after,
-                }))
+                .map(|(p, baseline)| {
+                    let mut entry = serde_json::json!({
+                        "file_path": p.file_path,
+                        "before": p.before,
+                        "after": p.after,
+                    });
+                    if let (Some(obj), Some(path)) = (entry.as_object_mut(), baseline) {
+                        obj.insert(
+                            "baseline_file".to_string(),
+                            serde_json::json!(path.to_string_lossy()),
+                        );
+                    }
+                    entry
+                })
                 .collect::<Vec<_>>()),
         );
         let hunks_total: usize = entries.len();

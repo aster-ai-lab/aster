@@ -316,6 +316,10 @@ fn finish_agent_session(
         auto_compact_threshold: opts
             .auto_compact_threshold
             .unwrap_or(crate::store::DEFAULT_AUTO_COMPACT_THRESHOLD),
+        compaction_mode: opts.compaction_mode,
+        deterministic_snapshot_max_bytes: opts
+            .deterministic_snapshot_max_bytes
+            .unwrap_or(crate::compaction::DEFAULT_DETERMINISTIC_SNAPSHOT_MAX_BYTES),
         max_context_tokens: resolved.limits.max_context_tokens,
         memory: memory.clone(),
         continuation_enabled: opts

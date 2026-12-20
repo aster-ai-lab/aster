@@ -51,6 +51,7 @@ pub(crate) use checkpoints::{
 };
 #[cfg(test)]
 use compaction::compact_handoff;
+pub(crate) use compaction::workspace_history_for_workspace;
 use compaction::{bounded_summary, SessionCompact, UsageStamp};
 pub(crate) use effect_reconciled::append_effect_reconciled;
 pub use effect_reconciled::EffectReconciliationReport;
@@ -2114,6 +2115,7 @@ impl FactRun {
             inner: Arc::new(completion),
             prompt_tokens: Arc::clone(&prompt_tokens),
         });
+        crate::baseline_snapshot::register_session_workspace(session_id, workspace);
         let compactor = Arc::new(SessionCompact {
             client: Arc::clone(&client),
             history: (Arc::clone(&shared_log), thread.clone()),

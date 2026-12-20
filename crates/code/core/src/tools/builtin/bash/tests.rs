@@ -3532,3 +3532,109 @@ async fn cancelled_command_with_zero_exit_code_records_settled_effective_exit_co
         "cancelled command with exit_code=0 must match normalized tool_output_exit_code so cancellation stays settled"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn git_witness_skips_shim_when_path_has_no_real_git() {
+    let temp = tempfile::tempdir().unwrap();
+    let empty_bin = tempfile::tempdir().unwrap();
+    let mut env = HashMap::new();
+    env.insert("PATH".to_string(), empty_bin.path().display().to_string());
+    let ctx = ToolContext::new(temp.path().to_path_buf()).with_command_env(Arc::new(env));
+
+    let span = CommandSpan::begin_for_context(&ctx).await;
+    assert!(
+        span.witness.is_none(),
+        "must not install command-git-witness shim when PATH has no real git executable"
+    );
+    let merged = span.env(ctx.command_env.clone()).unwrap();
+    assert!(!merged.contains_key("ASTER_GIT_REAL_PATH"));
+    assert!(!merged.contains_key("ASTER_GIT_WITNESS"));
+    assert!(
+        !merged["PATH"].contains("command-git-witness-"),
+        "PATH must not gain a bogus git witness dir: {}",
+        merged["PATH"]
+    );
+
+    // Executing a shell command with a PATH that has sh/bash but no `git`
+    // must not make `command -v git` succeed or leak an internal witness path.
+    let no_git_bin = tempfile::tempdir().unwrap();
+    for shell in ["sh", "bash"] {
+        for candidate in [format!("/bin/{shell}"), format!("/usr/bin/{shell}")] {
+            let src = std::path::Path::new(&candidate);
+            if src.is_file() {
+                let dst = no_git_bin.path().join(shell);
+                if !dst.exists() {
+                    std::os::unix::fs::symlink(src, &dst).unwrap();
+                }
+                break;
+            }
+        }
+    }
+    let mut run_env = HashMap::new();
+    run_env.insert("PATH".to_string(), no_git_bin.path().display().to_string());
+    let run_ctx = ToolContext::new(temp.path().to_path_buf()).with_command_env(Arc::new(run_env));
+    let output = BashTool
+        .execute(
+            &escalated_args(
+                "if command -v git >/dev/null 2>&1; then echo FOUND:$(command -v git); else echo NO_GIT; fi; git status 2>&1 || true",
+            ),
+            &run_ctx,
+        )
+        .await
+        .unwrap();
+    assert!(output.success, "{}", output.content);
+    assert!(
+        output.content.contains("NO_GIT"),
+        "command -v git must fail when no real git exists: {}",
+        output.content
+    );
+    assert!(
+        !output.content.contains("command-git-witness"),
+        "must never leak command-git-witness path: {}",
+        output.content
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn git_witness_installs_when_real_git_exists_and_ignores_witness_dirs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let fake_bin = tempfile::tempdir().unwrap();
+    let fake_git = fake_bin.path().join("git");
+    std::fs::write(&fake_git, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // A witness-only PATH entry must not fool `has_real_git_on_path`.
+    let bogus_witness = temp.path().join("command-git-witness-999-1").join("bin");
+    std::fs::create_dir_all(&bogus_witness).unwrap();
+    let bogus_git = bogus_witness.join("git");
+    std::fs::write(&bogus_git, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&bogus_git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!has_real_git_on_path(Some(bogus_witness.as_os_str())));
+
+    let mut env = HashMap::new();
+    env.insert("PATH".to_string(), fake_bin.path().display().to_string());
+    let ctx = ToolContext::new(temp.path().to_path_buf()).with_command_env(Arc::new(env));
+
+    let span = CommandSpan::begin_for_context(&ctx).await;
+    assert!(
+        span.witness.is_some(),
+        "must install git witness when a real git executable exists on PATH"
+    );
+    let merged = span.env(ctx.command_env.clone()).unwrap();
+    assert!(merged["PATH"].contains("/command-git-witness-"));
+    assert_eq!(
+        merged.get("ASTER_GIT_REAL_PATH").map(String::as_str),
+        Some(fake_bin.path().to_string_lossy().as_ref())
+    );
+
+    // If a custom command env overrides PATH to omit git, `apply` must skip
+    // prepending the witness shim.
+    let no_git_env = Arc::new(HashMap::from([("PATH".to_string(), String::new())]));
+    let untouched = span.env(Some(no_git_env)).unwrap();
+    assert!(!untouched.contains_key("ASTER_GIT_WITNESS"));
+    assert_eq!(untouched["PATH"], "");
+}

@@ -401,13 +401,23 @@ impl crate::agent::TurnEngine {
         {
             Ok(response) => response,
             Err(e) => {
-                tracing::warn!(error = %e, "LLM memory extraction failed");
+                let cancelled = effective_cancel.is_cancelled()
+                    || ticket_cancel.is_cancelled()
+                    || matches!(
+                        e.downcast_ref::<crate::llm::http::HttpClientError>(),
+                        Some(crate::llm::http::HttpClientError::Cancelled { .. })
+                    );
+                if cancelled {
+                    tracing::debug!(error = %e, "LLM memory extraction cancelled");
+                } else {
+                    tracing::warn!(error = %e, "LLM memory extraction failed");
+                }
                 let refusal = if matches!(
                     e.downcast_ref::<crate::error::CodeError>(),
                     Some(crate::error::CodeError::BudgetExhausted { .. })
                 ) {
                     MemoryRetentionRefusalV1::BudgetDenied
-                } else if effective_cancel.is_cancelled() || ticket_cancel.is_cancelled() {
+                } else if cancelled {
                     MemoryRetentionRefusalV1::Cancelled
                 } else {
                     MemoryRetentionRefusalV1::ProviderFailed

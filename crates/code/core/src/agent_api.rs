@@ -507,6 +507,13 @@ pub struct SessionOptions {
     /// Context usage percentage threshold for auto-compaction (0.0 - 1.0).
     /// Default: 0.80 (80%).
     pub auto_compact_threshold: Option<f32>,
+    /// Compaction strategy (`llm` default or `deterministic_snapshot` for zero-LLM snapshots).
+    pub compaction_mode: crate::compaction::CompactionModeV1,
+    /// Optional byte budget for deterministic PreCompact snapshot bodies (default: 2048).
+    pub deterministic_snapshot_max_bytes: Option<usize>,
+    pub(crate) compaction_mode_explicit: bool,
+    pub(crate) compaction_from_acl: bool,
+    pub(crate) snapshot_budget_from_acl: bool,
     /// Model context window used for automatic compaction accounting.
     ///
     /// When omitted, the configured model's declared context limit is used,

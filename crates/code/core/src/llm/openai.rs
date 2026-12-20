@@ -659,7 +659,14 @@ impl OpenAiClient {
                                 }
                             }
                             Err(e) => {
-                                tracing::error!("HTTP error: {e:?}");
+                                if matches!(
+                                    e.downcast_ref::<crate::llm::http::HttpClientError>(),
+                                    Some(crate::llm::http::HttpClientError::Cancelled { .. })
+                                ) {
+                                    tracing::debug!("HTTP request cancelled: {e:?}");
+                                } else {
+                                    tracing::error!("HTTP error: {e:?}");
+                                }
                                 reset_budget.classify_transport_error(e, &self.retry_config, None)
                             }
                         }

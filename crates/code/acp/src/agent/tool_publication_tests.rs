@@ -55,7 +55,8 @@ fn workspace_wiki_results_keep_complete_structured_hits_past_the_acp_preview_lim
         "passage":"Evidence paragraph.\n\n".repeat(60)
     })).collect::<Vec<_>>()})
     .to_string();
-    let preview = serde_json::to_value(tool_call_content("search_wiki", None, &output)).unwrap();
+    let preview =
+        serde_json::to_value(tool_call_content("search_wiki", None, &output, true)).unwrap();
     assert!(serde_json::from_str::<serde_json::Value>(
         preview[0]["content"]["text"].as_str().unwrap()
     )
@@ -81,7 +82,8 @@ fn validated_publication_survives_an_invalid_truncated_json_preview() {
         "validated":true, "readback":"cell data ".repeat(1000), "readback_truncated":true
     });
     let text = metadata.to_string();
-    let contents = serde_json::to_value(tool_call_content("office_file", None, &text)).unwrap();
+    let contents =
+        serde_json::to_value(tool_call_content("office_file", None, &text, true)).unwrap();
     let preview = contents[0]["content"]["text"].as_str().unwrap();
     assert!(serde_json::from_str::<serde_json::Value>(preview).is_err());
     let publication = tool_publication_output("office_file", Some(&metadata), 0).unwrap();

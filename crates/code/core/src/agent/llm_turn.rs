@@ -619,11 +619,17 @@ impl crate::agent::TurnEngine {
             return true;
         }
         let percent_before = used as f32 / max as f32;
+        let snapshot_budget = crate::compaction::DeterministicSnapshotBudget::new(
+            self.config.deterministic_snapshot_max_bytes,
+        )
+        .unwrap_or_default();
         let compaction_budget = crate::compaction::CompactionBudget::for_auto_compaction(
             max,
             threshold,
             fixed_prompt_tokens,
-        );
+        )
+        .with_mode(self.config.compaction_mode)
+        .with_snapshot_budget(snapshot_budget);
 
         tracing::info!(
             used_tokens = used,
@@ -671,15 +677,30 @@ impl crate::agent::TurnEngine {
                         artifacts.as_ref(),
                         &state.messages,
                     ).await?;
-                    crate::compaction::compact_messages(
-                        session_id.unwrap_or(""),
-                        &state.messages,
-                        &compaction_client,
-                        compaction_budget,
-                        None,
-                        self.config.durable_source.as_ref(),
-                        original,
-                    ).await
+                    if compaction_budget.mode()
+                        == crate::compaction::CompactionModeV1::DeterministicSnapshot
+                    {
+                        crate::compaction::compact_messages_deterministic(
+                            session_id.unwrap_or(""),
+                            &state.messages,
+                            compaction_budget,
+                            None,
+                            self.config.durable_source.as_ref(),
+                            original,
+                        )
+                        .await
+                    } else {
+                        crate::compaction::compact_messages(
+                            session_id.unwrap_or(""),
+                            &state.messages,
+                            &compaction_client,
+                            compaction_budget,
+                            None,
+                            self.config.durable_source.as_ref(),
+                            original,
+                        )
+                        .await
+                    }
                 },
             ) => {
                 match result {
