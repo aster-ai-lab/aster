@@ -266,3 +266,37 @@ fn unrepresentable_or_ambiguous_forms_are_rejected_before_opening_ui() {
     }
     assert!(compile(&"x".repeat(65_537), "Details").is_err());
 }
+
+#[test]
+fn form_request_accepts_optional_meta_and_rejects_unknown_fields() {
+    let with_meta = json!({
+        "sessionId": "session-1",
+        "formId": "form-1",
+        "prompt": "Answer",
+        "format": "json-render",
+        "spec": FORM,
+        "_meta": {
+            "aster/confirmationTimeout": {
+                "timeoutSecs": 1800,
+                "neverExpires": false
+            }
+        }
+    });
+    assert!(
+        serde_json::from_value::<Request>(with_meta).is_ok(),
+        "form request must admit optional _meta"
+    );
+
+    let with_unknown = json!({
+        "sessionId": "session-1",
+        "formId": "form-1",
+        "prompt": "Answer",
+        "format": "json-render",
+        "spec": FORM,
+        "unexpectedField": true
+    });
+    assert!(
+        serde_json::from_value::<Request>(with_unknown).is_err(),
+        "unknown fields outside _meta must still fail closed"
+    );
+}

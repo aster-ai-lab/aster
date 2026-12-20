@@ -29,6 +29,7 @@ Queried `gh api "repos/aster-ai-lab/aster/issues?state=open&per_page=100"` on 20
 - **`acp/meta.rs`**: Added `CONFIRMATION_TIMEOUT_META_KEY`, `CONFIRMATION_TIMED_OUT_META_KEY`, and typed `ConfirmationTimedOutMeta` parsed into `NotificationMeta`.
 - **`views/permission_view.rs`** & **`app/acp_handler/permissions.rs`**: Parsed `_meta["aster/confirmationTimeout"]` into `PermissionTimeoutState` and rendered live remaining time (`[30m left]`, `[45s left]`, `[no timeout]`) on the permission card title row. Fixed title-row badge reservation (with a 16-column minimum title guard) so long file-path titles no longer push risk and countdown badges off-screen.
 - **`app/dispatch/permissions.rs`** & **`app/acp_handler/mod.rs`**: Added `expire_permission_by_tool_call_id`, wired into live `SessionNotification` handling, to selectively evict only the timed-out prompt from `permission_queue`, preserve other queued prompts, restore the stashed composer/pane when the queue empties, and record a clear system notice explaining the timeout cause and continue/retry path.
+- **`app/acp_handler/form.rs`** & **`app/acp_handler/form/tests.rs`**: Admitted optional `_meta` on `_aster/form/request` while preserving `#[serde(deny_unknown_fields)]` for all other unknown fields so native TUI forms seamlessly accept `_meta["aster/confirmationTimeout"]`.
 
 ## Verification Evidence
 
@@ -60,6 +61,9 @@ Queried `gh api "repos/aster-ai-lab/aster/issues?state=open&per_page=100"` on 20
    - Result: `2 passed; 0 failed` (9.96s):
      - `shipped_tui_permission_reject_and_cancel_skip_the_side_effect ... ok`
      - `shipped_tui_permission_timeout_evicts_prompt_and_explains_cause ... ok` (verified live countdown badge on long file-path title, automatic eviction after 2s `ASTER_PERMISSION_ASK_TIMEOUT_SECS=2`, visible `timed out after 2 seconds` notice, and `side-effect.txt` never written).
+   - Native form `_meta` compatibility follow-up:
+     - `cargo test --locked -p aster-pager --lib -- acp_handler::form::tests` -> `5 passed; 0 failed; 0 ignored` (0.40s).
+     - `cargo test --locked -p aster-acp --test shipped_tui_e2e -- shipped_native_form_submit_cancel_and_reject shipped_tui_permission_timeout_evicts_prompt_and_explains_cause --nocapture` -> `2 passed; 0 failed` (12.90s).
 
 ### Formal Verification (TLA+ / TLC 1.7.4)
 - Spec: `docs/evidence/code/2026-12-20-confirmation-timeout/ConfirmationTimeoutLifecycle.tla` + `.cfg`

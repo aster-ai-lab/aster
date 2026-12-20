@@ -15,6 +15,8 @@ struct Request {
     prompt: String,
     spec: String,
     format: String,
+    #[serde(rename = "_meta", default)]
+    _meta: Option<Map<String, Value>>,
 }
 
 pub(super) fn handle_form_request(
