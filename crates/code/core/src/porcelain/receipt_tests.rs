@@ -1422,20 +1422,20 @@ async fn nongit_watch_skips_cargo_target_and_cache_dirs_while_tracking_plain_tar
 #[tokio::test]
 async fn non_git_watch_ignores_tool_backup_byproducts_while_keeping_user_bak_files() {
     let root = tempfile::tempdir().unwrap();
-    fs::write(root.path().join("model.FCStd"), b"v1").unwrap();
+    std::fs::write(root.path().join("model.FCStd"), b"v1").unwrap();
 
     let watch = Watch::start(root.path()).await;
 
-    fs::write(root.path().join("model.FCStd"), b"v2").unwrap();
-    fs::write(root.path().join("user_backup.bak"), b"keep").unwrap();
-    fs::write(root.path().join("spring_clip.FCBak"), b"cad-backup").unwrap();
-    fs::write(root.path().join("spring_clip.FCBak1"), b"cad-backup-1").unwrap();
-    fs::write(root.path().join("helper.pyc"), b"pyc").unwrap();
-    fs::write(root.path().join("helper.pyo"), b"pyo").unwrap();
-    fs::write(root.path().join(".DS_Store"), b"finder").unwrap();
-    fs::write(root.path().join(".script.py.swp"), b"vim").unwrap();
-    fs::write(root.path().join(".script.py.swo"), b"vim2").unwrap();
-    fs::write(root.path().join("notes.txt~"), b"tilde").unwrap();
+    std::fs::write(root.path().join("model.FCStd"), b"v2").unwrap();
+    std::fs::write(root.path().join("user_backup.bak"), b"keep").unwrap();
+    std::fs::write(root.path().join("spring_clip.FCBak"), b"cad-backup").unwrap();
+    std::fs::write(root.path().join("spring_clip.FCBak1"), b"cad-backup-1").unwrap();
+    std::fs::write(root.path().join("helper.pyc"), b"pyc").unwrap();
+    std::fs::write(root.path().join("helper.pyo"), b"pyo").unwrap();
+    std::fs::write(root.path().join(".DS_Store"), b"finder").unwrap();
+    std::fs::write(root.path().join(".script.py.swp"), b"vim").unwrap();
+    std::fs::write(root.path().join(".script.py.swo"), b"vim2").unwrap();
+    std::fs::write(root.path().join("notes.txt~"), b"tilde").unwrap();
 
     let effects = watch.finish_effects_with_revision(root.path(), false).await;
     let paths: Vec<&str> = effects.changes.iter().map(|c| c.path.as_str()).collect();

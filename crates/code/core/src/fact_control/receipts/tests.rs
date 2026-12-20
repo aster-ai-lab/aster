@@ -1485,7 +1485,8 @@ async fn repeated_compaction_retains_first_observed_identity_without_git() {
         assert_eq!(summary.matches("解析 src/main.rs").count(), 1);
         assert!(summary.contains(&crate::content_digest::sha256_hex("original")));
         assert!(summary.contains(&crate::content_digest::sha256_hex(after)));
-        assert!(summary.contains(&baseline.to_string_lossy().into_owned()));
+        let encoded_baseline = serde_json::to_string(&baseline.to_string_lossy()).unwrap();
+        assert!(summary.contains(&encoded_baseline));
         assert_eq!(std::fs::read_to_string(&baseline).unwrap(), "original");
         log.append(
             &session_id,
