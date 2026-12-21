@@ -5,8 +5,9 @@
 All 15 open items in `aster-ai-lab/aster` (10 open issues + 5 open PRs) plus the linked submodule PR `aster-ai-lab/studio#24` have been analyzed, implemented/ported/dispositioned, verified with unit tests, end-to-end tests, and exhaustive TLA+ formal verification (TLC 1.7.4 + planted-mutant non-vacuity checks), and pushed to `main`.
 
 - `aster-ai-lab/desktop` (`apps/desktop` `main`): `e434e04c4380f3674020e032820f3bac055daecf`
-- `aster-ai-lab/studio` (`apps/studio` `main`, PR #24 merged): `fb9d2e8c6795931d0bbd9de1ac3f653b1913d34a`
+- `aster-ai-lab/studio` (`apps/studio` `main`, PR #24 merged + lockfile synced): `4972a2260f6bdcb771cc28e1d1c1a484e5982198`
 - `aster-ai-lab/aster` (`main`, `#394`–`#401` + PRs): `c71d2448a11c0add9b07669f93272ec230c83f98`
+- `aster-ai-lab/aster` (`main`, `#402`–`#403`): `dd1b98981187015c162b4d9a9444e15735b0ef94`
 
 ## Summary of Changes
 
@@ -55,6 +56,10 @@ Host: macOS (`Darwin`, `arm64`), `rustc 1.97.1`, Node/pnpm/Vitest 5.1.2, Chromiu
 - `cargo test --locked -p aster-core --lib harness_loop::tests`: **45 passed, 0 failed** (#403)
 - `cargo test --locked -p aster-acp --lib agent::engineering_tests`: **5 passed, 0 failed, 1 ignored** (#402, #403)
 - `cargo test --locked -p aster-acp --lib agent::session_setup_tests`: **25 passed, 0 failed** (#402, #403)
+- `cargo test --locked -p aster-acp --lib agent::tests::only_a_learnable_bash_command_offers_allow_always_and_only_it_learns`: **1 passed, 0 failed** (#395 CI regression fix)
+- `cargo test --locked -p aster-acp --test shipped_tui_e2e shipped_tui_permission_ -- --test-threads=1`: **2 passed, 0 failed** (`shipped_tui_permission_reject_and_cancel_skip_the_side_effect` + `shipped_tui_permission_timeout_evicts_prompt_and_explains_cause`, real PTY E2E)
+- `cargo test --locked -p aster-acp --test approval_rules_stdio -- --test-threads=1`: **2 passed, 0 failed**
+- `apps/studio`: `pnpm install --frozen-lockfile`, `ASTER_TENANT_SLUG=aster STUDIO_RENDERER_DIST=.studio-package pnpm exec rsbuild build`, Studio launcher contracts, Studio perf/layout contracts (**9 test files, 183 passed**), motion contract (**56 CSS files, OK**), `python3 scripts/studio_land_guard.py check` (**clean**), `python3 tests/release_governance.py` (**20 tests OK**).
 - `cargo fmt --check -p aster-core` and `cargo clippy --locked -p aster-core --all-targets --no-deps`: passed with 0 errors and 0 warnings in all `#402`/`#403` touched files.
 
 ### Aster Desktop (`apps/desktop`)

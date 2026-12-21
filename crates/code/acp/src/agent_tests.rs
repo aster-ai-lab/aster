@@ -3639,19 +3639,48 @@ fn only_a_learnable_bash_command_offers_allow_always_and_only_it_learns() {
         ]
     );
     assert!(learnable.options[1].name.contains("`git status`"));
-    for (tool, command) in [("bash", "git status; rm -rf /"), ("write", "ls")] {
-        let request = tool_permission_request(
-            &session_id,
-            "tool-2",
-            tool,
-            &serde_json::json!({"command": command}),
-        );
+    let workspace_write = tool_permission_request(
+        &session_id,
+        "tool-write",
+        "write",
+        &serde_json::json!({"path": "notes.txt", "content": "ok"}),
+    );
+    assert_eq!(
+        workspace_write
+            .options
+            .iter()
+            .map(|option| option.kind)
+            .collect::<Vec<_>>(),
+        vec![
+            acp::PermissionOptionKind::AllowOnce,
+            acp::PermissionOptionKind::AllowAlways,
+            acp::PermissionOptionKind::RejectOnce,
+        ]
+    );
+    assert!(workspace_write.options[1]
+        .name
+        .contains("always allow `write` in this session"));
+    for (tool, args) in [
+        (
+            "bash",
+            serde_json::json!({"command": "git status; rm -rf /"}),
+        ),
+        (
+            "bash",
+            serde_json::json!({"command": "git status", "unsandboxed": true}),
+        ),
+        (
+            "webfetch",
+            serde_json::json!({"url": "https://example.com"}),
+        ),
+    ] {
+        let request = tool_permission_request(&session_id, "tool-2", tool, &args);
         assert!(
             request
                 .options
                 .iter()
                 .all(|option| option.kind != acp::PermissionOptionKind::AllowAlways),
-            "{tool} {command}"
+            "{tool} {args}"
         );
     }
     let answer = |id: &str| {

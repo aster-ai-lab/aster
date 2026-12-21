@@ -5289,6 +5289,10 @@ fn shipped_tui_permission_reject_and_cancel_skip_the_side_effect() {
     pty.enter();
     let reject_prompt = pty.wait_for("Yes, proceed", Duration::from_secs(25));
     assert!(
+        reject_prompt.contains("always allow"),
+        "session allow-always option missing for write\n{reject_prompt}"
+    );
+    assert!(
         reject_prompt.contains("No"),
         "reject option missing\n{reject_prompt}"
     );
@@ -5296,7 +5300,7 @@ fn shipped_tui_permission_reject_and_cancel_skip_the_side_effect() {
         !write_path.exists(),
         "write ran before the permission was rejected"
     );
-    pty.write_bytes(b"2");
+    pty.write_bytes(b"3");
     let rejected = pty.wait_for("denied", Duration::from_secs(25));
     assert!(
         !write_path.exists(),
