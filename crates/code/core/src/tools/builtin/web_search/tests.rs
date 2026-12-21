@@ -1746,6 +1746,36 @@ fn saved_notes_decide_whether_the_web_runs() {
     assert!(!claim_web_escalation(session, "林夏"));
 }
 
+#[test]
+fn saved_notes_empty_studio_replies_fall_through_to_web_search() {
+    for reply in [
+        serde_json::json!({
+            "sessionId": "test", "scope": "current", "query": "example",
+            "phase": "not-ready", "searched": 0, "pending": 0,
+            "complete": false, "nextCursor": null, "hits": []
+        }),
+        serde_json::json!({"phase": "published", "searched": 1, "hits": []}),
+    ] {
+        assert!(matches!(
+            local_first_outcome(&reply.to_string(), false),
+            LocalFirst::SearchWeb
+        ));
+    }
+}
+
+#[test]
+fn saved_notes_preserve_structured_hits_and_refuse_tool_errors() {
+    let reply = r#"{"phase":"published","hits":[{"passage":"local note"}]}"#;
+    assert!(matches!(
+        local_first_outcome(reply, false),
+        LocalFirst::Answer(text) if text == reply
+    ));
+    assert!(matches!(
+        local_first_outcome(r#"{"phase":"not-ready","hits":[]}"#, true),
+        LocalFirst::Stop(_)
+    ));
+}
+
 #[tokio::test]
 async fn web_search_returns_saved_notes_without_searching_the_web() {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));

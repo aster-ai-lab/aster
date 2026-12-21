@@ -290,6 +290,12 @@ pub(super) fn tool_permission_ask_with_timeout(
             format!("Yes, and don't ask again for `{rule}` in this workspace"),
             acp::PermissionOptionKind::AllowAlways,
         ));
+    } else if is_session_repeatable_tool(tool_name, boundary) {
+        options.push(acp::PermissionOption::new(
+            acp::PermissionOptionId::new("allow-always"),
+            format!("Yes, and always allow `{tool_name}` in this session"),
+            acp::PermissionOptionKind::AllowAlways,
+        ));
     }
     options.push(acp::PermissionOption::new(
         acp::PermissionOptionId::new("reject-once"),
@@ -321,6 +327,14 @@ pub(super) fn tool_permission_request(
         None,
         PermissionPosture::Default,
     )
+}
+
+fn is_session_repeatable_tool(tool_name: &str, boundary: ExecutionBoundary) -> bool {
+    matches!(boundary, ExecutionBoundary::Other)
+        && matches!(
+            tool_name,
+            "batch" | "write" | "edit" | "patch" | "office_file"
+        )
 }
 
 fn permission_title(tool_name: &str, boundary: ExecutionBoundary) -> String {
@@ -457,6 +471,31 @@ impl AsterCodeAgent {
             .unwrap_or_else(ConfirmationTimeout::from_env)
     }
 
+    async fn is_session_allowed_tool(&self, session_id: &acp::SessionId, tool_name: &str) -> bool {
+        let sessions = self.sessions.lock().await;
+        sessions.get(session_id.0.as_ref()).is_some_and(|live| {
+            let state = live
+                .permissions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.posture != PermissionPosture::Plan
+                && state.session_allowed_tools.contains(tool_name)
+        })
+    }
+
+    async fn record_session_allowed_tool(&self, session_id: &acp::SessionId, tool_name: &str) {
+        let sessions = self.sessions.lock().await;
+        if let Some(live) = sessions.get(session_id.0.as_ref()) {
+            let mut state = live
+                .permissions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.posture != PermissionPosture::Plan {
+                state.session_allowed_tools.insert(tool_name.to_string());
+            }
+        }
+    }
+
     /// Ask the ACP client (pager) whether a tool may run. Fail closed when no client is wired.
     /// A pager allow is a confirmation fact. Core still projects the admitted policy, and a deny is not executed.
     pub(super) async fn request_tool_permission(
@@ -474,6 +513,16 @@ impl AsterCodeAgent {
         }
         // A rule the user chose "don't ask again" for in this workspace
         // skips the round-trip; see approval_learning for what can match.
+        let boundary = ExecutionBoundary::from_tool(tool_name, args);
+        if is_session_repeatable_tool(tool_name, boundary)
+            && self.is_session_allowed_tool(session_id, tool_name).await
+        {
+            tracing::debug!(
+                tool = tool_name,
+                "tool call approved by session allow-always grant"
+            );
+            return ToolPermissionAnswer::Approved;
+        }
         let previously_approved = {
             let ws = workspace.to_path_buf();
             let tool = tool_name.to_string();
@@ -566,6 +615,13 @@ impl AsterCodeAgent {
                     let _ = aster_core::elicitation::cancel(&elicitation_id);
                 }
                 elicitation_guard.disarm();
+                if approved
+                    && permission_response_always(&response)
+                    && is_session_repeatable_tool(tool_name, boundary)
+                {
+                    self.record_session_allowed_tool(session_id, tool_name)
+                        .await;
+                }
                 if approved
                     && permission_response_always(&response)
                     && tool_name == "bash"
@@ -1111,6 +1167,48 @@ mod execution_boundary_tests {
                 .and_then(|meta| meta.get(CONFIRMATION_TIMEOUT_META_KEY)),
             Some(&json!({"timeoutSecs": null, "neverExpires": true}))
         );
+    }
+
+    #[test]
+    fn batch_and_workspace_mutations_offer_session_allow_always_while_escalated_bash_does_not() {
+        let session_id = acp::SessionId::new("s-batch-always");
+        for tool in ["batch", "write", "edit", "patch", "office_file"] {
+            let ask = tool_permission_ask(
+                &session_id,
+                "t-repeat",
+                tool,
+                &json!({"invocations": [{"tool": "write", "args": {"file_path": "a.txt", "content": "hi"}}]}),
+                None,
+                PermissionPosture::Default,
+            );
+            assert!(
+                ask.options.iter().any(|opt| {
+                    opt.option_id.0.as_ref() == "allow-always"
+                        && opt.kind == acp::PermissionOptionKind::AllowAlways
+                }),
+                "{tool} must offer allow-always option"
+            );
+        }
+        // Host escalation and network grants must never offer allow-always.
+        for args in [
+            json!({"command": "git status", "sandbox_permissions": "require_escalated"}),
+            json!({"command": "curl https://example.com", "sandbox_permissions": "request_network_grant"}),
+        ] {
+            let ask = tool_permission_ask(
+                &session_id,
+                "t-esc",
+                "bash",
+                &args,
+                None,
+                PermissionPosture::Auto,
+            );
+            assert!(
+                !ask.options
+                    .iter()
+                    .any(|opt| opt.kind == acp::PermissionOptionKind::AllowAlways),
+                "escalated/network bash must not offer allow-always: {args}"
+            );
+        }
     }
 
     fn permission_content_text(request: &acp::RequestPermissionRequest) -> String {

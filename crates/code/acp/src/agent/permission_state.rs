@@ -127,6 +127,8 @@ pub(super) struct SessionPermissions {
     pub(super) denies: Vec<String>,
     pub(super) client_rules: ClientPermissionRules,
     pub(super) confirmation_timeout: Option<permission_ask::ConfirmationTimeout>,
+    /// Repeatable workspace tools approved with "allow-always" for this session only.
+    pub(super) session_allowed_tools: std::collections::HashSet<String>,
     research_admission: bool,
 }
 
@@ -234,11 +236,17 @@ impl LiveSession {
             .permissions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session_allowed_tools = if posture == PermissionPosture::Plan {
+            std::collections::HashSet::new()
+        } else {
+            state.session_allowed_tools.clone()
+        };
         let mut next = SessionPermissions {
             posture,
             denies: state.denies.clone(),
             client_rules: state.client_rules.clone(),
             confirmation_timeout: state.confirmation_timeout,
+            session_allowed_tools,
             research_admission: state.research_admission,
             computer: state.computer,
         };

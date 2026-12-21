@@ -33,7 +33,7 @@ pub fn policy_for_posture(posture: &str) -> PermissionPolicy {
         "plan" => super::style_specialty::plan_permissions()
             .allow("ask_user")
             .allow("ask_user_form"),
-        "auto" => reads().allow_all(&["write", "edit", "patch", "office_file", "bash"]),
+        "auto" => reads().allow_all(&["write", "edit", "patch", "office_file", "bash", "batch"]),
         "yolo" => PermissionPolicy::new()
             .allow_yolo_lanes([SessionLane::Query, SessionLane::Execute])
             .allow("ask_user")

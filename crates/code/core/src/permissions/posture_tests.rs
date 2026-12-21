@@ -36,6 +36,13 @@ fn postures_separate_workspace_approval_from_host_execution() {
             policy.check("bash", &json!({"command":"cargo test"})),
             expected
         );
+        assert_eq!(
+            policy.check(
+                "batch",
+                &json!({"invocations":[{"tool":"write","args":{"file_path":"a.txt","content":"ok"}}]})
+            ),
+            expected
+        );
         assert_eq!(policy.allows_unsandboxed_execution(), posture == "yolo");
         assert_eq!(
             policy

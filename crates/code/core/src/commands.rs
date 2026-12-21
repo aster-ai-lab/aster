@@ -206,28 +206,36 @@ impl CommandRegistry {
 
     /// Check if input is a slash command.
     pub fn is_command(input: &str) -> bool {
-        input.trim_start().starts_with('/')
+        Self::command_parts(input).is_some()
+    }
+
+    fn command_parts(input: &str) -> Option<(&str, &str)> {
+        let text = input.trim().strip_prefix('/')?;
+        let (name, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        // A second separator in the command token denotes a path. Arguments
+        // can still contain paths and provider/model IDs.
+        (!name.contains('/')).then_some((name, args.trim()))
     }
 
     /// Parse and execute a slash command. Returns `None` if not a command.
     pub fn dispatch(&self, input: &str, ctx: &CommandContext) -> Option<CommandOutput> {
-        let trimmed = input.trim();
-        if !trimmed.starts_with('/') {
+        let text = input.trim().strip_prefix('/')?;
+        let (name, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        let args = args.trim();
+
+        if let Some(cmd) = self.commands.get(name) {
+            return Some(cmd.execute(args, ctx));
+        }
+
+        // An unregistered token containing another `/` (e.g. `/opt/homebrew/bin/python3:`
+        // or `/tmp/demo.py`) is a path or pasted error, not a slash command.
+        if name.is_empty() || name.contains('/') {
             return None;
         }
 
-        let without_slash = &trimmed[1..];
-        let (name, args) = match without_slash.split_once(char::is_whitespace) {
-            Some((n, a)) => (n, a.trim()),
-            None => (without_slash, ""),
-        };
-
-        match self.commands.get(name) {
-            Some(cmd) => Some(cmd.execute(args, ctx)),
-            None => Some(CommandOutput::text(format!(
-                "Unknown command: /{name}\nType /help for available commands."
-            ))),
-        }
+        Some(CommandOutput::text(format!(
+            "Unknown command: /{name}\nType /help for available commands."
+        )))
     }
 
     /// Get all registered command names and descriptions.

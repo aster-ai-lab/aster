@@ -1,4 +1,4 @@
-//! In-process checks for the user's text length and percentage requirements.
+//! In-process checks for output measurements, provenance and source citations.
 
 use anyhow::Result;
 use aster_core::tools::{Tool, ToolCapabilities, ToolContext, ToolOutput};
@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 
 #[path = "output_check_metrics.rs"]
 mod metrics;
+
+const MAX_SOURCE_REFERENCES: usize = 32;
+const MAX_SOURCE_LINE_BYTES: usize = 8192;
 
 pub(crate) struct OutputCheckTool;
 
@@ -37,6 +40,112 @@ enum Check {
         #[serde(default)]
         allow_derived_keys: Vec<Value>,
     },
+    SourceLines {
+        references: Vec<SourceLineReference>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceLineReference {
+    file: String,
+    line: usize,
+    code: String,
+}
+
+async fn source_lines(
+    references: Vec<SourceLineReference>,
+    ctx: &ToolContext,
+) -> Result<Value, String> {
+    if references.is_empty() || references.len() > MAX_SOURCE_REFERENCES {
+        return Err(format!(
+            "references must contain 1..{MAX_SOURCE_REFERENCES} source citations"
+        ));
+    }
+    if !ctx.workspace_services.capabilities().read {
+        return Err("workspace does not grant reads".into());
+    }
+    let mut files = std::collections::BTreeMap::new();
+    let mut results = Vec::with_capacity(references.len());
+    for (index, reference) in references.into_iter().enumerate() {
+        let mut result = json!({
+            "index": index,
+            "file": reference.file.clone(),
+            "line": reference.line,
+            "valid": false,
+            "exactCode": Value::Null,
+        });
+        if reference.line == 0 {
+            result["match"] = json!("invalid_line");
+            results.push(result);
+            continue;
+        }
+        if reference.file.is_empty()
+            || reference.file.len() > 4096
+            || reference.code.len() > MAX_SOURCE_LINE_BYTES
+        {
+            result["match"] = json!("invalid_argument");
+            results.push(result);
+            continue;
+        }
+        let path = match ctx.resolve_workspace_path(&reference.file) {
+            Ok(path) => path,
+            Err(error) => {
+                result["match"] = json!("invalid_path");
+                result["error"] = json!(error.to_string());
+                results.push(result);
+                continue;
+            }
+        };
+        let key = path.as_str().to_owned();
+        if !files.contains_key(&key) {
+            let fs = ctx.workspace_services.fs();
+            let read_path = path.clone();
+            let read = ctx
+                .workspace_services
+                .run_with_timeout("read_text", async move { fs.read_text(&read_path).await })
+                .await
+                .map(|content| content.lines().map(str::to_owned).collect::<Vec<String>>())
+                .map_err(|error| error.to_string());
+            files.insert(key.clone(), read);
+        }
+        let lines = match &files[&key] {
+            Ok(lines) => lines,
+            Err(error) => {
+                result["match"] = json!("unreadable");
+                result["error"] = json!(error);
+                results.push(result);
+                continue;
+            }
+        };
+        let Some(actual) = reference
+            .line
+            .checked_sub(1)
+            .and_then(|line| lines.get(line))
+        else {
+            result["match"] = json!("line_out_of_range");
+            result["totalLines"] = json!(lines.len());
+            results.push(result);
+            continue;
+        };
+        if actual.len() > MAX_SOURCE_LINE_BYTES {
+            result["match"] = json!("line_too_long");
+            results.push(result);
+            continue;
+        }
+        result["exactCode"] = json!(actual);
+        if actual == &reference.code {
+            result["match"] = json!("exact");
+            result["valid"] = json!(true);
+        } else if actual.trim() == reference.code.trim() {
+            result["match"] = json!("whitespace");
+        } else {
+            result["match"] = json!("mismatch");
+        }
+        results.push(result);
+    }
+    let valid = results.iter().all(|result| result["valid"] == true);
+    Ok(json!({"valid":valid,"results":results}))
 }
 
 #[derive(Deserialize)]
@@ -151,7 +260,7 @@ fn record_provenance(
 
 fn output_check_properties() -> Value {
     json!({
-        "action":{"type":"string","enum":["text_length","percentage_change","date_span","sequence_changes","record_provenance"]},
+        "action":{"type":"string","enum":["text_length","percentage_change","date_span","sequence_changes","record_provenance","source_lines"]},
         "text":{"type":"string","maxLength":32768},
         "start":{"type":"string","minLength":10,"maxLength":10,"description":"YYYY-MM-DD"},
         "end":{"type":"string","minLength":10,"maxLength":10,"description":"YYYY-MM-DD"},
@@ -162,6 +271,12 @@ fn output_check_properties() -> Value {
         "key":{"type":"string","minLength":1,"maxLength":64,"description":"ID field."},
         "compare_fields":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":64},"description":"Fields (default non-key source fields)."},
         "allow_derived_keys":{"type":"array","maxItems":256,"items":{"type":["string","number"]}},
+        "references":{"type":"array","minItems":1,"maxItems":MAX_SOURCE_REFERENCES,"description":"Required for source_lines: exact workspace citations to verify.","items":{
+            "type":"object","properties":{
+                "file":{"type":"string","minLength":1,"maxLength":4096,"description":"Workspace-relative or admitted absolute text file path."},
+                "line":{"type":"integer","minimum":1},
+                "code":{"type":"string","maxLength":MAX_SOURCE_LINE_BYTES,"description":"Proposed source line, excluding its line ending."}
+            },"required":["file","line","code"],"additionalProperties":false}},
         "pairs":{"type":"array","maxItems":512,"items":{
             "type":"object","properties":{
                 "current":{"type":["number","null"]},
@@ -190,7 +305,9 @@ impl Tool for OutputCheckTool {
     fn description(&self) -> &str {
         "Deterministic checks (prefer over Bash): text_length, percentage_change ((cur-prev)/|prev|*100), \
          date_span (elapsed/inclusive YYYY-MM-DD), sequence_changes (0-based deltas/decreases), \
-         record_provenance (key/field diff). Null/0 baselines stay null; stats do not resolve semantics."
+         record_provenance (key/field diff), source_lines (1-based workspace citation check returning exactCode; \
+         copy exactCode verbatim including indentation, never guess paths or line numbers). \
+         Null/0 baselines stay null; stats do not resolve semantics."
     }
 
     fn parameters(&self) -> Value {
@@ -204,7 +321,8 @@ impl Tool for OutputCheckTool {
                 {"properties":{"action":{"const":"percentage_change"},"pairs":{}},"required":["pairs"],"additionalProperties":false},
                 {"properties":{"action":{"const":"date_span"},"start":{},"end":{},"endpoint_counting":{}},"required":["start","end","endpoint_counting"],"additionalProperties":false},
                 {"properties":{"action":{"const":"sequence_changes"},"values":{}},"required":["values"],"additionalProperties":false},
-                {"properties":{"action":{"const":"record_provenance"},"source":{},"output":{},"key":{},"compare_fields":{},"allow_derived_keys":{}},"required":["source","output","key"],"additionalProperties":false}
+                {"properties":{"action":{"const":"record_provenance"},"source":{},"output":{},"key":{},"compare_fields":{},"allow_derived_keys":{}},"required":["source","output","key"],"additionalProperties":false},
+                {"properties":{"action":{"const":"source_lines"},"references":{}},"required":["references"],"additionalProperties":false}
             ]
         })
     }
@@ -221,7 +339,7 @@ impl Tool for OutputCheckTool {
         ToolCapabilities::parallel_safe_read(1)
     }
 
-    async fn execute(&self, args: &Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+    async fn execute(&self, args: &Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let check: Check = match serde::Deserialize::deserialize(args) {
             Ok(check) => check,
             Err(error) => {
@@ -348,6 +466,10 @@ impl Tool for OutputCheckTool {
                     Err(reason) => return Ok(ToolOutput::error(reason)),
                 }
             }
+            Check::SourceLines { references } => match source_lines(references, ctx).await {
+                Ok(result) => result,
+                Err(reason) => return Ok(ToolOutput::error(reason)),
+            },
         };
         Ok(ToolOutput::success(result.to_string()))
     }

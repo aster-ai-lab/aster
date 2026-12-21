@@ -1,0 +1,80 @@
+# GitHub Open Issues (#394–#401) & Open PRs (#380, #323, #367, #297, #233) Closure
+
+## Result
+
+All 13 open items in `aster-ai-lab/aster` (8 open issues + 5 open PRs) plus the linked submodule PR `aster-ai-lab/studio#24` have been analyzed, implemented/ported/dispositioned, verified with unit tests, end-to-end tests, and exhaustive TLA+ formal verification (TLC 1.7.4 + planted-mutant non-vacuity checks), and pushed to `main`.
+
+- `aster-ai-lab/desktop` (`apps/desktop` `main`): `e434e04c4380f3674020e032820f3bac055daecf`
+- `aster-ai-lab/studio` (`apps/studio` `main`, PR #24 merged): `fb9d2e8c6795931d0bbd9de1ac3f653b1913d34a`
+
+## Summary of Changes
+
+### Open Issues (8/8 Resolved)
+
+- **#394** (`apps/desktop` `e434e04` + Core/ACP baseline `e5d2372d5`/`fb300fa28`): Added configurable confirmation wait timeout (`settings.confirmationTimeoutSecs`, default 1800s / 30m; presets 30m, 1h, 4h, 8h, Never expire, Custom minutes) in `SettingsView.tsx` across all 8 locales; propagated via `_meta["aster/confirmationTimeoutSecs"]` on `session/new`, `session/load`, `session/resume`, `session/fork`, `session/prompt` and live `aster/session/confirmation_timeout` RPC; rendered live 1s countdown badge (`[data-confirmation-countdown]`) on pending confirmation cards; handled `_meta["aster/confirmationTimedOut"]` notifications in `aster-agent-acp` (`wire.rs` + `session.rs`) to expire pending items fail-closed and render an explicit timed-out banner card with a one-click `Continue` recovery button.
+- **#395** (`crates/code/core` + `crates/code/acp`): Added `"batch"` to `policy_for_posture("auto")` so `batch` containers do not repeatedly prompt under Auto mode while every nested tool call remains individually governed by `ToolSafetyGate`; added session-scoped `session_allowed_tools` (`SessionPermissions`) and offered `allow-always` (`Yes, and always allow \`<tool>\` in this session`) for repeatable workspace tools (`batch`, `write`, `edit`, `patch`, `office_file`) under `ExecutionBoundary::Other`, cleared on switching to `Plan` posture, while escalated host/network `bash` continues to ask per call without `allow-always`.
+- **#396** (`apps/desktop` `e434e04`): Passed `_meta.asterHost.officeTools = true` from `aster-agent-acp` (`apply_aster_session_meta`) on `session/new`, `session/load`, `session/resume`, and `session/fork` for `aster` sessions so built-in `office_file` / `office_read` tools register instead of degrading to hand-written OOXML.
+- **#397** (`apps/desktop` `e434e04`): Refactored `Timeline.tsx` work summary via `summarizeWorkTools()` (`workSummary.ts`) to exclude `status === "failed"` tool calls from read/search/edit success counts, deduplicate successful `read` calls by normalized file path, and display successful `search` calls separately (`group.searchedOne` / `group.searched` across all 8 locales).
+- **#398** (`apps/desktop` `e434e04`): Added `shouldPreventBareBackspace()` guard in `Shell.tsx` preventing bare `Backspace` outside editable inputs (`input`, `textarea`, `select`, `contenteditable`) from triggering WKWebView/browser history-back navigation while preserving typing deletion, `Alt+←` (`navBack`), and mouse buttons 3/4.
+- **#399** (`apps/desktop` `e434e04`): Parsed ACP `_meta.question` (`hasChoices`, `allowFreeText`) in `aster-agent-acp/src/interaction.rs` into `Interaction::QuestionPermission` + `RequestBody::Questions`; hid synthetic `"Answer in text"` placeholder choices when `hasChoices == false`; auto-focused the free-text input in `Items.tsx`; replied with `{ outcome: { outcome: "cancelled" }, _meta: { followup_message: ... } }` for free-text answers and `{ outcome: { outcome: "selected", optionId } }` for real choices; never auto-approved in `auto`/`yolo` modes.
+- **#400** (`crates/code/core/src/commands.rs` + `apps/desktop` `Composer.tsx`): Updated `CommandRegistry::dispatch` to match registered commands first and return `None` when an unregistered `/...` token contains `/` (e.g. `/opt/homebrew/bin/python3: ...`, `/tmp/demo.py ...`) so messages starting with absolute paths reach the model; tightened Composer `findTrigger` to `/^\/([^\s/]*)$/`.
+- **#401** (`apps/desktop` `e434e04`): Changed `Settings::default().close_to_tray` to `cfg!(target_os = "macos")` (preserving existing explicit `settings.json` values); added deadlock-free leaf-mutex `Core::active_task_counts()` + `active_tasks_watch()`; added live running/awaiting task status item and tooltip to the tray menu (localized across all 8 languages); added a 3-button native `Quit` guard (`Continue in background` / `Quit and stop tasks` / `Cancel`) on `RunEvent::ExitRequested` whenever running or awaiting tasks > 0.
+
+### Open PRs (5/5 Resolved)
+
+- **PR #380** (`fix(core): continue web search when Studio wiki returns no hits`): Applied cleanly onto `main` (`web_search.rs`, `web_search/tests.rs`, `docs/evidence/code/2026-12-16-studio-wiki-search/OUTCOME.md`) and verified.
+- **PR #323** (`Add workspace evidence verification to output_check`): Rebased/ported cleanly onto `main` (preserving `output_check_model_parameters()`), including `Check::SourceLines`, structured-output directive, regression tests, and `docs/evidence/code/2026-11-25-source-line-output-check/OUTCOME.md`.
+- **PR #367** (`fix(studio): keep Linux system title bar`): Merged linked `aster-ai-lab/studio#24` (`fb9d2e8c6`), bumped `apps/studio` gitlink, and landed `docs/evidence/studio/2026-12-03-linux-system-titlebar/OUTCOME.md`.
+- **PR #297** (Draft, `fix(ui): refine shared controls and motion`): Superseded/obsolete per maintainer review (`PopupHighlight` ResizeObserver and `studio#3` already landed on `main`); closed with explanation.
+- **PR #233** (Draft, `fix(tui-permissions): share Core policy and repair terminal execution flows`): Superseded/obsolete per maintainer review (Core/ACP/CLI permission architecture already landed on `main` and extended by #395); closed with explanation.
+
+## Verification
+
+Host: macOS (`Darwin`, `arm64`), `rustc 1.97.1`, Node/pnpm/Vitest 5.1.2, Chromium (`agent-browser`), TLC 1.7.4 (`target/aster-formal-tools/temurin/Contents/Home/bin/java` + `tla2tools-1.7.4.jar`).
+
+### Core & ACP (Parent Repo)
+
+- `cargo test --locked -p aster-core --lib tools::builtin::web_search::tests::saved_notes -- --test-threads=1`: **3 passed, 0 failed** (PR #380)
+- `cargo test --locked -p aster-core --lib agent_api::command_runtime::owned_command_tests::absolute_paths_are_not_slash_commands`: **1 passed, 0 failed** (#400)
+- `cargo test --locked -p aster-core --lib permissions::posture_tests`: **passed, 0 failed** (#395)
+- `cargo test --locked -p aster-acp --lib output_check`: **passed, 0 failed** (PR #323)
+- `cargo test --locked -p aster-acp --lib agent::structured_output_tests`: **passed, 0 failed** (PR #323)
+- `cargo test --locked -p aster-acp --lib agent::permission_ask::execution_boundary_tests`: **8 passed, 0 failed** (#395, #394)
+- `cargo test --locked -p aster-acp --lib confirmation_timeout_host_method_updates_acp_and_core_policy_and_emits_expiry_update`: **1 passed, 0 failed** (#394)
+- `cargo test --locked -p aster-acp --lib followup_message`: **1 passed, 0 failed** (#399)
+- `cargo fmt --all -- --check` and `cargo clippy --locked -p aster-core -p aster-acp --all-targets --no-deps`: passed with 0 errors and no new warnings in changed code.
+
+### Aster Desktop (`apps/desktop`)
+
+- `cargo test --locked -p aster-proto`: **195 passed, 0 failed** (including `settings_defaults_preserve_close_to_tray_and_confirmation_timeout` and TypeScript binding exports)
+- `cargo test --locked -p aster-agent-acp`: **23 unit tests passed + full `tests/fake_acp.rs` integration suites passed** (including `aster_hitl_question_and_timeout_end_to_end`, `aster_session_meta_enables_office_tools_and_confirmation_timeout_only_for_aster`, `free_text_only_question_hides_placeholder_choice_and_replies_with_followup_meta`, `choice_and_free_text_question_routes_selected_choice_or_typed_followup`)
+- `cargo test --locked -p aster-core --lib`: **173 passed, 0 failed, 1 ignored**
+- `cargo test --locked -p aster-desktop --lib`: **19 passed, 0 failed, 2 ignored** (including `tray_status_and_quit_guard_cover_running_and_awaiting_tasks`)
+- `cargo fmt --all -- --check` and `cargo clippy --locked -p aster-agent-acp -p aster-desktop --all-targets --no-deps`: **0 warnings, 0 errors**
+- `pnpm --dir apps/desktop/apps/web run check:i18n`: **1441 keys across all 8 locales** (`en, de, es, fr, ja, ko, zh-Hant, zh`)
+- `pnpm --dir apps/desktop/apps/web exec tsc --noEmit`: **0 errors**
+- `pnpm --dir apps/desktop/apps/web exec vitest run`: **29 test files, 184 tests passed** (including `workSummary.test.ts` + `slashCommand.test.ts` + `workspaceTabs.test.ts` 17,877 reachable states)
+- `pnpm --dir apps/desktop/apps/web run build`: **built cleanly in 1.83s**
+
+### Real Headless Chromium E2E (`vite preview` + `agent-browser`)
+
+- `#394`: Live countdown badge rendered (`剩余 21:39`) on awaiting-confirmation thread; Settings -> General renders `等待用户确认的超时时间 / Confirmation wait timeout`.
+- `#398`: Pressing real keyboard `Backspace` outside inputs kept route on `/t/devin%3Alovely-quartz-4821?mock=1` (`STILL_ON_THREAD=true`); pressing `Backspace` inside composer deleted `"abc"` -> `"ab"`; pressing `Alt+ArrowLeft` navigated back cleanly.
+- `#399`: Question thread rendered real choices and free-text input (`HAS_QUESTION_FREE_TEXT_INPUT=true`).
+- `#400`: Typing `/opt/homebrew/bin/python3: can't open file '/tmp/demo.py'` in Composer opened `0` slash-command popups (`SLASH_POPUP_COUNT=0`).
+
+### Formal Verification (TLA+ / TLC 1.7.4)
+
+| Specification | States Generated | Distinct States | Graph Depth | Invariants / Liveness | Planted Mutant Check |
+|---|---:|---:|---:|---|---|
+| `ConfirmationTimeoutLifecycle.tla` | 8,394 | 2,031 | 11 | 0 errors (4 temporal branches) | Verified previously |
+| `specs/tla/DesktopConfirmationTimeout.tla` (#394) | 97 | 32 | 8 | 0 errors + `FinitePendingEventuallySettles` | Caught `NoExecutionAfterTimeout` |
+| `specs/tla/DesktopQuestionProtocol.tla` (#399) | 123 | 33 | 4 | 0 errors (4 safety invariants) | Caught `NoPlaceholderSelectedWhenNoChoices` |
+| `specs/tla/DesktopBackgroundQuit.tla` (#401) | 441 | 120 | 11 | 0 errors (3 safety invariants) | Caught `NoUnpromptedQuitWithActiveTasks` |
+| `specs/tla/BatchPermissionGovernance.tla` (#395) | 358 | 56 | 5 | 0 errors (4 safety invariants) | Caught `EscalatedBashAlwaysAsksInDefaultAndAuto` |
+
+## Explicitly not claimed
+
+- `aster-studio` (`apps/studio`) native macOS compilation was blocked on this host by `crates/capture/build.rs` requiring the macOS 26 SDK (`SwiftUIMacros`); `aster-ai-lab/studio#24` retains its Linux Kylin Flatpak X11 build and runtime verification recorded in `docs/evidence/studio/2026-12-03-linux-system-titlebar/OUTCOME.md`.
+- No Windows or Linux native runtime execution of the Tauri quit dialog (`tauri-plugin-dialog`) is claimed on this macOS host; Windows/Linux API compatibility was verified via `tauri-plugin-dialog 2.8.4` (`MessageDialogButtons::YesNoCancelCustom`) and cross-platform unit tests on the pure decision logic.
+- No live third-party LLM API calls were run for these deterministic protocol/UI/policy fixes; end-to-end verification used real `aster-acp` protocol tests, real `fake_acp` stdio JSON-RPC suites, real Vite production build + headless Chromium (`agent-browser`), and exhaustive TLC 1.7.4 model checking.

@@ -450,3 +450,54 @@ async fn owned_command_frozen_registry_and_original_history_preserve_legacy_resu
     assert_eq!(replacement.contexts.lock().unwrap().len(), 2);
     assert_eq!(client.0.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn absolute_paths_are_not_slash_commands() {
+    let registry = CommandRegistry::new();
+    let ctx = CommandContext {
+        session_id: "s-path-test".into(),
+        workspace: "/tmp".into(),
+        model: "test/model".into(),
+        history_len: 0,
+        total_tokens: 0,
+        total_cost: 0.0,
+        tool_names: vec![],
+        mcp_servers: vec![],
+        context_report: None,
+    };
+    for message in [
+        "/opt/homebrew/bin/python3: can't open file '/tmp/demo.py': [Errno 2] No such file or directory",
+        "/tmp/demo.py 这个文件是什么？",
+        "/Users/测试/Downloads/会议议程 (2).docx 去掉两个人名\n保留格式",
+        "  /home/me/My Files/report.txt",
+        "//server/share/文件.txt",
+        r"C:\Users\测试\会议议程.docx",
+    ] {
+        assert!(!CommandRegistry::is_command(message), "{message}");
+        assert!(registry.dispatch(message, &ctx).is_none(), "{message}");
+    }
+    for command in [
+        "/help",
+        " /model provider/model",
+        "/unknown /tmp/file",
+        "/helpp",
+    ] {
+        assert!(CommandRegistry::is_command(command), "{command}");
+    }
+    let help = registry
+        .dispatch("/help", &ctx)
+        .expect("/help should dispatch");
+    assert!(
+        help.text.contains("/help"),
+        "unexpected /help output: {}",
+        help.text
+    );
+    let unknown = registry
+        .dispatch("/helpp", &ctx)
+        .expect("/helpp should report unknown");
+    assert!(
+        unknown.text.contains("Unknown command: /helpp"),
+        "unexpected /helpp output: {}",
+        unknown.text
+    );
+}
