@@ -3667,7 +3667,11 @@ fn only_a_learnable_bash_command_offers_allow_always_and_only_it_learns() {
         ),
         (
             "bash",
-            serde_json::json!({"command": "git status", "unsandboxed": true}),
+            serde_json::json!({"command": "git status", "sandbox_permissions": "require_escalated"}),
+        ),
+        (
+            "bash",
+            serde_json::json!({"command": "git status", "sandbox_permissions": "request_network_grant"}),
         ),
         (
             "webfetch",
