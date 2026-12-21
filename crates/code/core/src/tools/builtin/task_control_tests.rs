@@ -196,3 +196,70 @@ fn cancellation_description_declares_the_independent_process_group_limit() {
     assert!(tool.description().contains("independent process groups"));
     assert!(tool.description().contains("setsid/setpgid"));
 }
+
+#[tokio::test]
+async fn kill_task_resolves_unique_running_task_name_and_refuses_ambiguous_or_cross_session() {
+    let tracker = Arc::new(InMemorySubagentTaskTracker::new());
+    let token_a = tokio_util::sync::CancellationToken::new();
+    tracker
+        .register_canceller("bg-uuid-1", token_a.clone())
+        .await;
+    tracker
+        .record_event(&crate::agent::AgentEvent::SubagentStart {
+            task_id: "bg-uuid-1".into(),
+            session_id: "bg-uuid-1".into(),
+            parent_session_id: "session-parent".into(),
+            agent: "local_bash".into(),
+            description: "dev-server".into(),
+            started_ms: 100,
+        })
+        .await;
+
+    // Cross-session lookup by name fails closed.
+    let other_ctx =
+        ToolContext::new(std::path::PathBuf::from(".")).with_session_id("other-session");
+    let stop = TaskControlTool::Stop(Arc::clone(&tracker));
+    let cross = stop
+        .execute(&json!({"task_id": "dev-server"}), &other_ctx)
+        .await
+        .unwrap();
+    assert!(!cross.success);
+    assert!(!token_a.is_cancelled());
+
+    // Unique running name inside the same parent session cancels cleanly.
+    let parent_ctx =
+        ToolContext::new(std::path::PathBuf::from(".")).with_session_id("session-parent");
+    let killed = stop
+        .execute(&json!({"task_id": "dev-server"}), &parent_ctx)
+        .await
+        .unwrap();
+    assert!(killed.success, "{}", killed.content);
+    assert!(token_a.is_cancelled());
+    let parsed: Value = serde_json::from_str(&killed.content).unwrap();
+    assert_eq!(parsed["cancellation_requested"], true);
+    assert_eq!(parsed["task"]["task_id"], "bg-uuid-1");
+
+    // Ambiguous running name fails closed and names exact task_ids.
+    for id in ["bg-dup-1", "bg-dup-2"] {
+        tracker
+            .register_canceller(id, tokio_util::sync::CancellationToken::new())
+            .await;
+        tracker
+            .record_event(&crate::agent::AgentEvent::SubagentStart {
+                task_id: id.into(),
+                session_id: id.into(),
+                parent_session_id: "session-parent".into(),
+                agent: "local_bash".into(),
+                description: "worker".into(),
+                started_ms: 200,
+            })
+            .await;
+    }
+    let ambig = stop
+        .execute(&json!({"task_id": "worker"}), &parent_ctx)
+        .await
+        .unwrap();
+    assert!(!ambig.success);
+    assert!(ambig.content.contains("bg-dup-1"));
+    assert!(ambig.content.contains("bg-dup-2"));
+}

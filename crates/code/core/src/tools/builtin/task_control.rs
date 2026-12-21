@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::subagent_task_tracker::InMemorySubagentTaskTracker;
+use crate::subagent_task_tracker::{InMemorySubagentTaskTracker, TaskResolution};
 use crate::tools::{Tool, ToolCapabilities, ToolContext, ToolOutput};
 
 const MAX_WAIT_MS: u64 = 300_000;
@@ -109,20 +109,26 @@ impl Tool for TaskControlTool {
 
     async fn execute(&self, args: &Value, context: &ToolContext) -> Result<ToolOutput> {
         let (parent, tracker, id, timeout_ms) = self.parse_request(args, context)?;
-        let task = tracker
-            .get(&id)
-            .await
-            .filter(|task| task.parent_session_id == parent);
-        let Some(mut task) = task else {
-            return Ok(ToolOutput::error("Task not found in this session."));
+        let mut task = match tracker.resolve_for_parent(parent, &id).await {
+            TaskResolution::Found(task) => *task,
+            TaskResolution::Ambiguous(ids) => {
+                return Ok(ToolOutput::error(format!(
+                    "Task name `{id}` is ambiguous in this session; pass one of the exact task_ids: {}",
+                    ids.join(", ")
+                )));
+            }
+            TaskResolution::NotFound => {
+                return Ok(ToolOutput::error("Task not found in this session."));
+            }
         };
+        let resolved_id = task.task_id.clone();
         match self {
             Self::Output(_) if timeout_ms > 0 => {
                 let cancellation = context.cancellation_token();
                 let Some(observed) = tracker
                     .wait_for_parent(
                         parent,
-                        &id,
+                        &resolved_id,
                         Duration::from_millis(timeout_ms),
                         &cancellation,
                     )
@@ -133,8 +139,8 @@ impl Tool for TaskControlTool {
                 task = observed;
             }
             Self::Stop(_) => {
-                let requested = tracker.cancel(&id).await;
-                task = tracker.get(&id).await.unwrap_or(task);
+                let requested = tracker.cancel(&resolved_id).await;
+                task = tracker.get(&resolved_id).await.unwrap_or(task);
                 return Ok(ToolOutput::success(serde_json::to_string(
                     &json!({"cancellation_requested":requested,"task":task}),
                 )?));

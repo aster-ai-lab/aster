@@ -284,7 +284,14 @@ async fn unknown_action_names_the_closed_set() {
 
 #[test]
 fn terminal_disposition_and_settlement_basis_parse_name_their_closed_sets() {
-    for value in ["completed", "cancelled", "failed", "timed_out", "unknown"] {
+    for value in [
+        "completed",
+        "signalled",
+        "cancelled",
+        "failed",
+        "timed_out",
+        "unknown",
+    ] {
         assert_eq!(BackgroundDisposition::parse(value).unwrap().as_str(), value);
     }
     for value in [
@@ -589,10 +596,42 @@ async fn timeout_after_complete_capture_never_proves_process_settlement() {
 }
 
 #[tokio::test]
-async fn unavailable_exit_code_never_claims_a_completed_process() {
+async fn signalled_exit_settles_distinctly_without_claiming_completed_or_global_lockout() {
     let owned = TestRun::new(Some(Arc::new(PostCaptureOutcomeSandbox {
         fail_after_capture: false,
         exit_code: -1,
+        held_after_capture: None,
+    })));
+    let tool = BackgroundTool::default();
+    assert!(
+        start(&tool, &owned.ctx, "signalled-exit", "anything")
+            .await
+            .success
+    );
+    let task = task(&tool, &owned.ctx, "signalled-exit");
+    wait_settled(&task).await;
+    let terminal = owned
+        .facts()
+        .into_iter()
+        .find(|fact| fact.payload["event"] == "exited")
+        .unwrap();
+    assert_eq!(terminal.payload["exit_code"], serde_json::Value::Null);
+    assert_eq!(terminal.payload["disposition"], "signalled");
+    assert_eq!(terminal.payload["process_settled"], true);
+    assert_eq!(
+        terminal.payload["process_settlement_basis"],
+        "execution_returned"
+    );
+    assert!(owned.turn.close().await.unwrap().is_clean());
+    assert!(owned.run.close().await.unwrap().is_clean());
+    owned.session.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_exit_code_never_claims_a_completed_process() {
+    let owned = TestRun::new(Some(Arc::new(PostCaptureOutcomeSandbox {
+        fail_after_capture: false,
+        exit_code: -2,
         held_after_capture: None,
     })));
     let tool = BackgroundTool::default();

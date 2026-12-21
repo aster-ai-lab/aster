@@ -1397,6 +1397,11 @@ pub struct VerificationContractV1 {
     /// paths or `dir/**` directory coverage (the internal `contract_covers_path` matcher).
     #[serde(default)]
     pub covers: Vec<String>,
+    /// Host-declared workspace-relative patterns for transient diagnostic
+    /// artifacts (e.g. `vnc/t*.png`, `scratch/**`). Never model-grantable and
+    /// strictly forbidden from overlapping any covered deliverable path.
+    #[serde(default)]
+    pub transient_artifacts: Vec<String>,
 }
 
 impl VerificationContractV1 {
@@ -1418,9 +1423,26 @@ impl VerificationContractV1 {
             id: id.into(),
             command: command.into(),
             covers,
+            transient_artifacts: Vec::new(),
         };
         contract.validate()?;
         Ok(contract)
+    }
+
+    /// Attach host-declared transient diagnostic artifact patterns (e.g.
+    /// `vnc/t*.png`, `scratch/**`). Fails closed if any pattern is malformed,
+    /// overly broad (workspace root wildcard), or overlaps any covered path.
+    pub fn with_transient_artifacts(
+        mut self,
+        patterns: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Result<Self> {
+        self.transient_artifacts = patterns
+            .into_iter()
+            .map(Into::into)
+            .map(|pattern| pattern.trim().trim_start_matches("./").to_string())
+            .collect();
+        self.validate()?;
+        Ok(self)
     }
 
     /// Host-manifest shape check. Refuses the empty id/command and the
@@ -1455,8 +1477,134 @@ impl VerificationContractV1 {
                 );
             }
         }
+        for pattern in &self.transient_artifacts {
+            validate_transient_artifact_pattern(pattern)?;
+            for cover in &self.covers {
+                if transient_overlaps_cover(pattern, cover) {
+                    anyhow::bail!(
+                        "verification contract {} transient_artifacts pattern `{pattern}` overlaps covered deliverable `{cover}`",
+                        self.id
+                    );
+                }
+            }
+        }
         Ok(())
     }
+}
+
+/// Validate a host-declared transient diagnostic artifact pattern.
+/// Admitted forms (strictly workspace-relative, no traversal, no NUL, no root wildcards):
+/// - exact path: `vnc/debug.png`
+/// - scoped directory subtree: `scratch/**` (non-empty directory prefix)
+/// - scoped filename glob inside a named directory: `vnc/t*.png` (single `*` in final segment)
+pub fn validate_transient_artifact_pattern(pattern: &str) -> Result<()> {
+    let trimmed = pattern.trim().trim_start_matches("./");
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
+        anyhow::bail!(
+            "transient artifact pattern must be a nonempty forward-slash workspace-relative path"
+        );
+    }
+    if trimmed == "*" || trimmed == "**" || trimmed.starts_with('/') {
+        anyhow::bail!("transient artifact pattern `{trimmed}` must be scoped below workspace root");
+    }
+    if let Some(prefix) = trimmed.strip_suffix("/**") {
+        let prefix = prefix.trim_end_matches('/');
+        if prefix.is_empty()
+            || prefix.contains('*')
+            || !std::path::Path::new(prefix)
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)))
+        {
+            anyhow::bail!(
+                "transient artifact directory pattern `{trimmed}` requires a clean workspace-relative directory prefix"
+            );
+        }
+        return Ok(());
+    }
+    if trimmed.contains("**") {
+        anyhow::bail!(
+            "transient artifact pattern `{trimmed}` may only use `/**` as a directory suffix"
+        );
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        anyhow::bail!(
+            "transient artifact pattern `{trimmed}` must not contain empty or traversal segments"
+        );
+    }
+    let star_count = trimmed.matches('*').count();
+    if star_count > 0 {
+        let (dir_parts, file_part) = parts.split_at(parts.len() - 1);
+        if dir_parts.is_empty() || dir_parts.iter().any(|seg| seg.contains('*')) {
+            anyhow::bail!(
+                "transient artifact glob `{trimmed}` must be scoped inside a literal directory prefix"
+            );
+        }
+        if star_count > 1 || file_part[0].matches('*').count() != 1 {
+            anyhow::bail!(
+                "transient artifact glob `{trimmed}` supports at most one `*` in the filename"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// True when `path` matches a validated host-declared transient diagnostic artifact pattern.
+pub fn transient_artifact_matches(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.trim().trim_start_matches("./");
+    let path = path.trim().trim_start_matches("./");
+    if pattern.is_empty()
+        || path.is_empty()
+        || validate_transient_artifact_pattern(pattern).is_err()
+    {
+        return false;
+    }
+    if !std::path::Path::new(path)
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return false;
+    }
+    if let Some(prefix) = pattern.strip_suffix("/**") {
+        let prefix = prefix.trim_end_matches('/');
+        return path.starts_with(&format!("{prefix}/"));
+    }
+    if let Some((dir_prefix, file_glob)) = pattern.rsplit_once('/') {
+        if let Some((glob_head, glob_tail)) = file_glob.split_once('*') {
+            let Some((path_dir, path_file)) = path.rsplit_once('/') else {
+                return false;
+            };
+            return path_dir == dir_prefix
+                && path_file.len() >= glob_head.len() + glob_tail.len()
+                && path_file.starts_with(glob_head)
+                && path_file.ends_with(glob_tail);
+        }
+    }
+    path == pattern
+}
+
+/// True when a transient diagnostic pattern could match any path covered by `cover`.
+/// Rejects misclassifying any covered deliverable (or any directory containing one) as transient.
+pub fn transient_overlaps_cover(transient: &str, cover: &str) -> bool {
+    let transient = transient.trim().trim_start_matches("./");
+    let cover = cover.trim().trim_start_matches("./");
+    if transient.is_empty() || cover.is_empty() {
+        return true;
+    }
+    if let Some(cover_dir) = cover.strip_suffix("/**") {
+        let cover_prefix = format!("{}/", cover_dir.trim_end_matches('/'));
+        if let Some(trans_dir) = transient.strip_suffix("/**") {
+            let trans_prefix = format!("{}/", trans_dir.trim_end_matches('/'));
+            return cover_prefix == trans_prefix
+                || cover_prefix.starts_with(&trans_prefix)
+                || trans_prefix.starts_with(&cover_prefix);
+        }
+        return transient.starts_with(&cover_prefix);
+    }
+    transient_artifact_matches(transient, cover)
 }
 
 /// True when a contract pattern covers a mutated workspace path.
@@ -1512,8 +1660,20 @@ pub fn host_report_for_verification_contract(
     if command.trim() != contract.command.trim() {
         return None;
     }
-    let uncovered = mutation_paths
+    let deliverable_paths: Vec<&String> = mutation_paths
         .iter()
+        .filter(|path| {
+            !contract
+                .transient_artifacts
+                .iter()
+                .any(|pattern| transient_artifact_matches(pattern, path))
+        })
+        .collect();
+    if deliverable_paths.is_empty() {
+        return None;
+    }
+    let uncovered = deliverable_paths
+        .into_iter()
         .filter(|path| {
             !contract
                 .covers

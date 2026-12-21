@@ -62,9 +62,13 @@ const BG_EXPIRY_WARNING_MS: u64 = 300_000;
 
 /// Durable terminal classification. Failed, timed-out, and unknown effects
 /// never gain a successful settlement proof from their display text.
+/// `Signalled` records a process that exited via an OS signal (no POSIX exit
+/// code) while the sandbox, output capture, and workspace observation all
+/// completed cleanly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum BackgroundDisposition {
     Completed,
+    Signalled,
     Cancelled,
     Failed,
     TimedOut,
@@ -75,12 +79,13 @@ impl BackgroundDisposition {
     pub(crate) fn parse(value: &str) -> anyhow::Result<Self> {
         match value {
             "completed" => Ok(Self::Completed),
+            "signalled" => Ok(Self::Signalled),
             "cancelled" => Ok(Self::Cancelled),
             "failed" => Ok(Self::Failed),
             "timed_out" => Ok(Self::TimedOut),
             "unknown" => Ok(Self::Unknown),
             other => anyhow::bail!(
-                "background disposition must be one of the closed set [completed, cancelled, failed, timed_out, unknown]; got {other:?}"
+                "background disposition must be one of the closed set [completed, signalled, cancelled, failed, timed_out, unknown]; got {other:?}"
             ),
         }
     }
@@ -88,6 +93,7 @@ impl BackgroundDisposition {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Completed => "completed",
+            Self::Signalled => "signalled",
             Self::Cancelled => "cancelled",
             Self::Failed => "failed",
             Self::TimedOut => "timed_out",
@@ -1450,24 +1456,34 @@ async fn execute_background(
                     "sandbox omitted background output capture accounting".to_string(),
                 );
             }
-            // The native adapter uses -1 when a signal exit has no code.
-            // That sentinel is not a known process exit status.
+            // The native adapter uses -1 when a signal exit has no POSIX exit
+            // code. When the execution future returned cleanly with complete
+            // output accounting and complete workspace observation, account for
+            // it distinctly as `Signalled` rather than triggering a global
+            // `Unknown` lockout; corrupt negative codes (< -1) or missing
+            // evidence still fail closed as `Unknown`.
             let exit_code = (output.exit_code >= 0).then_some(output.exit_code);
-            if exit_code.is_none() {
+            let signalled_exit = !output.timed_out && output.exit_code == -1;
+            if exit_code.is_none() && !signalled_exit {
                 task.remember_failure("sandbox omitted a known background exit code".to_string());
             }
-            (
-                format!("exit status {}", output.exit_code),
-                exit_code,
-                output.timed_out,
-                if output.timed_out {
-                    BackgroundDisposition::TimedOut
-                } else if exit_code.is_none() || summary.is_none() {
-                    BackgroundDisposition::Unknown
-                } else {
-                    BackgroundDisposition::Completed
-                },
-            )
+            let status = if signalled_exit {
+                "terminated by signal".to_string()
+            } else {
+                format!("exit status {}", output.exit_code)
+            };
+            let disposition = if output.timed_out {
+                BackgroundDisposition::TimedOut
+            } else if summary.is_none() || observation_incomplete {
+                BackgroundDisposition::Unknown
+            } else if signalled_exit {
+                BackgroundDisposition::Signalled
+            } else if exit_code.is_none() {
+                BackgroundDisposition::Unknown
+            } else {
+                BackgroundDisposition::Completed
+            };
+            (status, exit_code, output.timed_out, disposition)
         }
         Some(Err(error)) if refused_before_start => {
             // No process was created. Do not remember this as missing
@@ -1514,7 +1530,9 @@ async fn execute_background(
         ProcessSettlementBasis::AdmissionRefused
     } else {
         match disposition {
-            BackgroundDisposition::Completed => ProcessSettlementBasis::ExecutionReturned,
+            BackgroundDisposition::Completed | BackgroundDisposition::Signalled => {
+                ProcessSettlementBasis::ExecutionReturned
+            }
             BackgroundDisposition::Cancelled => ProcessSettlementBasis::BackendDropContract,
             // Only the outer renewable deadline invokes `drop(execution)` under
             // the opted-in backend's explicit drop contract (and when workspace

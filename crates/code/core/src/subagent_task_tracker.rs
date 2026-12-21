@@ -67,6 +67,14 @@ pub struct InMemorySubagentTaskTracker {
     max_terminal_tasks: Option<usize>,
 }
 
+/// Result of resolving a task identifier or display name within a parent session.
+#[derive(Debug, Clone)]
+pub enum TaskResolution {
+    Found(Box<SubagentTaskSnapshot>),
+    Ambiguous(Vec<String>),
+    NotFound,
+}
+
 impl InMemorySubagentTaskTracker {
     pub fn new() -> Self {
         Self::default()
@@ -374,6 +382,52 @@ impl InMemorySubagentTaskTracker {
 
     pub async fn get(&self, task_id: &str) -> Option<SubagentTaskSnapshot> {
         self.tasks.read().await.get(task_id).cloned()
+    }
+
+    /// Resolve a task by exact `task_id`, or by unique exact `description`
+    /// (background task name) scoped strictly to `parent_session_id`.
+    /// Prefers a unique `Running` match when a name was reused across runs;
+    /// fails closed with `Ambiguous` when multiple tasks match.
+    pub async fn resolve_for_parent(
+        &self,
+        parent_session_id: &str,
+        id_or_name: &str,
+    ) -> TaskResolution {
+        let tasks = self.tasks.read().await;
+        if let Some(exact) = tasks
+            .get(id_or_name)
+            .filter(|task| task.parent_session_id == parent_session_id)
+        {
+            return TaskResolution::Found(Box::new(exact.clone()));
+        }
+        let mut running: Vec<&SubagentTaskSnapshot> = Vec::new();
+        let mut terminal: Vec<&SubagentTaskSnapshot> = Vec::new();
+        for task in tasks.values() {
+            if task.parent_session_id == parent_session_id && task.description == id_or_name {
+                if task.status == SubagentStatus::Running {
+                    running.push(task);
+                } else {
+                    terminal.push(task);
+                }
+            }
+        }
+        match running.as_slice() {
+            [single] => TaskResolution::Found(Box::new((*single).clone())),
+            many if many.len() > 1 => {
+                let mut ids: Vec<String> = many.iter().map(|t| t.task_id.clone()).collect();
+                ids.sort();
+                TaskResolution::Ambiguous(ids)
+            }
+            _ => match terminal.as_slice() {
+                [single] => TaskResolution::Found(Box::new((*single).clone())),
+                many if many.len() > 1 => {
+                    let mut ids: Vec<String> = many.iter().map(|t| t.task_id.clone()).collect();
+                    ids.sort();
+                    TaskResolution::Ambiguous(ids)
+                }
+                _ => TaskResolution::NotFound,
+            },
+        }
     }
 
     pub async fn list(&self) -> Vec<SubagentTaskSnapshot> {

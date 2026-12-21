@@ -1713,3 +1713,146 @@ fn contract_report_refuses_failed_partial_and_foreign_runs() {
         host_report_for_verification_contract(&suite, "node test.mjs", 0, &paths, "  ").is_none()
     );
 }
+
+#[test]
+fn transient_diagnostic_artifacts_exempt_scoped_diagnostics_and_reject_deliverable_overlap() {
+    // Valid scoped transient patterns alongside covered deliverables.
+    let suite = VerificationContractV1::new("triage", "python3 check.py", ["src/**"])
+        .unwrap()
+        .with_transient_artifacts(["vnc/t*.png", "scratch/**", "logs/trace.log"])
+        .unwrap();
+
+    // 85 diagnostic VNC screenshots + verified deliverable bind the contract cleanly.
+    let mut mixed_paths = vec!["src/fix.py".to_string()];
+    for i in 1..=85 {
+        mixed_paths.push(format!("vnc/t{i:02}.png"));
+    }
+    mixed_paths.push("scratch/nested/dump.txt".to_string());
+    mixed_paths.push("logs/trace.log".to_string());
+    let report = host_report_for_verification_contract(
+        &suite,
+        "python3 check.py",
+        0,
+        &mixed_paths,
+        "sha256:mixed",
+    )
+    .expect("transient artifacts must not block contract binding for covered deliverables");
+    assert_eq!(report.effect_digest.as_deref(), Some("sha256:mixed"));
+    assert_eq!(report.status, VerificationStatus::Passed);
+
+    // Uncovered real deliverable alongside transient artifacts STILL fails closed.
+    let mut with_uncovered = mixed_paths.clone();
+    with_uncovered.push("other/leak.py".to_string());
+    assert!(host_report_for_verification_contract(
+        &suite,
+        "python3 check.py",
+        0,
+        &with_uncovered,
+        "sha256:uncovered",
+    )
+    .is_none());
+
+    // Pure transient mutations without deliverables never falsely synthesize a Passed report.
+    assert!(host_report_for_verification_contract(
+        &suite,
+        "python3 check.py",
+        0,
+        &ledger_paths(&["vnc/t01.png", "vnc/t02.png"]),
+        "sha256:transient-only",
+    )
+    .is_none());
+
+    // Misclassifying a real deliverable or workspace-wide wildcard as transient is rejected.
+    for bad in [
+        "src/fix.py",
+        "src/**",
+        "src/*.py",
+        "*",
+        "**",
+        "*.png",
+        "/abs/path.png",
+        "vnc/../src/fix.py",
+    ] {
+        assert!(
+            VerificationContractV1::new("triage", "python3 check.py", ["src/**"])
+                .unwrap()
+                .with_transient_artifacts([bad])
+                .is_err(),
+            "expected transient pattern `{bad}` to fail closed"
+        );
+    }
+
+    // Completion Gate behavior (#403):
+    // 1. Pure transient mutations pass Completion Gate without requiring a Passed report.
+    let mut transient_only_ledger = crate::harness_loop::MutationLedger::default();
+    transient_only_ledger.observe_tool(
+        "write",
+        0,
+        Some(&serde_json::json!({ "file_path": "vnc/t01.png" })),
+    );
+    transient_only_ledger.observe_tool(
+        "write",
+        0,
+        Some(&serde_json::json!({ "file_path": "vnc/t02.png" })),
+    );
+    assert!(matches!(
+        crate::harness_loop::decide_with_contracts(
+            &transient_only_ledger,
+            &[],
+            &[],
+            false,
+            &[],
+            std::slice::from_ref(&suite),
+        ),
+        crate::harness_loop::CompletionGate::Allow(
+            crate::harness_loop::CompletionTerminal::Narrative
+        )
+    ));
+
+    // 2. Real deliverable + transient mutations STILL fail closed before verification.
+    let mut mixed_ledger = crate::harness_loop::MutationLedger::default();
+    mixed_ledger.observe_tool(
+        "write",
+        0,
+        Some(&serde_json::json!({ "file_path": "src/fix.py" })),
+    );
+    mixed_ledger.observe_tool(
+        "write",
+        0,
+        Some(&serde_json::json!({ "file_path": "vnc/t01.png" })),
+    );
+    assert!(matches!(
+        crate::harness_loop::decide_with_contracts(
+            &mixed_ledger,
+            &[],
+            &[],
+            false,
+            &[],
+            std::slice::from_ref(&suite),
+        ),
+        crate::harness_loop::CompletionGate::Incomplete { .. }
+    ));
+
+    // 3. Once bound to the contract's Passed report, Completion Gate allows Verified completion.
+    let bound_report = host_report_for_verification_contract(
+        &suite,
+        "python3 check.py",
+        0,
+        &mixed_ledger.paths().map(str::to_string).collect::<Vec<_>>(),
+        mixed_ledger.digest(),
+    )
+    .expect("contract binds mixed deliverable + transient digest");
+    assert!(matches!(
+        crate::harness_loop::decide_with_contracts(
+            &mixed_ledger,
+            &[bound_report],
+            &[],
+            false,
+            &[],
+            std::slice::from_ref(&suite),
+        ),
+        crate::harness_loop::CompletionGate::Allow(
+            crate::harness_loop::CompletionTerminal::Verified { .. }
+        )
+    ));
+}

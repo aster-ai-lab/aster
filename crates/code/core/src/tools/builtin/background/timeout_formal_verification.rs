@@ -227,7 +227,7 @@ impl ModelState {
                         ProcessSettlementBasis::AdmissionRefused
                     } else {
                         match disposition {
-                            BackgroundDisposition::Completed => {
+                            BackgroundDisposition::Completed | BackgroundDisposition::Signalled => {
                                 ProcessSettlementBasis::ExecutionReturned
                             }
                             BackgroundDisposition::Cancelled => {

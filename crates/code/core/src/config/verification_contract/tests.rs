@@ -178,3 +178,53 @@ fn aliased_workspace_cannot_hide_duplicate_contract_ids() {
         1
     );
 }
+
+#[test]
+fn host_acl_parses_transient_artifacts_and_rejects_cross_contract_overlap() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path().display();
+    let valid_acl = format!(
+        r#"
+verification_contract "triage" {{
+  workspace = "{ws}"
+  command = "python3 verify.py"
+  covers = ["src/**"]
+  transient_artifacts = ["vnc/t*.png", "scratch/**"]
+}}
+"#
+    );
+    let parsed = CodeConfig::from_acl(&valid_acl).unwrap();
+    let contracts = parsed
+        .verification_contracts_for_workspace(root.path())
+        .unwrap();
+    assert_eq!(contracts.len(), 1);
+    assert_eq!(
+        contracts[0].transient_artifacts,
+        ["vnc/t*.png", "scratch/**"]
+    );
+
+    // Cross-contract overlap: contract B tries to mark contract A's covered deliverable as transient.
+    let cross_overlap_acl = format!(
+        r#"
+verification_contract "deliverable-a" {{
+  workspace = "{ws}"
+  command = "python3 verify_a.py"
+  covers = ["out/report.json"]
+}}
+verification_contract "deliverable-b" {{
+  workspace = "{ws}"
+  command = "python3 verify_b.py"
+  covers = ["src/**"]
+  transient_artifacts = ["out/**"]
+}}
+"#
+    );
+    let parsed = CodeConfig::from_acl(&cross_overlap_acl).unwrap();
+    let err = parsed
+        .verification_contracts_for_workspace(root.path())
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("overlaps covered deliverable"),
+        "unexpected error: {err}"
+    );
+}

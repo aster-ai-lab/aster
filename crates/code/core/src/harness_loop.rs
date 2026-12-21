@@ -1928,6 +1928,10 @@ pub(crate) fn evaluate_with_policy(
     if ledger.is_empty() {
         return Ok(CompletionGate::Allow(CompletionTerminal::Narrative));
     }
+    let deliverable_paths = ledger_deliverable_paths(ledger, contracts);
+    if deliverable_paths.is_empty() {
+        return Ok(CompletionGate::Allow(CompletionTerminal::Narrative));
+    }
     let digest = ledger.digest().to_string();
     if waivers.iter().any(|waiver| waiver.effect_digest == digest) {
         return Ok(CompletionGate::Allow(CompletionTerminal::Waived {
@@ -1972,13 +1976,62 @@ pub(crate) fn evaluate_with_policy(
 
 const UNBOUND_MUTATION_GATE: &str = "completion gate: workspace mutation ";
 
+fn ledger_deliverable_paths<'a>(
+    ledger: &'a MutationLedger,
+    contracts: &[crate::verification::VerificationContractV1],
+) -> Vec<&'a str> {
+    let valid_contracts: Vec<_> = contracts
+        .iter()
+        .filter(|contract| contract.validate().is_ok())
+        .collect();
+    ledger
+        .paths()
+        .filter(|path| {
+            let covered_deliverable = valid_contracts.iter().any(|contract| {
+                contract
+                    .covers
+                    .iter()
+                    .any(|cover| crate::verification::contract_covers_path(cover, path))
+            });
+            if covered_deliverable {
+                return true;
+            }
+            let declared_transient = valid_contracts.iter().any(|contract| {
+                contract
+                    .transient_artifacts
+                    .iter()
+                    .any(|pattern| crate::verification::transient_artifact_matches(pattern, path))
+            });
+            !declared_transient
+        })
+        .collect()
+}
+
 fn host_contract_next_step(
     ledger: &MutationLedger,
     contracts: &[crate::verification::VerificationContractV1],
 ) -> String {
-    let applicable: Vec<_> = contracts.iter().filter(|contract| {
-        contract.validate().is_ok() && ledger.paths().all(|path|contract.covers.iter().any(|pattern|crate::verification::contract_covers_path(pattern,path)))
-    }).map(|contract|serde_json::json!({"id":contract.id,"command":contract.command.trim(),"covers":contract.covers})).collect();
+    let deliverable_paths = ledger_deliverable_paths(ledger, contracts);
+    let applicable: Vec<_> = contracts
+        .iter()
+        .filter(|contract| {
+            contract.validate().is_ok()
+                && !deliverable_paths.is_empty()
+                && deliverable_paths.iter().all(|path| {
+                    contract
+                        .covers
+                        .iter()
+                        .any(|pattern| crate::verification::contract_covers_path(pattern, path))
+                })
+        })
+        .map(|contract| {
+            serde_json::json!({
+                "id": contract.id,
+                "command": contract.command.trim(),
+                "covers": contract.covers
+            })
+        })
+        .collect();
     if applicable.is_empty() {
         return " No admitted host contract covers every current mutation. Restore out-of-scope changes or ask the host to revise its contract; do not invent a checker or waiver.".into();
     }

@@ -1,15 +1,16 @@
-# GitHub Open Issues (#394–#401) & Open PRs (#380, #323, #367, #297, #233) Closure
+# GitHub Open Issues (#394–#403) & Open PRs (#380, #323, #367, #297, #233) Closure
 
 ## Result
 
-All 13 open items in `aster-ai-lab/aster` (8 open issues + 5 open PRs) plus the linked submodule PR `aster-ai-lab/studio#24` have been analyzed, implemented/ported/dispositioned, verified with unit tests, end-to-end tests, and exhaustive TLA+ formal verification (TLC 1.7.4 + planted-mutant non-vacuity checks), and pushed to `main`.
+All 15 open items in `aster-ai-lab/aster` (10 open issues + 5 open PRs) plus the linked submodule PR `aster-ai-lab/studio#24` have been analyzed, implemented/ported/dispositioned, verified with unit tests, end-to-end tests, and exhaustive TLA+ formal verification (TLC 1.7.4 + planted-mutant non-vacuity checks), and pushed to `main`.
 
 - `aster-ai-lab/desktop` (`apps/desktop` `main`): `e434e04c4380f3674020e032820f3bac055daecf`
 - `aster-ai-lab/studio` (`apps/studio` `main`, PR #24 merged): `fb9d2e8c6795931d0bbd9de1ac3f653b1913d34a`
+- `aster-ai-lab/aster` (`main`, `#394`–`#401` + PRs): `c71d2448a11c0add9b07669f93272ec230c83f98`
 
 ## Summary of Changes
 
-### Open Issues (8/8 Resolved)
+### Open Issues (10/10 Resolved)
 
 - **#394** (`apps/desktop` `e434e04` + Core/ACP baseline `e5d2372d5`/`fb300fa28`): Added configurable confirmation wait timeout (`settings.confirmationTimeoutSecs`, default 1800s / 30m; presets 30m, 1h, 4h, 8h, Never expire, Custom minutes) in `SettingsView.tsx` across all 8 locales; propagated via `_meta["aster/confirmationTimeoutSecs"]` on `session/new`, `session/load`, `session/resume`, `session/fork`, `session/prompt` and live `aster/session/confirmation_timeout` RPC; rendered live 1s countdown badge (`[data-confirmation-countdown]`) on pending confirmation cards; handled `_meta["aster/confirmationTimedOut"]` notifications in `aster-agent-acp` (`wire.rs` + `session.rs`) to expire pending items fail-closed and render an explicit timed-out banner card with a one-click `Continue` recovery button.
 - **#395** (`crates/code/core` + `crates/code/acp`): Added `"batch"` to `policy_for_posture("auto")` so `batch` containers do not repeatedly prompt under Auto mode while every nested tool call remains individually governed by `ToolSafetyGate`; added session-scoped `session_allowed_tools` (`SessionPermissions`) and offered `allow-always` (`Yes, and always allow \`<tool>\` in this session`) for repeatable workspace tools (`batch`, `write`, `edit`, `patch`, `office_file`) under `ExecutionBoundary::Other`, cleared on switching to `Plan` posture, while escalated host/network `bash` continues to ask per call without `allow-always`.
@@ -19,6 +20,8 @@ All 13 open items in `aster-ai-lab/aster` (8 open issues + 5 open PRs) plus the 
 - **#399** (`apps/desktop` `e434e04`): Parsed ACP `_meta.question` (`hasChoices`, `allowFreeText`) in `aster-agent-acp/src/interaction.rs` into `Interaction::QuestionPermission` + `RequestBody::Questions`; hid synthetic `"Answer in text"` placeholder choices when `hasChoices == false`; auto-focused the free-text input in `Items.tsx`; replied with `{ outcome: { outcome: "cancelled" }, _meta: { followup_message: ... } }` for free-text answers and `{ outcome: { outcome: "selected", optionId } }` for real choices; never auto-approved in `auto`/`yolo` modes.
 - **#400** (`crates/code/core/src/commands.rs` + `apps/desktop` `Composer.tsx`): Updated `CommandRegistry::dispatch` to match registered commands first and return `None` when an unregistered `/...` token contains `/` (e.g. `/opt/homebrew/bin/python3: ...`, `/tmp/demo.py ...`) so messages starting with absolute paths reach the model; tightened Composer `findTrigger` to `/^\/([^\s/]*)$/`.
 - **#401** (`apps/desktop` `e434e04`): Changed `Settings::default().close_to_tray` to `cfg!(target_os = "macos")` (preserving existing explicit `settings.json` values); added deadlock-free leaf-mutex `Core::active_task_counts()` + `active_tasks_watch()`; added live running/awaiting task status item and tooltip to the tray menu (localized across all 8 languages); added a 3-button native `Quit` guard (`Continue in background` / `Quit and stop tasks` / `Cancel`) on `RunEvent::ExitRequested` whenever running or awaiting tasks > 0.
+- **#402** (`crates/code/core`): Added distinct `BackgroundDisposition::Signalled` (`"signalled"`) so a background process that returns cleanly from the native adapter with signal-termination sentinel `exit_code == -1`, complete output capture accounting, and complete workspace observation settles honestly (`status = "terminated by signal"`, `exit_code = None`, `settlement_basis = ProcessSettlementBasis::ExecutionReturned`, `process_settled = true`) without claiming `"completed"` or triggering a global `tool_effect_unresolved` lockout; corrupt negative codes (`< -1`), missing output capture accounting, incomplete workspace observation, and genuine execution/sandbox loss (`Err`) still fail closed as `Unknown`/`Failed` + `ProcessSettlementBasis::Unproven`. Also added `InMemorySubagentTaskTracker::resolve_for_parent()` (`TaskResolution::{Found, Ambiguous, NotFound}`) so `kill_task` / `get_task_output` resolve exact `task_id` or unique session-scoped task name (preferring a unique `Running` match and refusing ambiguous or cross-session names) rather than forcing agents into `pkill -f` fallbacks.
+- **#403** (`crates/code/core`): Added host-authoritative scoped `transient_artifacts` (`Vec<String>`) to `VerificationContractV1` and ACL `verification_contract` blocks (`validate_transient_artifact_pattern`, `transient_artifact_matches`, `transient_overlaps_cover`), strictly rejecting workspace-wide wildcards (`*`, `**`, `*.png`), traversal/absolute paths, and any single-contract or cross-contract overlap between `transient_artifacts` and `covers`. Updated `host_report_for_verification_contract()` and Completion Gate `evaluate_with_policy()` (`ledger_deliverable_paths`) so declared temporary diagnostic files (e.g., `vnc/t*.png`, `scratch/**`) never block contract binding or completion while real deliverables and uncovered paths remain fail-closed.
 
 ### Open PRs (5/5 Resolved)
 
@@ -42,7 +45,17 @@ Host: macOS (`Darwin`, `arm64`), `rustc 1.97.1`, Node/pnpm/Vitest 5.1.2, Chromiu
 - `cargo test --locked -p aster-acp --lib agent::permission_ask::execution_boundary_tests`: **8 passed, 0 failed** (#395, #394)
 - `cargo test --locked -p aster-acp --lib confirmation_timeout_host_method_updates_acp_and_core_policy_and_emits_expiry_update`: **1 passed, 0 failed** (#394)
 - `cargo test --locked -p aster-acp --lib followup_message`: **1 passed, 0 failed** (#399)
-- `cargo fmt --all -- --check` and `cargo clippy --locked -p aster-core -p aster-acp --all-targets --no-deps`: passed with 0 errors and no new warnings in changed code.
+- `cargo test --locked -p aster-core --lib tools::builtin::background::tests`: **34 passed, 0 failed** (#402)
+- `cargo test --locked -p aster-core --lib tools::builtin::background::timeout_formal_verification`: **2 passed, 0 failed** (#402)
+- `cargo test --locked -p aster-core --lib tools::builtin::task_control::tests`: **7 passed, 0 failed** (#402)
+- `cargo test --locked -p aster-core --lib subagent_task_tracker::tests`: **18 passed, 0 failed** (#402)
+- `cargo test --locked -p aster-core --lib fact_control::receipts::tests`: **136 passed, 0 failed** (#402)
+- `cargo test --locked -p aster-core --lib verification::tests`: **61 passed, 0 failed** (#403)
+- `cargo test --locked -p aster-core --lib config::verification_contract::tests`: **6 passed, 0 failed** (#403)
+- `cargo test --locked -p aster-core --lib harness_loop::tests`: **45 passed, 0 failed** (#403)
+- `cargo test --locked -p aster-acp --lib agent::engineering_tests`: **5 passed, 0 failed, 1 ignored** (#402, #403)
+- `cargo test --locked -p aster-acp --lib agent::session_setup_tests`: **25 passed, 0 failed** (#402, #403)
+- `cargo fmt --check -p aster-core` and `cargo clippy --locked -p aster-core --all-targets --no-deps`: passed with 0 errors and 0 warnings in all `#402`/`#403` touched files.
 
 ### Aster Desktop (`apps/desktop`)
 
@@ -72,6 +85,8 @@ Host: macOS (`Darwin`, `arm64`), `rustc 1.97.1`, Node/pnpm/Vitest 5.1.2, Chromiu
 | `specs/tla/DesktopQuestionProtocol.tla` (#399) | 123 | 33 | 4 | 0 errors (4 safety invariants) | Caught `NoPlaceholderSelectedWhenNoChoices` |
 | `specs/tla/DesktopBackgroundQuit.tla` (#401) | 441 | 120 | 11 | 0 errors (3 safety invariants) | Caught `NoUnpromptedQuitWithActiveTasks` |
 | `specs/tla/BatchPermissionGovernance.tla` (#395) | 358 | 56 | 5 | 0 errors (4 safety invariants) | Caught `EscalatedBashAlwaysAsksInDefaultAndAuto` |
+| `specs/tla/BackgroundSignalledSettlement.tla` (#402) | 36 | 20 | 2 | 0 errors (5 safety invariants) | Caught `HealthySignalledNeverGlobalLocks` & `SandboxLossOrMissingEvidenceAlwaysFailsClosed` |
+| `specs/tla/CompletionGateTransientArtifacts.tla` (#403) | 124 | 64 | 4 | 0 errors (4 safety invariants) | Caught `OverlapNeverAdmitted` & `UnverifiedDeliverableNeverAllowed` |
 
 ## Explicitly not claimed
 

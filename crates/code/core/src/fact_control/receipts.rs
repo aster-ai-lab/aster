@@ -2077,6 +2077,18 @@ pub(crate) fn background_terminal_settled(payload: &serde_json::Value) -> bool {
                     .is_some_and(|code| code >= 0 && i32::try_from(code).is_ok())
         }
         (
+            Some(BackgroundDisposition::Signalled),
+            Some(ProcessSettlementBasis::ExecutionReturned),
+        ) => {
+            flag("timed_out") == Some(false)
+                && flag("cancelled") == Some(false)
+                && flag("observation_incomplete") == Some(false)
+                && flag("output_complete") == Some(true)
+                && payload
+                    .get("exit_code")
+                    .is_some_and(|value| value.is_null())
+        }
+        (
             Some(BackgroundDisposition::Cancelled),
             Some(ProcessSettlementBasis::BackendDropContract),
         ) => {
