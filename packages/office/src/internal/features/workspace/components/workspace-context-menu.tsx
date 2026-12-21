@@ -77,6 +77,7 @@ export interface WorkspaceContextMenuItem {
   shortcut?: string;
   ariaKeyShortcut?: string;
   danger?: boolean;
+  emphasis?: 'primary';
   disabled?: boolean;
   separatorBefore?: boolean;
 }
@@ -99,10 +100,12 @@ export function WorkspaceContextMenu({
   onRestoreFocus?(): void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const anchorElementRef = useRef<Element | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const portalRootRef = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState({ left: x, top: y });
   if (!portalRootRef.current && typeof document !== 'undefined') {
+    anchorElementRef.current = document.elementFromPoint?.(x, y) ?? null;
     portalRootRef.current = contextMenuPortalRoot(document, x, y);
   }
 
@@ -149,7 +152,9 @@ export function WorkspaceContextMenu({
           : null;
     }
     positionMenu();
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    menu
+      .querySelector<HTMLButtonElement>('button:not(:disabled)')
+      ?.focus({ preventScroll: true });
     view?.addEventListener('resize', positionMenu);
     view?.visualViewport?.addEventListener('resize', positionMenu);
     view?.visualViewport?.addEventListener('scroll', positionMenu);
@@ -165,6 +170,11 @@ export function WorkspaceContextMenu({
     if (!menu) return;
     const ownerDocument = menu.ownerDocument;
     const view = ownerDocument.defaultView;
+    const initialScrollOffsets = captureContextMenuScrollOffsets(
+      ownerDocument,
+      view,
+      [anchorElementRef.current, restoreFocusRef.current],
+    );
     const closeFromOutside = (event: PointerEvent) => {
       const currentMenu = menuRef.current;
       if (!currentMenu || event.composedPath().includes(currentMenu)) return;
@@ -172,6 +182,16 @@ export function WorkspaceContextMenu({
     };
     const closeFromScroll = (event: Event) => {
       if (menuRef.current?.contains(event.target as Node)) return;
+      if (
+        !shouldCloseContextMenuOnScroll(
+          event,
+          ownerDocument,
+          view,
+          initialScrollOffsets,
+        )
+      ) {
+        return;
+      }
       onClose();
     };
     ownerDocument.addEventListener('pointerdown', closeFromOutside, true);
@@ -182,7 +202,7 @@ export function WorkspaceContextMenu({
       ownerDocument.removeEventListener('scroll', closeFromScroll, true);
       view?.removeEventListener('blur', onClose);
     };
-  }, [onClose]);
+  }, [onClose, x, y]);
 
   const moveFocus = (direction: 1 | -1) => {
     const buttons = [
@@ -195,7 +215,7 @@ export function WorkspaceContextMenu({
     const current = buttons.indexOf(activeElement as HTMLButtonElement);
     const next =
       current < 0 ? 0 : (current + direction + buttons.length) % buttons.length;
-    buttons[next]?.focus();
+    buttons[next]?.focus({ preventScroll: true });
   };
   const restoreContextFocus = () => {
     if (onRestoreFocus) {
@@ -277,7 +297,9 @@ export function WorkspaceContextMenu({
               'button:not(:disabled)',
             ) ?? []),
           ];
-          (event.key === 'Home' ? buttons[0] : buttons.at(-1))?.focus();
+          (event.key === 'Home' ? buttons[0] : buttons.at(-1))?.focus({
+            preventScroll: true,
+          });
         }
       }}
     >
@@ -290,7 +312,14 @@ export function WorkspaceContextMenu({
             type="button"
             role="menuitem"
             tabIndex={-1}
-            className={item.danger ? 'danger' : undefined}
+            className={
+              [
+                item.danger ? 'danger' : '',
+                item.emphasis === 'primary' ? 'is-ai-primary' : '',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             disabled={item.disabled}
             aria-label={item.label}
             aria-keyshortcuts={item.ariaKeyShortcut}
@@ -423,4 +452,81 @@ function contextMenuAvailableBounds(
 
 function clampCoordinate(value: number, minimum: number, maximum: number) {
   return Math.max(minimum, Math.min(value, Math.max(minimum, maximum)));
+}
+
+export interface ContextMenuScrollOffset {
+  x: number;
+  y: number;
+}
+
+export function captureContextMenuScrollOffsets(
+  ownerDocument: Document,
+  view: Window | null,
+  anchors: readonly (Element | null | undefined)[],
+): Map<EventTarget, ContextMenuScrollOffset> {
+  const offsets = new Map<EventTarget, ContextMenuScrollOffset>();
+  const recordTarget = (target: EventTarget | null | undefined) => {
+    if (!target || offsets.has(target)) return;
+    const offset = readContextMenuScrollOffset(target, ownerDocument, view);
+    if (offset) offsets.set(target, offset);
+  };
+  recordTarget(ownerDocument);
+  recordTarget(view);
+  recordTarget(ownerDocument.scrollingElement);
+  for (const anchor of anchors) {
+    let node: Element | null | undefined = anchor;
+    while (node) {
+      recordTarget(node);
+      node = node.parentElement;
+    }
+  }
+  return offsets;
+}
+
+export function shouldCloseContextMenuOnScroll(
+  event: Pick<Event, 'target' | 'isTrusted'>,
+  ownerDocument: Document,
+  view: Window | null,
+  initialOffsets: ReadonlyMap<EventTarget, ContextMenuScrollOffset>,
+): boolean {
+  if (!event.isTrusted || !event.target) return true;
+  const initial = initialOffsets.get(event.target);
+  if (!initial) return true;
+  const current = readContextMenuScrollOffset(
+    event.target,
+    ownerDocument,
+    view,
+  );
+  if (!current) return true;
+  // Browsers deliver queued scroll events asynchronously on the next frame;
+  // ignore trailing events whose target has not moved since the menu opened.
+  return current.x !== initial.x || current.y !== initial.y;
+}
+
+function readContextMenuScrollOffset(
+  target: EventTarget,
+  ownerDocument: Document,
+  view: Window | null,
+): ContextMenuScrollOffset | null {
+  if (target === ownerDocument || target === view) {
+    const scroller = ownerDocument.scrollingElement;
+    return {
+      x: view?.scrollX ?? scroller?.scrollLeft ?? 0,
+      y: view?.scrollY ?? scroller?.scrollTop ?? 0,
+    };
+  }
+  if (
+    typeof target === 'object' &&
+    target !== null &&
+    'scrollLeft' in target &&
+    'scrollTop' in target &&
+    typeof (target as Element).scrollLeft === 'number' &&
+    typeof (target as Element).scrollTop === 'number'
+  ) {
+    return {
+      x: (target as Element).scrollLeft,
+      y: (target as Element).scrollTop,
+    };
+  }
+  return null;
 }

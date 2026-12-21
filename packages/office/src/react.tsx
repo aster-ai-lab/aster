@@ -283,6 +283,7 @@ function OfficeEditorLoader({
   children,
   collaboration,
   kind,
+  locale,
   messages,
   onDiagnostic,
   onError,
@@ -292,6 +293,7 @@ function OfficeEditorLoader({
   children: ReactNode;
   collaboration?: WorkOfficeCollaborationSession;
   kind: OfficeEditorKind;
+  locale?: string;
   messages: OfficeMessageCatalog;
   onDiagnostic?: (diagnostic: OfficeEditorDiagnostic) => void;
   onError?: (error: OfficeEditorHostError) => void;
@@ -305,7 +307,7 @@ function OfficeEditorLoader({
   });
   return (
     <OfficeCollaborationPresenceProvider presence={presence}>
-      <OfficeMessagesProvider catalog={messages}>
+      <OfficeMessagesProvider catalog={messages} locale={locale}>
         <OfficeEditorFocusHandoff>
           <OfficeEditorErrorBoundary
             editor={kind}
@@ -394,6 +396,7 @@ export function DocumentEditor({
       <OfficeEditorLoader
         collaboration={editorProps.collaboration}
         kind="document"
+        locale={locale}
         messages={messages}
         onDiagnostic={onDiagnostic}
         onError={onError}
@@ -442,6 +445,7 @@ export function MarkdownEditor({
       <OfficeEditorLoader
         collaboration={editorProps.collaboration}
         kind="markdown"
+        locale={locale}
         messages={messages}
         onDiagnostic={onDiagnostic}
         onError={onError}
@@ -455,16 +459,18 @@ export function MarkdownEditor({
 }
 
 export interface SpreadsheetEditorProps
-  extends Omit<InternalSpreadsheetEditorProps, 'preview'>,
+  extends Omit<InternalSpreadsheetEditorProps, 'defaultRibbonCollapsed' | 'preview'>,
     OfficeSurfaceProps,
     OfficeCollaborationSurfaceProps,
     OfficeEditorObservabilityProps,
     OfficeEditorLocaleProps {
+  defaultRibbonCollapsed?: boolean;
   preview?: boolean;
 }
 
 export function SpreadsheetEditor({
   className,
+  defaultRibbonCollapsed = false,
   kernelWasmUrl = defaultOfficeKernelWasmUrl,
   locale,
   messages: messagesOverride,
@@ -485,6 +491,7 @@ export function SpreadsheetEditor({
       <OfficeEditorLoader
         collaboration={editorProps.collaboration}
         kind="spreadsheet"
+        locale={locale}
         messages={messages}
         onDiagnostic={onDiagnostic}
         onError={onError}
@@ -493,6 +500,7 @@ export function SpreadsheetEditor({
       >
         <LazySpreadsheetEditor
           {...editorProps}
+          defaultRibbonCollapsed={defaultRibbonCollapsed}
           kernelWasmUrl={kernelWasmUrl}
           preview={preview}
         />
@@ -502,16 +510,18 @@ export function SpreadsheetEditor({
 }
 
 export interface PresentationEditorProps
-  extends Omit<InternalPresentationEditorProps, 'preview'>,
+  extends Omit<InternalPresentationEditorProps, 'defaultRibbonCollapsed' | 'preview'>,
     OfficeSurfaceProps,
     OfficeCollaborationSurfaceProps,
     OfficeEditorObservabilityProps,
     OfficeEditorLocaleProps {
+  defaultRibbonCollapsed?: boolean;
   preview?: boolean;
 }
 
 export function PresentationEditor({
   className,
+  defaultRibbonCollapsed = false,
   kernelWasmUrl = defaultOfficeKernelWasmUrl,
   locale,
   messages: messagesOverride,
@@ -532,6 +542,7 @@ export function PresentationEditor({
       <OfficeEditorLoader
         collaboration={editorProps.collaboration}
         kind="presentation"
+        locale={locale}
         messages={messages}
         onDiagnostic={onDiagnostic}
         onError={onError}
@@ -540,6 +551,7 @@ export function PresentationEditor({
       >
         <LazyPresentationEditor
           {...editorProps}
+          defaultRibbonCollapsed={defaultRibbonCollapsed}
           kernelWasmUrl={kernelWasmUrl}
           preview={preview}
         />
@@ -576,6 +588,7 @@ export function PdfViewer({
       <OfficeEditorLoader
         collaboration={viewerProps.collaboration}
         kind="pdf"
+        locale={locale}
         messages={messages}
         onDiagnostic={onDiagnostic}
         onError={onError}

@@ -1,3 +1,4 @@
+import { agentMessages } from './agent-messages';
 import { documentUiMessagesEnUS } from './document-ui-messages-en-US';
 import { documentUiMessagesZhCN } from './document-ui-messages-zh-CN';
 import { officeChromeUiMessagesEnUS } from './office-chrome-ui-messages-en-US';
@@ -30,6 +31,7 @@ export { OFFICE_DEFAULT_LOCALE };
 
 const catalogs: Record<OfficeLocale, OfficeMessageCatalog> = {
   'zh-CN': {
+    ...agentMessages['zh-CN'],
     ...officeMessagesZhCN,
     ...officeChromeUiMessagesZhCN,
     ...documentUiMessagesZhCN,
@@ -39,6 +41,7 @@ const catalogs: Record<OfficeLocale, OfficeMessageCatalog> = {
     ...pdfUiMessagesZhCN,
   },
   'en-US': {
+    ...agentMessages['en-US'],
     ...officeMessagesEnUS,
     ...officeChromeUiMessagesEnUS,
     ...documentUiMessagesEnUS,
@@ -49,6 +52,10 @@ const catalogs: Record<OfficeLocale, OfficeMessageCatalog> = {
   },
 };
 
+// Desktop supplies these locales for co-writing. Other editor controls
+// retain their existing Chinese or English fallback.
+const localizedCatalogs = new Map<string, OfficeMessageCatalog>(Object.entries(catalogs));
+
 export function resolveOfficeLocale(locale: string | undefined): OfficeLocale {
   if (locale === 'en-US' || locale === 'zh-CN') return locale;
   return OFFICE_DEFAULT_LOCALE;
@@ -58,8 +65,14 @@ export function resolveOfficeMessages(options?: {
   locale?: string;
   messages?: OfficeMessagesOverride;
 }): OfficeMessageCatalog {
-  const locale = resolveOfficeLocale(options?.locale);
-  const base = catalogs[locale];
+  const locale = options?.locale ?? OFFICE_DEFAULT_LOCALE;
+  let base = localizedCatalogs.get(locale);
+  if (!base && Object.prototype.hasOwnProperty.call(agentMessages, locale)) {
+    const fallback = locale === 'zh-Hant' ? catalogs['zh-CN'] : catalogs['en-US'];
+    base = { ...fallback, ...agentMessages[locale as keyof typeof agentMessages] };
+    localizedCatalogs.set(locale, base);
+  }
+  base ??= catalogs[OFFICE_DEFAULT_LOCALE];
   if (!options?.messages) return base;
   return { ...base, ...options.messages };
 }

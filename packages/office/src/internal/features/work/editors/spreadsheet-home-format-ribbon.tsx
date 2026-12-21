@@ -21,6 +21,7 @@ import {
 import { useOfficeMessages } from './office-messages-context';
 import { SpreadsheetBorderRibbon } from './spreadsheet-border-ribbon';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -93,9 +94,9 @@ export function SpreadsheetFontRibbonGroup({
         onValueChange={(value) => commands.setCellFormat('fs', Number(value))}
       />
       <WorkOfficeRibbonButton
-        label={growFont.label}
+        label={spreadsheetCommandLabel('growFont', messages)}
         title={officeMessage(messages, 'spreadsheet.ribbon.labelWithShortcut', {
-          label: growFont.label,
+          label: spreadsheetCommandLabel('growFont', messages),
           shortcut: growFont.shortcut.label,
         })}
         aria-keyshortcuts={growFont.shortcut.aria}
@@ -106,9 +107,9 @@ export function SpreadsheetFontRibbonGroup({
         <AArrowUp size={15} />
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
-        label={shrinkFont.label}
+        label={spreadsheetCommandLabel('shrinkFont', messages)}
         title={officeMessage(messages, 'spreadsheet.ribbon.labelWithShortcut', {
-          label: shrinkFont.label,
+          label: spreadsheetCommandLabel('shrinkFont', messages),
           shortcut: shrinkFont.shortcut.label,
         })}
         aria-keyshortcuts={shrinkFont.shortcut.aria}
@@ -192,8 +193,8 @@ export function SpreadsheetNumberRibbonGroup({
   );
   const currencyDefinition = spreadsheetCommandCatalog.numberFormatCurrency;
   const percentDefinition = spreadsheetCommandCatalog.numberFormatPercent;
-  const decreaseDefinition = spreadsheetCommandCatalog.decreaseDecimalPlaces;
-  const increaseDefinition = spreadsheetCommandCatalog.increaseDecimalPlaces;
+  const decreaseLabel = spreadsheetCommandLabel('decreaseDecimalPlaces', messages);
+  const increaseLabel = spreadsheetCommandLabel('increaseDecimalPlaces', messages);
   const formatCellsDefinition = spreadsheetCommandCatalog.formatCells;
   const commonGroup = officeMessage(
     messages,
@@ -211,59 +212,59 @@ export function SpreadsheetNumberRibbonGroup({
     [
       {
         value: 'general',
-        label: spreadsheetCommandCatalog.numberFormatGeneral.label,
+        label: spreadsheetCommandLabel('numberFormatGeneral', messages),
         group: commonGroup,
         meta: spreadsheetCommandCatalog.numberFormatGeneral.shortcut.label,
       },
       {
         value: 'number',
-        label: spreadsheetCommandCatalog.numberFormatNumber.label,
+        label: spreadsheetCommandLabel('numberFormatNumber', messages),
         group: commonGroup,
         meta: spreadsheetCommandCatalog.numberFormatNumber.shortcut.label,
       },
       {
         value: 'currency',
-        label: spreadsheetCommandCatalog.numberFormatCurrency.label,
+        label: spreadsheetCommandLabel('numberFormatCurrency', messages),
         group: commonGroup,
         meta: spreadsheetCommandCatalog.numberFormatCurrency.shortcut.label,
       },
       {
         value: 'accounting',
-        label: spreadsheetCommandCatalog.numberFormatAccounting.label,
+        label: spreadsheetCommandLabel('numberFormatAccounting', messages),
         group: commonGroup,
       },
       {
         value: 'percent',
-        label: spreadsheetCommandCatalog.numberFormatPercent.label,
+        label: spreadsheetCommandLabel('numberFormatPercent', messages),
         group: commonGroup,
         meta: spreadsheetCommandCatalog.numberFormatPercent.shortcut.label,
       },
       {
         value: 'date',
-        label: spreadsheetCommandCatalog.numberFormatDate.label,
+        label: spreadsheetCommandLabel('numberFormatDate', messages),
         group: dateTimeGroup,
         meta: spreadsheetCommandCatalog.numberFormatDate.shortcut.label,
       },
       {
         value: 'time',
-        label: spreadsheetCommandCatalog.numberFormatTime.label,
+        label: spreadsheetCommandLabel('numberFormatTime', messages),
         group: dateTimeGroup,
         meta: spreadsheetCommandCatalog.numberFormatTime.shortcut.label,
       },
       {
         value: 'scientific',
-        label: spreadsheetCommandCatalog.numberFormatScientific.label,
+        label: spreadsheetCommandLabel('numberFormatScientific', messages),
         group: otherGroup,
         meta: spreadsheetCommandCatalog.numberFormatScientific.shortcut.label,
       },
       {
         value: 'fraction',
-        label: spreadsheetCommandCatalog.numberFormatFraction.label,
+        label: spreadsheetCommandLabel('numberFormatFraction', messages),
         group: otherGroup,
       },
       {
         value: 'text',
-        label: spreadsheetCommandCatalog.numberFormatText.label,
+        label: spreadsheetCommandLabel('numberFormatText', messages),
         group: otherGroup,
       },
       {
@@ -304,13 +305,13 @@ export function SpreadsheetNumberRibbonGroup({
       </div>
       <WorkOfficeRibbonButton
         label={officeMessage(messages, 'spreadsheet.ribbon.formatSuffix', {
-          label: currencyDefinition.label,
+          label: spreadsheetCommandLabel('numberFormatCurrency', messages),
         })}
         title={officeMessage(
           messages,
           'spreadsheet.ribbon.formatSuffixWithShortcut',
           {
-            label: currencyDefinition.label,
+            label: spreadsheetCommandLabel('numberFormatCurrency', messages),
             shortcut: currencyDefinition.shortcut.label,
           },
         )}
@@ -340,13 +341,13 @@ export function SpreadsheetNumberRibbonGroup({
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
         label={officeMessage(messages, 'spreadsheet.ribbon.formatSuffix', {
-          label: percentDefinition.label,
+          label: spreadsheetCommandLabel('numberFormatPercent', messages),
         })}
         title={officeMessage(
           messages,
           'spreadsheet.ribbon.formatSuffixWithShortcut',
           {
-            label: percentDefinition.label,
+            label: spreadsheetCommandLabel('numberFormatPercent', messages),
             shortcut: percentDefinition.shortcut.label,
           },
         )}
@@ -375,8 +376,8 @@ export function SpreadsheetNumberRibbonGroup({
         <Percent size={15} />
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
-        label={decreaseDefinition.label}
-        title={decreaseDefinition.label}
+        label={decreaseLabel}
+        title={decreaseLabel}
         displayLabel={false}
         disabled={!can.adjustDecimalPlaces('decrease')}
         onClick={() => commands.adjustDecimalPlaces('decrease')}
@@ -384,8 +385,8 @@ export function SpreadsheetNumberRibbonGroup({
         <DecimalsArrowLeft size={16} />
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
-        label={increaseDefinition.label}
-        title={increaseDefinition.label}
+        label={increaseLabel}
+        title={increaseLabel}
         displayLabel={false}
         disabled={!can.adjustDecimalPlaces('increase')}
         onClick={() => commands.adjustDecimalPlaces('increase')}
@@ -393,9 +394,9 @@ export function SpreadsheetNumberRibbonGroup({
         <DecimalsArrowRight size={16} />
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
-        label={formatCellsDefinition.label}
+        label={spreadsheetCommandLabel('formatCells', messages)}
         title={officeMessage(messages, 'spreadsheet.ribbon.labelWithShortcut', {
-          label: formatCellsDefinition.label,
+          label: spreadsheetCommandLabel('formatCells', messages),
           shortcut: formatCellsDefinition.shortcut.label,
         })}
         aria-keyshortcuts={formatCellsDefinition.shortcut.aria}
@@ -427,9 +428,9 @@ function SpreadsheetFontToggle({
   return (
     <WorkOfficeRibbonButton
       data-spreadsheet-rich-text-format="true"
-      label={definition.label}
+      label={spreadsheetCommandLabel(command, messages)}
       title={officeMessage(messages, 'spreadsheet.ribbon.labelWithShortcut', {
-        label: definition.label,
+        label: spreadsheetCommandLabel(command, messages),
         shortcut: definition.shortcut.label,
       })}
       aria-keyshortcuts={definition.shortcut.aria}

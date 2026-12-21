@@ -906,6 +906,16 @@
   border-radius: 4px;
 }
 
+.work-document-page .tiptap img[data-office-inline-picture="true"],
+:is(.work-document-preview-page, .work-pdf-export-page.document)
+  img[data-office-image-layout="inline"][data-office-inline-picture="true"] {
+  display: inline;
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+  vertical-align: baseline;
+}
+
 .work-document-page .tiptap [data-resize-container][data-node="image"] {
   display: block !important;
   width: fit-content;

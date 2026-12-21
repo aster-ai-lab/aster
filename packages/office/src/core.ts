@@ -138,10 +138,17 @@ export type {
 export {
   createWorkAgentProposalRequest as createAgentProposalRequest,
   WORK_AGENT_PROPOSAL_PROTOCOL as AGENT_PROPOSAL_PROTOCOL,
+  maximumReplacementLength as AGENT_REPLACEMENT_LIMIT,
   workAgentProposalInstruction as createAgentProposalInstruction,
   workAgentProposalStatus as getAgentProposalStatus,
 } from './internal/features/work/work-agent-proposal';
-export type { WorkEditorAgentRequest as EditorAgentRequest } from './internal/features/work/work-agent-request';
+export type {
+  WorkAgentAnchorClipRect as EditorAgentAnchorClipRect,
+  WorkAgentAnchorRect as EditorAgentAnchorRect,
+  WorkAgentPresence as EditorAgentPresence,
+  WorkEditorAgentRequest as EditorAgentRequest,
+  WorkSuggestionHighlightState as SuggestionHighlightState,
+} from './internal/features/work/work-agent-request';
 export type {
   WorkDocumentReviewConflict as DocumentReviewConflict,
   WorkDocumentReviewConflictEvent as DocumentReviewConflictEvent,
@@ -251,3 +258,4 @@ export {
   type OfficeNotificationTone,
   subscribeOfficeNotifications,
 } from './internal/state/app-state';
+export { workAgentReviewSpans as getAgentReviewSpans } from './internal/features/work/work-agent-review';

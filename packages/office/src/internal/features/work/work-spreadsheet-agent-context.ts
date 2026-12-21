@@ -1,3 +1,4 @@
+import { officeMessage, resolveOfficeMessages, type OfficeMessageCatalog } from '../../i18n/office-locale';
 import type { Cell, Selection } from '@fortune-sheet/core';
 import type { WorkAgentProposalTarget } from './work-agent-proposal';
 import {
@@ -46,11 +47,11 @@ import {
   type WorkSpreadsheetChartSeries,
   type WorkSpreadsheetChartType,
   type WorkSpreadsheetContent,
-  type WorkSpreadsheetFormulaRangeType,
   workSpreadsheetChartTypeLabel,
   workSpreadsheetCombinationSeriesTypeLabel,
   workSpreadsheetDataLabelPositionLabel,
 } from './work-types';
+import { xlsxRichTextCellText } from './work-xlsx-rich-text';
 
 export interface WorkSpreadsheetAgentSelection {
   sheetId: string;
@@ -68,10 +69,9 @@ export function spreadsheetAgentSelection(
   sheetId: string,
   selection: Pick<Selection, 'row' | 'column'>,
   maximumCells = 200,
+  messages = resolveOfficeMessages(),
 ): WorkSpreadsheetAgentSelection | null {
-  const sheet =
-    content.sheets.find((candidate) => candidate.id === sheetId) ??
-    content.sheets[0];
+  const sheet = content.sheets.find((candidate) => candidate.id === sheetId);
   if (!sheet || selection.row.length < 2 || selection.column.length < 2)
     return null;
   const rowStart = Math.max(0, Math.min(selection.row[0], selection.row[1]));
@@ -114,7 +114,7 @@ export function spreadsheetAgentSelection(
       if (cell?.f) {
         const sourceFormula =
           sheet.formulaMetadata?.sourceFormulas?.[cellReference] ?? cell.f;
-        formulas.push(`${cellReference}：${normalizeCellText(sourceFormula)}`);
+        formulas.push(`${cellReference}: ${normalizeCellText(sourceFormula)}`);
       }
       included += 1;
     }
@@ -139,10 +139,10 @@ export function spreadsheetAgentSelection(
   const formulaContext =
     formulas.length || formulaRanges.length
       ? [
-          `计算模式：${calculationModeLabel(effectiveSpreadsheetCalculationSettings(content.calculation).mode)}`,
+          `${messages['agent.calculation']}: ${calculationModeLabel(messages, effectiveSpreadsheetCalculationSettings(content.calculation).mode)}`,
           ...formulaRanges.map(
             (range) =>
-              `${range.reference}：${formulaRangeTypeLabel(range.type)}（锚点 ${range.anchor}）`,
+              `${range.reference}: ${range.type} (${range.anchor})`,
           ),
         ]
       : [];
@@ -153,16 +153,16 @@ export function spreadsheetAgentSelection(
     columnEnd,
   });
   const context = [
-    `工作表：${sheet.name}`,
-    `选区：${reference}`,
-    `单元格数量：${cellCount}`,
-    '内容（制表符分隔，空白单元格保留）：',
+    `${messages['agent.sheet']}: ${sheet.name}`,
+    `${messages['agent.range']}: ${reference}`,
+    `${messages['agent.cellCount']}: ${cellCount}`,
+    messages['agent.values'],
     clipboard,
-    ...(formulas.length ? ['', '公式：', ...formulas] : []),
-    ...(formulaContext.length ? ['', '公式与计算：', ...formulaContext] : []),
-    ...(pivotContext.length ? ['', '关联数据透视表：', ...pivotContext] : []),
-    ...(chartContext.length ? ['', '关联图表：', ...chartContext] : []),
-    ...(truncated ? ['', `[选区过大，仅包含前 ${included} 个单元格]`] : []),
+    ...(formulas.length ? ['', messages['agent.formulas'], ...formulas] : []),
+    ...(formulaContext.length ? ['', messages['agent.calculation'], ...formulaContext] : []),
+    ...(pivotContext.length ? ['', messages['agent.pivot'], ...pivotContext] : []),
+    ...(chartContext.length ? ['', messages['agent.charts'], ...chartContext] : []),
+    ...(truncated ? ['', officeMessage(messages, 'agent.truncated', { count: String(included) })] : []),
   ].join('\n');
 
   return {
@@ -173,7 +173,7 @@ export function spreadsheetAgentSelection(
     context,
     clipboard,
     truncated,
-    proposalTargets,
+    proposalTargets: truncated ? [] : proposalTargets,
   };
 }
 
@@ -515,14 +515,15 @@ function seriesDataLabelContext(
 
 function spreadsheetCellText(cell: Cell | null): string {
   if (!cell) return '';
-  const value = cell.m ?? cell.v ?? '';
+  const value = xlsxRichTextCellText(cell) ?? cell.m ?? cell.v ?? '';
   return normalizeCellText(String(value));
 }
 
 export function spreadsheetCellSourceText(cell: Cell | null): string {
   if (!cell) return '';
-  if (cell.f) return normalizeCellText(cell.f);
-  return normalizeCellText(String(cell.v ?? cell.m ?? ''));
+  if (cell.f) return cell.f;
+  if (cell.ct?.t === 'e') return String(cell.m ?? cell.v ?? '');
+  return String(xlsxRichTextCellText(cell) ?? cell.v ?? cell.m ?? '');
 }
 
 function normalizeCellText(value: string): string {
@@ -541,15 +542,10 @@ function spreadsheetCellReference(row: number, column: number): string {
 }
 
 function calculationModeLabel(
+  messages: OfficeMessageCatalog,
   mode: ReturnType<typeof effectiveSpreadsheetCalculationSettings>['mode'],
 ): string {
-  if (mode === 'manual') return '手动';
-  if (mode === 'automatic-except-data-tables') return '自动（模拟运算表除外）';
-  return '自动';
-}
-
-function formulaRangeTypeLabel(type: WorkSpreadsheetFormulaRangeType): string {
-  if (type === 'dynamic-array') return '动态数组';
-  if (type === 'data-table') return '模拟运算表';
-  return '传统数组';
+  if (mode === 'manual') return messages['agent.manual'];
+  if (mode === 'automatic-except-data-tables') return messages['agent.exceptTables'];
+  return messages['agent.automatic'];
 }

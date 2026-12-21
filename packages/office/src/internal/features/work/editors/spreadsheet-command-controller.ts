@@ -406,6 +406,7 @@ export interface SpreadsheetCommandContext {
   history: SpreadsheetHistoryCommandPort | null;
   navigation: SpreadsheetNavigationCommandPort;
   onChange: (content: WorkSpreadsheetContent) => void;
+  onStructureChange?: () => void;
   richTextFormat?: SpreadsheetRichTextFormatCommandPort | null;
   selection: SpreadsheetCommandSelection | null;
   selectionRef?: SpreadsheetSelectionRef;

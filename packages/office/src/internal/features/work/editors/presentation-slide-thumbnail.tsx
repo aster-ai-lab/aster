@@ -98,6 +98,8 @@ export function PresentationSlideThumbnail({
     <button
       type="button"
       className={selected ? 'active' : ''}
+      tabIndex={selected ? 0 : -1}
+      aria-current={selected ? 'page' : undefined}
       aria-label={officeMessage(messages, 'presentation.thumb.slideAria', {
         index: String(index + 1),
         total: String(slideCount),

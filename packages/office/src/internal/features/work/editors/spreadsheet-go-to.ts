@@ -11,6 +11,7 @@ import {
   officeMessage,
   resolveOfficeMessages,
 } from '../../../i18n/office-locale';
+import type { OfficeMessageCatalog } from '../../../i18n/office-messages';
 import type { SpreadsheetCellRange } from './spreadsheet-cell-range';
 import { spreadsheetSheetBounds } from './spreadsheet-keyboard-navigation';
 
@@ -70,27 +71,28 @@ export function resolveSpreadsheetGoToTarget(
   content: WorkSpreadsheetContent,
   activeSheetId: string,
   input: string,
+  catalog = resolveOfficeMessages(),
 ): SpreadsheetGoToResolution {
   const value = input.trim().replace(/^=/, '').trim();
-  if (!value) return spreadsheetGoToError('empty');
+  if (!value) return spreadsheetGoToError('empty', catalog);
   if (value.length > spreadsheetGoToMaximumInputLength) {
-    return spreadsheetGoToError('invalid-reference');
+    return spreadsheetGoToError('invalid-reference', catalog);
   }
   const activeSheet = content.sheets.find(
     (sheet) => sheet.id === activeSheetId,
   );
-  if (!activeSheet) return spreadsheetGoToError('sheet-not-found');
+  if (!activeSheet) return spreadsheetGoToError('sheet-not-found', catalog);
 
   const qualified = splitSpreadsheetQualifiedReference(value);
-  if (!qualified) return spreadsheetGoToError('invalid-reference');
+  if (!qualified) return spreadsheetGoToError('invalid-reference', catalog);
   const requestedSheet = qualified.qualifier
     ? spreadsheetSheetByName(content, qualified.qualifier)
     : activeSheet;
   if (qualified.qualifier && !requestedSheet) {
-    return spreadsheetGoToError('sheet-not-found');
+    return spreadsheetGoToError('sheet-not-found', catalog);
   }
   if (requestedSheet?.hide === 1) {
-    return spreadsheetGoToError('hidden-sheet');
+    return spreadsheetGoToError('hidden-sheet', catalog);
   }
 
   const direct = resolveSpreadsheetDirectRange(
@@ -98,7 +100,7 @@ export function resolveSpreadsheetGoToTarget(
     requestedSheet ?? activeSheet,
     qualified,
   );
-  if (direct.kind === 'error') return spreadsheetGoToError(direct.code);
+  if (direct.kind === 'error') return spreadsheetGoToError(direct.code, catalog);
   if (direct.kind === 'match') {
     return spreadsheetGoToSuccess(direct.value, 'reference');
   }
@@ -109,25 +111,25 @@ export function resolveSpreadsheetGoToTarget(
     requestedSheet ?? activeSheet,
     Boolean(qualified.qualifier),
   );
-  if (named.kind === 'error') return spreadsheetGoToError(named.code);
-  if (!named.value) return spreadsheetGoToError('invalid-reference');
+  if (named.kind === 'error') return spreadsheetGoToError(named.code, catalog);
+  if (!named.value) return spreadsheetGoToError('invalid-reference', catalog);
   const fallbackSheet = named.value.scopeSheetId
     ? content.sheets.find((sheet) => sheet.id === named.value?.scopeSheetId)
     : (requestedSheet ?? activeSheet);
-  if (!fallbackSheet) return spreadsheetGoToError('sheet-not-found');
-  if (fallbackSheet.hide === 1) return spreadsheetGoToError('hidden-sheet');
+  if (!fallbackSheet) return spreadsheetGoToError('sheet-not-found', catalog);
+  if (fallbackSheet.hide === 1) return spreadsheetGoToError('hidden-sheet', catalog);
   const namedReference = splitSpreadsheetQualifiedReference(
     named.value.reference.trim().replace(/^=/, '').trim(),
   );
-  if (!namedReference) return spreadsheetGoToError('unsupported-name');
+  if (!namedReference) return spreadsheetGoToError('unsupported-name', catalog);
   const resolved = resolveSpreadsheetDirectRange(
     content,
     fallbackSheet,
     namedReference,
   );
-  if (resolved.kind === 'error') return spreadsheetGoToError(resolved.code);
+  if (resolved.kind === 'error') return spreadsheetGoToError(resolved.code, catalog);
   if (resolved.kind !== 'match') {
-    return spreadsheetGoToError('unsupported-name');
+    return spreadsheetGoToError('unsupported-name', catalog);
   }
   return spreadsheetGoToSuccess(
     resolved.value,
@@ -140,11 +142,13 @@ export function spreadsheetGoToValidationMessage(
   content: WorkSpreadsheetContent,
   activeSheetId: string,
   input: string,
+  catalog = resolveOfficeMessages(),
 ): string | null {
   const resolution = resolveSpreadsheetGoToTarget(
     content,
     activeSheetId,
     input,
+    catalog,
   );
   return resolution.ok ? null : resolution.message;
 }
@@ -238,8 +242,8 @@ function spreadsheetGoToSuccess(
 
 function spreadsheetGoToError(
   code: SpreadsheetGoToErrorCode,
+  catalog: OfficeMessageCatalog,
 ): SpreadsheetGoToResolution {
-  const catalog = resolveOfficeMessages();
   const messages: Record<SpreadsheetGoToErrorCode, string> = {
     'ambiguous-name': officeMessage(
       catalog,

@@ -189,6 +189,10 @@ export function customSelectionMenuItems<Context>(
       shortcut: item.shortcut,
       ariaKeyShortcut: item.ariaKeyShortcut,
       danger: item.danger,
+      emphasis:
+        item.icon === 'sparkles' || item.icon === 'wand'
+          ? 'primary'
+          : undefined,
       disabled: item.disabled,
       separatorBefore: item.separatorBefore,
       onSelect: () => {
@@ -209,7 +213,7 @@ export function customSelectionMenuItems<Context>(
   });
 }
 
-function documentSelectionMenuIcon(
+export function documentSelectionMenuIcon(
   icon: WorkDocumentSelectionMenuIcon | undefined,
 ) {
   switch (icon) {

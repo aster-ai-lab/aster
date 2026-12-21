@@ -97,6 +97,7 @@ function insertSelectedStructure(
       before ? 'lefttop' : 'rightbottom',
       { id: context.targetSheetId },
     );
+    context.onStructureChange?.();
     return true;
   } catch {
     return false;
@@ -149,6 +150,7 @@ function deleteSelectedStructure(
         args: [[selection], { id: context.targetSheetId }],
       },
     ]);
+    context.onStructureChange?.();
     return true;
   } catch {
     return false;

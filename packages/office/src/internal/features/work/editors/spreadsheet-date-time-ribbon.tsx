@@ -4,6 +4,7 @@ import { officeMessage } from '../../../i18n/office-locale';
 import { moveOfficeMenuFocus } from './office-menu-keyboard';
 import { useOfficeMessages } from './office-messages-context';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -29,19 +30,17 @@ export function SpreadsheetDateTimeMenu({
   const messages = useOfficeMessages();
   const items = [
     {
-      definition: spreadsheetCommandCatalog.insertCurrentDate,
+      command: 'insertCurrentDate',
       icon: <CalendarDays size={16} />,
       kind: 'date',
     },
     {
-      definition: spreadsheetCommandCatalog.insertCurrentTime,
+      command: 'insertCurrentTime',
       icon: <Clock size={16} />,
       kind: 'time',
     },
   ] as const satisfies readonly {
-    definition: (typeof spreadsheetCommandCatalog)[
-      | 'insertCurrentDate'
-      | 'insertCurrentTime'];
+    command: 'insertCurrentDate' | 'insertCurrentTime';
     icon: React.ReactNode;
     kind: SpreadsheetDateTimeKind;
   }[];
@@ -70,14 +69,14 @@ export function SpreadsheetDateTimeMenu({
       )}
     >
       {(close) =>
-        items.map(({ definition, icon, kind }) => (
+        items.map(({ command, icon, kind }) => (
           <button
-            key={definition.id}
+            key={spreadsheetCommandCatalog[command].id}
             type="button"
             role="menuitem"
             tabIndex={-1}
-            aria-label={definition.label}
-            aria-keyshortcuts={definition.shortcut.aria}
+            aria-label={spreadsheetCommandLabel(command, messages)}
+            aria-keyshortcuts={spreadsheetCommandCatalog[command].shortcut.aria}
             disabled={!can.insertCurrentDateTime(kind)}
             onClick={() => {
               close();
@@ -87,8 +86,8 @@ export function SpreadsheetDateTimeMenu({
             <span className="work-spreadsheet-ribbon-menu-item-icon">
               {icon}
             </span>
-            <span>{definition.label}</span>
-            <kbd>{definition.shortcut.label}</kbd>
+            <span>{spreadsheetCommandLabel(command, messages)}</span>
+            <kbd>{spreadsheetCommandCatalog[command].shortcut.label}</kbd>
           </button>
         ))
       }

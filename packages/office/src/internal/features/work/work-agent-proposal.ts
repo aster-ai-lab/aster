@@ -3,7 +3,7 @@ export const WORK_AGENT_PROPOSAL_PROTOCOL = 'aster-work-proposal/v1';
 const maximumProposalTargets = 200;
 const maximumTargetSourceLength = 12_000;
 const maximumTargetManifestLength = 24_000;
-const maximumReplacementLength = 20_000;
+export const maximumReplacementLength = 20_000;
 
 export interface WorkAgentProposalTarget {
   id: string;
@@ -17,6 +17,7 @@ export interface WorkAgentProposalChange extends WorkAgentProposalTarget {
 }
 
 export interface WorkAgentProposalConflict {
+  reason?: 'not-editable';
   targetId: string;
   label: string;
   message: string;
@@ -31,6 +32,7 @@ export interface WorkAgentProposalRequest {
   id: string;
   title: string;
   description: string;
+  readOnlyContext?: string;
   targets: WorkAgentProposalTarget[];
   apply: (
     changes: readonly WorkAgentProposalChange[],
@@ -52,35 +54,41 @@ export interface WorkAgentProposalMessage {
 export type WorkAgentProposalStatus =
   | { state: 'waiting'; phase: 'draft' | 'response' }
   | { state: 'invalid'; message: string }
+  | { state: 'unchanged' }
   | { state: 'ready'; proposal: WorkAgentProposal };
 
 export function createWorkAgentProposalRequest({
   id = createProposalId(),
   title,
   description,
+  readOnlyContext,
   targets,
   apply,
 }: {
   id?: string;
   title: string;
   description: string;
+  readOnlyContext?: string;
   targets: readonly WorkAgentProposalTarget[];
   apply: WorkAgentProposalRequest['apply'];
 }): WorkAgentProposalRequest {
   const uniqueTargets = new Map<string, WorkAgentProposalTarget>();
-  let manifestLength = 0;
+  const contextLength = readOnlyContext?.length ?? 0;
+  let manifestLength = contextLength;
   for (const target of targets) {
     const targetId = target.id.trim();
     const label = target.label.trim() || targetId;
     const targetLength = targetId.length + label.length + target.before.length;
     if (
+      contextLength > maximumTargetSourceLength ||
       !targetId ||
       uniqueTargets.has(targetId) ||
       uniqueTargets.size >= maximumProposalTargets ||
       target.before.length > maximumTargetSourceLength ||
       manifestLength + targetLength > maximumTargetManifestLength
     ) {
-      continue;
+      uniqueTargets.clear();
+      break;
     }
     uniqueTargets.set(targetId, {
       id: targetId,
@@ -93,6 +101,7 @@ export function createWorkAgentProposalRequest({
     id,
     title: title.trim() || 'AI 修改建议',
     description: description.trim(),
+    ...(readOnlyContext && uniqueTargets.size ? { readOnlyContext } : {}),
     targets: [...uniqueTargets.values()],
     apply,
   };
@@ -101,6 +110,7 @@ export function createWorkAgentProposalRequest({
 export function workAgentProposalInstruction(
   instruction: string,
   request: WorkAgentProposalRequest,
+  wording?: { instructions: string; replacement: string; reason: string },
 ): string {
   if (!request.targets.length) return instruction.trim();
   const manifest = request.targets.map((target) => ({
@@ -111,23 +121,31 @@ export function workAgentProposalInstruction(
   return [
     instruction.trim(),
     '',
-    '请先给出简短说明，再在回复末尾提供一份可由 Aster Work 审阅的结构化修改建议。不要调用工具或直接修改文件。',
-    `请求 ID：${request.id}`,
-    '只能使用下面清单中的 targetId；不需要改动的目标不要出现在 changes 中：',
-    JSON.stringify(manifest, null, 2),
+    ...(wording ? [wording.instructions] : [
+      '请先给出简短说明，再在回复末尾提供一份可由 Aster Work 审阅的结构化修改建议。不要调用工具或直接修改文件。',
+      `请求 ID：${request.id}`,
+      '只能使用下面清单中的 targetId；不需要改动的目标不要出现在 changes 中：',
+    ]),
+    JSON.stringify(
+      request.readOnlyContext
+        ? { readOnlyContext: request.readOnlyContext, targets: manifest }
+        : manifest,
+      null,
+      2,
+    ),
     '',
-    '回复末尾必须包含且只包含一个符合以下形状的 JSON 代码块：',
+    ...(wording ? [] : ['回复末尾必须包含且只包含一个符合以下形状的 JSON 代码块：']),
     '```json',
     JSON.stringify(
       {
         protocol: WORK_AGENT_PROPOSAL_PROTOCOL,
         requestId: request.id,
-        summary: '一句话概括建议',
+        summary: wording ? request.title : '一句话概括建议',
         changes: [
           {
             targetId: manifest[0]?.targetId ?? 'target',
-            after: '建议的新内容',
-            reason: '修改理由',
+            after: wording?.replacement ?? '建议的新内容',
+            reason: wording?.reason ?? '修改理由',
           },
         ],
       },
@@ -135,7 +153,7 @@ export function workAgentProposalInstruction(
       2,
     ),
     '```',
-    'after 必须是完整替换内容；若要清空目标，请使用空字符串。不要虚构清单之外的 targetId。',
+    ...(wording ? [] : ['after 必须是完整替换内容；若要清空目标，请使用空字符串。不要虚构清单之外的 targetId。']),
   ].join('\n');
 }
 
@@ -175,10 +193,11 @@ export function workAgentProposalStatus(
 function parseProposalResponse(
   content: string,
   request: WorkAgentProposalRequest,
-): Extract<WorkAgentProposalStatus, { state: 'ready' }> | null {
+): Extract<WorkAgentProposalStatus, { state: 'ready' | 'unchanged' }> | null {
   const targetById = new Map(
     request.targets.map((target) => [target.id, target]),
   );
+  let proposal: Record<string, unknown> | undefined;
   for (const candidate of proposalJsonCandidates(content)) {
     let value: unknown;
     try {
@@ -192,56 +211,62 @@ function parseProposalResponse(
       value.requestId !== request.id
     )
       continue;
-    if (!Array.isArray(value.changes)) continue;
-
-    const changes: WorkAgentProposalChange[] = [];
-    const seen = new Set<string>();
-    let valid = true;
-    for (const rawChange of value.changes.slice(0, maximumProposalTargets)) {
-      if (!isRecord(rawChange)) {
-        valid = false;
-        break;
-      }
-      const targetId =
-        typeof rawChange.targetId === 'string' ? rawChange.targetId.trim() : '';
-      const target = targetById.get(targetId);
-      if (
-        !target ||
-        seen.has(targetId) ||
-        typeof rawChange.after !== 'string'
-      ) {
-        valid = false;
-        break;
-      }
-      if (rawChange.after.length > maximumReplacementLength) {
-        valid = false;
-        break;
-      }
-      seen.add(targetId);
-      if (rawChange.after === target.before) continue;
-      changes.push({
-        ...target,
-        after: rawChange.after,
-        reason:
-          typeof rawChange.reason === 'string'
-            ? rawChange.reason.trim().slice(0, 2_000)
-            : '',
-      });
-    }
-    if (!valid || !changes.length) continue;
-    return {
-      state: 'ready',
-      proposal: {
-        requestId: request.id,
-        summary:
-          typeof value.summary === 'string' && value.summary.trim()
-            ? value.summary.trim().slice(0, 2_000)
-            : request.title,
-        changes,
-      },
-    };
+    if (proposal) return null;
+    proposal = value;
   }
-  return null;
+  if (!proposal) return null;
+  if (
+    !Array.isArray(proposal.changes) ||
+    proposal.changes.length > maximumProposalTargets
+  ) return null;
+
+  const changes: WorkAgentProposalChange[] = [];
+  const seen = new Set<string>();
+  let valid = true;
+  for (const rawChange of proposal.changes) {
+    if (!isRecord(rawChange)) {
+      valid = false;
+      break;
+    }
+    const targetId =
+      typeof rawChange.targetId === 'string' ? rawChange.targetId.trim() : '';
+    const target = targetById.get(targetId);
+    if (
+      !target ||
+      seen.has(targetId) ||
+      typeof rawChange.after !== 'string'
+    ) {
+      valid = false;
+      break;
+    }
+    if (rawChange.after.length > maximumReplacementLength) {
+      valid = false;
+      break;
+    }
+    seen.add(targetId);
+    if (rawChange.after === target.before) continue;
+    changes.push({
+      ...target,
+      after: rawChange.after,
+      reason:
+        typeof rawChange.reason === 'string'
+          ? rawChange.reason.trim().slice(0, 2_000)
+          : '',
+    });
+  }
+  if (!valid || !targetById.size) return null;
+  if (!changes.length) return { state: 'unchanged' };
+  return {
+    state: 'ready',
+    proposal: {
+      requestId: request.id,
+      summary:
+        typeof proposal.summary === 'string' && proposal.summary.trim()
+          ? proposal.summary.trim().slice(0, 2_000)
+          : request.title,
+      changes,
+    },
+  };
 }
 
 function proposalJsonCandidates(content: string): string[] {
@@ -249,6 +274,7 @@ function proposalJsonCandidates(content: string): string[] {
   for (const match of content.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
     if (match[1]?.trim()) candidates.push(match[1].trim());
   }
+  if (candidates.length) return candidates;
   const firstBrace = content.indexOf('{');
   const lastBrace = content.lastIndexOf('}');
   if (firstBrace >= 0 && lastBrace > firstBrace)

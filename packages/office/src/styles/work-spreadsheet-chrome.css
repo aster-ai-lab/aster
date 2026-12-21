@@ -74,6 +74,16 @@
   color: var(--work-spreadsheet-accent);
 }
 
+.aster-office[data-theme="dark"] .work-spreadsheet-editor .fortune-fx-icon,
+.aster-office[data-theme="dark"] .work-spreadsheet-editor .fortune-fx-icon svg {
+  color: var(--aster-muted);
+  fill: currentColor;
+}
+
+.aster-office[data-theme="dark"] .work-spreadsheet-editor .fortune-fx-icon path {
+  fill: currentColor;
+}
+
 .work-spreadsheet-editor .fortune-col-header,
 .work-spreadsheet-editor .fortune-row-header {
   /* FortuneSheet paints the header labels on the canvas behind these hit
@@ -158,6 +168,13 @@
   line-height: 1.15;
   align-self: stretch;
   width: 100% !important;
+}
+
+.aster-office[data-theme="dark"] .work-spreadsheet-editor .luckysheet-input-box-inner,
+.aster-office[data-theme="dark"] .work-spreadsheet-editor .luckysheet-cell-input {
+  background: var(--aster-panel) !important;
+  color: var(--aster-ink) !important;
+  caret-color: var(--aster-ink);
 }
 
 .work-spreadsheet-editor .luckysheet-cell-selected {

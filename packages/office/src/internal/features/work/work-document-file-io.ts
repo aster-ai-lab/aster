@@ -16,7 +16,9 @@ import {
   workSourceFingerprint,
 } from './work-repository';
 import { createWorkArtifact } from './work-templates';
-import type { WorkArtifact, WorkDocumentContent } from './work-types';
+import type { WorkArtifact, WorkDocumentContent, WorkSourceFile } from './work-types';
+
+const originals = new WeakMap<WorkSourceFile, WorkDocumentContent>();
 
 const DOCX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -129,6 +131,9 @@ export async function importWorkDocumentFile(
         updatedAt: file.lastModified || Date.now(),
         fingerprint: await workSourceFingerprint(arrayBuffer),
       };
+      if (artifact.content.model && largeSimple.logicalBlockCount <= 10_000) {
+        originals.set(artifact.source, structuredClone(artifact.content));
+      }
       rememberWorkSourceBlob(artifact.id, file);
       recordDocumentImportMeasure(
         'aster-office.document.import-total',
@@ -265,6 +270,9 @@ export async function importWorkDocumentFile(
       updatedAt: file.lastModified || Date.now(),
       fingerprint: await workSourceFingerprint(arrayBuffer),
     };
+    if (artifact.content.model) {
+      originals.set(artifact.source, structuredClone(artifact.content));
+    }
     rememberWorkSourceBlob(artifact.id, file);
     recordDocumentImportMeasure(
       'aster-office.document.import-total',
@@ -314,6 +322,12 @@ export async function createWorkDocumentBlob(
   const sourcePackage = artifact.source
     ? await readVerifiedWorkSourceBytes(artifact)
     : undefined;
+  const original = artifact.source && originals.get(artifact.source);
+  if (original && sourcePackage) {
+    const { patchDocxText } = await import('./work-docx-text-patch');
+    const preserved = await patchDocxText(sourcePackage, original, artifact.content);
+    if (preserved) return preserved;
+  }
   return createDocxBlob(
     materializeWorkDocumentContent(artifact.content),
     sourcePackage,

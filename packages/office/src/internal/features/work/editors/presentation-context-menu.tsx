@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import {
   officeMessage,
-  resolveOfficeMessages,
+  type OfficeMessageCatalog,
 } from '../../../i18n/office-locale';
 import type { WorkspaceContextMenuItem } from '../../workspace/components/workspace-context-menu';
 import type {
@@ -41,17 +41,18 @@ type PresentationContextCommands = Pick<
 >;
 
 export function presentationCoreContextMenuItems({
+  catalog,
   can,
   commands,
   slideId,
   target,
 }: {
+  catalog: OfficeMessageCatalog;
   can: PresentationContextCan;
   commands: PresentationContextCommands;
   slideId: string;
   target: 'slide' | 'element';
 }): WorkspaceContextMenuItem[] {
-  const catalog = resolveOfficeMessages();
   if (target === 'slide') {
     return [
       {

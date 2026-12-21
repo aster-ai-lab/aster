@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 const OFFICE_HISTORY_LIMIT = 100;
 
@@ -27,7 +27,8 @@ export function useOfficeHistory<Content>({
   const [, setVersion] = useState(0);
   onChangeRef.current = onChange;
 
-  useEffect(() => {
+  // Undo must be available in the same frame as the visible edit.
+  useLayoutEffect(() => {
     const history = historyRef.current;
     if (applyingHistoryRef.current) {
       applyingHistoryRef.current = false;
@@ -53,7 +54,10 @@ export function useOfficeHistory<Content>({
     const previous = history.past.at(-1);
     if (!previous) return false;
     history.past = history.past.slice(0, -1);
-    history.future = [...history.future, history.present];
+    history.future = [
+      ...history.future.slice(-(OFFICE_HISTORY_LIMIT - 1)),
+      history.present,
+    ];
     history.present = previous;
     applyingHistoryRef.current = true;
     setVersion((value) => value + 1);

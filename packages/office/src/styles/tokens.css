@@ -94,10 +94,24 @@
   --aster-action-ink: #17181a;
   --aster-blue: #6ca3ff;
   --aster-green: #3ccf91;
+  --work-spreadsheet-accent: #3ccf91;
   --aster-red: #f27777;
   --aster-warning: #eda94c;
   --aster-shadow: 0 22px 70px rgb(0 0 0 / 35%);
   --aster-shadow-soft: 0 9px 30px rgb(0 0 0 / 24%);
+  --spec-ink: var(--aster-ink);
+  --spec-body: var(--aster-body);
+  --spec-muted: var(--aster-muted);
+  --spec-page: var(--aster-panel);
+  --spec-canvas: var(--aster-bg);
+  --spec-field: var(--aster-panel-soft);
+  --spec-field-hover: var(--aster-panel-strong);
+  --spec-hover-row: var(--aster-panel-soft);
+  --spec-selected-row: var(--aster-panel-strong);
+  --spec-hairline: var(--aster-line);
+  --spec-card-border: var(--aster-line-strong);
+  --spec-button-border: var(--aster-line-strong);
+  --spec-quiet-button-hover: var(--aster-panel-soft);
 }
 
 .aster-office *,
@@ -235,5 +249,18 @@ aster-pdf-viewer {
     --aster-warning: #eda94c;
     --aster-shadow: 0 22px 70px rgb(0 0 0 / 35%);
     --aster-shadow-soft: 0 9px 30px rgb(0 0 0 / 24%);
+    --spec-ink: var(--aster-ink);
+    --spec-body: var(--aster-body);
+    --spec-muted: var(--aster-muted);
+    --spec-page: var(--aster-panel);
+    --spec-canvas: var(--aster-bg);
+    --spec-field: var(--aster-panel-soft);
+    --spec-field-hover: var(--aster-panel-strong);
+    --spec-hover-row: var(--aster-panel-soft);
+    --spec-selected-row: var(--aster-panel-strong);
+    --spec-hairline: var(--aster-line);
+    --spec-card-border: var(--aster-line-strong);
+    --spec-button-border: var(--aster-line-strong);
+    --spec-quiet-button-hover: var(--aster-panel-soft);
   }
 }

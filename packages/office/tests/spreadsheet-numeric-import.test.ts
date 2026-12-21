@@ -1,3 +1,4 @@
+import { createWorkSpreadsheetBlob } from '../src/internal/features/work/work-spreadsheet-file-export';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { createRequire } from 'node:module';
 import JSZip from 'jszip';
@@ -8,8 +9,8 @@ import { importWorkSpreadsheetFile } from '../src/internal/features/work/work-sp
 import { readPlainXlsxPackage } from '../src/internal/features/work/work-spreadsheet-package-scan-worker-client';
 import { spreadsheetMatrixProfile } from '../src/internal/features/work/work-spreadsheet-matrix-profile';
 
-// Reuse the workspace host's installed DOM test dependency; production Office does not depend on it.
-const require = createRequire(new URL('../../../apps/studio/package.json', import.meta.url));
+// Reuse the workspace UI package's installed DOM test dependency; production Office does not depend on it.
+const require = createRequire(new URL('../../ui/package.json', import.meta.url));
 const { JSDOM } = require('jsdom');
 const dom = new JSDOM('');
 const previous = {
@@ -108,4 +109,52 @@ describe('numeric spreadsheet import', () => {
       expect(data[0][column]?.m).toBe(display);
     }
   });
+});
+
+it('exports the used range without editor padding and retains merged extents', async () => {
+  for (const merged of [false, true]) {
+    const sheet = XLSX.utils.aoa_to_sheet([['Title', 'Value'], ['Test', 5]]);
+    if (merged) sheet['!merges'] = [XLSX.utils.decode_range('A3:D4')];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, 'Sample');
+    const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
+    const artifact = await importWorkSpreadsheetFile(new File([bytes], 'sample.xlsx'), 'xlsx', {
+      bytes,
+      controller: new WorkFileImportController({}, bytes.byteLength),
+    });
+    const blob = await createWorkSpreadsheetBlob(artifact);
+    const saved = XLSX.read(await blob.arrayBuffer()).Sheets.Sample;
+    expect(saved['!ref']).toBe(merged ? 'A1:D4' : 'A1:B2');
+    expect(saved.B2.v).toBe(5);
+    if (merged) expect(saved['!merges']).toEqual(sheet['!merges']);
+  }
+});
+
+it('exports fresh formula results without mutating the draft or recalculating manual sheets', async () => {
+  const sheet = XLSX.utils.aoa_to_sheet([[5, 10], [7, 12]]);
+  sheet.B1.f = 'A1*2';
+  sheet.B2.f = 'A1+A2';
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Sample');
+  const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
+  const artifact = await importWorkSpreadsheetFile(new File([bytes], 'formula.xlsx'), 'xlsx', {
+    bytes, controller: new WorkFileImportController({}, bytes.byteLength),
+  });
+  if (artifact.content.type !== 'spreadsheet') throw new Error('Expected spreadsheet');
+  const { applySpreadsheetAgentProposalChanges } = await import('../src/internal/features/work/work-spreadsheet-agent-proposal-apply');
+  const { content } = applySpreadsheetAgentProposalChanges(artifact.content, artifact.content.sheets[0].id!, [
+    { id: 'A1', label: 'Sample!A1', before: '5', after: '9', reason: '' },
+  ]);
+  const cells = content.sheets[0].data!;
+  const read = async () => {
+    const blob = await createWorkSpreadsheetBlob({ ...artifact, content });
+    const saved = XLSX.read(await blob.arrayBuffer()).Sheets.Sample;
+    return [saved.B1.f, saved.B1.v, saved.B2.f, saved.B2.v];
+  };
+  expect(await read()).toEqual(['A1*2', 18, 'A1+A2', 16]);
+  expect(cells[0][1]?.v).toBe(10);
+  expect(cells[1][1]?.v).toBe(12);
+  const { effectiveSpreadsheetCalculationSettings } = await import('../src/internal/features/work/work-spreadsheet-formulas');
+  content.calculation = { ...effectiveSpreadsheetCalculationSettings(undefined), mode: 'manual' };
+  expect(await read()).toEqual(['A1*2', 10, 'A1+A2', 12]);
 });

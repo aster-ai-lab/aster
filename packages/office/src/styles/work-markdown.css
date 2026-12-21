@@ -1,6 +1,6 @@
 .work-markdown-editor {
-  --work-office-accent: #171717;
-  --work-office-control-accent: #171717;
+  --work-office-accent: var(--aster-ink);
+  --work-office-control-accent: var(--aster-ink);
   --work-markdown-reading-width: 760px;
   --work-markdown-zoom: 100;
 
@@ -12,13 +12,13 @@
   /* Named container so compact layout follows the editor, not the viewport. */
   container-name: work-markdown;
   container-type: inline-size;
-  background: #ffffff;
-  color: #171717;
+  background: var(--aster-panel);
+  color: var(--aster-ink);
 }
 
 .work-markdown-ribbon {
-  --work-office-accent: #171717;
-  --work-office-control-accent: #171717;
+  --work-office-accent: var(--aster-ink);
+  --work-office-control-accent: var(--aster-ink);
 }
 
 .markdown-toolbar .work-office-select {
@@ -119,9 +119,10 @@
   bottom: 0;
   left: 50%;
   width: 1px;
-  background: #e5e5e5;
+  background: var(--aster-line-strong);
   content: "";
   transform: translateX(-0.5px);
+  transition: background-color 140ms ease, width 140ms ease;
 }
 
 .work-markdown-splitter:hover::before,
@@ -129,12 +130,12 @@
 .work-markdown-workspace[data-split-resizing="true"]
   .work-markdown-splitter::before {
   width: 2px;
-  background: #171717;
+  background: var(--aster-ink);
   transform: translateX(-1px);
 }
 
 .work-markdown-splitter:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
   box-shadow: none;
 }
@@ -144,21 +145,21 @@
   z-index: 2;
   top: 0;
   display: flex;
-  height: 32px;
-  flex: 0 0 32px;
+  height: 30px;
+  flex: 0 0 30px;
   align-items: center;
   padding: 0 16px;
-  border-bottom: 1px solid #ececec;
-  background: #ffffff;
-  color: #8a8a8a;
+  border-bottom: 1px solid var(--aster-line);
+  background: var(--aster-panel);
+  color: var(--aster-muted);
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 500;
   letter-spacing: 0;
 }
 
 .work-markdown-pane.source {
   overflow: hidden;
-  background: #ffffff;
+  background: var(--aster-panel);
 }
 
 .work-markdown-pane.source textarea {
@@ -175,7 +176,7 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #171717;
+  color: var(--aster-ink);
   font-family: var(--font-mono);
   font-size: calc(16px * var(--work-markdown-zoom) / 100);
   line-height: 1.8;
@@ -275,7 +276,7 @@
 .work-markdown-pane.visual {
   align-self: stretch;
   min-height: 100%;
-  background: #ffffff;
+  background: var(--aster-panel);
 }
 
 .work-markdown-canvas {
@@ -310,7 +311,7 @@
   margin: 0 auto;
   padding: 56px clamp(42px, 7vw, 86px) 96px;
   outline: 0;
-  color: #171717;
+  color: var(--aster-ink);
   font-family: var(--aster-ui-font);
   font-size: calc(16px * var(--work-markdown-zoom) / 100);
   line-height: 1.8;
@@ -871,14 +872,21 @@
 }
 
 /* Studio writing surface. Scoped to the markdown editor so other office
-   editors keep their own chrome. Light only. */
+   editors keep their own chrome. Inherits dark tokens when data-theme="dark". */
 .aster-office:has(.work-markdown-editor) {
-  color-scheme: light;
+  --work-office-accent: var(--aster-ink);
+  --work-office-control-accent: var(--aster-ink);
+  --aster-radius-sm: 8px;
+}
+
+.aster-office[data-theme="light"]:has(.work-markdown-editor),
+.aster-office:not([data-theme]):has(.work-markdown-editor) {
   --aster-bg: #ffffff;
   --aster-panel: #ffffff;
   --aster-panel-soft: #f5f5f5;
   --aster-panel-strong: #f2f3f5;
   --aster-ink: #171717;
+  --aster-body: #3f3f3f;
   --aster-muted: #8a8a8a;
   --aster-subtle: #6f6f6f;
   --aster-faint: #c5c5c5;
@@ -887,32 +895,28 @@
   --aster-action: #171717;
   --aster-action-hover: #171717;
   --aster-action-ink: #ffffff;
-  --aster-blue: #171717;
-  --work-office-accent: #171717;
-  --work-office-control-accent: #171717;
-  --aster-radius-sm: 8px;
 }
 
 .aster-office:has(.work-markdown-editor)
   :where(button, input, textarea, select, a):focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
 }
 
 .work-markdown-editor .work-markdown-ribbon,
 .aster-office:has(.work-markdown-editor) .work-office-ribbon {
-  border-bottom: 1px solid #ececec;
-  background: #ffffff;
+  border-bottom: 1px solid var(--aster-line);
+  background: var(--aster-panel);
   box-shadow: none;
-  --work-office-accent: #171717;
-  --work-office-control-accent: #171717;
+  --work-office-accent: var(--aster-ink);
+  --work-office-control-accent: var(--aster-ink);
 }
 
 .aster-office:has(.work-markdown-editor) .work-office-ribbon .work-office-toolbar {
   height: 44px;
   min-height: 44px;
   border-bottom: 0;
-  background: #ffffff;
+  background: var(--aster-panel);
 }
 
 .aster-office:has(.work-markdown-editor) .work-office-ribbon-group {
@@ -938,15 +942,15 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #3f3f3f;
+  color: var(--aster-body);
   font-size: 13px;
 }
 
 .aster-office:has(.work-markdown-editor)
   .work-office-toolbar
   button:hover:not(:disabled) {
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .aster-office:has(.work-markdown-editor) .work-office-toolbar button.active,
@@ -954,8 +958,8 @@
   .work-office-ribbon
   .work-office-toolbar
   button.active {
-  background: #f2f3f5;
-  color: #171717;
+  background: var(--aster-panel-strong);
+  color: var(--aster-ink);
 }
 
 .aster-office:has(.work-markdown-editor)
@@ -984,7 +988,7 @@
 
 .aster-office:has(.work-markdown-editor) .work-office-ribbon-tabs > button {
   border-radius: 8px;
-  color: #6f6f6f;
+  color: var(--aster-subtle);
   font-size: 13px;
   font-weight: 400;
 }
@@ -995,9 +999,9 @@
 .aster-office:has(.work-markdown-editor)
   .work-office-ribbon-tabs.ds-tabs
   > button[aria-selected="true"]:hover:not(:disabled) {
-  background: #f5f5f5;
+  background: var(--aster-panel-soft);
   box-shadow: none;
-  color: #171717;
+  color: var(--aster-ink);
   font-weight: 500;
 }
 
@@ -1020,9 +1024,9 @@
   > button[role="combobox"]:focus-visible,
 .aster-office:has(.work-markdown-editor) .work-office-text-field:focus-visible,
 .aster-office:has(.work-markdown-editor) .work-office-text-area:focus-visible {
-  border-color: #e5e5e5;
+  border-color: var(--aster-line-strong);
   border-radius: 8px;
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
   box-shadow: none;
 }
@@ -1035,8 +1039,8 @@
   height: 30px;
   border: 0;
   border-radius: 8px;
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
   font-size: 13px;
 }
 
@@ -1044,19 +1048,19 @@
   .work-office-select
   > button[role="combobox"]:hover:not(:disabled) {
   border-color: transparent;
-  background: #ececec;
+  background: var(--aster-panel-strong);
 }
 
 .work-markdown-ribbon {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 40px;
-  min-height: 40px;
+  height: 38px;
+  min-height: 38px;
   padding: 0 8px;
-  border-bottom: 1px solid #efefef;
-  background: #ffffff;
-  color: #171717;
+  border-bottom: 1px solid var(--aster-line);
+  background: var(--aster-panel);
+  color: var(--aster-ink);
   font-size: 13px;
 }
 
@@ -1065,25 +1069,25 @@
 }
 
 .work-markdown-ribbon .work-office-file-trigger {
-  height: 32px;
+  height: 30px;
   min-width: 0;
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #3f3f3f;
+  color: var(--aster-body);
   font-size: 13px;
   font-weight: 400;
 }
 
 .work-markdown-ribbon .work-office-file-trigger:hover,
 .work-markdown-ribbon .work-office-file-trigger[aria-expanded='true'] {
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .work-markdown-ribbon .work-office-file-trigger:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
 }
 
@@ -1093,7 +1097,7 @@
   flex: 1;
   align-items: center;
   gap: 2px;
-  height: 40px;
+  height: 38px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1116,19 +1120,19 @@
 .work-markdown-commands > .work-markdown-align > button,
 .work-markdown-commands > .work-markdown-align > .work-office-tooltip > button {
   display: inline-flex;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  flex: 0 0 32px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  flex: 0 0 30px;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   appearance: none;
   background: transparent;
   box-shadow: none;
-  color: #3f3f3f;
+  color: var(--aster-body);
   font-size: 13px;
   cursor: pointer;
 }
@@ -1137,17 +1141,17 @@
 .work-markdown-commands > .work-office-tooltip > button > svg,
 .work-markdown-commands > .work-markdown-align > button > svg,
 .work-markdown-commands > .work-markdown-align > .work-office-tooltip > button > svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
 }
 
 .work-markdown-commands > button:hover:not(:disabled),
 .work-markdown-commands > .work-office-tooltip > button:hover:not(:disabled),
 .work-markdown-commands > .work-markdown-align > button:hover:not(:disabled),
 .work-markdown-commands > .work-markdown-align > .work-office-tooltip > button:hover:not(:disabled) {
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .work-markdown-commands > button.active,
@@ -1158,8 +1162,8 @@
 .work-markdown-commands > .work-markdown-align > button[aria-checked='true'],
 .work-markdown-commands > .work-markdown-align > .work-office-tooltip > button.active,
 .work-markdown-commands > .work-markdown-align > .work-office-tooltip > button[aria-checked='true'] {
-  background: #f2f3f5;
-  color: #171717;
+  background: var(--aster-panel-strong);
+  color: var(--aster-ink);
 }
 
 .work-markdown-commands > button:disabled,
@@ -1176,7 +1180,7 @@
 .work-markdown-commands > .work-markdown-align > .work-office-tooltip > button:focus-visible,
 .work-markdown-commands > .markdown-paragraph-style-select > button[role='combobox']:focus-visible {
   border-color: transparent;
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
   box-shadow: none;
 }
@@ -1184,13 +1188,13 @@
 .work-markdown-commands > .markdown-paragraph-style-select > button[role='combobox'],
 .work-markdown-commands > .markdown-paragraph-style-select > button[role='combobox']:hover:not(:disabled),
 .work-markdown-commands > .markdown-paragraph-style-select.open > button[role='combobox'] {
-  height: 30px;
-  min-height: 30px;
+  height: 28px;
+  min-height: 28px;
   border: 0;
-  border-radius: 8px;
-  background: #f5f5f5;
+  border-radius: 7px;
+  background: var(--aster-panel-soft);
   box-shadow: none;
-  color: #171717;
+  color: var(--aster-ink);
   font-size: 13px;
   font-weight: 400;
   line-height: 18px;
@@ -1199,14 +1203,14 @@
 .work-markdown-commands > .markdown-paragraph-style-select > button[role='combobox']:hover:not(:disabled),
 .work-markdown-commands > .markdown-paragraph-style-select.open > button[role='combobox'] {
   border-color: transparent;
-  background: #ececec;
+  background: var(--aster-panel-strong);
 }
 
 .work-markdown-commands > .markdown-paragraph-style-select > button[role='combobox'] > svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-  color: #8a8a8a;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  color: var(--aster-muted);
 }
 
 .work-markdown-toolbar-rule {
@@ -1214,7 +1218,7 @@
   height: 16px;
   flex: 0 0 1px;
   margin: 0 4px;
-  background: #ececec;
+  background: var(--aster-line);
 }
 
 .work-markdown-mode-switch {
@@ -1222,11 +1226,11 @@
   align-items: center;
   align-self: center;
   flex: 0 0 auto;
-  height: 30px;
+  height: 28px;
   margin-right: 0;
-  padding: 4px;
+  padding: 3px;
   border-radius: 8px;
-  background: #f5f5f5;
+  background: var(--aster-panel-soft);
 }
 
 .work-markdown-commands .work-markdown-mode-switch button,
@@ -1237,14 +1241,14 @@
   min-width: 0;
   flex: 0 0 auto;
   flex-direction: row;
-  padding: 0 12px;
+  padding: 0 11px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   box-shadow: none;
-  color: #6f6f6f;
-  font-size: 13px;
-  font-weight: 400;
+  color: var(--aster-subtle);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 22px;
 }
 
@@ -1255,7 +1259,7 @@
   .work-markdown-mode-switch
   button:hover:not(:disabled) {
   background: transparent;
-  color: #171717;
+  color: var(--aster-ink);
 }
 
 .work-markdown-commands .work-markdown-mode-switch button[aria-pressed='true'],
@@ -1269,14 +1273,14 @@
   .work-office-toolbar
   .work-markdown-mode-switch
   button.with-label[aria-pressed='true'] {
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  color: #171717;
+  background: var(--aster-panel);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  color: var(--aster-ink);
   font-weight: 500;
 }
 
 .work-markdown-mode-switch button:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: -2px;
 }
 
@@ -1304,7 +1308,7 @@
 .ds-segmented-control.work-markdown-mode-icons {
   align-self: center;
   flex: 0 0 auto;
-  border-color: #e5e7eb;
+  border-color: var(--aster-line-strong);
   border-radius: 8px;
   background: transparent;
 }
@@ -1320,7 +1324,7 @@
 .work-markdown-view-note {
   margin: 0;
   padding: 0 4px;
-  color: #8a8a8a;
+  color: var(--aster-muted);
   font-size: 13px;
 }
 
@@ -1344,8 +1348,8 @@
 .work-markdown-editor.note .work-markdown-ribbon {
   align-self: stretch;
   width: 100%;
-  border-bottom: 1px solid #efefef;
-  background: #ffffff;
+  border-bottom: 1px solid var(--aster-line);
+  background: var(--aster-panel);
 }
 
 .work-markdown-editor.note .work-office-ribbon-tabs-row {
@@ -1466,7 +1470,7 @@
   min-height: 100%;
   flex: 1 1 auto;
   padding: 64px max(48px, calc((100% - 40rem) / 2)) 96px;
-  color: #171717;
+  color: var(--aster-ink);
   font-family: var(--aster-ui-font, ui-sans-serif), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
   font-size: 18px;
   font-weight: 400;
@@ -1492,7 +1496,7 @@
   min-height: 0;
   flex: 1 1 auto;
   padding: 64px max(48px, calc((100% - 40rem) / 2)) 96px;
-  color: #171717;
+  color: var(--aster-ink);
   font-family: var(--aster-ui-font, ui-sans-serif), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
   font-size: 18px;
   font-weight: 400;
@@ -1515,7 +1519,7 @@
 .work-markdown-editor.note .work-markdown-canvas .tiptap h3,
 .work-markdown-editor.note .work-markdown-canvas .tiptap h4 {
   margin: 1.35em 0 0.4em;
-  color: #171717;
+  color: var(--aster-ink);
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.35;
@@ -1551,7 +1555,7 @@
 }
 
 .work-markdown-editor.note .work-markdown-canvas .tiptap li::marker {
-  color: #8a8a8a;
+  color: var(--aster-muted);
 }
 
 .work-markdown-editor.note .work-markdown-canvas .tiptap li > p,
@@ -1564,27 +1568,27 @@
 }
 
 .work-markdown-editor .work-markdown-canvas .tiptap a {
-  color: #171717;
+  color: var(--aster-ink);
 }
 
 .work-markdown-editor .work-markdown-canvas .tiptap code {
-  border-radius: 8px;
-  background: #f5f5f5;
-  color: #171717;
+  border-radius: 6px;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .work-markdown-editor .work-markdown-canvas .tiptap pre {
-  border: 1px solid #ececec;
+  border: 1px solid var(--aster-line);
   border-radius: 8px;
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .work-markdown-editor.note .work-markdown-canvas .tiptap :not(pre) > code {
   padding: 0.05em 0.32em;
   border-radius: 4px;
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 0.84em;
   font-weight: 400;
@@ -1610,21 +1614,21 @@
 }
 
 .work-markdown-insert-dialog {
-  border: 1px solid #ececec;
+  border: 1px solid var(--aster-overlay-border, var(--aster-line-strong));
   border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
-  color: #171717;
+  background: var(--aster-overlay-surface, var(--aster-panel));
+  box-shadow: var(--aster-shadow, 0 12px 32px rgb(0 0 0 / 12%));
+  color: var(--aster-ink);
 }
 
 .work-markdown-insert-dialog > header h2 {
-  color: #171717;
+  color: var(--aster-ink);
   font-size: 14px;
 }
 
 .work-markdown-insert-dialog > footer {
-  border-top-color: #ececec;
-  background: #ffffff;
+  border-top-color: var(--aster-line);
+  background: var(--aster-overlay-surface, var(--aster-panel));
 }
 
 .work-markdown-insert-dialog .ds-button {
@@ -1635,23 +1639,23 @@
 }
 
 .work-markdown-insert-dialog .ds-button.primary {
-  background: #171717;
-  color: #ffffff;
+  background: var(--aster-action);
+  color: var(--aster-action-ink);
 }
 
 .work-markdown-insert-dialog .ds-button.quiet {
-  border: 1px solid #e5e5e5;
-  background: #ffffff;
-  color: #171717;
+  border: 1px solid var(--aster-line-strong);
+  background: var(--aster-panel);
+  color: var(--aster-ink);
 }
 
 .work-markdown-insert-dialog .ds-button.quiet:hover:not(:disabled) {
-  background: #fafafa;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .work-markdown-insert-dialog .work-office-dialog-field-label {
-  color: #8a8a8a;
+  color: var(--aster-muted);
   font-size: 13px;
 }
 
@@ -1659,37 +1663,37 @@
   height: 36px;
   border: 0;
   border-radius: 8px;
-  background: #f5f5f5;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
   font-size: 13px;
 }
 
 .work-markdown-insert-dialog .work-office-text-field:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
   box-shadow: none;
 }
 
 .ds-dialog-backdrop:has(.work-markdown-insert-dialog) {
-  background: rgba(0, 0, 0, 0.2);
+  background: rgb(0 0 0 / 28%);
   backdrop-filter: none;
 }
 
 .work-markdown-compact-switch button {
   border-radius: 8px;
-  color: #8a8a8a;
+  color: var(--aster-muted);
   font-size: 13px;
 }
 
 .work-markdown-compact-switch button[aria-pressed="true"] {
-  border-color: #e5e5e5;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  color: #171717;
+  border-color: var(--aster-line-strong);
+  background: var(--aster-panel);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  color: var(--aster-ink);
 }
 
 .work-markdown-compact-switch button:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: 2px;
 }
 
@@ -1713,26 +1717,30 @@
   scrollbar-width: thin;
 }
 
-/* The tab already names the file. Source is the file, so formatting stays
-   off that row and only appears for visual or split editing. */
+/* Keep workspace Markdown toolbar on one compact 38px row across all view modes. */
 .work-markdown-editor.workspace .work-markdown-ribbon {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 40px;
+  flex-wrap: nowrap;
+  height: 38px;
+  min-height: 38px;
+  gap: 6px;
   align-items: center;
 }
 
 .work-markdown-editor.workspace .work-markdown-mode-switch {
+  flex: 0 0 auto;
   margin-left: auto;
 }
 
 .work-markdown-editor.workspace .work-markdown-commands {
-  flex: 1 0 100%;
-  order: 3;
-  height: 36px;
+  flex: 1 1 auto;
+  min-width: 0;
+  order: 0;
+  height: 30px;
 }
 
-.work-markdown-editor.workspace[data-markdown-view='source'] .work-markdown-commands {
+.work-markdown-editor.workspace[data-markdown-view='source']
+  .work-markdown-commands
+  > :nth-child(n + 3) {
   display: none;
 }
 
@@ -1766,49 +1774,45 @@
 }
 
 .work-markdown-editor .work-office-status {
-  border-top: 1px solid #ececec;
-  background: #ffffff;
-  color: #8a8a8a;
+  border-top: 1px solid var(--aster-line);
+  background: var(--aster-panel);
+  color: var(--aster-muted);
   font-size: 12px;
 }
 
 .work-markdown-context-menu.work-office-context-menu {
-  --work-office-menu-accent: #171717;
-  --aster-blue: #171717;
-  --aster-ink: #171717;
-  --aster-muted: #8a8a8a;
-  --aster-red: #b42318;
+  --work-office-menu-accent: var(--aster-ink);
 
   min-width: 220px;
   padding: 4px;
-  border: 1px solid #ececec;
+  border: 1px solid var(--aster-overlay-border, var(--aster-line-strong));
   border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+  background: var(--aster-overlay-surface, var(--aster-panel));
+  box-shadow: var(--aster-shadow, 0 12px 32px rgb(0 0 0 / 12%));
   backdrop-filter: none;
-  color: #171717;
+  color: var(--aster-ink);
   font-size: 13px;
 }
 
 .work-markdown-context-menu.work-office-context-menu > button {
-  min-height: 36px;
+  min-height: 34px;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   gap: 10px;
   padding: 0 10px;
   border-radius: 8px;
-  color: #3f3f3f;
+  color: var(--aster-body);
   font-size: 13px;
 }
 
 .work-markdown-context-menu.work-office-context-menu > button:hover:not(:disabled),
 .work-markdown-context-menu.work-office-context-menu > button:focus-visible {
-  background: #f7f7f7;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
   box-shadow: none;
 }
 
 .work-markdown-context-menu.work-office-context-menu > button:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: -2px;
 }
 
@@ -1818,28 +1822,28 @@
 
 .work-markdown-context-menu.work-office-context-menu > button.danger,
 .work-markdown-context-menu.work-office-context-menu > button.danger > svg {
-  color: #b42318;
+  color: var(--aster-red);
 }
 
 .work-markdown-context-menu.work-office-context-menu > button > svg {
   width: 16px;
   height: 16px;
-  color: #3f3f3f;
+  color: currentColor;
 }
 
 .work-markdown-context-menu.work-office-context-menu kbd {
-  color: #8a8a8a;
+  color: var(--aster-muted);
   font-size: 12px;
 }
 
 .work-markdown-context-menu .workspace-context-menu-separator {
   margin: 4px 10px;
-  background: #ececec;
+  background: var(--aster-line);
 }
 
 .work-markdown-editor .work-markdown-canvas .tiptap blockquote {
-  border-left: 3px solid #e5e5e5;
+  border-left: 3px solid var(--aster-line-strong);
   border-radius: 0;
   background: transparent;
-  color: #3f3f3f;
+  color: var(--aster-body);
 }

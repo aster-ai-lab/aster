@@ -293,7 +293,7 @@ function retainedDocumentImagePositions(
     const mapped = mapping.mapResult(image.position, 1);
     const current = newState.doc.nodeAt(mapped.pos);
     if (
-      current?.type.name === imageNodeName &&
+      current && isImageNode(current, imageNodeName) &&
       normalizeDocumentImageObjectId(current.attrs.objectId) ===
         previousObjectId
     ) {
@@ -337,7 +337,7 @@ function editedDocumentImagePositions(
     const mapped = mapping.mapResult(previous.position, 1);
     const current = newState.doc.nodeAt(mapped.pos);
     if (
-      current?.type.name === imageNodeName &&
+      current && isImageNode(current, imageNodeName) &&
       normalizeDocumentImageObjectId(current.attrs.objectId) === objectId
     ) {
       if (
@@ -372,13 +372,17 @@ function transactionMapping(transactions: readonly Transaction[]): Mapping {
   return mapping;
 }
 
+function isImageNode(node: ProseMirrorNode, name: string): boolean {
+  return node.type.name === name || (name === 'image' && node.type.name === 'inlinePicture');
+}
+
 function documentImages(
   document: ProseMirrorNode,
   imageNodeName: string,
 ): DocumentImageAtPosition[] {
   const images: DocumentImageAtPosition[] = [];
   document.descendants((node, position) => {
-    if (node.type.name === imageNodeName) images.push({ node, position });
+    if (isImageNode(node, imageNodeName)) images.push({ node, position });
   });
   return images;
 }

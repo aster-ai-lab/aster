@@ -70,6 +70,7 @@ export async function analyzeDocxCompatibility(
   messages: ConversionMessage[],
   sourcePackage?: OoxmlPackage | null,
 ): Promise<WorkCompatibilityReport> {
+  let inlineTextPictures: WorkCompatibilityReport['inlineTextPictures'];
   const issues: WorkCompatibilityIssue[] = [
     issue(
       'docx.page-layout',
@@ -107,6 +108,24 @@ export async function analyzeDocxCompatibility(
     const document = archive.has('word/document.xml')
       ? await archive.xml('word/document.xml')
       : null;
+    if (document) {
+      const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+      const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const pictures = [];
+      for (const inline of Array.from(document.getElementsByTagNameNS(drawing, 'inline'))) {
+        let paragraph = inline.parentElement;
+        while (paragraph && !(paragraph.namespaceURI === word && paragraph.localName === 'p')) {
+          paragraph = paragraph.parentElement;
+        }
+        if (!paragraph?.getElementsByTagNameNS(word, 't').length) continue;
+        const extent = inline.getElementsByTagNameNS(drawing, 'extent')[0];
+        pictures.push({
+          cx: extent?.getAttribute('cx') ?? null,
+          cy: extent?.getAttribute('cy') ?? null,
+        });
+      }
+      if (pictures.length) inlineTextPictures = pictures;
+    }
     const documentRelationships = [
       ...(await archive.relationships('word/document.xml')).values(),
     ];
@@ -828,7 +847,9 @@ export async function analyzeDocxCompatibility(
     );
   }
 
-  return report(file, 'DOCX', issues);
+  const result = report(file, 'DOCX', issues);
+  if (inlineTextPictures) result.inlineTextPictures = inlineTextPictures;
+  return result;
 }
 
 

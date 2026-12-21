@@ -12,6 +12,8 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { officeFloatingPortalRoot } from '../../../design-system/primitives/overlay/portal-root';
 import { officeMessage } from '../../../i18n/office-locale';
 import type { WorkDocumentLayoutFont } from '../work-document-fonts';
+import { selectionToolbarPluginKey, type WorkDocumentSelectionMenuItem } from '../work-document-selection-menu';
+import { documentSelectionMenuIcon } from './document-editor-support';
 import { documentCommandLabel } from './document-command-i18n';
 import {
   documentFontFamilyOptionsForValue,
@@ -34,16 +36,19 @@ const bubbleMenuOptions = {
   inline: true,
 };
 
-const selectionToolbarPluginKey = 'documentSelectionToolbar';
 
 export function DocumentSelectionToolbar({
   editor,
+  primaryAction,
+  onPrimaryAction,
   canInsertComment,
   layoutFonts = [],
   onInsertComment,
   reviewOnly = false,
 }: {
   editor: Editor;
+  primaryAction?: WorkDocumentSelectionMenuItem;
+  onPrimaryAction: () => void;
   canInsertComment: boolean;
   layoutFonts?: readonly WorkDocumentLayoutFont[];
   onInsertComment: () => void;
@@ -117,6 +122,25 @@ export function DocumentSelectionToolbar({
     >
       {!reviewOnly && (
         <>
+          {primaryAction && (
+            <>
+              <SelectionToolbarButton
+                className="work-document-selection-ai-action"
+                label={primaryAction.label}
+                disabled={primaryAction.disabled}
+                onClick={onPrimaryAction}
+              >
+                {documentSelectionMenuIcon(primaryAction.icon)}
+                <span className="work-document-selection-ai-label">
+                  {primaryAction.label}
+                </span>
+              </SelectionToolbarButton>
+              <span
+                className="work-document-selection-divider"
+                aria-hidden="true"
+              />
+            </>
+          )}
           <OfficeSelect
             ariaLabel={officeMessage(
               messages,

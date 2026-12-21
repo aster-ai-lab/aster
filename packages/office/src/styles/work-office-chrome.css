@@ -112,6 +112,46 @@
   left: 4px;
 }
 
+.work-office-ribbon-ai-trigger {
+  display: inline-flex;
+  align-self: center;
+  flex: 0 0 auto;
+  height: 26px;
+  align-items: center;
+  gap: 5px;
+  margin-inline: 4px 2px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--aster-blue) 28%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--aster-blue) 10%, transparent);
+  color: var(--aster-blue);
+  cursor: pointer;
+  font-family: var(--aster-ui-font);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.work-office-ribbon-ai-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--aster-blue) 46%, transparent);
+  background: color-mix(in srgb, var(--aster-blue) 17%, transparent);
+}
+
+.work-office-ribbon-ai-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.work-office-ribbon-ai-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  border-color: var(--aster-line);
+  background: transparent;
+  color: var(--aster-muted);
+}
+
 .work-office-ribbon-tabs > button:focus-visible {
   outline: 2px solid var(--aster-ink);
   outline-offset: -2px;
@@ -300,10 +340,10 @@
   max-height: calc(100dvh - 16px);
   padding: 4px;
   overflow: auto;
-  border: 1px solid #ececec;
+  border: 1px solid var(--aster-overlay-border, var(--aster-line-strong));
   border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+  background: var(--aster-overlay-surface, var(--aster-panel));
+  box-shadow: var(--aster-shadow, 0 12px 32px rgb(0 0 0 / 12%));
   gap: 2px;
   overscroll-behavior: contain;
   backdrop-filter: none;
@@ -320,7 +360,7 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #3f3f3f;
+  color: var(--aster-body);
   font: inherit;
   font-size: 13px;
   line-height: 1.35;
@@ -330,12 +370,12 @@
 
 .work-office-file-popover > button:hover:not(:disabled),
 .work-office-file-popover > button:focus-visible {
-  background: #f7f7f7;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
 }
 
 .work-office-file-popover > button:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: -2px;
 }
 

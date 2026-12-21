@@ -8,22 +8,28 @@ root=$PWD
 cargo build --locked --release -p aster-acp --bin aster-acp
 acp=${CARGO_TARGET_DIR:-$root/target}/release/aster-acp
 test -x "$acp"
-config=$(python3 - "$acp" <<'PY'
+engine_dir="$(dirname "$acp")/desktop-engine"
+python3 scripts/prepare_desktop_engine.py macos "$engine_dir"
+config=$(python3 - "$acp" "$engine_dir/asterdive" <<'PY'
 import json, pathlib, sys
 files = {"MacOS/aster-acp": str(pathlib.Path(sys.argv[1]).resolve(strict=True))}
+files["MacOS/asterdive"] = str(pathlib.Path(sys.argv[2]).resolve(strict=True))
 print(json.dumps({"bundle": {"macOS": {"files": files}}}))
 PY
 )
+bun install --no-save --filter @aster-ai-lab/office
+(cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
 pnpm --dir apps/desktop/apps/web build
 (
   cd apps/desktop/apps/desktop
   CI=true pnpm dlx @tauri-apps/cli@2.12.6 build --ci --bundles app --config "$config" -- --locked
 )
 contents=${CARGO_TARGET_DIR:-$root/apps/desktop/target}/release/bundle/macos/Aster.app/Contents
-for binary in Aster aster-acp; do
+for binary in Aster aster-acp asterdive; do
   test -x "$contents/MacOS/$binary"
   test "$(lipo -archs "$contents/MacOS/$binary")" = arm64
 done
+python3 scripts/check_desktop_office.py "$contents/MacOS/Aster"
 test -s "$contents/Resources/Assets.car"
 # The 1024px fallback can be blank even when the app icon renders correctly in Finder.
 icons=$(mktemp -d)

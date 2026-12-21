@@ -9,6 +9,7 @@ import {
 import { moveOfficeMenuFocus } from './office-menu-keyboard';
 import { useOfficeMessages } from './office-messages-context';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -78,14 +79,14 @@ export function SpreadsheetUnderlineRibbon({
           <button
             type="button"
             className={`work-spreadsheet-underline-primary${active ? ' active' : ''}`}
-            aria-label={definition.label}
+            aria-label={spreadsheetCommandLabel('underline', messages)}
             aria-keyshortcuts={definition.shortcut.aria}
             aria-pressed={active}
             title={officeMessage(
               messages,
               'spreadsheet.underline.titleWithStyle',
               {
-                label: definition.label,
+                label: spreadsheetCommandLabel('underline', messages),
                 style: currentLabel,
                 shortcut: definition.shortcut.label,
               },

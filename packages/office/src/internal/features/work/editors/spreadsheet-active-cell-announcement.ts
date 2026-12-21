@@ -1,3 +1,4 @@
+import { officeMessage, type OfficeMessageCatalog } from '../../../i18n/office-locale';
 import { spreadsheetCellAddress } from '../work-spreadsheet-formulas';
 
 /**
@@ -10,7 +11,7 @@ export function spreadsheetActiveCellAnnouncement(options: {
   column: number | undefined;
   displayValue?: string | null;
   formula?: string | null;
-}): string {
+}, catalog: OfficeMessageCatalog): string {
   if (
     options.row === undefined ||
     options.column === undefined ||
@@ -22,11 +23,11 @@ export function spreadsheetActiveCellAnnouncement(options: {
   const address = spreadsheetCellAddress(options.row, options.column);
   const formula = options.formula?.trim();
   if (formula) {
-    return `${address}, formula ${formula}`;
+    return officeMessage(catalog, 'spreadsheet.announcement.formula', { address, formula });
   }
   const value = options.displayValue?.trim();
   if (value) {
-    return `${address}, ${value}`;
+    return officeMessage(catalog, 'spreadsheet.announcement.value', { address, value });
   }
-  return `${address}, blank`;
+  return officeMessage(catalog, 'spreadsheet.announcement.blank', { address });
 }

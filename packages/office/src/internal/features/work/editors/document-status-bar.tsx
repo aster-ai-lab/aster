@@ -149,19 +149,23 @@ export function DocumentStatusBar({
       >
         <CheckCheck size={12} />
       </button>
-      <output aria-label={officeMessage(messages, 'document.status.citationAria')}>
-        {officeMessage(messages, 'document.status.citation', {
-          bibliography: String(bibliographyCount),
-          citations: String(citationCount),
-        })}
-      </output>
-      <output
-        aria-label={officeMessage(messages, 'document.status.saveAria')}
-        className="work-office-save-status"
-      >
-        <Cloud size={12} />
-        {saveStatus}
-      </output>
+      {(bibliographyCount > 0 || citationCount > 0) && (
+        <output aria-label={officeMessage(messages, 'document.status.citationAria')}>
+          {officeMessage(messages, 'document.status.citation', {
+            bibliography: String(bibliographyCount),
+            citations: String(citationCount),
+          })}
+        </output>
+      )}
+      {saveStatus.trim() && (
+        <output
+          aria-label={officeMessage(messages, 'document.status.saveAria')}
+          className="work-office-save-status"
+        >
+          <Cloud size={12} />
+          {saveStatus}
+        </output>
+      )}
     </WorkOfficeStatusBar>
   );
 }

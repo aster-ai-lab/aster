@@ -184,7 +184,7 @@ function sameSpreadsheetStructure(
   );
 }
 
-function cellWithCalculatedValue(
+export function cellWithCalculatedValue(
   cell: Cell,
   value: OfficeKernelSpreadsheetValue,
 ): Cell {

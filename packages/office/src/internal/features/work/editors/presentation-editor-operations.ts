@@ -219,6 +219,36 @@ export function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 export function structuredCopy<T>(value: T): T {
-  if (typeof structuredClone === 'function') return structuredClone(value);
-  return JSON.parse(JSON.stringify(value)) as T;
+  // Clone mutable containers in JS so immutable strings (such as embedded
+  // slide image data URLs) keep shared references across undo snapshots
+  // instead of duplicating megabytes on every edit via structuredClone.
+  return clonePresentationValue(value, new WeakMap()) as T;
+}
+
+function clonePresentationValue(
+  value: unknown,
+  seen: WeakMap<object, unknown>,
+): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  const cached = seen.get(value);
+  if (cached !== undefined) return cached;
+  if (Array.isArray(value)) {
+    const copy: unknown[] = new Array(value.length);
+    seen.set(value, copy);
+    for (let index = 0; index < value.length; index += 1) {
+      if (index in value) copy[index] = clonePresentationValue(value[index], seen);
+    }
+    return copy;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    if (typeof structuredClone === 'function') return structuredClone(value);
+    return JSON.parse(JSON.stringify(value));
+  }
+  const copy: Record<string, unknown> = prototype === null ? Object.create(null) : {};
+  seen.set(value, copy);
+  for (const key of Object.keys(value)) {
+    copy[key] = clonePresentationValue((value as Record<string, unknown>)[key], seen);
+  }
+  return copy;
 }

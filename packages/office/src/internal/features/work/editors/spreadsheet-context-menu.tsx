@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import {
   officeMessage,
-  resolveOfficeMessages,
+  type OfficeMessageCatalog,
 } from '../../../i18n/office-locale';
 import { showToast } from '../../../state/app-state';
 import type { WorkspaceContextMenuItem } from '../../workspace/components/workspace-context-menu';
@@ -72,15 +72,16 @@ type SpreadsheetSortCommands = Pick<
 >;
 
 export function spreadsheetCoreContextMenuItems({
+  catalog,
   can,
   commands,
   selection,
 }: {
+  catalog: OfficeMessageCatalog;
   can: SpreadsheetContextCan;
   commands: SpreadsheetContextCommands;
   selection: Pick<WorkSpreadsheetAgentSelection, 'clipboard' | 'reference'>;
 }): WorkspaceContextMenuItem[] {
-  const catalog = resolveOfficeMessages();
   return [
     {
       id: 'cut-cells',
@@ -141,17 +142,18 @@ export function spreadsheetCoreContextMenuItems({
 }
 
 export function spreadsheetStructureContextMenuItems({
+  catalog,
   axis,
   can,
   commands,
   onResize,
 }: {
+  catalog: OfficeMessageCatalog;
   axis: SpreadsheetStructureAxis;
   can: SpreadsheetStructureCan;
   commands: SpreadsheetStructureCommands;
   onResize(axis: SpreadsheetStructureAxis): void;
 }): WorkspaceContextMenuItem[] {
-  const catalog = resolveOfficeMessages();
   const row = axis === 'row';
   const subject = officeMessage(
     catalog,
@@ -167,7 +169,7 @@ export function spreadsheetStructureContextMenuItems({
   );
   const defaultSize = row ? 24 : 96;
   return [
-    ...spreadsheetSortContextMenuItems({ can, commands, idSuffix: axis }),
+    ...spreadsheetSortContextMenuItems({ catalog, can, commands, idSuffix: axis }),
     {
       id: `insert-${axis}-before`,
       label: officeMessage(catalog, 'spreadsheet.context.insertBefore', {
@@ -230,17 +232,18 @@ export function spreadsheetStructureContextMenuItems({
 }
 
 export function spreadsheetSortContextMenuItems({
+  catalog,
   can,
   commands,
   idSuffix = 'selection',
   separatorBefore = false,
 }: {
+  catalog: OfficeMessageCatalog;
   can: SpreadsheetSortCan;
   commands: SpreadsheetSortCommands;
   idSuffix?: string;
   separatorBefore?: boolean;
 }): WorkspaceContextMenuItem[] {
-  const catalog = resolveOfficeMessages();
   return [
     {
       id: `sort-${idSuffix}-ascending`,

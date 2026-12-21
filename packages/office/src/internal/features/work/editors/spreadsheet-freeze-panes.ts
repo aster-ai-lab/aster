@@ -1,7 +1,7 @@
 import { indexToColumnChar, type Selection } from '@fortune-sheet/core';
 import {
   officeMessage,
-  resolveOfficeMessages,
+  type OfficeMessageCatalog,
 } from '../../../i18n/office-locale';
 import type {
   WorkSpreadsheetContent,
@@ -34,8 +34,8 @@ export function spreadsheetFreezePaneForSelection(
 
 export function spreadsheetFreezePanesSelectionLabel(
   selection: Selection,
+  catalog: OfficeMessageCatalog,
 ): string {
-  const catalog = resolveOfficeMessages();
   const boundary = spreadsheetFreezePaneForSelection(selection);
   if (!boundary) {
     return officeMessage(catalog, 'spreadsheet.freeze.toCurrentCell');
@@ -82,8 +82,8 @@ export function spreadsheetFreezePaneBoundary(
 
 export function spreadsheetFreezePanesStatus(
   frozen: WorkSpreadsheetSheet['frozen'],
+  catalog: OfficeMessageCatalog,
 ): string {
-  const catalog = resolveOfficeMessages();
   const { rows, columns } = spreadsheetFreezePaneBoundary(frozen);
   if (rows && columns) {
     return officeMessage(catalog, 'spreadsheet.freeze.statusRowsAndColumns', {

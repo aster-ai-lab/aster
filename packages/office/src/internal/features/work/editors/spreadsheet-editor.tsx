@@ -1,11 +1,12 @@
 import { DialogPresence } from '../../../design-system/primitives';
 import type { Hooks, Op, Selection } from '@fortune-sheet/core';
 import { Workbook, type WorkbookInstance } from '@fortune-sheet/react';
-import { Cloud, Grid3X3 } from 'lucide-react';
+import { Cloud, Grid3X3, Sparkles } from 'lucide-react';
 import {
   memo,
   type ClipboardEvent as ReactClipboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -22,10 +23,10 @@ import type {
 } from '../../../collaboration/office-collaboration-presence';
 import {
   officeMessage,
-  resolveOfficeMessages,
+  type OfficeMessageCatalog,
 } from '../../../i18n/office-locale';
 import { showToast } from '../../../state/app-state';
-import { useOfficeMessages } from './office-messages-context';
+import { useOfficeLocale, useOfficeMessages } from './office-messages-context';
 import {
   isWorkspaceContextMenuKeyboardEvent,
   WorkspaceContextMenu,
@@ -35,8 +36,17 @@ import {
 import { spreadsheetAgentMenuItems } from '../components/work-editor-agent-menus';
 import { bindSpreadsheetPaneResize } from './spreadsheet-pane-resize';
 import { spreadsheetGridSize } from '../spreadsheet-sparse';
+import {
+  createWorkAgentProposalRequest,
+  type WorkAgentProposalRequest,
+} from '../work-agent-proposal';
 import { applySpreadsheetAgentProposalChanges } from '../work-spreadsheet-agent-proposal-apply';
-import type { WorkEditorAgentRequest } from '../work-agent-request';
+import type {
+  WorkAgentAnchorRect,
+  WorkAgentPresence,
+  WorkEditorAgentRequest,
+  WorkSuggestionHighlightState,
+} from '../work-agent-request';
 import {
   spreadsheetAgentSelection,
   type WorkSpreadsheetAgentSelection,
@@ -55,7 +65,11 @@ import {
   drawSpreadsheetDiagonalDownBorder,
   drawSpreadsheetDiagonalUpBorder,
 } from '../work-spreadsheet-diagonal-border-canvas';
-import { spreadsheetCellAddress } from '../work-spreadsheet-formulas';
+import {
+  spreadsheetCellAddress,
+  spreadsheetFormulaRangesForSelection,
+} from '../work-spreadsheet-formulas';
+import { canMutateSpreadsheetCellRange } from './spreadsheet-cell-mutation-guard';
 import { spreadsheetMatrixProfile } from '../work-spreadsheet-matrix-profile';
 import {
   beginSpreadsheetNativeFillRender,
@@ -83,11 +97,12 @@ import {
   spreadsheetRenderableDiagonalBorders,
 } from './spreadsheet-cell-border';
 import {
+  spreadsheetCellLayoutBox,
   type SpreadsheetFrameCell,
   useSpreadsheetCollaborationPresenceProjection,
 } from './spreadsheet-collaboration-presence';
 import { SpreadsheetFrameCaretMark } from './spreadsheet-frame-caret';
-import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import {
   createSpreadsheetEditorExtensions,
   type SpreadsheetCommandRange,
@@ -155,6 +170,8 @@ import {
 import { synchronizeSpreadsheetWorkbookInPlace } from './spreadsheet-in-place-workbook-sync';
 import { spreadsheetActiveCellAnnouncement } from './spreadsheet-active-cell-announcement';
 import { bindSpreadsheetNameBox } from './spreadsheet-name-box-sync';
+import { formatSpreadsheetNumberValue } from './spreadsheet-number-format';
+import { spreadsheetCellOperationCoordinates } from './spreadsheet-operation-projection';
 import { spreadsheetSelectionContainsFocus } from './spreadsheet-keyboard-navigation';
 import { SpreadsheetVirtualGrid } from './spreadsheet-virtual-grid';
 import { spreadsheetVirtualGridCommitCell } from './spreadsheet-virtual-grid-commit';
@@ -216,6 +233,7 @@ export interface SpreadsheetEditorProps {
   autoFocus?: boolean;
   collaboration?: WorkOfficeCollaborationSession;
   content: WorkSpreadsheetContent;
+  defaultRibbonCollapsed?: boolean;
   kernelWasmUrl?: string;
   preview: boolean;
   /** Empty hides this hint when the host owns save status. */
@@ -315,12 +333,10 @@ function SpreadsheetEditorSurface({
   collaborationHistory,
   collaborationView,
   collaborationWrittenCell = null,
+  defaultRibbonCollapsed = false,
   kernelWasmUrl,
   preview,
-  saveStatus = officeMessage(
-    resolveOfficeMessages(),
-    'spreadsheet.editor.saveStatus.autoSaved',
-  ),
+  saveStatus,
   sortCustomListStore,
   fileActions,
   onChange,
@@ -329,6 +345,11 @@ function SpreadsheetEditorSurface({
   virtualGrid = false,
 }: SpreadsheetEditorSurfaceProps) {
   const messages = useOfficeMessages();
+  const officeLocale = useOfficeLocale();
+  const workbookLang = spreadsheetWorkbookLang(officeLocale);
+  const resolvedSaveStatus =
+    saveStatus ??
+    officeMessage(messages, 'spreadsheet.editor.saveStatus.autoSaved');
   const materializedContent = useMemo(
     () => refreshSpreadsheetPivotTables(content),
     [content],
@@ -343,6 +364,15 @@ function SpreadsheetEditorSurface({
   const previewRef = useRef(preview);
   const spreadsheetRootRef = useRef<HTMLElement>(null);
   const spreadsheetCanvasRef = useRef<HTMLDivElement>(null);
+  const agentAnchorListenersRef = useRef(new Set<() => void>());
+  const [agentOverlay, setAgentOverlay] = useState<{
+    sheetId: string;
+    sheetName: string;
+    reference: string;
+    range: { row: [number, number]; column: [number, number] };
+    presence: WorkAgentPresence;
+  } | null>(null);
+  const [agentOverlayTick, setAgentOverlayTick] = useState(0);
   const spreadsheetEditingEscapePendingRef = useRef(false);
   const editorFocusOrigin = useOfficeEditorFocusOrigin();
   const workbookRef = useRef<WorkbookInstance>(null);
@@ -553,18 +583,12 @@ function SpreadsheetEditorSurface({
       button.setAttribute('role', 'button');
       button.setAttribute(
         'aria-label',
-        officeMessage(
-          resolveOfficeMessages(),
-          'spreadsheet.editor.dropdown.openAria',
-        ),
+        officeMessage(messages, 'spreadsheet.editor.dropdown.openAria'),
       );
       button.setAttribute('aria-haspopup', 'listbox');
       button.setAttribute(
         'title',
-        officeMessage(
-          resolveOfficeMessages(),
-          'spreadsheet.editor.dropdown.openTitle',
-        ),
+        officeMessage(messages, 'spreadsheet.editor.dropdown.openTitle'),
       );
       const cellBounds = selectedCell.getBoundingClientRect();
       const areaBounds = cellArea.getBoundingClientRect();
@@ -691,6 +715,9 @@ function SpreadsheetEditorSurface({
       ? viewActiveSheetId
       : contentActiveSheetId;
   const activeSheetIdRef = useRef(activeSheetId);
+  useEffect(() => {
+    for (const listener of agentAnchorListenersRef.current) listener();
+  }, [activeSheetId, formulaBarVisible, headingsVisible]);
   const focusedSheetIdRef = useRef<string | null>(null);
   const pendingDataValidationRef =
     useRef<SpreadsheetDataValidationEditRequest | null>(null);
@@ -767,17 +794,56 @@ function SpreadsheetEditorSurface({
   );
   contentRef.current = materializedContent;
   previewRef.current = preview;
+  const spreadsheetStructureRevisionRef = useRef(0);
+  const spreadsheetStructureEpochRef = useRef(0);
+  const spreadsheetContentEpochRef = useRef(
+    new WeakMap<WorkSpreadsheetContent, number>(),
+  );
+  const spreadsheetSheetIdsRef = useRef(
+    materializedContent.sheets.map((sheet) => sheet.id ?? '').join('\0'),
+  );
+  const markSpreadsheetStructureChange = useCallback(() => {
+    spreadsheetStructureRevisionRef.current += 1;
+    spreadsheetStructureEpochRef.current += 1;
+  }, []);
+  const currentSheetIds = materializedContent.sheets
+    .map((sheet) => sheet.id ?? '')
+    .join('\0');
+  const knownContentEpoch =
+    spreadsheetContentEpochRef.current.get(content) ??
+    spreadsheetContentEpochRef.current.get(materializedContent);
+  if (knownContentEpoch !== undefined) {
+    if (knownContentEpoch !== spreadsheetStructureEpochRef.current) {
+      spreadsheetStructureRevisionRef.current += 1;
+      spreadsheetStructureEpochRef.current = knownContentEpoch;
+    }
+  } else if (currentSheetIds !== spreadsheetSheetIdsRef.current) {
+    spreadsheetStructureRevisionRef.current += 1;
+    spreadsheetStructureEpochRef.current += 1;
+  }
+  spreadsheetSheetIdsRef.current = currentSheetIds;
+  spreadsheetContentEpochRef.current.set(
+    content,
+    spreadsheetStructureEpochRef.current,
+  );
+  spreadsheetContentEpochRef.current.set(
+    materializedContent,
+    spreadsheetStructureEpochRef.current,
+  );
   const controlledHistory = useOfficeHistory({
     content,
     onChange: (next) => {
+      const restoredEpoch = spreadsheetContentEpochRef.current.get(next);
       const liveSelection = workbookRef.current?.getSelection()?.at(-1);
-      onChange(
-        spreadsheetContentWithSelection(
-          next,
-          selectionState?.sheetId ?? activeSheetIdRef.current,
-          liveSelection ?? selectionState?.selection,
-        ),
+      const wrapped = spreadsheetContentWithSelection(
+        next,
+        selectionState?.sheetId ?? activeSheetIdRef.current,
+        liveSelection ?? selectionState?.selection,
       );
+      if (restoredEpoch !== undefined) {
+        spreadsheetContentEpochRef.current.set(wrapped, restoredEpoch);
+      }
+      onChange(wrapped);
     },
     sameValue: collaborationHistory
       ? ignoreSpreadsheetControlledHistory
@@ -903,10 +969,7 @@ function SpreadsheetEditorSurface({
           );
         } catch {
           showToast(
-            officeMessage(
-              resolveOfficeMessages(),
-              'spreadsheet.editor.commitFailed',
-            ),
+            officeMessage(messages, 'spreadsheet.editor.commitFailed'),
             'error',
           );
         }
@@ -918,10 +981,7 @@ function SpreadsheetEditorSurface({
         await officeDialog.notice({
           title: spreadsheetDataValidationDialogTitle(request.item),
           description,
-          confirmLabel: officeMessage(
-            resolveOfficeMessages(),
-            'spreadsheet.editor.ack',
-          ),
+          confirmLabel: officeMessage(messages, 'spreadsheet.editor.ack'),
           restoreFocusTarget: getSpreadsheetDialogGridFocusTarget,
         });
         finish(false);
@@ -979,18 +1039,12 @@ function SpreadsheetEditorSurface({
         trigger.setAttribute('role', 'button');
         trigger.setAttribute(
           'aria-label',
-          officeMessage(
-            resolveOfficeMessages(),
-            'spreadsheet.editor.columnActionsAria',
-          ),
+          officeMessage(messages, 'spreadsheet.editor.columnActionsAria'),
         );
         trigger.setAttribute('aria-haspopup', 'menu');
         trigger.setAttribute(
           'title',
-          officeMessage(
-            resolveOfficeMessages(),
-            'spreadsheet.editor.columnActionsTitle',
-          ),
+          officeMessage(messages, 'spreadsheet.editor.columnActionsTitle'),
         );
       }
     };
@@ -1237,6 +1291,14 @@ function SpreadsheetEditorSurface({
         contentRef.current,
         next,
       );
+      if (
+        !matchesRenderedWorkbook &&
+        !isHistoryNoop &&
+        (operations.length === 0 ||
+          spreadsheetCellOperationCoordinates(operations) === null)
+      ) {
+        markSpreadsheetStructureChange();
+      }
       contentRef.current = next;
       acceptWorkbookContent(next);
       calculation.synchronizeWorkbook(next, operations);
@@ -1249,6 +1311,7 @@ function SpreadsheetEditorSurface({
       acceptWorkbookContent,
       calculation,
       ignoreChangeDuringExternalSync,
+      markSpreadsheetStructureChange,
       onChange,
       onDerivedChange,
       takeWorkbookOperations,
@@ -1256,10 +1319,21 @@ function SpreadsheetEditorSurface({
   );
   const handleWorkbookOperations = useCallback(
     (operations: Op[]) => {
+      if (
+        operations.some(
+          (operation) =>
+            operation.op === 'insertRowCol' ||
+            operation.op === 'deleteRowCol' ||
+            operation.op === 'addSheet' ||
+            operation.op === 'deleteSheet',
+        )
+      ) {
+        markSpreadsheetStructureChange();
+      }
       recordWorkbookOperations(operations);
       calculation.notifyWorkbookOperations(operations);
     },
-    [calculation, recordWorkbookOperations],
+    [calculation, markSpreadsheetStructureChange, recordWorkbookOperations],
   );
   const chartPreviewKey = useMemo(
     () =>
@@ -1642,23 +1716,23 @@ function SpreadsheetEditorSurface({
     let navigated = false;
     void officeDialog
       .prompt({
-        title: spreadsheetCommandCatalog.goTo.label,
+        title: spreadsheetCommandLabel('goTo', messages),
         description: officeMessage(
-          resolveOfficeMessages(),
+          messages,
           'spreadsheet.editor.goTo.description',
         ),
         fieldLabel: officeMessage(
-          resolveOfficeMessages(),
+          messages,
           'spreadsheet.editor.goTo.fieldLabel',
         ),
         initialValue: spreadsheetSelectionReference(selection),
         placeholder: officeMessage(
-          resolveOfficeMessages(),
+          messages,
           'spreadsheet.editor.goTo.placeholder',
         ),
-        confirmLabel: spreadsheetCommandCatalog.goTo.label,
+        confirmLabel: spreadsheetCommandLabel('goTo', messages),
         required: officeMessage(
-          resolveOfficeMessages(),
+          messages,
           'spreadsheet.editor.goTo.required',
         ),
         validate: (candidate) =>
@@ -1666,6 +1740,7 @@ function SpreadsheetEditorSurface({
             contentRef.current,
             sourceSheetId,
             candidate,
+            messages,
           ),
         restoreFocusTarget: () =>
           navigated
@@ -1680,6 +1755,7 @@ function SpreadsheetEditorSurface({
           contentRef.current,
           sourceSheetId,
           value,
+          messages,
         );
         if (!resolution.ok) {
           showToast(resolution.message, 'error');
@@ -1696,14 +1772,14 @@ function SpreadsheetEditorSurface({
         if (!navigated)
           showToast(
             officeMessage(
-              resolveOfficeMessages(),
+              messages,
               'spreadsheet.editor.goTo.failed',
             ),
             'error',
           );
       });
     return true;
-  }, [navigateToSpreadsheetRange, officeDialog]);
+  }, [messages, navigateToSpreadsheetRange, officeDialog]);
   const spreadsheetExtensions = useMemo(createSpreadsheetEditorExtensions, []);
   const acceptSpreadsheetCommandChange = (
     next: WorkSpreadsheetContent,
@@ -1779,6 +1855,7 @@ function SpreadsheetEditorSurface({
         openGoTo: openSpreadsheetGoTo,
       },
       onChange: acceptSpreadsheetCommandChange,
+      onStructureChange: markSpreadsheetStructureChange,
       richTextFormat: {
         apply: (attribute, value) =>
           richTextSelectionRef.current?.apply(
@@ -2061,6 +2138,274 @@ function SpreadsheetEditorSurface({
     command();
     focusSpreadsheetGrid(spreadsheetCanvasRef.current);
   };
+  const buildSpreadsheetAgentItems = (
+    agentSelection: WorkSpreadsheetAgentSelection,
+    targetRange: SpreadsheetCommandRange,
+  ) => {
+    if (!onAgentRequest) return [];
+    const targetSheetId = agentSelection.sheetId;
+    const capturedStructureRevision = spreadsheetStructureRevisionRef.current;
+    const isStructureCurrent = () =>
+      spreadsheetStructureRevisionRef.current === capturedStructureRevision &&
+      contentRef.current.sheets.some(
+        (sheet) => sheet.id === targetSheetId && sheet.hide !== 1,
+      );
+    const applyChanges: WorkAgentProposalRequest['apply'] = (changes) => {
+      if (!isStructureCurrent()) {
+        return {
+          appliedTargetIds: [],
+          conflicts: changes.map((change) => ({
+            targetId: change.id,
+            label: change.label,
+            message: '工作表结构已变化。',
+          })),
+        };
+      }
+      const outcome = applySpreadsheetAgentProposalChanges(
+        contentRef.current,
+        targetSheetId,
+        changes,
+        { formatNumber: formatSpreadsheetNumberValue },
+      );
+      if (outcome.result.appliedTargetIds.length)
+        spreadsheetCommands.setSpreadsheetContent(outcome.content);
+      return outcome.result;
+    };
+    const isSingleCell =
+      agentSelection.proposalTargets.length === 1 &&
+      targetRange.row[0] === targetRange.row[1] &&
+      targetRange.column[0] === targetRange.column[1];
+    const refreshProposal = isSingleCell
+      ? () => {
+          if (!isStructureCurrent()) return undefined;
+          const sheet = contentRef.current.sheets.find(
+            (candidate) =>
+              candidate.id === targetSheetId && candidate.hide !== 1,
+          );
+          if (!sheet) return undefined;
+          const row = targetRange.row[0];
+          const column = targetRange.column[0];
+          if (
+            spreadsheetFormulaRangesForSelection(sheet, {
+              startRow: row,
+              endRow: row,
+              startColumn: column,
+              endColumn: column,
+            }).length ||
+            !canMutateSpreadsheetCellRange(sheet, {
+              row: [row, row],
+              column: [column, column],
+            })
+          ) {
+            return undefined;
+          }
+          const latest = spreadsheetAgentSelection(
+            contentRef.current,
+            targetSheetId,
+            { row: [row, row], column: [column, column] },
+            1,
+            messages,
+          );
+          if (!latest || latest.proposalTargets.length !== 1) return undefined;
+          return createWorkAgentProposalRequest({
+            title: messages['agent.propose'],
+            description: `${latest.sheetName}!${latest.reference} · ${messages['agent.cellCount']}: 1`,
+            targets: latest.proposalTargets,
+            apply: applyChanges,
+          });
+        }
+      : undefined;
+    return spreadsheetAgentMenuItems(
+      messages,
+      agentSelection,
+      (request) =>
+        onAgentRequest({
+          ...request,
+          setSuggestionHighlight: (state: WorkSuggestionHighlightState) => {
+            if (state === 'idle') {
+              setAgentOverlay(null);
+              return;
+            }
+            setAgentOverlay((previous) => ({
+              sheetId: targetSheetId,
+              sheetName: agentSelection.sheetName,
+              reference: agentSelection.reference,
+              range: {
+                row: [
+                  Math.min(targetRange.row[0], targetRange.row[1]),
+                  Math.max(targetRange.row[0], targetRange.row[1]),
+                ],
+                column: [
+                  Math.min(targetRange.column[0], targetRange.column[1]),
+                  Math.max(targetRange.column[0], targetRange.column[1]),
+                ],
+              },
+              presence: {
+                actorLabel: previous?.presence.actorLabel || 'Aster',
+                statusText: previous?.presence.statusText,
+                previewText: previous?.presence.previewText,
+                focusedTargetId: previous?.presence.focusedTargetId,
+                showInlinePreview: previous?.presence.showInlinePreview,
+                state,
+              },
+            }));
+          },
+          setAgentPresence: (presence: WorkAgentPresence | null) => {
+            if (!presence || presence.state === 'idle') {
+              setAgentOverlay(null);
+              return;
+            }
+            setAgentOverlay({
+              sheetId: targetSheetId,
+              sheetName: agentSelection.sheetName,
+              reference: agentSelection.reference,
+              range: {
+                row: [
+                  Math.min(targetRange.row[0], targetRange.row[1]),
+                  Math.max(targetRange.row[0], targetRange.row[1]),
+                ],
+                column: [
+                  Math.min(targetRange.column[0], targetRange.column[1]),
+                  Math.max(targetRange.column[0], targetRange.column[1]),
+                ],
+              },
+              presence,
+            });
+          },
+          getAnchorRect: (): WorkAgentAnchorRect | null => {
+            const canvas = spreadsheetCanvasRef.current;
+            if (!canvas || !canvas.isConnected) return null;
+            const clipDom = canvas.getBoundingClientRect();
+            if (clipDom.width <= 0 || clipDom.height <= 0) return null;
+            const clipRect = {
+              left: clipDom.left,
+              top: clipDom.top,
+              right: clipDom.right,
+              bottom: clipDom.bottom,
+            };
+            const locationHint = `${agentSelection.sheetName}!${agentSelection.reference}`;
+            const currentSheetId = activeSheetIdRef.current;
+            if (currentSheetId && currentSheetId !== targetSheetId) {
+              return {
+                left: clipRect.left + 20,
+                top: clipRect.top + 20,
+                width: 96,
+                height: 24,
+                clipRect,
+                visible: false,
+                locationHint,
+              };
+            }
+            const sheet = contentRef.current.sheets.find(
+              (candidate) => candidate.id === targetSheetId,
+            );
+            const box = measureSpreadsheetRangeInCanvas(
+              canvas,
+              sheet,
+              {
+                row: [
+                  Math.min(targetRange.row[0], targetRange.row[1]),
+                  Math.max(targetRange.row[0], targetRange.row[1]),
+                ],
+                column: [
+                  Math.min(targetRange.column[0], targetRange.column[1]),
+                  Math.max(targetRange.column[0], targetRange.column[1]),
+                ],
+              },
+              headingsVisible,
+            );
+            if (!box) return null;
+            const left = clipDom.left + box.left;
+            const top = clipDom.top + box.top;
+            const right = left + box.width;
+            const bottom = top + box.height;
+            const visible =
+              bottom > clipRect.top + box.gridTop + 4 &&
+              top < clipRect.bottom - 4 &&
+              right > clipRect.left + 4 &&
+              left < clipRect.right - 4;
+            return {
+              left,
+              top,
+              width: box.width,
+              height: box.height,
+              clipRect,
+              visible,
+              locationHint,
+            };
+          },
+          subscribeAnchor: (listener) => {
+            let rafId = 0;
+            const notify = () => {
+              if (rafId) return;
+              rafId = requestAnimationFrame(() => {
+                rafId = 0;
+                setAgentOverlayTick((tick) => tick + 1);
+                listener();
+              });
+            };
+            agentAnchorListenersRef.current.add(notify);
+            const canvas = spreadsheetCanvasRef.current;
+            canvas?.addEventListener('scroll', notify, { passive: true, capture: true });
+            canvas?.addEventListener('wheel', notify, { passive: true });
+            window.addEventListener('resize', notify, { passive: true });
+            let observer: ResizeObserver | undefined;
+            if (canvas && typeof ResizeObserver !== 'undefined') {
+              observer = new ResizeObserver(notify);
+              observer.observe(canvas);
+            }
+            return () => {
+              if (rafId) cancelAnimationFrame(rafId);
+              agentAnchorListenersRef.current.delete(notify);
+              canvas?.removeEventListener('scroll', notify, true);
+              canvas?.removeEventListener('wheel', notify);
+              window.removeEventListener('resize', notify);
+              observer?.disconnect();
+            };
+          },
+          locateText: () =>
+            isStructureCurrent() &&
+            navigateToSpreadsheetRange(targetSheetId, [targetRange], {
+              row: targetRange.row[0],
+              column: targetRange.column[0],
+            }),
+          refresh: request.proposal ? refreshProposal : undefined,
+          restoreFocus: () =>
+            focusSpreadsheetGrid(spreadsheetCanvasRef.current),
+        }),
+      applyChanges,
+    );
+  };
+  const triggerSpreadsheetRibbonAi = () => {
+    if (preview || !onAgentRequest) return;
+    const sheetId = selectionState?.sheetId ?? activeSheetIdRef.current;
+    const sheet = contentRef.current.sheets.find(
+      (candidate) => candidate.id === sheetId,
+    );
+    const savedSelection =
+      selectionState?.selection ?? sheet?.luckysheet_select_save?.at(-1);
+    const liveSelection = workbookRef.current?.getSelection()?.at(-1);
+    const selection = liveSelection
+      ? ({ ...savedSelection, ...liveSelection } as Selection)
+      : savedSelection;
+    if (!selection) return;
+    const agentSelection = spreadsheetAgentSelection(
+      contentRef.current,
+      sheetId,
+      selection,
+      undefined,
+      messages,
+    );
+    if (!agentSelection) return;
+    const items = buildSpreadsheetAgentItems(
+      agentSelection,
+      spreadsheetSingleRange(selection),
+    );
+    void items[0]?.onSelect();
+  };
+  const activeSelectionReference = selectionState
+    ? spreadsheetSelectionReference(selectionState.selection)
+    : '';
   const openSpreadsheetContextMenu = (
     event: WorkspaceContextMenuEvent,
     requestedKind?: SpreadsheetStructureAxis,
@@ -2081,6 +2426,8 @@ function SpreadsheetEditorSurface({
       contentRef.current,
       sheetId,
       selection,
+      undefined,
+      messages,
     );
     if (!agentSelection) return false;
     event.preventDefault();
@@ -2105,7 +2452,7 @@ function SpreadsheetEditorSurface({
     const menu = contextMenu;
     if (!menu) return;
     const row = axis === 'row';
-    const catalog = resolveOfficeMessages();
+    const catalog = messages;
     const label = officeMessage(
       catalog,
       row
@@ -2207,7 +2554,28 @@ function SpreadsheetEditorSurface({
           can={spreadsheetCan}
           commands={spreadsheetRibbonCommands}
           content={content}
+          defaultRibbonCollapsed={defaultRibbonCollapsed}
           fileActions={fileActions}
+          tabAccessory={
+            onAgentRequest ? (
+              <button
+                type="button"
+                className="work-office-ribbon-ai-trigger"
+                data-office-ai-trigger="spreadsheet"
+                aria-label={messages['agent.propose']}
+                title={
+                  activeSelectionReference
+                    ? `${messages['agent.propose']} (${activeSelectionReference})`
+                    : messages['agent.propose']
+                }
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={triggerSpreadsheetRibbonAi}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>AI</span>
+              </button>
+            ) : undefined
+          }
           findOpen={findOpen}
           formatPainterMode={formatPainterMode}
           freezePanesActive={Boolean(toolbarSheet?.frozen)}
@@ -2250,10 +2618,10 @@ function SpreadsheetEditorSurface({
                   : String(toolbarCell.v),
             formula:
               typeof toolbarCell?.f === 'string' ? toolbarCell.f : null,
-          }),
-          spreadsheetFormatPainterStatus(formatPainterMode),
+          }, messages),
+          spreadsheetFormatPainterStatus(formatPainterMode, messages),
           autoFilterStatus,
-          spreadsheetFreezePanesStatus(toolbarSheet?.frozen),
+          spreadsheetFreezePanesStatus(toolbarSheet?.frozen, messages),
         ]
           .filter(Boolean)
           .join(' ')}
@@ -2276,6 +2644,21 @@ function SpreadsheetEditorSurface({
           onContextMenuCapture={openSpreadsheetContextMenu}
           onKeyDownCapture={(event) => {
             if (
+              (event.metaKey || event.ctrlKey) &&
+              !event.altKey &&
+              !event.shiftKey &&
+              event.key.toLowerCase() === 'k' &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229 &&
+              !preview &&
+              onAgentRequest
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              triggerSpreadsheetRibbonAi();
+              return;
+            }
+            if (
               spreadsheetHeaderMenuTrigger(event.target) &&
               (event.key === 'Enter' || event.key === ' ')
             ) {
@@ -2294,7 +2677,7 @@ function SpreadsheetEditorSurface({
               ref={bindWorkbookInstance}
               key={workbookMountKey}
               data={displayedWorkbookSheets}
-              lang="zh"
+              lang={workbookLang}
               allowEdit={!preview && !showFormulas}
               showToolbar={false}
               showFormulaBar={!preview && formulaBarVisible}
@@ -2384,6 +2767,17 @@ function SpreadsheetEditorSurface({
                 columnHeaderHeight={headingsVisible ? 24 : 0}
                 content={materializedContent}
                 rowHeaderWidth={headingsVisible ? 44 : 0}
+              />
+            ) : null}
+            {agentOverlay &&
+            agentOverlay.sheetId === activeSheetId &&
+            agentOverlay.presence.state !== 'idle' ? (
+              <SpreadsheetAgentPresenceOverlay
+                canvasRef={spreadsheetCanvasRef}
+                sheet={activeSheet}
+                overlay={agentOverlay}
+                headingsVisible={headingsVisible}
+                tick={agentOverlayTick}
               />
             ) : null}
         </div>
@@ -2517,10 +2911,10 @@ function SpreadsheetEditorSurface({
                 'spreadsheet.editor.selectionStatsAria',
               )}
             >
-              {spreadsheetSelectionSummaryText(selectionSummary)}
+              {spreadsheetSelectionSummaryText(selectionSummary, messages, officeLocale)}
             </output>
           )}
-          {!preview && saveStatus && (
+          {!preview && resolvedSaveStatus && (
             <output
               aria-label={officeMessage(
                 messages,
@@ -2529,30 +2923,33 @@ function SpreadsheetEditorSurface({
               className="work-office-save-status"
             >
               <Cloud size={12} />
-              {saveStatus}
+              {resolvedSaveStatus}
             </output>
           )}
         </WorkOfficeStatusBar>
       </div>
       {contextMenu && (
         <WorkspaceContextMenu
-          label={spreadsheetContextMenuLabel(contextMenu)}
+          label={spreadsheetContextMenuLabel(contextMenu, messages)}
           className="work-spreadsheet-context-menu"
           x={contextMenu.x}
           y={contextMenu.y}
           items={[
             ...spreadsheetCoreContextMenuItems({
+              catalog: messages,
               can: spreadsheetCan,
               commands: spreadsheetCommands,
               selection: contextMenu.selection,
             }),
             ...(contextMenu.kind === 'cells'
               ? spreadsheetSortContextMenuItems({
+                  catalog: messages,
                   can: spreadsheetCan,
                   commands: spreadsheetCommands,
                   separatorBefore: true,
                 })
               : spreadsheetStructureContextMenuItems({
+                  catalog: messages,
                   axis: contextMenu.kind,
                   can: spreadsheetCan,
                   commands: spreadsheetCommands,
@@ -2563,21 +2960,9 @@ function SpreadsheetEditorSurface({
                   index === 0 ? { ...item, separatorBefore: true } : item,
                 )),
             ...(contextMenu.kind === 'cells' && onAgentRequest
-              ? spreadsheetAgentMenuItems(
+              ? buildSpreadsheetAgentItems(
                   contextMenu.selection,
-                  onAgentRequest,
-                  (changes) => {
-                    const outcome = applySpreadsheetAgentProposalChanges(
-                      contentRef.current,
-                      contextMenu.selection.sheetId,
-                      changes,
-                    );
-                    if (outcome.result.appliedTargetIds.length)
-                      spreadsheetCommands.setSpreadsheetContent(
-                        outcome.content,
-                      );
-                    return outcome.result;
-                  },
+                  contextMenu.range,
                 ).map((item, index) =>
                   index === 0 ? { ...item, separatorBefore: true } : item,
                 )
@@ -2613,10 +2998,7 @@ function SpreadsheetEditorSurface({
               }
               if (!handled)
                 showToast(
-                  officeMessage(
-                    resolveOfficeMessages(),
-                    'spreadsheet.editor.formatFailed',
-                  ),
+                  officeMessage(messages, 'spreadsheet.editor.formatFailed'),
                   'error',
                 );
               return handled;
@@ -2867,8 +3249,8 @@ function spreadsheetNavigationShortcutOwnsFocus(event: KeyboardEvent): boolean {
 
 function spreadsheetFormatPainterStatus(
   mode: SpreadsheetFormatPainterMode | null,
+  catalog: OfficeMessageCatalog,
 ): string {
-  const catalog = resolveOfficeMessages();
   if (mode === 'locked') {
     return officeMessage(catalog, 'spreadsheet.editor.formatPainter.locked');
   }
@@ -2911,8 +3293,7 @@ function spreadsheetContextMenuKind(
 function spreadsheetContextMenuLabel({
   kind,
   selection,
-}: SpreadsheetContextMenuState): string {
-  const catalog = resolveOfficeMessages();
+}: SpreadsheetContextMenuState, catalog: OfficeMessageCatalog): string {
   const subject = officeMessage(
     catalog,
     kind === 'row'
@@ -3016,10 +3397,20 @@ function spreadsheetPresenceSheetSize(
   };
 }
 
+function spreadsheetWorkbookLang(locale: string): string {
+  const normalized = locale.toLowerCase();
+  if (normalized === 'zh-hant' || normalized === 'zh-tw' || normalized === 'zh-hk') {
+    return 'zh-TW';
+  }
+  if (normalized.startsWith('zh')) return 'zh';
+  return 'en';
+}
+
 function spreadsheetSelectionSummaryText(
   summary: ReturnType<typeof spreadsheetSelectionSummary>,
+  catalog: OfficeMessageCatalog,
+  locale: string,
 ): string {
-  const catalog = resolveOfficeMessages();
   const parts = [
     officeMessage(catalog, 'spreadsheet.editor.stats.count', {
       count: String(summary.nonEmptyCount),
@@ -3028,20 +3419,228 @@ function spreadsheetSelectionSummaryText(
   if (summary.average !== null && summary.sum !== null) {
     parts.push(
       officeMessage(catalog, 'spreadsheet.editor.stats.average', {
-        value: formatSpreadsheetStatistic(summary.average),
+        value: formatSpreadsheetStatistic(summary.average, locale),
       }),
     );
     parts.push(
       officeMessage(catalog, 'spreadsheet.editor.stats.sum', {
-        value: formatSpreadsheetStatistic(summary.sum),
+        value: formatSpreadsheetStatistic(summary.sum, locale),
       }),
     );
   }
   return parts.join(' · ');
 }
 
-function formatSpreadsheetStatistic(value: number): string {
-  return new Intl.NumberFormat('zh-CN', {
-    maximumFractionDigits: 6,
-  }).format(value);
+function formatSpreadsheetStatistic(value: number, locale: string): string {
+  try {
+    return new Intl.NumberFormat(locale, {
+      maximumFractionDigits: 6,
+    }).format(value);
+  } catch {
+    return new Intl.NumberFormat('en-US', {
+      maximumFractionDigits: 6,
+    }).format(value);
+  }
+}
+
+function parseSpreadsheetCellRef(
+  ref: string | undefined,
+): { row: number; column: number } | null {
+  if (!ref) return null;
+  const clean = ref.includes('!') ? ref.slice(ref.lastIndexOf('!') + 1) : ref;
+  const match = /^\$?([A-Za-z]+)\$?(\d+)$/.exec(clean.trim());
+  if (!match) return null;
+  const letters = match[1]!.toUpperCase();
+  const row = Number.parseInt(match[2]!, 10) - 1;
+  if (!Number.isFinite(row) || row < 0) return null;
+  let column = 0;
+  for (let i = 0; i < letters.length; i += 1) {
+    column = column * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return { row, column: column - 1 };
+}
+
+function measureSpreadsheetRangeInCanvas(
+  canvas: HTMLElement,
+  sheet: WorkSpreadsheetContent['sheets'][number] | undefined,
+  range: { row: [number, number]; column: [number, number] },
+  headingsVisible: boolean,
+): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  gridTop: number;
+} | null {
+  const canvasRect = canvas.getBoundingClientRect();
+  if (canvasRect.width <= 0 || canvasRect.height <= 0) return null;
+  const gridContainer =
+    canvas.querySelector<HTMLElement>('.fortune-grid-window') ??
+    canvas.querySelector<HTMLElement>('.fortune-sheet-container') ??
+    canvas;
+  const gridRect = gridContainer.getBoundingClientRect();
+  const gridOffsetX = Math.max(0, gridRect.left - canvasRect.left);
+  const gridOffsetY = Math.max(0, gridRect.top - canvasRect.top);
+  const scrollXEl = canvas.querySelector<HTMLElement>('.fortune-scrollbar-x');
+  const scrollYEl = canvas.querySelector<HTMLElement>('.fortune-scrollbar-y');
+  const scrollLeft = scrollXEl?.scrollLeft ?? 0;
+  const scrollTop = scrollYEl?.scrollTop ?? 0;
+  const rowHeaderWidth = headingsVisible ? 44 : 0;
+  const columnHeaderHeight = headingsVisible ? 24 : 0;
+
+  const startBox = spreadsheetCellLayoutBox({
+    row: range.row[0],
+    column: range.column[0],
+    rowHeaderWidth,
+    columnHeaderHeight,
+    scrollLeft,
+    scrollTop,
+    sheet,
+  });
+  const endBox = spreadsheetCellLayoutBox({
+    row: range.row[1],
+    column: range.column[1],
+    rowHeaderWidth,
+    columnHeaderHeight,
+    scrollLeft,
+    scrollTop,
+    sheet,
+  });
+  if (!startBox || !endBox) return null;
+  return {
+    left: gridOffsetX + startBox.left,
+    top: gridOffsetY + startBox.top,
+    width: Math.max(24, endBox.left + endBox.width - startBox.left),
+    height: Math.max(20, endBox.top + endBox.height - startBox.top),
+    gridTop: gridOffsetY + columnHeaderHeight,
+  };
+}
+
+function SpreadsheetAgentPresenceOverlay({
+  canvasRef,
+  sheet,
+  overlay,
+  headingsVisible,
+  tick,
+}: {
+  canvasRef: RefObject<HTMLDivElement | null>;
+  sheet: WorkSpreadsheetContent['sheets'][number] | undefined;
+  overlay: {
+    sheetId: string;
+    sheetName: string;
+    reference: string;
+    range: { row: [number, number]; column: [number, number] };
+    presence: WorkAgentPresence;
+  };
+  headingsVisible: boolean;
+  tick: number;
+}) {
+  void tick;
+  const canvas = canvasRef.current;
+  if (!canvas) return null;
+  const rangeBox = measureSpreadsheetRangeInCanvas(
+    canvas,
+    sheet,
+    overlay.range,
+    headingsVisible,
+  );
+  if (!rangeBox) return null;
+  const focusedCell = parseSpreadsheetCellRef(overlay.presence.focusedTargetId);
+  const focusedBox = focusedCell
+    ? measureSpreadsheetRangeInCanvas(
+        canvas,
+        sheet,
+        {
+          row: [focusedCell.row, focusedCell.row],
+          column: [focusedCell.column, focusedCell.column],
+        },
+        headingsVisible,
+      )
+    : null;
+  const state = overlay.presence.state;
+  const badgeAbove = rangeBox.top - rangeBox.gridTop >= 22;
+
+  return (
+    <div
+      className="work-spreadsheet-agent-overlay"
+      aria-hidden="true"
+      style={{ top: rangeBox.gridTop }}
+    >
+      <div
+        className="work-spreadsheet-agent-frame"
+        data-state={state}
+        style={{
+          left: rangeBox.left,
+          top: rangeBox.top - rangeBox.gridTop,
+          width: rangeBox.width,
+          height: rangeBox.height,
+        }}
+      >
+        <span
+          className="office-agent-frame-badge"
+          data-state={state}
+          data-position={badgeAbove ? 'top' : 'right'}
+        >
+          <span className="office-agent-caret-dot" />
+          <span className="office-agent-caret-actor">
+            {overlay.presence.actorLabel || 'Aster'}
+          </span>
+          {overlay.presence.statusText ? (
+            <span className="office-agent-caret-status">
+              {overlay.presence.statusText}
+            </span>
+          ) : null}
+        </span>
+      </div>
+      {overlay.presence.showInlinePreview !== false &&
+      overlay.presence.state === 'reviewing' &&
+      overlay.presence.cellPreviews?.length
+        ? overlay.presence.cellPreviews.map((cell) => {
+            if (!cell.selected) return null;
+            const parsed = parseSpreadsheetCellRef(cell.id);
+            if (!parsed) return null;
+            const cellBox = measureSpreadsheetRangeInCanvas(
+              canvas,
+              sheet,
+              {
+                row: [parsed.row, parsed.row],
+                column: [parsed.column, parsed.column],
+              },
+              headingsVisible,
+            );
+            if (!cellBox) return null;
+            const isFocused = overlay.presence.focusedTargetId === cell.id;
+            return (
+              <div
+                key={cell.id}
+                className="work-spreadsheet-agent-cell-ghost"
+                data-focused={isFocused ? 'true' : undefined}
+                style={{
+                  left: cellBox.left + 1,
+                  top: cellBox.top - rangeBox.gridTop + 1,
+                  width: Math.max(20, cellBox.width - 2),
+                  height: Math.max(16, cellBox.height - 2),
+                }}
+              >
+                <span className="work-spreadsheet-agent-cell-ghost-text">
+                  {cell.after}
+                </span>
+              </div>
+            );
+          })
+        : null}
+      {focusedBox ? (
+        <div
+          className="work-spreadsheet-agent-focus-cell"
+          data-state={state}
+          style={{
+            left: focusedBox.left,
+            top: focusedBox.top - rangeBox.gridTop,
+            width: focusedBox.width,
+            height: focusedBox.height,
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }

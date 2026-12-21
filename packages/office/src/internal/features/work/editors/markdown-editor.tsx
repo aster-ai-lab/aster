@@ -31,9 +31,12 @@ import {
   markdownTaskCheckboxLabel,
 } from '../work-markdown-extensions';
 import {
+  computeMarkdownSourceEditRange,
   createWorkMarkdownSourceSelectionAction,
   createWorkMarkdownSourceSelectionSnapshot,
+  createWorkMarkdownVisualSelectionAction,
   createWorkMarkdownVisualSelectionSnapshot,
+  type MarkdownSourceMutation,
   type WorkGetMarkdownSelectionMenuItems,
   type WorkMarkdownSelectionSnapshot,
 } from '../work-markdown-selection-menu';
@@ -58,7 +61,11 @@ import {
   replaceMarkdownSourceSelection,
 } from './markdown-source-commands';
 import { MarkdownToolbar } from './markdown-toolbar';
-import { type MarkdownViewMode, MarkdownWorkspace } from './markdown-workspace';
+import {
+  type MarkdownSourceAgentHighlight,
+  type MarkdownViewMode,
+  MarkdownWorkspace,
+} from './markdown-workspace';
 import { useOfficeEditorInitialFocus } from './office-editor-focus-handoff';
 import { useOfficeCollaborationLocationNavigator } from './office-collaboration-presence-context';
 import { useOfficePublishPresenceLocation } from './office-collaboration-presence-ui';
@@ -213,6 +220,17 @@ export function MarkdownEditor({
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   const editorRef = useRef<Editor | null>(null);
+  const sourceChangeListenersRef = useRef(
+    new Set<(mutation: MarkdownSourceMutation | null) => void>(),
+  );
+  const notifySourceMutation = useCallback(
+    (mutation: MarkdownSourceMutation | null) => {
+      for (const listener of sourceChangeListenersRef.current) {
+        listener(mutation);
+      }
+    },
+    [],
+  );
   const compositionRef = useRef<ControlledEditorComposition | null>(null);
   compositionRef.current ??= new ControlledEditorComposition();
   const composition = compositionRef.current;
@@ -231,11 +249,17 @@ export function MarkdownEditor({
     (node: ProseMirrorNode, checked: boolean) => boolean
   >(() => false);
   const receivedContentRef = useRef(content);
-  const appliedMarkdownRef = useRef(initialContent.markdown);
+  // The workspace opens in source mode. Parse the latest draft on the first
+  // switch to split or visual, keeping the hidden editor and its revision in sync.
+  const initialMarkdownRef = useRef(
+    presentation === 'workspace' && !readOnly && !collaborative
+      ? ''
+      : initialContent.markdown,
+  );
+  const appliedMarkdownRef = useRef(initialMarkdownRef.current);
   const visualMarkdownRef = useRef<string | null>(null);
   const emittedMarkdownRef = useRef<string | null>(null);
   const sourceMarkdownRef = useRef(initialContent.markdown);
-  const initialMarkdownRef = useRef(initialContent.markdown);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const markdownRootRef = useRef<HTMLElement>(null);
@@ -382,6 +406,7 @@ export function MarkdownEditor({
       appliedMarkdownRef.current = markdown;
       emittedMarkdownRef.current = markdown;
       sourceMarkdownRef.current = markdown;
+      notifySourceMutation(null);
       contentRef.current = next;
       setSourceMarkdown(markdown);
       const inputType = visualInputTypeRef.current;
@@ -512,6 +537,7 @@ export function MarkdownEditor({
     const unsubscribeContent = binding.subscribe(({ content: next }) => {
       contentRef.current = next;
       sourceMarkdownRef.current = next.markdown;
+      notifySourceMutation(null);
       setSourceMarkdown(next.markdown);
       if (preview || viewMode !== 'source') {
         queueMarkdownPreview(next.markdown, viewMode === 'visual');
@@ -525,6 +551,7 @@ export function MarkdownEditor({
     if (current.markdown !== sourceMarkdownRef.current) {
       contentRef.current = current;
       sourceMarkdownRef.current = current.markdown;
+      notifySourceMutation(null);
       setSourceMarkdown(current.markdown);
       if (preview || viewMode !== 'source') {
         queueMarkdownPreview(current.markdown, viewMode === 'visual');
@@ -608,6 +635,7 @@ export function MarkdownEditor({
     const markdown = content.markdown;
     if (sourceMarkdownRef.current !== markdown) {
       sourceMarkdownRef.current = markdown;
+      notifySourceMutation(null);
       setSourceMarkdown(markdown);
     }
     if (emittedMarkdownRef.current === markdown) {
@@ -635,13 +663,20 @@ export function MarkdownEditor({
   ]);
 
   const updateSource = useCallback(
-    (markdown: string, options?: { immediatePreview?: boolean }) => {
+    (
+      markdown: string,
+      options?: {
+        immediatePreview?: boolean;
+        mutation?: MarkdownSourceMutation | null;
+      },
+    ) => {
       if (markdown === sourceMarkdownRef.current) return;
       if (collaborative) {
         collaborationBindingRef.current?.replace(markdown);
         return;
       }
       sourceMarkdownRef.current = markdown;
+      notifySourceMutation(options?.mutation ?? null);
       setSourceMarkdown(markdown);
       const next = { ...contentRef.current, markdown };
       contentRef.current = next;
@@ -651,7 +686,7 @@ export function MarkdownEditor({
         queueMarkdownPreview(markdown, options?.immediatePreview === true);
       }
     },
-    [collaborative, queueMarkdownPreview, viewMode],
+    [collaborative, notifySourceMutation, queueMarkdownPreview, viewMode],
   );
   updateSourceRef.current = updateSource;
 
@@ -750,11 +785,16 @@ export function MarkdownEditor({
       selection: MarkdownSourceSelection,
       inputType?: string,
     ) => {
+      const mutation = computeMarkdownSourceEditRange(
+        sourceMarkdownRef.current,
+        markdown,
+        selection,
+      );
       const edit = { markdown, selection };
       if (!collaborative) {
         if (!recordSourceHistory(edit, { typing: true, inputType })) return;
       }
-      updateSource(markdown);
+      updateSource(markdown, { mutation });
     },
     [collaborative, recordSourceHistory, updateSource],
   );
@@ -897,7 +937,7 @@ export function MarkdownEditor({
 
   const openVisualSelectionMenu = useCallback(
     (event: WorkspaceContextMenuEvent<HTMLElement>): boolean => {
-      if (!editor || !getSelectionMenuItems) return false;
+      if (!editor || !editor.isEditable || !getSelectionMenuItems) return false;
       const snapshot = createWorkMarkdownVisualSelectionSnapshot(
         editor,
         contentRef.current,
@@ -922,12 +962,134 @@ export function MarkdownEditor({
     [editor, getSelectionMenuItems],
   );
 
+  const [agentHighlight, setAgentHighlight] =
+    useState<MarkdownSourceAgentHighlight | null>(null);
+
   const createSourceSelectionAction = useCallback(
     (snapshot: WorkMarkdownSelectionSnapshot) =>
       createWorkMarkdownSourceSelectionAction(
         snapshot,
         () => sourceMarkdownRef.current,
         applySourceEdit,
+        {
+          subscribeSourceChange: (listener) => {
+            sourceChangeListenersRef.current.add(listener);
+            return () => {
+              sourceChangeListenersRef.current.delete(listener);
+            };
+          },
+          setPresence: (range, presence) => {
+            if (!range || !presence || presence.state === 'idle') {
+              setAgentHighlight(null);
+              return;
+            }
+            setAgentHighlight({ from: range.from, to: range.to, presence });
+          },
+          getAnchorRect: (range) => {
+            const root = markdownRootRef.current;
+            const textarea = sourceTextareaRef.current;
+            const sourcePane = textarea?.closest<HTMLElement>('.work-markdown-pane.source');
+            const clipEl = root ?? sourcePane;
+            if (!clipEl || !clipEl.isConnected) return null;
+            const clipDom = clipEl.getBoundingClientRect();
+            const visDom = (sourcePane ?? clipEl).getBoundingClientRect();
+            if (clipDom.width <= 0 || clipDom.height <= 0) return null;
+            const clipRect = {
+              left: clipDom.left,
+              top: clipDom.top,
+              right: clipDom.right,
+              bottom: clipDom.bottom,
+            };
+            const marker = root?.querySelector<HTMLElement>(
+              '[data-markdown-agent-range="true"]',
+            );
+            if (marker) {
+              const r = marker.getBoundingClientRect();
+              const visible =
+                r.bottom > visDom.top + 4 &&
+                r.top < visDom.bottom - 4 &&
+                r.right > visDom.left + 4 &&
+                r.left < visDom.right - 4;
+              const line =
+                sourceMarkdownRef.current.slice(0, range.from).split('\n').length;
+              return {
+                left: r.left,
+                top: r.top,
+                width: Math.max(12, r.width),
+                height: Math.max(18, r.height),
+                clipRect,
+                visible,
+                locationHint: `L${line}`,
+              };
+            }
+            if (!textarea || !textarea.isConnected) {
+              const line =
+                sourceMarkdownRef.current.slice(0, range.from).split('\n').length;
+              return {
+                left: clipRect.left + 20,
+                top: clipRect.top + 20,
+                width: 80,
+                height: 20,
+                clipRect,
+                visible: false,
+                locationHint: `L${line}`,
+              };
+            }
+            const tRect = textarea.getBoundingClientRect();
+            return {
+              left: tRect.left + 16,
+              top: tRect.top + 16,
+              width: Math.min(180, Math.max(40, tRect.width - 32)),
+              height: 22,
+              clipRect,
+              visible: true,
+            };
+          },
+          subscribeAnchor: (listener) => {
+            let rafId = 0;
+            const notify = () => {
+              if (rafId) return;
+              rafId = requestAnimationFrame(() => {
+                rafId = 0;
+                listener();
+              });
+            };
+            const textarea = sourceTextareaRef.current;
+            const root = markdownRootRef.current;
+            textarea?.addEventListener('scroll', notify, { passive: true });
+            root?.addEventListener('scroll', notify, { passive: true, capture: true });
+            window.addEventListener('resize', notify, { passive: true });
+            const unsubSource = (() => {
+              const fn = () => notify();
+              sourceChangeListenersRef.current.add(fn);
+              return () => sourceChangeListenersRef.current.delete(fn);
+            })();
+            let observer: ResizeObserver | undefined;
+            if (root && typeof ResizeObserver !== 'undefined') {
+              observer = new ResizeObserver(notify);
+              observer.observe(root);
+            }
+            return () => {
+              if (rafId) cancelAnimationFrame(rafId);
+              textarea?.removeEventListener('scroll', notify);
+              root?.removeEventListener('scroll', notify, true);
+              window.removeEventListener('resize', notify);
+              unsubSource();
+              observer?.disconnect();
+            };
+          },
+          locateRange: (start, end) => {
+            const textarea = sourceTextareaRef.current;
+            if (!textarea || !textarea.isConnected) return false;
+            textarea.focus();
+            textarea.setSelectionRange(start, end);
+            return true;
+          },
+          restoreFocus: () => {
+            const textarea = sourceTextareaRef.current;
+            if (textarea?.isConnected) textarea.focus();
+          },
+        },
       ),
     [applySourceEdit],
   );
@@ -1082,6 +1244,27 @@ export function MarkdownEditor({
   }, [collaborationReady, editor, onReady]);
 
   useEffect(() => {
+    if (readOnly || viewMode === 'visual' || !editor || !collaborationReady) return;
+    const syncSourceSelection = () => {
+      if (sourceTextareaRef.current) {
+        setSelectionVersion((value) => value + 1);
+      }
+    };
+    const onSelectionChange = () => {
+      if (document.activeElement === sourceTextareaRef.current) {
+        syncSourceSelection();
+      }
+    };
+    const textarea = sourceTextareaRef.current;
+    document.addEventListener('selectionchange', onSelectionChange);
+    textarea?.addEventListener('select', syncSourceSelection);
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      textarea?.removeEventListener('select', syncSourceSelection);
+    };
+  }, [collaborationReady, editor, readOnly, viewMode]);
+
+  useEffect(() => {
     if (!sourceSelection?.reveal && revealedSelection) setRevealedSelection(undefined);
     if (!sourceSelection) return;
     const { text, start, end } = sourceSelection;
@@ -1146,6 +1329,45 @@ export function MarkdownEditor({
     );
   }
 
+  const resolveToolbarSelectionAction = () => {
+    if (!getSelectionMenuItems) return undefined;
+    // Reference selectionVersion so toolbar AI button tracks live selection state.
+    void selectionVersion;
+    const currentSnapshot =
+      viewMode === 'visual'
+        ? editor && editor.isEditable
+          ? createWorkMarkdownVisualSelectionSnapshot(editor, contentRef.current)
+          : null
+        : (() => {
+            const current = getSourceSelection();
+            return current
+              ? createWorkMarkdownSourceSelectionSnapshot(
+                  current.markdown,
+                  current.selection,
+                  contentRef.current,
+                )
+              : null;
+          })();
+    const items = currentSnapshot ? getSelectionMenuItems(currentSnapshot) : [];
+    const primary = items[0];
+    const label = primary?.label ?? officeMessage(messages, 'markdown.selection.menu');
+    return {
+      label,
+      title: primary ? primary.label : label,
+      disabled: !primary || Boolean(primary.disabled),
+      onSelect: () => {
+        if (!currentSnapshot || !primary || primary.disabled) return;
+        const action =
+          currentSnapshot.selection.surface === 'source'
+            ? createSourceSelectionAction(currentSnapshot)
+            : createWorkMarkdownVisualSelectionAction(editor, currentSnapshot);
+        void Promise.resolve(primary.onSelect(action.context)).finally(() =>
+          action.dispose(),
+        );
+      },
+    };
+  };
+
   return (
     <section
       ref={markdownRootRef}
@@ -1161,6 +1383,7 @@ export function MarkdownEditor({
         canSourceUndo={canUndoMarkdown}
         viewMode={viewMode}
         compactModes={presentation === 'note'}
+        selectionAction={resolveToolbarSelectionAction()}
         modes={
           presentation === 'note'
             ? ['visual', 'split', 'source']
@@ -1194,9 +1417,18 @@ export function MarkdownEditor({
         onSourceSelectionChange={handleSourceSelectionChange}
         onSourceUndo={undoSource}
         onVisualContextMenu={
-          getSelectionMenuItems ? openVisualSelectionMenu : undefined
+          getSelectionMenuItems && viewMode === 'visual'
+            ? openVisualSelectionMenu
+            : undefined
         }
         onVisualIntent={handleVisualIntent}
+        agentHighlight={agentHighlight}
+        onAgentShortcut={() => {
+          const action = resolveToolbarSelectionAction();
+          if (!action || action.disabled) return false;
+          action.onSelect();
+          return true;
+        }}
       />
       {selectionMenu && (
         <MarkdownSelectionContextMenu

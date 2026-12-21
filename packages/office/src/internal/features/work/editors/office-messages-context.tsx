@@ -1,5 +1,6 @@
 import { createContext, use, type ReactNode } from 'react';
 import {
+  OFFICE_DEFAULT_LOCALE,
   officeMessage,
   resolveOfficeMessages,
 } from '../../../i18n/office-locale';
@@ -9,19 +10,28 @@ import type {
 } from '../../../i18n/office-messages';
 
 const OfficeMessagesContext = createContext<OfficeMessageCatalog | null>(null);
+const OfficeLocaleContext = createContext<string>(OFFICE_DEFAULT_LOCALE);
 
 export function OfficeMessagesProvider({
   children,
   catalog,
+  locale = OFFICE_DEFAULT_LOCALE,
 }: {
   children: ReactNode;
   catalog: OfficeMessageCatalog;
+  locale?: string;
 }) {
   return (
-    <OfficeMessagesContext.Provider value={catalog}>
-      {children}
-    </OfficeMessagesContext.Provider>
+    <OfficeLocaleContext.Provider value={locale}>
+      <OfficeMessagesContext.Provider value={catalog}>
+        {children}
+      </OfficeMessagesContext.Provider>
+    </OfficeLocaleContext.Provider>
   );
+}
+
+export function useOfficeLocale(): string {
+  return use(OfficeLocaleContext);
 }
 
 export function useOfficeMessages(): OfficeMessageCatalog {

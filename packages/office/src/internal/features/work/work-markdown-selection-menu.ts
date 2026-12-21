@@ -1,11 +1,16 @@
 import type { Editor } from '@tiptap/core';
+import { closeHistory } from '@tiptap/pm/history';
 import type { Transaction } from '@tiptap/pm/state';
 import type {
   MarkdownSourceEdit,
   MarkdownSourceSelection,
 } from './editors/markdown-source-commands';
 import { replaceMarkdownSourceSelection } from './editors/markdown-source-commands';
-import { documentPlainTextAsHtml } from './work-document-selection-menu';
+import { replaceDocumentPlainTextRange } from './work-document-selection-menu';
+import type {
+  WorkAgentAnchorRect,
+  WorkAgentPresence,
+} from './work-agent-request';
 import type { WorkDocumentSelectionMenuIcon } from './work-document-selection-menu';
 import type { WorkMarkdownContent } from './work-types';
 
@@ -28,10 +33,57 @@ export type WorkMarkdownSelectionCommandResult =
     };
 
 export interface WorkMarkdownSelectionCommands {
+  captureCurrentText?():
+    | {
+        text: string;
+        replaceText(text: string): WorkMarkdownSelectionCommandResult;
+      }
+    | undefined;
+  setAgentPresence?(presence: WorkAgentPresence | null): void;
+  getAnchorRect?(): WorkAgentAnchorRect | null;
+  subscribeAnchor?(listener: () => void): () => void;
+  locateText?(): boolean;
+  restoreFocus?(): void;
   copyText(): Promise<boolean>;
   insertAfter(text: string): WorkMarkdownSelectionCommandResult;
   insertBefore(text: string): WorkMarkdownSelectionCommandResult;
   replaceText(text: string): WorkMarkdownSelectionCommandResult;
+}
+
+export interface MarkdownSourceMutation {
+  from: number;
+  to: number;
+  delta: number;
+}
+
+/**
+ * Computes the exact edited span in `previous` anchored by the post-edit
+ * collapsed caret. Returns `null` whenever the edit is ambiguous or non-local
+ * so callers fail closed instead of guessing across duplicate paragraphs.
+ */
+export function computeMarkdownSourceEditRange(
+  previous: string,
+  next: string,
+  selection: MarkdownSourceSelection,
+): MarkdownSourceMutation | null {
+  if (previous === next) return { from: selection.start, to: selection.start, delta: 0 };
+  if (selection.start !== selection.end) return null;
+  const cursor = selection.end;
+  if (cursor < 0 || cursor > next.length) return null;
+  const delta = next.length - previous.length;
+  const prevTailStart = cursor - delta;
+  if (prevTailStart < 0 || prevTailStart > previous.length) return null;
+  if (previous.slice(prevTailStart) !== next.slice(cursor)) return null;
+  const maxPrefix = Math.min(prevTailStart, cursor);
+  let prefix = 0;
+  while (prefix < maxPrefix && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+    prefix += 1;
+  }
+  return {
+    from: prefix,
+    to: prevTailStart,
+    delta,
+  };
 }
 
 export interface WorkMarkdownSelectionSnapshot {
@@ -147,27 +199,89 @@ export function createWorkMarkdownSourceSelectionAction(
   snapshot: WorkMarkdownSelectionSnapshot,
   getMarkdown: () => string,
   applyEdit: (edit: MarkdownSourceEdit) => boolean,
+  options?: {
+    subscribeSourceChange?: (
+      listener: (mutation: MarkdownSourceMutation | null) => void,
+    ) => () => void;
+    locateRange?: (from: number, to: number) => boolean;
+    restoreFocus?: () => void;
+    setPresence?: (
+      range: { from: number; to: number } | null,
+      presence: WorkAgentPresence | null,
+    ) => void;
+    getAnchorRect?: (range: { from: number; to: number }) => WorkAgentAnchorRect | null;
+    subscribeAnchor?: (listener: () => void) => () => void;
+  },
 ): WorkMarkdownSelectionAction {
   let from = snapshot.selection.from;
   let to = snapshot.selection.to;
-  let expectedText = snapshot.selection.rawText;
+  const original = { text: snapshot.selection.rawText };
+  let current = original;
+  let lost = false;
+  let applyingSelf = false;
   let disposed = false;
-  const currentSelection = ():
-    | MarkdownSourceSelection
-    | WorkMarkdownSelectionCommandFailure => {
+  const unsubscribe = options?.subscribeSourceChange?.((mutation) => {
+    if (applyingSelf || lost || disposed) return;
+    if (!mutation) {
+      lost = true;
+      return;
+    }
+    if (mutation.from === mutation.to && mutation.delta === 0) return;
+    if (mutation.to < from) {
+      from += mutation.delta;
+      to += mutation.delta;
+      if (from < 0 || to < from || getMarkdown().slice(from, to) !== current.text) {
+        lost = true;
+      }
+      return;
+    }
+    if (mutation.from > to) {
+      if (getMarkdown().slice(from, to) !== current.text) {
+        lost = true;
+      }
+      return;
+    }
+    // Strictly inside [from, to] without crossing either boundary: advance the
+    // revision so the old proposal can never apply (even if edited back), while
+    // allowing explicit "Use current text" recovery. Boundary-crossing edits fail
+    // closed so a sliding identical paragraph can never enter [from, to].
+    if (mutation.from >= from && mutation.to <= to) {
+      to += mutation.delta;
+      const markdown = getMarkdown();
+      if (from < 0 || from >= to || to > markdown.length) {
+        lost = true;
+        return;
+      }
+      const nextText = markdown.slice(from, to);
+      if (!nextText.trim()) {
+        lost = true;
+        return;
+      }
+      current = { text: nextText };
+      return;
+    }
+    lost = true;
+  });
+  const currentSelection = (
+    expected: typeof original,
+  ): MarkdownSourceSelection | WorkMarkdownSelectionCommandFailure => {
     if (disposed) return 'editor-unavailable';
+    if (lost || expected !== current) return 'stale-selection';
     const markdown = getMarkdown();
-    if (markdown.slice(from, to) !== expectedText) return 'stale-selection';
+    if (from < 0 || to < from || to > markdown.length || markdown.slice(from, to) !== expected.text) {
+      return 'stale-selection';
+    }
     return { start: from, end: to, direction: 'none' };
   };
   const editText = (
     text: string,
     placement: 'after' | 'before' | 'replace',
+    expected = original,
   ): WorkMarkdownSelectionCommandResult => {
     if (typeof text !== 'string' || (placement !== 'replace' && !text)) {
       return { applied: false, reason: 'invalid-text' };
     }
-    const selection = currentSelection();
+    const selection = currentSelection(expected);
     if (typeof selection === 'string') {
       return { applied: false, reason: selection };
     }
@@ -182,7 +296,14 @@ export function createWorkMarkdownSourceSelectionAction(
       editSelection,
       text,
     );
-    if (!applyEdit(edit)) {
+    applyingSelf = true;
+    let applied = false;
+    try {
+      applied = applyEdit(edit);
+    } finally {
+      applyingSelf = false;
+    }
+    if (!applied) {
       return { applied: false, reason: 'command-rejected' };
     }
     if (placement === 'before') {
@@ -190,7 +311,7 @@ export function createWorkMarkdownSourceSelectionAction(
       to += text.length;
     } else if (placement === 'replace') {
       to = from + text.length;
-      expectedText = text;
+      current = { text };
     }
     return { applied: true };
   };
@@ -198,6 +319,48 @@ export function createWorkMarkdownSourceSelectionAction(
     context: {
       ...snapshot,
       commands: {
+        captureCurrentText: () => {
+          const revision = current;
+          if (typeof currentSelection(revision) === 'string' || !revision.text.trim()) {
+            return undefined;
+          }
+          return {
+            text: revision.text,
+            replaceText: (text) => editText(text, 'replace', revision),
+          };
+        },
+        ...(options?.setPresence
+          ? {
+              setAgentPresence: (presence: WorkAgentPresence | null) => {
+                if (disposed || !presence || presence.state === 'idle' || lost) {
+                  options.setPresence?.(null, null);
+                  return;
+                }
+                options.setPresence?.({ from, to }, presence);
+              },
+            }
+          : {}),
+        ...(options?.getAnchorRect
+          ? {
+              getAnchorRect: () => {
+                if (disposed || lost || from < 0 || to < from) return null;
+                return options.getAnchorRect!({ from, to });
+              },
+            }
+          : {}),
+        ...(options?.subscribeAnchor
+          ? { subscribeAnchor: options.subscribeAnchor }
+          : {}),
+        ...(options?.locateRange
+          ? {
+              locateText: () => {
+                const selection = currentSelection(current);
+                if (typeof selection === 'string') return false;
+                return options.locateRange!(selection.start, selection.end);
+              },
+            }
+          : {}),
+        ...(options?.restoreFocus ? { restoreFocus: options.restoreFocus } : {}),
         copyText: () => copyMarkdownSelection(snapshot.selection.rawText),
         insertAfter: (text) => editText(text, 'after'),
         insertBefore: (text) => editText(text, 'before'),
@@ -205,7 +368,10 @@ export function createWorkMarkdownSourceSelectionAction(
       },
     },
     dispose: () => {
+      if (disposed) return;
       disposed = true;
+      options?.setPresence?.(null, null);
+      unsubscribe?.();
     },
   };
 }
@@ -216,34 +382,52 @@ export function createWorkMarkdownVisualSelectionAction(
 ): WorkMarkdownSelectionAction {
   let from = snapshot.selection.from;
   let to = snapshot.selection.to;
-  let stale = false;
+  const original = { text: snapshot.selection.rawText };
+  let current = original;
+  let lost = false;
   let disposed = false;
-  const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
-    if (!transaction.docChanged || stale || disposed) return;
+  const applyTransaction = (transaction: Transaction) => {
+    if (!transaction.docChanged || lost || disposed) return;
     const mappedFrom = transaction.mapping.mapResult(from, 1);
     const mappedTo = transaction.mapping.mapResult(to, -1);
     from = mappedFrom.pos;
     to = mappedTo.pos;
-    stale =
-      mappedFrom.deletedAcross ||
-      mappedTo.deletedAcross ||
-      from > to ||
-      transaction.doc.textBetween(from, to, '\n') !==
-        snapshot.selection.rawText;
+    lost = mappedFrom.deletedAcross || mappedTo.deletedAcross || from >= to;
+    if (lost) return;
+    const text = transaction.doc.textBetween(from, to, '\n');
+    if (!text.trim()) {
+      lost = true;
+      return;
+    }
+    if (text !== current.text) {
+      current = { text };
+    }
+  };
+  const handleTransaction = ({
+    transaction,
+    appendedTransactions,
+  }: {
+    transaction: Transaction;
+    appendedTransactions?: Transaction[];
+  }) => {
+    applyTransaction(transaction);
+    for (const appended of appendedTransactions ?? []) {
+      applyTransaction(appended);
+    }
   };
   editor.on('transaction', handleTransaction);
-  const currentRange = ():
-    | { from: number; to: number }
-    | WorkMarkdownSelectionCommandFailure => {
+  const currentRange = (
+    expected: typeof original,
+  ): { from: number; to: number } | WorkMarkdownSelectionCommandFailure => {
     if (disposed || editor.isDestroyed) return 'editor-unavailable';
     if (!editor.isEditable) return 'read-only';
     if (
-      stale ||
+      lost ||
+      expected !== current ||
       from < 0 ||
       to < from ||
       to > editor.state.doc.content.size ||
-      editor.state.doc.textBetween(from, to, '\n') !==
-        snapshot.selection.rawText
+      editor.state.doc.textBetween(from, to, '\n') !== expected.text
     ) {
       return 'stale-selection';
     }
@@ -252,11 +436,12 @@ export function createWorkMarkdownVisualSelectionAction(
   const editText = (
     text: string,
     placement: 'after' | 'before' | 'replace',
+    expected = original,
   ): WorkMarkdownSelectionCommandResult => {
     if (typeof text !== 'string' || (placement !== 'replace' && !text)) {
       return { applied: false, reason: 'invalid-text' };
     }
-    const range = currentRange();
+    const range = currentRange(expected);
     if (typeof range === 'string') {
       return { applied: false, reason: range };
     }
@@ -266,12 +451,20 @@ export function createWorkMarkdownVisualSelectionAction(
         : placement === 'after'
           ? { from: range.to, to: range.to }
           : range;
-    const applied = editor
-      .chain()
-      .focus()
-      .setTextSelection(editRange)
-      .insertContent(documentPlainTextAsHtml(text))
-      .run();
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    const cursor = editor.state.selection;
+    const keepCursor =
+      placement === 'replace' &&
+      (cursor.to < range.from || cursor.from > range.to);
+    const applied = replaceDocumentPlainTextRange(editor, editRange, text, {
+      focus: !keepCursor,
+      inheritMarks: true,
+      updateSelection: !keepCursor,
+    });
+    if (applied) {
+      if (placement === 'replace') current = { text };
+      editor.view.dispatch(closeHistory(editor.state.tr));
+    }
     return applied
       ? { applied: true }
       : { applied: false, reason: 'command-rejected' };
@@ -280,6 +473,99 @@ export function createWorkMarkdownVisualSelectionAction(
     context: {
       ...snapshot,
       commands: {
+        captureCurrentText: () => {
+          const revision = current;
+          if (typeof currentRange(revision) === 'string' || !revision.text.trim()) {
+            return undefined;
+          }
+          return {
+            text: revision.text,
+            replaceText: (text) => editText(text, 'replace', revision),
+          };
+        },
+        getAnchorRect: () => {
+          if (disposed || editor.isDestroyed || !editor.view.dom.isConnected || lost) {
+            return null;
+          }
+          const clipEl =
+            editor.view.dom.closest<HTMLElement>('.work-markdown-pane.visual') ??
+            editor.view.dom.closest<HTMLElement>('.work-markdown-editor') ??
+            editor.view.dom;
+          const clipDom = clipEl.getBoundingClientRect();
+          if (clipDom.width <= 0 || clipDom.height <= 0) return null;
+          const clipRect = {
+            left: clipDom.left,
+            top: clipDom.top,
+            right: clipDom.right,
+            bottom: clipDom.bottom,
+          };
+          const docSize = editor.state.doc.content.size;
+          if (from < 0 || to < from || to > docSize) return null;
+          try {
+            const c1 = editor.view.coordsAtPos(from);
+            const c2 = editor.view.coordsAtPos(to);
+            const left = Math.min(c1.left, c2.left);
+            const top = Math.min(c1.top, c2.top);
+            const right = Math.max(c1.right, c2.right);
+            const bottom = Math.max(c1.bottom, c2.bottom);
+            const visible =
+              bottom > clipRect.top + 4 &&
+              top < clipRect.bottom - 4 &&
+              right > clipRect.left + 4 &&
+              left < clipRect.right - 4;
+            return {
+              left,
+              top,
+              width: Math.max(12, right - left),
+              height: Math.max(18, bottom - top),
+              clipRect,
+              visible,
+            };
+          } catch {
+            return null;
+          }
+        },
+        subscribeAnchor: (listener) => {
+          if (disposed || editor.isDestroyed) return () => {};
+          let rafId = 0;
+          const notify = () => {
+            if (rafId) return;
+            rafId = requestAnimationFrame(() => {
+              rafId = 0;
+              listener();
+            });
+          };
+          const pane =
+            editor.view.dom.closest<HTMLElement>('.work-markdown-pane.visual') ??
+            editor.view.dom.closest<HTMLElement>('.work-markdown-editor');
+          pane?.addEventListener('scroll', notify, { passive: true, capture: true });
+          window.addEventListener('resize', notify, { passive: true });
+          editor.on('transaction', notify);
+          let observer: ResizeObserver | undefined;
+          if (pane && typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(notify);
+            observer.observe(pane);
+          }
+          return () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            pane?.removeEventListener('scroll', notify, true);
+            window.removeEventListener('resize', notify);
+            editor.off('transaction', notify);
+            observer?.disconnect();
+          };
+        },
+        locateText: () => {
+          const range = currentRange(current);
+          if (typeof range === 'string' || !editor.view.dom.isConnected) {
+            return false;
+          }
+          editor.view.focus();
+          return editor.chain().setTextSelection(range).scrollIntoView().run();
+        },
+        restoreFocus: () => {
+          if (editor.isDestroyed || !editor.view.dom.isConnected) return;
+          editor.view.focus();
+        },
         copyText: () => copyMarkdownSelection(snapshot.selection.rawText),
         insertAfter: (text) => editText(text, 'after'),
         insertBefore: (text) => editText(text, 'before'),

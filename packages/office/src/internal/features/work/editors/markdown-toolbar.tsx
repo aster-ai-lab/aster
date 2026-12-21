@@ -20,6 +20,7 @@ import {
   Minus,
   Quote,
   Redo2,
+  Sparkles,
   Strikethrough,
   Table2,
   Undo2,
@@ -143,6 +144,7 @@ export function MarkdownToolbar({
   viewMode,
   modes = ['visual', 'source', 'split'],
   compactModes = false,
+  selectionAction,
   getSourceFocusTarget,
   getSourceSelection,
   onSourceCommand,
@@ -160,6 +162,12 @@ export function MarkdownToolbar({
   /** Note pages are split then source. Documents keep visual, source, then split. */
   modes?: readonly MarkdownViewMode[];
   compactModes?: boolean;
+  selectionAction?: {
+    label: string;
+    title?: string;
+    disabled: boolean;
+    onSelect: () => void;
+  };
   getSourceFocusTarget: () => HTMLElement | null;
   getSourceSelection: () => MarkdownSourceSelectionState | null;
   onSourceCommand: (command: MarkdownSourceCommand) => boolean;
@@ -712,6 +720,21 @@ export function MarkdownToolbar({
                   <Table2 size={16} strokeWidth={1.7} />
                 </MarkdownToolbarButton>
         </div>
+        {selectionAction && (
+          <button
+            type="button"
+            className="work-office-ribbon-ai-trigger"
+            data-office-ai-trigger="markdown"
+            aria-label={selectionAction.label}
+            title={selectionAction.title ?? selectionAction.label}
+            disabled={selectionAction.disabled}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={selectionAction.onSelect}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>AI</span>
+          </button>
+        )}
         <MarkdownModeSwitch
           viewMode={viewMode}
           modes={modes}

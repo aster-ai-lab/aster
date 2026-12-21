@@ -5,7 +5,7 @@ import { Popover } from '../../../design-system/primitives';
 import { officeMessage } from '../../../i18n/office-locale';
 import { moveOfficeMenuFocus } from './office-menu-keyboard';
 import { useOfficeMessages } from './office-messages-context';
-import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -43,7 +43,7 @@ export function SpreadsheetFreezePanesMenu({
       : []),
     {
       preset: 'selection',
-      label: spreadsheetFreezePanesSelectionLabel(selection),
+      label: spreadsheetFreezePanesSelectionLabel(selection, messages),
       icon: <PanelsTopLeft size={16} />,
     },
     {
@@ -61,7 +61,7 @@ export function SpreadsheetFreezePanesMenu({
 
   return (
     <Popover
-      label={spreadsheetCommandCatalog.freezePanes.label}
+      label={spreadsheetCommandLabel('freezePanes', messages)}
       panelLabel={officeMessage(messages, 'spreadsheet.freeze.options')}
       panelRole="menu"
       portal
@@ -81,7 +81,7 @@ export function SpreadsheetFreezePanesMenu({
           }
         >
           <PanelsTopLeft size={19} />
-          <span>{spreadsheetCommandCatalog.freezePanes.label}</span>
+          <span>{spreadsheetCommandLabel('freezePanes', messages)}</span>
         </button>
       )}
     >

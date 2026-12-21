@@ -128,6 +128,7 @@
         "jszip": "3.10.1",
         "lucide-react": "0.544.0",
         "mammoth": "1.12.0",
+        "marked": "17.0.6",
         "motion": "12.42.0",
         "pdf-lib": "1.17.1",
         "pptxgenjs": "4.0.1",
@@ -278,6 +279,7 @@
     "@tiptap/y-tiptap@3.0.8": "packages/office/patches/@tiptap%2Fy-tiptap@3.0.8.patch",
     "@fortune-sheet/react@1.0.4": "packages/office/patches/@fortune-sheet%2Freact@1.0.4.patch",
     "@embedpdf/snippet@2.14.3": "packages/office/patches/@embedpdf__snippet@2.14.3.patch",
+    "prosemirror-view@1.42.6": "packages/office/patches/prosemirror-view@1.42.6.patch",
   },
   "packages": {
     "@adobe/css-tools": ["@adobe/css-tools@4.5.0", "", {}, "sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q=="],

@@ -1,4 +1,4 @@
-import type { Extensions } from '@tiptap/core';
+import { mergeAttributes, type Extensions } from '@tiptap/core';
 import Color from '@tiptap/extension-color';
 import { TableKit } from '@tiptap/extension-table';
 import FontSize from '@tiptap/extension-text-style/font-size';
@@ -30,7 +30,7 @@ import { DocumentContentControl } from './work-document-content-control';
 import { DocumentEquationOpaque } from './work-document-equation-opaque';
 import { DocumentEquation } from './work-document-equations';
 import { DocumentField } from './work-document-field-node';
-import { DocumentImage } from './work-document-image-layout';
+import { DocumentImage, normalizeDocumentImageDimension } from './work-document-image-layout';
 import { DocumentIndex, DocumentIndexEntry } from './work-document-index-nodes';
 import { DocumentLazyBlock } from './work-document-lazy-block';
 import {
@@ -160,6 +160,26 @@ export function createWorkDocumentExtensions(
     DocumentCharacterFormatting,
     DocumentSubscript,
     DocumentSuperscript,
+    // ProseMirror fixes inline vs. block at schema creation. Only pictures
+    // embedded in a Word text run use this node; block images own the commands.
+    DocumentImage.extend({
+      name: 'inlinePicture',
+      parseHTML: () => [{ tag: 'img[src][data-office-inline-picture="true"]', priority: 60 }],
+      renderHTML({ HTMLAttributes }) {
+        const width = normalizeDocumentImageDimension(HTMLAttributes.width);
+        const height = normalizeDocumentImageDimension(HTMLAttributes.height);
+        return ['img', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes,
+          width && height ? { style: `aspect-ratio: ${width} / ${height}` } : {},
+        )];
+      },
+      addCommands: () => ({}),
+      addInputRules: () => [],
+      addProseMirrorPlugins: () => [],
+    }).configure({
+      inline: true,
+      allowBase64: true,
+      HTMLAttributes: { 'data-office-inline-picture': 'true' },
+    }),
     DocumentImage.configure({
       allowBase64: true,
       resize: {

@@ -495,6 +495,7 @@ export const presentationUiMessagesEnUS = {
   'presentation.workspace.slideMeta': 'Slide {current} / {total}',
   'presentation.workspace.notesLabel': 'Speaker Notes',
   'presentation.workspace.notesAria': 'Speaker notes',
+  'presentation.workspace.textOverflow': 'Text overflows frame',
   'presentation.workspace.notesPlaceholder': 'Add speaker notes',
   'presentation.workspace.selectedOneGroup':
     '1 group selected, {count} objects',

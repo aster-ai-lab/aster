@@ -24,10 +24,17 @@ import type {
 } from './markdown-source-commands';
 import { markdownFormattingShortcut } from './markdown-shortcuts';
 import { useOfficeMessages } from './office-messages-context';
+import type { WorkAgentPresence } from '../work-agent-request';
 import {
   MarkdownSourcePresenceLayer,
   OfficeTiptapPresenceLayer,
 } from './office-collaboration-presence-ui';
+
+export interface MarkdownSourceAgentHighlight {
+  from: number;
+  to: number;
+  presence: WorkAgentPresence;
+}
 
 export type MarkdownViewMode = 'visual' | 'source' | 'split';
 type MarkdownCompactPane = 'source' | 'preview';
@@ -86,6 +93,8 @@ export function MarkdownWorkspace({
   onSourceUndo,
   onVisualContextMenu,
   onVisualIntent,
+  onAgentShortcut,
+  agentHighlight,
   sourcePlaceholder,
 }: {
   editor: Editor;
@@ -112,6 +121,8 @@ export function MarkdownWorkspace({
     event: WorkspaceContextMenuEvent<HTMLElement>,
   ) => boolean;
   onVisualIntent?: () => void;
+  onAgentShortcut?: () => boolean;
+  agentHighlight?: MarkdownSourceAgentHighlight | null;
   sourcePlaceholder?: string;
 }) {
   const messages = useOfficeMessages();
@@ -381,6 +392,11 @@ export function MarkdownWorkspace({
               if (!(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return;
               if (readOnly) return;
               const key = event.key.toLocaleLowerCase();
+              if (!event.altKey && !event.shiftKey && key === 'j' && onAgentShortcut?.()) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
               if (!event.altKey && key === 'z') {
                 event.preventDefault();
                 if (event.shiftKey) onSourceRedo?.();
@@ -421,6 +437,13 @@ export function MarkdownWorkspace({
             markdown={markdown}
             sourceRef={sourceRef}
           />
+          {agentHighlight && (
+            <MarkdownSourceAgentOverlay
+              markdown={markdown}
+              sourceRef={sourceRef}
+              highlight={agentHighlight}
+            />
+          )}
         </section>
       )}
       {mode === 'split' && (
@@ -473,6 +496,114 @@ export function MarkdownWorkspace({
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+function MarkdownSourceAgentOverlay({
+  markdown,
+  sourceRef,
+  highlight,
+}: {
+  markdown: string;
+  sourceRef: RefObject<HTMLTextAreaElement | null>;
+  highlight: MarkdownSourceAgentHighlight;
+}) {
+  const [viewport, setViewport] = useState<{
+    height: number;
+    left: number;
+    scrollLeft: number;
+    scrollTop: number;
+    scrollWidth: number;
+    top: number;
+    width: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const source = sourceRef.current;
+    if (!source) {
+      setViewport(null);
+      return;
+    }
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
+      setViewport({
+        height: source.clientHeight,
+        left: source.offsetLeft,
+        scrollLeft: source.scrollLeft,
+        scrollTop: source.scrollTop,
+        scrollWidth: Math.max(source.clientWidth, source.scrollWidth),
+        top: source.offsetTop,
+        width: source.clientWidth,
+      });
+    };
+    const schedule = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    source.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    observer?.observe(source);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      source.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      observer?.disconnect();
+    };
+  }, [markdown, sourceRef, highlight.from, highlight.to]);
+
+  if (!viewport) return null;
+  const from = Math.max(0, Math.min(markdown.length, highlight.from));
+  const to = Math.max(from, Math.min(markdown.length, highlight.to));
+  const state = highlight.presence.state;
+  if (state === 'idle') return null;
+
+  return (
+    <div
+      className="work-markdown-source-presence-layer work-markdown-agent-presence-layer"
+      aria-hidden="true"
+      style={{
+        height: viewport.height,
+        left: viewport.left,
+        top: viewport.top,
+        width: viewport.width,
+      }}
+    >
+      <pre
+        className="work-markdown-source-presence-mirror"
+        style={{
+          transform: `translate(${-viewport.scrollLeft}px, ${-viewport.scrollTop}px)`,
+          width: viewport.scrollWidth,
+        }}
+      >
+        {markdown.slice(0, from)}
+        <span
+          className="work-markdown-agent-range"
+          data-markdown-agent-range="true"
+          data-state={state}
+        >
+          {from === to ? '\u200b' : markdown.slice(from, to)}
+          <span className="office-agent-caret" data-state={state}>
+            <span className="office-agent-caret-line" />
+            <span className="office-agent-caret-flag">
+              <span className="office-agent-caret-dot" />
+              <span className="office-agent-caret-actor">
+                {highlight.presence.actorLabel || 'Aster'}
+              </span>
+              {highlight.presence.statusText ? (
+                <span className="office-agent-caret-status">
+                  {highlight.presence.statusText}
+                </span>
+              ) : null}
+            </span>
+          </span>
+        </span>
+        {markdown.slice(to)}
+      </pre>
     </div>
   );
 }

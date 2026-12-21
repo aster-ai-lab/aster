@@ -10,13 +10,15 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Popover } from '../../../design-system/primitives';
-import {
-  officeMessage,
-  resolveOfficeMessages,
-} from '../../../i18n/office-locale';
+import { officeMessage } from '../../../i18n/office-locale';
+import type { OfficeMessageCatalog } from '../../../i18n/office-messages';
 import { moveOfficeMenuFocus } from './office-menu-keyboard';
 import { useOfficeMessages } from './office-messages-context';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import {
+  spreadsheetCommandLabel,
+  spreadsheetCommandTitleWithShortcut,
+} from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -42,8 +44,8 @@ export function SpreadsheetClipboardRibbonGroup({
     <WorkOfficeRibbonGroup label={officeMessage(messages, 'spreadsheet.ribbon.clipboard')} priority="high">
       <SpreadsheetPasteMenu can={can} commands={commands} />
       <WorkOfficeRibbonButton
-        label={spreadsheetCommandCatalog.cut.label}
-        title={`${spreadsheetCommandCatalog.cut.label}（${spreadsheetCommandCatalog.cut.shortcut.label}）`}
+        label={spreadsheetCommandLabel('cut', messages)}
+        title={spreadsheetCommandTitleWithShortcut('cut', messages)}
         aria-keyshortcuts={spreadsheetCommandCatalog.cut.shortcut.aria}
         disabled={!can.cutSelection()}
         onClick={commands.cutSelection}
@@ -51,8 +53,8 @@ export function SpreadsheetClipboardRibbonGroup({
         <Scissors size={19} />
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
-        label={spreadsheetCommandCatalog.copy.label}
-        title={`${spreadsheetCommandCatalog.copy.label}（${spreadsheetCommandCatalog.copy.shortcut.label}）`}
+        label={spreadsheetCommandLabel('copy', messages)}
+        title={spreadsheetCommandTitleWithShortcut('copy', messages)}
         aria-keyshortcuts={spreadsheetCommandCatalog.copy.shortcut.aria}
         disabled={!can.copySelection()}
         onClick={commands.copySelection}
@@ -60,8 +62,8 @@ export function SpreadsheetClipboardRibbonGroup({
         <Copy size={19} />
       </WorkOfficeRibbonButton>
       <WorkOfficeRibbonButton
-        label={spreadsheetCommandCatalog.formatPainter.label}
-        title={spreadsheetFormatPainterTitle(formatPainterMode)}
+        label={spreadsheetCommandLabel('formatPainter', messages)}
+        title={spreadsheetFormatPainterTitle(messages, formatPainterMode)}
         active={formatPainterMode !== null}
         badge={formatPainterMode === 'locked' ? officeMessage(messages, 'spreadsheet.ribbon.formatPainterLocked') : undefined}
         disabled={
@@ -145,14 +147,14 @@ function SpreadsheetPasteMenu({
           <button
             type="button"
             className="with-label work-spreadsheet-ribbon-split-primary"
-            aria-label={spreadsheetCommandCatalog.paste.label}
+            aria-label={spreadsheetCommandLabel('paste', messages)}
             aria-keyshortcuts={spreadsheetCommandCatalog.paste.shortcut.aria}
-            title={`${spreadsheetCommandCatalog.paste.label}（${spreadsheetCommandCatalog.paste.shortcut.label}）`}
+            title={spreadsheetCommandTitleWithShortcut('paste', messages)}
             disabled={primaryDisabled}
             onClick={commands.pasteSelection}
           >
             <ClipboardPaste size={19} />
-            <span>{spreadsheetCommandCatalog.paste.label}</span>
+            <span>{spreadsheetCommandLabel('paste', messages)}</span>
           </button>
           <button
             {...triggerProps}
@@ -201,7 +203,7 @@ function SpreadsheetPasteMenu({
             <span className="work-spreadsheet-ribbon-menu-item-icon">
               <TableProperties size={16} />
             </span>
-            <span>{spreadsheetCommandCatalog.pasteSpecial.label}…</span>
+            <span>{spreadsheetCommandLabel('pasteSpecial', messages)}…</span>
             <kbd>{spreadsheetCommandCatalog.pasteSpecial.shortcut.label}</kbd>
           </button>
         </>
@@ -211,9 +213,9 @@ function SpreadsheetPasteMenu({
 }
 
 function spreadsheetFormatPainterTitle(
+  messages: OfficeMessageCatalog,
   mode: SpreadsheetFormatPainterMode | null,
 ): string {
-  const messages = resolveOfficeMessages();
   if (mode === 'locked') {
     return officeMessage(messages, 'spreadsheet.ribbon.formatPainterLockedHint');
   }

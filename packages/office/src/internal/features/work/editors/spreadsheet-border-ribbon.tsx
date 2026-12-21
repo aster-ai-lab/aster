@@ -11,6 +11,7 @@ import type {
   SpreadsheetCellBorderTarget,
 } from './spreadsheet-cell-border';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -29,47 +30,23 @@ const BORDER_STYLE_KEYS = {
   thick: 'spreadsheet.border.style.thick',
 } as const satisfies Record<SpreadsheetCellBorderStyle, string>;
 
-const spreadsheetBorderTargetOptions: readonly {
+const spreadsheetBorderTargetOptions = [
+  { target: 'top', command: 'borderTop' },
+  { target: 'bottom', command: 'borderBottom' },
+  { target: 'left', command: 'borderLeft' },
+  { target: 'right', command: 'borderRight' },
+  { target: 'none', command: 'borderNone' },
+  { target: 'all', command: 'borderAll' },
+  { target: 'outside', command: 'borderOutside' },
+  { target: 'inside', command: 'borderInside' },
+  { target: 'horizontal', command: 'borderHorizontal' },
+  { target: 'vertical', command: 'borderVertical' },
+  { target: 'diagonalDown', command: 'borderDiagonalDown' },
+  { target: 'diagonalUp', command: 'borderDiagonalUp' },
+] as const satisfies readonly {
   target: SpreadsheetCellBorderTarget;
-  definition:
-    | (typeof spreadsheetCommandCatalog)['borderTop']
-    | (typeof spreadsheetCommandCatalog)['borderBottom']
-    | (typeof spreadsheetCommandCatalog)['borderLeft']
-    | (typeof spreadsheetCommandCatalog)['borderRight']
-    | (typeof spreadsheetCommandCatalog)['borderNone']
-    | (typeof spreadsheetCommandCatalog)['borderAll']
-    | (typeof spreadsheetCommandCatalog)['borderOutside']
-    | (typeof spreadsheetCommandCatalog)['borderInside']
-    | (typeof spreadsheetCommandCatalog)['borderHorizontal']
-    | (typeof spreadsheetCommandCatalog)['borderVertical']
-    | (typeof spreadsheetCommandCatalog)['borderDiagonalDown']
-    | (typeof spreadsheetCommandCatalog)['borderDiagonalUp'];
-}[] = [
-  { target: 'top', definition: spreadsheetCommandCatalog.borderTop },
-  { target: 'bottom', definition: spreadsheetCommandCatalog.borderBottom },
-  { target: 'left', definition: spreadsheetCommandCatalog.borderLeft },
-  { target: 'right', definition: spreadsheetCommandCatalog.borderRight },
-  { target: 'none', definition: spreadsheetCommandCatalog.borderNone },
-  { target: 'all', definition: spreadsheetCommandCatalog.borderAll },
-  { target: 'outside', definition: spreadsheetCommandCatalog.borderOutside },
-  { target: 'inside', definition: spreadsheetCommandCatalog.borderInside },
-  {
-    target: 'horizontal',
-    definition: spreadsheetCommandCatalog.borderHorizontal,
-  },
-  {
-    target: 'vertical',
-    definition: spreadsheetCommandCatalog.borderVertical,
-  },
-  {
-    target: 'diagonalDown',
-    definition: spreadsheetCommandCatalog.borderDiagonalDown,
-  },
-  {
-    target: 'diagonalUp',
-    definition: spreadsheetCommandCatalog.borderDiagonalUp,
-  },
-];
+  command: keyof typeof spreadsheetCommandCatalog;
+}[];
 
 export function SpreadsheetBorderRibbon({
   can,
@@ -100,16 +77,17 @@ export function SpreadsheetBorderRibbon({
       (option) => option.target === target,
     ),
   );
-  const currentDefinition = spreadsheetBorderTargetOptions.find(
+  const currentCommand = spreadsheetBorderTargetOptions.find(
     (option) => option.target === target,
-  )?.definition;
+  )?.command;
+  const currentDefinition = currentCommand && spreadsheetCommandCatalog[currentCommand];
   const currentShortcut =
     currentDefinition && 'shortcut' in currentDefinition
       ? currentDefinition.shortcut
       : undefined;
-  const currentLabel =
-    currentDefinition?.label ??
-    officeMessage(messages, 'spreadsheet.border.defaultAll');
+  const currentLabel = currentCommand
+    ? spreadsheetCommandLabel(currentCommand, messages)
+    : officeMessage(messages, 'spreadsheet.border.defaultAll');
   const spreadsheetBorderStyleOptions = (
     Object.keys(BORDER_STYLE_KEYS) as SpreadsheetCellBorderStyle[]
   ).map((value) => ({
@@ -218,7 +196,9 @@ export function SpreadsheetBorderRibbon({
             onKeyDown={(event) => moveOfficeGridMenuFocus(event, 2)}
           >
             {spreadsheetBorderTargetOptions.map(
-              ({ target: option, definition }, index) => {
+              ({ target: option, command }, index) => {
+                const definition = spreadsheetCommandCatalog[command];
+                const label = spreadsheetCommandLabel(command, messages);
                 const next = { ...format, target: option };
                 const shortcut =
                   'shortcut' in definition ? definition.shortcut : undefined;
@@ -230,7 +210,7 @@ export function SpreadsheetBorderRibbon({
                     role="radio"
                     tabIndex={index === focusIndex ? 0 : -1}
                     aria-checked={option === target}
-                    aria-label={definition.label}
+                    aria-label={label}
                     aria-keyshortcuts={shortcut?.aria}
                     disabled={!can.setSelectedCellBorders(next)}
                     onClick={() => {
@@ -242,7 +222,7 @@ export function SpreadsheetBorderRibbon({
                   >
                     <SpreadsheetBorderGlyph target={option} />
                     <span className="work-spreadsheet-border-target-label">
-                      {definition.label}
+                      {label}
                     </span>
                     {shortcut ? <kbd>{shortcut.label}</kbd> : null}
                   </button>

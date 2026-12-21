@@ -4,7 +4,7 @@ import { WorkspaceContextMenu } from '../../workspace/components/workspace-conte
 import type { WorkEditorAgentRequest } from '../work-agent-request';
 import {
   createWorkDocumentSelectionAction,
-  documentPlainTextAsHtml,
+  replaceDocumentPlainTextRange,
   type WorkDocumentSelectionMenuItem,
   type WorkDocumentSelectionSnapshot,
 } from '../work-document-selection-menu';
@@ -96,12 +96,12 @@ export function DocumentSelectionContextMenu({
                       to,
                       change.after,
                     )
-                  : editor
-                      .chain()
-                      .focus()
-                      .setTextSelection({ from, to })
-                      .insertContent(documentPlainTextAsHtml(change.after))
-                      .run();
+                  : replaceDocumentPlainTextRange(
+                      editor,
+                      { from, to },
+                      change.after,
+                      { focus: true, inheritMarks: true },
+                    );
                 return applied
                   ? { appliedTargetIds: [change.id], conflicts: [] }
                   : {

@@ -1,3 +1,4 @@
+import type { AgentMessageKey } from './agent-messages';
 import type { OfficeChromeUiMessageKey } from './office-chrome-ui-messages-zh-CN';
 import type { DocumentUiMessageKey } from './document-ui-messages-zh-CN';
 import type { MarkdownUiMessageKey } from './markdown-ui-messages-zh-CN';
@@ -30,6 +31,7 @@ export type OfficeHostMessageKey =
   | 'document.lineHeight.custom';
 
 export type OfficeMessageKey =
+  | AgentMessageKey
   | OfficeHostMessageKey
   | OfficeChromeUiMessageKey
   | DocumentUiMessageKey

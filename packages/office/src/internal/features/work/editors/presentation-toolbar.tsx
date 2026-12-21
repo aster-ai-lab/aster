@@ -39,7 +39,7 @@ import {
   Undo2,
   Ungroup,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Popover } from '../../../design-system/primitives';
 import {
   type OfficeMessageCatalog,
@@ -182,11 +182,18 @@ function presentationAlignmentActions(catalog: OfficeMessageCatalog) {
   }[];
 }
 
+export function formatPresentationFontSize(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 export function PresentationToolbar({
   selectedSlide,
   selectedElement,
   selectedUnitCount,
   can,
+  defaultRibbonCollapsed = false,
   textFormattingAvailable,
   commentsOpen,
   commentCount,
@@ -196,6 +203,7 @@ export function PresentationToolbar({
   transition,
   fileActions,
   notesVisible = true,
+  tabAccessory,
   viewMode = 'normal',
   onToggleNotes,
   commands,
@@ -204,6 +212,7 @@ export function PresentationToolbar({
   selectedElement: WorkSlideElement | null;
   selectedUnitCount: number;
   can: PresentationEditorCanCommands;
+  defaultRibbonCollapsed?: boolean;
   textFormattingAvailable: boolean;
   commentsOpen: boolean;
   commentCount: number;
@@ -213,6 +222,7 @@ export function PresentationToolbar({
   transition: WorkSlide['transition'];
   fileActions?: readonly WorkOfficeFileAction[];
   notesVisible?: boolean;
+  tabAccessory?: ReactNode;
   viewMode?: 'normal' | 'sorter';
   onToggleNotes?: () => void;
   commands: PresentationEditorCommands;
@@ -222,7 +232,7 @@ export function PresentationToolbar({
   const ribbonTabs = presentationRibbonTabs(messages);
   const alignmentActions = presentationAlignmentActions(messages);
   const selectedFontSize = selectedElement
-    ? String(selectedElement.fontSize)
+    ? formatPresentationFontSize(selectedElement.fontSize)
     : '';
   const selectedFontSizeRef = useRef({
     elementId: selectedElement?.id ?? null,
@@ -254,11 +264,15 @@ export function PresentationToolbar({
   }, [selectedElement?.id, selectedFontSize]);
   const commitFontSize = (value: string): void => {
     if (!selectedElement) return;
+    if (value.trim() === selectedFontSize) {
+      setFontSizeDraft(selectedFontSize);
+      return;
+    }
     const fontSize = normalizedPresentationFontSize(
       value,
       selectedElement.fontSize,
     );
-    setFontSizeDraft(String(fontSize));
+    setFontSizeDraft(formatPresentationFontSize(fontSize));
     if (fontSize === selectedElement.fontSize) return;
     commands.updateElement({ fontSize }, { restoreTextFocus: false });
   };
@@ -270,6 +284,8 @@ export function PresentationToolbar({
         defaultTab="home"
         fileActions={fileActions}
         collapsible
+        defaultCollapsed={defaultRibbonCollapsed}
+        tabAccessory={tabAccessory}
         className="work-presentation-ribbon"
         toolbarClassName="presentation-toolbar"
         panels={{
@@ -424,12 +440,12 @@ export function PresentationToolbar({
                         step={1}
                         value={fontSizeDraft}
                         escapeConsumer={
-                          fontSizeDraft !== String(selectedElement.fontSize)
+                          fontSizeDraft !== selectedFontSize
                         }
                         onValueChange={setFontSizeDraft}
                         onCommit={commitFontSize}
                         onCancel={() =>
-                          setFontSizeDraft(String(selectedElement.fontSize))
+                          setFontSizeDraft(selectedFontSize)
                         }
                       />
                       <WorkOfficeRibbonButton

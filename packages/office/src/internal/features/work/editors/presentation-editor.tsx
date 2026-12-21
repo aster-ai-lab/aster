@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core';
+import { Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkOfficeCollaborationSession } from '../../../collaboration/office-collaboration';
 import type { WorkOfficeCollaborationFrameCaret } from '../../../collaboration/office-collaboration-frame-caret';
@@ -8,20 +9,24 @@ import {
   readWorkOfficePresentationCollaboration,
   type WorkOfficePresentationCollaborationBinding,
 } from '../../../collaboration/office-presentation-collaboration';
-import {
-  officeMessage,
-  resolveOfficeMessages,
-} from '../../../i18n/office-locale';
+import { officeMessage } from '../../../i18n/office-locale';
 import {
   WorkspaceContextMenu,
   type WorkspaceContextMenuEvent,
   workspaceContextMenuPosition,
 } from '../../workspace/components/workspace-context-menu';
 import { presentationAgentMenuItems } from '../components/work-editor-agent-menus';
+import { createWorkAgentProposalRequest } from '../work-agent-proposal';
+import type {
+  WorkAgentAnchorRect,
+  WorkAgentPresence,
+  WorkSuggestionHighlightState,
+} from '../work-agent-request';
 import { applyPresentationAgentProposalChanges } from '../work-agent-proposal-apply';
 import {
   presentationAgentProposalTargets,
   presentationAgentSelection,
+  presentationElementText,
   presentationNotesProposalTarget,
 } from '../work-presentation-agent-context';
 import {
@@ -247,6 +252,7 @@ function PresentationEditingSurface({
   autoFocus = true,
   collaborationHistory,
   content,
+  defaultRibbonCollapsed = false,
   preview,
   saveStatus,
   fileActions,
@@ -280,12 +286,23 @@ function PresentationEditingSurface({
   const [agentMenu, setAgentMenu] = useState<PresentationAgentMenuState | null>(
     null,
   );
+  const [pendingSuggestion, setPendingSuggestion] = useState<{
+    slideId: string;
+    elementId?: string | null;
+    notes?: boolean;
+    tone?: 'pending' | 'reviewing' | 'conflict';
+    presence?: WorkAgentPresence | null;
+  } | null>(null);
+  const agentAnchorListenersRef = useRef(new Set<() => void>());
   const [viewMode, setViewMode] = useState<'normal' | 'sorter'>('normal');
   const [notesVisible, setNotesVisible] = useState(true);
   const [slideshowStartIndex, setSlideshowStartIndex] = useState<number | null>(
     null,
   );
   const [zoom, setZoom] = useState(90);
+  useEffect(() => {
+    for (const listener of agentAnchorListenersRef.current) listener();
+  }, [selectedSlideId, zoom, viewMode, notesVisible, designMode]);
   const slideshowReturnFocusRef = useRef<HTMLElement | null>(null);
   const commentsInvokerRef = useRef<HTMLElement | null>(null);
   const presentationRootRef = useRef<HTMLElement>(null);
@@ -348,26 +365,24 @@ function PresentationEditingSurface({
     [designMode, selectedSlide.id, selection.selectedElementIds],
   );
   useOfficePublishPresenceLocation(presentationPresenceLocation);
-  const navigateToPresentationParticipant = useCallback(
-    (participant: WorkOfficeCollaborationParticipant): boolean => {
-      const location = participant.location;
-      if (location?.kind !== 'presentation') return false;
-      const slide = content.slides.find(
-        (candidate) => candidate.id === location.slideId,
-      );
+  const navigateToSlide = useCallback(
+    (slideId: string, targets: readonly string[], kind: 'participant' | 'review' | 'notes') => {
+      const slide = contentRef.current.slides.find(candidate => candidate.id === slideId);
       if (!slide) return false;
-      const elementIds = location.elementIds.filter((elementId) =>
-        slide.elements.some((element) => element.id === elementId),
-      );
+      const elementIds = targets.filter(id => slide.elements.some(element => element.id === id));
+      if (kind === 'review' && elementIds.length !== targets.length) return false;
+      if (kind === 'notes') setNotesVisible(true);
       setDesignMode('slide');
       setViewMode('normal');
       setSelectedSlideId(slide.id);
       selection.replace(elementIds);
-      requestAnimationFrame(() => {
+      const focusTarget = () => {
         const root = presentationRootRef.current;
         if (!root) return;
         const selectedElementId = elementIds.at(-1);
-        const target = selectedElementId
+        const target = kind === 'notes'
+          ? root.querySelector<HTMLElement>('.work-slide-notes textarea')
+          : selectedElementId
           ? Array.from(
               root.querySelectorAll<HTMLElement>('[data-slide-element-id]'),
             ).find(
@@ -379,10 +394,20 @@ function PresentationEditingSurface({
             ).find((candidate) => candidate.dataset.slideId === slide.id);
         target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         target?.focus({ preventScroll: true });
-      });
+      };
+      focusTarget();
+      requestAnimationFrame(focusTarget);
       return true;
     },
-    [content.slides, selection.replace],
+    [selection.replace],
+  );
+  const navigateToPresentationParticipant = useCallback(
+    (participant: WorkOfficeCollaborationParticipant): boolean => {
+      const location = participant.location;
+      return location?.kind === 'presentation' &&
+        navigateToSlide(location.slideId, location.elementIds, 'participant');
+    },
+    [navigateToSlide],
   );
   useOfficeCollaborationLocationNavigator(navigateToPresentationParticipant);
   const selectedElements = selectedPresentationElements(
@@ -549,6 +574,7 @@ function PresentationEditingSurface({
         slideIndex,
         content.slides.length,
         element,
+        messages,
       ),
       target: element ? 'element' : 'slide',
       slideId: slide.id,
@@ -977,6 +1003,339 @@ function PresentationEditingSurface({
     onZoomOut: () => setZoom((current) => stepOfficeZoom(current, 'out')),
   });
 
+  const buildPresentationAgentItems = (targetContext: {
+    slide: WorkSlide | null;
+    slideId: string;
+    element: WorkSlideElement | null;
+    elementId: string | null;
+    selection: string;
+    target: 'slide' | 'element';
+  }) => {
+    if (!onAgentRequest) return [];
+    const targetSlideId = targetContext.slideId;
+    const targetElementId = targetContext.elementId;
+    return presentationAgentMenuItems(
+      messages,
+      targetContext.selection,
+      targetContext.target,
+      (request) => {
+        const isNotes = request.proposal?.targets[0]?.id === 'notes';
+        const singleTarget =
+          request.proposal?.targets.length === 1
+            ? request.proposal.targets[0]
+            : undefined;
+        const refreshProposal =
+          singleTarget && request.proposal
+            ? () => {
+                const liveSlideIndex = contentRef.current.slides.findIndex(
+                  (slide) => slide.id === targetSlideId,
+                );
+                if (liveSlideIndex < 0) return undefined;
+                const liveSlide = contentRef.current.slides[liveSlideIndex];
+                const applyLive = (
+                  changes: Parameters<
+                    typeof applyPresentationAgentProposalChanges
+                  >[2],
+                ) => {
+                  const outcome = applyPresentationAgentProposalChanges(
+                    contentRef.current,
+                    targetSlideId,
+                    changes,
+                    liveSlide,
+                  );
+                  if (outcome.result.appliedTargetIds.length) {
+                    presentationCommands.setPresentationContent(
+                      outcome.content,
+                    );
+                  }
+                  return outcome.result;
+                };
+                if (singleTarget.id === 'notes') {
+                  const liveElement = targetElementId
+                    ? (liveSlide.elements.find(
+                        (element) => element.id === targetElementId,
+                      ) ?? null)
+                    : null;
+                  const notesTarget = presentationNotesProposalTarget(
+                    liveSlide,
+                    messages,
+                  );
+                  return createWorkAgentProposalRequest({
+                    title: request.proposal!.title,
+                    description: notesTarget.label,
+                    readOnlyContext: presentationAgentSelection(
+                      liveSlide,
+                      liveSlideIndex,
+                      contentRef.current.slides.length,
+                      liveElement,
+                      messages,
+                    ),
+                    targets: [notesTarget],
+                    apply: applyLive,
+                  });
+                }
+                if (singleTarget.id.startsWith('text:')) {
+                  const elementId = singleTarget.id.slice('text:'.length);
+                  const liveElement = liveSlide.elements.find(
+                    (element) => element.id === elementId,
+                  );
+                  if (
+                    !liveElement ||
+                    (liveElement.textRuns?.length ?? 0) > 1
+                  ) {
+                    return undefined;
+                  }
+                  return createWorkAgentProposalRequest({
+                    title: request.proposal!.title,
+                    description: request.proposal!.description,
+                    targets: [
+                      {
+                        id: singleTarget.id,
+                        label: singleTarget.label,
+                        before: presentationElementText(liveElement),
+                      },
+                    ],
+                    apply: applyLive,
+                  });
+                }
+                const tableMatch = singleTarget.id.match(
+                  /^table:(.+):(\d+):(\d+)$/,
+                );
+                if (tableMatch) {
+                  const [, elementId, rowText, colText] = tableMatch;
+                  const liveElement = liveSlide.elements.find(
+                    (element) => element.id === elementId,
+                  );
+                  const liveCell =
+                    liveElement?.table?.rows[Number(rowText)]?.[
+                      Number(colText)
+                    ];
+                  if (liveCell === undefined) return undefined;
+                  return createWorkAgentProposalRequest({
+                    title: request.proposal!.title,
+                    description: request.proposal!.description,
+                    targets: [
+                      {
+                        id: singleTarget.id,
+                        label: singleTarget.label,
+                        before: liveCell,
+                      },
+                    ],
+                    apply: applyLive,
+                  });
+                }
+                return undefined;
+              }
+            : undefined;
+        const setHighlight = (state: WorkSuggestionHighlightState) => {
+          setPendingSuggestion((previous) =>
+            state === 'idle'
+              ? null
+              : {
+                  slideId: targetSlideId,
+                  elementId: isNotes ? null : targetElementId,
+                  notes: isNotes,
+                  tone: state,
+                  presence: previous?.presence ?? null,
+                },
+          );
+        };
+        const setPresence = (presence: WorkAgentPresence | null) => {
+          if (!presence || presence.state === 'idle') {
+            setPendingSuggestion(null);
+            return;
+          }
+          setPendingSuggestion({
+            slideId: targetSlideId,
+            elementId: isNotes ? null : targetElementId,
+            notes: isNotes,
+            tone: presence.state,
+            presence,
+          });
+        };
+        const getAnchorRect = (): WorkAgentAnchorRect | null => {
+          const root = presentationRootRef.current;
+          const stage =
+            root?.querySelector<HTMLElement>('.work-slide-stage') ??
+            root;
+          if (!root || !stage || !stage.isConnected) return null;
+          const clipDom = stage.getBoundingClientRect();
+          if (clipDom.width <= 0 || clipDom.height <= 0) return null;
+          const clipRect = {
+            left: clipDom.left,
+            top: clipDom.top,
+            right: clipDom.right,
+            bottom: clipDom.bottom,
+          };
+          const slideIdx = contentRef.current.slides.findIndex(
+            (slide) => slide.id === targetSlideId,
+          );
+          const locationHint =
+            slideIdx >= 0 ? `#${slideIdx + 1}` : undefined;
+          if (
+            workspaceFocusStateRef.current.selectedSlideId !== targetSlideId ||
+            workspaceFocusStateRef.current.viewMode !== 'normal'
+          ) {
+            return {
+              left: clipRect.left + 20,
+              top: clipRect.top + 20,
+              width: 120,
+              height: 40,
+              clipRect,
+              visible: false,
+              locationHint,
+            };
+          }
+          const targetNode = isNotes
+            ? stage.querySelector<HTMLElement>('.work-slide-notes textarea')
+            : targetElementId
+              ? stage.querySelector<HTMLElement>(
+                  `[data-slide-element-id="${CSS.escape(targetElementId)}"]`,
+                )
+              : stage.querySelector<HTMLElement>('.work-slide-canvas');
+          if (!targetNode || !targetNode.isConnected) {
+            return {
+              left: clipRect.left + 20,
+              top: clipRect.top + 20,
+              width: 120,
+              height: 40,
+              clipRect,
+              visible: false,
+              locationHint,
+            };
+          }
+          const r = targetNode.getBoundingClientRect();
+          const visible =
+            r.bottom > clipRect.top + 4 &&
+            r.top < clipRect.bottom - 4 &&
+            r.right > clipRect.left + 4 &&
+            r.left < clipRect.right - 4;
+          return {
+            left: r.left,
+            top: r.top,
+            width: Math.max(24, r.width),
+            height: Math.max(24, r.height),
+            clipRect,
+            visible,
+            locationHint,
+          };
+        };
+        const subscribeAnchor = (listener: () => void) => {
+          let rafId = 0;
+          const notify = () => {
+            if (rafId) return;
+            rafId = requestAnimationFrame(() => {
+              rafId = 0;
+              listener();
+            });
+          };
+          agentAnchorListenersRef.current.add(notify);
+          const root = presentationRootRef.current;
+          root?.addEventListener('scroll', notify, { passive: true, capture: true });
+          window.addEventListener('resize', notify, { passive: true });
+          let observer: ResizeObserver | undefined;
+          if (root && typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(notify);
+            observer.observe(root);
+          }
+          return () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            agentAnchorListenersRef.current.delete(notify);
+            root?.removeEventListener('scroll', notify, true);
+            window.removeEventListener('resize', notify);
+            observer?.disconnect();
+          };
+        };
+        return onAgentRequest({
+          ...request,
+          locateText: () =>
+            navigateToSlide(
+              targetSlideId,
+              targetElementId && !isNotes ? [targetElementId] : [],
+              isNotes ? 'notes' : 'review',
+            ),
+          refresh: refreshProposal,
+          setSuggestionPending: (pending) => {
+            setHighlight(pending ? 'pending' : 'idle');
+          },
+          setSuggestionHighlight: setHighlight,
+          setAgentPresence: setPresence,
+          getAnchorRect,
+          subscribeAnchor,
+          restoreFocus: () => {
+            if (
+              navigateToSlide(
+                targetSlideId,
+                targetElementId && !isNotes ? [targetElementId] : [],
+                isNotes ? 'notes' : 'review',
+              )
+            ) {
+              return;
+            }
+            presentationRootRef.current
+              ?.querySelector<HTMLElement>(
+                '[data-slide-thumbnail][aria-current="page"]',
+              )
+              ?.focus({ preventScroll: true });
+          },
+        });
+      },
+      targetContext.slide
+        ? {
+            rewriteTargets: presentationAgentProposalTargets(
+              targetContext.slide,
+              targetContext.element,
+              messages,
+            ),
+            notesTarget: presentationNotesProposalTarget(
+              targetContext.slide,
+              messages,
+            ),
+            apply: (changes) => {
+              const outcome = applyPresentationAgentProposalChanges(
+                contentRef.current,
+                targetContext.slideId,
+                changes,
+                targetContext.slide!,
+              );
+              if (outcome.result.appliedTargetIds.length)
+                presentationCommands.setPresentationContent(outcome.content);
+              return outcome.result;
+            },
+          }
+        : undefined,
+    );
+  };
+
+  const triggerPresentationAi = () => {
+    if (!onAgentRequest || designMode !== 'slide') return false;
+    const targetElement = toolbarSelectedElement;
+    const slideIndex = content.slides.findIndex(
+      (slide) => slide.id === selectedSlide.id,
+    );
+    const selectionText = presentationAgentSelection(
+      selectedSlide,
+      slideIndex >= 0 ? slideIndex : 0,
+      content.slides.length,
+      targetElement,
+      messages,
+    );
+    const items = buildPresentationAgentItems({
+      slide: selectedSlide,
+      slideId: selectedSlide.id,
+      element: targetElement,
+      elementId: targetElement?.id ?? null,
+      selection: selectionText,
+      target: targetElement ? 'element' : 'slide',
+    });
+    const preferred =
+      items.find((item) => item.id === 'rewrite') ??
+      items.find((item) => item.id === 'notes');
+    if (!preferred) return false;
+    void preferred.onSelect();
+    return true;
+  };
+
   return (
     <section
       ref={presentationRootRef}
@@ -987,6 +1346,20 @@ function PresentationEditingSurface({
       data-presentation-transform-state={
         transform.dragging ? 'dragging' : 'idle'
       }
+      onKeyDownCapture={(event) => {
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'k' &&
+          !event.nativeEvent.isComposing &&
+          event.keyCode !== 229 &&
+          triggerPresentationAi()
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
     >
       <OfficeFileInput
         ref={imageInputRef}
@@ -1000,6 +1373,7 @@ function PresentationEditingSurface({
       <PresentationToolbar
         selectedSlide={selectedSlide}
         fileActions={fileActions}
+        defaultRibbonCollapsed={defaultRibbonCollapsed}
         selectedElement={toolbarSelectedElement}
         selectedUnitCount={selectionUnits.length}
         can={presentationCan}
@@ -1011,6 +1385,24 @@ function PresentationEditingSurface({
         background={activeBackground}
         transition={selectedSlide.transition}
         notesVisible={notesVisible}
+        tabAccessory={
+          onAgentRequest && designMode === 'slide' ? (
+            <button
+              type="button"
+              className="work-office-ribbon-ai-trigger"
+              data-office-ai-trigger="presentation"
+              aria-label={messages['agent.rewrite']}
+              title={messages['agent.rewrite']}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                triggerPresentationAi();
+              }}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI</span>
+            </button>
+          ) : undefined
+        }
         viewMode={viewMode}
         onToggleNotes={() => {
           setNotesVisible((visible) => !visible);
@@ -1068,6 +1460,7 @@ function PresentationEditingSurface({
           designContent={designContent}
           designMode={designMode}
           editingElementId={selection.editingElementId}
+          pendingSuggestion={pendingSuggestion}
           inheritedElements={inheritedElements}
           placeholderGuides={placeholderGuides}
           selectedElementIds={selection.selectedElementIds}
@@ -1140,39 +1533,21 @@ function PresentationEditingSurface({
           y={agentMenu.y}
           items={[
             ...presentationCoreContextMenuItems({
+              catalog: messages,
               can: presentationCan,
               commands: presentationCommands,
               slideId: agentMenu.slideId,
               target: agentMenu.target,
             }),
             ...(onAgentRequest
-              ? presentationAgentMenuItems(
-                  agentMenu.selection,
-                  agentMenu.target,
-                  onAgentRequest,
-                  agentMenuSlide
-                    ? {
-                        rewriteTargets: presentationAgentProposalTargets(
-                          agentMenuSlide,
-                          agentMenuElement,
-                        ),
-                        notesTarget:
-                          presentationNotesProposalTarget(agentMenuSlide),
-                        apply: (changes) => {
-                          const outcome = applyPresentationAgentProposalChanges(
-                            contentRef.current,
-                            agentMenu.slideId,
-                            changes,
-                          );
-                          if (outcome.result.appliedTargetIds.length)
-                            presentationCommands.setPresentationContent(
-                              outcome.content,
-                            );
-                          return outcome.result;
-                        },
-                      }
-                    : undefined,
-                ).map((item, index) =>
+              ? buildPresentationAgentItems({
+                  slide: agentMenuSlide,
+                  slideId: agentMenu.slideId,
+                  element: agentMenuElement,
+                  elementId: agentMenu.elementId,
+                  selection: agentMenu.selection,
+                  target: agentMenu.target,
+                }).map((item, index) =>
                   index === 0 ? { ...item, separatorBefore: true } : item,
                 )
               : []),
@@ -1197,7 +1572,10 @@ function PresentationEditingSurface({
             onExit={() => {
               const returnFocus = slideshowReturnFocusRef.current;
               setSlideshowStartIndex(null);
-              restorePresentationSlideshowFocus(returnFocus);
+              restorePresentationSlideshowFocus(
+                returnFocus,
+                officeMessage(messages, 'presentation.editor.slideshowAria'),
+              );
             }}
           />
         </div>
@@ -1207,7 +1585,10 @@ function PresentationEditingSurface({
   );
 }
 
-function restorePresentationSlideshowFocus(target: HTMLElement | null): void {
+function restorePresentationSlideshowFocus(
+  target: HTMLElement | null,
+  slideshowAria: string,
+): void {
   let remainingAttempts = 30;
   const restore = () => {
     if (!target?.isConnected || remainingAttempts <= 0) return;
@@ -1221,10 +1602,6 @@ function restorePresentationSlideshowFocus(target: HTMLElement | null): void {
     if (canRestore) target.focus({ preventScroll: true });
 
     const nextActiveElement = document.activeElement;
-    const slideshowAria = officeMessage(
-      resolveOfficeMessages(),
-      'presentation.editor.slideshowAria',
-    );
     const slideshowOpen = Boolean(
       document.querySelector(
         `[role="dialog"][aria-label="${CSS.escape(slideshowAria)}"]`,

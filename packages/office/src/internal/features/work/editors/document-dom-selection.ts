@@ -8,13 +8,14 @@ import { TextSelection } from '@tiptap/pm/state';
  */
 export function synchronizeDocumentEditorSelectionFromDom(
   editor: Editor,
+  includeTextCaret = false,
 ): boolean {
   if (editor.isDestroyed) return false;
   const { view } = editor;
   const domSelection = view.dom.ownerDocument.getSelection();
   if (
     !domSelection ||
-    domSelection.isCollapsed ||
+    (domSelection.isCollapsed && (!includeTextCaret || domSelection.anchorNode?.nodeType !== Node.TEXT_NODE)) ||
     domSelection.rangeCount !== 1
   ) {
     return false;
@@ -31,19 +32,19 @@ export function synchronizeDocumentEditorSelectionFromDom(
   let to: number;
   try {
     from = view.posAtDOM(range.startContainer, range.startOffset, 1);
-    to = view.posAtDOM(range.endContainer, range.endOffset, -1);
+    to = range.collapsed ? from : view.posAtDOM(range.endContainer, range.endOffset, -1);
   } catch {
     return false;
   }
   const maximum = editor.state.doc.content.size;
-  if (from < 0 || to <= from || to > maximum) return false;
+  if (from < 0 || to < from || to > maximum || (to === from && !range.collapsed)) return false;
 
   const nextSelection = TextSelection.between(
     editor.state.doc.resolve(from),
     editor.state.doc.resolve(to),
     1,
   );
-  if (nextSelection.empty || nextSelection.eq(editor.state.selection)) {
+  if (nextSelection.empty !== range.collapsed || nextSelection.eq(editor.state.selection)) {
     return false;
   }
   view.dispatch(

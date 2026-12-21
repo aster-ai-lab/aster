@@ -1,3 +1,4 @@
+import { resolveOfficeMessages, type OfficeMessageCatalog } from '../../i18n/office-locale';
 import type { WorkAgentProposalTarget } from './work-agent-proposal';
 import {
   chartSeriesErrorBarContext,
@@ -47,56 +48,62 @@ export function presentationAgentSelection(
   slideIndex: number,
   slideCount: number,
   element?: WorkSlideElement | null,
+  messages = resolveOfficeMessages(),
 ): string {
   const heading = [
-    `幻灯片 ${slideIndex + 1} / ${slideCount}`,
-    `名称：${slide.name}`,
-    `背景：${slide.background}`,
+    `${messages['agent.slide']} ${slideIndex + 1} / ${slideCount}`,
+    `${messages['agent.name']}: ${slide.name}`,
+    `${messages['agent.background']}: ${slide.background}`,
   ];
   if (element) {
     return [
       ...heading,
       '',
-      `当前选择：${slideElementLabel(element)}`,
-      `位置：x ${formatPercent(element.x)}，y ${formatPercent(element.y)}，宽 ${formatPercent(
+      `${messages['agent.selection']}: ${slideElementLabel(element, messages)}`,
+      `${messages['agent.position']}: x ${formatPercent(element.x)}, y ${formatPercent(element.y)}, w ${formatPercent(
         element.width,
-      )}，高 ${formatPercent(element.height)}`,
-      ...slideElementDetails(element),
-      ...(slide.notes?.trim() ? ['', `演讲者备注：${slide.notes.trim()}`] : []),
+      )}, h ${formatPercent(element.height)}`,
+      ...slideElementDetails(element, messages),
+      ...(slide.notes?.trim() ? ['', `${messages['agent.notesLabel']}: ${slide.notes.trim()}`] : []),
     ].join('\n');
   }
 
   const elements = slide.elements.flatMap((candidate, index) => [
-    `元素 ${index + 1}（${slideElementLabel(candidate)}）`,
-    ...slideElementDetails(candidate).map((line) => `  ${line}`),
+    `${messages['agent.object']} ${index + 1} (${slideElementLabel(candidate, messages)})`,
+    ...slideElementDetails(candidate, messages).map((line) => `  ${line}`),
   ]);
   return [
     ...heading,
     '',
-    '整页内容：',
-    ...(elements.length ? elements : ['（空白幻灯片）']),
-    ...(slide.notes?.trim() ? ['', `演讲者备注：${slide.notes.trim()}`] : []),
+    messages['agent.content'],
+    ...(elements.length ? elements : [messages['agent.empty']]),
+    ...(slide.notes?.trim() ? ['', `${messages['agent.notesLabel']}: ${slide.notes.trim()}`] : []),
   ].join('\n');
 }
 
 export function presentationAgentProposalTargets(
   slide: WorkSlide,
   element?: WorkSlideElement | null,
+  messages = resolveOfficeMessages(),
 ): WorkAgentProposalTarget[] {
   const candidates = element ? [element] : slide.elements;
   return candidates.flatMap((candidate, elementIndex) => {
     const label = element
-      ? slideElementLabel(candidate)
-      : `元素 ${elementIndex + 1} · ${slideElementLabel(candidate)}`;
+      ? slideElementLabel(candidate, messages)
+      : `${messages['agent.object']} ${elementIndex + 1} · ${slideElementLabel(candidate, messages)}`;
     if (candidate.table) {
       return candidate.table.rows.flatMap((row, rowIndex) =>
         row.map((cell, columnIndex) => ({
           id: `table:${candidate.id}:${rowIndex}:${columnIndex}`,
-          label: `${label} · 单元格 ${rowIndex + 1},${columnIndex + 1}`,
+          label: `${label} · ${messages['agent.cell']} ${rowIndex + 1},${columnIndex + 1}`,
           before: cell,
         })),
       );
     }
+    // Multi-run formatted text boxes cannot preserve per-run formatting across
+    // whole-element plain text replacement and are rejected by apply; keep them
+    // in read-only slide context rather than advertising an unapplicable target.
+    if ((candidate.textRuns?.length ?? 0) > 1) return [];
     const text = presentationElementText(candidate);
     return text
       ? [
@@ -112,10 +119,11 @@ export function presentationAgentProposalTargets(
 
 export function presentationNotesProposalTarget(
   slide: WorkSlide,
+  messages = resolveOfficeMessages(),
 ): WorkAgentProposalTarget {
   return {
     id: 'notes',
-    label: `${slide.name} · 演讲者备注`,
+    label: `${slide.name} · ${messages['agent.notesLabel']}`,
     before: slide.notes ?? '',
   };
 }
@@ -124,19 +132,19 @@ export function presentationElementText(element: WorkSlideElement): string {
   return element.textRuns?.map((run) => run.text).join('') || element.text;
 }
 
-function slideElementDetails(element: WorkSlideElement): string[] {
+function slideElementDetails(element: WorkSlideElement, messages: OfficeMessageCatalog): string[] {
   const lines: string[] = [];
   const text = presentationElementText(element);
-  if (text.trim()) lines.push(`文本：${text.trim()}`);
+  if (text.trim()) lines.push(`${messages['agent.text']}: ${text.trim()}`);
   if (element.table?.rows.length) {
     lines.push(
-      '表格：',
+      messages['agent.table'],
       ...element.table.rows.map((row) => row.map(normalizeValue).join('\t')),
     );
   }
   if (element.chart) {
     lines.push(
-      `图表：${element.chart.title || '无标题'}（${presentationChartTypeLabel(element.chart.type)}）`,
+      `${messages['agent.chartLabel']}: ${element.chart.title || '无标题'}（${presentationChartTypeLabel(element.chart.type)}）`,
       `${presentationChartUsesNumericXAxis(element.chart.type) ? 'X 值' : '分类'}：${element.chart.categories
         .map(normalizeValue)
         .join('，')}`,
@@ -167,11 +175,11 @@ function slideElementDetails(element: WorkSlideElement): string[] {
         : []),
     );
   }
-  if (element.image) lines.push(`图片：${element.image.name}`);
+  if (element.image) lines.push(`${messages['agent.image']}: ${element.image.name}`);
   if (element.altText?.trim())
-    lines.push(`替代文本：${element.altText.trim()}`);
-  if (element.href?.trim()) lines.push(`链接：${element.href.trim()}`);
-  if (!lines.length) lines.push('（无文本内容）');
+    lines.push(`${messages['agent.alt']}: ${element.altText.trim()}`);
+  if (element.href?.trim()) lines.push(`${messages['agent.link']}: ${element.href.trim()}`);
+  if (!lines.length) lines.push(messages['agent.noText']);
   return lines;
 }
 
@@ -311,13 +319,13 @@ function presentationChartAxisDescription(
   return parts.length ? `${label}（${parts.join('，')}）` : '';
 }
 
-function slideElementLabel(element: WorkSlideElement): string {
-  if (element.type === 'text') return '文本框';
-  if (element.type === 'shape') return '形状';
-  if (element.type === 'image') return '图片';
-  if (element.type === 'table') return '表格';
-  if (element.type === 'chart') return '图表';
-  return '线条';
+function slideElementLabel(element: WorkSlideElement, messages: OfficeMessageCatalog): string {
+  if (element.type === 'text') return messages['agent.text'];
+  if (element.type === 'shape') return messages['agent.shape'];
+  if (element.type === 'image') return messages['agent.image'];
+  if (element.type === 'table') return messages['agent.table'];
+  if (element.type === 'chart') return messages['agent.chartLabel'];
+  return messages['agent.line'];
 }
 
 function formatPercent(value: number): string {

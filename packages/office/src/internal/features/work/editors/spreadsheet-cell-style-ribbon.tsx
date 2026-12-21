@@ -12,7 +12,7 @@ import {
   spreadsheetCellStyleGroups,
   spreadsheetCellStylePreset,
 } from './spreadsheet-cell-style';
-import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -37,11 +37,11 @@ export function SpreadsheetCellStyleRibbon({
   const firstEnabledIndex = enabled.findIndex(Boolean);
   const currentIndex = definitions.findIndex(({ id }) => id === current);
   const focusIndex = enabled[currentIndex] ? currentIndex : firstEnabledIndex;
-  const definition = spreadsheetCommandCatalog.cellStyles;
+  const label = spreadsheetCommandLabel('cellStyles', messages);
 
   return (
     <Popover
-      label={definition.label}
+      label={label}
       panelLabel={officeMessage(messages, 'spreadsheet.cellStyle.panel')}
       panelRole="menu"
       portal
@@ -63,14 +63,14 @@ export function SpreadsheetCellStyleRibbon({
           title={
             currentDefinition
               ? officeMessage(messages, 'spreadsheet.cellStyle.currentTitle', {
-                  label: definition.label,
+                  label,
                   current: currentDefinition.label,
                 })
-              : definition.label
+              : label
           }
         >
           <SwatchBook size={19} aria-hidden="true" />
-          <span>{definition.label}</span>
+          <span>{label}</span>
         </button>
       )}
     >

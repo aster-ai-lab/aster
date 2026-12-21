@@ -474,6 +474,7 @@ export const presentationUiMessagesZhCN = {
   'presentation.workspace.slideMeta': '幻灯片 {current} / {total}',
   'presentation.workspace.notesLabel': '演讲者备注',
   'presentation.workspace.notesAria': '演讲者备注',
+  'presentation.workspace.textOverflow': '文本超出文本框',
   'presentation.workspace.notesPlaceholder': '添加演讲者备注',
   'presentation.workspace.selectedOneGroup': '已选择 1 组，共 {count} 个对象',
   'presentation.workspace.selectedObjects': '已选择 {count} 个对象',

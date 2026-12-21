@@ -14,6 +14,7 @@ import { officeMessage } from '../../../i18n/office-locale';
 import { moveOfficeMenuFocus } from './office-menu-keyboard';
 import { useOfficeMessages } from './office-messages-context';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import { spreadsheetCommandLabel } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -40,38 +41,39 @@ export function SpreadsheetRowsAndColumnsMenu({
   can: SpreadsheetEditorCanCommands;
   commands: SpreadsheetEditorCommands;
 }) {
+  const messages = useOfficeMessages();
   const items: readonly RowsAndColumnsItem[] = [
     {
       id: spreadsheetCommandCatalog.insertRowsAbove.id,
-      label: spreadsheetCommandCatalog.insertRowsAbove.label,
+      label: spreadsheetCommandLabel('insertRowsAbove', messages),
       icon: <BetweenHorizontalStart size={16} />,
       disabled: !can.insertSelectedStructure('row', 'before'),
       execute: () => commands.insertSelectedStructure('row', 'before'),
     },
     {
       id: spreadsheetCommandCatalog.insertRowsBelow.id,
-      label: spreadsheetCommandCatalog.insertRowsBelow.label,
+      label: spreadsheetCommandLabel('insertRowsBelow', messages),
       icon: <BetweenHorizontalEnd size={16} />,
       disabled: !can.insertSelectedStructure('row', 'after'),
       execute: () => commands.insertSelectedStructure('row', 'after'),
     },
     {
       id: spreadsheetCommandCatalog.insertColumnsLeft.id,
-      label: spreadsheetCommandCatalog.insertColumnsLeft.label,
+      label: spreadsheetCommandLabel('insertColumnsLeft', messages),
       icon: <BetweenVerticalStart size={16} />,
       disabled: !can.insertSelectedStructure('column', 'before'),
       execute: () => commands.insertSelectedStructure('column', 'before'),
     },
     {
       id: spreadsheetCommandCatalog.insertColumnsRight.id,
-      label: spreadsheetCommandCatalog.insertColumnsRight.label,
+      label: spreadsheetCommandLabel('insertColumnsRight', messages),
       icon: <BetweenVerticalEnd size={16} />,
       disabled: !can.insertSelectedStructure('column', 'after'),
       execute: () => commands.insertSelectedStructure('column', 'after'),
     },
     {
       id: spreadsheetCommandCatalog.deleteRows.id,
-      label: spreadsheetCommandCatalog.deleteRows.label,
+      label: spreadsheetCommandLabel('deleteRows', messages),
       icon: <Rows3 size={16} />,
       danger: true,
       dividerBefore: true,
@@ -80,7 +82,7 @@ export function SpreadsheetRowsAndColumnsMenu({
     },
     {
       id: spreadsheetCommandCatalog.deleteColumns.id,
-      label: spreadsheetCommandCatalog.deleteColumns.label,
+      label: spreadsheetCommandLabel('deleteColumns', messages),
       icon: <Columns3 size={16} />,
       danger: true,
       disabled: !can.deleteSelectedStructure('column'),
@@ -88,7 +90,7 @@ export function SpreadsheetRowsAndColumnsMenu({
     },
     {
       id: spreadsheetCommandCatalog.hideRows.id,
-      label: spreadsheetCommandCatalog.hideRows.label,
+      label: spreadsheetCommandLabel('hideRows', messages),
       icon: <EyeOff size={16} />,
       dividerBefore: true,
       disabled: !can.setSelectedStructureHidden('row', true),
@@ -97,7 +99,7 @@ export function SpreadsheetRowsAndColumnsMenu({
     },
     {
       id: spreadsheetCommandCatalog.hideColumns.id,
-      label: spreadsheetCommandCatalog.hideColumns.label,
+      label: spreadsheetCommandLabel('hideColumns', messages),
       icon: <EyeOff size={16} />,
       disabled: !can.setSelectedStructureHidden('column', true),
       execute: () => commands.setSelectedStructureHidden('column', true),
@@ -105,7 +107,7 @@ export function SpreadsheetRowsAndColumnsMenu({
     },
     {
       id: spreadsheetCommandCatalog.unhideRows.id,
-      label: spreadsheetCommandCatalog.unhideRows.label,
+      label: spreadsheetCommandLabel('unhideRows', messages),
       icon: <Eye size={16} />,
       disabled: !can.setSelectedStructureHidden('row', false),
       execute: () => commands.setSelectedStructureHidden('row', false),
@@ -113,7 +115,7 @@ export function SpreadsheetRowsAndColumnsMenu({
     },
     {
       id: spreadsheetCommandCatalog.unhideColumns.id,
-      label: spreadsheetCommandCatalog.unhideColumns.label,
+      label: spreadsheetCommandLabel('unhideColumns', messages),
       icon: <Eye size={16} />,
       disabled: !can.setSelectedStructureHidden('column', false),
       execute: () => commands.setSelectedStructureHidden('column', false),
@@ -121,7 +123,6 @@ export function SpreadsheetRowsAndColumnsMenu({
     },
   ];
   const disabled = items.every((item) => item.disabled);
-  const messages = useOfficeMessages();
 
   return (
     <Popover

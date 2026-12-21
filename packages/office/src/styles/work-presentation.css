@@ -12,6 +12,10 @@
   background: var(--aster-bg);
 }
 
+.aster-office[data-theme="dark"] .work-presentation-editor {
+  --work-office-accent: #f28b66;
+}
+
 .work-presentation-workspace {
   position: relative;
   display: flex;

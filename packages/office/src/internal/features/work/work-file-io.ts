@@ -16,6 +16,7 @@ import {
 } from './work-ooxml-archive-guard';
 import type { WorkPresentationExportOptions } from './work-presentation-file-io';
 import {
+  forgetWorkSourceBlob,
   moveWorkSourceBlob,
   readWorkSourceBlob,
   rememberWorkSourceBlob,
@@ -79,14 +80,19 @@ export async function importWorkFile(
   } else {
     artifact = await importPdf(source.file);
   }
-  if (reservedArtifactId && reservedArtifactId !== artifact.id) {
-    moveWorkSourceBlob(artifact.id, reservedArtifactId);
-    artifact.id = reservedArtifactId;
+  try {
+    if (reservedArtifactId && reservedArtifactId !== artifact.id) {
+      moveWorkSourceBlob(artifact.id, reservedArtifactId);
+      artifact.id = reservedArtifactId;
+    }
+    controller.report('analyzing', 1);
+    controller.report('finalizing', 0);
+    controller.complete();
+    return artifact;
+  } catch (error) {
+    forgetWorkSourceBlob(artifact.id);
+    throw error;
   }
-  controller.report('analyzing', 1);
-  controller.report('finalizing', 0);
-  controller.complete();
-  return artifact;
 }
 
 function normalizedReservedArtifactId(value: unknown): string | null {

@@ -228,9 +228,29 @@ export function WorkOfficeRibbon<T extends string>({
       }
       setTemporarilyExpanded(false);
     };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        (event.target instanceof Element &&
+          event.target.closest('[data-office-escape-consumer="true"]')) ||
+        document.querySelector(
+          '.ds-dialog-backdrop, .ds-popover.open, [role="menu"], [role="listbox"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setTemporarilyExpanded(false);
+    };
     document.addEventListener('pointerdown', closeTemporaryPanel, true);
-    return () =>
+    document.addEventListener('keydown', closeOnEscape, true);
+    return () => {
       document.removeEventListener('pointerdown', closeTemporaryPanel, true);
+      document.removeEventListener('keydown', closeOnEscape, true);
+    };
   }, [collapsed, temporarilyExpanded]);
 
   useEffect(() => {

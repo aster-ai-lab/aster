@@ -27,6 +27,10 @@ import type { SpreadsheetAutoSumFunction } from './spreadsheet-auto-sum';
 import type { SpreadsheetCellClearMode } from './spreadsheet-cell-clear';
 import type { SpreadsheetCellFillDirection } from './spreadsheet-cell-fill';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import {
+  spreadsheetCommandLabel,
+  spreadsheetCommandTitleWithShortcut,
+} from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -71,7 +75,7 @@ function SpreadsheetFindAndSelectMenu({
   const goToDisabled = !can.openGoTo();
   return (
     <Popover
-      label={spreadsheetCommandCatalog.findAndSelect.label}
+      label={spreadsheetCommandLabel('findAndSelect', messages)}
       panelLabel={officeMessage(messages, 'spreadsheet.ribbon.findSelectPanel')}
       panelRole="menu"
       portal
@@ -86,12 +90,12 @@ function SpreadsheetFindAndSelectMenu({
           className={`with-label work-spreadsheet-ribbon-menu-trigger${findOpen || open ? ' active' : ''}`}
           title={
             findOpen
-              ? officeMessage(messages, 'spreadsheet.ribbon.findOpenTitle', { label: spreadsheetCommandCatalog.findAndSelect.label })
-              : spreadsheetCommandCatalog.findAndSelect.label
+              ? officeMessage(messages, 'spreadsheet.ribbon.findOpenTitle', { label: spreadsheetCommandLabel('findAndSelect', messages) })
+              : spreadsheetCommandLabel('findAndSelect', messages)
           }
         >
           <Search size={19} />
-          <span>{spreadsheetCommandCatalog.findAndSelect.label}</span>
+          <span>{spreadsheetCommandLabel('findAndSelect', messages)}</span>
         </button>
       )}
     >
@@ -101,7 +105,7 @@ function SpreadsheetFindAndSelectMenu({
             type="button"
             role="menuitem"
             tabIndex={-1}
-            aria-label={spreadsheetCommandCatalog.find.label}
+            aria-label={spreadsheetCommandLabel('find', messages)}
             aria-keyshortcuts={spreadsheetCommandCatalog.find.shortcut.aria}
             disabled={findDisabled}
             onClick={() => {
@@ -112,14 +116,14 @@ function SpreadsheetFindAndSelectMenu({
             <span className="work-spreadsheet-ribbon-menu-item-icon">
               <Search size={16} />
             </span>
-            <span>{spreadsheetCommandCatalog.find.label}</span>
+            <span>{spreadsheetCommandLabel('find', messages)}</span>
             <kbd>{spreadsheetCommandCatalog.find.shortcut.label}</kbd>
           </button>
           <button
             type="button"
             role="menuitem"
             tabIndex={-1}
-            aria-label={spreadsheetCommandCatalog.goTo.label}
+            aria-label={spreadsheetCommandLabel('goTo', messages)}
             aria-keyshortcuts={spreadsheetCommandCatalog.goTo.shortcut.aria}
             disabled={goToDisabled}
             onClick={() => {
@@ -130,7 +134,7 @@ function SpreadsheetFindAndSelectMenu({
             <span className="work-spreadsheet-ribbon-menu-item-icon">
               <LocateFixed size={16} />
             </span>
-            <span>{spreadsheetCommandCatalog.goTo.label}</span>
+            <span>{spreadsheetCommandLabel('goTo', messages)}</span>
             <kbd>{spreadsheetCommandCatalog.goTo.shortcut.label}</kbd>
           </button>
         </>
@@ -156,31 +160,31 @@ function SpreadsheetClearMenu({
     {
       mode: 'all',
       id: spreadsheetCommandCatalog.clearAll.id,
-      label: spreadsheetCommandCatalog.clearAll.label,
+      label: spreadsheetCommandLabel('clearAll', messages),
       icon: <Trash2 size={16} />,
     },
     {
       mode: 'formats',
       id: spreadsheetCommandCatalog.clearFormats.id,
-      label: spreadsheetCommandCatalog.clearFormats.label,
+      label: spreadsheetCommandLabel('clearFormats', messages),
       icon: <Paintbrush size={16} />,
     },
     {
       mode: 'contents',
       id: spreadsheetCommandCatalog.clearContents.id,
-      label: spreadsheetCommandCatalog.clearContents.label,
+      label: spreadsheetCommandLabel('clearContents', messages),
       icon: <FileX2 size={16} />,
     },
     {
       mode: 'comments',
       id: spreadsheetCommandCatalog.clearComments.id,
-      label: spreadsheetCommandCatalog.clearComments.label,
+      label: spreadsheetCommandLabel('clearComments', messages),
       icon: <MessageSquareX size={16} />,
     },
     {
       mode: 'hyperlinks',
       id: spreadsheetCommandCatalog.clearHyperlinks.id,
-      label: spreadsheetCommandCatalog.clearHyperlinks.label,
+      label: spreadsheetCommandLabel('clearHyperlinks', messages),
       icon: <Link2Off size={16} />,
     },
   ];
@@ -255,32 +259,32 @@ function SpreadsheetAutoSumMenu({
     {
       functionName: 'sum',
       id: spreadsheetCommandCatalog.autoSum.id,
-      label: spreadsheetCommandCatalog.autoSum.label,
+      label: spreadsheetCommandLabel('autoSum', messages),
       icon: <Sigma size={16} />,
       shortcut: spreadsheetCommandCatalog.autoSum.shortcut.aria,
     },
     {
       functionName: 'average',
       id: spreadsheetCommandCatalog.autoAverage.id,
-      label: spreadsheetCommandCatalog.autoAverage.label,
+      label: spreadsheetCommandLabel('autoAverage', messages),
       icon: <Calculator size={16} />,
     },
     {
       functionName: 'count',
       id: spreadsheetCommandCatalog.autoCount.id,
-      label: spreadsheetCommandCatalog.autoCount.label,
+      label: spreadsheetCommandLabel('autoCount', messages),
       icon: <Hash size={16} />,
     },
     {
       functionName: 'max',
       id: spreadsheetCommandCatalog.autoMaximum.id,
-      label: spreadsheetCommandCatalog.autoMaximum.label,
+      label: spreadsheetCommandLabel('autoMaximum', messages),
       icon: <ArrowUp size={16} />,
     },
     {
       functionName: 'min',
       id: spreadsheetCommandCatalog.autoMinimum.id,
-      label: spreadsheetCommandCatalog.autoMinimum.label,
+      label: spreadsheetCommandLabel('autoMinimum', messages),
       icon: <ArrowDown size={16} />,
     },
   ];
@@ -302,14 +306,14 @@ function SpreadsheetAutoSumMenu({
           <button
             type="button"
             className="with-label work-spreadsheet-ribbon-split-primary"
-            aria-label={spreadsheetCommandCatalog.autoSum.label}
+            aria-label={spreadsheetCommandLabel('autoSum', messages)}
             aria-keyshortcuts={spreadsheetCommandCatalog.autoSum.shortcut.aria}
-            title={`${spreadsheetCommandCatalog.autoSum.label}（${spreadsheetCommandCatalog.autoSum.shortcut.label}）`}
+            title={spreadsheetCommandTitleWithShortcut('autoSum', messages)}
             disabled={primaryDisabled}
             onClick={() => commands.applyAutoSum('sum')}
           >
             <Sigma size={19} />
-            <span>{spreadsheetCommandCatalog.autoSum.label}</span>
+            <span>{spreadsheetCommandLabel('autoSum', messages)}</span>
           </button>
           <button
             {...triggerProps}
@@ -364,27 +368,27 @@ function SpreadsheetFillMenu({
     {
       direction: 'down',
       id: spreadsheetCommandCatalog.fillDown.id,
-      label: spreadsheetCommandCatalog.fillDown.label,
+      label: spreadsheetCommandLabel('fillDown', messages),
       icon: <ArrowDownToLine size={16} />,
       shortcut: spreadsheetCommandCatalog.fillDown.shortcut.aria,
     },
     {
       direction: 'right',
       id: spreadsheetCommandCatalog.fillRight.id,
-      label: spreadsheetCommandCatalog.fillRight.label,
+      label: spreadsheetCommandLabel('fillRight', messages),
       icon: <ArrowRightToLine size={16} />,
       shortcut: spreadsheetCommandCatalog.fillRight.shortcut.aria,
     },
     {
       direction: 'up',
       id: spreadsheetCommandCatalog.fillUp.id,
-      label: spreadsheetCommandCatalog.fillUp.label,
+      label: spreadsheetCommandLabel('fillUp', messages),
       icon: <ArrowUpToLine size={16} />,
     },
     {
       direction: 'left',
       id: spreadsheetCommandCatalog.fillLeft.id,
-      label: spreadsheetCommandCatalog.fillLeft.label,
+      label: spreadsheetCommandLabel('fillLeft', messages),
       icon: <ArrowLeftToLine size={16} />,
     },
   ];

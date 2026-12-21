@@ -81,6 +81,7 @@ function nodeIntegrityFeatures(node: ProseMirrorNode): number {
     case 'documentField':
       features |= DOCUMENT_INTEGRITY_FIELD;
       break;
+    case 'inlinePicture':
     case 'image':
       features |= DOCUMENT_INTEGRITY_IMAGE;
       break;

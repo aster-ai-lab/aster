@@ -104,6 +104,8 @@ interface ParsedText {
 export interface PptxImportResult {
   content: WorkPresentationContent;
   compatibility: WorkCompatibilityReport;
+  textTargets: Map<string, { part: string; index: number }>;
+  notesParts: Map<string, string>;
 }
 
 export async function importPptxPresentation(
@@ -155,6 +157,8 @@ export async function importPptxPresentation(
   if (!slideParts.length)
     throw new Error('The PPTX presentation does not contain any slides.');
 
+  const textTargets: PptxImportResult['textTargets'] = new Map();
+  const notesParts = new Map<string, string>();
   const slides: WorkSlide[] = [];
   for (const [index, slidePart] of slideParts.entries()) {
     slides.push(
@@ -169,6 +173,8 @@ export async function importPptxPresentation(
         issues,
         imageBudget,
         designs,
+        textTargets,
+        notesParts,
       ),
     );
   }
@@ -190,7 +196,15 @@ export async function importPptxPresentation(
   }
   addFontDiagnostics(slides, issues);
 
+  if (new Set(slideParts).size !== slideParts.length) {
+    textTargets.clear();
+    notesParts.clear();
+  }
+  // A shared notes part cannot be edited independently for just one slide.
+  if (new Set(notesParts.values()).size !== notesParts.size) notesParts.clear();
   return {
+    textTargets,
+    notesParts,
     content: {
       type: 'presentation',
       slides,
@@ -219,6 +233,8 @@ async function parseSlide(
   issues: WorkCompatibilityIssue[],
   imageBudget: { bytes: number },
   designs: PptxDesignRegistry,
+  textTargets: PptxImportResult['textTargets'],
+  notesParts: PptxImportResult['notesParts'],
 ): Promise<WorkSlide> {
   const document = await archive.xml(slidePart);
   const relationships = await archive.relationships(slidePart);
@@ -249,8 +265,17 @@ async function parseSlide(
   );
   const elements: WorkSlideElement[] = [];
   const shapeTree = firstDescendant(document, 'spTree');
-  for (const child of shapeTree ? directChildren(shapeTree) : []) {
-    elements.push(...(await parseSlideNode(child, context)));
+  const children = shapeTree ? directChildren(shapeTree) : [];
+  for (const [index, child] of children.entries()) {
+    const parsed = await parseSlideNode(child, context);
+    if (
+      parsed.length === 1 &&
+      ((child.localName === 'sp' && parsed[0].type === 'text') ||
+        (child.localName === 'graphicFrame' && parsed[0].type === 'table'))
+    ) {
+      textTargets.set(parsed[0].id, { part: slidePart, index });
+    }
+    elements.push(...parsed);
   }
   const resolvedElements = inheritPptxPlaceholderStyles(
     elements,
@@ -361,8 +386,15 @@ async function parseSlide(
   }
 
   const slideBackground = readPptxBackground(document, theme);
+  const id = createWorkId('slide');
+  const notes = Array.from(relationships.values()).filter(
+    (item) => item.type.endsWith('/notesSlide') && item.targetMode !== 'External',
+  );
+  if (notes.length === 1 && archive.has(notes[0].target)) {
+    notesParts.set(id, notes[0].target);
+  }
   return {
-    id: createWorkId('slide'),
+    id,
     name: readSlideName(document, slideNumber),
     layoutId: design.layout?.id,
     background:
@@ -373,7 +405,7 @@ async function parseSlide(
     useLayoutBackground: !slideBackground,
     showMasterElements: pptxShowsMasterElements(document) ? undefined : false,
     elements: resolvedElements,
-    notes: await readSpeakerNotes(archive, relationships, context),
+    notes: await readSpeakerNotes(archive, notes[0]?.target, context),
     comments: commentResult.comments.length
       ? commentResult.comments
       : undefined,
@@ -1168,14 +1200,11 @@ function elementBox(
 
 async function readSpeakerNotes(
   archive: OoxmlPackage,
-  relationships: Map<string, OoxmlRelationship>,
+  part: string | undefined,
   context: PptxImportContext,
 ): Promise<string | undefined> {
-  const relationship = Array.from(relationships.values()).find((item) =>
-    item.type.endsWith('/notesSlide'),
-  );
-  if (!relationship || !archive.has(relationship.target)) return undefined;
-  const document = await archive.xml(relationship.target);
+  if (!part || !archive.has(part)) return undefined;
+  const document = await archive.xml(part);
   const bodies = descendants(document, 'sp')
     .filter(
       (shape) =>
@@ -1185,7 +1214,7 @@ async function readSpeakerNotes(
         ) === 'body',
     )
     .map((shape) =>
-      parseText(firstDescendant(shape, 'txBody'), context).text.trim(),
+      parseText(firstDescendant(shape, 'txBody'), context).text,
     )
     .filter(Boolean);
   return bodies.join('\n\n') || undefined;

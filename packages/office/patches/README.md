@@ -1,5 +1,19 @@
 # Office dependency patches
 
+## ProseMirror keyboard selection, 1.42.6
+
+The focus handler schedules a selection repair after 20 ms. A keyboard
+selection can advance before the browser delivers its next selectionchange.
+Restoring the older editor range then shortens the selection. For a new,
+nonempty keyboard range since focus, flush the existing DOM observer so
+the view consumes the range first. Collapsed and pointer selections retain
+the original focus repair.
+
+The Bun patch covers src/input.ts and both distributed JS entry points.
+When updating the pinned view version, check the upstream focus handler
+and run the Desktop Office DOCX delayed selectionchange regression before
+retaining or removing this patch.
+
 ## EmbedPDF text focus, 2.14.3
 
 `embedpdf-free-text-focus.source.patch` changes the original FreeText and

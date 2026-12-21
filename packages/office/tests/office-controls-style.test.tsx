@@ -13,6 +13,9 @@ import { OfficeTextField, OfficeTextArea } from '../src/internal/features/work/e
 import { OfficeNumberField } from '../src/internal/features/work/editors/office-number-field';
 import { Tabs } from '../src/internal/design-system/primitives/navigation/tabs';
 import { WorkOfficeStatusBar, WorkOfficeZoomControls } from '../src/internal/features/work/editors/work-office-chrome';
+import { DocumentStatusBar } from '../src/internal/features/work/editors/document-status-bar';
+import { PresentationStatusBar } from '../src/internal/features/work/editors/presentation-status-bar';
+import { formatPresentationFontSize } from '../src/internal/features/work/editors/presentation-toolbar';
 import { PresentationSlideThumbnail } from '../src/internal/features/work/editors/presentation-slide-thumbnail';
 import { createWorkArtifact } from '../src/internal/features/work/work-templates';
 
@@ -30,6 +33,7 @@ beforeEach(() => {
     readFileSync(new URL('../src/styles/work-office-controls.css', import.meta.url), 'utf8'),
     readFileSync(new URL('../src/styles/work-office-chrome.css', import.meta.url), 'utf8'),
     readFileSync(new URL('../src/styles/work-editor.css', import.meta.url), 'utf8'),
+    readFileSync(new URL('../src/styles/work-editor-context-menu.css', import.meta.url), 'utf8'),
     readFileSync(new URL('../src/styles/work-spreadsheet-chrome.css', import.meta.url), 'utf8'),
     readFileSync(new URL('../src/styles/work-presentation.css', import.meta.url), 'utf8'),
     readFileSync(new URL('../src/styles/work-presentation-content.css', import.meta.url), 'utf8'),
@@ -252,5 +256,77 @@ describe('Office shared design roles', () => {
     expect(getComputedStyle(trigger).height).toBe('36px');
     expect(getComputedStyle(document.querySelector('.ds-dialog')!).borderRadius).toBe('12px');
     expect(getComputedStyle(document.querySelector('.ds-dialog-backdrop')!).backgroundColor).toBe('rgba(0, 0, 0, 0.2)');
+  });
+
+  it('mirrors dark semantic surfaces onto spec roles and context menus', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <OfficeSurface theme="dark">
+          <div className="work-presentation-object-list">
+            <button type="button" className="work-presentation-object-list-item" aria-selected="true">
+              Slide title
+            </button>
+          </div>
+          <div className="work-office-context-menu" role="menu">
+            <button type="button" className="is-ai-primary" role="menuitem">
+              Improve with AI
+            </button>
+          </div>
+        </OfficeSurface>,
+      ),
+    );
+    const selectedItem = document.querySelector<HTMLElement>('.work-presentation-object-list-item[aria-selected="true"]')!;
+    const menu = document.querySelector<HTMLElement>('.work-office-context-menu')!;
+    const primaryItem = menu.querySelector<HTMLElement>('button.is-ai-primary')!;
+    expect(getComputedStyle(selectedItem).backgroundColor).toBe('#282b35');
+    expect(getComputedStyle(menu).backgroundColor).toBe('#171820');
+    expect(getComputedStyle(primaryItem).color).toBe('#f2f3f5');
+  });
+
+  it('hides empty save status clouds and zero citations while formatting PPT font sizes cleanly', async () => {
+    const artifact = createWorkArtifact('strategy-deck');
+    if (artifact.content.type !== 'presentation') throw new Error('Expected presentation fixture');
+    await mountControls(
+      <>
+        <DocumentStatusBar
+          bibliographyCount={0}
+          citationCount={0}
+          currentPage={1}
+          pageCount={1}
+          saveStatus=""
+          sectionCount={1}
+          sectionIndex={0}
+          spellcheckEnabled
+          viewMode="page"
+          wordCount={12}
+          zoom={100}
+          onSpellcheckChange={() => {}}
+          onOpenWordCount={() => {}}
+          onViewModeChange={() => {}}
+          onZoomChange={() => {}}
+        />
+        <PresentationStatusBar
+          content={artifact.content}
+          selectedSlide={artifact.content.slides[0]}
+          viewMode="normal"
+          zoom={90}
+          saveStatus=""
+          onViewModeChange={() => {}}
+          onZoomChange={() => {}}
+        />
+        <button type="button" className="work-office-ribbon-ai-trigger">
+          AI
+        </button>
+      </>,
+    );
+    expect(document.querySelectorAll('.work-office-save-status')).toHaveLength(0);
+    expect(document.querySelector('.work-document-footer')?.textContent).not.toContain('citations');
+    expect(getComputedStyle(document.querySelector('.work-office-ribbon-ai-trigger')!).height).toBe('26px');
+    expect(formatPresentationFontSize(42.666666)).toBe('42.7');
+    expect(formatPresentationFontSize(24)).toBe('24');
+    expect(formatPresentationFontSize(18.04)).toBe('18');
   });
 });

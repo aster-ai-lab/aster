@@ -92,6 +92,24 @@ export function spreadsheetNumberFormatCode(
 
 const SPREADSHEET_NUMBER_FORMAT_SAMPLE_VALUE = 1234.56;
 
+export function formatSpreadsheetNumberValue(
+  formatCode: string | undefined,
+  value: number,
+): string | undefined {
+  const code = normalizedSpreadsheetNumberFormat(formatCode);
+  if (!code || code.toLocaleLowerCase() === 'general' || code === '@') {
+    return undefined;
+  }
+  try {
+    const formatted = update(code, value);
+    return formatted != null && String(formatted) !== ''
+      ? String(formatted)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function spreadsheetNumberFormatPreview(
   formatCode: string | undefined,
   cell?: Cell | null,

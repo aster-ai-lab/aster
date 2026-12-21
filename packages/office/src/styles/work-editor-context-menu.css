@@ -1,5 +1,5 @@
 .work-office-context-menu {
-  --work-office-menu-accent: #171717;
+  --work-office-menu-accent: var(--work-office-accent, var(--aster-ink));
 
   z-index: 2147483000;
   display: grid;
@@ -9,11 +9,11 @@
   max-height: calc(100vh - 16px);
   padding: 4px;
   overflow: auto;
-  border: 1px solid #ececec;
+  border: 1px solid var(--aster-overlay-border, var(--aster-line-strong));
   border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
-  color: #171717;
+  background: var(--aster-overlay-surface, var(--aster-panel));
+  box-shadow: var(--aster-shadow, 0 12px 32px rgb(0 0 0 / 12%));
+  color: var(--aster-ink);
   font-family: var(--aster-ui-font);
   font-size: 13px;
   line-height: 1.25;
@@ -28,7 +28,7 @@
 .work-office-context-menu > button {
   display: grid;
   width: 100%;
-  min-height: 36px;
+  min-height: 34px;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
@@ -37,29 +37,45 @@
   border-radius: 8px;
   outline: 0;
   background: transparent;
-  color: #3f3f3f;
+  color: var(--aster-body);
   cursor: pointer;
   font: inherit;
   font-size: 13px;
   text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .work-office-context-menu > button:hover:not(:disabled),
 .work-office-context-menu > button:focus-visible {
-  background: #f7f7f7;
-  color: #171717;
+  background: var(--aster-panel-soft);
+  color: var(--aster-ink);
   box-shadow: none;
 }
 
 .work-office-context-menu > button[aria-checked='true'],
 .work-office-context-menu > button[data-active='true'] {
-  background: #f2f3f5;
-  color: #171717;
+  background: var(--aster-panel-strong);
+  color: var(--aster-ink);
   font-weight: 500;
 }
 
+.work-office-context-menu > button.is-ai-primary {
+  color: var(--aster-ink);
+  font-weight: 500;
+}
+
+.work-office-context-menu > button.is-ai-primary > svg {
+  color: var(--aster-blue);
+}
+
+.work-office-context-menu > button.is-ai-primary:hover:not(:disabled),
+.work-office-context-menu > button.is-ai-primary:focus-visible {
+  background: color-mix(in srgb, var(--aster-blue) 12%, var(--aster-panel-soft));
+  color: var(--aster-ink);
+}
+
 .work-office-context-menu > button:focus-visible {
-  outline: 2px solid rgb(0 0 0 / 10%);
+  outline: 2px solid color-mix(in srgb, var(--aster-blue) 45%, transparent);
   outline-offset: -2px;
 }
 
@@ -69,7 +85,7 @@
 }
 
 .work-office-context-menu > button.danger {
-  color: #b42318;
+  color: var(--aster-red);
 }
 
 .work-office-context-menu > button > svg,
@@ -94,7 +110,7 @@
 
 .work-office-context-menu kbd {
   margin-left: 8px;
-  color: #8a8a8a;
+  color: var(--aster-muted);
   font: inherit;
   font-size: 12px;
   white-space: nowrap;
@@ -106,6 +122,15 @@
   margin: 4px 7px;
   border: 0;
   background: var(--aster-line);
+}
+
+.workspace-context-menu-group-label {
+  padding: 5px 10px 3px;
+  color: var(--aster-muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  user-select: none;
 }
 
 @media (max-width: 640px) {

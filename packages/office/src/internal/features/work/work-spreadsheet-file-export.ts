@@ -1,10 +1,11 @@
 import type { Cell, Sheet } from '@fortune-sheet/core';
 import type { CellObject, WorkSheet } from 'xlsx';
-import {
-  sparseArrayEntries,
-  sparseMatrixColumnCount,
-} from './spreadsheet-sparse';
+import { createOfficeKernelClient } from '../../kernel/office-kernel-client';
+import { cellWithCalculatedValue } from './editors/spreadsheet-calculation-model';
+import { prepareSpreadsheetKernelWorkbook } from './editors/spreadsheet-calculation-projection';
+import { sparseArrayEntries } from './spreadsheet-sparse';
 import { exportXlsxCellComment } from './work-spreadsheet-comments';
+import { effectiveSpreadsheetCalculationSettings } from './work-spreadsheet-formulas';
 import { refreshSpreadsheetPivotTables } from './work-spreadsheet-pivots';
 import type {
   WorkArtifact,
@@ -32,7 +33,10 @@ export async function createWorkSpreadsheetBlob(
 ): Promise<Blob> {
   if (artifact.content.type !== 'spreadsheet')
     throw new Error('当前文件不是表格。');
-  const content = refreshSpreadsheetPivotTables(artifact.content);
+  const content = await calculatedExportSnapshot(
+    refreshSpreadsheetPivotTables(artifact.content),
+    artifact.revision,
+  );
   const XLSX = await import('xlsx');
   if (format !== 'xlsx') {
     if (format !== 'csv' && format !== 'tsv')
@@ -54,7 +58,7 @@ export async function createWorkSpreadsheetBlob(
       end.r = Math.max(end.r, row);
       end.c = Math.max(end.c, column);
     }
-    // Editor grid dimensions include padding that does not belong in a text file.
+    // Delimited text excludes cells used only for layout or formatting.
     worksheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: end });
     return new Blob(
       [
@@ -80,7 +84,6 @@ export async function createWorkSpreadsheetBlob(
       XLSX,
       content.dateSystem,
     );
-    applySpreadsheetLayout(worksheet, sheet);
     XLSX.utils.book_append_sheet(
       workbook,
       worksheet,
@@ -114,6 +117,47 @@ export async function createWorkSpreadsheetBlob(
   });
 }
 
+// The canvas can already display new results while the immutable draft still
+// holds imported caches. Recalculate this exact snapshot without editing history.
+async function calculatedExportSnapshot(
+  content: WorkSpreadsheetContent,
+  revision: number,
+): Promise<WorkSpreadsheetContent> {
+  const settings = effectiveSpreadsheetCalculationSettings(content.calculation);
+  if (settings.mode === 'manual' || settings.iterativeCalculation) return content;
+  const { workbook } = prepareSpreadsheetKernelWorkbook(content);
+  if (!workbook) return content;
+
+  const client = createOfficeKernelClient(
+    new URL(/* webpackIgnore: true */ './office-kernel.wasm', import.meta.url).href,
+  );
+  try {
+    const result = await client.spreadsheetCalculation({
+      revision,
+      documentRevision: revision,
+      dateSystem: content.dateSystem,
+      sheets: workbook.sheets,
+    });
+    if (!result.cells.length) return content;
+    const sheets = content.sheets.map((sheet) => ({ ...sheet }));
+    const byId = new Map(sheets.map((sheet, index) => [sheet.id, index]));
+    for (const { sheetId, row, column, value } of result.cells) {
+      const index = byId.get(sheetId);
+      if (index === undefined) continue;
+      const original = content.sheets[index].data;
+      const cell = original?.[row]?.[column];
+      if (!original || !cell?.f) continue;
+      const sheet = sheets[index];
+      if (!sheet.data || sheet.data === original) sheet.data = original.slice();
+      if (sheet.data[row] === original[row]) sheet.data[row] = original[row].slice();
+      sheet.data[row][column] = cellWithCalculatedValue(cell, value);
+    }
+    return { ...content, sheets };
+  } finally {
+    client.dispose();
+  }
+}
+
 type SparseXlsxWorksheet = WorkSheet & { '!asterSparse'?: true };
 
 function createSparseXlsxWorksheet(
@@ -123,17 +167,11 @@ function createSparseXlsxWorksheet(
 ): SparseXlsxWorksheet {
   const data = sheet.data ?? [];
   const worksheet: SparseXlsxWorksheet = { '!asterSparse': true };
-  let rowCount = Math.max(1, sheet.row ?? 0, data.length);
-  let columnCount = Math.max(
-    1,
-    sheet.column ?? 0,
-    sparseMatrixColumnCount(data),
-  );
+  // The editor pads the grid to 40 × 12 even for a one-cell workbook.
+  const end = { r: 0, c: 0 };
   for (const [rowIndex, row] of sparseArrayEntries(data)) {
-    rowCount = Math.max(rowCount, rowIndex + 1);
     for (const [columnIndex, cell] of sparseArrayEntries(row)) {
       if (!cell) continue;
-      columnCount = Math.max(columnCount, columnIndex + 1);
       const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex });
       const style = xlsxCellStyle(cell);
       const comment = exportXlsxCellComment(cell.ps);
@@ -147,12 +185,12 @@ function createSparseXlsxWorksheet(
       if (comment) target.c = comment;
       if (hyperlink) target.l = { Target: xlsxHyperlinkTarget(hyperlink) };
       worksheet[address] = target;
+      end.r = Math.max(end.r, rowIndex);
+      end.c = Math.max(end.c, columnIndex);
     }
   }
-  worksheet['!ref'] = XLSX.utils.encode_range({
-    s: { r: 0, c: 0 },
-    e: { r: rowCount - 1, c: columnCount - 1 },
-  });
+  applySpreadsheetLayout(worksheet, sheet, end);
+  worksheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: end });
   return worksheet;
 }
 
@@ -229,9 +267,17 @@ function spreadsheetDateSerial(
   return civilDay + (civilDay >= 60 ? 1 : 0) + time;
 }
 
-function applySpreadsheetLayout(worksheet: WorkSheet, sheet: Sheet) {
+function applySpreadsheetLayout(
+  worksheet: WorkSheet,
+  sheet: Sheet,
+  end: { r: number; c: number },
+) {
   const merges = Object.values(sheet.config?.merge ?? {});
   if (merges.length) {
+    for (const merge of merges) {
+      end.r = Math.max(end.r, merge.r + merge.rs - 1);
+      end.c = Math.max(end.c, merge.c + merge.cs - 1);
+    }
     worksheet['!merges'] = merges.map((merge) => ({
       s: { r: merge.r, c: merge.c },
       e: { r: merge.r + merge.rs - 1, c: merge.c + merge.cs - 1 },
@@ -245,6 +291,7 @@ function applySpreadsheetLayout(worksheet: WorkSheet, sheet: Sheet) {
     worksheet['!cols'] = [];
     for (const value of columnIndexes) {
       const index = Number(value);
+      end.c = Math.max(end.c, index);
       worksheet['!cols'][index] = {
         wpx: sheet.config?.columnlen?.[value],
         hidden: value in (sheet.config?.colhidden ?? {}),
@@ -259,6 +306,7 @@ function applySpreadsheetLayout(worksheet: WorkSheet, sheet: Sheet) {
     worksheet['!rows'] = [];
     for (const value of rowIndexes) {
       const index = Number(value);
+      end.r = Math.max(end.r, index);
       worksheet['!rows'][index] = {
         hpx: sheet.config?.rowlen?.[value],
         hidden: value in (sheet.config?.rowhidden ?? {}),
@@ -266,6 +314,8 @@ function applySpreadsheetLayout(worksheet: WorkSheet, sheet: Sheet) {
     }
   }
   if (sheet.filter_select) {
+    end.r = Math.max(end.r, sheet.filter_select.row[1]);
+    end.c = Math.max(end.c, sheet.filter_select.column[1]);
     worksheet['!autofilter'] = {
       ref: encodeSpreadsheetRange(sheet.filter_select),
     };

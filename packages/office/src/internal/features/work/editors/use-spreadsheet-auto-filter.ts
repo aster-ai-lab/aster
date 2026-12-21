@@ -43,7 +43,8 @@ import {
   spreadsheetAutoFilterRankAction,
   spreadsheetAutoFilterTrigger,
 } from './spreadsheet-auto-filter-menu';
-import { officeMessage, resolveOfficeMessages } from '../../../i18n/office-locale';
+import { officeMessage } from '../../../i18n/office-locale';
+import { useOfficeMessages } from './office-messages-context';
 
 export interface UseSpreadsheetAutoFilterOptions {
   canvasRef: RefObject<HTMLElement | null>;
@@ -93,7 +94,7 @@ export function useSpreadsheetAutoFilter({
   sheetId,
   workbook = null,
 }: UseSpreadsheetAutoFilterOptions): SpreadsheetAutoFilterController {
-  const messages = resolveOfficeMessages();
+  const messages = useOfficeMessages();
   const contentRef = useRef(content);
   const editableRef = useRef(editable);
   const onChangeRef = useRef(onChange);
@@ -433,7 +434,7 @@ export function useSpreadsheetAutoFilter({
       }
       return handled;
     },
-    [commandsRef],
+    [commandsRef, messages],
   );
 
   const clearCondition = useCallback((): boolean => {
@@ -453,7 +454,7 @@ export function useSpreadsheetAutoFilter({
     }
     if (!handled) showToast(officeMessage(messages, 'spreadsheet.autoFilter.clearFailed'), 'error');
     return handled;
-  }, [commandsRef]);
+  }, [commandsRef, messages]);
 
   const selectionForChange = useCallback(
     () => (applyingConditionRef.current ? dialogSelectionRef.current : null),

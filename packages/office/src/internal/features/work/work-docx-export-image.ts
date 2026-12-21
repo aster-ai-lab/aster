@@ -31,10 +31,11 @@ export async function imageToDocx(
     const blob = await imageSourceBlob(source);
     const type = docxImageType(blob.type, source);
     if (!type) return new docx.TextRun(`[${alt}]`);
-    const dimensions =
-      element.width > 0 && element.height > 0
-        ? { width: element.width, height: element.height }
-        : await imageDimensions(blob);
+    const sized = element.width > 0 && element.height > 0;
+    const dimensions = sized
+      ? { width: element.width, height: element.height }
+      : await imageDimensions(blob);
+    const minimum = sized ? 1 : 24;
     const maximumWidth = 520;
     const scale = Math.min(1, maximumWidth / Math.max(1, dimensions.width));
     const cropMarker = cropPatches?.marker(
@@ -55,8 +56,8 @@ export async function imageToDocx(
       type,
       data: await blob.arrayBuffer(),
       transformation: {
-        width: Math.max(24, Math.round(dimensions.width * scale)),
-        height: Math.max(24, Math.round(dimensions.height * scale)),
+        width: Math.max(minimum, Math.round(dimensions.width * scale)),
+        height: Math.max(minimum, Math.round(dimensions.height * scale)),
       },
       altText: {
         name: `${alt}${cropMarker ?? ''}${wrapMarker ?? ''}${layerMarker ?? ''}${identity?.marker ?? ''}${transformMarker ?? ''}`,

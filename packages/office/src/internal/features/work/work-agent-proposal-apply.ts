@@ -6,6 +6,7 @@ import type {
 import { presentationElementText } from './work-presentation-agent-context';
 import type {
   WorkPresentationContent,
+  WorkSlide,
   WorkSlideElement,
 } from './work-types';
 
@@ -20,12 +21,22 @@ export function applyPresentationAgentProposalChanges(
   content: WorkPresentationContent,
   slideId: string,
   changes: readonly WorkAgentProposalChange[],
+  source?: WorkSlide,
 ): WorkAgentProposalApplyOutcome<WorkPresentationContent> {
   const slideIndex = content.slides.findIndex((slide) => slide.id === slideId);
   if (slideIndex < 0)
     return failedOutcome(content, changes, '目标幻灯片已不存在。');
 
   const originalSlide = content.slides[slideIndex];
+  // History clones even unchanged elements when a note is edited.
+  const changed = (element: WorkSlideElement) => {
+    if (!source) return false;
+    const previous = source.elements.find((item) => item.id === element.id);
+    return (
+      previous !== element &&
+      JSON.stringify(previous) !== JSON.stringify(element)
+    );
+  };
   const nextSlide = { ...originalSlide, elements: [...originalSlide.elements] };
   const clonedElements = new Set<number>();
   const appliedTargetIds: string[] = [];
@@ -59,13 +70,20 @@ export function applyPresentationAgentProposalChanges(
         continue;
       }
       const element = nextSlide.elements[elementIndex];
-      if (presentationElementText(element) !== change.before) {
+      if (
+        changed(element) ||
+        (element.textRuns?.length ?? 0) > 1 ||
+        presentationElementText(element) !== change.before
+      ) {
         conflicts.push(conflict(change, '元素文本在建议生成后已发生变化。'));
         continue;
       }
       Object.assign(mutableElement(elementIndex), {
         text: change.after,
-        textRuns: undefined,
+        textRuns: element.textRuns?.map((run) => ({
+          ...run,
+          text: change.after,
+        })),
       });
       appliedTargetIds.push(change.id);
       continue;
@@ -83,25 +101,27 @@ export function applyPresentationAgentProposalChanges(
       (element) => element.id === elementId,
     );
     const element = elementIndex >= 0 ? nextSlide.elements[elementIndex] : null;
-    const current = element?.table?.rows[row]?.[column];
-    if (current === undefined) {
+    const table = element?.table;
+    const current = table?.rows[row]?.[column];
+    if (!table || current === undefined) {
       conflicts.push(conflict(change, '目标表格单元格已不存在。'));
       continue;
     }
-    if (current !== change.before) {
+    const firstEdit = table === originalSlide.elements[elementIndex].table;
+    if (current !== change.before || (firstEdit && changed(originalSlide.elements[elementIndex]))) {
       conflicts.push(conflict(change, '表格单元格在建议生成后已发生变化。'));
       continue;
     }
     const nextElement = mutableElement(elementIndex);
-    const rows =
-      nextElement.table?.rows.map((candidate) => [...candidate]) ?? [];
+    // Only the first cell needs an independent copy of the table.
+    const rows = firstEdit ? table.rows.map((candidate) => [...candidate]) : table.rows;
     rows[row][column] = change.after;
-    nextElement.table = { ...nextElement.table!, rows };
+    if (firstEdit) nextElement.table = { ...table, rows };
     appliedTargetIds.push(change.id);
   }
 
-  if (!appliedTargetIds.length)
-    return { content, result: { appliedTargetIds, conflicts } };
+  if (conflicts.length || !appliedTargetIds.length)
+    return { content, result: { appliedTargetIds: [], conflicts } };
   const slides = [...content.slides];
   slides[slideIndex] = nextSlide;
   return {

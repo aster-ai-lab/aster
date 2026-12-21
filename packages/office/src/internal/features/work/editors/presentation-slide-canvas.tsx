@@ -1,7 +1,4 @@
-import {
-  officeMessage,
-  resolveOfficeMessages,
-} from '../../../i18n/office-locale';
+import { officeMessage } from '../../../i18n/office-locale';
 import {
   presentationSlideView,
   presentationSlideViewFromDesign,
@@ -19,6 +16,7 @@ import type {
   WorkSlideElement,
 } from '../work-types';
 import { OfficeTextArea } from './office-controls';
+import { useOfficeMessages } from './office-messages-context';
 import { SlideChart } from './presentation-chart-canvas';
 
 export function SlideCanvas({
@@ -88,6 +86,7 @@ export function SlideElementPreview({
   origin: 'inherited' | 'slide';
   showPlaceholder?: boolean;
 }) {
+  const messages = useOfficeMessages();
   const hasRichText = element.textRuns?.some((run) => run.text.length > 0);
   return (
     <span
@@ -130,7 +129,7 @@ export function SlideElementPreview({
       ) : element.type === 'chart' && element.chart ? (
         <SlideChart
           chart={element.chart}
-          label={element.altText ?? element.chart.title ?? officeMessage(resolveOfficeMessages(), 'presentation.canvas.chartFallback')}
+          label={element.altText ?? element.chart.title ?? officeMessage(messages, 'presentation.canvas.chartFallback')}
         />
       ) : hasRichText ||
         element.text ||
@@ -151,12 +150,13 @@ export function EditableSlideTable({
   element: WorkSlideElement;
   onChange: (rows: string[][]) => void;
 }) {
+  const messages = useOfficeMessages();
   const table = element.table;
   if (!table) return null;
   return (
     <table
       className="work-slide-table editable"
-      aria-label={element.altText ?? officeMessage(resolveOfficeMessages(), 'presentation.canvas.tableFallback')}
+      aria-label={element.altText ?? officeMessage(messages, 'presentation.canvas.tableFallback')}
       data-slide-editor
     >
       <tbody>
@@ -168,7 +168,7 @@ export function EditableSlideTable({
                 <Cell key={columnIndex}>
                   <OfficeTextArea
                     aria-label={officeMessage(
-                      resolveOfficeMessages(),
+                      messages,
                       'presentation.canvas.cellAria',
                       {
                         row: String(rowIndex + 1),
@@ -338,7 +338,11 @@ export function SlideElementTextPreview({
   const plainText = element.text || placeholderText || '';
   const hasRichText = element.textRuns?.some((run) => run.text.length > 0);
   const content = hasRichText ? (
-    <span className="work-slide-rich-text" style={slideTextStyle(element)}>
+    <span
+      className="work-slide-rich-text"
+      data-slide-text-preview="true"
+      style={slideTextStyle(element)}
+    >
       {/* Keep runs in one text flow inside the flex container, including paragraph breaks. */}
       <span>
         {element.textRuns?.map((run, index) => {
@@ -387,6 +391,7 @@ export function SlideElementTextPreview({
           ? 'work-slide-placeholder-text'
           : undefined
       }
+      data-slide-text-preview="true"
       style={slideTextStyle(element)}
     >
       {plainText}
@@ -407,12 +412,13 @@ export function SlideElementTextPreview({
 }
 
 export function SlideTablePreview({ element }: { element: WorkSlideElement }) {
+  const messages = useOfficeMessages();
   const table = element.table;
   if (!table) return null;
   return (
     <table
       className="work-slide-table"
-      aria-label={element.altText ?? officeMessage(resolveOfficeMessages(), 'presentation.canvas.tableFallback')}
+      aria-label={element.altText ?? officeMessage(messages, 'presentation.canvas.tableFallback')}
     >
       <tbody>
         {table.rows.map((row, rowIndex) => (

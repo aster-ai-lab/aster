@@ -1,5 +1,8 @@
 /** Spreadsheet UI message catalog (en-US). */
 export const spreadsheetUiMessagesEnUS = {
+  'spreadsheet.announcement.blank': '{address}, blank',
+  'spreadsheet.announcement.formula': '{address}, formula {formula}',
+  'spreadsheet.announcement.value': '{address}, {value}',
   'spreadsheet.ribbon.home': 'Home',
   'spreadsheet.ribbon.insert': 'Insert',
   'spreadsheet.ribbon.pageLayout': 'Page Layout',

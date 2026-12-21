@@ -44,6 +44,7 @@ import {
 import {
   localizedSpreadsheetRibbonTabs,
   spreadsheetCommandLabel,
+  spreadsheetCommandTitleWithShortcut,
 } from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
@@ -85,6 +86,7 @@ export function SpreadsheetEditorRibbon({
   can,
   commands,
   content,
+  defaultRibbonCollapsed = false,
   fileActions,
   findOpen,
   formatPainterMode = null,
@@ -95,6 +97,7 @@ export function SpreadsheetEditorRibbon({
   gridLinesVisible,
   headingsVisible = true,
   panelId,
+  tabAccessory,
   onTabChange,
   onToggleFormulaBar,
   onToggleShowFormulas,
@@ -111,6 +114,7 @@ export function SpreadsheetEditorRibbon({
   can: SpreadsheetEditorCanCommands;
   commands: SpreadsheetEditorCommands;
   content: WorkSpreadsheetContent;
+  defaultRibbonCollapsed?: boolean;
   fileActions?: readonly WorkOfficeFileAction[];
   findOpen: boolean;
   formatPainterMode?: SpreadsheetFormatPainterMode | null;
@@ -121,6 +125,7 @@ export function SpreadsheetEditorRibbon({
   gridLinesVisible: boolean;
   headingsVisible?: boolean;
   panelId: string;
+  tabAccessory?: ReactNode;
   onTabChange: (tab: SpreadsheetRibbonTabId) => void;
   onToggleFormulaBar?: () => void;
   onToggleShowFormulas?: () => void;
@@ -155,6 +160,8 @@ export function SpreadsheetEditorRibbon({
       onTabChange={onTabChange}
       adaptive
       collapsible
+      defaultCollapsed={defaultRibbonCollapsed}
+      tabAccessory={tabAccessory}
       fileActions={fileActions}
       quickAccessActions={[
         {
@@ -215,7 +222,7 @@ export function SpreadsheetEditorRibbon({
               <SpreadsheetRibbonTool
                 controlsId={panelId}
                 panel="conditional-formatting"
-                label={spreadsheetCommandCatalog.conditionalFormatting.label}
+                label={spreadsheetCommandLabel('conditionalFormatting', messages)}
                 count={managedConditionalFormatCount(content)}
                 icon={<Palette size={19} />}
                 active={panel === 'conditional-formatting'}
@@ -236,8 +243,8 @@ export function SpreadsheetEditorRibbon({
           <>
             <WorkOfficeRibbonGroup label={officeMessage(messages, 'spreadsheet.editorRibbon.group.tables')} priority="high">
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.table.label}
-                title={`${spreadsheetCommandCatalog.table.label}（${spreadsheetCommandCatalog.table.shortcut.label}）`}
+                label={spreadsheetCommandLabel('table', messages)}
+                title={spreadsheetCommandTitleWithShortcut('table', messages)}
                 aria-keyshortcuts={
                   spreadsheetCommandCatalog.table.shortcut.aria
                 }
@@ -249,8 +256,8 @@ export function SpreadsheetEditorRibbon({
             </WorkOfficeRibbonGroup>
             <WorkOfficeRibbonGroup label={officeMessage(messages, 'spreadsheet.editorRibbon.group.links')} priority="high">
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.hyperlink.label}
-                title={`${spreadsheetCommandCatalog.hyperlink.label}（${spreadsheetCommandCatalog.hyperlink.shortcut.label}）`}
+                label={spreadsheetCommandLabel('hyperlink', messages)}
+                title={spreadsheetCommandTitleWithShortcut('hyperlink', messages)}
                 aria-keyshortcuts={
                   spreadsheetCommandCatalog.hyperlink.shortcut.aria
                 }
@@ -264,7 +271,7 @@ export function SpreadsheetEditorRibbon({
               <SpreadsheetRibbonTool
                 controlsId={panelId}
                 panel="charts"
-                label={spreadsheetCommandCatalog.insertChart.label}
+                label={spreadsheetCommandLabel('insertChart', messages)}
                 count={spreadsheetChartCount(content)}
                 icon={<BarChart3 size={19} />}
                 active={panel === 'charts'}
@@ -278,7 +285,7 @@ export function SpreadsheetEditorRibbon({
             <SpreadsheetRibbonTool
               controlsId={panelId}
               panel="print-area"
-              label={spreadsheetCommandCatalog.printSettings.label}
+              label={spreadsheetCommandLabel('printSettings', messages)}
               count={spreadsheetPrintSettingCount(content)}
               icon={<Printer size={19} />}
               active={panel === 'print-area'}
@@ -292,7 +299,7 @@ export function SpreadsheetEditorRibbon({
               <SpreadsheetRibbonTool
                 controlsId={panelId}
                 panel="names"
-                label={spreadsheetCommandCatalog.nameManager.label}
+                label={spreadsheetCommandLabel('nameManager', messages)}
                 count={content.namedRanges?.length ?? 0}
                 icon={<Bookmark size={19} />}
                 active={panel === 'names'}
@@ -303,15 +310,15 @@ export function SpreadsheetEditorRibbon({
               <SpreadsheetRibbonTool
                 controlsId={panelId}
                 panel="formulas"
-                label={spreadsheetCommandCatalog.formulaManager.label}
+                label={spreadsheetCommandLabel('formulaManager', messages)}
                 count={formulaCount}
                 icon={<Calculator size={19} />}
                 active={panel === 'formulas'}
                 onToggle={onTogglePanel}
               />
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.recalculateWorkbook.label}
-                title={`${spreadsheetCommandCatalog.recalculateWorkbook.label}（${spreadsheetCommandCatalog.recalculateWorkbook.shortcut.label}）`}
+                label={spreadsheetCommandLabel('recalculateWorkbook', messages)}
+                title={spreadsheetCommandTitleWithShortcut('recalculateWorkbook', messages)}
                 aria-keyshortcuts={
                   spreadsheetCommandCatalog.recalculateWorkbook.shortcut.aria
                 }
@@ -327,30 +334,30 @@ export function SpreadsheetEditorRibbon({
           <>
             <WorkOfficeRibbonGroup label={officeMessage(messages, 'spreadsheet.editorRibbon.group.sortFilter')} priority="high">
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.sortAscending.label}
+                label={spreadsheetCommandLabel('sortAscending', messages)}
                 disabled={!can.sortSelectedCells('ascending')}
                 onClick={() => commands.sortSelectedCells('ascending')}
               >
                 <SortAsc size={19} />
               </WorkOfficeRibbonButton>
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.sortDescending.label}
+                label={spreadsheetCommandLabel('sortDescending', messages)}
                 disabled={!can.sortSelectedCells('descending')}
                 onClick={() => commands.sortSelectedCells('descending')}
               >
                 <SortDesc size={19} />
               </WorkOfficeRibbonButton>
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.customSort.label}
+                label={spreadsheetCommandLabel('customSort', messages)}
                 disabled={!can.openCustomSort()}
                 onClick={() => commands.openCustomSort()}
               >
                 <SlidersHorizontal size={19} />
               </WorkOfficeRibbonButton>
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.autoFilter.label}
+                label={spreadsheetCommandLabel('autoFilter', messages)}
                 title={officeMessage(messages, 'spreadsheet.editorRibbon.autoFilterTitle', {
-                  label: spreadsheetCommandCatalog.autoFilter.label,
+                  label: spreadsheetCommandLabel('autoFilter', messages),
                   shortcut: spreadsheetCommandCatalog.autoFilter.shortcut.label,
                   menuShortcut:
                     spreadsheetCommandCatalog.autoFilter.menuShortcut.label,
@@ -367,7 +374,7 @@ export function SpreadsheetEditorRibbon({
             </WorkOfficeRibbonGroup>
             <WorkOfficeRibbonGroup label={officeMessage(messages, 'spreadsheet.editorRibbon.group.dataTools')} priority="high">
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.dataValidation.label}
+                label={spreadsheetCommandLabel('dataValidation', messages)}
                 disabled={!can.openDataValidation()}
                 onClick={commands.openDataValidation}
               >
@@ -378,7 +385,7 @@ export function SpreadsheetEditorRibbon({
               <SpreadsheetRibbonTool
                 controlsId={panelId}
                 panel="pivots"
-                label={spreadsheetCommandCatalog.pivotTable.label}
+                label={spreadsheetCommandLabel('pivotTable', messages)}
                 count={pivotCount}
                 icon={<TableProperties size={19} />}
                 active={panel === 'pivots'}
@@ -392,7 +399,7 @@ export function SpreadsheetEditorRibbon({
             <SpreadsheetRibbonTool
               controlsId={panelId}
               panel="protection"
-              label={spreadsheetCommandCatalog.protectSheet.label}
+              label={spreadsheetCommandLabel('protectSheet', messages)}
               count={protectedSheetCount(content.sheets)}
               icon={<ShieldCheck size={19} />}
               active={panel === 'protection'}
@@ -404,7 +411,7 @@ export function SpreadsheetEditorRibbon({
           <>
             <WorkOfficeRibbonGroup label={officeMessage(messages, 'spreadsheet.editorRibbon.group.workbookView')} priority="high">
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.formulaBar.label}
+                label={spreadsheetCommandLabel('formulaBar', messages)}
                 active={formulaBarVisible}
                 disabled={!onToggleFormulaBar}
                 title={formulaBarVisible ? officeMessage(messages, 'spreadsheet.editorRibbon.hideFormulaBar') : officeMessage(messages, 'spreadsheet.editorRibbon.showFormulaBar')}
@@ -413,7 +420,7 @@ export function SpreadsheetEditorRibbon({
                 <Sigma size={19} />
               </WorkOfficeRibbonButton>
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.showFormulas.label}
+                label={spreadsheetCommandLabel('showFormulas', messages)}
                 active={showFormulas}
                 disabled={!onToggleShowFormulas}
                 title={
@@ -429,7 +436,7 @@ export function SpreadsheetEditorRibbon({
                 <Code2 size={19} />
               </WorkOfficeRibbonButton>
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.gridLines.label}
+                label={spreadsheetCommandLabel('gridLines', messages)}
                 active={gridLinesVisible}
                 disabled={!can.setGridLines(!gridLinesVisible)}
                 title={gridLinesVisible ? officeMessage(messages, 'spreadsheet.editorRibbon.hideGridLines') : officeMessage(messages, 'spreadsheet.editorRibbon.showGridLines')}
@@ -438,7 +445,7 @@ export function SpreadsheetEditorRibbon({
                 <Grid3X3 size={19} />
               </WorkOfficeRibbonButton>
               <WorkOfficeRibbonButton
-                label={spreadsheetCommandCatalog.headings.label}
+                label={spreadsheetCommandLabel('headings', messages)}
                 active={headingsVisible}
                 disabled={!onToggleHeadings}
                 title={headingsVisible ? officeMessage(messages, 'spreadsheet.editorRibbon.hideHeadings') : officeMessage(messages, 'spreadsheet.editorRibbon.showHeadings')}

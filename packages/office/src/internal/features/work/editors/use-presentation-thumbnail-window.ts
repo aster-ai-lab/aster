@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -299,13 +300,11 @@ export function usePresentationThumbnailWindow({
     zoom,
   ]);
 
-  useEffect(() => {
-    if (pendingLayoutAnchorRef.current) return;
-    if (!pendingFocusIdRef.current && !pendingRevealIdRef.current) return;
-    const frame = requestAnimationFrame(() => {
-      focusPendingThumbnail();
-      revealPendingThumbnail();
-    });
+  useLayoutEffect(() => {
+    // Move focus with the roving tab stop so a fast Tab leaves the slide rail.
+    if (pendingFocusIdRef.current) focusPendingThumbnail();
+    if (pendingLayoutAnchorRef.current || !pendingRevealIdRef.current) return;
+    const frame = requestAnimationFrame(revealPendingThumbnail);
     return () => cancelAnimationFrame(frame);
   });
 

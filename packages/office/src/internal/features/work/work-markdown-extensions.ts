@@ -6,6 +6,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import { TableKit } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
+import { Marked, type marked } from 'marked';
 import {
   MarkdownAlignedHeading,
   MarkdownAlignedParagraph,
@@ -135,6 +136,10 @@ export function createWorkMarkdownExtensions(
       showOnlyWhenEditable: options.placeholder ? false : true,
     }),
     Markdown.configure({
+      // Tiptap registers tokenizers that close over the editor. The default
+      // global parser would retain every closed document. Its option is typed
+      // as the callable singleton but only the parser methods are used.
+      marked: new Marked() as unknown as typeof marked,
       indentation: { style: 'space', size: 2 },
       markedOptions: {
         gfm: true,

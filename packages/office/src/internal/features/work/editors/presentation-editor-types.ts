@@ -9,6 +9,7 @@ export interface PresentationEditorProps {
   autoFocus?: boolean;
   collaboration?: WorkOfficeCollaborationSession;
   content: WorkPresentationContent;
+  defaultRibbonCollapsed?: boolean;
   preview: boolean;
   previewMode?: 'inline' | 'slideshow';
   saveStatus?: string;

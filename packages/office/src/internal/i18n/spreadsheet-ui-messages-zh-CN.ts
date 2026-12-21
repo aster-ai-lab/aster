@@ -1,5 +1,8 @@
 /** Spreadsheet UI message catalog (zh-CN). */
 export const spreadsheetUiMessagesZhCN = {
+  'spreadsheet.announcement.blank': '{address}，空白',
+  'spreadsheet.announcement.formula': '{address}，公式 {formula}',
+  'spreadsheet.announcement.value': '{address}，{value}',
   'spreadsheet.ribbon.home': '开始',
   'spreadsheet.ribbon.insert': '插入',
   'spreadsheet.ribbon.pageLayout': '页面布局',

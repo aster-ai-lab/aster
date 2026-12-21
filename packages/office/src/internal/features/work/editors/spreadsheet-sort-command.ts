@@ -296,6 +296,7 @@ function applySpreadsheetSort(
         },
       );
       if (!reconciled) return false;
+      context.onStructureChange?.();
       context.onChange({
         ...context.content,
         sheets: context.content.sheets.map((candidate) =>
@@ -304,6 +305,7 @@ function applySpreadsheetSort(
       });
       return true;
     }
+    context.onStructureChange?.();
     context.workbook.setCellValuesByRange(
       result.rows,
       validation.request.range,

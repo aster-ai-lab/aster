@@ -25,6 +25,10 @@ import { moveOfficeMenuFocus } from './office-menu-keyboard';
 import { useOfficeMessages } from './office-messages-context';
 import type { SpreadsheetCellMergeCommand } from './spreadsheet-cell-merge';
 import { spreadsheetCommandCatalog } from './spreadsheet-command-catalog';
+import {
+  spreadsheetCommandLabel,
+  spreadsheetCommandTitleWithShortcut,
+} from './spreadsheet-command-i18n';
 import type {
   SpreadsheetEditorCanCommands,
   SpreadsheetEditorCommands,
@@ -131,6 +135,13 @@ export function SpreadsheetAlignmentRibbonGroup({
 
 const orientationItems: readonly {
   id: SpreadsheetTextOrientationId;
+  command:
+    | 'textOrientationHorizontal'
+    | 'textOrientationAngleCounterclockwise'
+    | 'textOrientationAngleClockwise'
+    | 'textOrientationVertical'
+    | 'textOrientationRotateUp'
+    | 'textOrientationRotateDown';
   definition:
     | typeof spreadsheetCommandCatalog.textOrientationHorizontal
     | typeof spreadsheetCommandCatalog.textOrientationAngleCounterclockwise
@@ -141,26 +152,32 @@ const orientationItems: readonly {
 }[] = [
   {
     id: 'horizontal',
+    command: 'textOrientationHorizontal',
     definition: spreadsheetCommandCatalog.textOrientationHorizontal,
   },
   {
     id: 'angleCounterclockwise',
+    command: 'textOrientationAngleCounterclockwise',
     definition: spreadsheetCommandCatalog.textOrientationAngleCounterclockwise,
   },
   {
     id: 'angleClockwise',
+    command: 'textOrientationAngleClockwise',
     definition: spreadsheetCommandCatalog.textOrientationAngleClockwise,
   },
   {
     id: 'vertical',
+    command: 'textOrientationVertical',
     definition: spreadsheetCommandCatalog.textOrientationVertical,
   },
   {
     id: 'rotateUp',
+    command: 'textOrientationRotateUp',
     definition: spreadsheetCommandCatalog.textOrientationRotateUp,
   },
   {
     id: 'rotateDown',
+    command: 'textOrientationRotateDown',
     definition: spreadsheetCommandCatalog.textOrientationRotateDown,
   },
 ];
@@ -178,9 +195,12 @@ function SpreadsheetTextOrientationMenu({
   const selected = spreadsheetTextOrientationChoiceFromCell(toolbarCell);
   const orientation = spreadsheetTextOrientationFromCell(toolbarCell);
   const active = orientation.kind === 'stacked' || orientation.angle !== 0;
-  const currentLabel =
-    orientationItems.find(({ id }) => id === selected)?.definition.label ??
-    (orientation.kind === 'rotation' ? `${orientation.angle}°` : officeMessage(messages, 'spreadsheet.ribbon.verticalText'));
+  const selectedItem = orientationItems.find(({ id }) => id === selected);
+  const currentLabel = selectedItem
+    ? spreadsheetCommandLabel(selectedItem.command, messages)
+    : orientation.kind === 'rotation'
+      ? `${orientation.angle}°`
+      : officeMessage(messages, 'spreadsheet.ribbon.verticalText');
   const disabled = orientationItems.every(
     ({ id }) => !can.setTextOrientation(id),
   );
@@ -208,7 +228,7 @@ function SpreadsheetTextOrientationMenu({
       )}
     >
       {(close) =>
-        orientationItems.map(({ id, definition }) => (
+        orientationItems.map(({ id, command, definition }) => (
           <button
             key={definition.id}
             type="button"
@@ -224,7 +244,7 @@ function SpreadsheetTextOrientationMenu({
             <span className="work-spreadsheet-ribbon-menu-item-icon">
               <TextOrientationGlyph orientation={id} size={16} />
             </span>
-            <span>{definition.label}</span>
+            <span>{spreadsheetCommandLabel(command, messages)}</span>
           </button>
         ))
       }
@@ -294,31 +314,31 @@ function SpreadsheetMergeMenu({
     {
       command: 'merge-and-center',
       id: spreadsheetCommandCatalog.mergeAndCenter.id,
-      label: spreadsheetCommandCatalog.mergeAndCenter.label,
+      label: spreadsheetCommandLabel('mergeAndCenter', messages),
       icon: <Merge size={16} />,
     },
     {
       command: 'merge-cells',
       id: spreadsheetCommandCatalog.mergeCells.id,
-      label: spreadsheetCommandCatalog.mergeCells.label,
+      label: spreadsheetCommandLabel('mergeCells', messages),
       icon: <Grid3X3 size={16} />,
     },
     {
       command: 'merge-across',
       id: spreadsheetCommandCatalog.mergeAcross.id,
-      label: spreadsheetCommandCatalog.mergeAcross.label,
+      label: spreadsheetCommandLabel('mergeAcross', messages),
       icon: <Rows3 size={16} />,
     },
     {
       command: 'unmerge-cells',
       id: spreadsheetCommandCatalog.unmergeCells.id,
-      label: spreadsheetCommandCatalog.unmergeCells.label,
+      label: spreadsheetCommandLabel('unmergeCells', messages),
       icon: <X size={16} />,
     },
     {
       command: 'unmerge-and-fill',
       id: spreadsheetCommandCatalog.unmergeAndFill.id,
-      label: spreadsheetCommandCatalog.unmergeAndFill.label,
+      label: spreadsheetCommandLabel('unmergeAndFill', messages),
       icon: <Grid3X3 size={16} />,
     },
   ];
@@ -343,16 +363,16 @@ function SpreadsheetMergeMenu({
           <button
             type="button"
             className="with-label work-spreadsheet-ribbon-split-primary"
-            aria-label={spreadsheetCommandCatalog.mergeAndCenter.label}
+            aria-label={spreadsheetCommandLabel('mergeAndCenter', messages)}
             aria-keyshortcuts={
               spreadsheetCommandCatalog.mergeAndCenter.shortcut.aria
             }
-            title={`${spreadsheetCommandCatalog.mergeAndCenter.label}（${spreadsheetCommandCatalog.mergeAndCenter.shortcut.label}）`}
+            title={spreadsheetCommandTitleWithShortcut('mergeAndCenter', messages)}
             disabled={primaryDisabled}
             onClick={() => commands.mergeSelectedCells('merge-and-center')}
           >
             <Merge size={19} />
-            <span>{spreadsheetCommandCatalog.mergeAndCenter.label}</span>
+            <span>{spreadsheetCommandLabel('mergeAndCenter', messages)}</span>
           </button>
           <button
             {...triggerProps}

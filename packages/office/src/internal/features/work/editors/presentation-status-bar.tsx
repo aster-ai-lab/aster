@@ -116,13 +116,15 @@ export function PresentationStatusBar({
           count: String(presentationCommentCount(content.slides)),
         })}
       </output>
-      <output
-        aria-label={officeMessage(messages, 'presentation.status.saveAria')}
-        className="work-office-save-status"
-      >
-        <Cloud size={12} />
-        {saveStatus}
-      </output>
+      {saveStatus.trim() && (
+        <output
+          aria-label={officeMessage(messages, 'presentation.status.saveAria')}
+          className="work-office-save-status"
+        >
+          <Cloud size={12} />
+          {saveStatus}
+        </output>
+      )}
     </WorkOfficeStatusBar>
   );
 }

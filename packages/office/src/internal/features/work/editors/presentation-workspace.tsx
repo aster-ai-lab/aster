@@ -1,10 +1,11 @@
 import type { Editor } from '@tiptap/core';
-import { GalleryVerticalEnd } from 'lucide-react';
+import { GalleryVerticalEnd, Layers } from 'lucide-react';
 import {
   type PointerEvent,
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -17,6 +18,7 @@ import {
 } from '../../workspace/components/workspace-context-menu';
 import { presentationSelectionUnits } from '../work-presentation-groups';
 import type { WorkPresentationDesignContent } from '../work-presentation-layouts';
+import type { WorkAgentPresence } from '../work-agent-request';
 import type {
   WorkPresentationContent,
   WorkPresentationLayout,
@@ -82,6 +84,13 @@ export interface PresentationWorkspaceProps {
   inheritedElements: WorkSlideElement[];
   placeholderGuides: WorkSlideElement[];
   editingElementId: string | null;
+  pendingSuggestion?: {
+    slideId: string;
+    elementId?: string | null;
+    notes?: boolean;
+    tone?: 'pending' | 'reviewing' | 'conflict';
+    presence?: WorkAgentPresence | null;
+  } | null;
   selectedElementIds: readonly string[];
   selectedLayout: WorkPresentationLayout | undefined;
   selectedMaster: WorkPresentationMaster | undefined;
@@ -122,6 +131,7 @@ export function PresentationWorkspace({
   inheritedElements,
   placeholderGuides,
   editingElementId,
+  pendingSuggestion,
   selectedElementIds,
   selectedLayout,
   selectedMaster,
@@ -147,6 +157,32 @@ export function PresentationWorkspace({
   const mobileSlideNavigationId = useId();
   const mobileSlideNavigationToggleRef = useRef<HTMLButtonElement>(null);
   const mobileSlideNavigationCloseRef = useRef<HTMLButtonElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [compactStage, setCompactStage] = useState(false);
+  const [objectListOverride, setObjectListOverride] = useState<boolean | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || viewMode !== 'normal') return;
+    const measure = () => {
+      const width = stage.getBoundingClientRect().width;
+      if (width > 0) setCompactStage(width < 760);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [viewMode]);
+  const showObjectList = objectListOverride ?? !compactStage;
+  const suggestionTone = pendingSuggestion?.tone ?? 'pending';
+  const suggestionClassName =
+    suggestionTone === 'reviewing'
+      ? 'office-suggestion-reviewing'
+      : suggestionTone === 'conflict'
+        ? 'office-suggestion-conflict'
+        : 'office-suggestion-pending';
 
   const closeMobileSlideNavigation = () => {
     setMobileSlideNavigationOpen(false);
@@ -191,6 +227,67 @@ export function PresentationWorkspace({
     selectionUnits.length === 1 && selectionUnits[0]?.groupId
       ? officeMessage(messages, 'presentation.workspace.zoomGroup')
       : officeMessage(messages, 'presentation.workspace.zoomObject');
+  const textOverflowLabel = officeMessage(
+    messages,
+    'presentation.workspace.textOverflow',
+  );
+  const [overflowElementIds, setOverflowElementIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || viewMode !== 'normal') {
+      setOverflowElementIds((previous) =>
+        previous.size ? new Set() : previous,
+      );
+      return;
+    }
+    const measure = () => {
+      const next = new Set<string>();
+      const elements = canvas.querySelectorAll<HTMLElement>(
+        '.work-slide-element[data-slide-element-id]:not(.editing)',
+      );
+      for (const element of elements) {
+        const id = element.dataset.slideElementId;
+        if (!id) continue;
+        const box = element.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        const preview = element.querySelector<HTMLElement>(
+          '[data-slide-text-preview="true"]',
+        );
+        if (!preview) continue;
+        const contentBox = preview.getBoundingClientRect();
+        const innerBox =
+          preview.firstElementChild?.getBoundingClientRect() ?? contentBox;
+        if (
+          contentBox.height > box.height + 2 ||
+          contentBox.width > box.width + 2 ||
+          innerBox.height > box.height + 2 ||
+          innerBox.width > box.width + 2 ||
+          preview.scrollHeight > preview.clientHeight + 2 ||
+          preview.scrollWidth > preview.clientWidth + 2 ||
+          element.scrollHeight > element.clientHeight + 2 ||
+          element.scrollWidth > element.clientWidth + 2
+        ) {
+          next.add(id);
+        }
+      }
+      setOverflowElementIds((previous) => {
+        if (
+          previous.size === next.size &&
+          [...previous].every((id) => next.has(id))
+        ) {
+          return previous;
+        }
+        return next;
+      });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [activeElements, canvasRef, editingElementId, viewMode, zoom]);
   if (viewMode === 'sorter') {
     return (
       <PresentationThumbnailRail
@@ -278,21 +375,24 @@ export function PresentationWorkspace({
       )}
 
       <div
+        ref={stageRef}
         className="work-slide-stage"
         onPointerMove={onContinueDrag}
         onPointerUp={onDragEnd}
         onPointerCancel={onDragCancel}
       >
         <div className="work-slide-stage-main">
-          <PresentationObjectList
-            elements={activeElements}
-            selectedElementIds={selectedElementIds}
-            listLabel="Slide objects"
-            emptyLabel="No objects on this slide"
-            onSelectElement={(elementId, additive) =>
-              commands.selectElement(elementId, additive)
-            }
-          />
+          {showObjectList && (
+            <PresentationObjectList
+              elements={activeElements}
+              selectedElementIds={selectedElementIds}
+              listLabel="Slide objects"
+              emptyLabel="No objects on this slide"
+              onSelectElement={(elementId, additive) =>
+                commands.selectElement(elementId, additive)
+              }
+            />
+          )}
           <section
             ref={canvasRef}
             className="work-slide-canvas interactive"
@@ -386,6 +486,16 @@ export function PresentationWorkspace({
             {activeElements.map((element) => {
               const selected = selectedElementSet.has(element.id);
               const editing = editingElementId === element.id;
+              const overflowing = !editing && overflowElementIds.has(element.id);
+              const suggestionPending =
+                designMode === 'slide' &&
+                Boolean(
+                  pendingSuggestion &&
+                    !pendingSuggestion.notes &&
+                    pendingSuggestion.slideId === selectedSlide.id &&
+                    (!pendingSuggestion.elementId ||
+                      pendingSuggestion.elementId === element.id),
+                );
               const label =
                 element.altText?.trim() ||
                 element.text?.trim() ||
@@ -400,10 +510,29 @@ export function PresentationWorkspace({
                     selected && selectedElements.length > 1
                       ? 'multi-selected'
                       : ''
-                  } ${editing ? 'editing' : ''}`}
+                  } ${editing ? 'editing' : ''} ${suggestionPending ? suggestionClassName : ''}`}
                   // biome-ignore lint/a11y/noNoninteractiveTabindex: Slide objects are keyboard-selectable and support object commands.
                   tabIndex={0}
                   data-slide-element-id={element.id}
+                  data-text-overflow={overflowing ? 'true' : undefined}
+                  data-suggestion-pending={
+                    suggestionPending && suggestionTone === 'pending'
+                      ? 'true'
+                      : undefined
+                  }
+                  data-suggestion-state={
+                    suggestionPending ? suggestionTone : undefined
+                  }
+                  data-suggestion-ghost={
+                    suggestionPending &&
+                    !editing &&
+                    pendingSuggestion?.elementId === element.id &&
+                    pendingSuggestion?.presence?.state === 'reviewing' &&
+                    pendingSuggestion.presence.previewText &&
+                    pendingSuggestion.presence.showInlinePreview !== false
+                      ? 'true'
+                      : undefined
+                  }
                   data-slide-element-group-path={
                     element.groupIds?.length
                       ? element.groupIds.join('/')
@@ -493,6 +622,29 @@ export function PresentationWorkspace({
                   }}
                 >
                   <legend className="sr-only">{label}</legend>
+                  {suggestionPending &&
+                    pendingSuggestion?.elementId === element.id && (
+                    <span
+                      className="office-agent-frame-badge work-slide-agent-badge"
+                      data-state={suggestionTone}
+                      data-position="top"
+                      aria-hidden="true"
+                      style={{
+                        transform: `scale(${(100 / Math.max(40, zoom)).toFixed(3)})`,
+                        transformOrigin: 'left bottom',
+                      }}
+                    >
+                      <span className="office-agent-caret-dot" />
+                      <span className="office-agent-caret-actor">
+                        {pendingSuggestion?.presence?.actorLabel || 'Aster'}
+                      </span>
+                      {pendingSuggestion?.presence?.statusText ? (
+                        <span className="office-agent-caret-status">
+                          {pendingSuggestion.presence.statusText}
+                        </span>
+                      ) : null}
+                    </span>
+                  )}
                   {element.type === 'image' && element.image ? (
                     <img
                       src={element.image.dataUrl}
@@ -543,11 +695,52 @@ export function PresentationWorkspace({
                       />
                     ) : (
                       <SlideElementTextPreview
-                        element={element}
+                        element={
+                          suggestionPending &&
+                          pendingSuggestion?.elementId === element.id &&
+                          pendingSuggestion?.presence?.state === 'reviewing' &&
+                          pendingSuggestion.presence.previewText &&
+                          pendingSuggestion.presence.showInlinePreview !== false
+                            ? {
+                                ...element,
+                                text: pendingSuggestion.presence.previewText,
+                                textRuns: element.textRuns?.length
+                                  ? [
+                                      {
+                                        ...element.textRuns[0]!,
+                                        text: pendingSuggestion.presence.previewText,
+                                      },
+                                    ]
+                                  : undefined,
+                              }
+                            : element
+                        }
                         showPlaceholder
                       />
                     )
                   ) : null}
+                  {overflowing && (
+                    <span
+                      className="work-slide-overflow-indicator"
+                      role="img"
+                      aria-label={textOverflowLabel}
+                      title={textOverflowLabel}
+                    >
+                      <svg
+                        width="10"
+                        height="10"
+                        viewBox="0 0 10 10"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M5 1.75v3.75M5 7.5v.75"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </span>
+                  )}
                   {selected && !editing && (
                     <>
                       <span
@@ -627,9 +820,24 @@ export function PresentationWorkspace({
               </>
             )}
           </span>
-          <span>
-            {(content.width ?? 13.333).toFixed(2)} ×{' '}
-            {(content.height ?? 7.5).toFixed(2)}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            {designMode === 'slide' && activeElements.length > 0 && (
+              <button
+                type="button"
+                className="work-slide-stage-objects-toggle"
+                aria-label="Slide objects"
+                aria-pressed={showObjectList}
+                title="Slide objects"
+                onClick={() => setObjectListOverride(!showObjectList)}
+              >
+                <Layers size={11} aria-hidden="true" />
+                <span>{activeElements.length}</span>
+              </button>
+            )}
+            <span>
+              {(content.width ?? 13.333).toFixed(2)} ×{' '}
+              {(content.height ?? 7.5).toFixed(2)}
+            </span>
           </span>
         </footer>
         {designMode === 'slide' && notesVisible && (
@@ -638,6 +846,25 @@ export function PresentationWorkspace({
               {officeMessage(messages, 'presentation.workspace.notesLabel')}
             </span>
             <OfficeTextArea
+              className={
+                pendingSuggestion?.notes &&
+                pendingSuggestion.slideId === selectedSlide.id
+                  ? suggestionClassName
+                  : undefined
+              }
+              data-suggestion-pending={
+                pendingSuggestion?.notes &&
+                pendingSuggestion.slideId === selectedSlide.id &&
+                suggestionTone === 'pending'
+                  ? 'true'
+                  : undefined
+              }
+              data-suggestion-state={
+                pendingSuggestion?.notes &&
+                pendingSuggestion.slideId === selectedSlide.id
+                  ? suggestionTone
+                  : undefined
+              }
               aria-label={officeMessage(
                 messages,
                 'presentation.workspace.notesAria',

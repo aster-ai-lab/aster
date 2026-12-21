@@ -41,6 +41,7 @@ import {
   collectDocumentCommentAnchors,
   retainAnchoredDocumentComments,
 } from '../work-document-comments';
+import { DocumentSuggestion } from '../work-document-selection-menu';
 import { createWorkDocumentExtensions } from '../work-document-extensions';
 import type { WorkDocumentLayoutFont } from '../work-document-fonts';
 import { millimetersToPixels } from '../work-document-layout';
@@ -88,8 +89,10 @@ import {
 } from '../work-document-section';
 import { activeDocumentSection } from '../work-document-section-editor';
 import {
+  createWorkDocumentSelectionAction,
   createWorkDocumentSelectionSnapshot,
-  documentPlainTextAsHtml,
+  replaceDocumentPlainTextRange,
+  type WorkDocumentSelectionMenuItem,
   type WorkGetDocumentSelectionMenuItems,
 } from '../work-document-selection-menu';
 import { documentParagraphTabStops } from '../work-document-tab-stops';
@@ -103,9 +106,11 @@ import {
 import { DocumentChangesPanel } from './document-changes-panel';
 import { DocumentCitationsPanel } from './document-citations-panel';
 import { DocumentCommentsPanel } from './document-comments-panel';
+import { synchronizeDocumentEditorSelectionFromDom } from './document-dom-selection';
 import { restoreDocumentEditorFocus } from './document-editor-focus';
 import { fallbackPaginationPageDescriptor } from './document-editor-pagination';
 import {
+  documentCustomSelectionMenuItems,
   documentCurrentPage,
   documentPageCount,
   documentTextStatistics,
@@ -189,6 +194,7 @@ export interface DocumentEditorProps {
   layoutFonts?: readonly WorkDocumentLayoutFont[];
   fileActions?: readonly WorkOfficeFileAction[];
   getSelectionMenuItems?: WorkGetDocumentSelectionMenuItems;
+  selectionToolbarAction?: WorkDocumentSelectionMenuItem;
   /**
    * Host-owned mail-merge data source for MERGEFIELD preview. Typed object
    * (not a raw backend name) so hosts can swap CSV/DB providers without
@@ -373,6 +379,7 @@ function DocumentEditorSurface({
   layoutFonts = EMPTY_DOCUMENT_LAYOUT_FONTS,
   fileActions,
   getSelectionMenuItems,
+  selectionToolbarAction,
   mailMergeSource = null,
   onMailMergeSourceChange,
   defaultCommentsOpen = false,
@@ -555,6 +562,7 @@ function DocumentEditorSurface({
           placeholder: officeMessage(messages, 'document.editor.placeholder'),
         }),
         DocumentPagination,
+        DocumentSuggestion,
       ],
       collaboration ? EMPTY_DOCUMENT_EXTENSIONS : extensions,
     );
@@ -1270,11 +1278,12 @@ function DocumentEditorSurface({
           replacement,
         );
       }
-      return editor
-        .chain()
-        .setTextSelection({ from, to })
-        .insertContent(documentPlainTextAsHtml(replacement))
-        .run();
+      return replaceDocumentPlainTextRange(
+        editor,
+        { from, to },
+        replacement,
+        { inheritMarks: true },
+      );
     },
     [editor],
   );
@@ -1659,15 +1668,24 @@ function DocumentEditorSurface({
     documentInsert.refreshIndex();
     restoreDocumentBodyFocus();
   };
+  const captureSelection = () => {
+    const domSelection = editor.view.dom.ownerDocument.getSelection();
+    if (editor.view.hasFocus()) {
+      if (domSelection?.isCollapsed) return null;
+      synchronizeDocumentEditorSelectionFromDom(editor);
+    } else if (domSelection && !domSelection.isCollapsed) {
+      // Right-clicking selected text in an unfocused editor (e.g. autoFocus=false
+      // or after scrolling) still carries a live range inside view.dom.
+      synchronizeDocumentEditorSelectionFromDom(editor);
+    }
+    return createWorkDocumentSelectionSnapshot(editor, contentRef.current);
+  };
   const openSelectionContextMenu = (
     event: WorkspaceContextMenuEvent,
   ): boolean => {
     if (!canEditDocument || (!getSelectionMenuItems && !onAgentRequest))
       return false;
-    const snapshot = createWorkDocumentSelectionSnapshot(
-      editor,
-      contentRef.current,
-    );
+    const snapshot = captureSelection();
     if (!snapshot) return false;
     event.preventDefault();
     event.stopPropagation();
@@ -2196,6 +2214,36 @@ function DocumentEditorSurface({
                     }}
                     onContextMenu={openSelectionContextMenu}
                     onKeyDownCapture={(event) => {
+                      if (
+                        (event.metaKey || event.ctrlKey) &&
+                        !event.altKey &&
+                        !event.shiftKey &&
+                        event.key.toLowerCase() === 'k' &&
+                        !event.nativeEvent.isComposing &&
+                        event.keyCode !== 229 &&
+                        canEditDocument &&
+                        selectionToolbarAction &&
+                        !selectionToolbarAction.disabled
+                      ) {
+                        const snapshot = captureSelection();
+                        if (snapshot) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const [action] = documentCustomSelectionMenuItems(
+                            [selectionToolbarAction],
+                            () => createWorkDocumentSelectionAction(editor, snapshot, () => trackChangesRef.current),
+                          );
+                          action.onSelect();
+                          return;
+                        }
+                      }
+                      if (
+                        event.key === 'Enter' && editor && canEditDocument &&
+                        !event.nativeEvent.isComposing && event.keyCode !== 229 &&
+                        !composition.isBlocking(editor) && event.target === editor.view.dom
+                      ) {
+                        synchronizeDocumentEditorSelectionFromDom(editor, true);
+                      }
                       if (!isWorkspaceContextMenuKeyboardEvent(event)) return;
                       openSelectionContextMenu(event);
                     }}
@@ -2213,6 +2261,17 @@ function DocumentEditorSurface({
                     {!preview && (canEditDocument || canCommentDocument) && (
                       <DocumentSelectionToolbar
                         editor={editor}
+                        primaryAction={canEditDocument ? selectionToolbarAction : undefined}
+                        onPrimaryAction={() => {
+                          if (!canEditDocument || !selectionToolbarAction || selectionToolbarAction.disabled) return;
+                          const snapshot = captureSelection();
+                          if (!snapshot) return;
+                          const [action] = documentCustomSelectionMenuItems(
+                            [selectionToolbarAction],
+                            () => createWorkDocumentSelectionAction(editor, snapshot, () => trackChangesRef.current),
+                          );
+                          action.onSelect();
+                        }}
                         canInsertComment={
                           hideCommentsPanel ? false : documentComments.canInsert
                         }

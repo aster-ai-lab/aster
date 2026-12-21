@@ -3,6 +3,10 @@
   --work-office-control-accent: var(--work-office-accent);
 }
 
+.aster-office[data-theme="dark"] .work-document-editor {
+  --work-office-accent: #6ca3ff;
+}
+
 .work-editor-shell {
   display: flex;
   min-width: 0;

@@ -786,6 +786,8 @@ export interface WorkCompatibilityIssue {
 }
 
 export interface WorkCompatibilityReport {
+  /** Extents in EMUs, in document order, for pictures sharing a paragraph with text. */
+  inlineTextPictures?: { cx: string | null; cy: string | null }[];
   sourceFormat: string;
   sourceName: string;
   assessedAt: number;

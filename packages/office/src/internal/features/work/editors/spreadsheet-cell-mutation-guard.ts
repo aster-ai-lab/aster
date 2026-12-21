@@ -109,11 +109,13 @@ function spreadsheetCellIsLocked(
   row: number,
   column: number,
 ): boolean {
+  const authority = sheet.config?.authority;
+  // XLSX keeps cell lock metadata when sheet protection is disabled.
+  if (!isRecord(authority) || authority.sheet === 0 || authority.sheet === undefined)
+    return false;
   const cell = cellAt(row, column);
   if (cell?.lo !== undefined && cell.lo !== null) return Boolean(cell.lo);
 
-  const authority = sheet.config?.authority;
-  if (!isRecord(authority)) return false;
   const ranges = authority.cellProtectionRanges;
   if (Array.isArray(ranges)) {
     for (let index = ranges.length - 1; index >= 0; index -= 1) {
@@ -131,7 +133,7 @@ function spreadsheetCellIsLocked(
       }
     }
   }
-  return authority.sheet !== undefined && authority.sheet !== 0;
+  return true;
 }
 
 function createSpreadsheetMutationCellReader(

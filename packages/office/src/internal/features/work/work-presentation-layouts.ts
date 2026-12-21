@@ -106,7 +106,7 @@ export function presentationSlideViewFromDesign(
   const masterElements = showMasterElements ? (master?.elements ?? []) : [];
   const layoutElements = layout?.elements ?? [];
   const placeholderElements = mergedPlaceholders(
-    masterElements,
+    layout.sourceType === 'blank' ? [] : masterElements,
     layoutElements,
   );
   return {
@@ -175,7 +175,10 @@ function mergedPlaceholders(
 ): WorkSlideElement[] {
   const placeholders = new Map<string, WorkSlideElement>();
   for (const element of [...masterElements, ...layoutElements]) {
-    if (element.placeholder) placeholders.set(element.placeholder.key, element);
+    const placeholder = element.placeholder;
+    // Header/footer fields are populated by the slide settings, not content prompts.
+    if (!placeholder || ['dt', 'ftr', 'sldNum', 'hdr'].includes(placeholder.type)) continue;
+    placeholders.set(placeholder.key, element);
   }
   return Array.from(placeholders.values());
 }

@@ -5,9 +5,18 @@ import {
 } from './work-file-download';
 import type { WorkFileImportContext } from './work-file-import';
 import { createWorkArtifact } from './work-templates';
-import type { WorkArtifact } from './work-types';
+import type { PptxImportResult } from './work-pptx-import';
+import type { WorkArtifact, WorkCompatibilityReport } from './work-types';
 
 type PptxConstructor = typeof import('pptxgenjs').default;
+
+// Retain the original package only for the lifetime of this import.
+const originals = new WeakMap<WorkCompatibilityReport, {
+  file: File;
+  content: PptxImportResult['content'];
+  targets: PptxImportResult['textTargets'];
+  notesParts: PptxImportResult['notesParts'];
+}>();
 
 const presentationRuntimePromises = new Map<string, Promise<PptxConstructor>>();
 
@@ -39,6 +48,14 @@ export async function importWorkPresentationFile(
   artifact.title = fileNameWithoutExtension(file.name);
   artifact.content = imported.content;
   artifact.compatibility = imported.compatibility;
+  if (imported.textTargets.size || imported.notesParts.size) {
+    originals.set(imported.compatibility, {
+      file,
+      content: structuredClone(imported.content),
+      targets: imported.textTargets,
+      notesParts: imported.notesParts,
+    });
+  }
   return artifact;
 }
 
@@ -58,6 +75,12 @@ export async function createWorkPresentationBlob(
 ): Promise<Blob> {
   if (artifact.content.type !== 'presentation')
     throw new Error('当前文件不是演示文稿。');
+  const original = artifact.compatibility && originals.get(artifact.compatibility);
+  if (original) {
+    const { patchPptxText } = await import('./work-pptx-text-patch');
+    const preserved = await patchPptxText(original, artifact.content);
+    if (preserved) return preserved;
+  }
   const PptxGenJS = await loadPresentationRuntime(
     options?.pptxRuntimeUrl ?? defaultPptxRuntimeUrl,
   );

@@ -40,6 +40,7 @@ import {
 export interface ImportedDocxImageLayoutMarker {
   startMarker: string;
   endMarker: string;
+  inlineSize?: { width: number; height: number };
   options: WorkDocumentImageLayoutOptions;
   position: WorkDocumentImagePosition | null;
   crop: WorkDocumentImageCrop | null;
@@ -101,7 +102,15 @@ export function markDocxImageLayouts(
     const endMarker = `__ASTER_WORK_IMAGE_LAYOUT_${index}_END__`;
     insertMarkerRun(document, run, startMarker, 'before');
     insertMarkerRun(document, run, endMarker, 'after');
+    const extent = layout === 'inline' && directChild(anchor, 'extent');
+    // Word expresses the displayed size in EMUs, independently of raster pixels.
+    const width = extent && Math.round(Number(attribute(extent, 'cx')) / 9525);
+    const height = extent && Math.round(Number(attribute(extent, 'cy')) / 9525);
     images.push({
+      ...(width && height && width > 0 && height > 0 &&
+        Number.isSafeInteger(width) && Number.isSafeInteger(height)
+        ? { inlineSize: { width, height } }
+        : {}),
       startMarker,
       endMarker,
       options: normalizeDocumentImageLayoutOptions({
@@ -140,6 +149,7 @@ export function applyImportedDocxImageLayoutMarkers(
   );
   const nodes: Node[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
+  const inline = new Map<HTMLImageElement, { width: number; height: number }>();
   const state: {
     active: ImportedDocxImageLayoutMarker | null;
     applied: boolean;
@@ -170,10 +180,19 @@ export function applyImportedDocxImageLayoutMarkers(
         state.active.layer,
         state.active.identity,
       );
+      if (state.active.inlineSize) inline.set(node, state.active.inlineSize);
       state.applied = true;
     }
   }
   document.body.normalize();
+  // Test paragraph text only after removing all temporary layout markers.
+  for (const [image, size] of inline) {
+    image.width = size.width;
+    image.height = size.height;
+    if (image.closest('p')?.textContent?.trim()) {
+      image.dataset.officeInlinePicture = 'true';
+    }
+  }
 }
 
 export function hasImportedDocxImageLayoutMarkers(

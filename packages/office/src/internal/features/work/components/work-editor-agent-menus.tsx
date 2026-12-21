@@ -1,3 +1,4 @@
+import type { OfficeMessageCatalog } from '../../../i18n/office-locale';
 import {
   BarChart3,
   Copy,
@@ -22,68 +23,26 @@ type WorkEditorAgentHandler = (
 ) => void | Promise<void>;
 
 export function spreadsheetAgentMenuItems(
+  messages: OfficeMessageCatalog,
   selection: WorkSpreadsheetAgentSelection,
   onAgentRequest: WorkEditorAgentHandler,
   applyProposal?: WorkAgentProposalRequest['apply'],
 ): WorkspaceContextMenuItem[] {
   return [
     {
-      id: 'ask',
-      label: '询问 AI 助手',
-      icon: <MessageSquareText size={14} />,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction: '请围绕这个表格选区回答我的问题：\n\n问题：',
-          selection: selection.context,
-        }),
-    },
-    {
-      id: 'analyze',
-      label: '分析数据与异常',
-      icon: <ListChecks size={14} />,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction:
-            '请分析这个表格选区，概括关键趋势、异常值、缺失值和可能的数据质量问题。明确区分事实、推断与需要补充的信息。',
-          selection: selection.context,
-        }),
-    },
-    {
-      id: 'formula',
-      label: '解释公式与错误',
-      icon: <FileText size={14} />,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction:
-            '请检查这个表格选区中的公式和值，解释计算逻辑并指出潜在错误、循环引用或不一致。只提供诊断，不要直接修改工作簿。',
-          selection: selection.context,
-        }),
-    },
-    {
-      id: 'chart',
-      label: '建议图表与数据叙事',
-      icon: <BarChart3 size={14} />,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction:
-            '请根据这个表格选区建议最合适的图表类型、分类范围、数据系列、标题和需要突出表达的结论。可在柱形图、条形图、折线图、饼图、圆环图、面积图和雷达图中选择，并解释选择理由；先提供可审阅方案，不要直接修改工作簿。',
-          selection: selection.context,
-        }),
-    },
-    {
       id: 'propose',
-      label: '建议公式或整理方案',
+      label: messages['agent.propose'],
       icon: <WandSparkles size={14} />,
+      emphasis: applyProposal ? 'primary' : undefined,
       onSelect: () =>
         void onAgentRequest({
-          instruction:
-            '请为这个表格选区提出公式、格式或数据整理建议。用 Markdown 表格列出“单元格或范围 / 当前内容 / 建议内容 / 理由”，形成可审阅的差异清单；不要直接修改工作簿。',
+          instruction: messages['agent.proposePrompt'],
           selection: selection.context,
-          ...(applyProposal && selection.proposalTargets.length
+          ...(applyProposal
             ? {
                 proposal: createWorkAgentProposalRequest({
-                  title: '审阅表格修改',
-                  description: `${selection.sheetName}!${selection.reference} · ${selection.proposalTargets.length} 个可修改单元格`,
+                  title: messages['agent.propose'],
+                  description: `${selection.sheetName}!${selection.reference} · ${messages['agent.cellCount']}: ${selection.proposalTargets.length}`,
                   targets: selection.proposalTargets,
                   apply: applyProposal,
                 }),
@@ -91,10 +50,52 @@ export function spreadsheetAgentMenuItems(
             : {}),
         }),
     },
+    {
+      id: 'ask',
+      label: messages['agent.ask'],
+      icon: <MessageSquareText size={14} />,
+      separatorBefore: true,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.askPrompt'],
+          selection: selection.context,
+        }),
+    },
+    {
+      id: 'analyze',
+      label: messages['agent.analyze'],
+      icon: <ListChecks size={14} />,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.analyzePrompt'],
+          selection: selection.context,
+        }),
+    },
+    {
+      id: 'formula',
+      label: messages['agent.formula'],
+      icon: <FileText size={14} />,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.formulaPrompt'],
+          selection: selection.context,
+        }),
+    },
+    {
+      id: 'chart',
+      label: messages['agent.chart'],
+      icon: <BarChart3 size={14} />,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.chartPrompt'],
+          selection: selection.context,
+        }),
+    },
   ];
 }
 
 export function presentationAgentMenuItems(
+  messages: OfficeMessageCatalog,
   selection: string,
   target: 'slide' | 'element',
   onAgentRequest: WorkEditorAgentHandler,
@@ -104,51 +105,30 @@ export function presentationAgentMenuItems(
     apply: WorkAgentProposalRequest['apply'];
   },
 ): WorkspaceContextMenuItem[] {
+  const canRewrite = Boolean(proposalOptions?.rewriteTargets.length);
+  const canDraftNotes = Boolean(proposalOptions);
   return [
     {
       id: 'copy',
-      label: target === 'element' ? '复制元素内容摘要' : '复制幻灯片内容摘要',
+      label: target === 'element' ? messages['agent.copyElement'] : messages['agent.copySlide'],
       icon: <Copy size={14} />,
-      onSelect: () => void copyEditorSelection(selection, '演示内容摘要已复制'),
-    },
-    {
-      id: 'ask',
-      label: '询问 AI 助手',
-      icon: <MessageSquareText size={14} />,
-      separatorBefore: true,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction: `请围绕这${target === 'element' ? '个选中元素' : '张幻灯片'}回答我的问题：\n\n问题：`,
-          selection,
-        }),
-    },
-    {
-      id: 'summarize',
-      label: target === 'element' ? '总结元素信息' : '总结这张幻灯片',
-      icon: <FileText size={14} />,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction: `请总结这${target === 'element' ? '个演示元素' : '张幻灯片'}传达的核心信息、关键证据和行动项。`,
-          selection,
-        }),
+      onSelect: () => void copyEditorSelection(selection, messages),
     },
     {
       id: 'rewrite',
-      label: '改进文案与叙事',
+      label: messages['agent.rewrite'],
       icon: <Sparkles size={14} />,
+      emphasis: canRewrite ? 'primary' : undefined,
+      separatorBefore: true,
       onSelect: () =>
         void onAgentRequest({
-          instruction:
-            '请改进选中演示内容的文案、信息层级与叙事节奏。用“原内容 / 建议内容 / 理由”给出可审阅的差异清单；不要直接修改演示文稿。',
+          instruction: messages['agent.rewritePrompt'],
           selection,
           ...(proposalOptions?.rewriteTargets.length
             ? {
                 proposal: createWorkAgentProposalRequest({
-                  title: '审阅演示文案修改',
-                  description:
-                    target === 'element'
-                      ? `${proposalOptions.rewriteTargets.length} 个元素内容目标`
-                      : `${proposalOptions.rewriteTargets.length} 个幻灯片内容目标`,
+                  title: messages['agent.rewrite'],
+                  description: `${target === 'element' ? messages['agent.object'] : messages['agent.slide']} · ${proposalOptions.rewriteTargets.length}`,
                   targets: proposalOptions.rewriteTargets,
                   apply: proposalOptions.apply,
                 }),
@@ -157,30 +137,20 @@ export function presentationAgentMenuItems(
         }),
     },
     {
-      id: 'design',
-      label: '建议版式与视觉层级',
-      icon: <WandSparkles size={14} />,
-      onSelect: () =>
-        void onAgentRequest({
-          instruction:
-            '请检查选中演示内容的版式、对齐、密度、颜色和视觉层级，给出具体可执行的设计建议。先提供方案，不要直接移动、删除或改写元素。',
-          selection,
-        }),
-    },
-    {
       id: 'notes',
-      label: '起草演讲者备注',
+      label: messages['agent.notes'],
       icon: <FileText size={14} />,
+      emphasis: canDraftNotes ? 'primary' : undefined,
       onSelect: () =>
         void onAgentRequest({
-          instruction:
-            '请根据选中的演示内容起草简洁自然的演讲者备注，补足过渡语、需要强调的证据和可能被问到的问题。只提供草稿，不要直接修改备注。',
+          instruction: messages['agent.notesPrompt'],
           selection,
           ...(proposalOptions
             ? {
                 proposal: createWorkAgentProposalRequest({
-                  title: '审阅演讲者备注',
+                  title: messages['agent.notes'],
                   description: proposalOptions.notesTarget.label,
+                  readOnlyContext: selection,
                   targets: [proposalOptions.notesTarget],
                   apply: proposalOptions.apply,
                 }),
@@ -188,19 +158,50 @@ export function presentationAgentMenuItems(
             : {}),
         }),
     },
+    {
+      id: 'ask',
+      label: messages['agent.ask'],
+      icon: <MessageSquareText size={14} />,
+      separatorBefore: true,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.askPrompt'],
+          selection,
+        }),
+    },
+    {
+      id: 'summarize',
+      label: messages['agent.summary'],
+      icon: <FileText size={14} />,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.summaryPrompt'],
+          selection,
+        }),
+    },
+    {
+      id: 'design',
+      label: messages['agent.design'],
+      icon: <WandSparkles size={14} />,
+      onSelect: () =>
+        void onAgentRequest({
+          instruction: messages['agent.designPrompt'],
+          selection,
+        }),
+    },
   ];
 }
 
 async function copyEditorSelection(
   value: string,
-  successMessage: string,
+  messages: OfficeMessageCatalog,
 ): Promise<void> {
   try {
     if (!navigator.clipboard?.writeText)
       throw new Error('Clipboard API is unavailable');
     await navigator.clipboard.writeText(value);
-    showToast(successMessage, 'success');
+    showToast(messages['agent.copied'], 'success');
   } catch {
-    showToast('无法访问剪贴板，请使用系统复制快捷键。', 'error');
+    showToast(messages['agent.copyFailed'], 'error');
   }
 }

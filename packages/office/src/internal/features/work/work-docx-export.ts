@@ -1864,7 +1864,9 @@ async function inlineRuns(
       ...(commentBoundary.end
         ? [
             new docx.CommentRangeEnd(commentBoundary.id),
-            new docx.CommentReference(commentBoundary.id),
+            new docx.TextRun({
+              children: [new docx.CommentReference(commentBoundary.id)],
+            }),
           ]
         : []),
     ];
