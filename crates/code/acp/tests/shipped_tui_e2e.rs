@@ -4407,18 +4407,15 @@ fn shipped_tui_launch_resume_and_visible_commands() {
         welcome.contains("Resume session"),
         "home did not return to the welcome screen\n{welcome}"
     );
-    pty.write_bytes(b"\x15");
-    pty.type_text("/session-info");
-    pty.enter();
-    let home_info = pty.wait_for("No active session", Duration::from_secs(6));
-    assert!(
-        home_info.contains("No active session") && session_id_from_screen(&home_info) != tour_id,
-        "home left session {tour_id} active\n{home_info}"
-    );
-    oracle(PTY_TEST, "home", "welcome, no active session");
+    // Typing on Welcome reveals a fresh agent. Its asynchronous session
+    // creation may already have completed by the time /session-info opens.
+    assert!(!welcome.contains(&tour_id), "{welcome}");
+    let home_info = pty.open_session_info(Duration::from_secs(6));
+    let home_id = session_id_from_screen(&home_info);
+    assert!(!home_id.is_empty() && home_id != tour_id, "{home_info}");
+    oracle(PTY_TEST, "home", "welcome, previous session detached");
 
-    pty.escape();
-    pty.write_bytes(b"\x15");
+    pty.focus_composer();
     pty.type_text("/new");
     pty.enter();
     pty.pump(Duration::from_secs(2));
@@ -4429,6 +4426,7 @@ fn shipped_tui_launch_resume_and_visible_commands() {
         !created_id.is_empty(),
         "new did not open a session\n{created}"
     );
+    assert_ne!(created_id, home_id, "new reused the home session");
     assert_ne!(created_id, tour_id, "new reused the session home just left");
     oracle(PTY_TEST, "new", &format!("session={created_id}"));
     pty.focus_composer();
@@ -4492,16 +4490,16 @@ fn shipped_tui_launch_resume_and_visible_commands() {
         "delete left {}\n{delete_screen}",
         created_summary.display()
     );
-    pty.wait_for("Describe your task", Duration::from_secs(6));
-    pty.write_bytes(b"\x15");
-    pty.type_text("/session-info");
-    pty.wait_for("/session-info", Duration::from_secs(5));
-    pty.enter();
-    let deleted = pty.wait_for("No active session", Duration::from_secs(6));
+    let welcome = pty.wait_for("Describe your task", Duration::from_secs(6));
+    assert!(!welcome.contains(&created_id), "{welcome}");
+    let deleted = pty.open_session_info(Duration::from_secs(6));
+    let fresh_id = session_id_from_screen(&deleted);
     assert!(
-        deleted.contains("No active session") && !deleted.contains(&created_id),
+        !fresh_id.is_empty() && fresh_id != created_id && !deleted.contains(&created_id),
         "delete left session {created_id} active\n{deleted}"
     );
+    assert!(!created_summary.exists(), "deleted summary reappeared");
+    pty.dismiss();
     oracle(PTY_TEST, "delete", &format!("removed {created_id}"));
 
     pty.write_bytes(b"\x15");
