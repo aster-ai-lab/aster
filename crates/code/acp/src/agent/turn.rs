@@ -376,6 +376,11 @@ impl AsterCodeAgent {
                 state.turn_failure = Some(error.to_string());
                 state.reconciliation = Some(error);
             }
+            AgentEvent::FactStoreUnavailable { message } => {
+                state.turn_failure = Some(message.clone());
+                state.fact_store_unavailable = Some(message.clone());
+                state.end_outcome = Some(fact_store_unavailable_outcome_payload(&message));
+            }
             AgentEvent::ModelUsageBound { snapshot } => {
                 let used = snapshot.reported_prompt_tokens as u64;
                 let size = session.context_window_tokens() as u64;
@@ -840,6 +845,8 @@ impl AsterCodeAgent {
                 }))
             } else if let Some(error) = state.reconciliation {
                 reconciliation_error(&error)
+            } else if let Some(detail) = state.fact_store_unavailable {
+                fact_store_unavailable_error(&detail)
             } else if state.prior_verification_pending {
                 acp::Error::new(-32041, "Previous workspace changes await verification").data(
                     serde_json::json!({
@@ -1257,6 +1264,26 @@ pub(super) fn terminal_kind(
 /// `Err` as TurnFailed; `Ok(EndTurn)` would say the turn completed.
 pub(super) fn agent_failure_error(message: &str) -> acp::Error {
     acp::Error::internal_error().data(message.to_string())
+}
+
+pub(super) fn fact_store_unavailable_outcome_payload(message: &str) -> serde_json::Value {
+    serde_json::json!({
+        "sessionUpdate": "turn_outcome",
+        "terminal": "fact_store_unavailable",
+        "status": "failed",
+        "message": message,
+        "retryable": false,
+    })
+}
+
+pub(super) fn fact_store_unavailable_error(message: &str) -> acp::Error {
+    acp::Error::new(-32042, "Durable fact store unavailable").data(serde_json::json!({
+        "kind": "fact_store_unavailable",
+        "code": "fact_store_unavailable",
+        "error_kind": "fact_store_unavailable",
+        "message": message,
+        "retryable": false,
+    }))
 }
 
 pub(super) fn reconciliation_error(

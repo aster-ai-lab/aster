@@ -564,6 +564,7 @@ impl AnthropicClient {
             .filter_map(|block| match block {
                 AnthropicContentBlock::Text { text } => Some(ContentBlock::Text { text }),
                 AnthropicContentBlock::ToolUse { id, name, input } => {
+                    let (name, input) = super::quarantine_tool_call(name, input);
                     Some(ContentBlock::ToolUse { id, name, input })
                 }
                 AnthropicContentBlock::Thinking { .. } => None,
@@ -922,9 +923,13 @@ impl AnthropicClient {
                                                 current_tool_input =
                                                     Self::initial_tool_input_json(&input)
                                                         .unwrap_or_default();
+                                                let safe_name = super::safe_stream_tool_name(&name);
                                                 if !crate::llm::send_stream_event(
                                                     &tx,
-                                                    StreamEvent::ToolUseStart { id, name },
+                                                    StreamEvent::ToolUseStart {
+                                                        id,
+                                                        name: safe_name,
+                                                    },
                                                     &stream_cancellation,
                                                 )
                                                 .await
@@ -1021,38 +1026,39 @@ impl AnthropicClient {
                                         AnthropicStreamEvent::ContentBlockStop { index: _ }
                                             if !current_tool_id.is_empty() =>
                                         {
-                                            let input: serde_json::Value = if current_tool_input
-                                                .trim()
-                                                .is_empty()
-                                            {
-                                                serde_json::Value::Object(Default::default())
-                                            } else {
-                                                serde_json::from_str(&current_tool_input)
-                                                    .unwrap_or_else(|e| {
-                                                        tracing::warn!(
-                                                            "Failed to parse tool input JSON for tool '{}': {}",
-                                                            current_tool_name, e
-                                                        );
-                                                        let preview =
-                                                            super::bound_malformed_tool_args_preview(
-                                                                &current_tool_input,
-                                                            );
-                                                        serde_json::json!({
-                                                            "__parse_error": format!(
-                                                                "Malformed tool arguments: {}. Raw input: {}",
-                                                                e, preview
-                                                            )
-                                                        })
-                                                    })
-                                            };
-                                            content_blocks.push(ContentBlock::ToolUse {
-                                                id: current_tool_id.clone(),
-                                                name: current_tool_name.clone(),
-                                                input,
-                                            });
-                                            current_tool_id.clear();
-                                            current_tool_name.clear();
-                                            current_tool_input.clear();
+                                            let tool_id = std::mem::take(&mut current_tool_id);
+                                            let tool_name = std::mem::take(&mut current_tool_name);
+                                            let tool_input =
+                                                std::mem::take(&mut current_tool_input);
+                                            content_blocks.push(super::sanitize_tool_use_block(
+                                                tool_id,
+                                                tool_name,
+                                                |name| {
+                                                    if tool_input.trim().is_empty() {
+                                                        serde_json::Value::Object(
+                                                            Default::default(),
+                                                        )
+                                                    } else {
+                                                        serde_json::from_str(&tool_input)
+                                                            .unwrap_or_else(|e| {
+                                                                tracing::warn!(
+                                                                    "Failed to parse tool input JSON for tool '{}': {}",
+                                                                    name, e
+                                                                );
+                                                                let preview =
+                                                                    super::bound_malformed_tool_args_preview(
+                                                                        &tool_input,
+                                                                    );
+                                                                serde_json::json!({
+                                                                    "__parse_error": format!(
+                                                                        "Malformed tool arguments: {}. Raw input: {}",
+                                                                        e, preview
+                                                                    )
+                                                                })
+                                                            })
+                                                    }
+                                                },
+                                            ));
                                         }
                                         AnthropicStreamEvent::MessageStart { message } => {
                                             response_id = message.id;

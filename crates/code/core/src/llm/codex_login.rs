@@ -786,7 +786,7 @@ impl CodexLoginClient {
                                         &tx,
                                         StreamEvent::ToolUseStart {
                                             id: call.call_id.clone(),
-                                            name: call.name.clone(),
+                                            name: super::safe_stream_tool_name(&call.name),
                                         },
                                         &cancel_token,
                                     )
@@ -881,11 +881,11 @@ impl CodexLoginClient {
                                     }
                                 }
                                 for (_, call) in tool_calls.drain(..) {
-                                    content.push(ContentBlock::ToolUse {
-                                        id: call.call_id,
-                                        name: call.name,
-                                        input: parse_tool_arguments(&call.arguments),
-                                    });
+                                    content.push(super::sanitize_tool_use_block(
+                                        call.call_id,
+                                        call.name,
+                                        |_| parse_tool_arguments(&call.arguments),
+                                    ));
                                 }
 
                                 let response = LlmResponse {

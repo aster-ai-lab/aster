@@ -12,6 +12,7 @@ fn facts(gate_digest: Option<String>, tools: usize, failed: bool) -> AttemptFact
         last_error: None,
         provider_failure: None,
         reconciliation: None,
+        fact_store_unavailable: None,
     }
 }
 
@@ -471,4 +472,104 @@ fn permission_denied_is_counted_as_unsuccessful_tool_call() {
     assert_eq!(progress.successful_tool_calls, 0);
     assert_eq!(facts.tools, 1);
     assert!(!facts.failed);
+}
+
+#[test]
+fn unattended_state_root_is_isolated_from_tmp_aster_acp_globs_and_workspace() {
+    let workspace = tempfile::tempdir().unwrap();
+    let candidates = unattended_state_parent_candidates(Some(workspace.path()));
+    assert!(
+        !candidates.is_empty(),
+        "must yield at least one isolated state-root parent"
+    );
+    let temp_dir = std::env::temp_dir();
+    let primary = &candidates[0];
+    assert!(
+        !primary.starts_with(workspace.path()),
+        "state parent must never land inside the graded workspace: {}",
+        primary.display()
+    );
+    assert!(
+        !primary
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("aster-acp-")),
+        "state parent must not match /tmp/aster-acp-* globs: {}",
+        primary.display()
+    );
+    // When a user home/state directory exists, the primary candidate lives
+    // completely outside temp_dir; even the last-resort fallback uses a
+    // hidden dot-prefixed directory outside `/tmp/aster-acp-*`.
+    let fallback = candidates.last().unwrap();
+    if fallback.starts_with(&temp_dir) {
+        let relative = fallback.strip_prefix(&temp_dir).unwrap();
+        let first_component = relative
+            .components()
+            .next()
+            .unwrap()
+            .as_os_str()
+            .to_string_lossy();
+        assert!(
+            first_component.starts_with('.'),
+            "temp_dir fallback must be dot-prefixed so /tmp/aster-acp-* never matches it: {first_component}"
+        );
+    }
+
+    // Creating a concrete run directory inside a temp parent uses opaque
+    // `run-<hex>` naming (never `aster-acp-*`) and owner-only permissions.
+    let sandbox_parent = tempfile::tempdir().unwrap();
+    let created = create_private_run_dir(&sandbox_parent.path().join("state")).unwrap();
+    let leaf = created.file_name().unwrap().to_str().unwrap();
+    assert!(leaf.starts_with("run-"), "unexpected leaf name: {leaf}");
+    assert!(!leaf.starts_with("aster-acp-"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&created).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    assert!(
+        TASK_PROOF_NOTE.contains("never remove host runtime or state directories"),
+        "host proof note must explicitly keep host runtime dirs out of cleanup scope"
+    );
+}
+
+#[test]
+fn note_event_preserves_typed_fact_store_unavailable_with_terminal_event() {
+    let mut progress = RunProgress::new();
+    let mut attempt = AttemptFacts::default();
+    let detail = "fact store unavailable: fact log directory was removed or unlinked".to_string();
+    note_event(
+        &mut progress,
+        &mut attempt,
+        &AgentEvent::FactStoreUnavailable {
+            message: detail.clone(),
+        },
+    );
+    assert!(attempt.failed);
+    assert!(progress.terminal_event);
+    assert_eq!(progress.error_count, 1);
+    assert_eq!(
+        attempt.fact_store_unavailable.as_deref(),
+        Some(detail.as_str())
+    );
+
+    let error: anyhow::Error = result::FactStoreUnavailableFailure(detail.clone()).into();
+    progress.remember_failure(&error);
+    let (outcome, reason) = result::classify_failure(&progress, &error);
+    assert!(matches!(
+        outcome,
+        aster_core::execution_identity::ExecutionResultOutcomeV1::Failed
+    ));
+    assert!(matches!(
+        reason,
+        result::TerminalReason::FactStoreUnavailable
+    ));
+    let report = serde_json::to_value(progress.report(outcome, reason)).unwrap();
+    assert_eq!(report["outcome"], "failed");
+    assert_eq!(report["reason"], "fact_store_unavailable");
+    assert_eq!(report["terminalEvent"], true);
+    assert_eq!(report["exitCode"], 1);
+    assert_eq!(report["lastError"], detail);
 }

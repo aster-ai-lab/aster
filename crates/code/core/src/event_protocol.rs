@@ -66,6 +66,7 @@ define_agent_event_types_v1! {
     RunCloseBlocked => RUN_CLOSE_BLOCKED = "run_close_blocked",
     PriorVerificationPending => PRIOR_VERIFICATION_PENDING = "prior_verification_pending",
     FactLogByteLimit => FACT_LOG_BYTE_LIMIT = "fact_log_byte_limit",
+    FactStoreUnavailable => FACT_STORE_UNAVAILABLE = "fact_store_unavailable",
     ToolEffectUnresolved => TOOL_EFFECT_UNRESOLVED = "tool_effect_unresolved",
     ConfirmationRequired => CONFIRMATION_REQUIRED = "confirmation_required",
     ConfirmationReceived => CONFIRMATION_RECEIVED = "confirmation_received",
@@ -740,6 +741,22 @@ mod tests {
         assert!(
             matches!(&event, AgentEvent::FactLogByteLimit { message } if message.contains("append failed")),
             "{event:?}"
+        );
+    }
+
+    #[test]
+    fn typed_fact_store_unavailable_maps_to_a_stable_event() {
+        let error = anyhow::anyhow!(aster_effect::ActorError::FactStoreUnavailable {
+            detail: "state root removed".into(),
+        });
+        let event = AgentEvent::execution_error(&error);
+        assert!(
+            matches!(&event, AgentEvent::FactStoreUnavailable { message } if message.contains("state root removed")),
+            "{event:?}"
+        );
+        assert_eq!(
+            event.event_type_v1(),
+            AgentEventTypeV1::FACT_STORE_UNAVAILABLE
         );
     }
 }

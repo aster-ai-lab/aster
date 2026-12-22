@@ -678,6 +678,11 @@ pub(super) fn budget_denied_tool_call(response: &LlmResponse) -> Option<ToolCall
     if id.is_empty() {
         id = "tool".into();
     }
+    let name = if crate::llm::malformed_tool_name_reason(&name).is_some() {
+        crate::llm::INVALID_TOOL_NAME_SENTINEL.to_string()
+    } else {
+        name
+    };
     Some(ToolCall {
         id,
         name,
@@ -761,9 +766,11 @@ pub(super) async fn decision_from_response_for_run(
     let mut tools = Vec::new();
     let mut approval_ids = std::collections::HashMap::new();
     for (id, name, args) in calls {
-        let needs_confirmation = if !host_owned_tools
-            && name == "ask_user"
-            && (ask_user_exhausted || !ask_user_call_is_valid(&args))
+        let (name, args) = crate::llm::quarantine_tool_call(name, args);
+        let needs_confirmation = if name == crate::llm::INVALID_TOOL_NAME_SENTINEL
+            || (!host_owned_tools
+                && name == "ask_user"
+                && (ask_user_exhausted || !ask_user_call_is_valid(&args)))
         {
             false
         } else {

@@ -696,3 +696,44 @@ fn compacted_prefix_protects_still_live_pre_anchor_workspace_child_and_without_o
         )
         .expect("unpinned session-owned handle must survive turn owner epoch bump");
 }
+
+#[cfg(unix)]
+#[test]
+fn unlinked_fact_log_directory_fails_closed_with_fact_store_unavailable() {
+    let parent = tempfile::tempdir().unwrap();
+    let log_dir = parent.path().join("effect-log");
+    let log = FileLog::open(&log_dir).unwrap();
+    log.append("thread-1", &[typed_fact("user.message", "u1")], None)
+        .unwrap();
+
+    // Simulate an external cleanup deleting the state root mid-run (#404).
+    std::fs::remove_dir_all(&log_dir).unwrap();
+
+    assert!(
+        matches!(
+            log.read("thread-1"),
+            Err(ActorError::FactStoreUnavailable { .. })
+        ),
+        "read must fail closed instead of pretending the log is empty"
+    );
+    assert!(matches!(
+        log.read_freeze("thread-1"),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
+    assert!(matches!(
+        log.append("thread-1", &[typed_fact("user.message", "u2")], None),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
+    assert!(matches!(
+        log.try_writer_fence(),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
+    assert!(matches!(
+        log.try_run_owner("thread-1"),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
+    assert!(matches!(
+        log.truncate_after("thread-1", 0),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
+}

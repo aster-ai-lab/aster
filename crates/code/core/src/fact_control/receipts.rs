@@ -89,33 +89,55 @@ pub(super) async fn prepare_tools_with_refusal(
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<PreparedToolExecution, ActorError> {
     let original_digest = aster_effect::tool_args_digest(&request.call.args)?;
+    let is_invalid_tool_name = request.call.name == crate::llm::INVALID_TOOL_NAME_SENTINEL;
+    let parse_error = request
+        .call
+        .args
+        .get("__parse_error")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
     // Use the same declared-schema gateway as ordinary agent invocations,
     // against this Run's executor registry. Invalid original input must not
     // reach an input hook, which may itself have effects.
-    let mut argument_error = tools
-        .executor
-        .registry()
-        .validate_arguments(&request.call.name, &request.call.args)
-        .err();
+    let mut argument_error = if is_invalid_tool_name {
+        Some(parse_error.clone().unwrap_or_else(|| {
+            "Malformed tool call: invalid tool name; emit a valid tool name from the declared tool catalog".into()
+        }))
+    } else {
+        tools
+            .executor
+            .registry()
+            .validate_arguments(&request.call.name, &request.call.args)
+            .err()
+            .or(parse_error)
+    };
     let mut hook_evaluated = false;
     let mut input_hook_ran = false;
-    let mut denial = tools
-        .agent
-        .as_ref()
-        .and_then(|agent| skill_denial(agent, &request.call.name))
-        .map(|(output, _reason)| output);
+    let mut denial = if is_invalid_tool_name {
+        None
+    } else {
+        tools
+            .agent
+            .as_ref()
+            .and_then(|agent| skill_denial(agent, &request.call.name))
+            .map(|(output, _reason)| output)
+    };
     if let Some(ledger) = tools.ledger.as_ref() {
         if let Ok(mut guard) = ledger.lock() {
             guard.advance_tool_turn(request.identity.turn);
         }
     }
-    let original_evaluation = evaluate_run_permission(
-        &tools.permission,
-        tools.checker.as_deref(),
-        tools.agent.as_ref(),
-        &request.call.name,
-        &request.call.args,
-    );
+    let original_evaluation = if is_invalid_tool_name {
+        super::tool_results::PermissionEvaluation::Allow
+    } else {
+        evaluate_run_permission(
+            &tools.permission,
+            tools.checker.as_deref(),
+            tools.agent.as_ref(),
+            &request.call.name,
+            &request.call.args,
+        )
+    };
     let original_evaluation = if is_malformed_read_batch_schema_denial(
         &tools,
         &request.call.name,
@@ -263,13 +285,17 @@ pub(super) async fn prepare_tools_with_refusal(
             }
         }
     }
-    let effective_evaluation = evaluate_run_permission(
-        &tools.permission,
-        tools.checker.as_deref(),
-        tools.agent.as_ref(),
-        &request.call.name,
-        &request.call.args,
-    );
+    let effective_evaluation = if is_invalid_tool_name {
+        super::tool_results::PermissionEvaluation::Allow
+    } else {
+        evaluate_run_permission(
+            &tools.permission,
+            tools.checker.as_deref(),
+            tools.agent.as_ref(),
+            &request.call.name,
+            &request.call.args,
+        )
+    };
     let effective_evaluation = if is_malformed_read_batch_schema_denial(
         &tools,
         &request.call.name,
@@ -289,14 +315,15 @@ pub(super) async fn prepare_tools_with_refusal(
     let read_only = capabilities.is_some_and(|capabilities| capabilities.read_only);
     let replay_safe =
         capabilities.is_some_and(|capabilities| capabilities.read_only && capabilities.idempotent);
-    let unresolved = blocked_before_hook
-        || (!read_only
-            && tools.ledger.as_ref().is_some_and(|ledger| {
-                ledger
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .has_uncertain_tool_invocations()
-            }));
+    let unresolved = !is_invalid_tool_name
+        && (blocked_before_hook
+            || (!read_only
+                && tools.ledger.as_ref().is_some_and(|ledger| {
+                    ledger
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .has_uncertain_tool_invocations()
+                })));
     if unresolved {
         denial = Some(UNRESOLVED_MUTATION.into());
     }
@@ -474,21 +501,28 @@ pub(super) async fn prepare_tools_with_refusal(
             .await;
         Some((ToolExecutionOutcome::Denied, output))
     } else if let Some(message) = argument_error {
-        let parse_hint = request
-            .call
-            .args
-            .get("__parse_error")
-            .and_then(|value| value.as_str())
-            .map(|detail| {
-                format!(
-                    " ({detail}; emit valid JSON and split large payloads into smaller `edit` or chunked `write(mode='append')` calls)"
-                )
-            })
-            .unwrap_or_default();
-        let output = format!(
-            "Invalid arguments for tool '{}': {}{} [permanent - change the arguments before retrying]",
-            request.call.name, message, parse_hint
-        );
+        let output = if is_invalid_tool_name {
+            format!(
+                "{message} [permanent - choose a valid tool name from the declared catalog before retrying]"
+            )
+        } else {
+            let parse_hint = request
+                .call
+                .args
+                .get("__parse_error")
+                .and_then(|value| value.as_str())
+                .filter(|detail| *detail != message)
+                .map(|detail| {
+                    format!(
+                        " ({detail}; emit valid JSON and split large payloads into smaller `edit` or chunked `write(mode='append')` calls)"
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "Invalid arguments for tool '{}': {}{} [permanent - change the arguments before retrying]",
+                request.call.name, message, parse_hint
+            )
+        };
         // This path never enters the executor, which normally settles the
         // announced tool row. Report the rejection without claiming execution.
         tools

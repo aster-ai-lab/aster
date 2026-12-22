@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::unattended::result::{
-    classify_failure, persist_result, ExecutionDeadline, ExecutionPhase, RetryableExternalFailure,
-    RunProgress, TerminalReason, ToolEffectUnresolvedFailure,
+    classify_failure, persist_result, ExecutionDeadline, ExecutionPhase,
+    FactStoreUnavailableFailure, RetryableExternalFailure, RunProgress, TerminalReason,
+    ToolEffectUnresolvedFailure,
 };
 use crate::unattended::{
     bind_continuation, first_prompt, host_admission_step, host_verification_report,
@@ -69,6 +70,19 @@ impl AsterCodeAgent {
             ),
             Some(error) => classify_failure(&progress, error),
         };
+        if let Some(detail) = failure
+            .as_ref()
+            .and_then(crate::unattended::result::fact_store_unavailable)
+        {
+            if !progress.terminal_event {
+                self.emit_turn_outcome(
+                    session_id,
+                    turn::fact_store_unavailable_outcome_payload(&detail),
+                )
+                .await;
+                progress.terminal_event = true;
+            }
+        }
         if let Some(path) = &unattended.result_file {
             if let Err(error) = persist_result(path, &progress.report(outcome, reason)).await {
                 tracing::error!(path = %path.display(), "could not write the result record: {error:#}");
@@ -97,6 +111,10 @@ impl AsterCodeAgent {
                 if let Some(unresolved) = crate::unattended::result::unresolved_tool_effect(&error)
                 {
                     Err(turn::reconciliation_error(unresolved))
+                } else if let Some(detail) =
+                    crate::unattended::result::fact_store_unavailable(&error)
+                {
+                    Err(turn::fact_store_unavailable_error(&detail))
                 } else {
                     Err(agent_failure_error(&format!("{error:#}")))
                 }
@@ -202,6 +220,10 @@ impl AsterCodeAgent {
                 } => (turn_permit, facts, join_failure),
             };
             *turn_permit = Some(permit);
+            if let Some(detail) = facts.fact_store_unavailable.clone() {
+                return Err(FactStoreUnavailableFailure(detail).into());
+            }
+            aster_core::state_root::verify_override_intact()?;
             if let Some(failure) = facts.provider_failure.filter(|_| join_failure.is_none()) {
                 // An exact failed Goal Run cannot be replayed as a new slice.
                 // Its provider has already applied the HTTP Retry-After policy.

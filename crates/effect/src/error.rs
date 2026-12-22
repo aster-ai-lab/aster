@@ -29,6 +29,12 @@ pub enum ActorError {
     /// Typed so callers can stop a run instead of retrying a durable failure.
     #[error("fact schema: fact log byte limit exceeded: {detail}")]
     FactLogByteLimit { detail: String },
+    /// The durable fact-store directory or file backing this log disappeared or
+    /// became inaccessible after initialization (e.g., external deletion of the
+    /// state root). Callers must fail closed and surface a typed terminal
+    /// outcome instead of continuing or retrying.
+    #[error("fact store unavailable: {detail}")]
+    FactStoreUnavailable { detail: String },
     #[error("config: {0}")]
     Config(String),
     /// A defect. The coding fold does not retry it and does not append a fact.

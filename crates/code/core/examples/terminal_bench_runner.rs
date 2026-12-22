@@ -758,7 +758,8 @@ async fn execute(args: &Args, progress: &mut RunProgress) -> Result<()> {
                         }
                     }
                 }
-                AgentEvent::FactLogByteLimit { message } => {
+                AgentEvent::FactLogByteLimit { message }
+                | AgentEvent::FactStoreUnavailable { message } => {
                     progress.error_count = progress.error_count.saturating_add(1);
                     progress.remember_error(&message);
                     eprintln!("[aster storage fatal] {message}");

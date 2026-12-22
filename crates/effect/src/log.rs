@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -138,6 +138,8 @@ impl LogStore for MemoryLog {
 
 pub struct FileLog {
     dir: Dir,
+    root_path: Option<PathBuf>,
+    root_dev_ino: (u64, u64),
     lock: Arc<Mutex<()>>,
     writer: Arc<Mutex<Weak<fencing::LockedLogFile>>>,
     owner_epochs: Arc<Mutex<HashMap<String, u64>>>,
@@ -205,7 +207,9 @@ impl FileLog {
             .ok_or_else(|| storage_error("fact log root needs a parent"))?;
         let parent =
             Dir::open_ambient_dir(parent, cap_std::ambient_authority()).map_err(storage_error)?;
-        Self::from_directory(parent.open_dir_nofollow(name).map_err(storage_error)?)
+        let mut log = Self::from_directory(parent.open_dir_nofollow(name).map_err(storage_error)?)?;
+        log.root_path = Some(path);
+        Ok(log)
     }
 
     /// Bind all operations to an already authorized directory handle. This
@@ -217,8 +221,11 @@ impl FileLog {
             return Err(storage_error("fact log root must be a directory"));
         }
         restrict_directory_permissions(&dir, &metadata)?;
+        let root_dev_ino = (metadata.dev(), metadata.ino());
         Ok(Self {
             dir,
+            root_path: None,
+            root_dev_ino,
             lock: Arc::new(Mutex::new(())),
             writer: Arc::new(Mutex::new(Weak::new())),
             owner_epochs: Arc::new(Mutex::new(HashMap::new())),
@@ -267,6 +274,8 @@ impl FileLog {
         let dir = self.dir.try_clone().map_err(storage_error)?;
         Ok(Self {
             dir,
+            root_path: self.root_path.clone(),
+            root_dev_ino: self.root_dev_ino,
             lock: Arc::clone(&self.lock),
             writer: Arc::clone(&self.writer),
             owner_epochs: Arc::clone(&self.owner_epochs),
@@ -281,6 +290,8 @@ impl FileLog {
         let dir = self.dir.try_clone().map_err(storage_error)?;
         Ok(Self {
             dir,
+            root_path: self.root_path.clone(),
+            root_dev_ino: self.root_dev_ino,
             lock: Arc::clone(&self.lock),
             writer: Arc::clone(&self.writer),
             owner_epochs: Arc::clone(&self.owner_epochs),
@@ -316,6 +327,54 @@ impl FileLog {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn ensure_dir_live(&self) -> Result<(), ActorError> {
+        let metadata = self.dir.dir_metadata().map_err(|error| {
+            fact_store_unavailable(format!("inspect fact log directory: {error}"))
+        })?;
+        #[cfg(unix)]
+        if metadata.nlink() == 0 {
+            return Err(fact_store_unavailable(
+                "fact log directory was removed or unlinked",
+            ));
+        }
+        #[cfg(not(unix))]
+        let _ = metadata;
+        // On APFS (macOS), an unlinked directory fd still reports st_nlink >= 2.
+        // When opened via ambient `FileLog::open`, verify the path still resolves
+        // to the same directory inode so deleted or replaced state roots fail
+        // closed on reads as well as writes.
+        if let Some(root_path) = &self.root_path {
+            let current = fs::symlink_metadata(root_path).map_err(|error| {
+                fact_store_unavailable(format!(
+                    "fact log directory {} is unavailable: {error}",
+                    root_path.display()
+                ))
+            })?;
+            if !current.is_dir() || current.file_type().is_symlink() {
+                return Err(fact_store_unavailable(format!(
+                    "fact log directory {} is no longer a real directory",
+                    root_path.display()
+                )));
+            }
+            if (current.dev(), current.ino()) != self.root_dev_ino {
+                return Err(fact_store_unavailable(format!(
+                    "fact log directory {} was replaced after open",
+                    root_path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn storage_or_missing_store(&self, error: io::Error) -> ActorError {
+        if error.kind() == io::ErrorKind::NotFound {
+            if let Err(unavailable) = self.ensure_dir_live() {
+                return unavailable;
+            }
+        }
+        storage_error(error)
     }
 
     fn name(thread_id: &str) -> String {
@@ -411,16 +470,15 @@ impl FileLog {
     }
 
     fn check_current(&self, thread_id: &str, opened: &OpenedLog) -> Result<(), ActorError> {
-        same_generation(
-            &opened.metadata,
-            &self
-                .dir
-                .symlink_metadata(Self::name(thread_id))
-                .map_err(storage_error)?,
-        )
+        let current = self
+            .dir
+            .symlink_metadata(Self::name(thread_id))
+            .map_err(|error| self.storage_or_missing_store(error))?;
+        same_generation(&opened.metadata, &current)
     }
 
     fn create_new(&self, name: &str) -> Result<File, ActorError> {
+        self.ensure_dir_live()?;
         let mut options = OpenOptions::new();
         options
             .read(true)
@@ -433,7 +491,15 @@ impl FileLog {
             use cap_std::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        self.dir.open_with(name, &options).map_err(storage_error)
+        self.dir.open_with(name, &options).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                fact_store_unavailable(format!(
+                    "fact log directory unavailable during create: {error}"
+                ))
+            } else {
+                storage_error(error)
+            }
+        })
     }
 
     /// Read facts and freeze the log in one open (cut + committed byte length).
@@ -445,6 +511,7 @@ impl FileLog {
             .lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        self.ensure_dir_live()?;
         let _writer = self.existing_writer_fence()?;
         let (facts, byte_len) = match self.read_opened(thread_id, false)? {
             Some(opened) => (opened.facts, opened.metadata.len()),
@@ -477,6 +544,7 @@ impl FileLog {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         self.check_owner_epoch(thread_id)?;
+        self.ensure_dir_live()?;
         match self.dir.symlink_metadata(Self::name(thread_id)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
             Err(error) => return Err(storage_error(error)),
@@ -509,7 +577,7 @@ impl FileLog {
             self.check_current(thread_id, &opened)?;
             self.dir
                 .rename(&tmp, &self.dir, Self::name(thread_id))
-                .map_err(storage_error)
+                .map_err(|error| self.storage_or_missing_store(error))
         })();
         if rewrite.is_err() {
             let _ = self.dir.remove_file(&tmp);
@@ -544,6 +612,7 @@ impl FileLog {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         self.check_owner_epoch(thread_id)?;
+        self.ensure_dir_live()?;
         let _writer = self.try_writer_fence()?;
         let name = Self::name(thread_id);
         let before = match self.dir.symlink_metadata(&name) {
@@ -642,7 +711,7 @@ impl FileLog {
             self.check_current(thread_id, opened)?;
             self.dir
                 .rename(&tmp, &self.dir, Self::name(thread_id))
-                .map_err(storage_error)
+                .map_err(|error| self.storage_or_missing_store(error))
         })();
         if rewrite.is_err() {
             let _ = self.dir.remove_file(&tmp);
@@ -687,6 +756,7 @@ impl LogStore for FileLog {
             .lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        self.ensure_dir_live()?;
         let _writer = self.existing_writer_fence()?;
         Ok(self
             .read_opened(thread_id, false)?
@@ -706,6 +776,7 @@ impl LogStore for FileLog {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         self.check_owner_epoch(thread_id)?;
+        self.ensure_dir_live()?;
         let _writer = self.prepare_writer_fence(thread_id)?;
         let opened = self.read_opened(thread_id, true)?;
         let current = opened
@@ -1024,6 +1095,12 @@ fn encode_facts(facts: &[Fact], limit: u64, separator: bool) -> Result<Vec<u8>, 
 
 fn storage_error(error: impl std::fmt::Display) -> ActorError {
     ActorError::Schema(error.to_string())
+}
+
+pub(super) fn fact_store_unavailable(detail: impl Into<String>) -> ActorError {
+    ActorError::FactStoreUnavailable {
+        detail: detail.into(),
+    }
 }
 
 fn encode_error(error: impl std::fmt::Display) -> ActorError {

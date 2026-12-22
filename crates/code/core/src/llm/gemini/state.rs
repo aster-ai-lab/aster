@@ -155,10 +155,9 @@ impl GeminiState {
                 }
             }
             if let Some(call) = field(part, "functionCall", "function_call")? {
-                let name = call
+                let raw_name = call
                     .get("name")
                     .and_then(Value::as_str)
-                    .filter(|name| !name.is_empty())
                     .ok_or(GeminiError::Invalid("invalid Gemini function name"))?;
                 let input = call
                     .get("args")
@@ -169,6 +168,7 @@ impl GeminiState {
                         "Gemini function args must be an object",
                     ));
                 }
+                let (name, input) = crate::llm::quarantine_tool_call(raw_name.into(), input);
                 let native_id = call
                     .get("id")
                     .map(|value| {
@@ -196,7 +196,7 @@ impl GeminiState {
                 }
                 message.content.push(ContentBlock::ToolUse {
                     id: id.clone(),
-                    name: name.into(),
+                    name,
                     input,
                 });
                 call_ids.push(id);

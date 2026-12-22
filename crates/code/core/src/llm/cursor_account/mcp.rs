@@ -109,7 +109,9 @@ pub(super) fn tool_call(value: &Value, tools: &[ToolDefinition]) -> Result<Optio
     {
         return Err(reject(CallRejection::ServerMismatch));
     }
-    let input = if !tools.iter().any(|tool| tool.name == name) {
+    let (tool_name, input) = if crate::llm::malformed_tool_name_reason(name).is_some() {
+        crate::llm::quarantine_tool_call(name.to_string(), Value::Null)
+    } else if !tools.iter().any(|tool| tool.name == name) {
         let reason = CallRejection::ToolUnavailable;
         let catalog: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         tracing::warn!(
@@ -120,14 +122,17 @@ pub(super) fn tool_call(value: &Value, tools: &[ToolDefinition]) -> Result<Optio
         );
         // Identity and protocol are valid; feed a non-executing correction
         // through the existing __parse_error path. Do not alias onto a catalog name.
-        json!({
-            "__parse_error": format!(
-                "{reason}: tool was not executed; choose an exact name from this turn's catalog ({})",
-                catalog.join(", ")
-            )
-        })
+        (
+            name.to_string(),
+            json!({
+                "__parse_error": format!(
+                    "{reason}: tool was not executed; choose an exact name from this turn's catalog ({})",
+                    catalog.join(", ")
+                )
+            }),
+        )
     } else {
-        match args.get("args") {
+        let input = match args.get("args") {
             None => json!({}),
             Some(input) if input.is_object() => input.clone(),
             _ => {
@@ -136,11 +141,12 @@ pub(super) fn tool_call(value: &Value, tools: &[ToolDefinition]) -> Result<Optio
                 // The existing parse guard returns an error result without executing the tool.
                 json!({"__parse_error": reason.to_string()})
             }
-        }
+        };
+        (name.to_string(), input)
     };
     Ok(Some(ContentBlock::ToolUse {
         id: super::next_id(),
-        name: name.to_string(),
+        name: tool_name,
         input,
     }))
 }

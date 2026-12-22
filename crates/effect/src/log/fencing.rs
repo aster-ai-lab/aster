@@ -1,8 +1,8 @@
 //! Original log resource fences. They carry no Goal, execution or permission state.
 
 use super::{
-    restrict_file_permissions, same_generation, storage_error, valid_thread, validate_regular,
-    FileLog,
+    fact_store_unavailable, restrict_file_permissions, same_generation, storage_error,
+    valid_thread, validate_regular, FileLog,
 };
 use crate::ActorError;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
@@ -99,6 +99,7 @@ impl FileLog {
     }
 
     fn writer_fence(&self, create: bool) -> Result<Option<FileLogWriterFence>, ActorError> {
+        self.ensure_dir_live()?;
         let mut current = self
             .writer
             .lock()
@@ -109,7 +110,7 @@ impl FileLog {
                 if !create {
                     match self.dir.symlink_metadata(WRITER_LOCK) {
                         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                        Err(error) => return Err(storage_error(error)),
+                        Err(error) => return Err(self.storage_or_missing_store(error)),
                         Ok(_) => {}
                     }
                 }
@@ -123,7 +124,7 @@ impl FileLog {
             &self
                 .dir
                 .symlink_metadata(WRITER_LOCK)
-                .map_err(storage_error)?,
+                .map_err(|error| self.storage_or_missing_store(error))?,
         )?;
         Ok(Some(FileLogWriterFence {
             held: Some(held),
@@ -134,19 +135,21 @@ impl FileLog {
     /// Pin one original logical thread through its existing RunAdmissionLease.
     pub fn try_run_owner(&self, thread_id: &str) -> Result<FileLogRunOwnerFence, ActorError> {
         valid_thread(thread_id)?;
+        self.ensure_dir_live()?;
         Ok(FileLogRunOwnerFence {
             held: self.lock_file(&format!("run-owner-{thread_id}.lock"), true)?,
         })
     }
 
     fn lock_file(&self, name: &str, create: bool) -> Result<LockedLogFile, ActorError> {
+        self.ensure_dir_live()?;
         let before = match self.dir.symlink_metadata(name) {
             Ok(metadata) => {
                 validate_lock_file(&metadata)?;
                 Some(metadata)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(storage_error(error)),
+            Err(error) => return Err(self.storage_or_missing_store(error)),
         };
         let mut options = OpenOptions::new();
         options
@@ -160,7 +163,15 @@ impl FileLog {
             use cap_std::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = self.dir.open_with(name, &options).map_err(storage_error)?;
+        let file = self.dir.open_with(name, &options).map_err(|error| {
+            if create && error.kind() == io::ErrorKind::NotFound {
+                fact_store_unavailable(format!(
+                    "fact log directory unavailable during lock: {error}"
+                ))
+            } else {
+                self.storage_or_missing_store(error)
+            }
+        })?;
         let metadata = file.metadata().map_err(storage_error)?;
         validate_lock_file(&metadata)?;
         if let Some(before) = before {
@@ -190,7 +201,10 @@ impl FileLog {
         }
         same_generation(
             &metadata,
-            &self.dir.symlink_metadata(name).map_err(storage_error)?,
+            &self
+                .dir
+                .symlink_metadata(name)
+                .map_err(|error| self.storage_or_missing_store(error))?,
         )?;
         Ok(LockedLogFile { file, metadata })
     }

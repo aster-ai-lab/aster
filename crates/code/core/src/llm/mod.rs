@@ -68,8 +68,9 @@ pub use openai::OpenAiClient;
 #[cfg(feature = "quark-account")]
 pub use quark_account::QuarkAccountClient;
 pub(crate) use sanitize::{
-    bound_malformed_tool_args_preview, sanitize_messages_for_tokenization, sanitize_wire_text,
-    strip_nul,
+    bound_malformed_tool_args_preview, malformed_tool_name_reason, quarantine_tool_call,
+    safe_stream_tool_name, sanitize_messages_for_tokenization, sanitize_tool_use_block,
+    sanitize_wire_text, strip_nul, INVALID_TOOL_NAME_SENTINEL,
 };
 pub(crate) use text_tool_calls::{has_unquoted_tool_call, recover_text_tool_calls};
 pub use text_tool_calls::{recover_leaked_tool_calls, strip_leaked_tool_protocol};

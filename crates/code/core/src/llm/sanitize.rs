@@ -13,6 +13,95 @@ use super::{ContentBlock, Message, ToolResultContent, ToolResultContentField};
 /// truncated 40 KB write call does not poison subsequent model prompts.
 const MAX_PARSE_ERROR_RAW_BYTES: usize = 512;
 
+/// Maximum valid tool name byte length (aligned with `ToolPreparedV1::validate`).
+pub(crate) const MAX_TOOL_NAME_BYTES: usize = 1024;
+
+/// Bounded, non-executable placeholder identity for malformed model tool names.
+/// Never matches a registered tool and always carries `__parse_error` so the
+/// runtime returns a recoverable tool error while preserving `call_id` pairing
+/// and strict `ToolPreparedV1::validate()` invariants.
+pub(crate) const INVALID_TOOL_NAME_SENTINEL: &str = "__invalid_tool_name__";
+
+/// Return a stable metadata reason when a model-supplied tool name is malformed
+/// and cannot legally enter durable tool facts.
+pub(crate) fn malformed_tool_name_reason(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("empty")
+    } else if name.len() > MAX_TOOL_NAME_BYTES {
+        Some("too_long")
+    } else if name.trim().is_empty() {
+        Some("whitespace_only")
+    } else if name.chars().any(char::is_control) {
+        Some("control_chars")
+    } else {
+        None
+    }
+}
+
+/// Safe tool name for streaming start events so raw malformed tool names never
+/// leak into UI/ACP tool rows.
+pub(crate) fn safe_stream_tool_name(name: &str) -> String {
+    if malformed_tool_name_reason(name).is_some() {
+        INVALID_TOOL_NAME_SENTINEL.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Quarantine a malformed tool name into [`INVALID_TOOL_NAME_SENTINEL`] paired
+/// with a bounded `__parse_error` payload. Valid names pass through untouched.
+/// Logs only safe metadata (reason and byte length), never raw malformed text.
+pub(crate) fn quarantine_tool_call(
+    raw_name: String,
+    input: serde_json::Value,
+) -> (String, serde_json::Value) {
+    let Some(reason) = malformed_tool_name_reason(&raw_name) else {
+        return (raw_name, input);
+    };
+    let raw_name_bytes = raw_name.len();
+    tracing::warn!(
+        reason,
+        raw_name_bytes,
+        max_name_bytes = MAX_TOOL_NAME_BYTES,
+        "Quarantined malformed tool name from model response"
+    );
+    let detail = match reason {
+        "empty" => "Malformed tool call: tool name was empty; emit a valid tool name from the declared tool catalog".to_string(),
+        "whitespace_only" => format!(
+            "Malformed tool call: tool name contained only whitespace ({raw_name_bytes} bytes); emit a valid tool name from the declared tool catalog"
+        ),
+        "too_long" => format!(
+            "Malformed tool call: tool name exceeded the {MAX_TOOL_NAME_BYTES}-byte limit ({raw_name_bytes} bytes); emit a valid tool name from the declared tool catalog"
+        ),
+        _ => format!(
+            "Malformed tool call: tool name contained invalid control characters ({raw_name_bytes} bytes); emit a valid tool name from the declared tool catalog"
+        ),
+    };
+    (
+        INVALID_TOOL_NAME_SENTINEL.to_string(),
+        serde_json::json!({ "__parse_error": detail }),
+    )
+}
+
+/// Build a [`ContentBlock::ToolUse`], quarantining malformed tool names before
+/// argument parsing so raw malformed names are never logged or persisted.
+pub(crate) fn sanitize_tool_use_block(
+    id: String,
+    raw_name: String,
+    parse_input: impl FnOnce(&str) -> serde_json::Value,
+) -> ContentBlock {
+    if malformed_tool_name_reason(&raw_name).is_some() {
+        let (name, input) = quarantine_tool_call(raw_name, serde_json::Value::Null);
+        return ContentBlock::ToolUse { id, name, input };
+    }
+    let input = parse_input(&raw_name);
+    ContentBlock::ToolUse {
+        id,
+        name: raw_name,
+        input,
+    }
+}
+
 /// Remove raw NUL bytes without allocating in the common case.
 pub(crate) fn strip_nul(text: &str) -> Cow<'_, str> {
     if !text.as_bytes().contains(&0) {

@@ -91,7 +91,7 @@ fn open_refuses_a_symlinked_log_directory() {
 
 #[cfg(unix)]
 #[test]
-fn an_open_log_stays_bound_when_its_directory_path_is_replaced() {
+fn an_open_log_fails_closed_when_its_directory_path_is_replaced() {
     let root = tempfile::tempdir().expect("workspace");
     let dir = root.path().join("log");
     let log = FileLog::open(&dir).expect("log");
@@ -105,12 +105,14 @@ fn an_open_log_stays_bound_when_its_directory_path_is_replaced() {
     let before = encoded(1, "foreign", "foreign");
     std::fs::write(&external, &before).expect("external fixture");
     std::os::unix::fs::symlink(outside.path(), &dir).expect("replacement");
-    let read = log.read("thread").expect("read");
-    let appended = log
-        .append("thread", &[input("next", "next")], None)
-        .expect("append");
-    assert_eq!(read, first, "the original directory owns this log");
-    assert_eq!(appended[0].key, "original");
+    assert!(matches!(
+        log.read("thread"),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
+    assert!(matches!(
+        log.append("thread", &[input("next", "next")], None),
+        Err(ActorError::FactStoreUnavailable { .. })
+    ));
     assert_eq!(
         std::fs::read(&external).expect("external"),
         before.as_bytes()
@@ -119,9 +121,8 @@ fn an_open_log_stays_bound_when_its_directory_path_is_replaced() {
         FileLog::open(&moved)
             .expect("original")
             .read("thread")
-            .expect("facts")
-            .len(),
-        2
+            .expect("facts"),
+        first
     );
 }
 

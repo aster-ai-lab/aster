@@ -30,6 +30,31 @@ pub(crate) enum TerminalReason {
     RetryableExternal,
     DeadlineExceeded,
     ToolEffectUnresolved,
+    FactStoreUnavailable,
+}
+
+#[derive(Debug)]
+pub(crate) struct FactStoreUnavailableFailure(pub(crate) String);
+
+impl std::fmt::Display for FactStoreUnavailableFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FactStoreUnavailableFailure {}
+
+pub(crate) fn fact_store_unavailable(error: &anyhow::Error) -> Option<String> {
+    if let Some(wrapped) = error.downcast_ref::<FactStoreUnavailableFailure>() {
+        return Some(wrapped.0.clone());
+    }
+    if let Some(wrapped) = error
+        .chain()
+        .find_map(|source| source.downcast_ref::<FactStoreUnavailableFailure>())
+    {
+        return Some(wrapped.0.clone());
+    }
+    aster_core::state_root::fact_store_unavailable_message(error)
 }
 
 #[derive(Debug)]
@@ -208,6 +233,7 @@ impl RunProgress {
                 .downcast_ref::<crate::goal::GoalContinuationStopped>()
                 .is_some()
             || unresolved_tool_effect(error).is_some()
+            || fact_store_unavailable(error).is_some()
         {
             // A recoverable tool error from an earlier slice must not hide
             // the host's terminal refusal to continue this unfinished goal.
@@ -382,6 +408,12 @@ pub(crate) fn classify_failure(
         return (
             ExecutionResultOutcomeV1::Failed,
             TerminalReason::ToolEffectUnresolved,
+        );
+    }
+    if fact_store_unavailable(error).is_some() {
+        return (
+            ExecutionResultOutcomeV1::Failed,
+            TerminalReason::FactStoreUnavailable,
         );
     }
     if error

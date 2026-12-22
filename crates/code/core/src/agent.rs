@@ -676,6 +676,11 @@ pub enum AgentEvent {
     #[serde(rename = "fact_log_byte_limit")]
     FactLogByteLimit { message: String },
 
+    /// The durable fact store disappeared or became inaccessible mid-run;
+    /// callers must fail closed without retrying or continuing.
+    #[serde(rename = "fact_store_unavailable")]
+    FactStoreUnavailable { message: String },
+
     /// Execution identity is unresolved; blind retries may duplicate effects.
     #[serde(rename = "tool_effect_unresolved")]
     ToolEffectUnresolved {
@@ -1118,6 +1123,14 @@ impl AgentEvent {
                 aster_effect::ActorError::FactLogByteLimit { .. }
             ) {
                 return Self::FactLogByteLimit {
+                    message: error.to_string(),
+                };
+            }
+            if matches!(
+                effect_error,
+                aster_effect::ActorError::FactStoreUnavailable { .. }
+            ) {
+                return Self::FactStoreUnavailable {
                     message: error.to_string(),
                 };
             }

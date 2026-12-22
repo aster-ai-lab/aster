@@ -1,0 +1,490 @@
+//! Real `aster-acp --unattended` stdio end-to-end tests for Issues #404 & #405:
+//! 1. Unattended state root is isolated from `/tmp/aster-acp-*` cleanup globs.
+//! 2. Deleting the active unattended state root mid-run fails closed with a
+//!    typed terminal outcome (`fact_store_unavailable`), structured JSON-RPC
+//!    error (-32042), non-empty diagnostics, and `terminalEvent=true`.
+//! 3. Streaming malformed tool names (empty and >1024 bytes) recover cleanly in
+//!    an unattended ACP run instead of aborting.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::TcpListener;
+use tokio::process::{Child, ChildStdin, ChildStdout};
+
+struct ScriptedOpenAiGateway {
+    base_url: String,
+    requests: Arc<Mutex<Vec<Value>>>,
+}
+
+impl ScriptedOpenAiGateway {
+    async fn start(responses: Vec<String>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let req_log = Arc::clone(&requests);
+
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let queue = Arc::clone(&queue);
+                let req_log = Arc::clone(&req_log);
+                tokio::spawn(async move {
+                    let body = read_http_body(&mut stream).await;
+                    if let Ok(json_body) = serde_json::from_slice::<Value>(&body) {
+                        req_log.lock().unwrap().push(json_body);
+                    }
+                    let payload = queue
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or_else(|| sse_text_response("unexpected-extra-round"));
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes()).await;
+                    let _ = stream.write_all(payload.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+
+        Self {
+            base_url: format!("http://{addr}/v1"),
+            requests,
+        }
+    }
+}
+
+async fn read_http_body(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut header_end = None;
+    let mut content_length = 0usize;
+    loop {
+        let n = stream.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if header_end.is_none() {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                header_end = Some(pos + 4);
+                let headers = String::from_utf8_lossy(&buf[..pos]);
+                for line in headers.lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(start) = header_end {
+            if buf.len() >= start + content_length {
+                return buf[start..start + content_length].to_vec();
+            }
+        }
+    }
+    buf
+}
+
+fn sse_tool_calls(calls: &[(&str, &str, &str)]) -> String {
+    let mut out = String::new();
+    for (index, (id, name, args)) in calls.iter().enumerate() {
+        let chunk = json!({
+            "id": "chatcmpl-acp",
+            "object": "chat.completion.chunk",
+            "model": "qwen-test",
+            "choices": [{
+                "index": 0,
+                "delta": {
+                    "role": "assistant",
+                    "tool_calls": [{
+                        "index": index,
+                        "id": id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": args
+                        }
+                    }]
+                },
+                "finish_reason": null
+            }]
+        });
+        out.push_str(&format!("data: {chunk}\n\n"));
+    }
+    let finish = json!({
+        "id": "chatcmpl-acp",
+        "object": "chat.completion.chunk",
+        "model": "qwen-test",
+        "choices": [{
+            "index": 0,
+            "delta": {},
+            "finish_reason": "tool_calls"
+        }],
+        "usage": { "prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18 }
+    });
+    out.push_str(&format!("data: {finish}\n\ndata: [DONE]\n\n"));
+    out
+}
+
+fn sse_text_response(text: &str) -> String {
+    let chunk = json!({
+        "id": "chatcmpl-acp",
+        "object": "chat.completion.chunk",
+        "model": "qwen-test",
+        "choices": [{
+            "index": 0,
+            "delta": { "role": "assistant", "content": text },
+            "finish_reason": null
+        }]
+    });
+    let finish = json!({
+        "id": "chatcmpl-acp",
+        "object": "chat.completion.chunk",
+        "model": "qwen-test",
+        "choices": [{
+            "index": 0,
+            "delta": {},
+            "finish_reason": "stop"
+        }],
+        "usage": { "prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18 }
+    });
+    format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n")
+}
+
+struct UnattendedAgent {
+    child: Child,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+    seen: Vec<Value>,
+}
+
+impl UnattendedAgent {
+    fn launch(home: &Path, workspace: &Path, config: &Path, result_file: &Path) -> Self {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_aster-acp"));
+        let tmp = home.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        cmd.current_dir(workspace)
+            .arg("--unattended")
+            .arg("--no-goal-continuation")
+            .arg("--engineering-policy")
+            .arg("none")
+            .arg("--max-execution-ms")
+            .arg("30000")
+            .arg("--result-file")
+            .arg(result_file)
+            .arg("--cwd")
+            .arg(workspace)
+            .arg("--config")
+            .arg(config)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("TMPDIR", tmp)
+            .env("XDG_STATE_HOME", home.join(".local/state"))
+            .env("ASTER_HOME", home.join(".aster-home"))
+            .env("ASTER_STATE_HOME", home.join(".aster-state"))
+            .env("ASTER_LOG_DIR", home.join(".aster-logs"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().unwrap();
+        Self {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()).lines(),
+            child,
+            seen: Vec::new(),
+        }
+    }
+
+    async fn rpc(&mut self, request: Value) -> Value {
+        let id = request["id"].clone();
+        self.input
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        self.input.flush().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let line = self
+                    .output
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("ACP stdout ended unexpectedly");
+                let value: Value = serde_json::from_str(&line).unwrap();
+                self.seen.push(value.clone());
+                if value.get("method").is_none() && value["id"] == id {
+                    return value;
+                }
+            }
+        })
+        .await
+        .expect("ACP RPC timed out")
+    }
+}
+
+fn write_config(path: &Path, base_url: &str) {
+    std::fs::write(
+        path,
+        format!(
+            r#"
+default_model = "mock/qwen-test"
+import_accounts = []
+project_doc_max_bytes = 0
+providers "mock" {{
+  protocol = "openai"
+  base_url = "{base_url}"
+  api_key = "synthetic"
+  models "qwen-test" {{}}
+}}
+"#
+        ),
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+fn unattended_runs_parent(home: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library/Application Support/Aster/State/unattended-runs")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        home.join(".local/state/aster/unattended-runs")
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unattended_state_root_survives_tmp_aster_acp_glob_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let stale = home.join("tmp/aster-acp-stale");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(workspace.join("note.txt"), "state-root-intact\n").unwrap();
+    let result_file = root.path().join("aster.result.json");
+
+    let gateway = ScriptedOpenAiGateway::start(vec![
+        sse_tool_calls(&[(
+            "call_cleanup",
+            "bash",
+            r#"{"command":"rm -rf ../home/tmp/aster-acp-* && cat note.txt"}"#,
+        )]),
+        sse_text_response("cleanup-completed"),
+    ])
+    .await;
+    let config = root.path().join("config.acl");
+    write_config(&config, &gateway.base_url);
+
+    let mut agent = UnattendedAgent::launch(&home, &workspace, &config, &result_file);
+    let init = agent
+        .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}))
+        .await;
+    assert!(init.get("result").is_some(), "{init}");
+    let opened = agent
+        .rpc(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace,"mcpServers":[]}}))
+        .await;
+    let session_id = opened["result"]["sessionId"].as_str().unwrap().to_string();
+
+    let prompt = agent
+        .rpc(json!({
+            "jsonrpc":"2.0",
+            "id":3,
+            "method":"session/prompt",
+            "params":{"sessionId":session_id,"prompt":[{"type":"text","text":"Clean up temp files and read note.txt."}]}
+        }))
+        .await;
+    assert_eq!(prompt["result"]["stopReason"], "end_turn", "{prompt}");
+
+    let report: Value = serde_json::from_slice(&std::fs::read(&result_file).unwrap()).unwrap();
+    assert_eq!(report["outcome"], "succeeded", "{report}");
+    assert_eq!(report["reason"], "agent_end", "{report}");
+    assert_eq!(report["terminalEvent"], true, "{report}");
+    assert_eq!(report["exitCode"], 0, "{report}");
+    assert!(!stale.exists(), "cleanup must run");
+    assert!(
+        !workspace.join(".aster").exists(),
+        "unattended run must not pollute the graded workspace"
+    );
+    assert!(
+        unattended_runs_parent(&home).is_dir(),
+        "unattended state root must live under the isolated home state parent"
+    );
+
+    agent.child.kill().await.unwrap();
+    let _ = agent.child.wait().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unattended_fact_store_deletion_fails_closed_with_typed_terminal_outcome() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let result_file = root.path().join("aster.result.json");
+    let state_parent = unattended_runs_parent(&home);
+
+    // Tool 1 deletes the active unattended state root mid-run (simulating Issue #404).
+    let delete_cmd = format!(
+        "rm -rf '../home/{}'",
+        state_parent.strip_prefix(&home).unwrap().display()
+    );
+    let delete_args = json!({ "command": delete_cmd }).to_string();
+    let gateway = ScriptedOpenAiGateway::start(vec![
+        sse_tool_calls(&[("call_delete_store", "bash", &delete_args)]),
+        sse_text_response("MUST_NEVER_BE_REACHED"),
+    ])
+    .await;
+    let config = root.path().join("config.acl");
+    write_config(&config, &gateway.base_url);
+
+    let mut agent = UnattendedAgent::launch(&home, &workspace, &config, &result_file);
+    let _ = agent
+        .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}))
+        .await;
+    let opened = agent
+        .rpc(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace,"mcpServers":[]}}))
+        .await;
+    let session_id = opened["result"]["sessionId"].as_str().unwrap().to_string();
+
+    let prompt = agent
+        .rpc(json!({
+            "jsonrpc":"2.0",
+            "id":3,
+            "method":"session/prompt",
+            "params":{"sessionId":session_id,"prompt":[{"type":"text","text":"Run cleanup."}]}
+        }))
+        .await;
+
+    // Must fail closed with typed JSON-RPC error (-32042), NOT opaque Internal error (-32603).
+    assert_eq!(prompt["error"]["code"], -32042, "{prompt}");
+    assert_eq!(
+        prompt["error"]["message"], "Durable fact store unavailable",
+        "{prompt}"
+    );
+    assert_eq!(
+        prompt["error"]["data"]["code"], "fact_store_unavailable",
+        "{prompt}"
+    );
+    assert_eq!(prompt["error"]["data"]["retryable"], false, "{prompt}");
+    assert!(
+        prompt["error"]["data"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("fact store unavailable")),
+        "{prompt}"
+    );
+
+    // Typed terminal outcome notification must have been emitted on the ACP stream.
+    let saw_terminal_outcome = agent.seen.iter().any(|msg| {
+        msg["method"] == "_aster/turn/outcome"
+            && msg["params"]["outcome"]["terminal"] == "fact_store_unavailable"
+            && msg["params"]["outcome"]["status"] == "failed"
+    });
+    assert!(
+        saw_terminal_outcome,
+        "expected typed aster/turn/outcome notification, saw: {:?}",
+        agent.seen
+    );
+
+    // Persisted unattended result record must carry typed reason, terminalEvent=true, and diagnostics.
+    let report: Value = serde_json::from_slice(&std::fs::read(&result_file).unwrap()).unwrap();
+    assert_eq!(report["outcome"], "failed", "{report}");
+    assert_eq!(report["reason"], "fact_store_unavailable", "{report}");
+    assert_eq!(report["terminalEvent"], true, "{report}");
+    assert_eq!(report["exitCode"], 1, "{report}");
+    assert!(
+        report["lastError"]
+            .as_str()
+            .is_some_and(|m| m.contains("fact store unavailable")),
+        "{report}"
+    );
+
+    // Must NOT continue silently to Round 2 after the fact store disappeared.
+    assert_eq!(
+        gateway.requests.lock().unwrap().len(),
+        1,
+        "must fail closed immediately without calling model again after store loss"
+    );
+
+    agent.child.kill().await.unwrap();
+    let _ = agent.child.wait().await;
+}
+
+#[tokio::test]
+async fn unattended_acp_recovers_from_streaming_malformed_tool_names() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("check.txt"), "malformed-recovered\n").unwrap();
+    let result_file = root.path().join("aster.result.json");
+    let huge_name = format!("raw_garbage_name_{}", "M".repeat(2048));
+
+    let gateway = ScriptedOpenAiGateway::start(vec![
+        sse_tool_calls(&[
+            ("call_bad_empty", "", "{}"),
+            ("call_bad_huge", &huge_name, "{}"),
+        ]),
+        sse_tool_calls(&[("call_good_read", "read", r#"{"file_path":"check.txt"}"#)]),
+        sse_text_response("recovered-after-malformed-tool-names"),
+    ])
+    .await;
+    let config = root.path().join("config.acl");
+    write_config(&config, &gateway.base_url);
+
+    let mut agent = UnattendedAgent::launch(&home, &workspace, &config, &result_file);
+    let _ = agent
+        .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}))
+        .await;
+    let opened = agent
+        .rpc(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace,"mcpServers":[]}}))
+        .await;
+    let session_id = opened["result"]["sessionId"].as_str().unwrap().to_string();
+
+    let prompt = agent
+        .rpc(json!({
+            "jsonrpc":"2.0",
+            "id":3,
+            "method":"session/prompt",
+            "params":{"sessionId":session_id,"prompt":[{"type":"text","text":"Read check.txt."}]}
+        }))
+        .await;
+    assert_eq!(prompt["result"]["stopReason"], "end_turn", "{prompt}");
+
+    let report: Value = serde_json::from_slice(&std::fs::read(&result_file).unwrap()).unwrap();
+    assert_eq!(report["outcome"], "succeeded", "{report}");
+    assert_eq!(report["reason"], "agent_end", "{report}");
+    assert_eq!(report["terminalEvent"], true, "{report}");
+    assert_eq!(report["exitCode"], 0, "{report}");
+    assert!(
+        report["successfulToolCalls"].as_u64().unwrap_or(0) >= 1,
+        "{report}"
+    );
+    // Raw oversized malformed tool name must never appear in ACP wire notifications.
+    let wire_dump = serde_json::to_string(&agent.seen).unwrap();
+    assert!(
+        !wire_dump.contains("raw_garbage_name_"),
+        "raw oversized tool name leaked into ACP wire notifications"
+    );
+
+    agent.child.kill().await.unwrap();
+    let _ = agent.child.wait().await;
+}

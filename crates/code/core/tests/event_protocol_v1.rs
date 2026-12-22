@@ -361,6 +361,14 @@ fn representative_events() -> Vec<EventCase> {
             json!("fact log byte limit reached"),
         ),
         case(
+            "fact_store_unavailable",
+            AgentEvent::FactStoreUnavailable {
+                message: "fact store unavailable: state root removed".into(),
+            },
+            "message",
+            json!("fact store unavailable: state root removed"),
+        ),
+        case(
             "tool_effect_unresolved",
             AgentEvent::ToolEffectUnresolved {
                 error: aster_core::harness_loop::ToolEffectUnresolved {

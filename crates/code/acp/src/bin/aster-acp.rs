@@ -627,7 +627,7 @@ async fn run() -> Result<()> {
         agent = agent.with_first_run_config();
     }
     if let Some(unattended) = args.unattended {
-        let root = aster_acp::unattended::install_state_root()?;
+        let root = aster_acp::unattended::install_state_root_outside(&workspace)?;
         tracing::info!(state_root = %root.display(), "unattended launch");
         agent = agent.with_unattended(unattended);
     }

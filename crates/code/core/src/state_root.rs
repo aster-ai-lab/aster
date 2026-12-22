@@ -51,6 +51,47 @@ pub fn state_root_override() -> Option<&'static Path> {
     OVERRIDE.get().map(PathBuf::as_path)
 }
 
+/// Fail closed when a process-wide state-root override disappeared or ceased
+/// to be a real directory after startup (e.g., external cleanup of the host
+/// runtime directory). Interactive runs without an override are unaffected.
+pub fn verify_override_intact() -> std::result::Result<(), aster_effect::ActorError> {
+    let Some(root) = state_root_override() else {
+        return Ok(());
+    };
+    verify_dir_intact(root)
+}
+
+/// Return the diagnostic message when `error` (or any source in its chain)
+/// represents a durable fact-store loss (`ActorError::FactStoreUnavailable`).
+pub fn fact_store_unavailable_message(error: &anyhow::Error) -> Option<String> {
+    error.chain().find_map(
+        |source| match source.downcast_ref::<aster_effect::ActorError>() {
+            Some(effect @ aster_effect::ActorError::FactStoreUnavailable { .. }) => {
+                Some(effect.to_string())
+            }
+            _ => None,
+        },
+    )
+}
+
+fn verify_dir_intact(root: &Path) -> std::result::Result<(), aster_effect::ActorError> {
+    match std::fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
+        Ok(_) => Err(aster_effect::ActorError::FactStoreUnavailable {
+            detail: format!(
+                "state root override {} is no longer a real directory",
+                root.display()
+            ),
+        }),
+        Err(error) => Err(aster_effect::ActorError::FactStoreUnavailable {
+            detail: format!(
+                "state root override {} is unavailable: {error}",
+                root.display()
+            ),
+        }),
+    }
+}
+
 /// The directory that holds harness state for `workspace`.
 pub fn workspace_state_dir(workspace: &Path) -> PathBuf {
     state_dir_for(workspace, state_root_override())
@@ -121,5 +162,19 @@ mod tests {
         assert!(one.starts_with("/var/state/indexes"));
         assert_ne!(one, two);
         assert_eq!(one, index_dir_for(Path::new("/work/one"), Some(root)));
+    }
+
+    #[test]
+    fn verify_dir_intact_fails_closed_when_state_root_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("unattended-state");
+        std::fs::create_dir(&state).unwrap();
+        assert!(verify_dir_intact(&state).is_ok());
+
+        std::fs::remove_dir_all(&state).unwrap();
+        assert!(matches!(
+            verify_dir_intact(&state),
+            Err(aster_effect::ActorError::FactStoreUnavailable { .. })
+        ));
     }
 }

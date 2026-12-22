@@ -1265,6 +1265,7 @@ struct TurnState {
     run_close_blocked: bool,
     prior_verification_pending: bool,
     reconciliation: Option<aster_core::harness_loop::ToolEffectUnresolved>,
+    fact_store_unavailable: Option<String>,
     saw_text: bool,
     delta_text: String,
     active_turn: Option<usize>,

@@ -107,6 +107,9 @@ impl RunAdmission {
                 aster_effect::ActorError::LogBusy => CodeError::SessionBusy {
                     session_id: session_id.to_owned(),
                 },
+                loss @ aster_effect::ActorError::FactStoreUnavailable { .. } => {
+                    CodeError::from(anyhow::Error::new(loss).context("original log ownership"))
+                }
                 other => CodeError::Session(format!("original log ownership: {other}")),
             })?);
             if opened_fresh {

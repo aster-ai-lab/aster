@@ -704,14 +704,11 @@ impl OpenAiClient {
                     } else {
                         tc.id
                     };
-                    content.push(ContentBlock::ToolUse {
+                    content.push(super::sanitize_tool_use_block(
                         id,
-                        name: tc.function.name.clone(),
-                        input: Self::parse_tool_arguments(
-                            &tc.function.name,
-                            &tc.function.arguments,
-                        ),
-                    });
+                        tc.function.name,
+                        |name| Self::parse_tool_arguments(name, &tc.function.arguments),
+                    ));
                 }
             }
 

@@ -380,3 +380,30 @@ fn tool_effect_unresolved_failure_classifies_distinctly_from_worker_join_failed(
         Some(&["1:0:0:pre-stream".to_string()][..])
     );
 }
+
+#[test]
+fn fact_store_unavailable_failure_classifies_distinctly_from_generic_errors() {
+    let mut progress = RunProgress::new();
+    progress.phase = ExecutionPhase::Streaming;
+    progress.remember_error("earlier recoverable tool failure");
+    let wrapped = anyhow::Error::new(aster_effect::ActorError::FactStoreUnavailable {
+        detail: "state root was deleted mid-run".into(),
+    })
+    .context("next goal slice");
+    progress.remember_failure(&wrapped);
+    let (outcome, reason) = classify_failure(&progress, &wrapped);
+    let report = serde_json::to_value(progress.report(outcome, reason)).unwrap();
+    assert_eq!(report["outcome"], "failed");
+    assert_eq!(report["reason"], "fact_store_unavailable");
+    assert_eq!(report["exitCode"], 1);
+    assert!(
+        report["lastError"]
+            .as_str()
+            .unwrap()
+            .contains("fact store unavailable"),
+        "lastError must preserve fact-store diagnostics over earlier errors: {report}"
+    );
+    assert!(fact_store_unavailable(&wrapped)
+        .as_deref()
+        .is_some_and(|detail| detail.contains("state root was deleted mid-run")));
+}

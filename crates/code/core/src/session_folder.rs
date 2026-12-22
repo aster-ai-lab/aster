@@ -40,6 +40,7 @@ pub(crate) fn ensure_session_dir_on(
     session_id: &str,
     day: NaiveDate,
 ) -> Result<PathBuf> {
+    crate::state_root::verify_override_intact()?;
     let id = folder_component(session_id)?;
     if let Some(existing) = find_session_dir(workspace, session_id)? {
         write_session_json_if_absent(&existing, session_id, &id, workspace)?;
@@ -65,6 +66,7 @@ pub(crate) fn ensure_session_dir_on(
 /// A fresh id gets a date folder. An existing folder is reused. A legacy
 /// effect log without a folder is left alone.
 pub fn prepare_session_home(workspace: &Path, session_id: &str) -> Result<Option<PathBuf>> {
+    crate::state_root::verify_override_intact()?;
     if crate::state_root::workspace_state_dir(workspace) == workspace.join(".aster") {
         crate::git::exclude_aster_state(workspace)?;
     }
@@ -182,6 +184,7 @@ pub fn effect_log_dir(workspace: &Path, session_id: &str) -> PathBuf {
 /// Each child gets its own directory because the log's writer lock is per
 /// directory, and a parallel fan-out must not contend on one lock.
 pub(crate) fn child_effect_log_dir(workspace: &Path, child_id: &str) -> Result<PathBuf> {
+    crate::state_root::verify_override_intact()?;
     let id = folder_component(child_id)?;
     let root = crate::state_root::workspace_state_dir(workspace).join("child-runs");
     ensure_owner_dir(&crate::state_root::workspace_state_dir(workspace))?;

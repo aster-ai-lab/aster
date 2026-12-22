@@ -52,16 +52,13 @@ pub(crate) fn recover_text_tool_calls(message: &mut Message) -> Vec<ToolCall> {
                 let id = call
                     .id
                     .unwrap_or_else(|| format!("text-tool-{}", recovered.len() + 1));
+                let (name, input) = super::quarantine_tool_call(call.name, call.input);
                 recovered.push(ToolCall {
                     id: id.clone(),
-                    name: call.name.clone(),
-                    args: call.input.clone(),
+                    name: name.clone(),
+                    args: input.clone(),
                 });
-                next_content.push(ContentBlock::ToolUse {
-                    id,
-                    name: call.name,
-                    input: call.input,
-                });
+                next_content.push(ContentBlock::ToolUse { id, name, input });
             }
         }
         if !prose.is_empty() {
@@ -94,10 +91,11 @@ pub fn recover_leaked_tool_calls(text: &str) -> Vec<(String, String, Value)> {
         .into_iter()
         .enumerate()
         .map(|(index, call)| {
+            let (name, input) = super::quarantine_tool_call(call.name, call.input);
             (
                 call.id.unwrap_or_else(|| format!("leaked-{index}")),
-                call.name,
-                call.input,
+                name,
+                input,
             )
         })
         .collect()

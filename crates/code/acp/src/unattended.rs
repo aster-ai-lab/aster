@@ -95,8 +95,9 @@ failed criterion means that requirement is still open. Change the program \
 until every requirement holds at the same time, including on an input the \
 task says must work and that is not the unchanged sample. Do not keep \
 forbidden output because a sample path appears to need it. Do not stop with \
-a status summary. Delete temporary files you created for a check. The tree \
-you leave is what gets graded.";
+a status summary. Delete only temporary files you created yourself for a check; \
+never remove host runtime or state directories. The tree you leave is what gets \
+graded.";
 
 /// The `--unattended` launch: execution budget and optional result record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,18 +226,144 @@ impl Unattended {
     }
 }
 
-/// Create a private state root outside the workspace and make it the
+/// Create a private state root outside the workspace and outside `/tmp`
+/// cleanup globs (e.g. `rm -rf /tmp/aster-acp-*`), and make it the
 /// process-wide harness state directory. Call once, before any session opens.
 pub fn install_state_root() -> Result<PathBuf> {
-    let root = std::env::temp_dir().join(format!("aster-acp-{}", uuid::Uuid::new_v4()));
+    install_state_root_with_workspace(None)
+}
+
+/// Like [`install_state_root`], additionally ensuring the chosen host state
+/// directory never lands inside `workspace` even when `$HOME` points at the
+/// graded workspace.
+pub fn install_state_root_outside(workspace: &std::path::Path) -> Result<PathBuf> {
+    install_state_root_with_workspace(Some(workspace))
+}
+
+fn install_state_root_with_workspace(workspace: Option<&std::path::Path>) -> Result<PathBuf> {
+    let candidates = unattended_state_parent_candidates(workspace);
+    let mut last_error = None;
+    for parent in candidates {
+        match create_private_run_dir(&parent) {
+            Ok(root) => {
+                aster_core::state_root::set_state_root_override(&root)?;
+                return Ok(root);
+            }
+            Err(error) => {
+                tracing::debug!(
+                    parent = %parent.display(),
+                    "skipping unusable unattended state parent: {error:#}"
+                );
+                last_error = Some(error);
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        anyhow::anyhow!("no writable directory available for unattended state root")
+    }))
+}
+
+fn create_private_run_dir(parent: &std::path::Path) -> Result<PathBuf> {
+    let mut parent_builder = std::fs::DirBuilder::new();
+    parent_builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut parent_builder, 0o700);
+    parent_builder
+        .create(parent)
+        .with_context(|| format!("create unattended state parent {}", parent.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    let root = parent.join(format!("run-{}", uuid::Uuid::new_v4().simple()));
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder
         .create(&root)
         .with_context(|| format!("create unattended state root {}", root.display()))?;
-    aster_core::state_root::set_state_root_override(&root)?;
     Ok(root)
+}
+
+fn unattended_state_parent_candidates(workspace: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let temp_dir = std::env::temp_dir();
+    let workspace =
+        workspace.map(|path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    let mut candidates = Vec::new();
+    let mut push_isolated = |candidate: PathBuf| {
+        if !candidate.is_absolute() {
+            return;
+        }
+        if candidate.starts_with(&temp_dir) {
+            return;
+        }
+        if workspace
+            .as_deref()
+            .is_some_and(|ws| candidate.starts_with(ws) || ws.starts_with(&candidate))
+        {
+            return;
+        }
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(runtime_dir) = nonempty_env_path("XDG_RUNTIME_DIR") {
+            push_isolated(runtime_dir.join("aster-host-state"));
+        }
+        if let Some(state_home) = nonempty_env_path("XDG_STATE_HOME") {
+            push_isolated(state_home.join("aster").join("unattended-runs"));
+        }
+        if let Some(home) = nonempty_env_path("HOME") {
+            push_isolated(
+                home.join(".local")
+                    .join("state")
+                    .join("aster")
+                    .join("unattended-runs"),
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = nonempty_env_path("HOME") {
+            push_isolated(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("Aster")
+                    .join("State")
+                    .join("unattended-runs"),
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(local) = nonempty_env_path("LOCALAPPDATA") {
+            push_isolated(local.join("Aster").join("State").join("unattended-runs"));
+        }
+    }
+
+    // Last-resort fallback when no user-private home/runtime directory exists
+    // (for example, a minimal read-only rootfs container). Uses a dot-prefixed
+    // directory so `/tmp/aster-acp-*` and `/tmp/aster*` globs never match it.
+    let fallback = temp_dir.join(".aster-host-state");
+    if workspace
+        .as_deref()
+        .is_none_or(|ws| !fallback.starts_with(ws) && !ws.starts_with(&fallback))
+    {
+        candidates.push(fallback);
+    }
+    candidates
+}
+
+fn nonempty_env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 pub(crate) fn first_prompt(task: &str) -> String {
@@ -353,6 +480,7 @@ pub(crate) struct AttemptFacts {
     pub(crate) last_error: Option<String>,
     pub(crate) provider_failure: Option<aster_core::llm::RetryableProviderFailure>,
     pub(crate) reconciliation: Option<aster_core::harness_loop::ToolEffectUnresolved>,
+    pub(crate) fact_store_unavailable: Option<String>,
 }
 
 /// Decide the next host-admission cycle from the stream that just ended.
@@ -467,6 +595,14 @@ pub(crate) fn note_event(progress: &mut RunProgress, facts: &mut AttemptFacts, e
             facts.failed = true;
             facts.last_error = Some(rendered);
             facts.reconciliation = Some(error.clone());
+        }
+        AgentEvent::FactStoreUnavailable { message } => {
+            progress.error_count += 1;
+            progress.remember_error(message);
+            progress.terminal_event = true;
+            facts.failed = true;
+            facts.last_error = Some(message.clone());
+            facts.fact_store_unavailable = Some(message.clone());
         }
         AgentEvent::Error { message }
         | AgentEvent::RunCloseBlocked { message }

@@ -168,12 +168,11 @@ impl OpenAiClient {
                                         } else {
                                             id
                                         };
-                                        let input = Self::parse_tool_arguments(&name, &args);
-                                        content_blocks.push(ContentBlock::ToolUse {
+                                        content_blocks.push(crate::llm::sanitize_tool_use_block(
                                             id,
                                             name,
-                                            input,
-                                        });
+                                            |name| Self::parse_tool_arguments(name, &args),
+                                        ));
                                     }
                                     crate::telemetry::record_llm_usage(
                                         usage.prompt_tokens,
@@ -448,6 +447,10 @@ impl OpenAiClient {
                                                     if let Some((id, name, buffered_arguments)) =
                                                         start
                                                     {
+                                                        let safe_name =
+                                                            crate::llm::safe_stream_tool_name(
+                                                                &name,
+                                                            );
                                                         started_tool_calls.insert(index);
                                                         if first_token_ms.is_none() {
                                                             first_token_ms = Some(
@@ -464,7 +467,7 @@ impl OpenAiClient {
                                                                 &tx,
                                                                 StreamEvent::ToolUseStart {
                                                                     id,
-                                                                    name,
+                                                                    name: safe_name,
                                                                 },
                                                                 &stream_cancellation,
                                                             )
@@ -477,7 +480,7 @@ impl OpenAiClient {
                                                                 &tx,
                                                                 StreamEvent::ToolUseStart {
                                                                     id: id.clone(),
-                                                                    name,
+                                                                    name: safe_name,
                                                                 },
                                                                 &stream_cancellation,
                                                             )
@@ -767,8 +770,11 @@ impl OpenAiClient {
                         } else {
                             id
                         };
-                        let input = Self::parse_tool_arguments(&name, &args);
-                        content_blocks.push(ContentBlock::ToolUse { id, name, input });
+                        content_blocks.push(crate::llm::sanitize_tool_use_block(
+                            id,
+                            name,
+                            |name| Self::parse_tool_arguments(name, &args),
+                        ));
                     }
                     crate::telemetry::record_llm_usage(
                         usage.prompt_tokens,
