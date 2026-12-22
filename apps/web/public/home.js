@@ -257,6 +257,7 @@
     list.className = "replay-steps";
     const event = document.createElement("p");
     event.className = "replay-event";
+    event.setAttribute("aria-live", "polite");
     header.append(label, toggle, count);
     root.append(header, track, list, event);
 
@@ -300,7 +301,7 @@
       setActive((activeIndex + 1) % steps.length);
     });
 
-    panel.querySelector(".scenario-visual figure").appendChild(root);
+    panel.querySelector(".panel-points").replaceWith(root);
     render();
   }
 

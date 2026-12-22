@@ -123,6 +123,10 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
     [...document.querySelectorAll('.mobile-nav a')].map((link) => link.textContent.trim()),
     ['首页', '场景', '能力', '安全', '文档']
   );
+  assert.deepEqual(
+    [...document.querySelectorAll('.capability-strip a')].map((link) => link.getAttribute('href')),
+    ['#scenarios', '#tui', '#connections', '#security']
+  );
   assert.equal(document.querySelector('.hero-actions .hero-workflow-link').getAttribute('href'), '#scenarios');
   assert.match(document.querySelector('.hero-actions .hero-workflow-link').textContent, /查看使用场景/);
   assert.equal(document.querySelector('.brand small'), null);
@@ -188,11 +192,11 @@ test('Desktop and TUI use original real captures and all homepage links resolve 
     ['#desktop-panels img[src$="/spirits-light.png"]', 'apps/web/public/screenshots/spirits-light.png'],
     ['#desktop-panels img[src$="/tasks-light.png"]', 'apps/web/public/screenshots/tasks-light.png'],
     ['#desktop-panels img[src$="/skills-light.png"]', 'apps/web/public/screenshots/skills-light.png'],
-    ['#tui img[src$="/tui-home.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/21-fixed-welcome-native.png'],
-    ['#tui img[src$="/tui.png"]', 'docs/evidence/code/2026-11-10-tui-visual-controls/screens/16-real-model-completed.png'],
-    ['#tui img[src$="/tui-model.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/02-effort-menu.png'],
-    ['#tui img[src$="/tui-context.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/26-context-followup.png'],
-    ['#tui img[src$="/tui-resume.png"]', 'docs/evidence/code/2026-11-10-deepseek-visual-e2e/screens/22-resume-popup.png']
+    ['#tui img[src$="/tui-home.png"]', 'docs/evidence/web/2026-12-22-home-tui/screens/tui-home.png'],
+    ['#tui img[src$="/tui.png"]', 'docs/evidence/web/2026-12-22-home-tui/screens/tui.png'],
+    ['#tui img[src$="/tui-model.png"]', 'docs/evidence/web/2026-12-22-home-tui/screens/tui-model.png'],
+    ['#tui img[src$="/tui-context.png"]', 'docs/evidence/web/2026-12-22-home-tui/screens/tui-context.png'],
+    ['#tui img[src$="/tui-resume.png"]', 'docs/evidence/web/2026-12-22-home-tui/screens/tui-resume.png']
   ];
   assert.equal(document.querySelectorAll('#desktop-panels img').length, 5);
   assert.equal(document.querySelectorAll('#tui-panels img').length, 5);
@@ -206,6 +210,10 @@ test('Desktop and TUI use original real captures and all homepage links resolve 
   }
   assert.equal(document.querySelector('#tui .text-link').hash, '#cli-downloads');
   assert.equal(document.querySelector('#tui pre'), null);
+  assert.deepEqual(
+    [...document.querySelectorAll('#tui .tui-example code')].map((entry) => entry.textContent),
+    ['aster', '搜索 readme 匹配不到 README.md，帮我写个 Rust 回归测试。', '/model', '/context', '/resume']
+  );
   assert.equal(document.querySelector('#overview, .product-grid, #faq'), null);
   for (const link of document.querySelectorAll('a[href]')) {
     const url = new URL(link.getAttribute('href'), pageUrl);
@@ -267,16 +275,17 @@ test('tab indicators use the final layout after page resources finish loading', 
   ui.window.eval(script);
   loaded = true;
   ui.window.dispatchEvent(new ui.window.Event('load'));
-  for (const indicator of ui.document.querySelectorAll('.scenario-tab-indicator')) {
+  for (const [group, offset] of [['desktop-tabs', 6], ['tui-tabs', 112]]) {
+    const indicator = ui.document.querySelector(`#${group} .scenario-tab-indicator`);
     assert.equal(indicator.style.width, '102px');
-    assert.equal(indicator.style.transform, 'translateX(6px)');
+    assert.equal(indicator.style.transform, `translateX(${offset}px)`);
   }
 });
 
 test('Desktop and TUI each show one main image and their keyboard navigation stays independent', (t) => {
   const ui = page(t);
   selectedScenario(ui, 'workspace');
-  selectedScenario(ui, 'tui-home', 'tui-tabs');
+  selectedScenario(ui, 'tui-run', 'tui-tabs');
   assert.equal(ui.document.querySelectorAll('.scenario-panel:not([hidden])').length, 2);
   for (const id of ['tui-run', 'tui-model', 'tui-context', 'tui-resume', 'tui-home']) {
     ui.document.getElementById(`tab-${id}`).click();
@@ -299,7 +308,9 @@ test('Desktop and TUI each show one main image and their keyboard navigation sta
 
 test('scenario explanations advance manually and never autoplay the static screenshot', (t) => {
   const ui = page(t, { fakeTimers: true });
-  const root = ui.document.querySelector('#panel-workspace .scenario-replay');
+  const root = ui.document.querySelector('#panel-workspace .scenario-copy .scenario-replay');
+  assert.equal(ui.document.querySelector('#panel-workspace .panel-points'), null);
+  assert.equal(root.querySelector('.replay-event').getAttribute('aria-live'), 'polite');
   const toggle = root.querySelector('.replay-toggle');
   assert.equal(root.querySelectorAll('.replay-step').length, 4);
   assert.equal(root.querySelector('.replay-count').textContent, '1 / 4');
