@@ -358,6 +358,16 @@ impl FileLog {
                     root_path.display()
                 )));
             }
+            // On Windows the volume serial and file index require an open handle.
+            #[cfg(windows)]
+            let current = Dir::open_ambient_dir(root_path, cap_std::ambient_authority())
+                .and_then(|dir| dir.dir_metadata())
+                .map_err(|error| {
+                    fact_store_unavailable(format!(
+                        "inspect fact log directory {}: {error}",
+                        root_path.display()
+                    ))
+                })?;
             if (current.dev(), current.ino()) != self.root_dev_ino {
                 return Err(fact_store_unavailable(format!(
                     "fact log directory {} was replaced after open",
