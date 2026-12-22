@@ -414,20 +414,6 @@ impl LlmInvoker {
         }
     }
 
-    #[allow(dead_code)]
-    fn profiled_with_admission(
-        inner: Arc<dyn LlmClient>,
-        invocation: InvocationContext,
-        model_generation_admission: ModelGenerationAdmission,
-    ) -> Self {
-        Self::profiled_with_admission_and_obs(
-            inner,
-            invocation,
-            model_generation_admission,
-            super::ModelMiddlewareObs::shared(),
-        )
-    }
-
     fn profiled_with_admission_and_obs(
         inner: Arc<dyn LlmClient>,
         invocation: InvocationContext,

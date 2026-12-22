@@ -5929,7 +5929,6 @@ mod nested_tool_governance_tests {
     use crate::tools::{Tool, ToolContext, ToolOutput};
     use async_trait::async_trait;
     use std::sync::Mutex;
-    use tokio::sync::Notify;
 
     struct SideEffectTool {
         calls: Arc<AtomicUsize>,
@@ -5993,19 +5992,6 @@ mod nested_tool_governance_tests {
 
     struct PublicRuntimeOrchestrator;
 
-    // Retained for the parallel/blocking side-effect scenarios that the
-    // runtime-orchestration tests spin up selectively.
-    #[allow(dead_code)]
-    struct ParallelSideEffectTool {
-        calls: Arc<AtomicUsize>,
-    }
-
-    #[allow(dead_code)]
-    struct BlockingSideEffectTool {
-        calls: Arc<AtomicUsize>,
-        started: Arc<Notify>,
-    }
-
     #[async_trait]
     impl Tool for DelegatedSideEffectTool {
         fn name(&self) -> &str {
@@ -6054,56 +6040,6 @@ mod nested_tool_governance_tests {
                 .invoke_tool("side_effect", serde_json::json!({}))
                 .await?;
             Ok(ToolOutput::success(result.output))
-        }
-    }
-
-    #[async_trait]
-    impl Tool for ParallelSideEffectTool {
-        fn name(&self) -> &str {
-            "parallel_side_effect"
-        }
-
-        fn description(&self) -> &str {
-            "Records a test-only parallel side effect"
-        }
-
-        fn parameters(&self) -> serde_json::Value {
-            serde_json::json!({"type": "object"})
-        }
-
-        async fn execute(
-            &self,
-            _args: &serde_json::Value,
-            _ctx: &ToolContext,
-        ) -> anyhow::Result<ToolOutput> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(ToolOutput::success("parallel-side-effect-ok"))
-        }
-    }
-
-    #[async_trait]
-    impl Tool for BlockingSideEffectTool {
-        fn name(&self) -> &str {
-            "blocking_side_effect"
-        }
-
-        fn description(&self) -> &str {
-            "Waits before performing a test-only side effect"
-        }
-
-        fn parameters(&self) -> serde_json::Value {
-            serde_json::json!({"type": "object"})
-        }
-
-        async fn execute(
-            &self,
-            _args: &serde_json::Value,
-            _ctx: &ToolContext,
-        ) -> anyhow::Result<ToolOutput> {
-            self.started.notify_one();
-            std::future::pending::<()>().await;
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(ToolOutput::success("unexpected-side-effect"))
         }
     }
 

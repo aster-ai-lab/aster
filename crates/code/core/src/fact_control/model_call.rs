@@ -310,6 +310,7 @@ async fn governed_model_response(
     let mut settled = None;
     let mut response = None;
     let mut closed = false;
+    let mut sanitizer = surface.agent.event_sanitizer();
     // The configured API timeout is the quiet gap between frames. A live
     // original call keeps its gap open. Dropping this parent receiver still
     // requests the same attempt; it does not abort the child.
@@ -332,7 +333,7 @@ async fn governed_model_response(
             _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
             frame = frames.recv(), if !closed => match frame {
                 Some(frame) => {
-                    if let Some(done) = project_model_frame(surface, frame, &accounting).await? {
+                    if let Some(done) = project_model_frame(surface, frame, &accounting, &mut sanitizer).await? {
                         response = Some(done);
                     }
                 }
@@ -374,6 +375,7 @@ pub(super) async fn project_model_frame(
     surface: &SessionSurface,
     frame: crate::agent::FactModelFrame,
     accounting: &crate::agent::FactModelAccountingObservation,
+    sanitizer: &mut crate::security::AgentEventStreamSanitizer,
 ) -> Result<Option<LlmResponse>, ActorError> {
     use crate::agent::{AgentEvent, FactModelFrame};
     let mut capability_digest = None;
@@ -393,6 +395,9 @@ pub(super) async fn project_model_frame(
                 store.clear_provider_failure(run_id).await;
             }
             record_usage(surface, &response);
+            for event in sanitizer.finish() {
+                publish_model_event(surface, event, &accounting.last_projection).await?;
+            }
             return Ok(Some(response));
         }
         FactModelFrame::RawStream(crate::llm::StreamEvent::TextDelta(text)) => {
@@ -458,6 +463,20 @@ pub(super) async fn project_model_frame(
     } else {
         &accounting.last_projection
     };
+    for event in sanitizer.push(event) {
+        publish_model_event(surface, event, observed).await?;
+    }
+    if let Some(digest) = capability_digest {
+        surface.agent.fact_capability_projected(digest).await;
+    }
+    Ok(None)
+}
+
+async fn publish_model_event(
+    surface: &SessionSurface,
+    event: crate::agent::AgentEvent,
+    observed: &Mutex<crate::agent::FactProjectionObservation>,
+) -> Result<(), ActorError> {
     {
         let mut state = observed
             .lock()
@@ -489,10 +508,7 @@ pub(super) async fn project_model_frame(
             ));
         }
     }
-    if let Some(digest) = capability_digest {
-        surface.agent.fact_capability_projected(digest).await;
-    }
-    Ok(None)
+    Ok(())
 }
 
 pub(super) async fn record_run_event_observed(
@@ -577,6 +593,7 @@ pub(super) async fn read_model_response(
         .await
     {
         Ok(mut events) => {
+            let mut sanitizer = surface.agent.event_sanitizer();
             loop {
                 let event = tokio::select! {
                     biased;
@@ -605,63 +622,41 @@ pub(super) async fn read_model_response(
                 // Any frame, including an empty reasoning heartbeat, is proof
                 // the provider is still sending. The outer quiet gap starts over.
                 activity.notify_one();
-                match event {
+                let ready = match &event {
                     crate::llm::StreamEvent::TextDelta(text) => {
-                        // This is the streaming path to the host: forward each
-                        // delta and mark the surface so the settled replay does
-                        // not re-send the full assistant text.
                         if !text.is_empty() {
                             surface.streamed_text.store(true, Ordering::Relaxed);
                         }
-                        let event = crate::agent::AgentEvent::TextDelta { text };
-                        if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
-                            store.record_event(run_id, event.clone()).await;
-                        }
-                        if let Some(sender) = &surface.events {
-                            tokio::select! {
-                                biased;
-                                _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
-                                _ = attempt.cancelled() => {
-                                    return Err(ActorError::Handler {
-                                        key: "infer".into(),
-                                        message: "LLM call timed out".into(),
-                                    });
-                                }
-                                _ = sender.send(event) => {}
-                            }
+                        sanitizer.push(crate::agent::AgentEvent::TextDelta { text: text.clone() })
+                    }
+                    crate::llm::StreamEvent::ReasoningDelta(text) if !text.is_empty() => sanitizer
+                        .push(crate::agent::AgentEvent::ReasoningDelta { text: text.clone() }),
+                    crate::llm::StreamEvent::Done(_) => sanitizer.finish(),
+                    _ => continue,
+                };
+                for output in ready {
+                    if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
+                        store.record_event(run_id, output.clone()).await;
+                    }
+                    if let Some(sender) = &surface.events {
+                        tokio::select! {
+                            biased;
+                            _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
+                            _ = attempt.cancelled() => return Err(ActorError::Handler {
+                                key: "infer".into(),
+                                message: "LLM call timed out".into(),
+                            }),
+                            _ = sender.send(output) => {}
                         }
                     }
-                    crate::llm::StreamEvent::ReasoningDelta(text) => {
-                        if text.is_empty() {
-                            continue;
-                        }
-                        let event = crate::agent::AgentEvent::ReasoningDelta { text };
-                        if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
-                            store.record_event(run_id, event.clone()).await;
-                        }
-                        if let Some(sender) = &surface.events {
-                            tokio::select! {
-                                biased;
-                                _ = surface.cancel.cancelled() => return Ok(interrupted_response()),
-                                _ = attempt.cancelled() => {
-                                    return Err(ActorError::Handler {
-                                        key: "infer".into(),
-                                        message: "LLM call timed out".into(),
-                                    });
-                                }
-                                _ = sender.send(event) => {}
-                            }
-                        }
+                }
+                if let crate::llm::StreamEvent::Done(response) = event {
+                    if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
+                        store.clear_provider_failure(run_id).await;
                     }
-                    crate::llm::StreamEvent::Done(response) => {
-                        if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
-                            store.clear_provider_failure(run_id).await;
-                        }
-                        record_usage(surface, &response);
-                        record_model_usage_event(surface, usage_binding.as_ref(), &response).await;
-                        return Ok(response);
-                    }
-                    _ => {}
+                    record_usage(surface, &response);
+                    record_model_usage_event(surface, usage_binding.as_ref(), &response).await;
+                    return Ok(response);
                 }
             }
             if surface.cancel.is_cancelled() || attempt.is_cancelled() {

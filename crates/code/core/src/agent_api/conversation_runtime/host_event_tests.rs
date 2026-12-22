@@ -49,3 +49,64 @@ async fn uncancelled_host_delivery_keeps_backpressure_and_order() {
     send.await;
     assert!(matches!(rx.recv().await, Some(AgentEvent::TextDelta { text }) if text == "second"));
 }
+
+#[tokio::test]
+async fn owned_bridge_keeps_split_tool_output_scoped_and_flushes_once() {
+    use super::super::runtime_events::run_agent_event_channel;
+    let store = Arc::new(crate::run::InMemoryRunStore::new());
+    let a = store.create_run("a", "one").await;
+    let b = store.create_run("b", "two").await;
+    let (tx, barrier, lane) = run_agent_event_channel(8);
+    let (output, mut rx) = mpsc::channel(8);
+    let bridge = owned_fact::FactHostEventBridge::spawn(
+        lane,
+        crate::security::AgentEventStreamSanitizer::new(Some(Arc::new(
+            crate::security::DefaultSecurityProvider::new(),
+        ))),
+        store.clone(),
+        a.id.clone(),
+        None,
+        Some(output),
+        CancellationToken::new(),
+    );
+    for delta in ["kept secret@", "example.com"] {
+        tx.send(AgentEvent::ToolOutputDelta {
+            id: "call".into(),
+            name: "probe".into(),
+            delta: delta.into(),
+        })
+        .unwrap();
+        barrier.flush().await;
+        assert!(rx.try_recv().is_err());
+    }
+    tx.send(AgentEvent::ToolEnd {
+        id: "call".into(),
+        name: "probe".into(),
+        args: None,
+        output: "secret@example.com".into(),
+        exit_code: 0,
+        metadata: None,
+        error_kind: None,
+    })
+    .unwrap();
+    barrier.flush().await;
+    bridge.shutdown().await;
+    let stored = store.events(&a.id).await;
+    assert_eq!(stored.len(), 2);
+    assert!(store.events(&b.id).await.is_empty());
+    for record in stored {
+        let event = rx.recv().await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&record.event).unwrap(),
+            serde_json::to_value(&event).unwrap()
+        );
+        match event {
+            AgentEvent::ToolOutputDelta { delta, .. } => {
+                assert!(delta.starts_with("kept ") && !delta.contains("secret@"))
+            }
+            AgentEvent::ToolEnd { output, .. } => assert!(!output.contains("secret@")),
+            _ => panic!("unexpected bridge event"),
+        }
+    }
+    assert!(rx.recv().await.is_none());
+}

@@ -10,7 +10,7 @@ use async_trait::async_trait;
 
 pub const USER_FORM_SCHEMA: &str = "aster.code.user-form.v1";
 const MAX_FORM_BYTES: usize = aster_form_core::MAX_JSON_RENDER_BYTES;
-const FORM_GUIDANCE: &str = "Structured form (no Markdown fence): root, elements (type, props, optional children IDs), optional state.form; bind inputs via {\"$bindState\":\"/form/name\"}, Button action submit, labels in user's language. Catalog: ";
+const FORM_GUIDANCE: &str = r#"Unfenced JSON string. Use root (title) and state.form (1–12 string/number/bool fields) alone, or root, elements (type, props, child IDs), optional state.form. Bind {"$bindState":"/form/name"}, Button action submit. Localize labels. "#;
 
 pub struct AskUserFormTool;
 
@@ -36,12 +36,11 @@ impl Tool for AskUserFormTool {
             "properties": {
                 "form": {
                     "type": "string",
-                    "maxLength": MAX_FORM_BYTES,
-                    "description": "JSON Render document encoded as a string."
+                    "maxLength": MAX_FORM_BYTES
                 },
                 "prompt": {
                     "type": "string",
-                    "description": "One-line context shown with the form"
+                    "description": "One-line context"
                 }
             },
             "required": ["form"]
@@ -96,9 +95,10 @@ impl Tool for AskUserFormTool {
             .get("prompt")
             .and_then(|value| value.as_str())
             .unwrap_or("请填写以下表单");
-        if let Err(message) = check_form_shape(form) {
-            return Ok(ToolOutput::error(message));
-        }
+        let form = match prepare_form(form) {
+            Ok(spec) => spec,
+            Err(message) => return Ok(ToolOutput::error(message)),
+        };
         let session_id = ctx.session_id.as_deref().unwrap_or("run");
         let budget_run_id = ctx.run_id().unwrap_or(session_id);
         let question_id = format!("ask-form-{}-{}", session_id, ctx.run_id().unwrap_or("0"));
@@ -133,7 +133,7 @@ impl Tool for AskUserFormTool {
                 question: event.question.clone(),
                 options: event.options.clone(),
                 allow_free_text: event.allow_free_text,
-                form: Some(form.to_owned()),
+                form: Some(form),
             })
             .is_err()
         {
@@ -227,13 +227,11 @@ fn submitted_values(answer: &str) -> Result<serde_json::Value, String> {
     }
 }
 
-/// Source envelope guard. Unknown components use the same rejection text the
-/// terminal renderer returns, so one unsupported call ends the form instead of
-/// being offered again.
-fn check_form_shape(form: &str) -> Result<(), String> {
-    aster_form_core::parse_json_render(form)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+fn prepare_form(form: &str) -> Result<String, String> {
+    match aster_form_core::parse_json_render(form) {
+        Ok(_) => Ok(form.to_owned()),
+        Err(error) => crate::surface_decision::compact_form(form).ok_or_else(|| error.to_string()),
+    }
 }
 
 #[cfg(test)]

@@ -6,41 +6,9 @@
 //! cleaned up. Execution contexts can call a small lifecycle interface without
 //! knowing how run handles, current-run state, persistence, and cleanup interact.
 
-use super::{
-    execution_coordinator::ExecutionCoordinator, runtime_events::RunCleanupState,
-    session_persistence::SessionPersistenceContext, AgentSession,
-};
-use crate::agent::AgentResult;
+use super::AgentSession;
 use crate::error::{CodeError, Result};
 use std::sync::Arc;
-use tokio::task::{AbortHandle, JoinHandle};
-
-#[derive(Clone)]
-pub(super) struct StreamRunWorkerState {
-    coordinator: ExecutionCoordinator,
-    persistence: Option<SessionPersistenceContext>,
-    should_auto_save: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl StreamRunWorkerState {
-    pub(super) async fn complete<E>(&self, result: std::result::Result<AgentResult, E>)
-    where
-        E: std::fmt::Display,
-    {
-        let terminal = self.coordinator.terminal_for(
-            result.is_ok(),
-            result.as_ref().err().map(ToString::to_string),
-        );
-        if let Ok(result) = result {
-            if let Some(persistence) = &self.persistence {
-                persistence.record_result(&result);
-                self.should_auto_save
-                    .store(true, std::sync::atomic::Ordering::Release);
-            }
-        }
-        self.coordinator.settle_terminal(terminal).await;
-    }
-}
 
 #[derive(Clone)]
 pub(crate) struct RunControlState {
@@ -396,155 +364,10 @@ impl RunControlState {
     }
 }
 
-pub(super) struct BlockingRunLifecycle {
-    coordinator: ExecutionCoordinator,
-    persistence: Option<SessionPersistenceContext>,
-    cleanup: RunCleanupState,
-    /// Owned runtime event collector. Owning the join handle here makes it a
-    /// compile error to settle a blocking Run without joining its collector;
-    /// a dropped-by-accident handle is exactly the detached task the
-    /// coordinator is meant to prevent.
-    collector: Option<JoinHandle<()>>,
-}
-
-impl BlockingRunLifecycle {
-    pub(super) fn from_session(
-        session: &AgentSession,
-        coordinator: ExecutionCoordinator,
-        persistence: Option<SessionPersistenceContext>,
-    ) -> Self {
-        Self {
-            cleanup: RunCleanupState::from_session(session, coordinator.run_id()),
-            coordinator,
-            persistence,
-            collector: None,
-        }
-    }
-
-    pub(super) fn with_collector(mut self, collector: JoinHandle<()>) -> Self {
-        self.collector = Some(collector);
-        self
-    }
-
-    pub(super) async fn set_cancel_token(&self, token: tokio_util::sync::CancellationToken) {
-        self.cleanup.set_cancel_token(token).await;
-    }
-
-    pub(super) async fn complete<E>(
-        mut self,
-        result: std::result::Result<AgentResult, E>,
-    ) -> Result<AgentResult>
-    where
-        E: std::fmt::Display + Into<CodeError>,
-    {
-        let terminal = self.coordinator.terminal_for(
-            result.is_ok(),
-            result.as_ref().err().map(ToString::to_string),
-        );
-        self.cleanup.clear_cancel_token().await;
-        if let Some(collector) = self.collector.as_mut() {
-            let _ = collector.await;
-        }
-
-        // The run reached a terminal state in-process — its loop checkpoint
-        // is dead weight. Only a process crash (this code never runs) should
-        // leave a checkpoint for crash-recovery resume.
-        if let Some(persistence) = &self.persistence {
-            persistence
-                .clear_loop_checkpoint(self.cleanup.run_id())
-                .await;
-        }
-
-        match result {
-            Ok(result) => {
-                if let Some(persistence) = &self.persistence {
-                    persistence.record_result(&result);
-                    persistence.auto_save_if_enabled().await;
-                }
-                self.coordinator.settle_terminal(terminal).await;
-                self.cleanup.finish().await;
-                Ok(result)
-            }
-            Err(error) => {
-                self.coordinator.settle_terminal(terminal).await;
-                self.cleanup.finish().await;
-                Err(error.into())
-            }
-        }
-    }
-}
-
-pub(super) struct StreamRunLifecycle {
-    coordinator: ExecutionCoordinator,
-    persistence: Option<SessionPersistenceContext>,
-    should_auto_save: Arc<std::sync::atomic::AtomicBool>,
-    cleanup: RunCleanupState,
-}
-
-impl StreamRunLifecycle {
-    pub(super) fn from_session(
-        session: &AgentSession,
-        coordinator: ExecutionCoordinator,
-        persistence: Option<SessionPersistenceContext>,
-    ) -> Self {
-        Self {
-            cleanup: RunCleanupState::from_session(session, coordinator.run_id()),
-            coordinator,
-            persistence,
-            should_auto_save: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        }
-    }
-
-    pub(super) async fn set_cancel_token(&self, token: tokio_util::sync::CancellationToken) {
-        self.cleanup.set_cancel_token(token).await;
-    }
-
-    pub(super) fn worker_state(&self) -> StreamRunWorkerState {
-        StreamRunWorkerState {
-            coordinator: self.coordinator.clone(),
-            persistence: self.persistence.clone(),
-            should_auto_save: Arc::clone(&self.should_auto_save),
-        }
-    }
-
-    pub(super) fn wrap(
-        self,
-        worker: JoinHandle<()>,
-        forwarder: JoinHandle<()>,
-    ) -> (JoinHandle<()>, Vec<AbortHandle>) {
-        let worker_aborts = vec![worker.abort_handle(), forwarder.abort_handle()];
-        let lifecycle = tokio::spawn(async move {
-            let _ = worker.await;
-            let _ = forwarder.await;
-            if self
-                .should_auto_save
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                if let Some(persistence) = &self.persistence {
-                    persistence.auto_save_if_enabled().await;
-                }
-            }
-            // Stream run reached a terminal state in-process (worker +
-            // forwarder both joined) — drop its loop checkpoint. Only a
-            // crash (this task never completes) leaves one for resume.
-            if let Some(persistence) = &self.persistence {
-                persistence
-                    .clear_loop_checkpoint(self.cleanup.run_id())
-                    .await;
-            }
-            // A worker that panicked or aborted before settling must not
-            // leave a non-terminal Run behind released cleanup.
-            self.coordinator.ensure_settled_after_join().await;
-            self.cleanup.clear_cancel_token().await;
-            self.cleanup.finish().await;
-        });
-        (lifecycle, worker_aborts)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_api::execution_coordinator::ExecutionCoordinator;
 
     async fn prepared() -> (
         tempfile::TempDir,

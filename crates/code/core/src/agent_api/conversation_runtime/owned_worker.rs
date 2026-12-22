@@ -701,7 +701,7 @@ pub(super) async fn settle_owned_fact(
             publication,
             pinned.run.id(),
             host_cancellation.as_ref(),
-            pinned.finish.response_meta(),
+            Some(&pinned.finish),
         )
         .await;
         drop(events);
@@ -732,7 +732,7 @@ pub(super) async fn settle_owned_fact(
                 publication,
                 pinned.run.id(),
                 host_cancellation.as_ref(),
-                pinned.finish.response_meta(),
+                Some(&pinned.finish),
             )
             .await;
         }

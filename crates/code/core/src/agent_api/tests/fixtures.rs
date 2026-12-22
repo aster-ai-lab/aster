@@ -14,9 +14,6 @@ pub(crate) struct ScriptedStreamingClient {
 }
 
 pub(crate) struct NamedSessionTool(pub(crate) String);
-pub(crate) struct CountingScopedWorkflowTool {
-    pub(crate) calls: Arc<std::sync::atomic::AtomicUsize>,
-}
 pub(crate) struct NoopSessionCommand;
 
 pub(crate) struct FailingCloseSessionTransport;
@@ -55,34 +52,6 @@ impl crate::tools::Tool for NamedSessionTool {
         _ctx: &crate::tools::ToolContext,
     ) -> anyhow::Result<crate::tools::ToolOutput> {
         Ok(crate::tools::ToolOutput::success("ok"))
-    }
-}
-
-#[async_trait::async_trait]
-impl crate::tools::Tool for CountingScopedWorkflowTool {
-    fn name(&self) -> &str {
-        "scoped_workflow_evidence"
-    }
-
-    fn description(&self) -> &str {
-        "Return host-scoped evidence to one workflow child."
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {},
-        })
-    }
-
-    async fn execute(
-        &self,
-        _args: &serde_json::Value,
-        _ctx: &crate::tools::ToolContext,
-    ) -> anyhow::Result<crate::tools::ToolOutput> {
-        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(crate::tools::ToolOutput::success("scoped evidence"))
     }
 }
 

@@ -300,3 +300,34 @@ fn form_request_accepts_optional_meta_and_rejects_unknown_fields() {
         "unknown fields outside _meta must still fail closed"
     );
 }
+
+#[test]
+fn clearing_prefilled_optional_fields_does_not_restore_their_defaults() {
+    let mut spec: Value = serde_json::from_str(FORM).unwrap();
+    spec["state"]["form"]["name"] = json!("Ada");
+    spec["state"]["form"]["ready"] = json!(true);
+    spec["state"]["form"]["notes"] = json!("remove me");
+    let compiled = compile(&spec.to_string(), "Review").unwrap();
+    let mut ui = view(&compiled);
+    let ElicitationStage::Form(form) = &mut ui.stage else {
+        panic!("expected a native form")
+    };
+    for name in ["notes", "amount"] {
+        let field = form
+            .fields
+            .iter_mut()
+            .find(|field| field.spec.name == name)
+            .unwrap();
+        let FieldValueUi::Text { draft } = &mut field.value else {
+            panic!("expected editable text or number")
+        };
+        assert!(!draft.is_empty());
+        draft.clear();
+    }
+    let raw = serde_json::value::to_raw_value(&ui.try_accept().unwrap()).unwrap();
+    let reply = adapt_response(acp::ExtResponse::new(raw.into()), compiled.defaults).unwrap();
+    let answer: Value = serde_json::from_str(reply.0.get()).unwrap();
+    assert_eq!(answer["values"]["notes"], "");
+    assert!(answer["values"].get("amount").is_none());
+    assert_eq!(answer["values"]["name"], "Ada");
+}

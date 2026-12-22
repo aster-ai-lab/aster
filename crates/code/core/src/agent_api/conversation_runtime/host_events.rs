@@ -193,6 +193,13 @@ pub(super) async fn emit_interactive_host_event(
     }
 }
 
+pub(super) fn published_event(finish: Option<&TurnFinish>, event: AgentEvent) -> AgentEvent {
+    match finish.and_then(|turn| turn.security.as_deref()) {
+        Some(provider) => crate::security::sanitize_agent_event(provider, &event),
+        None => event,
+    }
+}
+
 pub(super) async fn emit_gated(
     tx: &mpsc::Sender<AgentEvent>,
     settled: &anyhow::Result<aster_effect::Settlement<aster_effect::CodingView>>,
@@ -201,17 +208,22 @@ pub(super) async fn emit_gated(
     publication: run_admission::OriginalPublicationKind,
     run_id: &str,
     cancellation: Option<&tokio_util::sync::CancellationToken>,
-    response_meta: Option<crate::llm::LlmResponseMeta>,
+    finish: Option<&TurnFinish>,
 ) {
     if let Err(error) = mapped {
-        let event = AgentEvent::execution_error(error);
+        let event = published_event(finish, AgentEvent::execution_error(error));
         if !streamed_text && matches!(event, AgentEvent::PriorVerificationPending { .. }) {
             if let Some(text) = settled
                 .as_ref()
                 .ok()
                 .and_then(|settlement| settlement.view.assistant.clone())
             {
-                send_host_event(tx, AgentEvent::TextDelta { text }, cancellation).await;
+                send_host_event(
+                    tx,
+                    published_event(finish, AgentEvent::TextDelta { text }),
+                    cancellation,
+                )
+                .await;
             }
         }
         send_host_event(tx, event, cancellation).await;
@@ -229,7 +241,7 @@ pub(super) async fn emit_gated(
                 mapped.as_ref().ok(),
                 streamed_text,
                 cancellation,
-                response_meta,
+                finish,
             )
             .await;
             return;
@@ -243,9 +255,12 @@ pub(super) async fn emit_gated(
     };
     send_host_event(
         tx,
-        AgentEvent::Error {
-            message: error.to_string(),
-        },
+        published_event(
+            finish,
+            AgentEvent::Error {
+                message: error.to_string(),
+            },
+        ),
         cancellation,
     )
     .await;
@@ -267,7 +282,7 @@ pub(super) async fn emit_settled_to_host(
     mapped: Option<&AgentResult>,
     streamed_text: bool,
     cancellation: Option<&tokio_util::sync::CancellationToken>,
-    response_meta: Option<crate::llm::LlmResponseMeta>,
+    finish: Option<&TurnFinish>,
 ) {
     match settled {
         Ok(settled) => {
@@ -278,7 +293,7 @@ pub(super) async fn emit_settled_to_host(
             if !streamed_text {
                 send_host_event(
                     tx,
-                    AgentEvent::TextDelta { text: text.clone() },
+                    published_event(finish, AgentEvent::TextDelta { text: text.clone() }),
                     cancellation,
                 )
                 .await;
@@ -294,18 +309,21 @@ pub(super) async fn emit_settled_to_host(
             };
             send_host_event(
                 tx,
-                AgentEvent::End {
-                    text,
-                    usage: mapped
-                        .map(|result| result.usage.clone())
-                        .unwrap_or_default(),
-                    verification_summary: Box::new(verification_summary),
-                    completion_terminal: mapped
-                        .map(|result| result.completion.clone())
-                        .unwrap_or_default(),
-                    forced_stop: mapped.and_then(|result| result.forced_stop),
-                    meta: response_meta,
-                },
+                published_event(
+                    finish,
+                    AgentEvent::End {
+                        text,
+                        usage: mapped
+                            .map(|result| result.usage.clone())
+                            .unwrap_or_default(),
+                        verification_summary: Box::new(verification_summary),
+                        completion_terminal: mapped
+                            .map(|result| result.completion.clone())
+                            .unwrap_or_default(),
+                        forced_stop: mapped.and_then(|result| result.forced_stop),
+                        meta: finish.and_then(TurnFinish::response_meta),
+                    },
+                ),
                 cancellation,
             )
             .await;
@@ -313,9 +331,12 @@ pub(super) async fn emit_settled_to_host(
         Err(error) => {
             send_host_event(
                 tx,
-                AgentEvent::Error {
-                    message: error.to_string(),
-                },
+                published_event(
+                    finish,
+                    AgentEvent::Error {
+                        message: error.to_string(),
+                    },
+                ),
                 cancellation,
             )
             .await;

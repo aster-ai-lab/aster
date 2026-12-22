@@ -10,10 +10,10 @@ fn malformed_documents_are_rejected_before_waiting_for_an_answer() {
         r#"<Card />"#,
         r#"{"root":"root","elements":{"root":{"type":"Widget","props":{}}}}"#,
     ] {
-        assert!(check_form_shape(form).is_err());
+        assert!(prepare_form(form).is_err());
     }
-    assert!(check_form_shape(FORM).is_ok());
-    assert!(check_form_shape(&"x".repeat(MAX_FORM_BYTES + 1)).is_err());
+    assert!(prepare_form(FORM).is_ok());
+    assert!(prepare_form(&"x".repeat(MAX_FORM_BYTES + 1)).is_err());
 }
 
 #[test]
@@ -119,4 +119,36 @@ async fn a_rejected_renderer_returns_the_reason_without_claiming_submission() {
     assert!(output
         .content
         .contains("unsupported terminal form component: Metric"));
+}
+
+#[test]
+fn compact_forms_preserve_every_declared_field_and_reject_partial_projection() {
+    let spec = prepare_form(
+        r#"{"root":"编辑","state":{"form":{"name":" Ada ","ready":false,"amount":3,"label":""}}}"#,
+    )
+    .unwrap();
+    let doc = aster_form_core::parse_json_render(&spec).unwrap();
+    let fields: serde_json::Map<_, _> = doc
+        .fields
+        .into_iter()
+        .map(|field| (field.name, field.initial))
+        .collect();
+    assert_eq!(
+        serde_json::Value::Object(fields),
+        serde_json::json!({"name":" Ada ","ready":false,"amount":3.0,"label":""})
+    );
+    for bad in [
+        r#"{"root":"card","state":{"form":{"a":1,"a":2}}}"#,
+        r#"{"root":"card","state":{"form":{"a":true,"bad key":3}}}"#,
+        r#"{"root":"card","state":{"form":{"a":true,"nested":{"b":1}}}}"#,
+        r#"{"root":"card","elements":{},"state":{"form":{"a":true}}}"#,
+        r#"{"root":"card","state":{"form":{},"view":{}}}"#,
+    ] {
+        assert!(prepare_form(bad).is_err(), "{bad}");
+    }
+    let fields: serde_json::Map<_, _> = (0..13).map(|id| (format!("f{id}"), id.into())).collect();
+    assert!(
+        prepare_form(&serde_json::json!({"root":"card","state":{"form":fields}}).to_string())
+            .is_err()
+    );
 }

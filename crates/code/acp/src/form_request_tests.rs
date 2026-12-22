@@ -197,3 +197,11 @@ async fn form_request_with_timeout_carries_meta_and_honors_short_and_never_timeo
         })
         .await;
 }
+
+#[test]
+fn unexpected_form_outcomes_cannot_commit_values() {
+    for outcome in [json!("error"), json!("timeout"), json!(false), Value::Null] {
+        let reply = json!({"outcome":outcome, "values":{"ready":true}});
+        assert!(submitted_values(&reply.to_string()).is_err());
+    }
+}

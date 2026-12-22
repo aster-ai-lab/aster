@@ -823,6 +823,7 @@ struct PinnedFact {
 }
 
 struct TurnFinish {
+    security: Option<Arc<dyn crate::security::SecurityProvider>>,
     response_meta: Arc<std::sync::Mutex<Option<crate::llm::LlmResponseMeta>>>,
     run_store: Arc<crate::run::InMemoryRunStore>,
     hook: Option<Arc<dyn crate::hooks::HookExecutor>>,
@@ -851,6 +852,7 @@ impl TurnFinish {
         _run_id: Option<String>,
     ) -> Self {
         Self {
+            security: session.config.security_provider.clone(),
             run_store: Arc::clone(&session.run_store),
             response_meta: Default::default(),
             hook: session.hook_executor.clone(),

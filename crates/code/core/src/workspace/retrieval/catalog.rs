@@ -321,18 +321,6 @@ impl WorkspaceChunkCatalog {
         }))
     }
 
-    pub(crate) fn default_catalog() -> Arc<Self> {
-        Self::default_catalog_with_engine(WorkspaceLexicalEngine::default())
-    }
-
-    /// Construct the automatic catalog with a caller-selected fallback
-    /// engine. The durable workspace projection uses aster-vec for the
-    /// corpus-wide index; keeping this admission catalog portable avoids
-    /// opening one native collection per source file during a cold scan.
-    pub(crate) fn default_catalog_with_engine(engine: WorkspaceLexicalEngine) -> Arc<Self> {
-        Self::default_catalog_with_engines(engine, engine)
-    }
-
     /// Construct the automatic catalog with separate reported and admission
     /// engines. The durable aster-vec path reports its native engine to callers,
     /// while its cold admission fallback can build portable partitions.

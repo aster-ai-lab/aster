@@ -505,6 +505,27 @@ fn decide(raw: &str, state: &mut MockState) -> String {
     if let Some(response) = recovery::response(&parsed, state, streaming) {
         return response;
     }
+    if raw.contains("COMPACT-CARD-REQUEST") {
+        if let Some(values) = returned_form_values(&parsed["messages"]) {
+            let correct = values["enabled"] == true
+                && values["retries"].as_f64() == Some(3.0)
+                && values["team"] == "Blue";
+            return reply_text(
+                if correct {
+                    "COMPACT-CARD-OK"
+                } else {
+                    "COMPACT-CARD-WRONG"
+                },
+                streaming,
+            );
+        }
+        let form = serde_json::json!({
+            "root":"Shipping", "state":{"form":{"team":"Blue","retries":3,"enabled":false}}
+        });
+        let args =
+            serde_json::json!({"form": form.to_string(), "prompt": "Review shipping"}).to_string();
+        return reply_tool("ask_user_form", &args, state, streaming);
+    }
     if raw.contains("FORM-ORACLE") {
         // Cancel / invalid arms first so a prior submit's values cannot short-circuit
         // a later FORM-ORACLE-* turn in the same session.
@@ -5148,6 +5169,43 @@ fn form_keys(pty: &mut PtySession, sequence: &[&[u8]]) {
         pty.write_bytes(key);
         pty.pump(Duration::from_millis(100));
     }
+}
+
+#[test]
+fn shipped_compact_form_round_trips_typed_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("work 甲");
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let (addr, _state) = spawn_mock(&workspace.join("unused.txt"), &workspace.join("late.txt"));
+    let config = write_acl(&home, &workspace, &format!("http://{addr}/v1"));
+    let owned = child_env(&binaries::acp_binary(), &config, &home);
+    let env: Vec<_> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let mut pty = open_pty(
+        &tui_binary(),
+        &["--cwd", workspace.to_str().unwrap()],
+        &env,
+        &workspace,
+    );
+    let ready = pty.wait_for("mock/gpt", Duration::from_secs(45));
+    assert!(ready.contains("Aster"), "{ready}");
+    pty.type_text("COMPACT-CARD-REQUEST");
+    pty.enter();
+    let card = pty.wait_for("Review shipping", Duration::from_secs(30));
+    assert!(
+        card.contains("enabled") && card.contains("retries") && card.contains("Blue"),
+        "{card}"
+    );
+    form_keys(&mut pty, &[b"\x1b[C", b"\t", b"\t", b"\t", b"\r"]);
+    let submitted = pty.wait_for("COMPACT-CARD-OK", Duration::from_secs(30));
+    assert!(submitted.contains("COMPACT-CARD-OK"), "{submitted}");
+    pty.type_text("/quit");
+    pty.enter();
+    assert!(pty.child.wait().unwrap().success());
 }
 
 /// Native ask_user_form card: required/range rejection, submit, cancel, invalid schema.

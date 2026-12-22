@@ -48,10 +48,10 @@ use std::sync::Arc;
 mod auto_delegation;
 mod completion_runtime;
 mod context_perception;
+#[cfg(test)]
 mod execution_entry;
 mod execution_mode;
 mod execution_state;
-pub(crate) use execution_state::ExecutionSeed;
 mod hook_runtime;
 mod invocation_context;
 pub(crate) use invocation_context::{InvocationContext, UsageRecorder};

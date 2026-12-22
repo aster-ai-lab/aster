@@ -1344,3 +1344,85 @@ async fn explicit_planning_reuses_each_valid_part_of_the_combined_goal_and_plan(
         session.close().await;
     }
 }
+
+struct SplitOutput;
+
+#[async_trait::async_trait]
+impl crate::llm::LlmClient for SplitOutput {
+    async fn complete(
+        &self,
+        _: &[Message],
+        _: Option<&str>,
+        _: &[crate::llm::ToolDefinition],
+    ) -> anyhow::Result<LlmResponse> {
+        anyhow::bail!("expected streaming")
+    }
+
+    async fn complete_streaming(
+        &self,
+        _: &[Message],
+        _: Option<&str>,
+        _: &[crate::llm::ToolDefinition],
+        _: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<tokio::sync::mpsc::Receiver<StreamEvent>> {
+        let (tx, rx) = tokio::sync::mpsc::channel(5);
+        for frame in [
+            StreamEvent::ReasoningDelta("thought private@".into()),
+            StreamEvent::ReasoningDelta("example.com".into()),
+            StreamEvent::TextDelta("answer person@".into()),
+            StreamEvent::TextDelta("example.com".into()),
+            StreamEvent::Done(scripted_text_response("answer person@example.com")),
+        ] {
+            tx.send(frame).await.unwrap();
+        }
+        Ok(rx)
+    }
+}
+
+#[tokio::test]
+async fn protected_stream_redacts_split_fields_before_publication_and_run_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(crate::store::MemorySessionStore::new());
+    let agent = Agent::from_config(test_config()).await.unwrap();
+    let session = agent
+        .build_session(
+            root.path().to_str().unwrap().to_owned(),
+            Arc::new(SplitOutput),
+            &SessionOptions::new()
+                .with_default_security()
+                .with_session_id("protected")
+                .with_session_store(store.clone())
+                .with_auto_save(true),
+        )
+        .unwrap();
+    let (mut rx, handle) = session.stream("hello", None).await.unwrap();
+    let mut public = Vec::new();
+    while let Some(event) = rx.recv().await {
+        public.push(event);
+    }
+    handle.await.unwrap();
+    let runs = store.load_run_records("protected").await.unwrap().unwrap();
+    assert_eq!(runs.len(), 1);
+    let stored: Vec<_> = runs[0]
+        .events
+        .iter()
+        .map(|record| record.event.clone())
+        .collect();
+    for events in [public, stored] {
+        let mut text = String::new();
+        let mut reasoning = String::new();
+        let mut ends = Vec::new();
+        for event in events {
+            match event {
+                AgentEvent::TextDelta { text: delta } => text.push_str(&delta),
+                AgentEvent::ReasoningDelta { text: delta } => reasoning.push_str(&delta),
+                AgentEvent::End { text, .. } => ends.push(text),
+                _ => {}
+            }
+        }
+        assert!(text.starts_with("answer "));
+        assert!(reasoning.starts_with("thought "));
+        assert!(!text.contains("person@") && !reasoning.contains("private@"));
+        assert_eq!(ends, [text]);
+    }
+}

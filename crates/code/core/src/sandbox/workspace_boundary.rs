@@ -1,11 +1,7 @@
 //! Workspace boundary helpers used by Aster Core local access checks.
-//!
-#![allow(dead_code)]
-//! Path / hard-link / sensitive-file helpers shared with the ksandbox-backed
-//! native Bash adapter (formerly part of `aster-cmd-sandbox`).
 
 use anyhow::{bail, Context, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -81,57 +77,6 @@ pub fn sensitive_paths() -> Vec<PathBuf> {
         "CODEBUDDY_CONFIG_DIR",
     ] {
         extend_configured_secret(&mut paths, variable, None);
-    }
-    paths
-}
-
-fn read_denied_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        roots.push(home.canonicalize().unwrap_or(home));
-    }
-    let temp = std::env::temp_dir();
-    roots.push(temp.canonicalize().unwrap_or(temp));
-    roots
-}
-
-fn readable_tool_paths(workspace: &Path, scratch: &Path) -> Vec<PathBuf> {
-    const TOOLCHAIN_ROOTS: &[&str] = &[
-        "CARGO_HOME",
-        "RUSTUP_HOME",
-        "GOPATH",
-        "GOROOT",
-        "GOMODCACHE",
-        "NVM_DIR",
-        "FNM_DIR",
-        "VOLTA_HOME",
-        "BUN_INSTALL",
-        "DENO_DIR",
-        "PNPM_HOME",
-        "JAVA_HOME",
-        "GRADLE_USER_HOME",
-        "MAVEN_HOME",
-        "SDKROOT",
-        "DEVELOPER_DIR",
-    ];
-
-    let mut paths = vec![workspace.to_path_buf(), scratch.to_path_buf()];
-    for variable in TOOLCHAIN_ROOTS {
-        let Some(path) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
-            continue;
-        };
-        let path = PathBuf::from(path);
-        if path.is_absolute() && path.exists() {
-            paths.push(path.canonicalize().unwrap_or(path));
-        }
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path).filter_map(|path| {
-            if !path.is_absolute() || !path.exists() {
-                return None;
-            }
-            path.canonicalize().ok()
-        }));
     }
     paths
 }
@@ -212,11 +157,9 @@ pub fn workspace_sensitive_paths(workspace: &Path) -> Result<Vec<PathBuf>> {
 ///
 /// A link whose every directory entry is inside the workspace, including
 /// names under `node_modules` or `target`, is an internal duplicate. Those
-/// paths stay out of the Seatbelt deny set. A path stays denied when its
+/// paths are excluded from the result. A path is returned when its
 /// link count is greater than the number of names found in the workspace,
-/// or when that count cannot be proven. Credential aliases inside package
-/// stores are recovered separately via
-/// [`workspace_credential_hardlink_aliases`].
+/// or when that count cannot be proven.
 pub fn workspace_hardlink_paths(workspace: &Path) -> Result<Vec<PathBuf>> {
     let mut hardlinks = scan_workspace_security(workspace)?.source_hardlinks;
     deduplicate_paths(&mut hardlinks);
@@ -560,128 +503,6 @@ fn remember_proven_hardlinks(accounts: &HashMap<FileIdentity, HardlinkAccount>) 
     }
 }
 
-/// Find workspace paths that hard-link to already-discovered credential files.
-///
-/// Ordinary package/build multi-link artifacts are ignored. Only inodes that
-/// already belong to a sensitive path are collected, matching the Core local
-/// credential boundary: package-store hardlinks stay usable unless they alias
-/// a discovered credential identity.
-pub fn workspace_credential_hardlink_aliases(
-    workspace: &Path,
-    sensitive: &[PathBuf],
-) -> Result<Vec<PathBuf>> {
-    let mut wanted = HashSet::new();
-    for path in sensitive {
-        let Some(metadata) = workspace_scan_result(std::fs::symlink_metadata(path), || {
-            format!(
-                "failed to inspect native sandbox credential path {}",
-                path.display()
-            )
-        })?
-        else {
-            continue;
-        };
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            continue;
-        }
-        if hard_link_count(path, &metadata) <= 1 {
-            continue;
-        }
-        let Some(identity) = FileIdentity::from_path(path, &metadata) else {
-            continue;
-        };
-        wanted.insert(identity);
-    }
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut pending = vec![(workspace.to_path_buf(), 0usize, false)];
-    let mut scanned = 0usize;
-    let mut aliases = Vec::new();
-    let sensitive_set: HashSet<&Path> = sensitive.iter().map(PathBuf::as_path).collect();
-
-    while let Some((directory, depth, in_package_store)) = pending.pop() {
-        let Some(entries) = workspace_scan_result(std::fs::read_dir(&directory), || {
-            format!(
-                "failed to scan native sandbox package stores under {}",
-                directory.display()
-            )
-        })?
-        else {
-            continue;
-        };
-        for entry in entries {
-            let Some(entry) = workspace_scan_result(entry, || {
-                format!(
-                    "failed to enumerate native sandbox package stores under {}",
-                    directory.display()
-                )
-            })?
-            else {
-                continue;
-            };
-            scanned = next_workspace_scan_entry(scanned, MAX_CREDENTIAL_ALIAS_SCAN_ENTRIES)?;
-            let path = entry.path();
-            let file_name = entry.file_name();
-            let Some(file_type) = workspace_scan_result(entry.file_type(), || {
-                format!(
-                    "failed to inspect native sandbox package-store path {}",
-                    path.display()
-                )
-            })?
-            else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                if !in_package_store && is_git_directory(&file_name) {
-                    continue;
-                }
-                let child_in_store =
-                    in_package_store || is_package_or_build_store_directory(&file_name);
-                if !child_in_store && is_protected_workspace_directory(&file_name) {
-                    continue;
-                }
-                ensure_workspace_scan_depth(depth, &path)?;
-                pending.push((path, depth + 1, child_in_store));
-                continue;
-            }
-            if !in_package_store || !file_type.is_file() {
-                continue;
-            }
-            if sensitive_set.contains(path.as_path()) {
-                continue;
-            }
-            let Some(metadata) = workspace_scan_result(std::fs::symlink_metadata(&path), || {
-                format!(
-                    "failed to inspect native sandbox package-store path {}",
-                    path.display()
-                )
-            })?
-            else {
-                continue;
-            };
-            if metadata.file_type().is_symlink() || !metadata.is_file() {
-                continue;
-            }
-            if hard_link_count(&path, &metadata) <= 1 {
-                continue;
-            }
-            let Some(identity) = FileIdentity::from_path(&path, &metadata) else {
-                continue;
-            };
-            if wanted.contains(&identity) {
-                aliases.push(path);
-            }
-        }
-    }
-    deduplicate_paths(&mut aliases);
-    Ok(aliases)
-}
-
 fn workspace_scan_result<T>(
     result: std::io::Result<T>,
     context: impl FnOnce() -> String,
@@ -867,109 +688,7 @@ fn extend_configured_secret(paths: &mut Vec<PathBuf>, variable: &str, suffix: Op
     });
 }
 
-fn protected_workspace_paths(workspace: &Path) -> Result<Vec<PathBuf>> {
-    let mut paths = PROTECTED_WORKSPACE_DIRECTORIES
-        .iter()
-        .chain(PROTECTED_WORKSPACE_FILES)
-        .copied()
-        .map(|path| workspace.join(path))
-        .collect::<Vec<_>>();
-
-    // Linux permits names that differ only by case even when the host's
-    // default filesystem does not. Discover those aliases explicitly so the
-    // policy remains consistent across platforms instead of protecting only
-    // the lowercase spelling of control metadata.
-    let entries = std::fs::read_dir(workspace).with_context(|| {
-        format!(
-            "failed to scan protected workspace roots {}",
-            workspace.display()
-        )
-    })?;
-    for entry in entries {
-        let entry = entry.with_context(|| {
-            format!(
-                "failed to enumerate protected workspace roots {}",
-                workspace.display()
-            )
-        })?;
-        let name = entry.file_name();
-        if PROTECTED_WORKSPACE_DIRECTORIES
-            .iter()
-            .chain(PROTECTED_WORKSPACE_FILES)
-            .any(|protected| {
-                name.to_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(protected))
-            })
-        {
-            paths.push(entry.path());
-        }
-    }
-    Ok(paths)
-}
-
-fn resolved_git_dir(workspace: &Path) -> Option<PathBuf> {
-    let dot_git = workspace.join(".git");
-    let dot_git = if dot_git.exists() {
-        dot_git
-    } else {
-        std::fs::read_dir(workspace)
-            .ok()?
-            .filter_map(Result::ok)
-            .find(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
-            })
-            .map(|entry| entry.path())?
-    };
-    if dot_git.is_dir() {
-        return dot_git.canonicalize().ok();
-    }
-    let source = std::fs::read_to_string(dot_git).ok()?;
-    let relative = source.trim().strip_prefix("gitdir:")?.trim();
-    let path = Path::new(relative);
-    let path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        workspace.join(path)
-    };
-    path.canonicalize().ok()
-}
-
-fn expand_existing_canonical_paths(paths: &mut Vec<PathBuf>) {
-    let resolved = paths
-        .iter()
-        .filter_map(|path| path.canonicalize().ok())
-        .collect::<Vec<_>>();
-    paths.extend(resolved);
-    deduplicate_paths(paths);
-}
-
 pub(crate) fn deduplicate_paths(paths: &mut Vec<PathBuf>) {
     paths.sort();
     paths.dedup();
-}
-
-fn remove_redundant_descendants(paths: &mut Vec<PathBuf>) {
-    deduplicate_paths(paths);
-    let candidates = paths.clone();
-    paths.retain(|path| {
-        !candidates
-            .iter()
-            .any(|ancestor| ancestor != path && path.starts_with(ancestor))
-    });
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn path_ancestors(path: &Path) -> Vec<PathBuf> {
-    let mut ancestors = path
-        .parent()
-        .into_iter()
-        .flat_map(Path::ancestors)
-        .take_while(|ancestor| ancestor.parent().is_some())
-        .map(Path::to_path_buf)
-        .collect::<Vec<_>>();
-    ancestors.reverse();
-    ancestors
 }

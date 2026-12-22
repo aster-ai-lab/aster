@@ -125,7 +125,11 @@ fn compile(source: &str, prompt: &str) -> Result<Compiled, String> {
             required.push(field.name.clone());
         }
         order.push(field.name.clone());
-        defaults.insert(field.name.clone(), field.initial);
+        // Elicitation omits cleared optional fields. Only restore the empty
+        // string representation. A cleared number has no numeric value.
+        if !field.required && field.initial.is_string() {
+            defaults.insert(field.name.clone(), Value::String(String::new()));
+        }
         properties.insert(field.name, field.schema);
     }
     let schema = json!({"type":"object","properties":properties,"required":required,"x-aster-field-order":order});

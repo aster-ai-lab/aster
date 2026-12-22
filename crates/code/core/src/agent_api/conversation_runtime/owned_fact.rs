@@ -9,6 +9,7 @@ pub(super) struct FactHostEventBridge {
 impl FactHostEventBridge {
     pub(super) fn spawn(
         agent_events: super::super::runtime_events::RunAgentEventReceiver,
+        mut sanitizer: crate::security::AgentEventStreamSanitizer,
         run_store: Arc<crate::run::InMemoryRunStore>,
         run_id: String,
         persistence: Option<SessionPersistenceContext>,
@@ -24,6 +25,7 @@ impl FactHostEventBridge {
                     _ = &mut stop_rx => {
                         drain_bridged_lane(
                             &mut lane_rx,
+                            &mut sanitizer,
                             &run_store,
                             &run_id,
                             persistence.as_ref(),
@@ -36,6 +38,7 @@ impl FactHostEventBridge {
                     ack = barrier_rx.recv() => {
                         drain_bridged_lane(
                             &mut lane_rx,
+                            &mut sanitizer,
                             &run_store,
                             &run_id,
                             persistence.as_ref(),
@@ -53,21 +56,26 @@ impl FactHostEventBridge {
                     received = lane_rx.recv() => {
                         match received {
                             Ok(event) if crate::fact_control::host_bridge_event(&event) => {
-                                emit_bridged_host_event(
-                                    event,
-                                    &run_store,
-                                    &run_id,
-                                    persistence.as_ref(),
-                                    events.as_ref(),
-                                    &cancel,
-                                )
-                                .await;
+                                for ready in sanitizer.push(event) {
+                                    emit_bridged_host_event(ready, &run_store, &run_id, persistence.as_ref(), events.as_ref(), &cancel).await;
+                                }
                             }
                             Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
                     }
                 }
+            }
+            for ready in sanitizer.finish() {
+                emit_bridged_host_event(
+                    ready,
+                    &run_store,
+                    &run_id,
+                    persistence.as_ref(),
+                    events.as_ref(),
+                    &cancel,
+                )
+                .await;
             }
         });
         Self {
@@ -125,6 +133,7 @@ async fn emit_bridged_host_event(
 
 async fn drain_bridged_lane(
     lane_rx: &mut tokio::sync::broadcast::Receiver<AgentEvent>,
+    sanitizer: &mut crate::security::AgentEventStreamSanitizer,
     run_store: &crate::run::InMemoryRunStore,
     run_id: &str,
     persistence: Option<&SessionPersistenceContext>,
@@ -134,8 +143,10 @@ async fn drain_bridged_lane(
     loop {
         match lane_rx.try_recv() {
             Ok(event) if crate::fact_control::host_bridge_event(&event) => {
-                emit_bridged_host_event(event, run_store, run_id, persistence, events, cancel)
-                    .await;
+                for ready in sanitizer.push(event) {
+                    emit_bridged_host_event(ready, run_store, run_id, persistence, events, cancel)
+                        .await;
+                }
             }
             Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
             Err(
@@ -338,6 +349,7 @@ pub(super) async fn prepare_owned_fact(
     agent = invocation.bind_agent_loop(&agent);
     parts.host_event_bridge = Some(FactHostEventBridge::spawn(
         agent_events,
+        agent.event_sanitizer(),
         Arc::clone(&finish.run_store),
         run_id.clone(),
         Some(persistence.clone()),
@@ -491,6 +503,7 @@ impl TurnFinish {
                 Err(error) => Some(AgentEvent::execution_error(error)),
             };
             if let Some(event) = event {
+                let event = host_events::published_event(Some(self), event);
                 if target.cancelled {
                     actual.diagnostic = Store::Entered;
                 } else {

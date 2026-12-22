@@ -48,6 +48,10 @@ impl crate::agent::TurnEngine {
             .map(|error| error.to_string())
     }
 
+    pub(crate) fn event_sanitizer(&self) -> crate::security::AgentEventStreamSanitizer {
+        crate::security::AgentEventStreamSanitizer::new(self.config.security_provider.clone())
+    }
+
     pub(crate) fn sanitize_tool_output(&self, text: &str) -> String {
         match self.config.security_provider.as_ref() {
             Some(provider) => provider.sanitize_output(text),

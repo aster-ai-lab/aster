@@ -256,6 +256,17 @@ pub(super) async fn structural_candidates(
             ));
         }
     };
+    // A line number from a different revision can identify unrelated code.
+    if result.workspace_revision != snapshot.source_revision()
+        || result
+            .document
+            .as_ref()
+            .is_some_and(|document| document.stale)
+    {
+        return Ok(StructuralCandidates::unavailable(
+            WorkspaceHybridFallbackReason::FilteredStaleHits,
+        ));
+    }
     let identifier_query = is_ascii_identifier(&request.query);
     let mut candidates = Vec::new();
     for (rank, symbol) in result.items.iter().enumerate() {

@@ -1,7 +1,6 @@
 //! `_aster/form/request` — the agent asks the client to render a JSON Render
-//! form and waits for the submitted values. Mirrors the document bridge's
-//! ext-method round trip, but open-ended: a form can stay on screen until the
-//! user submits or the session dies, so there is no call timeout.
+//! form and waits for the submitted values under the configured confirmation
+//! timeout. The default deadline is 30 minutes.
 
 use agent_client_protocol::{AgentSideConnection, Client, ExtRequest};
 use serde_json::{json, Value};
@@ -119,11 +118,12 @@ async fn request_form_inner(
 
 fn submitted_values(response: &str) -> Result<Value, String> {
     let parsed: Value = serde_json::from_str(response).map_err(|_| "invalid form response")?;
-    if matches!(
-        parsed.get("outcome").and_then(Value::as_str),
-        Some("cancel" | "decline")
-    ) {
-        return Err("form was cancelled by the user".into());
+    if let Some(outcome) = parsed.get("outcome") {
+        return Err(match outcome.as_str() {
+            Some("cancel" | "decline") => "form was cancelled by the user",
+            _ => "invalid form outcome",
+        }
+        .into());
     }
     parsed
         .get("values")

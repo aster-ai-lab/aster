@@ -364,6 +364,55 @@ async fn structural_channel_maps_symbols_to_catalog_chunks_and_marks_identifier_
     fixture.runtime.close().await;
 }
 
+#[tokio::test]
+async fn structural_channel_excludes_stale_documents_and_foreign_revisions() {
+    let fixture = HybridFixture::start(&[("src/widget.rs", "pub struct Widget;\n")]).await;
+    for (revision, stale) in [(2, false), (1, true)] {
+        let mut provider = SymbolProvider::ready(vec![SymbolInformation {
+            name: "Widget".to_owned(),
+            kind: CodeSymbolKind::Struct,
+            location: CodeLocation {
+                path: WorkspacePath::from_normalized("src/widget.rs"),
+                range: CodeRange::new(CodePosition::new(0, 11), CodePosition::new(0, 17)),
+            },
+            container_name: None,
+        }]);
+        provider.revision = revision;
+        provider.document = Some(crate::code_intelligence::DocumentSnapshot {
+            revision: crate::code_intelligence::DocumentRevision::new(1),
+            content_hash: "opaque".into(),
+            stale,
+        });
+        let result = fixture
+            .runtime
+            .hybrid_search(
+                WorkspaceHybridSearchRequest::new("Widget"),
+                fixture.files.clone(),
+                Some(Arc::new(provider)),
+                None,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let channel = result
+            .channels
+            .iter()
+            .find(|c| c.channel == WorkspaceRetrievalChannel::Structural)
+            .unwrap();
+        assert_eq!(channel.candidate_count, 0);
+        assert_eq!(
+            channel.fallback,
+            Some(WorkspaceHybridFallbackReason::FilteredStaleHits)
+        );
+        assert!(!result.hits.is_empty());
+        assert!(result.hits.iter().all(|hit| hit
+            .channels
+            .iter()
+            .all(|rank| rank.channel != WorkspaceRetrievalChannel::Structural)));
+    }
+    fixture.runtime.close().await;
+}
+
 struct HybridFixture {
     runtime: Arc<WorkspaceRetrievalRuntime>,
     files: Arc<MemoryFiles>,
@@ -688,6 +737,8 @@ fn assert_metric(actual: f64, expected: f64, name: &str) {
 struct SymbolProvider {
     status: tokio::sync::watch::Sender<CodeIntelligenceStatus>,
     symbols: Vec<SymbolInformation>,
+    revision: u64,
+    document: Option<crate::code_intelligence::DocumentSnapshot>,
 }
 
 impl SymbolProvider {
@@ -701,7 +752,12 @@ impl SymbolProvider {
             languages: Vec::new(),
             message: None,
         });
-        Self { status, symbols }
+        Self {
+            status,
+            symbols,
+            revision: 1,
+            document: None,
+        }
     }
 
     fn unavailable<T>() -> Result<T, CodeIntelligenceError> {
@@ -734,8 +790,8 @@ impl WorkspaceCodeIntelligence for SymbolProvider {
         Ok(CodeQueryResult {
             items: self.symbols.iter().take(limit).cloned().collect(),
             truncated: self.symbols.len() > limit,
-            workspace_revision: 1,
-            document: None,
+            workspace_revision: self.revision,
+            document: self.document.clone(),
         })
     }
 

@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+mod verification_preview;
+
 use super::model_call::{complete_detached, read_model_response};
 use super::*;
 use crate::agent::{FactModelAccountingObservation, FactOutputObservation, FactStoreObservation};
@@ -137,8 +139,9 @@ async fn original_parent_projects_actual_input_usage_and_store_before_public_in_
     let actual =
         tokio::spawn(prepared.run(frames, surface.cancel.child_token(), accounting.clone()));
     let mut done = None;
+    let mut sanitizer = surface.agent.event_sanitizer();
     while let Some(frame) = receiver.recv().await {
-        if let Some(response) = project_model_frame(&surface, frame, &accounting)
+        if let Some(response) = project_model_frame(&surface, frame, &accounting, &mut sanitizer)
             .await
             .unwrap()
         {
@@ -210,6 +213,7 @@ async fn actual_store_none_and_closed_output_are_retained_without_success_ack() 
         &missing,
         crate::agent::FactModelFrame::RawStream(StreamEvent::TextDelta("none".into())),
         &accounting,
+        &mut missing.agent.event_sanitizer(),
     )
     .await;
     assert!(result.is_err());
@@ -231,7 +235,8 @@ async fn actual_store_none_and_closed_output_are_retained_without_success_ack() 
         crate::agent::FactModelFrame::RawStream(StreamEvent::TextDelta(
             "stored before failed send".into()
         )),
-        &accounting
+        &accounting,
+        &mut closed.agent.event_sanitizer(),
     )
     .await
     .is_err());
@@ -269,12 +274,14 @@ async fn dropping_actual_blocked_public_projection_keeps_real_store_some_and_ent
         .unwrap();
     surface.events = Some(events);
     let accounting = FactModelAccountingObservation::default();
+    let mut sanitizer = surface.agent.event_sanitizer();
     let mut actual = Box::pin(project_model_frame(
         &surface,
         crate::agent::FactModelFrame::RawStream(StreamEvent::TextDelta(
             "actual projected text".into(),
         )),
         &accounting,
+        &mut sanitizer,
     ));
     assert!(
         std::future::poll_fn(|cx| std::task::Poll::Ready(actual.as_mut().poll(cx).is_pending()))
@@ -326,10 +333,12 @@ async fn cancelling_full_model_projection_retains_durable_event_and_queued_prefi
         .unwrap();
     surface.events = Some(events);
     let accounting = FactModelAccountingObservation::default();
+    let mut sanitizer = surface.agent.event_sanitizer();
     let mut projection = Box::pin(project_model_frame(
         &surface,
         crate::agent::FactModelFrame::RawStream(StreamEvent::TextDelta("stored tail".into())),
         &accounting,
+        &mut sanitizer,
     ));
     assert!(futures::poll!(&mut projection).is_pending());
 
@@ -461,6 +470,7 @@ async fn an_empty_provider_delta_does_not_suppress_the_final_answer() {
         &surface,
         crate::agent::FactModelFrame::RawStream(StreamEvent::TextDelta(String::new())),
         &FactModelAccountingObservation::default(),
+        &mut surface.agent.event_sanitizer(),
     )
     .await
     .unwrap();

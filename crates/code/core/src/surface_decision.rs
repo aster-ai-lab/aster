@@ -62,6 +62,7 @@ struct DisplayDoc {
     labels: HashMap<String, String>,
 }
 
+#[derive(Default)]
 struct Sink {
     elements: Map<String, Value>,
     state: Map<String, Value>,
@@ -124,14 +125,65 @@ pub(crate) fn json_render_for(document: &Value, surface: Surface) -> Option<Stri
         .filter(|s| !s.is_empty())
         .unwrap_or("详情");
     let mut sink = Sink {
-        elements: Map::new(),
-        state: Map::new(),
-        seq: 0,
         labels: string_labels(document.get("labels")),
-        names: HashSet::new(),
-        unnamed: false,
+        ..Default::default()
     };
-    let mut children = project_body(&mut sink, surface, document.get("body")?, 0)?;
+    let children = project_body(&mut sink, surface, document.get("body")?, 0)?;
+    render_document(sink, surface, title, children)
+}
+
+/// Explicit form fields must round-trip without the filtering, renaming or
+/// truncation allowed for an inferred preview.
+pub(crate) fn compact_form(source: &str) -> Option<String> {
+    let canonical = aster_form_core::parse_json_with_limit(
+        source.as_bytes(),
+        aster_form_core::MAX_JSON_RENDER_BYTES,
+    )
+    .ok()?;
+    let value = serde_json::to_value(canonical).ok()?;
+    let root = value.get("root")?.as_str()?;
+    let state = value.get("state")?.as_object()?;
+    let fields = state.get("form")?.as_object()?;
+    if value.as_object()?.len() != 2
+        || state.len() != 1
+        || root.trim().is_empty()
+        || root.chars().count() > LABEL_CAP
+        || fields.len() > FIELD_CAP
+    {
+        return None;
+    }
+    let mut sink = Sink::default();
+    let mut children = Vec::new();
+    let mut entries: Vec<_> = fields.iter().collect();
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    for (key, initial) in entries {
+        if !is_control_name(key) {
+            return None;
+        }
+        let (kind, props) = match initial {
+            Value::String(text) => (
+                if text.contains('\n') {
+                    "Textarea"
+                } else {
+                    "Input"
+                },
+                serde_json::json!({"label": key}),
+            ),
+            Value::Number(_) => ("Input", serde_json::json!({"label": key, "type": "number"})),
+            Value::Bool(_) => ("Checkbox", serde_json::json!({"label": key})),
+            _ => return None,
+        };
+        children.push(sink.control(kind, key, initial.clone(), props));
+    }
+    render_document(sink, Surface::Form, root, children)
+}
+
+fn render_document(
+    mut sink: Sink,
+    surface: Surface,
+    title: &str,
+    mut children: Vec<String>,
+) -> Option<String> {
     if children.is_empty() || sink.seq > NODE_CAP {
         return None;
     }

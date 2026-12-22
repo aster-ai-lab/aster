@@ -72,6 +72,28 @@ async fn embedded_light_then_registered_factory_serves_the_opt_in() {
         cold.as_millis(),
         warm.as_micros()
     );
+    let executor = aster_core::EmbeddingExecutor::new(local.clone(), Default::default()).unwrap();
+    let inputs: Vec<_> = (0..65)
+        .map(|i| {
+            aster_core::EmbeddingInput::new(
+                format!("source 甲 {i}"),
+                format!("configuration file {i}"),
+            )
+        })
+        .collect();
+    let batch = executor
+        .embed(inputs.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(batch.descriptor, local.descriptor());
+    assert!(batch.descriptor.revision.is_some());
+    assert_eq!(batch.batch_count, 2);
+    assert_eq!(batch.vectors.len(), inputs.len());
+    for (vector, input) in batch.vectors.iter().zip(&inputs) {
+        assert_eq!(vector.id.as_ref(), input.id());
+        assert_eq!(vector.values.len(), batch.descriptor.dimension);
+        assert!(vector.values.iter().all(|value| value.is_finite()));
+    }
     register_embedding_provider(good).expect("first registration");
     let hosted = local_embedding_provider(tokio_util::sync::CancellationToken::new())
         .await
