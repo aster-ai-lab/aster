@@ -688,10 +688,33 @@ pub(super) fn budget_denied_tool_call(response: &LlmResponse) -> Option<ToolCall
     })
 }
 
+fn ask_user_call_is_valid(args: &serde_json::Value) -> bool {
+    let valid_question = args
+        .get("question")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|question| !question.trim().is_empty());
+    let valid_options = args
+        .get("options")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(|items| items.len() <= ask_user::MAX_OPTIONS);
+    valid_question && valid_options
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) async fn decision_from_response(
     response: &LlmResponse,
     policy: &PermissionPolicy,
     surface: Option<&SessionSurface>,
+) -> ModelDecision {
+    let run_id = surface.and_then(|surface| surface.run_id.as_deref());
+    decision_from_response_for_run(response, policy, surface, run_id).await
+}
+
+pub(super) async fn decision_from_response_for_run(
+    response: &LlmResponse,
+    policy: &PermissionPolicy,
+    surface: Option<&SessionSurface>,
+    ask_user_run_id: Option<&str>,
 ) -> ModelDecision {
     let structured: Vec<(String, String, serde_json::Value)> = response
         .tool_calls()
@@ -705,8 +728,16 @@ pub(super) async fn decision_from_response(
     };
     let host_owned_tools =
         surface.is_some_and(|surface| surface.agent.tool_executor_handle().host_owned_tools());
-    if !host_owned_tools {
-        if let Some((id, name, args)) = calls.iter().find(|call| call.1 == "ask_user") {
+    // Once the per-run question budget is exhausted (or if the call arguments
+    // are malformed), let `ask_user` run through `AskUserTool` so it returns a
+    // recoverable `ToolOutput::error` instead of aborting the turn in
+    // `CappedCompletion` with a fatal defect.
+    let ask_user_exhausted = ask_user_run_id.is_some_and(ask_user::budget_exhausted);
+    if !host_owned_tools && !ask_user_exhausted {
+        if let Some((id, name, args)) = calls
+            .iter()
+            .find(|call| call.1 == "ask_user" && ask_user_call_is_valid(&call.2))
+        {
             // Further tools must be selected with the answer in context.
             return question_from_call(&crate::llm::ToolCall {
                 id: id.clone(),
@@ -730,7 +761,14 @@ pub(super) async fn decision_from_response(
     let mut tools = Vec::new();
     let mut approval_ids = std::collections::HashMap::new();
     for (id, name, args) in calls {
-        let needs_confirmation = confirmation_parked(policy, surface, &name, &args).await;
+        let needs_confirmation = if !host_owned_tools
+            && name == "ask_user"
+            && (ask_user_exhausted || !ask_user_call_is_valid(&args))
+        {
+            false
+        } else {
+            confirmation_parked(policy, surface, &name, &args).await
+        };
         // A provider can reuse IDs; host consent must name one original invocation.
         // Hosts that own the entire tool surface preserve canonical provider call IDs.
         let id = if !host_owned_tools

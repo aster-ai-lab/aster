@@ -96,12 +96,15 @@ pub(crate) use receipts::background_terminal_settled;
 pub use tool_results::admit_tool_call;
 #[cfg(test)]
 use tool_results::attachments_from_fact_tool_images;
+#[cfg(test)]
+use tool_results::decision_from_response;
 pub(crate) use tool_results::exposed_tool_specs;
 use tool_results::{
-    budget_denied_tool_call, confirmation_parked, decision_from_response, decode_fact_tool_result,
-    definitions_for, fact_tool_runner_value, latest_user_text, message_from_folded_tool,
-    model_text_decision, run_permission, skill_denial, split_folded_message,
-    tool_attempt_in_text_only_response, verified_turn_text, FACT_TOOL_RESULT_KIND,
+    budget_denied_tool_call, confirmation_parked, decision_from_response_for_run,
+    decode_fact_tool_result, definitions_for, fact_tool_runner_value, latest_user_text,
+    message_from_folded_tool, model_text_decision, run_permission, skill_denial,
+    split_folded_message, tool_attempt_in_text_only_response, verified_turn_text,
+    FACT_TOOL_RESULT_KIND,
 };
 #[cfg(test)]
 use turn_facts::append_steer_input;
@@ -594,6 +597,7 @@ pub struct LiveCompletion {
     checkpoint: Option<CheckpointState>,
     checkpoint_attempted_seq: Arc<AtomicU64>,
     original_model: Option<crate::agent_api::OriginalModelCallPort>,
+    ask_user_run_id: Option<String>,
     /// One completion serves one run, so every continuation segment of the
     /// run spends the session's `max_execution_time_ms` from this instant.
     started_at: std::time::Instant,
@@ -627,10 +631,16 @@ impl LiveCompletion {
                 checkpoint: None,
                 checkpoint_attempted_seq: Arc::new(AtomicU64::new(0)),
                 original_model: None,
+                ask_user_run_id: None,
                 started_at: std::time::Instant::now(),
             },
             calls,
         )
+    }
+
+    fn with_ask_user_run_id(mut self, run_id: String) -> Self {
+        self.ask_user_run_id = Some(run_id);
+        self
     }
 
     pub(crate) fn with_standing(mut self, projection: String) -> Self {
@@ -699,6 +709,7 @@ impl Completion for LiveCompletion {
         let checkpoint = self.checkpoint.clone();
         let checkpoint_attempted_seq = Arc::clone(&self.checkpoint_attempted_seq);
         let original_model = self.original_model.clone();
+        let ask_user_run_id = self.ask_user_run_id.clone();
         let started_at = self.started_at;
         Box::pin(async move {
             // Close the previous tool round's turn before this inference: the
@@ -1458,7 +1469,15 @@ impl Completion for LiveCompletion {
             let decision = if text_only {
                 model_text_decision(&response, surface.as_ref())
             } else {
-                decision_from_response(&response, &policy, surface.as_ref()).await
+                decision_from_response_for_run(
+                    &response,
+                    &policy,
+                    surface.as_ref(),
+                    ask_user_run_id
+                        .as_deref()
+                        .or_else(|| surface.as_ref().and_then(|s| s.run_id.as_deref())),
+                )
+                .await
             };
             if let ModelDecision::Tool { call, also } = &decision {
                 // Bookkeeping-only `update_plan` turns synchronize UI progress
@@ -1739,8 +1758,12 @@ impl FactRun {
         let completion = match admission {
             Some(admitted) => completion.with_standing(admitted.projection),
             None => completion,
-        };
-        let context = executor.registry().context();
+        }
+        .with_ask_user_run_id(session_id.to_string());
+        let mut context = executor.registry().context();
+        if context.run_id().is_none() {
+            context = context.with_run_id(session_id.to_string());
+        }
         let context = context.with_fact_log(Arc::clone(&shared_log));
         let tools = Arc::new(ExecutorTools {
             capability_operation: None,
@@ -2002,6 +2025,9 @@ impl FactRun {
         let events = surface.events.clone();
         let run_store = surface.run_store.clone();
         let run_id = surface.run_id.clone();
+        let ask_user_run_id = run_id
+            .clone()
+            .unwrap_or_else(|| format!("{session_id}:{}", uuid::Uuid::new_v4()));
         let ledger = Some(Arc::clone(&surface.ledger));
         let reports = Some(Arc::clone(&surface.reports));
         let agent = surface.agent.clone();
@@ -2013,14 +2039,13 @@ impl FactRun {
             .tool_context_handle()
             .without_host_direct_policy()
             .with_cancellation(surface.cancel.clone());
-        if let Some(ref run_id) = run_id {
-            if context.run_id().is_none() {
-                context = context.with_run_id(run_id.clone());
-            }
+        if context.run_id().is_none() {
+            context = context.with_run_id(ask_user_run_id.clone());
         }
         let completion = completion
             .with_surface(surface.clone())
-            .with_original_model(original_model);
+            .with_original_model(original_model)
+            .with_ask_user_run_id(ask_user_run_id.clone());
         let limits = surface.harness.as_ref();
         let mut config = session_harness_config_with(
             max_tool_rounds,
@@ -2126,9 +2151,6 @@ impl FactRun {
             fixed_prompt_tokens,
             prompt_tokens,
         });
-        let ask_user_run_id = run_id
-            .clone()
-            .unwrap_or_else(|| format!("{session_id}:{}", uuid::Uuid::new_v4()));
         let tools = Arc::new(ExecutorTools {
             capability_operation: None,
             executor,

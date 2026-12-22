@@ -75,6 +75,19 @@ impl Tool for AskUserFormTool {
         }
     }
 
+    fn validate_execution_available(
+        &self,
+        _args: &serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<()> {
+        let session_id = ctx.session_id.as_deref().unwrap_or("run");
+        let budget_run_id = ctx.run_id().unwrap_or(session_id);
+        if ask_user::budget_exhausted(budget_run_id) {
+            anyhow::bail!("{}", ask_user::CAP_EXCEEDED_GUIDANCE);
+        }
+        Ok(())
+    }
+
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let Some(form) = args.get("form").and_then(|value| value.as_str()) else {
             return Ok(ToolOutput::error("form parameter is required"));
@@ -99,7 +112,7 @@ impl Tool for AskUserFormTool {
         ) {
             Ok(event) => event,
             Err(AskUserError::CapExceeded) => {
-                return Ok(ToolOutput::error("ask_user question cap exceeded"));
+                return Ok(ToolOutput::error(ask_user::CAP_EXCEEDED_GUIDANCE));
             }
             Err(AskUserError::Invalid(message)) => return Ok(ToolOutput::error(message)),
             Err(AskUserError::ElicitationBusy) => {

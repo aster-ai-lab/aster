@@ -43,6 +43,32 @@ impl Tool for AskUserTool {
         }
     }
 
+    fn validate_execution_available(
+        &self,
+        args: &serde_json::Value,
+        ctx: &ToolContext,
+    ) -> Result<()> {
+        let session_id = ctx.session_id.as_deref().unwrap_or("run");
+        let budget_run_id = ctx.run_id().unwrap_or(session_id);
+        if ask_user::budget_exhausted(budget_run_id) {
+            anyhow::bail!("{}", ask_user::CAP_EXCEEDED_GUIDANCE);
+        }
+        let Some(question) = args.get("question").and_then(|value| value.as_str()) else {
+            anyhow::bail!("question parameter is required");
+        };
+        if question.trim().is_empty() {
+            anyhow::bail!("question is required");
+        }
+        if args
+            .get("options")
+            .and_then(|value| value.as_array())
+            .is_some_and(|items| items.len() > ask_user::MAX_OPTIONS)
+        {
+            anyhow::bail!("too many options");
+        }
+        Ok(())
+    }
+
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let Some(question) = args.get("question").and_then(|value| value.as_str()) else {
             return Ok(ToolOutput::error("question parameter is required"));
@@ -73,7 +99,7 @@ impl Tool for AskUserTool {
         ) {
             Ok(event) => event,
             Err(AskUserError::CapExceeded) => {
-                return Ok(ToolOutput::error("ask_user question cap exceeded"));
+                return Ok(ToolOutput::error(ask_user::CAP_EXCEEDED_GUIDANCE));
             }
             Err(AskUserError::Invalid(message)) => return Ok(ToolOutput::error(message)),
             Err(AskUserError::ElicitationBusy) => {

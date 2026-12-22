@@ -588,3 +588,141 @@ async fn sequential_runs_in_the_same_session_each_receive_a_fresh_question_budge
     session.close().await;
     agent.close().await;
 }
+
+#[tokio::test]
+async fn fourth_ask_user_returns_recoverable_tool_error_instead_of_aborting_run() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut config = test_config();
+    config.memory = Some(crate::memory::MemoryConfig {
+        llm_extraction: false,
+        ..Default::default()
+    });
+    let agent = crate::Agent::from_config(config).await.unwrap();
+    let client = Arc::new(ScriptedClient {
+        seen: Default::default(),
+        responses: std::sync::Mutex::new(vec![
+            // Malformed empty question should not park or consume a question slot.
+            tool_response("q-empty", "ask_user", json!({"question": "   "})),
+            // 3 valid interactive questions consume the per-run budget.
+            tool_response(
+                "q1",
+                "ask_user",
+                json!({"question": "Target audience?", "allow_free_text": true}),
+            ),
+            tool_response(
+                "q2",
+                "ask_user",
+                json!({"question": "Slide count?", "allow_free_text": true}),
+            ),
+            tool_response(
+                "q3",
+                "ask_user",
+                json!({"question": "Visual style?", "allow_free_text": true}),
+            ),
+            // 4th question exceeds the cap and must return a recoverable tool error
+            // rather than aborting the run with an internal defect.
+            tool_response(
+                "q4",
+                "ask_user",
+                json!({"question": "One more question?", "allow_free_text": true}),
+            ),
+            text_response("Proceeded with assumptions and delivered the intro deck."),
+        ]),
+    });
+    let session = session_for(
+        &agent,
+        workspace.path(),
+        "ask-user-cap-recoverable",
+        Arc::clone(&client),
+        &crate::SessionOptions::new()
+            .with_permission_policy(crate::permissions::PermissionPolicy::new())
+            .with_planning_mode(crate::prompts::PlanningMode::Disabled)
+            .with_auto_delegation_enabled(false)
+            .with_continuation(false),
+    );
+
+    let (mut events, worker) = session
+        .stream("Prepare the company intro materials", None)
+        .await
+        .unwrap();
+    let (asked, cap_tool_error, ended_text) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut asked = 0usize;
+            let mut cap_tool_error = false;
+            let mut ended_text = String::new();
+            while let Some(event) = events.recv().await {
+                match event {
+                    crate::AgentEvent::UserQuestion {
+                        question_id,
+                        question,
+                        ..
+                    } => {
+                        assert!(
+                            !question.trim().is_empty(),
+                            "empty question must not park on host"
+                        );
+                        asked += 1;
+                        crate::ask_user::answer(&question_id, &format!("answer-{asked}"));
+                    }
+                    crate::AgentEvent::ToolEnd {
+                        name,
+                        output,
+                        exit_code,
+                        ..
+                    } if name == "ask_user" && exit_code != 0 => {
+                        if output.contains("ask_user question cap exceeded") {
+                            cap_tool_error = true;
+                        }
+                    }
+                    crate::AgentEvent::PermissionDenied {
+                        tool_name, reason, ..
+                    } if tool_name == "ask_user" => {
+                        if reason.contains("ask_user question cap exceeded") {
+                            cap_tool_error = true;
+                        }
+                    }
+                    crate::AgentEvent::End { text, .. } => {
+                        ended_text = text;
+                    }
+                    crate::AgentEvent::Error { message } => {
+                        panic!("4th ask_user must recover, not abort with error: {message}");
+                    }
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();
+            (asked, cap_tool_error, ended_text)
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(asked, 3, "exactly 3 valid questions should prompt the user");
+    assert!(
+        cap_tool_error,
+        "4th ask_user call must produce a recoverable cap-exceeded tool error"
+    );
+    assert!(
+        ended_text.contains("delivered the intro deck"),
+        "expected clean final response, got `{ended_text}`"
+    );
+
+    // Verify the model actually saw the cap-exceeded tool result before generating its final answer.
+    {
+        let seen = client.seen.lock().unwrap();
+        let final_turn_messages = seen.last().expect("final model call recorded");
+        assert!(
+            final_turn_messages
+                .messages
+                .iter()
+                .any(|msg| msg.content.iter().any(|block| matches!(
+                    block,
+                    crate::llm::ContentBlock::ToolResult { content, is_error: Some(true), .. }
+                        if content.as_text().contains("ask_user question cap exceeded")
+                ))),
+            "model must receive the cap-exceeded tool result as a recoverable error"
+        );
+    }
+
+    session.close().await;
+    agent.close().await;
+}

@@ -9,8 +9,9 @@ use std::sync::{Mutex, OnceLock};
 pub const USER_QUESTION_SCHEMA: &str = "aster.code.user-question.v1";
 pub const USER_ANSWER_SCHEMA: &str = "aster.code.user-answer.v1";
 pub const USER_FORM_ERROR_SCHEMA: &str = "aster.code.user-form-error.v1";
+pub const CAP_EXCEEDED_GUIDANCE: &str = "ask_user question cap exceeded: this run has reached its limit of interactive questions. Do not call ask_user or ask_user_form again in this turn; proceed with reasonable assumptions and complete the user's request.";
 const MAX_QUESTIONS_PER_RUN: u32 = 3;
-const MAX_OPTIONS: usize = 8;
+pub(crate) const MAX_OPTIONS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserQuestionV1 {
@@ -78,6 +79,13 @@ pub fn consume_budget_slot(run_id: &str) -> Result<u32, AskUserError> {
     }
     *count += 1;
     Ok(*count)
+}
+
+/// Whether `run_id` has already consumed its per-run interactive question budget.
+pub fn budget_exhausted(run_id: &str) -> bool {
+    lock_counts()
+        .get(run_id)
+        .is_some_and(|count| *count >= MAX_QUESTIONS_PER_RUN)
 }
 
 /// Return one previously reserved question slot if question setup fails before
