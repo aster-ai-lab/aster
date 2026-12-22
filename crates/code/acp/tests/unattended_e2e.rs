@@ -567,6 +567,11 @@ async fn spawn_agent(
         .env("HOME", home)
         .env("GROK_HOME", home.join("grok"))
         .env("TMPDIR", tmp)
+        .env("TMP", tmp)
+        .env("TEMP", tmp)
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("XDG_STATE_HOME", home.join(".local/state"))
+        .env("LOCALAPPDATA", home.join("AppData/Local"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -646,6 +651,18 @@ fn entries(dir: &Path) -> Vec<String> {
     names
 }
 
+// Keep observation independent of the executable. The run directory must
+// survive cleanups of the child process's private temporary directory.
+fn unattended_parent(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Aster/State/unattended-runs")
+    } else if cfg!(windows) {
+        home.join("AppData/Local/Aster/State/unattended-runs")
+    } else {
+        home.join(".local/state/aster/unattended-runs")
+    }
+}
+
 fn private_fixture_facts(root: &Path) -> Vec<serde_json::Value> {
     let mut pending = vec![root.to_path_buf()];
     let mut facts = Vec::new();
@@ -698,7 +715,7 @@ async fn default_goal_stagnation_writes_a_terminal_result_before_the_deadline() 
         )).await;
         // Check the same preconditions before interpreting a timeout: this
         // fixture really wrote, verified, then repeated read-only slices.
-        let facts = private_fixture_facts(&tmp);
+        let facts = private_fixture_facts(&unattended_parent(&home));
         let verified = facts.iter().find(|fact| fact["type"] == "turn.complete" && fact["payload"]["terminal"] == "verified").expect("a gate-verified real mutation")["seq"].as_u64().unwrap();
         assert!(facts.iter().any(|fact| fact["type"] == "tool.result"
             && fact["payload"]["receipt"]["effects"]["completeness"] == "complete"
@@ -710,7 +727,7 @@ async fn default_goal_stagnation_writes_a_terminal_result_before_the_deadline() 
         assert_eq!(std::fs::read_to_string(workspace.join("answer.txt")).unwrap(), "42\n");
         let script = script.lock().unwrap();
         eprintln!("STALLED_GOAL_OBSERVATION {}", serde_json::json!({
-            "workspace": workspace, "privateState": tmp,
+            "workspace": workspace, "privateState": unattended_parent(&home),
             "written": script.written, "verificationAttempts": script.verification_attempts,
             "modelCalls": script.bodies.len(), "verifiedSequence": verified,
             "slices": facts.iter().filter(|fact| fact["type"] == "aster.goal.slice.admitted").count(),
@@ -1001,12 +1018,15 @@ async fn unattended_prompt_binds_proves_and_records_without_touching_the_workspa
                 std::fs::read_to_string(workspace.join("answer.txt")).expect("answer"),
                 "42\n"
             );
-            let roots: Vec<String> = entries(&tmp)
+            let parent = unattended_parent(&home);
+            assert!(!parent.starts_with(&tmp));
+            assert!(!entries(&tmp).iter().any(|n| n.starts_with("aster-acp-")));
+            let roots: Vec<String> = entries(&parent)
                 .into_iter()
-                .filter(|name| name.starts_with("aster-acp-"))
+                .filter(|name| name.starts_with("run-"))
                 .collect();
             assert_eq!(roots.len(), 1, "one private state root: {roots:?}");
-            let state = tmp.join(&roots[0]);
+            let state = parent.join(&roots[0]);
             assert!(
                 state.join("sessions").is_dir(),
                 "session state did not move to the state root"
@@ -1434,6 +1454,7 @@ async fn an_interactive_launch_never_binds_the_gate_and_keeps_state_in_the_works
                 workspace.join(".aster").is_dir(),
                 "default state root moved"
             );
+            assert!(!unattended_parent(&home).exists());
             assert!(
                 !entries(&tmp)
                     .iter()
@@ -1478,7 +1499,7 @@ async fn turn_zero_host_checks_do_not_launch_verification_or_record_mutations() 
             );
             let response = say(&agent, &session, request).await.unwrap();
             assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
-            let facts = private_fixture_facts(&tmp);
+            let facts = private_fixture_facts(&unattended_parent(&home));
             assert!(facts.iter().any(|f| f["type"] == "turn.complete"));
             assert!(!facts.iter().any(|f| f["type"] == "tool.result"));
             let record: serde_json::Value =

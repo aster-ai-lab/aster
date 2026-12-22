@@ -107,7 +107,7 @@ async fn review_compaction_cannot_hold_the_unattended_result_past_the_deadline()
             );
             assert!(started.elapsed() < Duration::from_secs(6));
             drop(provider_socket.unwrap());
-            assert!(!private_fixture_facts(&tmp)
+            assert!(!private_fixture_facts(&unattended_parent(&home))
                 .iter()
                 .any(|fact| fact["type"] == "compaction.done"));
         })

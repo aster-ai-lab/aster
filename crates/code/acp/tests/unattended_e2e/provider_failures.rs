@@ -177,7 +177,7 @@ async fn run(status: u16, scenario: Scenario) {
         )).await.expect("ACP run must settle within the test deadline");
         let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&result_file).unwrap()).unwrap();
         eprintln!("PROVIDER_RESULT status={status} goal={goal} record={record} response={response:?}");
-        let facts = private_fixture_facts(&tmp);
+        let facts = private_fixture_facts(&unattended_parent(&home));
         assert!(facts.iter().any(|fact| fact["type"] == "tool.result"), "must inspect actual tool receipts");
         let verified = facts.iter().any(|fact| fact["type"] == "turn.complete" && fact["payload"]["terminal"] == "verified");
         let checked = facts.iter().any(|fact| {
