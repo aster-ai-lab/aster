@@ -74,6 +74,14 @@ desktop:
     @test -f apps/desktop/justfile || git submodule update --init -- apps/desktop
     just apps/desktop/dev
 
+# Compare standalone clients and verify their product identities.
+desktop-shared-check:
+    python3 scripts/desktop_shared.py
+
+# Refresh only the listed product-independent sources in ToWork.
+desktop-shared-sync:
+    python3 scripts/desktop_shared.py --sync
+
 # Build the two companion executables shared by Studio from this workspace.
 build-companions:
     #!/usr/bin/env bash
