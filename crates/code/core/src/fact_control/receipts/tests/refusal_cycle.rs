@@ -840,10 +840,17 @@ fn budget_exceeded_successful_recovery_clears_refusal_while_stale_or_repeated_re
         "added 190 packages in 2m",
         ToolEffectObservationV1::incomplete("execution did not return complete evidence"),
     );
+    let blocked =
+        super::super::execution_control(&incomplete_facts, "session", "current", &binding(), 3)
+            .expect("incomplete recovery must stop");
     assert!(matches!(
-        super::super::execution_control(&incomplete_facts, "session", "current", &binding(), 3),
-        Some(super::super::ExecutionControl::Refused(ref tool)) if tool == "bash"
+        blocked,
+        super::super::ExecutionControl::IncompleteRecovery(ref tool) if tool == "bash"
     ));
+    let error = blocked.apply(&mut Vec::new()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("run.tool_effect_observation_incomplete"));
 
     // Control 3: repeating the refused command must still block.
     let mut repeated_refusal = facts.clone();

@@ -737,3 +737,62 @@ fn unlinked_fact_log_directory_fails_closed_with_fact_store_unavailable() {
         Err(ActorError::FactStoreUnavailable { .. })
     ));
 }
+
+#[test]
+fn serial_sync_and_read_preserve_each_committed_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = FileLog::open(dir.path()).unwrap();
+    let _writer = log.try_writer_fence().unwrap();
+    for seq in 1..=128 {
+        let key = format!("m-{seq}");
+        log.append("thread", &[user_fact(&key, "note")], None)
+            .unwrap();
+        let facts = log.read("thread").unwrap();
+        assert_eq!(facts.len(), seq);
+        assert_eq!(facts.last().unwrap().key, key);
+    }
+}
+
+#[test]
+fn generation_errors_identify_changed_metadata_without_log_content() {
+    for change in ["append", "truncate", "replace", "mtime"] {
+        let dir = tempfile::tempdir().unwrap();
+        let log = log_with(&dir, 1);
+        let opened = log.read_opened("thread-1", false).unwrap().unwrap();
+        let path = dir.path().join("thread-1.jsonl");
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let field = match change {
+            "append" => {
+                file.set_len(opened.metadata.len() + 1).unwrap();
+                "len"
+            }
+            "truncate" => {
+                file.set_len(0).unwrap();
+                "len"
+            }
+            "replace" => {
+                std::fs::rename(&path, dir.path().join("old")).unwrap();
+                std::fs::copy(dir.path().join("old"), &path).unwrap();
+                "ino"
+            }
+            _ => {
+                file.set_modified(
+                    std::time::SystemTime::UNIX_EPOCH
+                        + std::time::Duration::from_secs(1_700_000_000),
+                )
+                .unwrap();
+                "mtime"
+            }
+        };
+        let error = log
+            .check_current("thread-1", &opened)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("jsonl") && error.contains("before_write"),
+            "{error}"
+        );
+        assert!(error.contains(&format!("{field}=")), "{error}");
+        assert!(!error.contains("thread-1") && !error.contains("note 1"));
+    }
+}

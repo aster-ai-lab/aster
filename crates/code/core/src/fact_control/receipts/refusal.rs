@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::fact_control) enum ExecutionControl {
     Replan { tool: String, kind: RefusalKind },
     Refused(String),
+    IncompleteRecovery(String),
     ObservedState(String),
 }
 
@@ -29,6 +30,9 @@ impl ExecutionControl {
             }
             Self::Refused(tool) => Err(ActorError::Defect(format!(
                 "run.tool_refusal_cycle: recovery after a refusal from '{tool}' stalled without fresh original progress; change the approach or obtain the required host input"
+            ))),
+            Self::IncompleteRecovery(tool) => Err(ActorError::Defect(format!(
+                "run.tool_effect_observation_incomplete: '{tool}' succeeded during recovery but its effects could not be verified; check workspace read permissions and observation limits before retrying"
             ))),
             Self::ObservedState(tool) => Err(ActorError::Defect(format!(
                 "run.tool_state_cycle: tool '{tool}' exhausted its duplicate allowance while revisiting already observed workspace states without fresh original information; revise the approach or obtain new host input"
@@ -93,6 +97,7 @@ pub(in crate::fact_control) fn child_execution_control(
 struct RecoveryAttempt<'a> {
     round: (u64, u64),
     alternate_refusal: Option<(&'a str, RefusalKind)>,
+    incomplete_tool: Option<&'a str>,
 }
 
 struct RefusedArg<'a> {
@@ -234,7 +239,14 @@ fn fold_execution_control(
                 let attempt = recovery_attempt.get_or_insert(RecoveryAttempt {
                     round,
                     alternate_refusal: None,
+                    incomplete_tool: None,
                 });
+                if result.outcome == ToolExecutionOutcome::Succeeded
+                    && result.effects.completeness == ToolObservationCompleteness::Incomplete
+                    && !result.effects.budget_exceeded
+                {
+                    attempt.incomplete_tool.get_or_insert(tool);
+                }
                 if attempt.round != round {
                     let blocked_tool = attempt
                         .alternate_refusal
@@ -311,9 +323,12 @@ fn fold_execution_control(
         let (_, first_tool, first_kind) = first_refusal?;
         let (tool, kind) = match recovery_attempt {
             None => (first_tool, first_kind),
-            Some(attempt) => match attempt.alternate_refusal {
-                Some(alternate) => alternate,
-                None => return Some(ExecutionControl::Refused(first_tool.to_owned())),
+            Some(attempt) => match (attempt.alternate_refusal, attempt.incomplete_tool) {
+                (Some(alternate), _) => alternate,
+                (None, Some(tool)) => {
+                    return Some(ExecutionControl::IncompleteRecovery(tool.to_owned()));
+                }
+                (None, None) => return Some(ExecutionControl::Refused(first_tool.to_owned())),
             },
         };
         Some(ExecutionControl::Replan {

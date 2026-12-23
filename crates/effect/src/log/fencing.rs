@@ -120,6 +120,8 @@ impl FileLog {
             }
         };
         same_generation(
+            WRITER_LOCK,
+            "reuse",
             &held.metadata,
             &self
                 .dir
@@ -143,6 +145,11 @@ impl FileLog {
 
     fn lock_file(&self, name: &str, create: bool) -> Result<LockedLogFile, ActorError> {
         self.ensure_dir_live()?;
+        let resource = if name == WRITER_LOCK {
+            WRITER_LOCK
+        } else {
+            "run-owner.lock"
+        };
         let before = match self.dir.symlink_metadata(name) {
             Ok(metadata) => {
                 validate_lock_file(&metadata)?;
@@ -175,10 +182,9 @@ impl FileLog {
         let metadata = file.metadata().map_err(storage_error)?;
         validate_lock_file(&metadata)?;
         if let Some(before) = before {
-            same_generation(&before, &metadata)?;
+            same_generation(resource, "open", &before, &metadata)?;
         }
         let file = file.into_std();
-        restrict_file_permissions(&file)?;
         // Short bounded backoff rides over transient microsecond lock overlap
         // while preserving fail-closed `ActorError::LogBusy` when a fence is genuinely held.
         const LOCK_RETRY_BACKOFF_MS: [u64; 5] = [2, 5, 10, 20, 40];
@@ -200,6 +206,23 @@ impl FileLog {
             }
         }
         same_generation(
+            resource,
+            "acquire",
+            &metadata,
+            &self
+                .dir
+                .symlink_metadata(name)
+                .map_err(|error| self.storage_or_missing_store(error))?,
+        )?;
+        // On macOS exFAT, chmod can reassign the synthetic inode of an empty
+        // file. Only the lock owner may change permissions. Pin the resulting
+        // identity from the locked descriptor, never from the directory entry.
+        restrict_file_permissions(&file)?;
+        let metadata = Metadata::from_file(&file).map_err(storage_error)?;
+        validate_lock_file(&metadata)?;
+        same_generation(
+            resource,
+            "after_permissions",
             &metadata,
             &self
                 .dir

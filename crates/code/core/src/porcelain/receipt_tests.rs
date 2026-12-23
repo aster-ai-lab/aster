@@ -1469,3 +1469,35 @@ async fn non_git_watch_ignores_tool_backup_byproducts_while_keeping_user_bak_fil
     assert!(!is_harness_path("user_backup.bak"));
     assert!(!is_harness_path("model.FCStd"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn private_volume_indexes_need_a_mount_boundary_and_a_real_access_denial() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let anchor = open_root_directory(root.path()).unwrap();
+    let device = stat_file(&anchor).unwrap().st_dev;
+    // Model the parent/child device distinction without a privileged mount.
+    let mounted_device = device.wrapping_add(1);
+    for (name, system) in [
+        (c".Spotlight-V100", true),
+        (c".fseventsd", true),
+        (c".Spotlight-V100-user", false),
+        (c"private", false),
+    ] {
+        let directory = root.path().join(name.to_str().unwrap());
+        fs::create_dir(&directory).unwrap();
+        assert!(!protected_volume_index(&anchor, name, mounted_device));
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied =
+            fs::read_dir(&directory).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+        let local = protected_volume_index(&anchor, name, device);
+        let mounted = protected_volume_index(&anchor, name, mounted_device);
+        let observed = index_files(root.path());
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!local);
+        assert_eq!(mounted, system && denied);
+        assert_eq!(observed.incomplete, denied);
+    }
+}

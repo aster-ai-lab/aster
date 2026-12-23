@@ -288,7 +288,14 @@ fn a_replaced_writer_lock_refuses_the_old_handle_before_append() {
     )
     .unwrap();
     std::fs::write(directory.path().join(WRITER_LOCK), b"").unwrap();
-    assert!(log.append("thread", &[fact("bad")], None).is_err());
+    let error = log
+        .append("thread", &[fact("bad")], None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("writer.lock") && error.contains("reuse") && error.contains("ino="),
+        "{error}"
+    );
     assert!(!directory.path().join("thread.jsonl").exists());
     drop(fence);
 }

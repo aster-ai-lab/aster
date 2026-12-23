@@ -412,7 +412,7 @@ impl FileLog {
         // nonblocking/no-follow options also cover replacement after this gate.
         validate_regular(&before)?;
         let mut opened = self.open_regular(&name, writable)?;
-        same_generation(&before, &opened.metadata)?;
+        same_generation("jsonl", "open", &before, &opened.metadata)?;
         let expected_len = opened.metadata.len();
         let mut reader = BufReader::new((&opened.file).take(expected_len + 1));
         let mut bytes_read = 0;
@@ -451,13 +451,19 @@ impl FileLog {
             }
             opened.facts.push(fact);
         }
-        if bytes_read != expected_len {
-            return Err(storage_error("fact log changed or exceeded its byte limit"));
-        }
         same_generation(
+            "jsonl",
+            "read",
             &opened.metadata,
             &opened.file.metadata().map_err(storage_error)?,
         )?;
+        if bytes_read != expected_len {
+            return Err(storage_error(format!(
+                "fact log byte count changed: resource=jsonl phase=read expected={} read={}",
+                opened.metadata.len(),
+                bytes_read
+            )));
+        }
         Ok(Some(opened))
     }
 
@@ -484,7 +490,7 @@ impl FileLog {
             .dir
             .symlink_metadata(Self::name(thread_id))
             .map_err(|error| self.storage_or_missing_store(error))?;
-        same_generation(&opened.metadata, &current)
+        same_generation("jsonl", "before_write", &opened.metadata, &current)
     }
 
     fn create_new(&self, name: &str) -> Result<File, ActorError> {
@@ -632,19 +638,24 @@ impl FileLog {
         };
         validate_regular(&before)?;
         let opened = self.open_regular(&name, true)?;
-        same_generation(&before, &opened.metadata)?;
+        same_generation("jsonl", "recovery_open", &before, &opened.metadata)?;
         let mut raw = Vec::new();
         (&opened.file)
             .take(MAX_LOG_BYTES + 1)
             .read_to_end(&mut raw)
             .map_err(storage_error)?;
-        if raw.len() as u64 > MAX_LOG_BYTES || raw.len() as u64 != opened.metadata.len() {
-            return Err(storage_error("fact log changed or exceeded its byte limit"));
-        }
         same_generation(
+            "jsonl",
+            "recovery_read",
             &opened.metadata,
             &opened.file.metadata().map_err(storage_error)?,
         )?;
+        if raw.len() as u64 > MAX_LOG_BYTES || raw.len() as u64 != opened.metadata.len() {
+            return Err(storage_error(format!(
+                "fact log byte count changed: resource=jsonl phase=recovery_read expected={} read={}",
+                opened.metadata.len(), raw.len()
+            )));
+        }
         if raw.is_empty() {
             return Ok(false);
         }
@@ -1052,14 +1063,32 @@ fn validate_regular(metadata: &Metadata) -> Result<(), ActorError> {
     Ok(())
 }
 
-fn same_generation(before: &Metadata, after: &Metadata) -> Result<(), ActorError> {
+fn same_generation(
+    resource: &'static str,
+    phase: &'static str,
+    before: &Metadata,
+    after: &Metadata,
+) -> Result<(), ActorError> {
     validate_regular(after)?;
-    if before.dev() != after.dev()
-        || before.ino() != after.ino()
-        || before.len() != after.len()
-        || before.modified().map_err(storage_error)? != after.modified().map_err(storage_error)?
-    {
-        return Err(storage_error("fact log changed during this operation"));
+    let mut changes = String::new();
+    for (field, old, new) in [
+        ("dev", before.dev(), after.dev()),
+        ("ino", before.ino(), after.ino()),
+        ("len", before.len(), after.len()),
+    ] {
+        if old != new {
+            changes.push_str(&format!(" {field}={old}->{new}"));
+        }
+    }
+    let old = before.modified().map_err(storage_error)?;
+    let new = after.modified().map_err(storage_error)?;
+    if old != new {
+        changes.push_str(&format!(" mtime={old:?}->{new:?}"));
+    }
+    if !changes.is_empty() {
+        return Err(storage_error(format!(
+            "fact log changed during this operation: resource={resource} phase={phase}{changes}"
+        )));
     }
     Ok(())
 }

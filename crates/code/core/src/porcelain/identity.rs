@@ -477,6 +477,24 @@ pub(super) fn observe_identity_unix(
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn protected_volume_index(
+    root: &std::fs::File,
+    name: &std::ffi::CStr,
+    device: libc::dev_t,
+) -> bool {
+    // A project may contain a directory of the same name. Only a denied
+    // system index at the root of a mounted volume is outside the source tree.
+    matches!(name.to_bytes(), b".Spotlight-V100" | b".fseventsd")
+        && stat_at(root, c"..").is_ok_and(|parent| parent.st_dev != device)
+        && open_at(
+            root,
+            name,
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        )
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// Names and their no-follow stats, read through the one anchored directory
 /// descriptor so a deep tree costs one `fstatat` per entry.
 #[cfg(unix)]
@@ -564,6 +582,15 @@ pub(super) fn directory_entries(
             continue;
         };
         match stat_at(&anchor, &c_name) {
+            #[cfg(target_os = "macos")]
+            Ok(stat)
+                if parts.is_empty()
+                    && stat.st_mode & libc::S_IFMT == libc::S_IFDIR
+                    && stat.st_dev == before.st_dev
+                    && protected_volume_index(&anchor, &c_name, before.st_dev) =>
+            {
+                continue;
+            }
             Ok(stat) => names.push((name, stat)),
             // Vanished or unreadable mid-walk: never a complete baseline.
             Err(_) => incomplete = true,

@@ -1942,3 +1942,94 @@ async fn cross_turn_memory_prefix_stays_byte_identical_and_dedups_until_compacti
         "Post-compaction turn should recall memory one after window reset: {turn3_current_user:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn refused_read_then_authorized_bash_distinguishes_an_unreadable_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut config = test_config();
+    config.memory = None;
+    let agent = crate::Agent::from_config(config).await.unwrap();
+    for blocked in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("工作 区");
+        let private = workspace.join("private");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::create_dir(root.path().join("skill")).unwrap();
+        let guide = root.path().join("skill/guide.md");
+        std::fs::write(&guide, "guide-marker-406").unwrap();
+        if blocked {
+            std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::read_dir(&private).is_ok() {
+                std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+                continue;
+            }
+        }
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session = session_for(
+            &agent,
+            &workspace,
+            if blocked {
+                "blocked-workspace"
+            } else {
+                "skill-recovery"
+            },
+            Arc::new(ScriptedClient {
+                seen: Arc::clone(&seen),
+                responses: std::sync::Mutex::new(vec![
+                    tool_response("denied", "read", json!({"file_path":guide})),
+                    tool_response("list", "bash", json!({"command":"ls ../skill"})),
+                    tool_response("guide", "bash", json!({"command":"cat ../skill/guide.md"})),
+                    text_response("Done."),
+                ]),
+            }),
+            &crate::SessionOptions::new()
+                .with_permission_policy(crate::permissions::PermissionPolicy::new().allow("bash"))
+                .with_permission_checker(Arc::new(
+                    crate::permissions::InteractiveToolGuardrail::for_mode("force")
+                        .unwrap()
+                        .with_workspace(&workspace),
+                ))
+                .with_max_tool_rounds(0)
+                .with_auto_compact(false)
+                .with_auto_delegation_enabled(false)
+                .with_continuation(false),
+        );
+        let result = session.send("Inspect the guide.", None).await;
+        if blocked {
+            std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let facts = read_workspace_facts(&workspace, session.session_id()).unwrap();
+        session.close().await;
+        let receipts: Vec<_> = facts
+            .iter()
+            .filter(|f| f.kind == "tool.result")
+            .map(|f| &f.payload["receipt"])
+            .collect();
+        assert_eq!(receipts[0]["outcome"], "denied");
+        assert_eq!(receipts[1]["outcome"], "succeeded");
+        if blocked {
+            assert_eq!(receipts[1]["effects"]["completeness"], "incomplete");
+            let error = result.expect_err("missing workspace evidence must block recovery");
+            assert!(
+                error
+                    .to_string()
+                    .contains("tool_effect_observation_incomplete"),
+                "{error}"
+            );
+        } else {
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(receipts.len(), 3);
+            for receipt in &receipts[1..] {
+                assert_eq!(receipt["outcome"], "succeeded");
+                assert_eq!(receipt["effects"]["completeness"], "complete");
+            }
+            let requests = seen.lock().unwrap();
+            assert!(requests
+                .iter()
+                .any(|req| request_text(&req.messages).contains("guide-marker-406")));
+        }
+    }
+    agent.close().await;
+}
