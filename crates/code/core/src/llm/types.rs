@@ -45,16 +45,22 @@ pub const MAX_ATTACHMENT_BYTES: usize = 16 * 1024 * 1024;
 /// A string wrapper that redacts its value in Debug and Display output.
 /// Prevents API keys from leaking into logs and error messages.
 #[derive(Clone, Default)]
-pub struct SecretString(String);
+pub struct SecretString {
+    value: String,
+    pub(crate) account_source: Option<crate::config::AccountImport>,
+}
 
 impl SecretString {
     pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
+        Self {
+            value: s.into(),
+            account_source: None,
+        }
     }
 
     /// Access the secret value (use sparingly — only for HTTP headers)
     pub fn expose(&self) -> &str {
-        &self.0
+        &self.value
     }
 }
 
@@ -72,19 +78,19 @@ impl std::fmt::Display for SecretString {
 
 impl From<String> for SecretString {
     fn from(s: String) -> Self {
-        Self(s)
+        Self::new(s)
     }
 }
 
 impl From<&str> for SecretString {
     fn from(s: &str) -> Self {
-        Self(s.to_string())
+        Self::new(s)
     }
 }
 
 impl From<&String> for SecretString {
     fn from(s: &String) -> Self {
-        Self(s.clone())
+        Self::new(s)
     }
 }
 

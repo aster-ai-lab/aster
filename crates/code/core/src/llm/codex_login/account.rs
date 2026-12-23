@@ -42,7 +42,6 @@ const MAX_CACHE_BYTES: usize = 1024 * 1024;
 pub struct CodexAccountImport {
     pub provider: ProviderConfig,
     pub default_model_id: String,
-    pub user_email: Option<String>,
 }
 
 /// Merge the logged-in Codex account into `config` when available.
@@ -74,7 +73,6 @@ pub(super) fn merge_into_config(config: &mut crate::CodeConfig) -> Result<bool> 
     tracing::info!(
         models = import.provider.models.len(),
         default_model = %qualified,
-        email = import.user_email.as_deref().unwrap_or("-"),
         "imported logged-in Codex account models"
     );
     config.providers.push(import.provider);
@@ -177,12 +175,6 @@ fn load_from_home(home: &Path) -> Result<Option<CodexAccountImport>> {
         return Ok(None);
     }
 
-    let id_token = auth
-        .pointer("/tokens/id_token")
-        .and_then(Value::as_str)
-        .filter(|token| !token.is_empty());
-    let user_email = id_token.and_then(|token| jwt_string_claim(token, "email"));
-
     let cache = match read_optional_file(&home.join("models_cache.json"), MAX_CACHE_BYTES)? {
         Some(raw) => {
             serde_json::from_str(&raw).context("Codex models_cache.json is not valid JSON")?
@@ -194,7 +186,6 @@ fn load_from_home(home: &Path) -> Result<Option<CodexAccountImport>> {
     Ok(provider_from_parts(
         &access_token,
         &account_id,
-        user_email.as_deref(),
         &cache,
         config_default.as_deref(),
     ))
@@ -243,20 +234,10 @@ fn token_usable(token: &str) -> bool {
         .is_some_and(|expires| expires > now)
 }
 
-fn jwt_string_claim(token: &str, claim: &str) -> Option<String> {
-    jwt_payload(token)?
-        .get(claim)?
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-}
-
 /// Build a provider from the auth snapshot and optional models cache.
 fn provider_from_parts(
     access_token: &str,
     account_id: &str,
-    user_email: Option<&str>,
     cache: &Value,
     config_default: Option<&str>,
 ) -> Option<CodexAccountImport> {
@@ -288,7 +269,6 @@ fn provider_from_parts(
     Some(CodexAccountImport {
         provider,
         default_model_id,
-        user_email: user_email.map(str::to_string),
     })
 }
 
@@ -516,7 +496,8 @@ pub(super) mod tests {
                 .map(String::as_str),
             Some("acc-1")
         );
-        assert_eq!(import.user_email.as_deref(), Some("user@example.test"));
+        assert_eq!(import.provider.headers.len(), 1);
+        assert!(!format!("{:?}", import.provider).contains("user@example.test"));
 
         let ids: Vec<&str> = import
             .provider
@@ -758,11 +739,5 @@ mod live_account_smoke {
         assert!(!import.provider.models.is_empty());
         assert!(import.provider.api_key.is_some());
         assert!(import.provider.base_url.is_none());
-        eprintln!(
-            "codex smoke: models={} default={} email={}",
-            import.provider.models.len(),
-            import.default_model_id,
-            import.user_email.as_deref().unwrap_or("-")
-        );
     }
 }

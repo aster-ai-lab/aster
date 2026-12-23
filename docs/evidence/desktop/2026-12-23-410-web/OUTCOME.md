@@ -45,6 +45,37 @@ The replay passed 1/1. It enabled Cursor, blocked account imports,
 checked that Cursor, Codex and Grok were off and disabled, then removed
 the block and confirmed Cursor remained off.
 
+## Checking a model before sending
+
+On an isolated Desktop `e1a491c` Web snapshot with the generated
+`ConfigChoice.ts` and `CredentialSource.ts` bindings and picker changes,
+I repeated the checks above. The picker shows the last loaded model
+details and explains that settings changes require a reload. Its selected
+model tooltip and accessible description include the full model ID, the
+reported credential source and the service host. Missing fields are shown
+as unreported.
+
+The two additional focused tests failed before implementation. Afterward
+6/6 subscription tests and 190/190 Web tests in 30 files passed. They
+cover configuration, Cursor, Codex, Grok, Quark and omitted metadata.
+Type checking and all 1,450 translation keys in eight languages passed.
+Production and mock builds succeeded with existing crypto and chunk-size
+warnings. I served that mock build and used the same WebKit harness for
+[the picker replay](source.js).
+
+```sh
+node_modules/.bin/vite preview --mode mock --host 127.0.0.1 --port 53416 --strictPort
+# In another shell
+"$WK" 'http://127.0.0.1:53416/new?agent=aster&lang=en' "$E/source.js" final
+```
+
+The replay passed 1/1. It distinguished two Atlas models, changed the
+selection from `one/atlas` using configuration at `one.example` to
+`two/atlas` using a Cursor account at `two.example`, and confirmed that
+the previous host disappeared. The third model lacked both metadata
+fields. No message was sent. This tests display of the catalog snapshot
+and does not verify subsequent network routing.
+
 ## Explicitly not claimed
 
 The renderer test used the mock transport. It does not establish native

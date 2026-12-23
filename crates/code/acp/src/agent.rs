@@ -831,15 +831,17 @@ fn model_picker_label(provider_name: &str, display_name: &str) -> String {
     }
 }
 
-fn model_picker_description(provider_name: &str) -> String {
-    if provider_name == "grok" {
-        "Imported Legacy CLI account".to_string()
-    } else if provider_name == "cursor" {
-        "Logged-in Cursor account".to_string()
-    } else if provider_name == "codex" {
-        "Logged-in Codex account".to_string()
-    } else {
-        format!("From Aster ACL provider {provider_name}")
+fn model_picker_description(
+    provider_name: &str,
+    source: Option<aster_core::config::AccountImport>,
+) -> String {
+    use aster_core::config::AccountImport;
+    match source {
+        Some(AccountImport::Grok) => "Imported Legacy CLI account".to_string(),
+        Some(AccountImport::Cursor) => "Logged-in Cursor account".to_string(),
+        Some(AccountImport::Codex) => "Logged-in Codex account".to_string(),
+        Some(AccountImport::Quark) => "Logged-in Quark browser".to_string(),
+        None => format!("From Aster ACL provider {provider_name}"),
     }
 }
 

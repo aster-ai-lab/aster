@@ -301,6 +301,7 @@ fn merged_acl(
     }
     let mut withheld_orphan = None;
     let mut admission = WorkspaceLayerAdmission::default();
+    let mut load_error = None;
     let mut config = match sources {
         Ok(layers) => {
             let layer_acls = layers
@@ -332,27 +333,42 @@ fn merged_acl(
             config
         }
         Err(error) => {
-            let mut empty = CodeConfig::default();
-            if matches!(policy, AccountImportPolicy::Merge(requested) if merge_account_imports(&mut empty, requested))
-            {
-                empty
-            } else if explicit_config.is_none() && is_missing_acl(&error) {
-                // A new install has no trusted file. The terminal can open
-                // and write ~/.aster/config.acl from /config. Do not create it here.
-                empty
-            } else {
-                return Err(error);
+            if explicit_config.is_some() || !is_missing_acl(&error) {
+                load_error = Some(error);
             }
+            CodeConfig::default()
         }
     };
 
+    // A launch carries only successful imports. A configured provider can
+    // have the same name as an unavailable or disabled account.
+    let mut selected = std::mem::take(&mut config.import_accounts);
     match policy {
         AccountImportPolicy::Merge(requested) => {
-            let mut selected = config.import_accounts.clone();
             selected.extend(requested.iter().copied());
             merge_account_imports(&mut config, &selected);
         }
-        AccountImportPolicy::Deny => config.import_accounts.clear(),
+        AccountImportPolicy::Deny => {
+            for source in selected {
+                tracing::info!(target: "aster_acp::account_access", source = source.as_str(), decision = "denied", reason = "host_policy");
+            }
+        }
+    }
+    if let Some(error) = load_error {
+        if config.import_accounts.is_empty() {
+            return Err(error);
+        }
+    }
+    // Core dispatches the reserved Quark provider through the signed-in
+    // browser even when a hand-written provider supplies an API key.
+    if !config.import_accounts.contains(&AccountImport::Quark) {
+        let before = config.providers.len();
+        config
+            .providers
+            .retain(|provider| provider.name != AccountImport::Quark.as_str());
+        if config.providers.len() != before {
+            tracing::info!(target: "aster_acp::account_access", source = "quark", decision = "denied", reason = "browser_account_required");
+        }
     }
     // The first-run template's key is guidance, not a credential.
     for provider in &mut config.providers {
@@ -415,11 +431,10 @@ pub fn trust_workspace_mcp(
     Ok(selected)
 }
 
-/// Run only the selected account imports. Returns whether one merged a
-/// provider. A failed import is logged and does not stop the launch.
-fn merge_account_imports(config: &mut CodeConfig, selected: &[AccountImport]) -> bool {
+/// Record only imported providers in the effective launch configuration.
+fn merge_account_imports(config: &mut CodeConfig, selected: &[AccountImport]) {
     if selected.is_empty() {
-        return false;
+        return;
     }
     #[cfg(not(feature = "account-import"))]
     {
@@ -428,15 +443,14 @@ fn merge_account_imports(config: &mut CodeConfig, selected: &[AccountImport]) ->
             requested = selected.len(),
             "account import was requested but this build omits the account-import feature"
         );
-        return false;
     }
     #[cfg(feature = "account-import")]
     {
-        let mut imported = false;
         for import in AccountImport::ALL {
             if !selected.contains(&import) {
                 continue;
             }
+            tracing::info!(target: "aster_acp::account_access", source = import.as_str(), decision = "granted");
             let merged = match import {
                 AccountImport::Grok => grok_account::merge_into_config(config),
                 AccountImport::Cursor => cursor_account::merge_into_config(config),
@@ -447,14 +461,19 @@ fn merge_account_imports(config: &mut CodeConfig, selected: &[AccountImport]) ->
                     aster_core::llm::quark_account::import_local_account(config)
                 }
             };
-            match merged {
-                Ok(merged) => imported |= merged,
-                Err(error) => {
-                    tracing::warn!(source = import.as_str(), %error, "account import skipped");
+            let decision = match merged {
+                Ok(true) => {
+                    config.import_accounts.push(import);
+                    "imported"
                 }
-            }
+                Ok(false) => "unavailable",
+                Err(_) => {
+                    tracing::warn!(target: "aster_acp::account_access", source = import.as_str(), decision = "failed");
+                    continue;
+                }
+            };
+            tracing::info!(target: "aster_acp::account_access", source = import.as_str(), decision);
         }
-        imported
     }
 }
 

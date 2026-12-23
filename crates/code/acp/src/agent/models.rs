@@ -17,11 +17,15 @@ impl AsterCodeAgent {
                 model.name.clone()
             };
             let name = model_picker_label(&provider.name, &display_name);
-            let description = Some(model_picker_description(&provider.name));
-            let mut info = acp::ModelInfo::new(acp::ModelId::new(id.clone()), name);
-            if let Some(description) = description {
-                info = info.description(description);
-            }
+            let source = self
+                .launch
+                .config
+                .import_accounts
+                .iter()
+                .copied()
+                .find(|source| source.as_str() == provider.name && model.api_key.is_none());
+            let mut info = acp::ModelInfo::new(acp::ModelId::new(id.clone()), name)
+                .description(model_picker_description(&provider.name, source));
             let lookup = detected.get(&id);
             let discovered = lookup.and_then(|model| model.data.as_ref());
             let baseline = model.reasoning_capabilities(
@@ -40,6 +44,23 @@ impl AsterCodeAgent {
                         .is_some_and(|caps| caps.supports(level.as_str()))
                 });
             let mut meta = reasoning_control_meta(controls);
+            meta.insert(
+                "credentialSource".into(),
+                source.map_or("configured", |s| s.as_str()).into(),
+            );
+            let endpoint = match provider.model_protocol(model) {
+                aster_core::config::ProviderProtocol::Codex => {
+                    Some(aster_core::llm::codex_login::CODEX_BASE)
+                }
+                _ => provider.get_base_url(model),
+            };
+            if let Some(url) = endpoint.and_then(|raw| url::Url::parse(raw).ok()) {
+                if let ("http" | "https" | "ws" | "wss", Some(host)) =
+                    (url.scheme(), url.host_str())
+                {
+                    meta.insert("serviceHost".into(), host.into());
+                }
+            }
             if !meta.contains_key("defaultReasoningEffort") {
                 if let Some(level) = referenced_default {
                     meta.insert("defaultReasoningEffort".into(), level.as_str().into());

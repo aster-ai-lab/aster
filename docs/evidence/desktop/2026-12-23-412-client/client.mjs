@@ -91,8 +91,15 @@ async function stop(){
 async function hasImport(){
   const {options}=await rpc("agents.options",{agentId:"aster",cwd,prepare:true});
   const model=options.find(o=>o.category==="model");
-  assert.ok(model.choices.some(c=>c.value==="mock/previous"));
-  return model.choices.some(c=>c.value.startsWith("cursor/"));
+  const configured=model.choices.find(c=>c.value==="mock/previous");
+  assert.equal(configured.credentialSource,"configured");
+  assert.equal(configured.serviceHost,"127.0.0.1");
+  const imported=model.choices.find(c=>c.value.startsWith("cursor/"));
+  if(imported){
+    assert.equal(imported.credentialSource,"cursor");
+    assert.equal(imported.serviceHost,"api2.cursor.sh");
+  }
+  return Boolean(imported);
 }
 const content=text=>[{type:"text",text}];
 async function completed(threadId,count){

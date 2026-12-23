@@ -401,7 +401,9 @@ pub fn create_client_with_config(mut config: LlmConfig) -> Arc<dyn LlmClient> {
             )
             .with_reasoning_capabilities(config.reasoning_capabilities)
             .with_retry_config(retry)
-            .with_local_auth_reload(true)
+            .with_local_auth_reload(
+                config.api_key.account_source == Some(crate::config::AccountImport::Codex),
+            )
             .with_http_client(transport);
             Arc::new(client)
         }

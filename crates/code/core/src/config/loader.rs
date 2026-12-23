@@ -1479,31 +1479,8 @@ impl CodeConfig {
     /// Returns None if default provider/model is not configured or a required API key is missing.
     /// The explicitly imported Quark account is keyless and uses local browser authentication.
     pub fn default_llm_config(&self) -> Option<LlmConfig> {
-        let (provider, model) = self.default_model_config()?;
-        let api_key = provider.get_api_key(model).or_else(|| {
-            (provider.name == crate::config::AccountImport::Quark.as_str()).then_some("")
-        })?;
-        let base_url = provider.get_base_url(model);
-        let headers = provider.get_headers(model);
-        let session_id_header = provider.get_session_id_header(model);
-
-        let mut config = LlmConfig::new(&provider.name, &model.id, api_key)
-            .with_protocol(provider.model_protocol(model));
-        if let Some(url) = base_url {
-            config = config.with_base_url(url);
-        }
-        if !headers.is_empty() {
-            config = config.with_headers(headers);
-        }
-        if let Some(header_name) = session_id_header {
-            config = config.with_session_id_header(header_name);
-        }
-        if let Some(timeout_ms) = self.llm_api_timeout_ms {
-            config = config.with_api_timeout(timeout_ms);
-        }
-        config = config.with_protocol(provider.model_protocol(model));
-        config = apply_model_caps(config, model, self.thinking_budget);
-        Some(config)
+        let (provider, model) = self.default_model.as_deref()?.split_once('/')?;
+        self.llm_config(provider, model)
     }
 
     /// Get LlmConfig for a specific provider and model
@@ -1522,6 +1499,13 @@ impl CodeConfig {
 
         let mut config = LlmConfig::new(&provider.name, &model.id, api_key)
             .with_protocol(provider.model_protocol(model));
+        if model.api_key.is_none() {
+            config.api_key.account_source = self
+                .import_accounts
+                .iter()
+                .copied()
+                .find(|source| source.as_str() == provider.name);
+        }
         if let Some(url) = base_url {
             config = config.with_base_url(url);
         }

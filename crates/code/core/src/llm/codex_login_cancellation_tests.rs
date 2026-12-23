@@ -507,11 +507,34 @@ async fn codex_reloads_refreshed_local_auth_token_once_on_401_and_shares_with_fo
         seen_auth: std::sync::Mutex::new(Vec::new()),
         always_401: false,
     });
-    let client =
-        CodexLoginClient::from_parts(stale_token.clone(), "acct".into(), "gpt-test", "sess", None)
-            .with_http_client(Arc::clone(&http) as Arc<dyn HttpClient>)
-            .with_retry_config(fast_retry_config(3))
-            .with_local_auth_reload(true);
+    let mut configured = crate::llm::LlmConfig::new("codex", "gpt-test", stale_token.clone());
+    configured.http_override = Some(http.clone());
+    configured.retry_config = Some(fast_retry_config(3));
+    let denied = crate::llm::create_client_with_config(configured);
+    let result = denied.complete(&[Message::user("go")], None, &[]).await;
+    assert!(
+        result.is_err(),
+        "a configured key must not reload local credentials"
+    );
+    assert_eq!(http.seen_auth.lock().unwrap().len(), 1);
+    http.seen_auth.lock().unwrap().clear();
+
+    let account = crate::CodeConfig::from_acl(&format!(
+        r#"
+import_accounts = ["codex"]
+providers "codex" {{
+    api_key = "{stale_token}"
+    models "gpt-test" {{}}
+}}
+"#
+    ))
+    .unwrap();
+    let config = account
+        .llm_config("codex", "gpt-test")
+        .unwrap()
+        .with_http_client(http.clone())
+        .with_retry_config(fast_retry_config(3));
+    let client = crate::llm::create_client_with_config(config);
     let forked = client.fork_for_session("child").expect("fork");
 
     let response = client

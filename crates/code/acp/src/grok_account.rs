@@ -66,7 +66,6 @@ fn read_bounded_utf8(path: &Path, limit: usize) -> Result<String> {
 pub struct GrokAccountImport {
     pub provider: ProviderConfig,
     pub default_model_id: String,
-    pub user_email: Option<String>,
 }
 
 /// Merge a logged-in Grok account into `config` when available.
@@ -100,7 +99,6 @@ pub fn merge_into_config(config: &mut aster_core::CodeConfig) -> Result<bool> {
     tracing::info!(
         models = import.provider.models.len(),
         default_model = %qualified,
-        email = import.user_email.as_deref().unwrap_or("-"),
         "imported logged-in Grok account models"
     );
     Ok(true)
@@ -382,7 +380,6 @@ fn provider_from_parts(
     Ok(GrokAccountImport {
         provider,
         default_model_id,
-        user_email: credential.email.clone(),
     })
 }
 
@@ -576,11 +573,5 @@ mod live_account_smoke {
         assert!(!import.provider.models.is_empty());
         assert!(import.provider.api_key.is_some());
         assert!(import.provider.base_url.is_some());
-        eprintln!(
-            "grok smoke: models={} default={} email={}",
-            import.provider.models.len(),
-            import.default_model_id,
-            import.user_email.as_deref().unwrap_or("-")
-        );
     }
 }

@@ -26,7 +26,7 @@ fn imported_account_picker_label_names_the_source() {
         "cursor · Composer 2.5"
     );
     assert_eq!(
-        model_picker_description("cursor"),
+        model_picker_description("cursor", Some(aster_core::config::AccountImport::Cursor)),
         "Logged-in Cursor account"
     );
 }
@@ -43,6 +43,23 @@ fn cursor_catalog_uses_the_logged_in_account_label() {
         session_id_header: None,
         models: vec![test_model("composer-2.5", "Composer 2.5", "cursor")],
     });
+    let configured = AsterCodeAgent::new(launch.clone()).available_model_infos();
+    let configured = configured
+        .iter()
+        .find(|info| info.model_id.0.as_ref() == "cursor/composer-2.5")
+        .unwrap();
+    assert_eq!(
+        configured.description.as_deref(),
+        Some("From Aster ACL provider cursor")
+    );
+    assert_eq!(
+        configured.meta.as_ref().unwrap()["credentialSource"],
+        "configured"
+    );
+    launch
+        .config
+        .import_accounts
+        .push(aster_core::config::AccountImport::Cursor);
     let agent = AsterCodeAgent::new(launch);
     let info = agent
         .available_model_infos()
