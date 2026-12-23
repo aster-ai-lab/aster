@@ -77,7 +77,14 @@ pub fn load_launch_config_with_overlays(
     requested: &[AccountImport],
     overlays: &[PathBuf],
 ) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
-    resolve_launch(workspace, explicit_config, requested, overlays, None, false)
+    load_launch_with_policy(
+        workspace,
+        explicit_config,
+        AccountImportPolicy::Merge(requested),
+        overlays,
+        None,
+        false,
+    )
 }
 
 /// Resolve the interactive Desktop catalog. A failed connection is excluded in full,
@@ -89,10 +96,10 @@ pub fn load_desktop_catalog(
     overlays: &[PathBuf],
     unavailable: &[String],
 ) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
-    resolve_launch(
+    load_launch_with_policy(
         workspace,
         explicit_config,
-        requested,
+        AccountImportPolicy::Merge(requested),
         overlays,
         Some(unavailable),
         false,
@@ -108,26 +115,37 @@ pub fn load_configured_desktop_catalog(
     overlays: &[PathBuf],
     unavailable: &[String],
 ) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
-    resolve_launch(
+    load_launch_with_policy(
         workspace,
         explicit_config,
-        requested,
+        AccountImportPolicy::Merge(requested),
         overlays,
         Some(unavailable),
         true,
     )
 }
 
-fn resolve_launch(
+/// Third-party account access granted by the host for one ACP process.
+#[derive(Debug, Clone, Copy)]
+pub enum AccountImportPolicy<'a> {
+    /// Merge launcher requests with trusted ACL imports.
+    Merge(&'a [AccountImport]),
+    /// Do not discover accounts, even when trusted configuration opts in.
+    Deny,
+}
+
+/// Resolve launch settings under the host's account policy. An unavailable
+/// provider list selects the Desktop catalog. Explicit model pins still fail closed.
+pub fn load_launch_with_policy(
     workspace: PathBuf,
     explicit_config: Option<PathBuf>,
-    requested: &[AccountImport],
+    policy: AccountImportPolicy<'_>,
     overlays: &[PathBuf],
     unavailable: Option<&[String]>,
     configured_only: bool,
 ) -> Result<(LaunchConfig, WorkspaceLayerAdmission)> {
     let (mut config, admission, withheld_orphan) =
-        merged_acl(&workspace, explicit_config.as_deref(), requested, overlays)?;
+        merged_acl(&workspace, explicit_config.as_deref(), policy, overlays)?;
     apply_default_model_env(&mut config)?;
     if let Some(blocked) = unavailable {
         let pinned = std::env::var_os("ASTER_DEFAULT_MODEL").is_some_and(|v| !v.is_empty());
@@ -242,7 +260,23 @@ pub fn load_provider_settings(
     requested: &[AccountImport],
     overlays: &[PathBuf],
 ) -> Result<Vec<aster_core::config::ProviderConfig>> {
-    Ok(merged_acl(workspace, explicit_config, requested, overlays)?
+    load_provider_settings_with_policy(
+        workspace,
+        explicit_config,
+        AccountImportPolicy::Merge(requested),
+        overlays,
+    )
+}
+
+/// Apply the same import policy when inspecting provider settings as at launch.
+/// The caller must filter credentials before presenting any settings.
+pub fn load_provider_settings_with_policy(
+    workspace: &Path,
+    explicit_config: Option<&Path>,
+    policy: AccountImportPolicy<'_>,
+    overlays: &[PathBuf],
+) -> Result<Vec<aster_core::config::ProviderConfig>> {
+    Ok(merged_acl(workspace, explicit_config, policy, overlays)?
         .0
         .providers)
 }
@@ -250,7 +284,7 @@ pub fn load_provider_settings(
 fn merged_acl(
     workspace: &Path,
     explicit_config: Option<&Path>,
-    requested: &[AccountImport],
+    policy: AccountImportPolicy<'_>,
     overlays: &[PathBuf],
 ) -> Result<(CodeConfig, WorkspaceLayerAdmission, Option<String>)> {
     let mut sources = layer_sources(workspace, explicit_config);
@@ -299,7 +333,8 @@ fn merged_acl(
         }
         Err(error) => {
             let mut empty = CodeConfig::default();
-            if merge_account_imports(&mut empty, requested) {
+            if matches!(policy, AccountImportPolicy::Merge(requested) if merge_account_imports(&mut empty, requested))
+            {
                 empty
             } else if explicit_config.is_none() && is_missing_acl(&error) {
                 // A new install has no trusted file. The terminal can open
@@ -311,9 +346,14 @@ fn merged_acl(
         }
     };
 
-    let mut selected = config.import_accounts.clone();
-    selected.extend(requested.iter().copied());
-    merge_account_imports(&mut config, &selected);
+    match policy {
+        AccountImportPolicy::Merge(requested) => {
+            let mut selected = config.import_accounts.clone();
+            selected.extend(requested.iter().copied());
+            merge_account_imports(&mut config, &selected);
+        }
+        AccountImportPolicy::Deny => config.import_accounts.clear(),
+    }
     // The first-run template's key is guidance, not a credential.
     for provider in &mut config.providers {
         if provider.api_key.as_deref() == Some("替换为你的密钥") {
@@ -1815,6 +1855,40 @@ default_model = "mock/m1"
             )
             .unwrap();
             assert!(has_provider(&launch, "cursor"));
+        });
+    }
+
+    #[test]
+    fn host_deny_applies_to_trusted_imports_in_catalog_launch_and_settings() {
+        env_locked(|| {
+            let root = tempfile::tempdir().unwrap();
+            let _cursor = cursor_fixture(root.path());
+            let (_user, workspace) = write_user_and_workspace_layers(
+                &format!("{MOCK_USER_ACL}import_accounts = [\"cursor\"]\n"),
+                "",
+            );
+            for unavailable in [None, Some(&[][..])] {
+                let (launch, _) = load_launch_with_policy(
+                    workspace.path().to_owned(),
+                    None,
+                    AccountImportPolicy::Deny,
+                    &[],
+                    unavailable,
+                    false,
+                )
+                .unwrap();
+                assert!(launch.config.import_accounts.is_empty());
+                assert!(!has_provider(&launch, "cursor"));
+                assert_eq!(launch.model_id, "mock/m1");
+            }
+            let settings = load_provider_settings_with_policy(
+                workspace.path(),
+                None,
+                AccountImportPolicy::Deny,
+                &[],
+            )
+            .unwrap();
+            assert!(!settings.iter().any(|p| p.name == "cursor"));
         });
     }
 

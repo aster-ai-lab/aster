@@ -7,7 +7,7 @@ use std::time::Duration;
 use agent_client_protocol as acp;
 use anyhow::{Context, Result};
 use aster_acp::unattended::{Unattended, DEFAULT_EXECUTION_BUDGET_MS};
-use aster_acp::{load_launch_config_with_overlays, AsterCodeAgent, PluginSelectionHost};
+use aster_acp::{AccountImportPolicy, AsterCodeAgent, PluginSelectionHost};
 use aster_core::config::AccountImport;
 use tokio::sync::oneshot;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -23,6 +23,7 @@ struct Args {
     config_overlays: Vec<PathBuf>,
     model: Option<String>,
     import_accounts: Vec<AccountImport>,
+    deny_account_imports: bool,
     plugin_store: Option<PathBuf>,
     studio_documents: bool,
     reasoning_effort: Option<String>,
@@ -52,6 +53,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
     let mut config_overlays = Vec::new();
     let mut model: Option<String> = None;
     let mut import_accounts = Vec::new();
+    let mut deny_account_imports = false;
     let mut plugin_store = None;
     let mut studio_documents = false;
     let mut unattended = false;
@@ -136,6 +138,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
                     .ok_or_else(|| anyhow::anyhow!("--config requires a path"))?;
                 config = Some(PathBuf::from(value));
             }
+            "--deny-account-imports" => deny_account_imports = true,
             "--import-accounts" => {
                 let value = args
                     .next()
@@ -158,7 +161,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: aster-acp [--configured-models-only] [--desktop-catalog] [--unavailable-provider ID] [--provider-file JSON] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
+                    "Usage: aster-acp [--configured-models-only] [--desktop-catalog] [--unavailable-provider ID] [--provider-file JSON] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... [--model provider/model] [--reasoning-effort LEVEL] [--deny-account-imports | --import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n\
                      \x20      aster-acp --list-workspace-mcp | --trust-workspace-mcp <ID|all> [--cwd DIR]\n\
                      \x20      aster-acp --unattended [--max-execution-ms MS] [--reasoning-effort LEVEL] [--engineering-policy engineering-v1|engineering-v2|engineering-v3|engineering-v4|none] [--goal-continuation|--no-goal-continuation] [--result-file FILE] [--cwd DIR] [--config FILE] [--model provider/model]\n\
                      New interactive sessions use engineering-v4. Unattended defaults to engineering-v1. Explicit goals use bounded continuation.\n\
@@ -211,12 +214,17 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Args> {
         }
         None
     };
+    anyhow::ensure!(
+        !deny_account_imports || import_accounts.is_empty(),
+        "--deny-account-imports conflicts with --import-accounts"
+    );
     Ok(Args {
         cwd,
         config,
         config_overlays,
         model,
         import_accounts,
+        deny_account_imports,
         plugin_store,
         studio_documents,
         reasoning_effort,
@@ -524,11 +532,16 @@ async fn run() -> Result<()> {
     if let Some(model) = &args.model {
         std::env::set_var("ASTER_DEFAULT_MODEL", model);
     }
+    let policy = if args.deny_account_imports {
+        AccountImportPolicy::Deny
+    } else {
+        AccountImportPolicy::Merge(&args.import_accounts)
+    };
     if args.list_provider_settings {
-        let providers = aster_acp::load_provider_settings(
+        let providers = aster_acp::load_provider_settings_with_policy(
             &args.cwd,
             args.config.as_deref(),
-            &args.import_accounts,
+            policy,
             &args.config_overlays,
         )?;
         for public in providers.iter().filter_map(provider_settings) {
@@ -538,27 +551,14 @@ async fn run() -> Result<()> {
     }
     let load_config = || {
         let started = std::time::Instant::now();
-        let loaded = if args.desktop_catalog {
-            let load = if args.configured_models_only {
-                aster_acp::load_configured_desktop_catalog
-            } else {
-                aster_acp::load_desktop_catalog
-            };
-            load(
-                args.cwd.clone(),
-                args.config.clone(),
-                &args.import_accounts,
-                &args.config_overlays,
-                &args.unavailable,
-            )
-        } else {
-            load_launch_config_with_overlays(
-                args.cwd.clone(),
-                args.config.clone(),
-                &args.import_accounts,
-                &args.config_overlays,
-            )
-        };
+        let loaded = aster_acp::load_launch_with_policy(
+            args.cwd.clone(),
+            args.config.clone(),
+            policy,
+            &args.config_overlays,
+            args.desktop_catalog.then_some(args.unavailable.as_slice()),
+            args.desktop_catalog && args.configured_models_only,
+        );
         tracing::info!(
             target: "aster_acp::retrieval_phase",
             phase = "config_load",

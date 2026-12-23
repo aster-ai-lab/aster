@@ -81,6 +81,7 @@ Linux 归档分 x86_64 与 arm64。安装器优先选择静态 musl 配对包（
 | 固定版本 | Unix：`--version X.Y.Z`；Windows：`-Version X.Y.Z` |
 | 修改安装目录 | Unix：`--prefix DIR`；Windows：`-Prefix DIR` |
 | 下载桌面安装包 | [官网下载区](https://aster-ai-lab.github.io/aster/#download) |
+| 麒麟 V10 SP1 x86_64 缺少 WebKitGTK 4.1 | [构建和运行 Desktop 浏览器客户端](docs/desktop-kylin.md) |
 
 ### 配置模型
 

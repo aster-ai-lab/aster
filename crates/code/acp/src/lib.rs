@@ -45,8 +45,9 @@ pub use agent::AsterCodeAgent;
 pub use config::{
     ensure_user_acl, load_configured_desktop_catalog, load_desktop_catalog, load_launch_config,
     load_launch_config_with_admission, load_launch_config_with_imports,
-    load_launch_config_with_overlays, load_provider_settings, provider_file, trust_workspace_mcp,
-    workspace_mcp_declarations, LaunchConfig,
+    load_launch_config_with_overlays, load_launch_with_policy, load_provider_settings,
+    load_provider_settings_with_policy, provider_file, trust_workspace_mcp,
+    workspace_mcp_declarations, AccountImportPolicy, LaunchConfig,
 };
 pub use plugin_selection::PluginSelectionHost;
 

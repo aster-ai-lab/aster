@@ -118,6 +118,7 @@ impl acp::Agent for AsterCodeAgent {
                     "availableCommands": commands::acp_commands(),
                     "cancelRewind": false,
                     "sessionRecap": false,
+                    "aster/sessionPrefixFork": true,
                     "feedbackTraceOffer": false,
                     "aster": self.workspace_admission_meta(),
                     "openModelConfig": self.first_run_config,
@@ -1196,6 +1197,27 @@ impl acp::Agent for AsterCodeAgent {
         let title_cancel = tokio_util::sync::CancellationToken::new();
         let _cancel_title_on_drop = title_cancel.clone().drop_guard();
         let mut inflight_title: Option<tokio::task::JoinHandle<Option<String>>> = None;
+        // Capture the starting cut while holding the same permit as the prompt.
+        // A successful reply alone does not prove a new turn.complete was committed.
+        let boundary_start = if args.meta.as_ref().and_then(|m| m.get("aster/turnBoundary"))
+            == Some(&serde_json::Value::Bool(true))
+        {
+            let source = Arc::clone(&session);
+            tokio::task::spawn_blocking(move || {
+                source
+                    .transcript_page(aster_core::store::TranscriptPageRequest {
+                        cursor: None,
+                        limit: 1,
+                    })
+                    .ok()
+                    .map(|page| page.source_cut.seq)
+            })
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
         let (mut response, held_permit) = if resume_interrupted {
             if output_schema.is_some() {
                 (
@@ -1359,6 +1381,30 @@ impl acp::Agent for AsterCodeAgent {
                 }
             }
         };
+        if let (Some(start), Some(_), Ok(result)) = (boundary_start, &held_permit, &mut response) {
+            if result.stop_reason == acp::StopReason::EndTurn {
+                let source = Arc::clone(&session);
+                if let Ok(Some(id)) = tokio::task::spawn_blocking(move || {
+                    use aster_core::store::TranscriptEntryKind;
+                    let entries = source.transcript_entries().ok()?;
+                    let (last, previous) = entries.split_last()?;
+                    (last.kind == TranscriptEntryKind::TurnComplete
+                        && last.fact_seq > start
+                        && !previous.iter().any(|entry| {
+                            entry.fact_seq > start
+                                && entry.kind == TranscriptEntryKind::TurnComplete
+                        }))
+                    .then(|| last.entry_id.clone())
+                })
+                .await
+                {
+                    result
+                        .meta
+                        .get_or_insert_with(acp::Meta::new)
+                        .insert("aster/turnBoundary".into(), id.into());
+                }
+            }
+        }
         let mut deferred_title: Option<tokio::task::JoinHandle<Option<String>>> = None;
         if generate_title && output_schema.is_none() {
             match &mut response {

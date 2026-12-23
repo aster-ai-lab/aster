@@ -333,6 +333,13 @@ fn workspace_mcp_review_flags_parse_and_trust_requires_a_selector() {
 #[test]
 fn account_imports_are_off_unless_named_from_the_closed_set() {
     assert!(parse(&[]).expect("args").import_accounts.is_empty());
+    assert!(
+        parse(&["--deny-account-imports"])
+            .unwrap()
+            .deny_account_imports
+    );
+    assert!(parse(&["--deny-account-imports", "--import-accounts", "cursor"]).is_err());
+    assert!(parse(&["--import-accounts", "codex", "--deny-account-imports"]).is_err());
     assert_eq!(
         parse(&[
             "--import-accounts",
@@ -441,9 +448,13 @@ fn configured_catalog_and_session_default_agree() {
                 ));
             }
             std::fs::write(&acl, text).unwrap();
-            let (base, _) =
-                load_launch_config_with_overlays(dir.path().into(), Some(acl.clone()), &[], &[])
-                    .unwrap();
+            let (base, _) = aster_acp::load_launch_config_with_overlays(
+                dir.path().into(),
+                Some(acl.clone()),
+                &[],
+                &[],
+            )
+            .unwrap();
             for pinned in [false, true] {
                 let mut launch = base.clone();
                 let result = select_configured_models(&mut launch, pinned);

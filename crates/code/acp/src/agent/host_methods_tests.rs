@@ -319,7 +319,7 @@ async fn queued_plain_prompt_announces_start_before_the_first_model_output() {
         let previous = queue.acquire_owned().await.unwrap();
         let request = acp::PromptRequest::new(acp::SessionId::new(fixture.session_id.clone()),
             vec![acp::ContentBlock::Text(acp::TextContent::new("follow-up"))])
-            .meta(json!({"promptId":"queued-plain"}).as_object().cloned());
+            .meta(json!({"promptId":"queued-plain","aster/turnBoundary":true}).as_object().cloned());
         let mut prompt = Box::pin(fixture.host.prompt(request));
         assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(prompt.as_mut().poll(cx).is_pending())).await);
         assert_eq!(fixture.model.calls.load(Ordering::SeqCst), calls_before);
@@ -365,6 +365,9 @@ async fn queued_plain_prompt_announces_start_before_the_first_model_output() {
         fixture.model.release.send(()).unwrap();
         let response = tokio::time::timeout(std::time::Duration::from_secs(3), prompt).await.unwrap().unwrap();
         assert_eq!(response.meta.as_ref().unwrap()["promptId"], "queued-plain");
+        let boundary = fixture.source.transcript_entries().unwrap().pop().unwrap();
+        assert_eq!(boundary.kind, aster_core::store::TranscriptEntryKind::TurnComplete);
+        assert_eq!(response.meta.as_ref().unwrap()["aster/turnBoundary"], boundary.entry_id);
         fixture.source.close().await;
         transport.abort();
     }).await;
