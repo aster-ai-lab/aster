@@ -1,6 +1,6 @@
 export const WORK_AGENT_PROPOSAL_PROTOCOL = 'aster-work-proposal/v1';
 
-const maximumProposalTargets = 200;
+export const maximumProposalTargets = 200;
 const maximumTargetSourceLength = 12_000;
 const maximumTargetManifestLength = 24_000;
 export const maximumReplacementLength = 20_000;
@@ -26,6 +26,14 @@ export interface WorkAgentProposalConflict {
 export interface WorkAgentProposalApplyResult {
   appliedTargetIds: string[];
   conflicts: WorkAgentProposalConflict[];
+}
+
+// A host can stage edits across mounted drafts before committing any of them.
+// The revision belongs to this live editor, never the file on disk.
+export interface WorkTextReview {
+  revision: unknown;
+  targets: WorkAgentProposalTarget[];
+  prepare: (changes: readonly WorkAgentProposalChange[]) => (() => void) | undefined;
 }
 
 export interface WorkAgentProposalRequest {
@@ -271,7 +279,8 @@ function parseProposalResponse(
 
 function proposalJsonCandidates(content: string): string[] {
   const candidates: string[] = [];
-  for (const match of content.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+  // Consume quoted JSON strings whole so embedded Markdown fences stay inside them.
+  for (const match of content.matchAll(/```(?:json)?\s*(\{(?:[^"`]|"(?:[^"\\]|\\.)*")*\})\s*```/gi)) {
     if (match[1]?.trim()) candidates.push(match[1].trim());
   }
   if (candidates.length) return candidates;

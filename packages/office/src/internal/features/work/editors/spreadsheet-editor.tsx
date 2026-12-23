@@ -1,3 +1,6 @@
+import { spreadsheetCellReference, spreadsheetCellSourceText } from '../work-spreadsheet-agent-context';
+import { reviewSections } from './text-review';
+import { maximumProposalTargets } from '../work-agent-proposal';
 import { DialogPresence } from '../../../design-system/primitives';
 import type { Hooks, Op, Selection } from '@fortune-sheet/core';
 import { Workbook, type WorkbookInstance } from '@fortune-sheet/react';
@@ -9,6 +12,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useId,
   useLayoutEffect,
   useMemo,
@@ -45,6 +49,7 @@ import type {
   WorkAgentAnchorRect,
   WorkAgentPresence,
   WorkEditorAgentRequest,
+  WorkSelectionTools,
   WorkSuggestionHighlightState,
 } from '../work-agent-request';
 import {
@@ -230,6 +235,7 @@ import {
 } from './work-office-chrome';
 
 export interface SpreadsheetEditorProps {
+  textReviewRef?: import('./text-review').TextReviewRef;
   autoFocus?: boolean;
   collaboration?: WorkOfficeCollaborationSession;
   content: WorkSpreadsheetContent;
@@ -242,6 +248,7 @@ export interface SpreadsheetEditorProps {
   fileActions?: readonly WorkOfficeFileAction[];
   onChange: (content: WorkSpreadsheetContent) => void;
   onDerivedChange?: (content: WorkSpreadsheetContent) => void;
+  renderSelectionTools?: WorkSelectionTools;
   onAgentRequest?: (request: WorkEditorAgentRequest) => void | Promise<void>;
 /**
  * Opt-in Aster virtual grid for Spreadsheet (`virtualGrid` / playground
@@ -340,7 +347,9 @@ function SpreadsheetEditorSurface({
   sortCustomListStore,
   fileActions,
   onChange,
+  textReviewRef,
   onDerivedChange,
+  renderSelectionTools,
   onAgentRequest,
   virtualGrid = false,
 }: SpreadsheetEditorSurfaceProps) {
@@ -527,6 +536,7 @@ function SpreadsheetEditorSurface({
   const [ribbonTab, setRibbonTab] = useState<SpreadsheetRibbonTabId>('home');
   const [panel, setPanel] = useState<SpreadsheetWorkbookPanelView | null>(null);
   const panelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [selectionSheet, setSelectionSheet] = useState<string>();
   const [selectionState, setSelectionState] =
     useState<SpreadsheetSelectionState | null>(null);
   const selectionStateRef = useRef<{
@@ -2138,6 +2148,39 @@ function SpreadsheetEditorSurface({
     command();
     focusSpreadsheetGrid(spreadsheetCanvasRef.current);
   };
+  useImperativeHandle(textReviewRef, () => () => {
+    if (preview || collaborationHistory) return;
+    const current = contentRef.current;
+    const sections = [];
+    let count = 0;
+    for (const sheet of current.sheets) {
+      if (!sheet.id || sheet.hide === 1 || !sheet.data) continue;
+      const targets = [];
+      for (let row = 0; row < sheet.data.length && count <= maximumProposalTargets; row++) {
+        const cells = sheet.data[row];
+        if (!cells || sheet.config?.rowhidden?.[row] === 0) continue;
+        for (let col = 0; col < cells.length && count <= maximumProposalTargets; col++) {
+          const cell = cells[col];
+          if (!cell || cell.f || sheet.config?.colhidden?.[col] === 0) continue;
+          const before = spreadsheetCellSourceText(cell);
+          if (!before.trim() || !canMutateSpreadsheetCellRange(sheet, { row: [row, row], column: [col, col] }) ||
+              spreadsheetFormulaRangesForSelection(sheet, { startRow: row, endRow: row, startColumn: col, endColumn: col }).length) continue;
+          const id = spreadsheetCellReference(row, col);
+          targets.push({ id, label: sheet.name + '!' + id, before });
+          count++;
+        }
+      }
+      sections.push({ key: sheet.id, targets });
+      if (count > maximumProposalTargets) break;
+    }
+    return reviewSections(current, sections, (draft, key, changes) => {
+      const outcome = applySpreadsheetAgentProposalChanges(draft, key, changes, {
+        formatNumber: formatSpreadsheetNumberValue,
+      });
+      if (!outcome.result.conflicts.length) return outcome.content;
+    }, (draft) => spreadsheetCommands.setSpreadsheetContent(draft));
+  });
+
   const buildSpreadsheetAgentItems = (
     agentSelection: WorkSpreadsheetAgentSelection,
     targetRange: SpreadsheetCommandRange,
@@ -2531,6 +2574,11 @@ function SpreadsheetEditorSurface({
       onCutCapture={(event) => handleSpreadsheetCopy(event, true)}
       onPasteCapture={handleSpreadsheetPaste}
     >
+      {!preview && onAgentRequest && selectionSheet && selectionState?.sheetId === selectionSheet && activeSelectionReference && renderSelectionTools?.({
+        format: 'excel',
+        label: activeSelectionReference,
+        run: triggerSpreadsheetRibbonAi,
+      })}
       {preview && (
         <WorkOfficePreviewBar
           ariaLabel={officeMessage(
@@ -2629,6 +2677,9 @@ function SpreadsheetEditorSurface({
       <div className="work-spreadsheet-workspace">
         <div
           ref={spreadsheetCanvasRef}
+          onPointerUpCapture={(event) => {
+            if (renderSelectionTools && event.button === 0) setSelectionSheet(activeSheetIdRef.current ?? undefined);
+          }}
           className="work-spreadsheet-canvas"
           data-virtual-grid={virtualGrid ? 'aster' : undefined}
           onFocusCapture={(event) =>
@@ -2643,6 +2694,8 @@ function SpreadsheetEditorSurface({
           }}
           onContextMenuCapture={openSpreadsheetContextMenu}
           onKeyDownCapture={(event) => {
+            if (renderSelectionTools && event.key.startsWith('Arrow') && !event.nativeEvent.isComposing)
+              setSelectionSheet(activeSheetIdRef.current ?? undefined);
             if (
               (event.metaKey || event.ctrlKey) &&
               !event.altKey &&

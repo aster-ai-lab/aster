@@ -132,6 +132,7 @@ export type {
   WorkAgentProposalConflict as AgentProposalConflict,
   WorkAgentProposalMessage as AgentProposalMessage,
   WorkAgentProposalRequest as AgentProposalRequest,
+  WorkTextReview as EditorTextReview,
   WorkAgentProposalStatus as AgentProposalStatus,
   WorkAgentProposalTarget as AgentProposalTarget,
 } from './internal/features/work/work-agent-proposal';
@@ -147,6 +148,7 @@ export type {
   WorkAgentAnchorRect as EditorAgentAnchorRect,
   WorkAgentPresence as EditorAgentPresence,
   WorkEditorAgentRequest as EditorAgentRequest,
+  WorkSelectionAction as EditorSelectionAction,
   WorkSuggestionHighlightState as SuggestionHighlightState,
 } from './internal/features/work/work-agent-request';
 export type {

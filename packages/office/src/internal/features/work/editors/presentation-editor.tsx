@@ -1,6 +1,8 @@
+import { reviewSections } from './text-review';
+import { maximumProposalTargets } from '../work-agent-proposal';
 import type { Editor } from '@tiptap/core';
 import { Sparkles } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { WorkOfficeCollaborationSession } from '../../../collaboration/office-collaboration';
 import type { WorkOfficeCollaborationFrameCaret } from '../../../collaboration/office-collaboration-frame-caret';
 import type { WorkOfficeCollaborationParticipant } from '../../../collaboration/office-collaboration-presence';
@@ -258,7 +260,9 @@ function PresentationEditingSurface({
   fileActions,
   kernelWasmUrl,
   onChange,
+  renderSelectionTools,
   onAgentRequest,
+  textReviewRef,
   onStartSlideshow,
 }: PresentationEditorSurfaceProps & { initialSlide: WorkSlide }) {
   const messages = useOfficeMessages();
@@ -1003,6 +1007,25 @@ function PresentationEditingSurface({
     onZoomOut: () => setZoom((current) => stepOfficeZoom(current, 'out')),
   });
 
+  useImperativeHandle(textReviewRef, () => () => {
+    if (preview || collaborationHistory || designMode !== 'slide' || activeTextEditor?.editor.isFocused) return;
+    const current = contentRef.current;
+    const sections = [];
+    let count = 0;
+    for (const slide of current.slides) {
+      const targets = presentationAgentProposalTargets(slide, null, messages)
+        .filter(target => target.before.trim())
+        .map(target => ({ ...target, label: slide.name + ' · ' + target.label }));
+      sections.push({ key: slide.id, targets });
+      count += targets.length;
+      if (count > maximumProposalTargets) break;
+    }
+    return reviewSections(current, sections, (draft, key, changes) => {
+      const outcome = applyPresentationAgentProposalChanges(draft, key, changes);
+      if (!outcome.result.conflicts.length) return outcome.content;
+    }, (draft) => presentationCommands.setPresentationContent(draft));
+  });
+
   const buildPresentationAgentItems = (targetContext: {
     slide: WorkSlide | null;
     slideId: string;
@@ -1307,7 +1330,7 @@ function PresentationEditingSurface({
     );
   };
 
-  const triggerPresentationAi = () => {
+  const triggerPresentationAi = (intent?: 'notes') => {
     if (!onAgentRequest || designMode !== 'slide') return false;
     const targetElement = toolbarSelectedElement;
     const slideIndex = content.slides.findIndex(
@@ -1329,7 +1352,7 @@ function PresentationEditingSurface({
       target: targetElement ? 'element' : 'slide',
     });
     const preferred =
-      items.find((item) => item.id === 'rewrite') ??
+      items.find((item) => item.id === (intent ?? 'rewrite')) ??
       items.find((item) => item.id === 'notes');
     if (!preferred) return false;
     void preferred.onSelect();
@@ -1361,6 +1384,12 @@ function PresentationEditingSurface({
         }
       }}
     >
+      {designMode === 'slide' && onAgentRequest && selectedElements.length === 1 &&
+        selectedElement?.text.trim() && renderSelectionTools?.({
+          format: 'pptx',
+          label: selectedElement.text.trim().slice(0, 64),
+          run: triggerPresentationAi,
+        })}
       <OfficeFileInput
         ref={imageInputRef}
         accept="image/*"

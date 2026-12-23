@@ -83,3 +83,21 @@ fn fallback_policy_preserves_transient_errors_and_redacts_hard_failures() {
         }
     }
 }
+
+#[test]
+fn explicit_quota_rejections_skip_backoff_without_matching_free_text() {
+    for body in [
+        r#"{"error":{"code":"insufficient_quota"}}"#,
+        r#"{"error":{"type":"billing_hard_limit_reached"}}"#,
+    ] {
+        assert!(NonRetryableLlmError::is_non_retryable_body(429, body));
+        assert!(!NonRetryableLlmError::is_non_retryable_body(503, body));
+    }
+    for body in [
+        r#"{"error":{"code":"rate_limit_exceeded","message":"insufficient_quota"}}"#,
+        "insufficient_quota",
+        "{}",
+    ] {
+        assert!(!NonRetryableLlmError::is_non_retryable_body(429, body));
+    }
+}

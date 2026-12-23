@@ -665,6 +665,7 @@
   display: flex;
   box-sizing: border-box;
   max-width: calc(100vw - 16px);
+  flex-wrap: wrap;
   min-height: 40px;
   align-items: center;
   gap: 2px;

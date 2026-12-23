@@ -1,3 +1,4 @@
+import type { WorkSelectionTools } from '../work-agent-request';
 import type { Editor, Extensions } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Selection, type Transaction } from '@tiptap/pm/state';
@@ -8,6 +9,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -86,6 +88,7 @@ import {
 export { markdownTaskCheckboxLabel };
 
 export interface MarkdownEditorProps {
+  textReviewRef?: import('./text-review').TextReviewRef;
   /** The host must initialize and synchronize this session before mounting. */
   collaboration?: WorkOfficeCollaborationSession;
   autoFocus?: boolean;
@@ -101,6 +104,7 @@ export interface MarkdownEditorProps {
   presentation?: 'document' | 'note' | 'workspace';
   saveStatus?: string;
   fileActions?: readonly WorkOfficeFileAction[];
+  renderSelectionTools?: WorkSelectionTools;
   getSelectionMenuItems?: WorkGetMarkdownSelectionMenuItems;
   onChange: (content: WorkMarkdownContent) => void;
   /** Cmd/Ctrl+S. The note host saves; the file menu stays optional. */
@@ -193,8 +197,10 @@ export function MarkdownEditor({
   preview,
   presentation = 'document',
   fileActions,
+  renderSelectionTools,
   getSelectionMenuItems,
   onChange,
+  textReviewRef,
   onReady,
   sourceSelection,
   onSave,
@@ -779,6 +785,25 @@ export function MarkdownEditor({
     [collaborative, recordSourceHistory, requestSourceSelection, updateSource],
   );
 
+  useImperativeHandle(textReviewRef, () => () => {
+    const before = sourceMarkdownRef.current;
+    if (readOnly || collaborative || viewMode === 'visual' || !before.trim()) return;
+    return {
+      revision: before,
+      targets: [{ id: 'source', label: 'Markdown', before }],
+      prepare(changes) {
+        const change = changes[0];
+        if (changes.length !== 1 || change?.id !== 'source' || change.before !== before) return;
+        const edit = replaceMarkdownSourceSelection(
+          before,
+          { start: 0, end: before.length, direction: 'none' },
+          change.after,
+        );
+        return () => applySourceEdit(edit);
+      },
+    };
+  });
+
   const changeSource = useCallback(
     (
       markdown: string,
@@ -1354,6 +1379,7 @@ export function MarkdownEditor({
     return {
       label,
       title: primary ? primary.label : label,
+      selectedText: currentSnapshot?.selection.text,
       disabled: !primary || Boolean(primary.disabled),
       onSelect: () => {
         if (!currentSnapshot || !primary || primary.disabled) return;
@@ -1368,6 +1394,7 @@ export function MarkdownEditor({
     };
   };
 
+  const selectionAction = resolveToolbarSelectionAction();
   return (
     <section
       ref={markdownRootRef}
@@ -1375,6 +1402,11 @@ export function MarkdownEditor({
       data-markdown-view={viewMode}
       style={editorStyle}
     >
+      {selectionAction?.selectedText && !selectionAction.disabled && renderSelectionTools?.({
+        format: 'markdown',
+        label: selectionAction.selectedText.slice(0, 64),
+        run: selectionAction.onSelect,
+      })}
       <MarkdownToolbar
         editor={editor}
         fileActions={fileActions}
@@ -1383,7 +1415,7 @@ export function MarkdownEditor({
         canSourceUndo={canUndoMarkdown}
         viewMode={viewMode}
         compactModes={presentation === 'note'}
-        selectionAction={resolveToolbarSelectionAction()}
+        selectionAction={selectionAction}
         modes={
           presentation === 'note'
             ? ['visual', 'split', 'source']

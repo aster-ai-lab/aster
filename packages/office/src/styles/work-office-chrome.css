@@ -72,12 +72,13 @@
   align-items: stretch;
 }
 
-.work-office-ribbon-tabs {
+.work-office-ribbon-tabs.ds-tabs.line {
   --ds-tabs-accent: var(--work-office-accent);
 
   min-width: 0;
   height: 36px;
   flex: 1;
+  gap: 2px;
   padding: 0 10px 0 12px;
   overflow-x: auto;
   border-bottom: 0;
@@ -88,9 +89,10 @@
   display: none;
 }
 
-.work-office-ribbon-tabs > button {
+.work-office-ribbon-tabs.ds-tabs.line > button {
   flex: 0 0 auto;
-  padding: 0 12px;
+  align-self: center;
+  padding-inline: 9px;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 400;
@@ -1259,10 +1261,6 @@ button.work-office-collaboration-participant:focus-visible
 }
 
 @media (max-width: 900px) {
-  .work-office-ribbon-tabs > button {
-    padding-inline: 9px;
-  }
-
   .work-office-ribbon-tabs .ds-tabs-label.has-compact {
     display: none;
   }

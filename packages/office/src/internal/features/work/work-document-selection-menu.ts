@@ -251,30 +251,10 @@ export function createWorkDocumentSelectionAction(
     root.contentEditable = 'false';
     root.setAttribute('aria-hidden', 'true');
 
-    const line = document.createElement('span');
-    line.className = 'office-agent-caret-line';
-    root.appendChild(line);
-
-    const flag = document.createElement('span');
-    flag.className = 'office-agent-caret-flag';
-
-    const dot = document.createElement('span');
-    dot.className = 'office-agent-caret-dot';
-    flag.appendChild(dot);
-
-    const actor = document.createElement('span');
-    actor.className = 'office-agent-caret-actor';
-    actor.textContent = presence?.actorLabel?.trim() || 'Aster';
-    flag.appendChild(actor);
-
-    if (presence?.statusText?.trim()) {
-      const status = document.createElement('span');
-      status.className = 'office-agent-caret-status';
-      status.textContent = presence.statusText.trim();
-      flag.appendChild(status);
-    }
-
-    root.appendChild(flag);
+    // Keep collaborator labels out of the editable paragraph and clipboard.
+    root.dataset.display = [presence?.actorLabel, presence?.statusText]
+      .filter(Boolean)
+      .join(' · ');
     return root;
   };
 
@@ -314,7 +294,7 @@ export function createWorkDocumentSelectionAction(
               span.className = 'office-suggestion-inline-ins';
               span.contentEditable = 'false';
               span.setAttribute('aria-hidden', 'true');
-              span.textContent = previewText;
+              span.dataset.display = previewText;
               return span;
             },
             { side: 1, key: `inline-ins:${previewText}` },

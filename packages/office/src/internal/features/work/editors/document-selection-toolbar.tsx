@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { officeFloatingPortalRoot } from '../../../design-system/primitives/overlay/portal-root';
 import { officeMessage } from '../../../i18n/office-locale';
 import type { WorkDocumentLayoutFont } from '../work-document-fonts';
+import type { WorkSelectionTools } from '../work-agent-request';
 import { selectionToolbarPluginKey, type WorkDocumentSelectionMenuItem } from '../work-document-selection-menu';
 import { documentSelectionMenuIcon } from './document-editor-support';
 import { documentCommandLabel } from './document-command-i18n';
@@ -40,6 +41,7 @@ const bubbleMenuOptions = {
 export function DocumentSelectionToolbar({
   editor,
   primaryAction,
+  renderSelectionTools,
   onPrimaryAction,
   canInsertComment,
   layoutFonts = [],
@@ -48,6 +50,7 @@ export function DocumentSelectionToolbar({
 }: {
   editor: Editor;
   primaryAction?: WorkDocumentSelectionMenuItem;
+  renderSelectionTools?: WorkSelectionTools;
   onPrimaryAction: () => void;
   canInsertComment: boolean;
   layoutFonts?: readonly WorkDocumentLayoutFont[];
@@ -62,6 +65,10 @@ export function DocumentSelectionToolbar({
     messages,
   );
   const fontSizeValue = documentFontSizeValue(editor);
+  const { from, to } = editor.state.selection;
+  const label = renderSelectionTools && from !== to
+    ? editor.state.doc.textBetween(from, Math.min(to, from + 64), ' ').trim()
+    : '';
 
   useEffect(() => {
     const hideOutsideInteraction = (event: FocusEvent | PointerEvent) => {
@@ -135,6 +142,11 @@ export function DocumentSelectionToolbar({
                   {primaryAction.label}
                 </span>
               </SelectionToolbarButton>
+              {label && !primaryAction.disabled && renderSelectionTools?.({
+                label,
+                format: 'word',
+                run: onPrimaryAction,
+              })}
               <span
                 className="work-document-selection-divider"
                 aria-hidden="true"

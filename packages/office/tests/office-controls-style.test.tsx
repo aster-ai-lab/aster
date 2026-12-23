@@ -171,6 +171,8 @@ describe('Office shared design roles', () => {
       const plate = tab.querySelector<HTMLElement>('[data-slot="selection-highlight"]')!
       expect(getComputedStyle(plate).backgroundColor).toBe('#f2f3f5');
       expect(getComputedStyle(tab).fontSize).toBe('13px');
+      expect(getComputedStyle(tab).getPropertyValue('padding-inline')).toBe('9px');
+      expect(getComputedStyle(tab.parentElement!).gap).toBe('2px');
       expect(getComputedStyle(tab).fontWeight).toBe('500');
     }
     for (const number of document.querySelectorAll<HTMLElement>('.work-office-number-field')) {

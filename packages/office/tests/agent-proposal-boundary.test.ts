@@ -156,3 +156,29 @@ test('rejects every pair of matching proposal blocks regardless of order', () =>
     }
   }
 });
+
+test('Markdown fences inside a JSON string preserve a single review and cannot hide duplicates', () => {
+  const request = createWorkAgentProposalRequest({
+    title: 'Review',
+    description: '',
+    targets: [{ id: 'md', label: 'Markdown', before: 'Original' }],
+    apply: () => { throw new Error('no changes to apply'); },
+  });
+  const after = 'A "sample"\n```js\nconst value = {};\n```';
+  const json = JSON.stringify({
+    protocol: WORK_AGENT_PROPOSAL_PROTOCOL,
+    requestId: request.id,
+    changes: [{ targetId: 'md', after }],
+  });
+  const fenced = ['```json', json, '```'].join('\n');
+  const status = (content: string) => workAgentProposalStatus([
+    { role: 'user', content: request.id },
+    { role: 'assistant', content },
+  ], request);
+  for (const content of [json, fenced]) {
+    const result = status(content);
+    expect(result.state).toBe('ready');
+    if (result.state === 'ready') expect(result.proposal.changes[0]?.after).toBe(after);
+  }
+  expect(status(fenced + '\n' + fenced).state).toBe('invalid');
+});

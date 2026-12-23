@@ -210,10 +210,21 @@ impl NonRetryableLlmError {
         self.recovery == LlmErrorRecoveryKind::TokenizationFailure
     }
 
-    /// True when the error body matches a known deterministic prompt defect
-    /// (tokenization failure or context overflow) that must bypass HTTP
-    /// status retries (such as HTTP 500) and enter structured recovery.
+    /// Deterministic prompt errors and explicit billing limits cannot recover through backoff.
     pub fn is_non_retryable_body(status: u16, body: &str) -> bool {
+        if status == 429 {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+                let error = &value["error"];
+                if ["code", "type"].iter().any(|key| {
+                    matches!(
+                        error[*key].as_str(),
+                        Some("insufficient_quota" | "billing_hard_limit_reached")
+                    )
+                }) {
+                    return true;
+                }
+            }
+        }
         is_tokenization_failure(status, body) || is_context_length_exceeded(status, body)
     }
 }

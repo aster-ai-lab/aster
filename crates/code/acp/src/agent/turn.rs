@@ -860,15 +860,23 @@ impl AsterCodeAgent {
                 )
             } else {
                 if let Some(id) = run_id {
-                    if let Some(status) = session.run_provider_rejection(&id).await {
+                    let failure = if let Some(status) = session.run_provider_rejection(&id).await {
+                        Some(("provider_request_rejected", status))
+                    } else {
+                        session
+                            .run_provider_failure(&id)
+                            .await
+                            .map(|failure| ("provider_unavailable", failure.status_code()))
+                    };
+                    if let Some((kind, status)) = failure {
                         return (
                             Err(acp::Error::internal_error().data(serde_json::json!({
-                                "code": "provider_request_rejected",
-                                "error_kind": "provider_request_rejected",
+                                "code": kind,
+                                "error_kind": kind,
                                 "http_status": status,
                                 "phase": "model_request",
                                 "retryable": false,
-                                "message": message,
+                                "message": format!("Model request failed (HTTP {status})."),
                             }))),
                             Some(turn_permit),
                         );

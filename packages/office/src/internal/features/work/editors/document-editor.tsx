@@ -1,6 +1,8 @@
 import { DialogPresence } from '../../../design-system/primitives';
 import type { Editor, Extensions } from '@tiptap/core';
 import Placeholder from '@tiptap/extension-placeholder';
+import { closeHistory } from '@tiptap/pm/history';
+import { maximumProposalTargets } from '../work-agent-proposal';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
@@ -9,6 +11,7 @@ import {
   type FocusEvent,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -30,7 +33,7 @@ import {
   workspaceContextMenuPosition,
 } from '../../workspace/components/workspace-context-menu';
 import { WorkEditorLoadingState } from '../components/work-editor-loading-state';
-import type { WorkEditorAgentRequest } from '../work-agent-request';
+import type { WorkEditorAgentRequest, WorkSelectionTools } from '../work-agent-request';
 import {
   collectDocumentChanges,
   type WorkDocumentChangeKind,
@@ -180,6 +183,7 @@ import {
 } from './work-office-chrome';
 
 export interface DocumentEditorProps {
+  textReviewRef?: import('./text-review').TextReviewRef;
   artifactId?: string;
   autoFocus?: boolean;
   collaboration?: WorkOfficeCollaborationSession;
@@ -194,6 +198,7 @@ export interface DocumentEditorProps {
   layoutFonts?: readonly WorkDocumentLayoutFont[];
   fileActions?: readonly WorkOfficeFileAction[];
   getSelectionMenuItems?: WorkGetDocumentSelectionMenuItems;
+  renderSelectionTools?: WorkSelectionTools;
   selectionToolbarAction?: WorkDocumentSelectionMenuItem;
   /**
    * Host-owned mail-merge data source for MERGEFIELD preview. Typed object
@@ -379,12 +384,14 @@ function DocumentEditorSurface({
   layoutFonts = EMPTY_DOCUMENT_LAYOUT_FONTS,
   fileActions,
   getSelectionMenuItems,
+  renderSelectionTools,
   selectionToolbarAction,
   mailMergeSource = null,
   onMailMergeSourceChange,
   defaultCommentsOpen = false,
   hideCommentsPanel = false,
   onChange,
+  textReviewRef,
   onEditorReady,
   onAgentRequest,
   onReviewConflict,
@@ -1322,6 +1329,42 @@ function DocumentEditorSurface({
       editor.off('mount', applySpellcheckState);
     };
   }, [editor, spellcheckEnabled]);
+
+  useImperativeHandle(textReviewRef, () => () => {
+    if (!editor || editor.isDestroyed || !canEditDocument || !editor.isEditable ||
+        composition.isBlocking(editor) || trackChangesRef.current) return;
+    const doc = editor.state.doc;
+    const ranges = new Map<string, { from: number; run: ProseMirrorNode }>();
+    doc.descendants((node, pos) => {
+      if (ranges.size > maximumProposalTargets) return false;
+      if (node.type.name !== 'paragraph') return;
+      const run = node.firstChild;
+      if (node.childCount === 1 && run?.isText && run.text?.trim() &&
+          run.marks.every(mark => ['textStyle', 'bold', 'italic', 'underline', 'strike'].includes(mark.type.name))) {
+        ranges.set(String(ranges.size + 1), { from: pos + 1, run });
+      }
+      return false;
+    });
+    return {
+      revision: doc,
+      targets: Array.from(ranges, ([id, { run }]) => ({ id, before: run.textContent, label: '¶ ' + id })),
+      prepare(changes) {
+        const tr = closeHistory(editor.state.tr);
+        for (const change of changes) {
+          const range = ranges.get(change.id);
+          if (!range || range.run.text !== change.before || /[\r\n]/.test(change.after)) return;
+          const start = tr.mapping.map(range.from);
+          const end = start + range.run.nodeSize;
+          if (change.after) tr.replaceWith(start, end, editor.state.schema.text(change.after, range.run.marks));
+          else tr.delete(start, end);
+        }
+        return () => {
+          editor.view.dispatch(tr);
+          editor.view.dispatch(closeHistory(editor.state.tr));
+        };
+      },
+    };
+  });
 
   const section = editor ? activeDocumentSection(editor) : null;
   const currentContent = contentRef.current;
@@ -2261,6 +2304,7 @@ function DocumentEditorSurface({
                     {!preview && (canEditDocument || canCommentDocument) && (
                       <DocumentSelectionToolbar
                         editor={editor}
+                        renderSelectionTools={renderSelectionTools}
                         primaryAction={canEditDocument ? selectionToolbarAction : undefined}
                         onPrimaryAction={() => {
                           if (!canEditDocument || !selectionToolbarAction || selectionToolbarAction.disabled) return;

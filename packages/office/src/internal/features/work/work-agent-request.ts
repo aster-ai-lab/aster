@@ -1,4 +1,14 @@
+import type { ReactNode } from 'react';
 import type { WorkAgentProposalRequest } from './work-agent-proposal';
+
+/** Provides a short live selection label and the same action as the editor menu. */
+export interface WorkSelectionAction {
+  label: string;
+  format: 'word' | 'markdown' | 'excel' | 'pptx';
+  run: (intent?: 'notes') => void;
+}
+
+export type WorkSelectionTools = (action: WorkSelectionAction) => ReactNode;
 
 export type WorkSuggestionHighlightState = 'idle' | 'pending' | 'reviewing' | 'conflict';
 

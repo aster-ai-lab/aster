@@ -530,7 +530,7 @@ function normalizeCellText(value: string): string {
   return value.replace(/\r?\n/g, ' ').replace(/\t/g, ' ').trim();
 }
 
-function spreadsheetCellReference(row: number, column: number): string {
+export function spreadsheetCellReference(row: number, column: number): string {
   let value = column + 1;
   let label = '';
   while (value > 0) {

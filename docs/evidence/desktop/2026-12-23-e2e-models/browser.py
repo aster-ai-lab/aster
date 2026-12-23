@@ -30,6 +30,21 @@ class Relay(BaseHTTPRequestHandler):
             if "hold-current" in json.dumps(data["messages"][-1]):
                 self.server.busy.set()
                 assert self.server.release.wait(45)
+        if data["model"] == "previous" and getattr(self.server, "reject", None):
+            temporary = getattr(self.server, "temporary", False)
+            code = "rate_limit_exceeded" if temporary else (
+                "insufficient_quota" if self.server.reject in (402, 429) else "request_failed"
+            )
+            body = json.dumps({"error": {"code": code, "message": "private-fixture"}}).encode()
+            self.send_response(self.server.reject)
+            if temporary:
+                self.server.reject = None
+            self.send_header("Retry-After", "0.05")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         answer = {"role": "assistant", "content": "answer-" + str(len(self.server.calls))}
         if stream:
             chunks = []
@@ -89,7 +104,7 @@ def setup(home):
 
 
 @contextmanager
-def desktop(browser, home, work, path):
+def desktop(browser, home, work, path, notice=None):
     fixture = home / "fixture"
     env = {
         "PATH": f"{ACP.parent}:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home),
@@ -106,6 +121,15 @@ def desktop(browser, home, work, path):
             assert link.hostname in {"127.0.0.1", "localhost"}
             origin = f"{link.scheme}://{link.netloc}"
             page = context.new_page()
+            if notice is not None:
+                # Simulate a legacy notice at the renderer boundary only.
+                def inject(ws):
+                    server = ws.connect_to_server()
+                    original = "Payment required (HTTP 402). Check your balance or switch models."
+                    server.on_message(lambda frame: ws.send(
+                        frame.replace(original, notice) if isinstance(frame, str) else frame
+                    ))
+                page.route_web_socket("**/api/ws", inject)
             page.goto(origin + path + "#" + link.fragment)
             yield page, origin
         except Exception:
@@ -410,10 +434,102 @@ def queue_case(browser, home, relay, revoke):
         print("queue passed", flush=True)
 
 
+def rejection_case(browser, home, relay, status):
+    work = setup(home)
+    configure(home, relay.server_port, True)
+    relay.reject = status
+    new = "/new?" + urlencode({"project": str(work), "agent": "aster", "lang": "en"})
+    with desktop(browser, home, work, new) as (page, _):
+        composer(page).fill("hold-current")
+        button(page, "Send").click()
+        try:
+            assert relay.busy.wait(15)
+            composer(page).fill("queued-followup")
+            button(page, "Send").click()
+            expect(button(page, "Pause queue")).to_be_visible()
+        finally:
+            relay.release.set()
+        expect(page.locator("body")).to_contain_text(f"HTTP {status}")
+        expect(page.locator("body")).not_to_contain_text("JSON-RPC error")
+        expect(page.locator("body")).not_to_contain_text("private-fixture")
+        expect(button(page, "Resume queue")).to_be_visible()
+        thread = composer(page).get_attribute("data-composer")
+        page.reload()
+        expect(button(page, "Resume queue")).to_be_visible()
+        button(page, "Model").click()
+        page.locator('button[role="option"][title="mock/flash"]').click()
+        expect(button(page, "Model")).to_have_attribute("aria-description",
+            "mock/flash\nCredentials from configuration · 127.0.0.1\nLast loaded model details. Reload models after changing settings.")
+        attempts = 11 if status == 503 else 1
+        assert [m for m, _ in relay.calls] == ["previous"] * attempts
+        assert all("queued-followup" not in body for _, body in relay.calls)
+        button(page, "Resume queue").click()
+        expect(page.get_by_text(f"answer-{attempts + 2}", exact=True)).to_be_visible()
+        assert composer(page).get_attribute("data-composer") == thread
+        assert [m for m, _ in relay.calls[attempts:]] == ["flash", "flash"]
+        assert "hold-current" in relay.calls[-2][1] and "queued-followup" not in relay.calls[-2][1]
+        assert "queued-followup" in relay.calls[-1][1]
+        print("rejection recovery passed", status, flush=True)
+
+
+def transient_case(browser, home, relay, status):
+    work = setup(home)
+    configure(home, relay.server_port, True)
+    relay.reject = status
+    relay.temporary = True
+    new = "/new?" + urlencode({"project": str(work), "agent": "aster", "lang": "en"})
+    with desktop(browser, home, work, new) as (page, _):
+        composer(page).fill("transient-test")
+        button(page, "Send").click()
+        expect(page.get_by_text("answer-2", exact=True)).to_be_visible()
+        expect(button(page, "Resume queue")).to_have_count(0)
+        assert [m for m, _ in relay.calls] == ["previous", "previous"]
+        assert relay.calls[0][1] == relay.calls[1][1]
+        print("temporary failure recovered on the selected model", status, flush=True)
+
+
+def single_retry_case(browser, home, relay, notice=None):
+    work = setup(home)
+    configure(home, relay.server_port, True)
+    relay.reject = 402
+    new = "/new?" + urlencode({"project": str(work), "agent": "aster", "lang": "zh"})
+    with desktop(browser, home, work, new, notice) as (page, _):
+        composer(page).fill("single-prompt")
+        button(page, "发送").click()
+        if notice is None:
+            expect(page.locator("body")).to_contain_text("请检查余额")
+        else:
+            expect(page.locator("body")).to_contain_text("暂时无法确定原因")
+            expect(page.locator("body")).not_to_contain_text("private-fixture")
+            if notice == "EPIPE":
+                diagnostic = page.locator("details").filter(has_text="EPIPE")
+                expect(diagnostic).to_have_count(1)
+                assert "EPIPE" not in page.locator("body").inner_text()
+                page.get_by_text("技术详情", exact=True).click()
+                assert "EPIPE" in page.locator("body").inner_text()
+        expect(button(page, "继续发送")).to_be_visible()
+        composer(page).fill("separate draft")
+        button(page, "模型").click()
+        page.locator('button[role="option"][title="mock/flash"]').click()
+        expect(button(page, "模型")).to_have_attribute("aria-description",
+            "mock/flash\n配置提供的凭据 · 127.0.0.1\n以下为上次加载的模型信息。更改设置后请重新加载模型。")
+        assert len(relay.calls) == 1
+        button(page, "继续发送").click()
+        expect(page.get_by_text("answer-2", exact=True)).to_be_visible()
+        expect(composer(page)).to_have_value("separate draft")
+        assert [m for m, _ in relay.calls] == ["previous", "flash"]
+        assert "single-prompt" in relay.calls[-1][1] and "separate draft" not in relay.calls[-1][1]
+        print("single prompt retry passed", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--queue", choices=["control", "revoke"])
     parser.add_argument("--app", choices=["desktop", "work"], default="desktop")
+    parser.add_argument("--reject", type=int, choices=[400, 401, 402, 403, 404, 413, 422, 429, 503])
+    parser.add_argument("--notice", choices=["empty", "protocol", "diagnostic"])
+    parser.add_argument("--single-retry", action="store_true")
+    parser.add_argument("--transient", type=int, choices=[429, 503])
     args = parser.parse_args()
     CLIENT = Path("apps", args.app, "target/debug/aster-client").resolve(strict=True)
     if args.app == "work":
@@ -429,7 +545,17 @@ if __name__ == "__main__":
         with sync_playwright() as pw:
             chromium = pw.chromium.launch(headless=True)
             print("Chromium", chromium.version)
-            if args.queue:
+            if args.transient:
+                transient_case(chromium, Path(root).resolve(), endpoint, args.transient)
+            elif args.notice:
+                notice = {"empty": "", "protocol": "JSON-RPC error -32603: Internal error (private-fixture)",
+                          "diagnostic": "EPIPE"}[args.notice]
+                single_retry_case(chromium, Path(root).resolve(), endpoint, notice)
+            elif args.single_retry:
+                single_retry_case(chromium, Path(root).resolve(), endpoint)
+            elif args.reject:
+                rejection_case(chromium, Path(root).resolve(), endpoint, args.reject)
+            elif args.queue:
                 queue_case(chromium, Path(root).resolve(), endpoint, args.queue == "revoke")
             else:
                 run(chromium, Path(root).resolve(), endpoint)

@@ -250,24 +250,22 @@ export function PresentationWorkspace({
       for (const element of elements) {
         const id = element.dataset.slideElementId;
         if (!id) continue;
-        const box = element.getBoundingClientRect();
-        if (box.width <= 0 || box.height <= 0) continue;
         const preview = element.querySelector<HTMLElement>(
           '[data-slide-text-preview="true"]',
         );
         if (!preview) continue;
-        const contentBox = preview.getBoundingClientRect();
-        const innerBox =
-          preview.firstElementChild?.getBoundingClientRect() ?? contentBox;
+        const frame = preview.getBoundingClientRect();
+        if (frame.width <= 0 || frame.height <= 0 || !preview.textContent) continue;
+        // Scroll extents include padding, selection handles and the warning itself.
+        // Only the rendered text can overflow the slide's text frame.
+        const range = preview.ownerDocument.createRange();
+        range.selectNodeContents(preview);
+        const text = range.getBoundingClientRect();
         if (
-          contentBox.height > box.height + 2 ||
-          contentBox.width > box.width + 2 ||
-          innerBox.height > box.height + 2 ||
-          innerBox.width > box.width + 2 ||
-          preview.scrollHeight > preview.clientHeight + 2 ||
-          preview.scrollWidth > preview.clientWidth + 2 ||
-          element.scrollHeight > element.clientHeight + 2 ||
-          element.scrollWidth > element.clientWidth + 2
+          text.top < frame.top - 2 ||
+          text.bottom > frame.bottom + 2 ||
+          text.left < frame.left - 2 ||
+          text.right > frame.right + 2
         ) {
           next.add(id);
         }
