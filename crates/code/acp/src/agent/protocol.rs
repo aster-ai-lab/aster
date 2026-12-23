@@ -110,6 +110,8 @@ impl acp::Agent for AsterCodeAgent {
                 serde_json::json!({
                     "grokShell": false,
                     "asterCode": true,
+                    "sessionModelSelection": true,
+                    "sessionResumeModelSelection": true,
                     "agentVersion": env!("CARGO_PKG_VERSION"),
                     "currentWorkingDirectory": cwd,
                     "modelState": model_state,

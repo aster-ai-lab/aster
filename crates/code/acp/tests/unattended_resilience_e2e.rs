@@ -1,10 +1,11 @@
-//! Real `aster-acp --unattended` stdio end-to-end tests for Issues #404 & #405:
+//! Real `aster-acp` stdio end-to-end tests for provider and storage resilience:
 //! 1. Unattended state root is isolated from `/tmp/aster-acp-*` cleanup globs.
 //! 2. Deleting the active unattended state root mid-run fails closed with a
 //!    typed terminal outcome (`fact_store_unavailable`), structured JSON-RPC
 //!    error (-32042), non-empty diagnostics, and `terminalEvent=true`.
 //! 3. Streaming malformed tool names (empty and >1024 bytes) recover cleanly in
 //!    an unattended ACP run instead of aborting.
+//! 4. Thinking-only Messages clients retain automatic tools during JSON repair.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -17,13 +18,17 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
-struct ScriptedOpenAiGateway {
+struct ScriptedGateway {
     base_url: String,
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
-impl ScriptedOpenAiGateway {
+impl ScriptedGateway {
     async fn start(responses: Vec<String>) -> Self {
+        Self::with_status("200 OK", responses).await
+    }
+
+    async fn with_status(status: &'static str, responses: Vec<String>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
@@ -44,8 +49,13 @@ impl ScriptedOpenAiGateway {
                         .unwrap()
                         .pop_front()
                         .unwrap_or_else(|| sse_text_response("unexpected-extra-round"));
+                    let content_type = if payload.starts_with('{') {
+                        "application/json"
+                    } else {
+                        "text/event-stream"
+                    };
                     let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         payload.len()
                     );
                     let _ = stream.write_all(header.as_bytes()).await;
@@ -161,27 +171,33 @@ fn sse_text_response(text: &str) -> String {
     format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n")
 }
 
-struct UnattendedAgent {
+struct AcpAgent {
     child: Child,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
     seen: Vec<Value>,
 }
 
-impl UnattendedAgent {
+impl AcpAgent {
     fn launch(home: &Path, workspace: &Path, config: &Path, result_file: &Path) -> Self {
+        Self::start(home, workspace, config, Some(result_file))
+    }
+
+    fn start(home: &Path, workspace: &Path, config: &Path, result_file: Option<&Path>) -> Self {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_aster-acp"));
         let tmp = home.join("tmp");
         std::fs::create_dir_all(&tmp).unwrap();
+        if let Some(result_file) = result_file {
+            cmd.arg("--unattended")
+                .arg("--no-goal-continuation")
+                .arg("--engineering-policy")
+                .arg("none")
+                .arg("--max-execution-ms")
+                .arg("30000")
+                .arg("--result-file")
+                .arg(result_file);
+        }
         cmd.current_dir(workspace)
-            .arg("--unattended")
-            .arg("--no-goal-continuation")
-            .arg("--engineering-policy")
-            .arg("none")
-            .arg("--max-execution-ms")
-            .arg("30000")
-            .arg("--result-file")
-            .arg(result_file)
             .arg("--cwd")
             .arg(workspace)
             .arg("--config")
@@ -279,7 +295,7 @@ async fn unattended_state_root_survives_tmp_aster_acp_glob_cleanup() {
     std::fs::write(workspace.join("note.txt"), "state-root-intact\n").unwrap();
     let result_file = root.path().join("aster.result.json");
 
-    let gateway = ScriptedOpenAiGateway::start(vec![
+    let gateway = ScriptedGateway::start(vec![
         sse_tool_calls(&[(
             "call_cleanup",
             "bash",
@@ -291,7 +307,7 @@ async fn unattended_state_root_survives_tmp_aster_acp_glob_cleanup() {
     let config = root.path().join("config.acl");
     write_config(&config, &gateway.base_url);
 
-    let mut agent = UnattendedAgent::launch(&home, &workspace, &config, &result_file);
+    let mut agent = AcpAgent::launch(&home, &workspace, &config, &result_file);
     let init = agent
         .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}))
         .await;
@@ -347,7 +363,7 @@ async fn unattended_fact_store_deletion_fails_closed_with_typed_terminal_outcome
         state_parent.strip_prefix(&home).unwrap().display()
     );
     let delete_args = json!({ "command": delete_cmd }).to_string();
-    let gateway = ScriptedOpenAiGateway::start(vec![
+    let gateway = ScriptedGateway::start(vec![
         sse_tool_calls(&[("call_delete_store", "bash", &delete_args)]),
         sse_text_response("MUST_NEVER_BE_REACHED"),
     ])
@@ -355,7 +371,7 @@ async fn unattended_fact_store_deletion_fails_closed_with_typed_terminal_outcome
     let config = root.path().join("config.acl");
     write_config(&config, &gateway.base_url);
 
-    let mut agent = UnattendedAgent::launch(&home, &workspace, &config, &result_file);
+    let mut agent = AcpAgent::launch(&home, &workspace, &config, &result_file);
     let _ = agent
         .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}))
         .await;
@@ -438,7 +454,7 @@ async fn unattended_acp_recovers_from_streaming_malformed_tool_names() {
     let result_file = root.path().join("aster.result.json");
     let huge_name = format!("raw_garbage_name_{}", "M".repeat(2048));
 
-    let gateway = ScriptedOpenAiGateway::start(vec![
+    let gateway = ScriptedGateway::start(vec![
         sse_tool_calls(&[
             ("call_bad_empty", "", "{}"),
             ("call_bad_huge", &huge_name, "{}"),
@@ -450,7 +466,7 @@ async fn unattended_acp_recovers_from_streaming_malformed_tool_names() {
     let config = root.path().join("config.acl");
     write_config(&config, &gateway.base_url);
 
-    let mut agent = UnattendedAgent::launch(&home, &workspace, &config, &result_file);
+    let mut agent = AcpAgent::launch(&home, &workspace, &config, &result_file);
     let _ = agent
         .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}))
         .await;
@@ -487,4 +503,177 @@ async fn unattended_acp_recovers_from_streaming_malformed_tool_names() {
 
     agent.child.kill().await.unwrap();
     let _ = agent.child.wait().await;
+}
+
+fn messages_sse(call: Option<(&str, &str)>, output: &str) -> String {
+    let (block, delta, stop) = match call {
+        Some((id, name)) => (
+            json!({"type":"tool_use","id":id,"name":name,"input":{}}),
+            json!({"type":"input_json_delta","partial_json":output}),
+            "tool_use",
+        ),
+        None => (
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":output}),
+            "end_turn",
+        ),
+    };
+    [
+        json!({"type":"message_start","message":{"id":"msg","model":"k3.1-pro","usage":{"input_tokens":5,"output_tokens":0}}}),
+        json!({"type":"content_block_start","index":0,"content_block":block}),
+        json!({"type":"content_block_delta","index":0,"delta":delta}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":stop},"usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"})
+    ].into_iter().map(|event| format!("event: {}\ndata: {event}\n\n",event["type"].as_str().unwrap())).collect()
+}
+
+#[tokio::test]
+async fn kimi_thinking_allows_real_tools_and_nested_structured_repair() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("check.txt"), "fixture-reading-27").unwrap();
+    let reply = |object: Value| {
+        json!({
+            "type":"message", "role":"assistant", "model":"k3.1-pro", "id":"nested",
+            "content":[{"type":"text","text":object.to_string()}],
+            "stop_reason":"end_turn", "usage":{"input_tokens":5,"output_tokens":3}
+        })
+        .to_string()
+    };
+    let generate = json!({
+        "prompt": "Return the measurement",
+        "schema": {
+            "type": "object",
+            "required": ["measurement"],
+            "properties": {"measurement": {"type": "integer"}}
+        },
+        "mode": "tool",
+        "max_repair_attempts": 1
+    });
+    let gateway = ScriptedGateway::start(vec![
+        messages_sse(
+            Some(("plan1", "update_plan")),
+            r#"{"plan":[{"step":"Read fixture","status":"in_progress"}]}"#,
+        ),
+        messages_sse(Some(("read1", "read")), r#"{"file_path":"check.txt"}"#),
+        messages_sse(Some(("object1", "generate_object")), &generate.to_string()),
+        reply(json!({"measurement":"invalid"})),
+        reply(json!({"measurement":27})),
+        reply(json!({"intent":"Explore"})),
+        messages_sse(None, "The measurement is 27."),
+    ])
+    .await;
+    let (agent, prompt) = kimi_prompt(root.path(), &home, &workspace, &gateway).await;
+    assert_eq!(prompt["result"]["stopReason"], "end_turn", "{prompt}");
+    assert!(agent
+        .seen
+        .iter()
+        .any(|event| event["params"]["update"]["content"]["text"] == "The measurement is 27."));
+    let requests = gateway.requests.lock().unwrap();
+    assert_eq!(requests.len(), 7);
+    for (round, body) in requests.iter().enumerate() {
+        assert_eq!(body["model"], "k3.1-pro");
+        assert_eq!(
+            body["stream"].as_bool().unwrap_or(false),
+            !matches!(round, 3..=5)
+        );
+        assert_ne!(body["thinking"]["type"], "disabled");
+        assert!(body.get("tool_choice").is_none());
+    }
+    for body in &requests[3..5] {
+        assert!(body.get("tools").is_none());
+        assert!(body["messages"].to_string().contains("measurement"));
+    }
+    assert!(requests[5]["messages"].to_string().contains("intent"));
+    assert!(requests[5].get("tools").is_none());
+    for (index, name, text) in [
+        (1, "update_plan", "Read fixture"),
+        (2, "read", "fixture-reading-27"),
+        (6, "generate_object", "27"),
+    ] {
+        // Core assigns canonical IDs before replaying a tool/result pair.
+        let mut blocks = requests[index]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().into_iter().flatten());
+        let call = blocks
+            .find(|b| b["type"] == "tool_use" && b["name"] == name)
+            .unwrap();
+        let id = call["id"].as_str().unwrap();
+        let result = blocks
+            .find(|b| b["type"] == "tool_result" && b["tool_use_id"] == id)
+            .unwrap();
+        assert_ne!(result["is_error"], true, "{result}");
+        let content = result["content"].as_str().unwrap();
+        assert!(content.contains(text), "{result}");
+        if name == "generate_object" {
+            let (_, payload) = content.split_once('\n').unwrap();
+            let output: Value = serde_json::from_str(payload).unwrap();
+            assert_eq!(output["repair_rounds"], 1);
+            assert_eq!(output["mode_used"], "prompt");
+            assert_eq!(output["object"], json!({"measurement":27}));
+        }
+    }
+}
+
+async fn kimi_prompt(
+    root: &Path,
+    home: &Path,
+    workspace: &Path,
+    gateway: &ScriptedGateway,
+) -> (AcpAgent, Value) {
+    let config = root.join("config.acl");
+    std::fs::write(
+        &config,
+        format!(
+            r#"
+default_model = "mock/k3.1-pro"
+import_accounts = []
+project_doc_max_bytes = 0
+providers "mock" {{
+  protocol = "anthropic"
+  base_url = "{}"
+  api_key = "synthetic"
+  models "k3.1-pro" {{}}
+}}
+"#,
+            gateway.base_url
+        ),
+    )
+    .unwrap();
+    let mut agent = AcpAgent::start(home, workspace, &config, None);
+    agent.rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}})).await;
+    let opened = agent.rpc(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace,"mcpServers":[]}})).await;
+    let prompt = agent.rpc(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":opened["result"]["sessionId"],"prompt":[{"type":"text","text":"Read check.txt and report its measurement."}]}})).await;
+    agent.child.kill().await.unwrap();
+    let _ = agent.child.wait().await;
+    (agent, prompt)
+}
+
+#[tokio::test]
+async fn kimi_thinking_provider_rejection_is_typed_and_not_replayed() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let gateway = ScriptedGateway::with_status("400 Bad Request", vec![
+        json!({"type":"error","error":{"type":"invalid_request_error","message":"synthetic-private-body"}}).to_string()
+    ]).await;
+    let (agent, prompt) = kimi_prompt(root.path(), &home, &workspace, &gateway).await;
+    assert_eq!(gateway.requests.lock().unwrap().len(), 1);
+    let data = &prompt["error"]["data"];
+    assert_eq!(data["code"], "provider_request_rejected", "{prompt}");
+    assert_eq!(data["http_status"], 400);
+    assert_eq!(data["phase"], "model_request");
+    assert_eq!(data["retryable"], false);
+    assert!(!prompt.to_string().contains("synthetic-private-body"));
+    assert!(!serde_json::to_string(&agent.seen)
+        .unwrap()
+        .contains("synthetic-private-body"));
 }

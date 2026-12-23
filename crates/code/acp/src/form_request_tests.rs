@@ -124,7 +124,7 @@ async fn form_request_with_timeout_carries_meta_and_honors_short_and_never_timeo
             );
             let io_task = tokio::task::spawn_local(io);
             let connection = Rc::new(connection);
-            let spec = r#"{"root":"root","elements":{"root":{"type":"Card","props":{"title":"确认"},"children":[]}}}"#;
+            let spec = r#"{"root":"ready","elements":{"ready":{"type":"Checkbox","props":{"label":"确认","checked":{"$bindState":"/form/ready"},"required":true}}},"state":{"form":{"ready":false}}}"#;
 
             let (read, mut write) = tokio::io::split(raw_client);
             let mut reader = BufReader::new(read);
@@ -139,6 +139,9 @@ async fn form_request_with_timeout_carries_meta_and_honors_short_and_never_timeo
                     frame["params"]["_meta"]["aster/confirmationTimeout"],
                     json!({"timeoutSecs": 1, "neverExpires": false})
                 );
+                assert_eq!(frame["params"]["_meta"]["aster/formFields"], json!([
+                    {"id":"ready","required":true,"schema":{"type":"boolean","title":"确认","default":false}}
+                ]));
                 // Do not answer — let the 1s timeout fire.
                 tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
             };

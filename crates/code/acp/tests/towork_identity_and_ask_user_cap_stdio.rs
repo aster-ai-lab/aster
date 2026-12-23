@@ -20,11 +20,20 @@ const FINAL_ANSWER: &str = "已按合理假设完成通友科技介绍材料。"
 
 #[tokio::test]
 async fn real_acp_preserves_towork_identity_and_recovers_on_fourth_ask_user() {
+    verify_questions(false).await;
+}
+
+#[tokio::test]
+async fn malformed_options_do_not_prompt_or_consume_a_question_slot() {
+    verify_questions(true).await;
+}
+
+async fn verify_questions(malformed_first: bool) {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
     std::fs::create_dir(&workspace).unwrap();
 
-    let gateway = Gateway::start().await;
+    let gateway = Gateway::start(malformed_first).await;
     let config = root.path().join("config.acl");
     std::fs::write(
         &config,
@@ -126,6 +135,28 @@ providers "openai-responses" {{
         .iter()
         .filter(|req| req.has_ask_user_tool())
         .collect();
+    let main_requests = if malformed_first {
+        assert_eq!(main_requests.len(), 6);
+        let inputs = main_requests[1].body["input"].as_array().unwrap();
+        let call = inputs
+            .iter()
+            .find(|item| item["type"] == "function_call" && item["name"] == "ask_user")
+            .unwrap();
+        let call_id = call["call_id"].as_str().unwrap();
+        assert!(
+            inputs.iter().any(|item| {
+                item["type"] == "function_call_output"
+                    && item["call_id"] == call_id
+                    && item["output"]
+                        .as_str()
+                        .is_some_and(|out| out.contains("/options/1"))
+            }),
+            "invalid choices must go back to the model before prompting"
+        );
+        &main_requests[1..]
+    } else {
+        &main_requests[..]
+    };
     assert_eq!(
         main_requests.len(),
         5,
@@ -284,7 +315,7 @@ struct Gateway {
 }
 
 impl Gateway {
-    async fn start() -> Self {
+    async fn start(malformed_first: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -317,15 +348,18 @@ impl Gateway {
                     let mut events = Vec::new();
                     if request.has_ask_user_tool() {
                         main_calls += 1;
-                        if main_calls <= 4 {
+                        if main_calls <= 4 + usize::from(malformed_first) {
                             let call_id = format!("call-ask-{main_calls}");
                             let item_id = format!("item-ask-{main_calls}");
-                            let args = json!({
+                            let mut args = json!({
                                 "question": format!("确认问题 {main_calls}？"),
                                 "options": ["标准方案", "精简方案"],
                                 "allow_free_text": true
-                            })
-                            .to_string();
+                            });
+                            if malformed_first && main_calls == 1 {
+                                args["options"][1] = json!(42);
+                            }
+                            let args = args.to_string();
                             events.extend([
                                 json!({
                                     "type": "response.output_item.added",

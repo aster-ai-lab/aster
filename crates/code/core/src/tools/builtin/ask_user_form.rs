@@ -10,7 +10,7 @@ use async_trait::async_trait;
 
 pub const USER_FORM_SCHEMA: &str = "aster.code.user-form.v1";
 const MAX_FORM_BYTES: usize = aster_form_core::MAX_JSON_RENDER_BYTES;
-const FORM_GUIDANCE: &str = r#"Unfenced JSON string. Use root (title) and state.form (1–12 string/number/bool fields) alone, or root, elements (type, props, child IDs), optional state.form. Bind {"$bindState":"/form/name"}, Button action submit. Localize labels. "#;
+const FORM_GUIDANCE: &str = r#"JSON string: {"root":"Title","state":{"form":{"name":"","count":1,"ready":false}}} (1–12 ASCII field IDs). Or root, elements (type, props, child IDs), optional state.form. Bind {"$bindState":"/form/name"}, Button action submit. Localize labels. "#;
 
 pub struct AskUserFormTool;
 
@@ -230,7 +230,9 @@ fn submitted_values(answer: &str) -> Result<serde_json::Value, String> {
 fn prepare_form(form: &str) -> Result<String, String> {
     match aster_form_core::parse_json_render(form) {
         Ok(_) => Ok(form.to_owned()),
-        Err(error) => crate::surface_decision::compact_form(form).ok_or_else(|| error.to_string()),
+        Err(error) => crate::surface_decision::compact_form(form).ok_or_else(|| format!(
+            r#"{error}. Use a JSON string for form, e.g. {{"root":"Title","state":{{"form":{{"name":""}}}}}}. Use 1–12 ASCII identifiers and scalar string, number or boolean values. If you need a shareable form, create the requested file instead of asking the user to fill it out."#
+        )),
     }
 }
 

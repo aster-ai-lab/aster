@@ -425,20 +425,47 @@ pub(crate) fn fitted_thinking_budget(max_tokens: usize, budget: Option<usize>) -
     }
 }
 
-fn glm_reasoning_model(model: &str) -> bool {
-    super::effort::is_glm_model(model)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForcedToolPolicy {
+    DisableThinking,
+    PreserveThinking,
+    Unsupported,
 }
 
 impl AnthropicClient {
-    /// Apply a structured-output directive to an Anthropic request.
-    ///
-    /// Anthropic supports forced tool choice (`tool_choice`) but has no
-    /// `response_format`, so only `force_tool` is honored.
-    ///
-    /// Extended thinking accepts only `auto` / `none` tool choice, so a forced
-    /// tool turns thinking off for that request. It is disabled explicitly:
-    /// compatible gateways (Qwen) think by default when the field is absent.
-    /// GLM-5.2/5.3 refuse thinking off and keep their request unchanged.
+    fn forced_tool_policy(&self) -> ForcedToolPolicy {
+        if super::effort::kimi_requires_automatic_tools(&self.model, &self.base_url) {
+            ForcedToolPolicy::Unsupported
+        } else if super::effort::is_glm_model(&self.model) {
+            ForcedToolPolicy::PreserveThinking
+        } else {
+            ForcedToolPolicy::DisableThinking
+        }
+    }
+
+    fn validate_request(&self, body: &serde_json::Value) -> Result<()> {
+        if self.forced_tool_policy() == ForcedToolPolicy::Unsupported {
+            if matches!(body["tool_choice"]["type"].as_str(), Some("tool" | "any")) {
+                return Err(super::NonRetryableLlmError::new(
+                    "Kimi Messages requires thinking and cannot force tool choice. Use automatic tools or structured JSON prompting."
+                ).into());
+            }
+            if body["thinking"]["type"] == "disabled" {
+                return Err(super::NonRetryableLlmError::new(
+                    "Kimi Messages requires thinking. Select a supported reasoning effort.",
+                )
+                .into());
+            }
+        }
+        super::effort::validate_selection(
+            crate::config::ProviderProtocol::Anthropic,
+            self.reasoning_capabilities.as_ref(),
+            self.reasoning_effort.as_deref(),
+        )
+    }
+
+    // Preserve explicit directives for validation. Only the structured engine
+    // may negotiate a fallback, since it also supplies the schema and parser.
     fn apply_directive(
         &self,
         request: &mut serde_json::Value,
@@ -446,7 +473,7 @@ impl AnthropicClient {
     ) {
         if let Some(tool) = &directive.force_tool {
             request["tool_choice"] = serde_json::json!({ "type": "tool", "name": tool });
-            if !glm_reasoning_model(&self.model) {
+            if self.forced_tool_policy() == ForcedToolPolicy::DisableThinking {
                 request["thinking"] = serde_json::json!({ "type": "disabled" });
             }
         }
@@ -458,11 +485,7 @@ impl AnthropicClient {
         request_body: serde_json::Value,
         cancel_token: CancellationToken,
     ) -> Result<LlmResponse> {
-        super::effort::validate_selection(
-            crate::config::ProviderProtocol::Anthropic,
-            self.reasoning_capabilities.as_ref(),
-            self.reasoning_effort.as_deref(),
-        )?;
+        self.validate_request(&request_body)?;
         {
             let request_started_at = Instant::now();
             let url = format!("{}/v1/messages", self.base_url);
@@ -512,10 +535,13 @@ impl AnthropicClient {
                                     }
                                 } else {
                                     AttemptOutcome::Fatal(anyhow::Error::new(
-                                        crate::llm::NonRetryableLlmError::from_status(
+                                        crate::llm::NonRetryableLlmError::from_chat_response(
                                             &self.provider_name,
+                                            &self.model,
+                                            &self.base_url,
+                                            url,
                                             status.as_u16(),
-                                            format!("at {url}: {}", resp.body),
+                                            &resp.body,
                                         ),
                                     ))
                                 }
@@ -712,7 +738,10 @@ impl LlmClient for AnthropicClient {
     }
 
     fn native_structured_support(&self) -> structured::NativeStructuredSupport {
-        structured::NativeStructuredSupport::ForcedTool
+        match self.forced_tool_policy() {
+            ForcedToolPolicy::Unsupported => structured::NativeStructuredSupport::None,
+            _ => structured::NativeStructuredSupport::ForcedTool,
+        }
     }
 
     fn has_distinct_non_streaming_transport(&self) -> bool {
@@ -753,11 +782,7 @@ impl AnthropicClient {
         mut request_body: serde_json::Value,
         cancel_token: CancellationToken,
     ) -> Result<mpsc::Receiver<StreamEvent>> {
-        super::effort::validate_selection(
-            crate::config::ProviderProtocol::Anthropic,
-            self.reasoning_capabilities.as_ref(),
-            self.reasoning_effort.as_deref(),
-        )?;
+        self.validate_request(&request_body)?;
         {
             let request_started_at = Instant::now();
             request_body["stream"] = serde_json::json!(true);
@@ -831,10 +856,9 @@ impl AnthropicClient {
                             }
                         } else {
                             AttemptOutcome::Fatal(anyhow::Error::new(
-                                crate::llm::NonRetryableLlmError::from_status(
-                                    &self.provider_name,
-                                    status.as_u16(),
-                                    format!("at {url}: {}", resp.error_body),
+                                crate::llm::NonRetryableLlmError::from_chat_response(
+                                    &self.provider_name, &self.model, &self.base_url, url,
+                                    status.as_u16(), &resp.error_body,
                                 ),
                             ))
                         }
@@ -1323,6 +1347,10 @@ pub(crate) struct AnthropicError {
 // ============================================================================
 // Tests
 // ============================================================================
+
+#[cfg(test)]
+#[path = "anthropic/forced_tool_tests.rs"]
+mod forced_tool_tests;
 
 #[cfg(test)]
 #[path = "anthropic/tool_result_batch_tests.rs"]

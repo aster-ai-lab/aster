@@ -19,6 +19,10 @@ struct TitleClient {
 
 #[async_trait::async_trait]
 impl LlmClient for TitleClient {
+    fn native_structured_support(&self) -> NativeStructuredSupport {
+        NativeStructuredSupport::ForcedTool
+    }
+
     fn fork_for_session(&self, session_id: &str) -> Option<Arc<dyn LlmClient>> {
         self.forks.lock().unwrap().push(session_id.to_owned());
         Some(Arc::new(self.clone()))
@@ -201,4 +205,67 @@ async fn title_uses_original_budget_and_saves_reported_usage_even_when_rejected(
         session.close().await;
         agent.close().await;
     }
+}
+
+#[tokio::test]
+async fn kimi_session_title_accepts_only_valid_json_and_accounts_for_rejections() {
+    use serde_json::json;
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+    let root = tempfile::tempdir().unwrap();
+    let agent = Agent::from_config(test_config()).await.unwrap();
+    let server = MockServer::start().await;
+    let budget = Arc::new(TitleBudget::default());
+    let client = crate::llm::AnthropicClient::new("synthetic".into(), "k3.1-pro".into())
+        .with_base_url(server.uri());
+    let session = agent
+        .build_session(
+            root.path().display().to_string(),
+            Arc::new(client),
+            &SessionOptions::new()
+                .with_session_id("kimi-title")
+                .with_budget_guard(budget.clone())
+                .with_planning_mode(crate::PlanningMode::Disabled),
+        )
+        .unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    assert_eq!(
+        session.generate_first_turn_title("Title", cancel).await,
+        None
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+    for (reply, expected) in [
+        (
+            json!({"session_title":"今日科研动态"}).to_string(),
+            Some("今日科研动态"),
+        ),
+        (json!({"session_title":"   "}).to_string(), None),
+        (json!({"session_title":"长".repeat(129)}).to_string(), None),
+        (
+            json!({"session_title":"title","other":true}).to_string(),
+            None,
+        ),
+        ("plain text".into(), None),
+    ] {
+        let _mock = Mock::given(path("/v1/messages")).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":"msg","type":"message","role":"assistant","model":"k3.1-pro","content":[{"type":"text","text":reply}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":4}
+        }))).expect(1).mount_as_scoped(&server).await;
+        let actual = session
+            .generate_first_turn_title("科研动态", tokio_util::sync::CancellationToken::new())
+            .await;
+        assert_eq!(actual.as_deref(), expected);
+    }
+    for request in server.received_requests().await.unwrap() {
+        let body: serde_json::Value = request.body_json().unwrap();
+        assert_eq!(body["max_tokens"], 100);
+        assert!(body.get("tool_choice").is_none());
+        assert!(body.get("tools").is_none());
+        assert_ne!(body["thinking"]["type"], "disabled");
+        assert!(body["system"].to_string().contains("session_title"));
+    }
+    assert_eq!(
+        *budget.records.lock().unwrap(),
+        vec![("kimi-title".to_owned(), 7); 5]
+    );
+    session.close().await;
 }

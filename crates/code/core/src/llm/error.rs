@@ -126,6 +126,27 @@ impl NonRetryableLlmError {
         }
     }
 
+    pub(crate) fn from_chat_response(
+        provider: &str,
+        model: &str,
+        base_url: &str,
+        url: &str,
+        status: u16,
+        body: &str,
+    ) -> Self {
+        if matches!(status, 400 | 403)
+            && super::effort::kimi_requires_automatic_tools(model, base_url)
+        {
+            let detail = if status == 403 {
+                "Kimi denied access. Check account and endpoint permissions."
+            } else {
+                "Kimi rejected the request. Check model and reasoning settings."
+            };
+            return Self::from_status_with_display(provider, status, body, detail);
+        }
+        Self::from_status(provider, status, format!("at {url}: {body}"))
+    }
+
     /// Construct a terminal provider response without relying on rendered
     /// error text for retry decisions. The response body is bounded because
     /// provider gateways may return arbitrarily large diagnostic payloads.

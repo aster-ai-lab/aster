@@ -155,7 +155,11 @@ fn assert_screen_has_no_secret(screen: &str) {
 }
 
 fn tui_binary() -> PathBuf {
-    let binary = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/debug/aster");
+    let binary = std::env::var_os("ASTER_TUI_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/debug/aster")
+        });
     assert!(
         binary.is_file(),
         "build aster before this test: {}",

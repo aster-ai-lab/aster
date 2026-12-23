@@ -431,6 +431,7 @@ const TRANSPORT_REFRESH_COOLDOWN: Duration = Duration::from_secs(2);
 pub struct ReqwestHttpClient {
     client: std::sync::RwLock<reqwest::Client>,
     managed_transport: bool,
+    last_success: std::sync::Mutex<Option<(reqwest::Url, std::time::Instant)>>,
     allow_redirects: bool,
     last_refresh: std::sync::Mutex<Option<std::time::Instant>>,
     /// Total deadline for a non-streaming response body.
@@ -501,6 +502,7 @@ impl ReqwestHttpClient {
             managed_transport: false,
             allow_redirects: true,
             last_refresh: std::sync::Mutex::new(None),
+            last_success: std::sync::Mutex::new(None),
             request_timeout: None,
         }
     }
@@ -515,7 +517,63 @@ impl ReqwestHttpClient {
             managed_transport: false,
             allow_redirects: true,
             last_refresh: std::sync::Mutex::new(None),
+            last_success: std::sync::Mutex::new(None),
             request_timeout,
+        }
+    }
+
+    // A local gateway can briefly stop listening between model calls. Only
+    // reconnect after a successful call to this exact endpoint. Never replay
+    // a response, a redirect, an uncloneable body, or the enclosing agent turn.
+    async fn send_model_request(
+        &self,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        let (client, request) = builder.build_split();
+        let mut request = request?;
+        let endpoint = request.url().clone();
+        let recent = self
+            .last_success
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(url, at)| url == &endpoint && at.elapsed() < Duration::from_secs(300));
+        let mut delays = [250, 750, 1500].into_iter();
+        loop {
+            let retry = if recent { request.try_clone() } else { None };
+            match client.execute(request).await {
+                Ok(response) => {
+                    if response.status().is_success() && response.url() == &endpoint {
+                        *self
+                            .last_success
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some((endpoint, std::time::Instant::now()));
+                    }
+                    return Ok(response);
+                }
+                Err(error) => {
+                    let (Some(next), Some(delay)) = (retry, delays.next()) else {
+                        return Err(error);
+                    };
+                    if !error.is_connect()
+                        || error.url() != Some(&endpoint)
+                        || !std::iter::successors(
+                            Some(&error as &(dyn std::error::Error + 'static)),
+                            |cause| cause.source(),
+                        )
+                        .any(|cause| {
+                            cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                                io.kind() == std::io::ErrorKind::ConnectionRefused
+                            })
+                        })
+                    {
+                        return Err(error);
+                    }
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    request = next;
+                }
+            }
         }
     }
 
@@ -606,6 +664,7 @@ impl ReqwestHttpClient {
             managed_transport: true,
             allow_redirects: true,
             last_refresh: std::sync::Mutex::new(None),
+            last_success: std::sync::Mutex::new(None),
             request_timeout: None,
         }
     }
@@ -620,6 +679,7 @@ impl ReqwestHttpClient {
             managed_transport: true,
             allow_redirects: true,
             last_refresh: std::sync::Mutex::new(None),
+            last_success: std::sync::Mutex::new(None),
             request_timeout: Some(timeout),
         })
     }
@@ -636,6 +696,7 @@ impl ReqwestHttpClient {
             managed_transport: true,
             allow_redirects: false,
             last_refresh: std::sync::Mutex::new(None),
+            last_success: std::sync::Mutex::new(None),
             request_timeout: None,
         })
     }
@@ -736,7 +797,7 @@ impl HttpClient for ReqwestHttpClient {
         );
         let response_cancel = cancel_token.clone();
         let send_and_read = async move {
-            let response = match request.send().await {
+            let response = match self.send_model_request(request).await {
                 Ok(response) => response,
                 Err(error) => {
                     self.refresh_transport_after_failure().await;
@@ -840,7 +901,7 @@ impl HttpClient for ReqwestHttpClient {
                     ),
                 )));
             }
-            result = request.send() => {
+            result = self.send_model_request(request) => {
                 match result {
                     Ok(response) => response,
                     Err(error) => {
@@ -1024,7 +1085,7 @@ impl ReqwestHttpClient {
                     ),
                 )));
             }
-            result = request.send() => {
+            result = self.send_model_request(request) => {
                 match result {
                     Ok(response) => response,
                     Err(error) => {

@@ -381,6 +381,9 @@ impl AsterCodeAgent {
                 state.fact_store_unavailable = Some(message.clone());
                 state.end_outcome = Some(fact_store_unavailable_outcome_payload(&message));
             }
+            AgentEvent::FactLogByteLimit { message } => {
+                state.turn_failure = Some(message);
+            }
             AgentEvent::ModelUsageBound { snapshot } => {
                 let used = snapshot.reported_prompt_tokens as u64;
                 let size = session.context_window_tokens() as u64;
@@ -748,6 +751,7 @@ impl AsterCodeAgent {
         acp::Result<acp::PromptResponse>,
         Option<OwnedMutexGuard<()>>,
     ) {
+        let run_id = stream.run.as_ref().map(|run| run.id().to_owned());
         let attempt::AttemptCompletion {
             mut state,
             turn_permit,
@@ -855,6 +859,21 @@ impl AsterCodeAgent {
                     }),
                 )
             } else {
+                if let Some(id) = run_id {
+                    if let Some(status) = session.run_provider_rejection(&id).await {
+                        return (
+                            Err(acp::Error::internal_error().data(serde_json::json!({
+                                "code": "provider_request_rejected",
+                                "error_kind": "provider_request_rejected",
+                                "http_status": status,
+                                "phase": "model_request",
+                                "retryable": false,
+                                "message": message,
+                            }))),
+                            Some(turn_permit),
+                        );
+                    }
+                }
                 let language = self.goal_language(session_id).await;
                 super::goal_ext::turn_failure_to_acp(&message, language)
             };

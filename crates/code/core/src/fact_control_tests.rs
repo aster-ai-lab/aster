@@ -3367,6 +3367,7 @@ fn tools_for_surface(
         ))),
         reports: None,
         targeted_paths: None,
+        desktop_frame: Default::default(),
         pre_tool_hook_resolved: false,
         effect_dir: root.to_path_buf(),
     })
@@ -3739,4 +3740,124 @@ async fn tokenization_failure_recovers_via_sanitized_retry_and_compaction_and_fa
         "must remain bounded, got {} calls",
         mock3.calls.load(Ordering::SeqCst)
     );
+}
+
+#[test]
+fn computer_use_observation_is_not_replayed_or_attached_to_another_call() -> anyhow::Result<()> {
+    let frame = DesktopFrame::default();
+    let image = || Attachment::png(b"fixture".to_vec());
+    let history = vec![Message::tool_result("observe", "primary", false)];
+    frame.stage("different", vec![image()]);
+    let mut request = history.clone();
+    frame.attach(&mut request);
+    assert!(!serde_json::to_string(&request)?.contains("image/png"));
+    frame.stage("observe", vec![image()]);
+    frame.attach(&mut request);
+    assert!(serde_json::to_string(&request)?.contains("image/png"));
+    let mut next = history.clone();
+    frame.attach(&mut next);
+    assert!(!serde_json::to_string(&next)?.contains("image/png"));
+    Ok(())
+}
+
+/// Exhaust the Cartesian product of JSON type classes and reachable budget states.
+/// The published schema is the independent oracle for the fast path.
+#[tokio::test]
+async fn ask_user_formal_verification() {
+    use crate::tools::{builtin::ask_user::AskUserTool, Tool};
+    use serde_json::json;
+    let schema = jsonschema::validator_for(&AskUserTool.parameters()).unwrap();
+    let policy = PermissionPolicy::default();
+    let run = "formal-ask-user-route";
+    let mut cases = 0;
+    for used in 0..=3 {
+        for question in [
+            None,
+            Some(json!(null)),
+            Some(json!(42)),
+            Some(json!(" \t")),
+            Some(json!("确定？")),
+        ] {
+            for options in [
+                None,
+                Some(json!(null)),
+                Some(json!("x")),
+                Some(json!({})),
+                Some(json!([])),
+                Some(json!(["x", 42])),
+                Some(json!([["x"]])),
+                Some(json!(vec!["选"; 8])),
+                Some(json!(vec!["选"; 9])),
+            ] {
+                for free in [
+                    None,
+                    Some(json!(null)),
+                    Some(json!("true")),
+                    Some(json!(0)),
+                    Some(json!(true)),
+                    Some(json!(false)),
+                ] {
+                    for extra in [false, true] {
+                        let mut args = json!({});
+                        for (key, value) in [
+                            ("question", &question),
+                            ("options", &options),
+                            ("allow_free_text", &free),
+                        ] {
+                            if let Some(value) = value {
+                                args[key] = value.clone();
+                            }
+                        }
+                        if extra {
+                            args["unexpected"] = json!(true);
+                        }
+                        let valid = schema.is_valid(&args) && args["question"] == "确定？";
+                        assert_eq!(
+                            ask_user::QuestionArgs::parse(&args).is_ok(),
+                            valid,
+                            "{args}"
+                        );
+                        let result = tool_results::decision_from_response_for_run(
+                            &tool_response(vec![("q", "ask_user", args.clone())]),
+                            &policy,
+                            None,
+                            Some(run),
+                        )
+                        .await;
+                        match result {
+                            ModelDecision::Question {
+                                options,
+                                allow_free_text,
+                                ..
+                            } => {
+                                assert!(valid && used < 3, "{args}");
+                                assert_eq!(
+                                    options.len(),
+                                    args["options"].as_array().map_or(0, Vec::len)
+                                );
+                                assert_eq!(allow_free_text, free == Some(json!(true)));
+                            }
+                            ModelDecision::Tool { call, also } => {
+                                assert!(!valid || used == 3, "{args}");
+                                assert!(!call.needs_confirmation && also.is_empty());
+                            }
+                            other => panic!("unexpected decision {other:?}"),
+                        }
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        if used < 3 {
+            assert_eq!(ask_user::consume_budget_slot(run).unwrap(), used + 1);
+        } else {
+            assert!(matches!(
+                ask_user::consume_budget_slot(run),
+                Err(AskUserError::CapExceeded)
+            ));
+        }
+    }
+    ask_user::release_run(run);
+    assert!(!ask_user::budget_exhausted(run));
+    assert_eq!(cases, 2160);
 }

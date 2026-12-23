@@ -3,9 +3,9 @@
 mod engines;
 mod fallback;
 
+use crate::config::SearchEngineConfig;
 #[cfg(feature = "headless-search")]
-use crate::config::{BrowserBackend, HeadlessConfig};
-use crate::config::{SearchConfig, SearchEngineConfig};
+use crate::config::{BrowserBackend, HeadlessConfig, SearchConfig};
 #[cfg(feature = "headless-search")]
 use crate::moli_runtime::ensure_moli;
 use crate::tools::types::{Tool, ToolContext, ToolErrorKind, ToolOutput};
@@ -665,6 +665,10 @@ impl Tool for WebSearchTool {
         let configured = config
             .filter(|config| !config.engines.is_empty())
             .map(|config| enabled_engine_names(&config.engines));
+        #[cfg_attr(
+            not(feature = "headless-search"),
+            expect(unused_mut, reason = "mutated only when headless-search is enabled")
+        )]
         let mut engine_selection_source = if requested.is_some() {
             "request"
         } else if configured.is_some() {

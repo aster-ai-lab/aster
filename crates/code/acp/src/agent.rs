@@ -846,7 +846,18 @@ fn model_picker_description(
 }
 
 impl AsterCodeAgent {
-    pub fn new(launch: LaunchConfig) -> Self {
+    pub fn new(mut launch: LaunchConfig) -> Self {
+        let listed = launch.config.list_models();
+        if !listed.is_empty()
+            && !launch.model_id.is_empty()
+            && !listed.iter().any(|(provider, model)| {
+                format!("{}/{}", provider.name, model.id) == launch.model_id
+            })
+        {
+            let first = format!("{}/{}", listed[0].0.name, listed[0].1.id);
+            launch.config.default_model = Some(first.clone());
+            launch.model_id = first;
+        }
         let model_id = launch.model_id.clone();
         let effort = effort_limits(
             launch

@@ -16,6 +16,7 @@ required-features = ["svg-png", "account-import"]
 agent-client-protocol = {workspace = true}
 anyhow = "1"
 chrono = {workspace = true}
+aster-form-core = { path = "../../form-core" }
 aster-embedding = { path = "../../embedding", default-features = false }
 async-trait = {workspace = true}
 base64 = {workspace = true}
@@ -51,7 +52,6 @@ aster-acp-lib = {path = "../../terminal/crates/codegen/aster-acp-lib"}
 [dev-dependencies]
 tracing-appender = "0.2.5"
 aster-effect = { path = "../../effect" }
-aster-form-core = { path = "../../form-core" }
 tempfile = {workspace = true}
 agent-client-protocol = {workspace = true}
 portable-pty = {workspace = true}

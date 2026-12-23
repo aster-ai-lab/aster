@@ -24,7 +24,7 @@ impl Tool for AskUserTool {
             "additionalProperties": false,
             "properties": {
                 "question": { "type": "string" },
-                "options": { "type": "array", "items": { "type": "string" }, "maxItems": 8 },
+                "options": { "type": "array", "items": { "type": "string" }, "maxItems": ask_user::MAX_OPTIONS },
                 "allow_free_text": { "type": "boolean" }
             },
             "required": ["question"]
@@ -53,49 +53,24 @@ impl Tool for AskUserTool {
         if ask_user::budget_exhausted(budget_run_id) {
             anyhow::bail!("{}", ask_user::CAP_EXCEEDED_GUIDANCE);
         }
-        let Some(question) = args.get("question").and_then(|value| value.as_str()) else {
-            anyhow::bail!("question parameter is required");
-        };
-        if question.trim().is_empty() {
-            anyhow::bail!("question is required");
-        }
-        if args
-            .get("options")
-            .and_then(|value| value.as_array())
-            .is_some_and(|items| items.len() > ask_user::MAX_OPTIONS)
-        {
-            anyhow::bail!("too many options");
-        }
+        ask_user::QuestionArgs::parse(args).map_err(anyhow::Error::msg)?;
         Ok(())
     }
 
     async fn execute(&self, args: &serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let Some(question) = args.get("question").and_then(|value| value.as_str()) else {
-            return Ok(ToolOutput::error("question parameter is required"));
+        let parsed = match ask_user::QuestionArgs::parse(args) {
+            Ok(parsed) => parsed,
+            Err(message) => return Ok(ToolOutput::error(message)),
         };
-        let options = args
-            .get("options")
-            .and_then(|value| value.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_str().map(str::to_string))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let allow_free_text = args
-            .get("allow_free_text")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
         let session_id = ctx.session_id.as_deref().unwrap_or("run");
         let budget_run_id = ctx.run_id().unwrap_or(session_id);
         let question_id = format!("ask-{}-{}", session_id, ctx.run_id().unwrap_or("0"));
         let event = match ask_user::begin(
             budget_run_id,
             &question_id,
-            question,
-            &options,
-            allow_free_text,
+            &parsed.question,
+            &parsed.options,
+            parsed.allow_free_text,
         ) {
             Ok(event) => event,
             Err(AskUserError::CapExceeded) => {

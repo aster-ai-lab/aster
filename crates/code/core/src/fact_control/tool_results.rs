@@ -365,41 +365,6 @@ pub(super) fn split_folded_message(text: &str) -> (&str, String) {
     }
 }
 
-pub(super) fn question_from_call(call: &crate::llm::ToolCall) -> ModelDecision {
-    let question = call
-        .args
-        .get("question")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let options = call
-        .args
-        .get("options")
-        .and_then(serde_json::Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let allow_free_text = call
-        .args
-        .get("allow_free_text")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    ModelDecision::Question {
-        question_id: if call.id.is_empty() {
-            "ask".into()
-        } else {
-            call.id.clone()
-        },
-        question,
-        allow_free_text,
-        options,
-    }
-}
-
 /// Project one tool through the admitted policy. Deny does not run `execute`.
 ///
 /// Ask does not run it either: the fact log parks until a confirmation fact.
@@ -693,18 +658,6 @@ pub(super) fn budget_denied_tool_call(response: &LlmResponse) -> Option<ToolCall
     })
 }
 
-fn ask_user_call_is_valid(args: &serde_json::Value) -> bool {
-    let valid_question = args
-        .get("question")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|question| !question.trim().is_empty());
-    let valid_options = args
-        .get("options")
-        .and_then(serde_json::Value::as_array)
-        .is_none_or(|items| items.len() <= ask_user::MAX_OPTIONS);
-    valid_question && valid_options
-}
-
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) async fn decision_from_response(
     response: &LlmResponse,
@@ -739,16 +692,23 @@ pub(super) async fn decision_from_response_for_run(
     // `CappedCompletion` with a fatal defect.
     let ask_user_exhausted = ask_user_run_id.is_some_and(ask_user::budget_exhausted);
     if !host_owned_tools && !ask_user_exhausted {
-        if let Some((id, name, args)) = calls
-            .iter()
-            .find(|call| call.1 == "ask_user" && ask_user_call_is_valid(&call.2))
-        {
-            // Further tools must be selected with the answer in context.
-            return question_from_call(&crate::llm::ToolCall {
-                id: id.clone(),
-                name: name.clone(),
-                args: args.clone(),
-            });
+        for (id, name, args) in &calls {
+            if name != "ask_user" {
+                continue;
+            }
+            if let Ok(parsed) = ask_user::QuestionArgs::parse(args) {
+                // Further tools must be selected with the answer in context.
+                return ModelDecision::Question {
+                    question_id: if id.is_empty() {
+                        "ask".into()
+                    } else {
+                        id.clone()
+                    },
+                    question: parsed.question,
+                    options: parsed.options,
+                    allow_free_text: parsed.allow_free_text,
+                };
+            }
         }
     }
     let text = crate::llm::strip_leaked_tool_protocol(&response.text());
@@ -767,10 +727,10 @@ pub(super) async fn decision_from_response_for_run(
     let mut approval_ids = std::collections::HashMap::new();
     for (id, name, args) in calls {
         let (name, args) = crate::llm::quarantine_tool_call(name, args);
+        // Valid interactive questions already returned above. The remaining ones
+        // report a schema or budget error without requesting permission.
         let needs_confirmation = if name == crate::llm::INVALID_TOOL_NAME_SENTINEL
-            || (!host_owned_tools
-                && name == "ask_user"
-                && (ask_user_exhausted || !ask_user_call_is_valid(&args)))
+            || (!host_owned_tools && name == "ask_user")
         {
             false
         } else {

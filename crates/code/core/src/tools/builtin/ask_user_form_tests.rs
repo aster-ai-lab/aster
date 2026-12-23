@@ -12,6 +12,15 @@ fn malformed_documents_are_rejected_before_waiting_for_an_answer() {
     ] {
         assert!(prepare_form(form).is_err());
     }
+    let refusal = prepare_form(r#"{"title":"Test","fields":[]}"#).unwrap_err();
+    let example = refusal
+        .split_once("e.g. ")
+        .unwrap()
+        .1
+        .split_once(". Use")
+        .unwrap()
+        .0;
+    assert!(prepare_form(example).is_ok());
     assert!(prepare_form(FORM).is_ok());
     assert!(prepare_form(&"x".repeat(MAX_FORM_BYTES + 1)).is_err());
 }

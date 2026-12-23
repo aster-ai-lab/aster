@@ -157,7 +157,12 @@ impl AsterCodeAgent {
                 .filter(|token| reasoning.supports(token));
         }
         let client = aster_core::resolve_session_llm_client(&config, &options, Some(session_id))
-            .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+            .map_err(|error| match error {
+                aster_core::CodeError::SessionConfiguration { .. } => {
+                    acp::Error::invalid_params().data(error.to_string())
+                }
+                other => acp::Error::internal_error().data(other.to_string()),
+            })?;
         let client = data
             .output_tokens
             .and_then(|limit| client.with_output_cap(limit))

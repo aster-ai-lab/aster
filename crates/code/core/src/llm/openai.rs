@@ -510,6 +510,21 @@ impl OpenAiClient {
         (self.max_tokens.is_some() || max > 0).then_some(max)
     }
 
+    fn validate_request(&self, request: &serde_json::Value) -> Result<()> {
+        if (request["tool_choice"].is_object() || request["tool_choice"] == "required")
+            && super::effort::kimi_requires_automatic_tools(&self.model, &self.base_url)
+        {
+            return Err(super::NonRetryableLlmError::new(
+                "Kimi requires automatic tools. Use structured JSON prompting instead of forcing a function."
+            ).into());
+        }
+        super::effort::validate_selection(
+            crate::config::ProviderProtocol::Openai,
+            self.reasoning_capabilities.as_ref(),
+            self.reasoning_effort.as_deref(),
+        )
+    }
+
     /// Build a chat-completions request body, optionally applying a directive.
     fn build_chat_request(
         &self,
@@ -602,11 +617,7 @@ impl OpenAiClient {
         request: serde_json::Value,
         cancel_token: tokio_util::sync::CancellationToken,
     ) -> Result<LlmResponse> {
-        super::effort::validate_selection(
-            crate::config::ProviderProtocol::Openai,
-            self.reasoning_capabilities.as_ref(),
-            self.reasoning_effort.as_deref(),
-        )?;
+        self.validate_request(&request)?;
         {
             let request_started_at = Instant::now();
             let url = join_chat_completions_url(&self.base_url, &self.chat_completions_path);
@@ -650,10 +661,13 @@ impl OpenAiClient {
                                     }
                                 } else {
                                     AttemptOutcome::Fatal(anyhow::Error::new(
-                                        crate::llm::NonRetryableLlmError::from_status(
+                                        crate::llm::NonRetryableLlmError::from_chat_response(
                                             &self.provider_name,
+                                            &self.model,
+                                            &self.base_url,
+                                            url,
                                             status.as_u16(),
-                                            format!("at {url}: {}", resp.body),
+                                            &resp.body,
                                         ),
                                     ))
                                 }
@@ -891,7 +905,11 @@ impl LlmClient for OpenAiClient {
     }
 
     fn native_structured_support(&self) -> structured::NativeStructuredSupport {
-        self.native_structured_support
+        if super::effort::kimi_requires_automatic_tools(&self.model, &self.base_url) {
+            structured::NativeStructuredSupport::None
+        } else {
+            self.native_structured_support
+        }
     }
 
     fn has_distinct_non_streaming_transport(&self) -> bool {

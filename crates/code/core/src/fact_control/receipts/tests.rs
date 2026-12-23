@@ -865,6 +865,7 @@ fn executor_tools_with(
             ))),
             reports: None,
             targeted_paths: None,
+            desktop_frame: Default::default(),
             pre_tool_hook_resolved: false,
             effect_dir: PathBuf::new(),
         }),

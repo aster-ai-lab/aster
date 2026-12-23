@@ -574,6 +574,7 @@ fn inject_pinned_path_instructions(
 }
 
 pub struct LiveCompletion {
+    desktop_frame: DesktopFrame,
     client: Arc<dyn LlmClient>,
     calls: Arc<AtomicUsize>,
     policy: PermissionPolicy,
@@ -603,6 +604,56 @@ pub struct LiveCompletion {
     started_at: std::time::Instant,
 }
 
+// Run-local, one-shot pixels. Receipts and checkpoints only see the textual result.
+#[derive(Clone, Default)]
+struct DesktopFrame(Arc<Mutex<Option<ScreenObservation>>>);
+
+struct ScreenObservation {
+    id: String,
+    images: Vec<Attachment>,
+}
+
+impl DesktopFrame {
+    fn stage(&self, id: &str, images: Vec<Attachment>) {
+        if let Ok(mut frame) = self.0.lock() {
+            *frame = Some(ScreenObservation {
+                id: id.to_owned(),
+                images,
+            });
+        }
+    }
+    fn attach(&self, messages: &mut [Message]) {
+        let Some(ScreenObservation { id, images }) =
+            self.0.lock().ok().and_then(|mut item| item.take())
+        else {
+            return;
+        };
+        for message in messages.iter_mut().rev() {
+            if let [crate::llm::ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                trust,
+                redaction_reviewed,
+            }] = message.content.as_mut_slice()
+            {
+                if *tool_use_id == id {
+                    message.content = Message::tool_result_with_images_and_trust(
+                        &id,
+                        &content.as_text(),
+                        &images,
+                        is_error.unwrap_or(false),
+                        *trust,
+                        *redaction_reviewed,
+                    )
+                    .content;
+                    return;
+                }
+            }
+        }
+    }
+}
+
 impl LiveCompletion {
     pub fn new(
         client: Arc<dyn LlmClient>,
@@ -613,6 +664,7 @@ impl LiveCompletion {
         (
             Self {
                 client,
+                desktop_frame: Default::default(),
                 calls: Arc::clone(&calls),
                 visibility: Arc::new(policy.clone()),
                 model_turns: Arc::new(AtomicUsize::new(0)),
@@ -694,6 +746,7 @@ impl Completion for LiveCompletion {
         let client = Arc::clone(&self.client);
         let policy = self.policy.clone();
         let visibility = Arc::clone(&self.visibility);
+        let desktop_frame = self.desktop_frame.clone();
         let model_turns = Arc::clone(&self.model_turns);
         let catalog = Arc::clone(&self.catalog);
         let surface = self.surface.clone();
@@ -1233,9 +1286,11 @@ impl Completion for LiveCompletion {
                         crate::llm::estimate_prompt_tokens(&[], system.as_deref(), &tools) as u64,
                         Ordering::SeqCst,
                     );
+                    let mut inference = messages.clone();
+                    desktop_frame.attach(&mut inference);
                     model_response(
                         Arc::clone(&active_client),
-                        messages.clone(),
+                        inference,
                         system,
                         model_call::PresentedTools {
                             definitions: tools,
@@ -1781,6 +1836,7 @@ impl FactRun {
             ledger: None,
             reports: None,
             targeted_paths: None,
+            desktop_frame: completion.desktop_frame.clone(),
             pre_tool_hook_resolved: false,
             effect_dir: effect_dir.clone(),
         });
@@ -2132,6 +2188,7 @@ impl FactRun {
             durable_source: durable_source.clone(),
             turns: Arc::new(AtomicUsize::new(0)),
         });
+        let desktop_frame = completion.desktop_frame.clone();
         let completion = completion.with_checkpoint(checkpoint.clone());
         let execution_started = Some(completion.started_at);
         let fixed_prompt_tokens = Arc::clone(&completion.fixed_prompt_tokens);
@@ -2167,6 +2224,7 @@ impl FactRun {
             ledger,
             reports,
             targeted_paths: Some(Arc::clone(&surface.targeted_paths)),
+            desktop_frame,
             pre_tool_hook_resolved: false,
             effect_dir: effect_dir.clone(),
         });

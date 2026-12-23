@@ -97,6 +97,13 @@ impl AgentSession {
         self.run_store.provider_failure(run_id).await
     }
 
+    /// Return the terminal HTTP rejection status for a retained live run.
+    /// Successful model responses clear this diagnostic.
+    pub async fn run_provider_rejection(&self, run_id: &str) -> Option<u16> {
+        self.run_snapshot(run_id).await?;
+        self.run_store.provider_rejection(run_id).await
+    }
+
     /// Read bounded evidence from this session's original Run and artifact
     /// stores, without starting an execution or changing its history.
     ///

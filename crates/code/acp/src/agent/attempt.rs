@@ -124,6 +124,7 @@ impl AsterCodeAgent {
                                                     | AgentEvent::Error { .. }
                                                     | AgentEvent::RunCloseBlocked { .. }
                                                     | AgentEvent::PriorVerificationPending { .. }
+                                                    | AgentEvent::FactLogByteLimit { .. }
                                                     | AgentEvent::FactStoreUnavailable { .. }
                                                     | AgentEvent::ToolEffectUnresolved { .. }
                                             );

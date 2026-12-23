@@ -98,3 +98,44 @@ async fn actual_loopback_reset_does_not_enter_provider_backoff() {
     assert!(!is_retryable_http_failure(&error), "{error:#}");
     assert!(error.to_string().contains("connection reset"), "{error:#}");
 }
+
+#[tokio::test]
+async fn recently_reachable_gateway_can_restart_between_model_requests() {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = format!("http://{address}/model");
+    let client =
+        ReqwestHttpClient::with_client(reqwest::Client::builder().no_proxy().build().unwrap());
+    let post = || client.send_model_request(client.active_client().post(&url));
+    let respond = |listener: tokio::net::TcpListener| async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.readable().await.unwrap();
+        let mut buf = [0; 1024];
+        assert!(stream.read(&mut buf).await.unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+    };
+    let (first, ()) = tokio::join!(post(), respond(listener));
+    assert_eq!(first.unwrap().status(), 200);
+    let other = client
+        .active_client()
+        .post(format!("http://{address}/different"));
+    let error = tokio::time::timeout(Duration::from_secs(1), client.send_model_request(other))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.is_connect());
+    let restart = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        respond(tokio::net::TcpListener::bind(address).await.unwrap()).await;
+    };
+    let (second, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(post(), restart)
+    })
+    .await
+    .unwrap();
+    assert_eq!(second.unwrap().status(), 200);
+}

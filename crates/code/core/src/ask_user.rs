@@ -13,6 +13,37 @@ pub const CAP_EXCEEDED_GUIDANCE: &str = "ask_user question cap exceeded: this ru
 const MAX_QUESTIONS_PER_RUN: u32 = 3;
 pub(crate) const MAX_OPTIONS: usize = 8;
 
+/// The immediate question route bypasses the tool registry's schema validator.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QuestionArgs {
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub allow_free_text: bool,
+}
+
+impl QuestionArgs {
+    pub fn parse(args: &Value) -> Result<Self, &'static str> {
+        if !args.is_object() {
+            return Err("ask_user arguments must be an object");
+        }
+        if args
+            .get("options")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.len() > MAX_OPTIONS)
+        {
+            return Err("too many options");
+        }
+        let parsed = Self::deserialize(args).map_err(|_| "invalid ask_user arguments")?;
+        if parsed.question.trim().is_empty() {
+            return Err("question is required");
+        }
+        Ok(parsed)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserQuestionV1 {
     pub schema: String,

@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct ExecutorTools {
+    pub(super) desktop_frame: DesktopFrame,
     pub(super) executor: Arc<ToolExecutor>,
     pub(super) capability_operation: Option<Arc<crate::capability::AgentCapabilityOperation>>,
     pub(super) checkpoint: Option<CheckpointState>,
@@ -296,6 +297,7 @@ impl ToolRunner for ExecutorTools {
         host_cancel: tokio_util::sync::CancellationToken,
     ) -> aster_effect::coding::BoxFuture<Result<serde_json::Value, ActorError>> {
         record_targeted_path(&call.args, self.targeted_paths.as_ref());
+        let desktop_frame = self.desktop_frame.clone();
         let executor = Arc::clone(&self.executor);
         let context = self.context.clone();
         let events = self.events.clone();
@@ -327,6 +329,7 @@ impl ToolRunner for ExecutorTools {
             };
             let result = async {
             let tools = ExecutorTools {
+                desktop_frame,
                 capability_operation: None,
                 executor,
                 checkpoint,
@@ -650,7 +653,7 @@ impl ToolRunner for ExecutorTools {
             } else {
                 tools.forward_host_events(&mut bridged).await;
             }
-            let result = match executed {
+            let mut result = match executed {
                 Ok(result) => result,
                 Err(error) => {
                     let message = visible_tool_output(tools.agent.as_ref(), error.to_string());
@@ -739,6 +742,9 @@ impl ToolRunner for ExecutorTools {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .observe_tool(&call.name, result.exit_code, metadata.as_ref());
+            }
+            if call.name == "computer_use" && !result.images.is_empty() {
+                tools.desktop_frame.stage(&call.id, std::mem::take(&mut result.images));
             }
             let observation_digest = crate::content_digest::digest_json(
                 "aster.code.tool-observation.v1",

@@ -69,6 +69,22 @@ pub(crate) fn is_deepseek_model(model: &str) -> bool {
     matches!(model, "deepseek-flash" | "deepseek-v4-pro")
 }
 
+pub(crate) fn kimi_requires_automatic_tools(model: &str, base_url: &str) -> bool {
+    // Kimi Coding can enable thinking implicitly, even without a thinking field.
+    matches!(
+        model,
+        "k3.1-pro"
+            | "kimi-k3.1-pro"
+            | "k3.1-pro-highspeed"
+            | "kimi-k3.1-pro-highspeed"
+            | "moonshotai/kimi-k3.1-pro"
+            | "kimi-for-coding"
+            | "kimi-for-coding-highspeed"
+    ) || url::Url::parse(base_url).is_ok_and(|url| {
+        matches!(url.host_str(), Some("api.kimi.com" | "api.kimi.ai")) && url.path() == "/coding"
+    })
+}
+
 /// Documented Kimi reasoning models whose API rejects any `temperature != 1`.
 pub(crate) fn is_kimi_fixed_temperature_model(model: &str) -> bool {
     matches!(

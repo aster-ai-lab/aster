@@ -606,7 +606,8 @@ pub(crate) fn note_event(progress: &mut RunProgress, facts: &mut AttemptFacts, e
         }
         AgentEvent::Error { message }
         | AgentEvent::RunCloseBlocked { message }
-        | AgentEvent::PriorVerificationPending { message } => {
+        | AgentEvent::PriorVerificationPending { message }
+        | AgentEvent::FactLogByteLimit { message } => {
             progress.error_count += 1;
             progress.remember_error(message);
             facts.failed = true;

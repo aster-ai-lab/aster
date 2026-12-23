@@ -100,6 +100,13 @@ async fn request_form_inner(
                 "neverExpires": timeout.is_none(),
             }
         });
+        // Question-based clients need the same ordered, typed fields as native
+        // JSON Render hosts. Keep the original spec intact for Studio and TUI.
+        if let Ok(document) = aster_form_core::parse_json_render(form) {
+            params["_meta"]["aster/formFields"] = Value::Array(document.fields.into_iter()
+                .map(|field| json!({"id":field.name,"schema":field.schema,"required":field.required}))
+                .collect());
+        }
     }
     let params = serde_json::value::to_raw_value(&params).map_err(|_| "invalid form request")?;
     let call = client.ext_method(ExtRequest::new(FORM_REQUEST_METHOD, params.into()));

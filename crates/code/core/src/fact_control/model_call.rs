@@ -384,7 +384,12 @@ pub(super) async fn project_model_frame(
         FactModelFrame::ProviderFailure(failure) => {
             if let (Some(store), Some(run_id)) = (&surface.run_store, &surface.run_id) {
                 match failure {
-                    Some(failure) => store.record_provider_failure(run_id, failure).await,
+                    Some(crate::run::ProviderFailure::Retryable(failure)) => {
+                        store.record_provider_failure(run_id, failure).await
+                    }
+                    Some(crate::run::ProviderFailure::Rejected(status)) => {
+                        store.record_provider_rejection(run_id, status).await
+                    }
                     None => store.clear_provider_failure(run_id).await,
                 }
             }

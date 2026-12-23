@@ -29,7 +29,7 @@ pub struct FactModelBinding {
 
 pub(crate) enum FactModelFrame {
     RawStream(StreamEvent),
-    ProviderFailure(Option<crate::llm::RetryableProviderFailure>),
+    ProviderFailure(Option<crate::run::ProviderFailure>),
     Capability {
         call_sequence: u64,
         snapshot: RunCapabilitySnapshotV1,
@@ -493,7 +493,16 @@ impl PreparedFactModelCall {
     ) -> Result<FactModelCallOutcome, ActorError> {
         let result = self.run_inner(&sender, &attempt, &accounting).await;
         if let Err(error) = &result {
-            let failure = crate::llm::RetryableProviderFailure::from_error(error);
+            use crate::run::ProviderFailure;
+            let failure = error
+                .downcast_ref::<crate::llm::NonRetryableLlmError>()
+                .filter(|e| e.recovery_kind() == crate::llm::LlmErrorRecoveryKind::Terminal)
+                .and_then(|e| e.status())
+                .map(ProviderFailure::Rejected)
+                .or_else(|| {
+                    crate::llm::RetryableProviderFailure::from_error(error)
+                        .map(ProviderFailure::Retryable)
+                });
             let _ = self
                 .send(&sender, FactModelFrame::ProviderFailure(failure), &attempt)
                 .await;

@@ -402,8 +402,33 @@ impl AsterCodeAgent {
         } else {
             None
         };
-        if let Err(message) = super::configured_model_id(setup.model_id) {
-            return Err(acp::Error::invalid_params().data(message));
+        let model_id = match super::configured_model_id(setup.model_id) {
+            Ok(model_id) => model_id,
+            Err(message) => return Err(acp::Error::invalid_params().data(message)),
+        };
+        if self.unattended.is_none() {
+            let Some((provider_name, model_name)) = model_id.split_once('/') else {
+                return Err(acp::Error::invalid_params().data(format!(
+                    "model '{model_id}' must use 'provider/model' format"
+                )));
+            };
+            let placeholder = self.first_run_config
+                && crate::unconfigured_model::first_run_placeholder_client(
+                    &self.launch.config,
+                    model_id,
+                )
+                .is_some();
+            if !placeholder
+                && self
+                    .launch
+                    .config
+                    .llm_config(provider_name, model_name)
+                    .is_none()
+            {
+                return Err(acp::Error::invalid_params().data(format!(
+                    "Invalid session configuration for 'model': provider '{provider_name}' or model '{model_name}' was not found, or has no API key"
+                )));
+            }
         }
         self.ensure_core_agent().await?;
         let mut options = self
@@ -440,7 +465,12 @@ impl AsterCodeAgent {
                     .await
             }
         }
-        .map_err(|error| acp::Error::internal_error().data(error.to_string()))?;
+        .map_err(|error| match error {
+            aster_core::CodeError::SessionConfiguration { .. } => {
+                acp::Error::invalid_params().data(error.to_string())
+            }
+            other => acp::Error::internal_error().data(other.to_string()),
+        })?;
         tracing::info!(
             target: "aster_acp::retrieval_phase",
             phase = "core_session_build",

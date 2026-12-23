@@ -155,13 +155,21 @@ pub fn load_launch_with_policy(
             .and_then(|id| id.split_once('/'))
             .map(|(provider, _)| provider);
         config.providers.retain(|p| !blocked.contains(&p.name));
+        let ready: std::collections::BTreeSet<_> = config
+            .list_models()
+            .into_iter()
+            .filter(|(provider, model)| {
+                !provider
+                    .get_api_key(model)
+                    .is_some_and(|key| key.trim().is_empty())
+                    && config.llm_config(&provider.name, &model.id).is_some()
+            })
+            .map(|(provider, model)| format!("{}/{}", provider.name, model.id))
+            .collect();
         for provider in &mut config.providers {
-            let keyless = provider.name == AccountImport::Quark.as_str();
-            let inherited = provider.api_key.as_deref();
-            provider.models.retain(|model| {
-                let key = model.api_key.as_deref().or(inherited);
-                key.map_or(keyless, |v| !v.trim().is_empty())
-            });
+            provider
+                .models
+                .retain(|model| ready.contains(&format!("{}/{}", provider.name, model.id)));
         }
         config.providers.retain(|p| !p.models.is_empty());
         if !pinned && withheld_orphan.is_none() && config.default_model_config().is_none() {

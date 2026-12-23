@@ -42,6 +42,14 @@ providers "selected" { api_key = "synthetic" models "same" {} }
         .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize",
         "params":{"protocolVersion":1,"clientCapabilities":{}}}))
         .await;
+    assert_eq!(
+        initialized["result"]["_meta"]["sessionModelSelection"],
+        json!(true)
+    );
+    assert_eq!(
+        initialized["result"]["_meta"]["sessionResumeModelSelection"],
+        json!(true)
+    );
     let models = &initialized["result"]["_meta"]["modelState"];
     assert_eq!(models["currentModelId"], "other/same");
     assert_eq!(models["availableModels"].as_array().unwrap().len(), 2);
@@ -58,6 +66,89 @@ providers "selected" { api_key = "synthetic" models "same" {} }
     }
     agent.child.kill().await.unwrap();
     agent.child.wait().await.unwrap();
+}
+
+#[tokio::test]
+async fn desktop_catalog_never_falls_back_to_unconfigured_default_model() {
+    for base_acl in [
+        r#"
+default_model = "deepseek/deepseek-flash"
+providers "zhipu" { base_url = "https://open.bigmodel.cn/api/paas/v4" models "glm-5.3" {} }
+providers "deepseek" { base_url = "https://api.deepseek.com" models "deepseek-flash" {} }
+"#,
+        r#"
+providers "zhipu" { base_url = "https://open.bigmodel.cn/api/paas/v4" models "glm-5.3" {} }
+providers "deepseek" { base_url = "https://api.deepseek.com" models "deepseek-flash" {} }
+"#,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("towork.acl");
+        let overlay = root.path().join("provider-openai.acl");
+        std::fs::write(&config, base_acl).unwrap();
+        std::fs::write(
+            &overlay,
+            r#"
+providers "openai" {
+  protocol = "openai"
+  base_url = "https://example.invalid/v1"
+  api_key = "synthetic"
+  models "qwen4-35b-a3b" {}
+}
+"#,
+        )
+        .unwrap();
+        let overlay_arg = overlay.to_string_lossy().into_owned();
+        let mut agent = Agent::launch(
+            root.path(),
+            root.path(),
+            &config,
+            config.clone(),
+            &[
+                "--desktop-catalog",
+                "--configured-models-only",
+                "--config-overlay",
+                &overlay_arg,
+            ],
+        );
+        let initialized = agent
+            .rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+            "params":{"protocolVersion":1,"clientCapabilities":{}}}))
+            .await;
+        assert_eq!(
+            initialized["result"]["_meta"]["sessionModelSelection"],
+            json!(true)
+        );
+        let models = &initialized["result"]["_meta"]["modelState"];
+        assert_eq!(models["currentModelId"], "openai/qwen4-35b-a3b");
+        assert_eq!(models["availableModels"].as_array().unwrap().len(), 1);
+
+        let rejected = agent
+            .rpc(json!({"jsonrpc":"2.0","id":2,"method":"session/new",
+            "params":{"cwd":root.path(),"mcpServers":[],"_meta":{"aster/modelId":"deepseek/deepseek-flash"}}}))
+            .await;
+        assert_eq!(rejected["error"]["code"], -32602);
+
+        let explicit = agent
+            .rpc(json!({"jsonrpc":"2.0","id":3,"method":"session/new",
+            "params":{"cwd":root.path(),"mcpServers":[],"_meta":{"aster/modelId":"openai/qwen4-35b-a3b"}}}))
+            .await;
+        assert_eq!(
+            explicit["result"]["models"]["currentModelId"],
+            "openai/qwen4-35b-a3b"
+        );
+
+        let implicit = agent
+            .rpc(json!({"jsonrpc":"2.0","id":4,"method":"session/new",
+            "params":{"cwd":root.path(),"mcpServers":[]}}))
+            .await;
+        assert_eq!(
+            implicit["result"]["models"]["currentModelId"],
+            "openai/qwen4-35b-a3b"
+        );
+
+        agent.child.kill().await.unwrap();
+        agent.child.wait().await.unwrap();
+    }
 }
 
 #[tokio::test]

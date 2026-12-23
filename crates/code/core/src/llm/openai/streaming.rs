@@ -7,11 +7,7 @@ impl OpenAiClient {
         mut request: serde_json::Value,
         cancel_token: tokio_util::sync::CancellationToken,
     ) -> Result<mpsc::Receiver<StreamEvent>> {
-        super::super::effort::validate_selection(
-            crate::config::ProviderProtocol::Openai,
-            self.reasoning_capabilities.as_ref(),
-            self.reasoning_effort.as_deref(),
-        )?;
+        self.validate_request(&request)?;
         {
             request["stream"] = serde_json::json!(true);
             request["stream_options"] = serde_json::json!({ "include_usage": true });
@@ -83,10 +79,9 @@ impl OpenAiClient {
                             }
                         } else {
                             AttemptOutcome::Fatal(anyhow::Error::new(
-                                crate::llm::NonRetryableLlmError::from_status(
-                                    &self.provider_name,
-                                    status.as_u16(),
-                                    format!("at {url}: {}", resp.error_body),
+                                crate::llm::NonRetryableLlmError::from_chat_response(
+                                    &self.provider_name, &self.model, &self.base_url, url,
+                                    status.as_u16(), &resp.error_body,
                                 ),
                             ))
                         }

@@ -202,11 +202,17 @@ pub(crate) struct RunEventObservation {
     pub(crate) page: RunEventPage,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ProviderFailure {
+    Retryable(crate::llm::RetryableProviderFailure),
+    Rejected(u16),
+}
+
 #[derive(Debug, Default)]
 struct RetainedRunEvents {
     records: Vec<RunEventRecord>,
     serialized_bytes: usize,
-    provider_failure: Option<crate::llm::RetryableProviderFailure>,
+    provider_failure: Option<ProviderFailure>,
 }
 
 #[cfg(test)]
@@ -540,7 +546,7 @@ impl InMemoryRunStore {
         failure: crate::llm::RetryableProviderFailure,
     ) {
         if let Some(events) = self.events.write().await.get_mut(run_id) {
-            events.provider_failure = Some(failure);
+            events.provider_failure = Some(ProviderFailure::Retryable(failure));
         }
     }
 
@@ -554,7 +560,23 @@ impl InMemoryRunStore {
         &self,
         run_id: &str,
     ) -> Option<crate::llm::RetryableProviderFailure> {
-        self.events.read().await.get(run_id)?.provider_failure
+        match self.events.read().await.get(run_id)?.provider_failure? {
+            ProviderFailure::Retryable(failure) => Some(failure),
+            ProviderFailure::Rejected(_) => None,
+        }
+    }
+
+    pub(crate) async fn record_provider_rejection(&self, run_id: &str, status: u16) {
+        if let Some(events) = self.events.write().await.get_mut(run_id) {
+            events.provider_failure = Some(ProviderFailure::Rejected(status));
+        }
+    }
+
+    pub(crate) async fn provider_rejection(&self, run_id: &str) -> Option<u16> {
+        match self.events.read().await.get(run_id)?.provider_failure? {
+            ProviderFailure::Rejected(status) => Some(status),
+            ProviderFailure::Retryable(_) => None,
+        }
     }
 
     pub async fn events(&self, run_id: &str) -> Vec<RunEventRecord> {
