@@ -113,8 +113,11 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
   const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);
   assert.equal(ids.length, new Set(ids).size);
   const releaseLinks = [...document.querySelectorAll('a[href*="/releases/download/"]')];
-  assert.equal(releaseLinks.length, 12);
-  assert.equal(new Set(releaseLinks.map((link) => link.href)).size, 8);
+  const { downloads } = JSON.parse(fs.readFileSync(path.join(__dirname, '../content/releases.json'), 'utf8'));
+  const desktop = downloads.filter((item) => item.product === 'desktop');
+  assert.ok([2, 6].includes(desktop.length));
+  assert.equal(releaseLinks.length, 3 * desktop.length + 6);
+  assert.equal(new Set(releaseLinks.map((link) => link.href)).size, desktop.length + 6);
   assert.deepEqual(
     [...document.querySelectorAll('.desktop-nav a')].map((link) => link.textContent.trim()),
     ['首页', '场景', '能力', '安全', '文档']
@@ -136,12 +139,15 @@ test('homepage assets resolve under project Pages and no-JS content stays availa
     [...document.querySelectorAll('.download-grid .platform-name')].map((element) => element.textContent.trim()),
     ['macOS', 'Windows', 'Linux']
   );
-  assert.equal(document.querySelectorAll('.download-grid .download-card.is-soon').length, 1);
-  const windows = [...document.querySelectorAll('a[data-download-platform="windows"], a[data-platform="windows"]')];
-  assert.equal(windows.length, 3);
-  assert.equal(new Set(windows.map((link) => link.href)).size, 1);
-  assert.ok(windows[0].href.endsWith('-windows-x64-setup.exe'));
-  assert.match(document.querySelector('.download-grid .download-card.is-soon .download-action').textContent, /敬请期待/);
+  for (const { platform, url, format } of desktop) {
+    const links = [...document.querySelectorAll(`[data-download-platform="${platform}"] a, [data-platform="${platform}"] a`)];
+    const matches = links.filter((link) => link.href === url);
+    assert.equal(matches.length, 3);
+    for (const link of matches) assert.ok(link.textContent.includes(format));
+  }
+  const linux = document.querySelector('.download-grid [data-platform="linux"]');
+  assert.equal(linux.querySelectorAll('a').length, desktop.length === 6 ? 2 : 0);
+  assert.equal(linux.textContent.includes('敬请期待'), desktop.length === 2);
   assert.equal(document.body.textContent.includes('麒麟'), false);
   assert.ok(document.querySelector('#cli-downloads'));
   assert.match(document.querySelector('.download-group-heading').textContent, /内置 Aster ACP/);
@@ -451,13 +457,14 @@ test('download disclosures open on hover, close after leaving and stay pinned af
 
 test('Windows visitors can download the x64 installer from both menus and the current platform card', (t) => {
   const { document } = page(t, { platform: 'Windows NT 10.0; Win64; x64' });
-  const card = document.querySelector('a.download-card.is-current');
+  const card = document.querySelector('.download-card.is-current');
   assert.equal(card.dataset.platform, 'windows');
-  assert.ok(card.href.endsWith('-windows-x64-setup.exe'));
-  const options = [...document.querySelectorAll('a[data-download-platform="windows"]')];
+  const x64 = card.querySelector('a[href$="-windows-x64-setup.exe"]');
+  assert.ok(x64);
+  const options = [...document.querySelectorAll('[data-download-platform="windows"]')];
   assert.equal(options.length, 2);
   for (const option of options) {
-    assert.equal(option.href, card.href);
+    assert.equal(option.querySelector('a[href$="-windows-x64-setup.exe"]').href, x64.href);
     assert.equal(option.querySelector('.platform-current').textContent, '当前设备');
   }
 });

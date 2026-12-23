@@ -8,12 +8,28 @@ export const repository = 'https://github.com/aster-ai-lab/aster';
 // These artifact names are the existing desktop/CLI publishers' contracts.
 export const targets = [
   {
-    key: 'desktop.macos', product: 'desktop', platform: 'macos', arch: 'aarch64',
+    key: 'desktop.macos', product: 'desktop', platform: 'macos', arch: 'aarch64', label: 'Apple 芯片',
     formats: [['Aster-', '-macos-arm64.dmg', 'DMG']],
   },
   {
-    key: 'desktop.windows', product: 'desktop', platform: 'windows', arch: 'x86_64',
+    key: 'desktop.windows', product: 'desktop', platform: 'windows', arch: 'x86_64', label: 'x64',
     formats: [['Aster-', '-windows-x64-setup.exe', 'EXE']],
+  },
+  {
+    key: 'desktop.macos-x64', product: 'desktop', platform: 'macos', arch: 'x86_64', label: 'Intel x64', extended: true,
+    formats: [['Aster-', '-macos-x64.dmg', 'DMG']],
+  },
+  {
+    key: 'desktop.windows-arm64', product: 'desktop', platform: 'windows', arch: 'aarch64', label: 'ARM64', extended: true,
+    formats: [['Aster-', '-windows-arm64-setup.exe', 'EXE']],
+  },
+  {
+    key: 'desktop.linux', product: 'desktop', platform: 'linux', arch: 'x86_64', label: 'x64', extended: true,
+    formats: [['Aster-', '-linux-x64.deb', 'DEB']],
+  },
+  {
+    key: 'desktop.linux-arm64', product: 'desktop', platform: 'linux', arch: 'aarch64', label: 'ARM64', extended: true,
+    formats: [['Aster-', '-linux-arm64.deb', 'DEB']],
   },
   { key: 'cli.macos', product: 'cli', platform: 'macos', arch: 'release archive', formats: [['aster-cli-v', '-macos.tar.gz', 'TAR.GZ']] },
   { key: 'cli.linux-musl', product: 'cli', platform: 'linux-musl', arch: 'x86_64 static musl', formats: [['aster-cli-v', '-linux-musl.tar.gz', 'TAR.GZ']] },
@@ -36,7 +52,7 @@ function newer(a, b) {
 
 export function selectDownloads(releases) {
   if (!Array.isArray(releases)) throw new Error('Release metadata must be an array');
-  return targets.map((target) => {
+  const downloads = targets.map((target) => {
     let selected;
     let selectedVersion;
     for (const release of releases) {
@@ -46,7 +62,7 @@ export function selectDownloads(releases) {
           if (!asset.name.startsWith(prefix) || !asset.name.endsWith(suffix)) continue;
           const version = asset.name.slice(prefix.length, -suffix.length);
           const parts = versionParts(version);
-          if (!parts || (target.product === 'desktop' && newer([0, 7, 0], parts))) continue;
+          if (!parts || (target.product === 'desktop' && newer(target.extended ? [0, 8, 0] : [0, 7, 0], parts))) continue;
           const versionTag = `${target.product === 'cli' ? 'aster-cli-v' : 'v'}${version}`;
           if (release.tag_name !== versionTag) continue;
           const url = `${repository}/releases/download/${release.tag_name}/${asset.name}`;
@@ -58,9 +74,48 @@ export function selectDownloads(releases) {
         }
       }
     }
-    if (!selected) throw new Error(`No published stable installation asset: ${target.key}`);
+    if (!selected && !target.extended) throw new Error(`No published stable installation asset: ${target.key}`);
     return selected;
+  }).filter(Boolean);
+  checkTargets(downloads);
+  return downloads;
+}
+
+function checkTargets(downloads) {
+  const desktop = downloads.filter((item) => item.product === 'desktop');
+  // Only 0.7.x shipped the original two-target matrix. Missing 0.8+ packages must fail closed.
+  const legacy = desktop.length === 2 && desktop.every(({ version }) => {
+    const parts = versionParts(version);
+    return parts && parts[0] === 0 && parts[1] === 7;
   });
+  const expected = legacy ? targets.filter((target) => !target.extended) : targets;
+  if (downloads.length !== expected.length || downloads.some((item, index) => item.key !== expected[index].key)) {
+    throw new Error('Invalid download snapshot target order or missing installer');
+  }
+  if (desktop.length > 2 && new Set(desktop.map((item) => item.version)).size !== 1) {
+    throw new Error('Desktop installers must belong to the same release');
+  }
+  if (new Set(downloads.filter((item) => item.product === 'cli').map((item) => item.version)).size !== 1) {
+    throw new Error('Latest CLI release is missing matching platform archives');
+  }
+  return expected;
+}
+
+function desktopLinks(platform, downloads, expected) {
+  const links = [];
+  let release;
+  for (const [index, target] of expected.entries()) {
+    if (target.product !== 'desktop' || target.platform !== platform) continue;
+    const { version, url } = downloads[index];
+    const [prefix, suffix, format] = target.formats[0];
+    if (!versionParts(version) || url !== `${repository}/releases/download/v${version}/${prefix}${version}${suffix}`) {
+      throw new Error(`Invalid desktop snapshot: ${target.key}`);
+    }
+    release = version;
+    links.push(`<a href="${url}" aria-label="下载 Aster ${platform} ${target.label} ${format}">${target.label} · ${format}</a>`);
+  }
+  if (!links.length) return '<span class="platform-meta">敬请期待</span>';
+  return `<span class="platform-meta">v${release}</span><span class="download-action">${links.join('')}</span>`;
 }
 
 export async function refreshDownloads({ metadata, root = webRoot } = {}) {
@@ -73,9 +128,12 @@ export async function refreshDownloads({ metadata, root = webRoot } = {}) {
 
 export async function renderDownloadDocument(source, { root = webRoot } = {}) {
   const snapshot = JSON.parse(await readFile(path.join(root, 'content/releases.json'), 'utf8'));
-  if (snapshot.schema !== 'aster.web.downloads.v1' || snapshot.downloads.length !== targets.length || snapshot.downloads.some((item, index) => item.key !== targets[index].key)) throw new Error('Invalid download snapshot target order');
+  if (snapshot.schema !== 'aster.web.downloads.v1') throw new Error('Invalid download snapshot schema');
+  const expected = checkTargets(snapshot.downloads);
   const values = new Map(snapshot.downloads.flatMap((item) => ['url','version','format'].map((field) => [`download.${item.key}.${field}`, item[field]])));
-  if (new Set(snapshot.downloads.filter((item) => item.product === 'cli').map((item) => item.version)).size !== 1) throw new Error('Latest CLI release is missing matching platform archives');
+  for (const platform of ['macos', 'windows', 'linux']) {
+    values.set(`download.desktop.${platform}.links`, desktopLinks(platform, snapshot.downloads, expected));
+  }
   const template = await readFile(path.join(root, 'content', source), 'utf8');
   const html = template.replace(/\{\{([^{}]+)\}\}/g, (_, key) => {
     if (!values.has(key)) throw new Error(`Unknown download placeholder: ${key}`);

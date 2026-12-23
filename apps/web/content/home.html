@@ -200,19 +200,17 @@
             </a>
             <div class="download-popover" id="download-menu-header" data-download-popover hidden>
               <p class="download-popover-title">桌面端</p>
-              <a class="download-option" data-download-platform="macos" href="{{download.desktop.macos.url}}">
+              <div class="download-option" data-download-platform="macos">
                 <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-apple" /></svg></span>
-                <span class="download-option-text"><strong>Mac</strong><small>Apple 芯片 / v{{download.desktop.macos.version}} / {{download.desktop.macos.format}}</small></span>
-                <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
-              </a>
-              <a class="download-option" data-download-platform="windows" href="{{download.desktop.windows.url}}">
+                <span class="download-option-text"><strong>Mac</strong>{{download.desktop.macos.links}}</span>
+              </div>
+              <div class="download-option" data-download-platform="windows">
                 <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-windows" /></svg></span>
-                <span class="download-option-text"><strong>Windows</strong><small>x64 / v{{download.desktop.windows.version}} / {{download.desktop.windows.format}}</small></span>
-                <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
-              </a>
-              <div class="download-option is-soon" data-download-platform="linux" aria-disabled="true">
+                <span class="download-option-text"><strong>Windows</strong>{{download.desktop.windows.links}}</span>
+              </div>
+              <div class="download-option" data-download-platform="linux">
                 <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-linux" /></svg></span>
-                <span class="download-option-text"><strong>Linux</strong><small>敬请期待</small></span>
+                <span class="download-option-text"><strong>Linux</strong>{{download.desktop.linux.links}}</span>
               </div>
               <a class="download-all" href="#download" data-download-close>全部版本与 CLI<svg aria-hidden="true" class="icon icon-small"><use href="#i-arrow" /></svg></a>
             </div>
@@ -251,19 +249,17 @@
                 </a>
                 <div class="download-popover" id="download-menu-hero" data-download-popover hidden>
                   <p class="download-popover-title">桌面端</p>
-                  <a class="download-option" data-download-platform="macos" href="{{download.desktop.macos.url}}">
+                  <div class="download-option" data-download-platform="macos">
                     <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-apple" /></svg></span>
-                    <span class="download-option-text"><strong>Mac</strong><small>Apple 芯片 / v{{download.desktop.macos.version}} / {{download.desktop.macos.format}}</small></span>
-                    <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
-                  </a>
-                  <a class="download-option" data-download-platform="windows" href="{{download.desktop.windows.url}}">
+                    <span class="download-option-text"><strong>Mac</strong>{{download.desktop.macos.links}}</span>
+                  </div>
+                  <div class="download-option" data-download-platform="windows">
                     <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-windows" /></svg></span>
-                    <span class="download-option-text"><strong>Windows</strong><small>x64 / v{{download.desktop.windows.version}} / {{download.desktop.windows.format}}</small></span>
-                    <svg aria-hidden="true" class="icon icon-small option-arrow"><use href="#i-arrow" /></svg>
-                  </a>
-                  <div class="download-option is-soon" data-download-platform="linux" aria-disabled="true">
+                    <span class="download-option-text"><strong>Windows</strong>{{download.desktop.windows.links}}</span>
+                  </div>
+                  <div class="download-option" data-download-platform="linux">
                     <span class="download-option-icon"><svg aria-hidden="true" class="icon"><use href="#i-linux" /></svg></span>
-                    <span class="download-option-text"><strong>Linux</strong><small>敬请期待</small></span>
+                    <span class="download-option-text"><strong>Linux</strong>{{download.desktop.linux.links}}</span>
                   </div>
                   <a class="download-all" href="#download" data-download-close>全部版本与 CLI<svg aria-hidden="true" class="icon icon-small"><use href="#i-arrow" /></svg></a>
                 </div>
@@ -627,23 +623,20 @@
               <span>v0.7.1 起内置 Aster ACP，配置模型即可对话</span>
             </div>
             <div class="download-grid">
-              <a class="download-card" data-platform="macos" href="{{download.desktop.macos.url}}">
+              <div class="download-card" data-platform="macos">
                 <span class="platform-icon"><svg aria-hidden="true" class="icon"><use href="#i-apple" /></svg></span>
                 <span class="platform-name">macOS</span>
-                <span class="platform-meta">Apple 芯片 / v{{download.desktop.macos.version}}</span>
-                <span class="download-action">下载 {{download.desktop.macos.format}} <svg aria-hidden="true" class="icon"><use href="#i-arrow" /></svg></span>
-              </a>
-              <a class="download-card" data-platform="windows" href="{{download.desktop.windows.url}}">
+                {{download.desktop.macos.links}}
+              </div>
+              <div class="download-card" data-platform="windows">
                 <span class="platform-icon"><svg aria-hidden="true" class="icon"><use href="#i-windows" /></svg></span>
                 <span class="platform-name">Windows</span>
-                <span class="platform-meta">x64 / v{{download.desktop.windows.version}}</span>
-                <span class="download-action">下载 {{download.desktop.windows.format}} <svg aria-hidden="true" class="icon"><use href="#i-arrow" /></svg></span>
-              </a>
-              <div class="download-card is-soon" data-platform="linux" aria-disabled="true">
+                {{download.desktop.windows.links}}
+              </div>
+              <div class="download-card" data-platform="linux">
                 <span class="platform-icon"><svg aria-hidden="true" class="icon"><use href="#i-linux" /></svg></span>
                 <span class="platform-name">Linux</span>
-                <span class="platform-meta">桌面安装包尚未发布</span>
-                <span class="download-action">敬请期待</span>
+                {{download.desktop.linux.links}}
               </div>
             </div>
           </div>

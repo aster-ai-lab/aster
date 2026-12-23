@@ -428,7 +428,7 @@
       const badge = document.createElement("span");
       badge.className = "platform-current";
       badge.textContent = "当前设备";
-      option.insertBefore(badge, option.querySelector(".option-arrow"));
+      option.appendChild(badge);
     });
   }
 

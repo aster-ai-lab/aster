@@ -394,6 +394,8 @@ ul {
 .download-dropdown-header .download-popover {
   top: calc(100% + 14px);
   right: 0;
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
 }
 
 .download-dropdown-hero .download-popover {
@@ -424,15 +426,6 @@ ul {
   background: #f4f4f4;
 }
 
-.download-option.is-soon {
-  cursor: default;
-  opacity: 0.72;
-}
-
-.download-option.is-soon:hover {
-  background: transparent;
-}
-
 .download-option-icon {
   display: grid;
   width: 30px;
@@ -454,11 +447,6 @@ ul {
   min-width: 0;
 }
 
-.download-option-text strong,
-.download-option-text small {
-  display: block;
-}
-
 .download-option-text strong {
   color: #333333;
   font-size: 13px;
@@ -466,12 +454,17 @@ ul {
   line-height: 1.4;
 }
 
-.download-option-text small {
-  margin-top: 3px;
-  color: var(--muted);
+.download-option .platform-meta {
+  margin-left: 8px;
   font-size: 12px;
-  font-weight: 400;
-  line-height: 1.4;
+  color: var(--muted);
+}
+
+.download-option .download-action {
+  justify-content: flex-start;
+  padding-top: 4px;
+  font-size: 12px;
+  color: var(--ink);
 }
 
 .platform-current {
@@ -483,18 +476,6 @@ ul {
   font-size: 11px;
   font-weight: 400;
   white-space: nowrap;
-}
-
-.option-arrow {
-  flex: 0 0 auto;
-  color: #b2b2b2;
-  opacity: 0.7;
-  transition: opacity 160ms ease, transform 160ms ease;
-}
-
-.download-option:hover .option-arrow {
-  opacity: 1;
-  transform: translateX(2px);
 }
 
 .download-all {
@@ -1173,21 +1154,6 @@ a.connector-card h3 {
   transform: translateY(-4px);
 }
 
-.download-card.is-soon {
-  cursor: default;
-  opacity: 0.78;
-}
-
-.download-card.is-soon:hover {
-  border-color: var(--dark-line);
-  background: rgba(25, 25, 25, 0.86);
-  transform: none;
-}
-
-.download-card.is-soon .download-action {
-  color: #8e8e8e;
-}
-
 .download-card.is-current {
   border-color: #757575;
 }
@@ -1230,26 +1196,6 @@ a.connector-card h3 {
   margin-top: 3px;
   color: #777777;
   font-size: 11px;
-}
-
-.download-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: auto;
-  padding-top: 25px;
-  color: #d5d5d5;
-  font-size: 12px;
-}
-
-.download-action .icon {
-  width: 17px;
-  height: 17px;
-  transition: transform 180ms ease;
-}
-
-.download-card:hover .download-action .icon {
-  transform: translateX(4px);
 }
 
 .cli-group {
@@ -1767,10 +1713,6 @@ a.connector-card h3 {
     margin-top: 48px;
   }
 
-  .download-action {
-    padding-top: 20px;
-  }
-
   .cli-downloads {
     gap: 10px;
   }
@@ -1817,10 +1759,6 @@ a.connector-card h3 {
   .download-option {
     gap: 8px;
     padding-inline: 6px;
-  }
-
-  .download-option .option-arrow {
-    display: none;
   }
 
   .download-dropdown-header .download-popover {
@@ -2084,12 +2022,6 @@ a.connector-card h3 {
   transform: translateY(-2px);
 }
 
-.download-card.is-soon:hover {
-  border-color: #ededed;
-  background: #fafafa;
-  transform: none;
-}
-
 .download-card.is-current {
   border-color: #dfdfdf;
   background: #f0f0f0;
@@ -2134,10 +2066,25 @@ a.connector-card h3 {
 }
 
 .download-action {
-  gap: 8px;
-  padding-top: 14px;
-  color: #dadada;
-  font-size: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 12px;
+  color: #efefef;
+  font-size: 13px;
+}
+
+.download-action a {
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 8px;
+}
+
+.download-action a:hover,
+.download-action a:focus-visible {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
 .cli-group {
@@ -2351,12 +2298,6 @@ a.connector-card h3 {
 .download-card:hover {
   border-color: rgba(255, 255, 255, 0.28);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.018)), rgba(17, 17, 17, 0.56);
-}
-
-.download-card.is-soon:hover {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.012)), rgba(10, 10, 10, 0.42);
-  transform: none;
 }
 
 .download-card.is-current {
