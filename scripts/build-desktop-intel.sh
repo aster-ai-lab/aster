@@ -21,7 +21,12 @@ for product in desktop work; do
     else
       (cd "$root" && python3 scripts/prepare_desktop_engine.py macos "$engine" --target "$target")
     fi
-    config=$(python3 - "$acp" "$engine/asterdive" <<'PY'
+    # Intel cargo binaries lack the ad hoc signatures Tauri requires on nested executables.
+    cp "$acp" "$engine/aster-acp"
+    for helper in aster-acp asterdive; do
+      codesign --force --sign - "$engine/$helper"
+    done
+    config=$(python3 - "$engine/aster-acp" "$engine/asterdive" <<'PY'
 import json, sys
 print(json.dumps({"bundle": {"macOS": {"files": {
     "MacOS/aster-acp": sys.argv[1], "MacOS/asterdive": sys.argv[2]

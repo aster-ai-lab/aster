@@ -77,12 +77,15 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 从 v0.7.0 开始，桌面版基于 `apps/desktop`，自 v0.7.1 起 macOS 包内置 Aster ACP，其他智能体仍使用本机安装。Studio 的 `desktop-stable` 通道和 `release-aster-desktop.yml` 发布工作流已停用。不要从旧通道回退或把新包发送给旧客户端。
 
-1. 在签名机上核对干净的 Desktop 提交及父仓库 gitlink。在子模块运行 Rust 检查、前端检查及构建。从父仓库根目录运行 `scripts/build-desktop-macos.sh`，检查 `Contents/MacOS/aster-acp --build-id` 与同次编译的 ACP 一致。
-2. 核对版本、架构、Aster 主程序、Assets.car、icon.icns、麦克风权限和前端入口。使用 Developer ID、时间戳、hardened runtime 和项目 entitlements 先签名内置 ACP，再签名、公证并装订应用。以该应用制作带 Applications 链接的 DMG，再单独签名、公证并装订。只读挂载验证签名、Gatekeeper、主程序和内置 ACP 一致性后计算最终 SHA-256。
-3. 将同一应用以 `Aster.app` 为唯一根目录打包为 `Aster-X.Y.Z-macos-arm64.app.tar.gz`。解包校验签名、票据、主程序和内置 ACP。用本机私钥执行 Tauri 的 `signer sign --app-version X.Y.Z -f "$KEY_PATH" "$ARCHIVE"`，用应用内置的 `updater.pub` 校验签名。私钥不进入仓库和发布资产。
-4. Windows x64 从同一提交运行 `scripts/build-desktop-windows.ps1`。解包 NSIS，核对 Aster.exe 的版本和内容（Tauri 会把包类型标记从 UNK 替换为 NSS），比对同目录 aster-acp.exe 的 SHA256、版本与构建标识。以 `Aster-X.Y.Z-windows-x64-setup.exe` 命名，用同一更新密钥对最终安装包签名并验签。Tauri 更新签名与 Authenticode 独立。
-5. 在父仓库对应提交创建 `vX.Y.Z` 草稿，上传 DMG、其 .sha256、更新归档、.sig、Windows 安装包及其 .sha256 和 .sig，以及来自 `aster-cli-stable` 的 CLI 兼容 `latest.json`。逐一比对资产摘要后发布为 Latest。
-6. 公开下载验证后，最后更新 `desktop-updates` 的 `desktop-latest.json`，保持 `--latest=false`。清单含 `version`（无 v）、`notes`、`pub_date`（UTC）、`platforms.darwin-aarch64` 和 `platforms.windows-x86_64`。平台记录的 `url` 分别指向版本化 Release 中的 .app.tar.gz 和 .exe，`signature` 使用 .sig 文件文本。复核线上清单、签名和 CLI 兼容入口，再刷新官网快照。通道失败时重用已发布字节。
+v0.8.0 起，Aster Desktop 和 ToWork 分别构建 macOS、Windows、Linux 的 ARM64 和 x64 安装包。各自使用独立名称、图标、应用标识、配置和发布仓库。旧版发布仍保留当时的目标集合。
+
+1. 在签名机上核对干净的客户端提交、父仓库 gitlink 及 ACP 源码标识。运行各自的 Rust 和前端检查、`just desktop-shared-check`，使用本地 kact 工作流 `.kact/desktop-release.yml`、`.kact/desktop-windows.yml` 和 `.kact/desktop-linux.yml` 构建。每个目标均需核对主程序、内置前端、Office 资源、同架构 ACP 和 AsterDive。核对 ToWork 的 `towork.acl`，该配置不得进入 Aster 包。
+2. macOS 逐架构核对版本、架构、应用标识、图标、麦克风权限及 Aster 的 Assets.car。使用 Developer ID、时间戳及 hardened runtime 签名内置 ACP 与 AsterDive，再使用项目 entitlements 签名外层应用。公证、装订并验证应用后，制作带 Applications 链接的 DMG，单独签名、公证并装订。只读挂载并核对签名、Gatekeeper 与三个可执行文件的内容。
+3. 将同一应用以产品名对应的 .app 为唯一根目录打包为 `产品-X.Y.Z-macos-架构.app.tar.gz`，解包复核签名、公证票据与可执行文件。安装包文件名中的架构使用 `arm64` 或 `x64`。
+4. 解包 Windows NSIS 安装包与 Linux Debian 包，检查安装路径、版本、架构、主程序内容及内置组件。主程序允许 Tauri 的包类型标记从 UNK 变为 NSS 或 DEB。核对 ACP 的 SHA-256、版本与构建标识。安装包分别使用 `产品-X.Y.Z-windows-架构-setup.exe` 与 `产品-X.Y.Z-linux-架构.deb`。
+5. 分别计算六个安装包的 SHA-256。对 macOS 更新归档、Windows 安装包和 Linux 安装包用本机私钥执行 Tauri `signer sign --app-version X.Y.Z -f "$KEY_PATH" "$ARCHIVE"`，用应用内置的 `updater.pub` 验签。Tauri 更新签名与 Authenticode 独立。私钥不进入仓库和发布资产。
+6. 在父仓库对应提交创建 Aster 的 `vX.Y.Z` 草稿，上传六个安装包和校验文件、两个 Mac 更新归档、六份 .sig 和来自 `aster-cli-stable` 的 CLI 兼容 `latest.json`。逐一比对资产摘要后发布为 Latest。ToWork 的草稿和资产只提交至 ToWork 私有仓库，使用独立的 `desktop-latest.json`，保留该客户端的更新策略。
+7. 公开下载验证后，最后更新 Aster 的 `desktop-updates` 中的 `desktop-latest.json`，保持 `--latest=false`。清单包含 `version`（无 v）、`notes`、`pub_date`（UTC）和 `platforms`。平台键由 `darwin`、`windows` 或 `linux` 与 `aarch64` 或 `x86_64` 用连字符连接。每项的 `url` 指向版本化 Release 的更新包，`signature` 使用对应 .sig 文本。复核线上清单、签名和 CLI 兼容入口，再刷新官网快照。通道失败时重用已发布字节。
 
 ## 已发布内容的修正
 
