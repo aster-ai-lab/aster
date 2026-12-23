@@ -82,7 +82,11 @@ EOF
   dpkg-deb -x "/tmp/$output" "$readback"
   test "$(readlink "$readback/usr/bin/$package")" = "/$install_dir/$name"
   test "$(dd if="$readback/$install_dir/$name" bs=1 skip="${offsets[0]}" count="$((${#marker} + 3))" status=none)" = "${marker}DEB"
-  grep -aFq "$identifier" "$readback/$install_dir/$name"
+  if ! grep -aFq "$identifier" "$readback/$install_dir/$name"; then
+    # LLVM also emits ai.aster.client as two overlapping x86_64 stores to [r15+7] and [r15].
+    [[ $app == desktop && $arch == x64 ]]
+    grep -aFq $'\x48\xb8r.client\x49\x89\x47\x07\x48\xb8ai.aster\x49\x89\x07' "$readback/$install_dir/$name"
+  fi
   if [[ $app == work ]]; then
     grep -aFq 'You are ToWork,' "$readback/$install_dir/$name"
   elif grep -aFq 'You are ToWork,' "$readback/$install_dir/$name"; then
