@@ -1,0 +1,20 @@
+name: Windows desktop installers
+on: workflow_dispatch
+jobs:
+  windows:
+    runs-on: self-hosted
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - name: Build the two web bundles unless already built for this release
+        run: |
+          set -eu
+          if [ "${DESKTOP_WEB_BUILT:-0}" != 1 ]; then
+            bun install --no-save --filter @aster-ai-lab/office
+            (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
+            pnpm --dir apps/desktop/apps/web build
+            pnpm --dir apps/work/apps/web build
+          fi
+      - name: Build and verify both Windows installers
+        run: WINDOWS_ARCH=${{ matrix.arch }} bash scripts/build-desktop-windows-cross.sh installers
