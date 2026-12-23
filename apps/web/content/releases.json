@@ -6,88 +6,132 @@
       "product": "desktop",
       "platform": "macos",
       "arch": "aarch64",
-      "version": "0.7.6",
+      "version": "0.8.0",
       "format": "DMG",
-      "tag": "v0.7.6",
-      "asset": "Aster-0.7.6-macos-arm64.dmg",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.7.6/Aster-0.7.6-macos-arm64.dmg"
+      "tag": "v0.8.0",
+      "asset": "Aster-0.8.0-macos-arm64.dmg",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.0/Aster-0.8.0-macos-arm64.dmg"
     },
     {
       "key": "desktop.windows",
       "product": "desktop",
       "platform": "windows",
       "arch": "x86_64",
-      "version": "0.7.6",
+      "version": "0.8.0",
       "format": "EXE",
-      "tag": "v0.7.6",
-      "asset": "Aster-0.7.6-windows-x64-setup.exe",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.7.6/Aster-0.7.6-windows-x64-setup.exe"
+      "tag": "v0.8.0",
+      "asset": "Aster-0.8.0-windows-x64-setup.exe",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.0/Aster-0.8.0-windows-x64-setup.exe"
+    },
+    {
+      "key": "desktop.macos-x64",
+      "product": "desktop",
+      "platform": "macos",
+      "arch": "x86_64",
+      "version": "0.8.0",
+      "format": "DMG",
+      "tag": "v0.8.0",
+      "asset": "Aster-0.8.0-macos-x64.dmg",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.0/Aster-0.8.0-macos-x64.dmg"
+    },
+    {
+      "key": "desktop.windows-arm64",
+      "product": "desktop",
+      "platform": "windows",
+      "arch": "aarch64",
+      "version": "0.8.0",
+      "format": "EXE",
+      "tag": "v0.8.0",
+      "asset": "Aster-0.8.0-windows-arm64-setup.exe",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.0/Aster-0.8.0-windows-arm64-setup.exe"
+    },
+    {
+      "key": "desktop.linux",
+      "product": "desktop",
+      "platform": "linux",
+      "arch": "x86_64",
+      "version": "0.8.0",
+      "format": "DEB",
+      "tag": "v0.8.0",
+      "asset": "Aster-0.8.0-linux-x64.deb",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.0/Aster-0.8.0-linux-x64.deb"
+    },
+    {
+      "key": "desktop.linux-arm64",
+      "product": "desktop",
+      "platform": "linux",
+      "arch": "aarch64",
+      "version": "0.8.0",
+      "format": "DEB",
+      "tag": "v0.8.0",
+      "asset": "Aster-0.8.0-linux-arm64.deb",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.0/Aster-0.8.0-linux-arm64.deb"
     },
     {
       "key": "cli.macos",
       "product": "cli",
       "platform": "macos",
       "arch": "release archive",
-      "version": "0.5.17",
+      "version": "0.6.3",
       "format": "TAR.GZ",
-      "tag": "aster-cli-v0.5.17",
-      "asset": "aster-cli-v0.5.17-macos.tar.gz",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.5.17/aster-cli-v0.5.17-macos.tar.gz"
+      "tag": "aster-cli-v0.6.3",
+      "asset": "aster-cli-v0.6.3-macos.tar.gz",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.6.3/aster-cli-v0.6.3-macos.tar.gz"
     },
     {
       "key": "cli.linux-musl",
       "product": "cli",
       "platform": "linux-musl",
       "arch": "x86_64 static musl",
-      "version": "0.5.17",
+      "version": "0.6.3",
       "format": "TAR.GZ",
-      "tag": "aster-cli-v0.5.17",
-      "asset": "aster-cli-v0.5.17-linux-musl.tar.gz",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.5.17/aster-cli-v0.5.17-linux-musl.tar.gz"
+      "tag": "aster-cli-v0.6.3",
+      "asset": "aster-cli-v0.6.3-linux-musl.tar.gz",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.6.3/aster-cli-v0.6.3-linux-musl.tar.gz"
     },
     {
       "key": "cli.linux-musl-arm64",
       "product": "cli",
       "platform": "linux-musl-arm64",
       "arch": "aarch64 static musl",
-      "version": "0.5.17",
+      "version": "0.6.3",
       "format": "TAR.GZ",
-      "tag": "aster-cli-v0.5.17",
-      "asset": "aster-cli-v0.5.17-linux-musl-arm64.tar.gz",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.5.17/aster-cli-v0.5.17-linux-musl-arm64.tar.gz"
+      "tag": "aster-cli-v0.6.3",
+      "asset": "aster-cli-v0.6.3-linux-musl-arm64.tar.gz",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.6.3/aster-cli-v0.6.3-linux-musl-arm64.tar.gz"
     },
     {
       "key": "cli.linux",
       "product": "cli",
       "platform": "linux",
       "arch": "x86_64",
-      "version": "0.5.17",
+      "version": "0.6.3",
       "format": "TAR.GZ",
-      "tag": "aster-cli-v0.5.17",
-      "asset": "aster-cli-v0.5.17-linux.tar.gz",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.5.17/aster-cli-v0.5.17-linux.tar.gz"
+      "tag": "aster-cli-v0.6.3",
+      "asset": "aster-cli-v0.6.3-linux.tar.gz",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.6.3/aster-cli-v0.6.3-linux.tar.gz"
     },
     {
       "key": "cli.linux-arm64",
       "product": "cli",
       "platform": "linux-arm64",
       "arch": "aarch64",
-      "version": "0.5.17",
+      "version": "0.6.3",
       "format": "TAR.GZ",
-      "tag": "aster-cli-v0.5.17",
-      "asset": "aster-cli-v0.5.17-linux-arm64.tar.gz",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.5.17/aster-cli-v0.5.17-linux-arm64.tar.gz"
+      "tag": "aster-cli-v0.6.3",
+      "asset": "aster-cli-v0.6.3-linux-arm64.tar.gz",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.6.3/aster-cli-v0.6.3-linux-arm64.tar.gz"
     },
     {
       "key": "cli.windows",
       "product": "cli",
       "platform": "windows",
       "arch": "release archive",
-      "version": "0.5.17",
+      "version": "0.6.3",
       "format": "ZIP",
-      "tag": "aster-cli-v0.5.17",
-      "asset": "aster-cli-v0.5.17-windows.zip",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.5.17/aster-cli-v0.5.17-windows.zip"
+      "tag": "aster-cli-v0.6.3",
+      "asset": "aster-cli-v0.6.3-windows.zip",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/aster-cli-v0.6.3/aster-cli-v0.6.3-windows.zip"
     }
   ]
 }
