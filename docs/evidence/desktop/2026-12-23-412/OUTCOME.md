@@ -36,6 +36,11 @@ Desktop `91d932b` and its existing Cargo target cache.
   It passed, including the empty initial view and subsequent native history
   after reindexing. The temporary runner emitted unused-code warnings for
   omitted scenarios and was removed.
+- Once filesystem activity subsided, running the same unmodified
+  `websocket-5e174fa61ff74d02` executable from the archived
+  `crates/aster-core` directory exited 0. The full run passed the file
+  notification check and the Claude and Codex fixtures. No timeout or
+  assertion changed.
 - Combined `cargo clippy --locked -p aster-core --all-features --all-targets --no-deps`
   exited successfully. The sole warning was the unrelated existing
   `permissions_set_readonly_false` in `workspace/office_tests.rs:118`.
@@ -56,8 +61,7 @@ unchanged source history, rename and archive before enabling the UI.
 
 ## Explicitly not claimed
 
-The full WebSocket suite did not pass after the change. The unrelated
-file-watcher timeout remains unexplained. No full workspace, live agent,
+The cause of the three earlier file-watcher timeouts remains unconfirmed. No full workspace, live agent,
 headed Desktop, Windows or Linux results are claimed. This fix does not
 enable Aster ACP turn-level forking, persist branch ancestry or implement
 the requested branch navigation and management UI. Issue #412 remains open.
