@@ -712,7 +712,6 @@ dependencies = [
  "aster-acp-lib",
  "aster-config",
  "aster-confine",
- "aster-core",
  "aster-crash-handler",
  "aster-extra-ca",
  "aster-login",

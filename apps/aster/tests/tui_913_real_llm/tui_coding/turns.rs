@@ -3,13 +3,14 @@
 //! Request-terminal barriers and bounded per-Run evidence for coding turns.
 
 use super::*;
-use aster_core::content_digest::digest_bytes;
+use crate::fixture::digest_bytes;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ExpectedTerminal {
     Success,
     Unverified,
+    StructuredUnverified,
 }
 
 pub(crate) struct PromptTurn {
@@ -41,7 +42,33 @@ pub(crate) fn next_permission_request(events: &[Value], answered_seq: u64) -> Op
         .iter()
         .filter(|event| event["kind"] == "permission-request")
         .filter_map(|event| event["seq"].as_u64())
-        .find(|seq| *seq > answered_seq)
+        .find(|seq| {
+            *seq > answered_seq
+                && !events.iter().any(|event| {
+                    event["kind"] == "permission-response" && event["request_seq"] == *seq
+                })
+        })
+}
+
+pub(crate) fn pending_card(events: &[Value], answered_seq: u64) -> Option<(u64, bool)> {
+    let seq = next_permission_request(events, answered_seq)?;
+    let event = events.iter().find(|row| row["seq"] == seq)?;
+    Some((seq, event["question"].as_bool()?))
+}
+
+#[test]
+fn a_stale_question_card_cannot_submit_a_follow_up_prompt() {
+    let mut events = vec![
+        serde_json::json!({"seq":1,"kind":"prompt-request"}),
+        serde_json::json!({"seq":2,"kind":"permission-request","rpc_id":8,"question":true}),
+    ];
+    assert_eq!(pending_card(&events, 0), Some((2, true)));
+    assert_eq!(pending_card(&events, 2), None);
+    events.push(serde_json::json!({"seq":3,"kind":"permission-response","request_seq":2}));
+    assert_eq!(pending_card(&events, 0), None);
+    events
+        .push(serde_json::json!({"seq":4,"kind":"permission-request","rpc_id":9,"question":false}));
+    assert_eq!(pending_card(&events, 2), Some((4, false)));
 }
 
 pub(crate) fn selected_model<'a>(events: &'a [Value], session_id: &str) -> Option<&'a str> {
@@ -212,6 +239,12 @@ pub(crate) fn drive_prompt(
                 ExpectedTerminal::Unverified => {
                     assert_eq!(response["error_code"], -32603, "{response}");
                     assert_eq!(response["completion_gate"], true, "{response}");
+                }
+                ExpectedTerminal::StructuredUnverified => {
+                    assert_eq!(response["error_code"], -32603, "{response}");
+                    assert!(response["stop_reason"].is_null(), "{response}");
+                    assert_eq!(response["structured_mutation_gate"], true, "{response}");
+                    assert_eq!(response["completion_gate"], false, "{response}");
                 }
             }
             if !screen_is_busy(&screen) {

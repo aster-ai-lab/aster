@@ -4,8 +4,12 @@ use std::path::{Component, Path};
 use std::process::Command;
 
 pub fn stamp(root: &Path) -> io::Result<()> {
+    println!("cargo:rerun-if-env-changed=ASTER_CLI_PAIR_SOURCES");
     let listed = match std::env::var_os("ASTER_CLI_PAIR_SOURCES") {
-        Some(path) => std::fs::read(path)?,
+        Some(path) => {
+            println!("cargo:rerun-if-changed={}", Path::new(&path).display());
+            std::fs::read(path)?
+        }
         None => {
             let listed = Command::new("git")
                 .current_dir(root)

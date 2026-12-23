@@ -123,6 +123,25 @@ class RelayTests(unittest.TestCase):
         events = self.exercise(True, {"code":-32603,"data":"unrelated message mentions completion gate: RELAY-SECRET-CANARY"})
         self.assertFalse(events[1]["completion_gate"])
 
+    def test_structured_gate_is_distinct_and_fails_closed(self):
+        message = ("completion gate: workspace mutation " + "a" * 64 +
+                   " (RELAY-SECRET-CANARY) has no bound Passed verification and no host waiver. "
+                   "Assistant text does not count.")
+        data = dict(code="completion_gate", error_kind="completion_gate", kind="completion_gate",
+                    retryable=False, message=message)
+        error = dict(code=-32603, data=data)
+        reply = self.exercise(True, error)[1]
+        self.assertTrue(reply["structured_mutation_gate"])
+        self.assertFalse(reply["completion_gate"])
+        for bad in (dict(error, code=-32602), dict(error, data=message), *(
+            dict(error, data=dict(data, **change)) for change in (
+                dict(retryable=0), dict(kind="other"), dict(code="other"), dict(error_kind="other"),
+                dict(message=message.replace("a" * 64, "bad")), dict(message="prefix " + message),
+                dict(extra=True),
+            )
+        )):
+            self.assertFalse(self.exercise(True, bad)[1]["structured_mutation_gate"])
+
     def test_model_receipts_require_the_matching_rpc_and_session(self):
         methods = [
             ("unrelated/extension", {}),

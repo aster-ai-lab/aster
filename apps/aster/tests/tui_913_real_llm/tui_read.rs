@@ -7,7 +7,7 @@
 
 use super::fact_evidence::{facts, receipt_for, settled_turns};
 use super::*;
-use aster_core::content_digest::{digest_bytes, digest_json, validate_digest};
+use crate::fixture::{digest_bytes, digest_json, validate_digest};
 use serde_json::{Value, json};
 
 struct ReadEvidence {
@@ -480,8 +480,21 @@ fn real_llm_tui_tl01_03_preserves_batch_member_errors() {
 #[test]
 #[ignore = "requires the actual macOS pager/ACP and configured real provider; mandatory Layer C TUI gate"]
 fn real_llm_tui_tl01_04_file_errors_remain_bounded_and_recoverable() {
+    read_error_recovery("TUI-TL01-04", "no such file or directory");
+}
+
+#[test]
+#[ignore = "requires the actual macOS pager, v9.5.1 workspace errors and configured provider"]
+fn real_llm_tui_v951_tl01_04_file_errors_remain_bounded_and_recoverable() {
+    read_error_recovery(
+        "TUI-951-TL01-04",
+        "no file found at this exact workspace path.",
+    );
+}
+
+fn read_error_recovery(case: &'static str, not_found: &str) {
     let mut session = open_live().expect("ASTER_CONFIG_FILE is required; refusing false PASS");
-    let mut evidence = ReadEvidence::new(&session, "TUI-TL01-04");
+    let mut evidence = ReadEvidence::new(&session, case);
     std::fs::create_dir(session.workspace.join("directory")).unwrap();
     let fifo = session.workspace.join("writerless.fifo");
     assert!(
@@ -498,7 +511,7 @@ fn real_llm_tui_tl01_04_file_errors_remain_bounded_and_recoverable() {
         .unwrap();
     evidence.watch(large);
     for (path, reason) in [
-        ("missing.txt", "no such file or directory"),
+        ("missing.txt", not_found),
         ("directory", "not a regular file"),
         ("writerless.fifo", "not a regular file"),
         ("oversize.txt", "too large"),
@@ -509,6 +522,12 @@ fn real_llm_tui_tl01_04_file_errors_remain_bounded_and_recoverable() {
             "a known file error is a terminal failed result"
         );
         let (text, _) = content(&receipt);
+        if case == "TUI-951-TL01-04" && path == "missing.txt" {
+            assert_eq!(
+                text,
+                "Failed to read file missing.txt: no file found at this exact workspace path."
+            );
+        }
         assert!(
             text.to_lowercase().contains(reason),
             "wrong error contract: {text}"

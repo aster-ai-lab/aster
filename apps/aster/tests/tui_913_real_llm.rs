@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[path = "tui_913_real_llm/fixture.rs"]
+mod fixture;
+
 #[path = "tui_913_real_llm/fact_evidence.rs"]
 mod fact_evidence;
 
@@ -621,21 +624,14 @@ struct LiveSession {
     _root: tempfile::TempDir,
 }
 
-fn expected_footer_model_label(config: &aster_core::CodeConfig, model_id: &str) -> String {
+fn expected_footer_model_label(config: &aster_acl::Document, model_id: &str) -> String {
     let Some((provider_name, raw_model_id)) = model_id.split_once('/') else {
         return model_id.to_owned();
     };
-    let display_name = config
-        .providers
-        .iter()
-        .find(|provider| provider.name == provider_name)
-        .and_then(|provider| {
-            provider
-                .models
-                .iter()
-                .find(|model| model.id == raw_model_id)
-        })
-        .map(|model| model.name.trim())
+    let declared = fixture::display_name(config, provider_name, raw_model_id);
+    let display_name = declared
+        .as_deref()
+        .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or(raw_model_id);
     if matches!(provider_name, "grok" | "cursor" | "codex") {
@@ -662,31 +658,16 @@ fn open_live_session(coding: bool, workspace_default_model: Option<&str>) -> Opt
     let config_value = std::env::var_os("ASTER_CONFIG_FILE").filter(|value| !value.is_empty())?;
     let config = PathBuf::from(config_value);
     assert!(config.is_file(), "ASTER_CONFIG_FILE is not a file");
-    let parsed = aster_core::CodeConfig::from_file(&config)
+    let before_acl = std::fs::read(&config).expect("acl bytes");
+    let source = std::str::from_utf8(&before_acl).expect("ACL UTF-8");
+    let parsed = aster_acl::parse_acl(source)
         .unwrap_or_else(|_| panic!("credentialed ACL could not be loaded"));
-    assert!(
-        parsed.default_model.is_some(),
-        "pinned ACL must name a default model"
-    );
-    let model_id = std::env::var("ASTER_PINNED_MODEL")
-        .ok()
-        .or_else(|| parsed.default_model.clone())
-        .expect("configured model");
+    let default = fixture::default_model(&parsed).expect("pinned ACL must name a default model");
+    let model_id = std::env::var("ASTER_PINNED_MODEL").unwrap_or(default);
     let footer_model_label = expected_footer_model_label(&parsed, &model_id);
     let workspace_conflict_footer_label =
         workspace_default_model.map(|conflict| expected_footer_model_label(&parsed, conflict));
-    let before_acl = std::fs::read(&config).expect("acl bytes");
-    let mut secrets = Vec::new();
-    for provider in &parsed.providers {
-        secrets.extend(provider.api_key.iter().cloned());
-        secrets.extend(provider.base_url.iter().cloned());
-        secrets.extend(provider.headers.values().cloned());
-        for model in &provider.models {
-            secrets.extend(model.api_key.iter().cloned());
-            secrets.extend(model.base_url.iter().cloned());
-            secrets.extend(model.headers.values().cloned());
-        }
-    }
+    let secrets = fixture::redactions(&parsed);
 
     let root = tempfile::tempdir().expect("temp");
     let home = root.path().join("home");
@@ -775,6 +756,20 @@ fn open_live_session(coding: bool, workspace_default_model: Option<&str>) -> Opt
         }
         path
     };
+    let mut test_path = String::from("/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin");
+    if let Some(bin) = std::env::var_os("ASTER_TUI_TEST_LSP_DIR") {
+        let bin = PathBuf::from(bin);
+        assert!(bin.is_absolute(), "test service path must be absolute");
+        let bin = bin
+            .canonicalize()
+            .expect("installed test service directory");
+        assert!(!bin.starts_with(workspace.canonicalize().unwrap()));
+        assert!(bin.join("typescript-language-server").is_file());
+        test_path = std::env::join_paths(std::env::split_paths(&test_path).chain([bin]))
+            .expect("test service search path")
+            .into_string()
+            .expect("UTF-8 test path");
+    }
     let mut env = vec![
         (
             "ASTER_ACP_AGENT_BIN".to_string(),
@@ -796,10 +791,7 @@ fn open_live_session(coding: bool, workspace_default_model: Option<&str>) -> Opt
             std::env::temp_dir().display().to_string(),
         ),
         ("TERM".to_string(), "xterm-256color".into()),
-        (
-            "PATH".to_string(),
-            "/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin".into(),
-        ),
+        ("PATH".to_string(), test_path),
     ];
     if !coding {
         // These turns assert the macOS pre-spawn denial. A qualified sibling
@@ -891,21 +883,30 @@ fn answer_dialog(pty: &mut PtySession, screen: &str) -> bool {
         pty.type_text("y");
         return true;
     }
-    if let Some(keys) = ask_user_reply_keys(screen) {
-        pty.write_bytes(keys);
-        return true;
-    }
-    if permission_card_is_focused(screen) {
+    let answer = ask_user_reply_keys(screen);
+    let permission = permission_card_is_focused(screen);
+    if permission || answer.is_some() {
         let trace = pty
             .permission_trace
             .as_ref()
             .expect("approval request trace");
         let events = tui_coding::turns::trace_events(trace);
-        let Some(seq) =
-            tui_coding::turns::next_permission_request(&events, pty.answered_permission_seq)
+        let Some((seq, question)) =
+            tui_coding::turns::pending_card(&events, pty.answered_permission_seq)
         else {
             return false;
         };
+        // The rendered card can outlive the RPC, including in scrollback.
+        // Sending its Enter key twice types a new message into the composer.
+        if question {
+            let Some(keys) = answer else { return false };
+            pty.answered_permission_seq = seq;
+            pty.write_bytes(keys);
+            return true;
+        }
+        if !permission {
+            return false;
+        }
         pty.answered_permission_seq = seq;
         pty.type_text("1");
         return true;
@@ -1715,6 +1716,16 @@ fn partial_fail_quote_counts_only_a_traced_python_gate() {
 #[test]
 #[ignore = "requires the actual macOS pager/ACP and configured real provider; mandatory Layer C TUI gate"]
 fn real_llm_tui_turns_fix_the_diagnosed_bug() {
+    run_diagnosis_and_repair(tui_coding::turns::ExpectedTerminal::Unverified);
+}
+
+#[test]
+#[ignore = "requires the actual macOS pager, v9.5.1 structured error and configured provider"]
+fn real_llm_tui_v951_turns_fix_the_diagnosed_bug() {
+    run_diagnosis_and_repair(tui_coding::turns::ExpectedTerminal::StructuredUnverified);
+}
+
+fn run_diagnosis_and_repair(unverified: tui_coding::turns::ExpectedTerminal) {
     use tui_coding::turns::{
         ExpectedTerminal, assert_failed_checker, assert_verified, drive_prompt,
     };
@@ -1736,7 +1747,7 @@ fn real_llm_tui_turns_fix_the_diagnosed_bug() {
     );
     retained.record_turn(&diag);
 
-    let partial = drive_prompt(&mut session, PARTIAL_PROMPT, ExpectedTerminal::Unverified);
+    let partial = drive_prompt(&mut session, PARTIAL_PROMPT, unverified);
     assert_failed_checker(&partial);
     assert!(
         partial.screen.contains("Turn failed"),

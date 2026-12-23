@@ -78,7 +78,6 @@ tikv-jemalloc-ctl = {version = "0.7", optional = true, features = ["stats", "use
 aster-use-tool-acquire = {path = "../../crates/use/tool-acquire"}
 serde = {workspace = true}
 aster-acl = {path = "../../crates/acl"}
-aster-core = {path = "../../crates/code/core"}
 aster-markdown = {path = "../../crates/terminal/crates/codegen/aster-markdown"}
 tempfile = {workspace = true}
 uuid = {version = "1", features = ["v4"]}

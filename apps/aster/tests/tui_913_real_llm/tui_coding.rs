@@ -3,7 +3,7 @@
 //! Current typed-fact checker binding for the coding acceptance tests.
 
 use super::*;
-use aster_core::content_digest::{digest_json, validate_digest};
+use crate::fixture::{digest_json, validate_digest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -92,9 +92,9 @@ impl Drop for RetainCodingTrace {
             Some(serde_json::json!({"seq":fact["seq"],"type":fact["type"],"payload":payload}))
         }).collect();
         let digest = |path: &Path| {
-            std::fs::read(path).ok().map(|bytes| {
-                aster_core::content_digest::digest_bytes("aster.test.coding-fixture.v1", &bytes)
-            })
+            std::fs::read(path)
+                .ok()
+                .map(|bytes| crate::fixture::digest_bytes("aster.test.coding-fixture.v1", &bytes))
         };
         let dir = PathBuf::from(dir);
         let fixture_digests: Vec<Value> = ["rate.py", "fee.py", "gate.py", "runs.txt"]

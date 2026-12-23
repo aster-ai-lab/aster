@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -22,6 +23,26 @@ def prompt_digest(prompt):
     return "sha256:" + hashlib.sha256(material).hexdigest()
 
 
+def structured_mutation_gate(packet):
+    """v9.5.1 ACP classification kept separate from the legacy string oracle."""
+    error = packet.get("error")
+    if "result" in packet or not isinstance(error, dict) or error.get("code") != -32603:
+        return False
+    data = error.get("data")
+    if not isinstance(data, dict) or set(data) != {"code", "kind", "error_kind", "retryable", "message"}:
+        return False
+    if data["retryable"] is not False or not all(
+        data[key] == "completion_gate" for key in ("code", "kind", "error_kind")
+    ):
+        return False
+    message = data["message"]
+    return isinstance(message, str) and re.match(
+        r"completion gate: workspace mutation [0-9a-f]{64}(?: [^\r\n]+)?"
+        r" has no bound Passed verification and no host waiver\. Assistant text does not count\.",
+        message,
+    ) is not None
+
+
 def main():
     binary = os.environ["ASTER_TUI_TEST_ACP_REAL"]
     path = os.environ["ASTER_TUI_TEST_ACP_TRACE"]
@@ -32,6 +53,7 @@ def main():
     unix_origin_us = time.time_ns() // 1000
     pending = {}
     model_requests = {}
+    permission_requests = {}
 
     def retain(event):
         nonlocal sequence
@@ -91,7 +113,15 @@ def main():
                     retain({"kind": "model-selected", "model_id": model,
                             "session_id": session, "rpc_id": packet["id"]})
         if source == "agent" and packet.get("method") == "session/request_permission":
-            retain({"kind": "permission-request", "rpc_id": packet["id"]})
+            if key in permission_requests:
+                raise ValueError("duplicate permission RPC id")
+            meta = packet["params"].get("_meta") or {}
+            retain({"kind": "permission-request", "rpc_id": packet["id"],
+                    "question": isinstance(meta.get("question"), dict)})
+            permission_requests[key] = sequence
+        elif source == "client" and "method" not in packet and key in permission_requests:
+            retain({"kind": "permission-response", "rpc_id": packet["id"],
+                    "request_seq": permission_requests.pop(key)})
         elif source == "client" and packet.get("method") == "session/prompt":
             params = packet["params"]
             binding = {
@@ -112,6 +142,7 @@ def main():
                 "kind": "prompt-response", **binding,
                 "stop_reason": packet.get("result", {}).get("stopReason"),
                 "error_code": error.get("code") if isinstance(error, dict) else None,
+                "structured_mutation_gate": structured_mutation_gate(packet),
                 # Narrow a known machine-produced error; never infer intent or
                 # discharge effect obligations from the message text.
                 "completion_gate": isinstance(data, str) and data.startswith(
