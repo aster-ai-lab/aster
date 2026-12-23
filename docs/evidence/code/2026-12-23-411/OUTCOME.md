@@ -57,10 +57,46 @@ Tests use Docker Linux with x86_64 emulation and networking disabled.
   The local candidate was 51,431,384 bytes. `shasum -a 256 -c aster-client.sha256`
   verified SHA-256 `de1a3c02ce2838e1965906d3973d16db7f3a6ee948fce842d8407cf190c66362`.
 
+## Browser and session recovery
+
+The same local candidate passed the browser test in headless Chromium
+161.0.8219.4. The Linux service ran under Docker with `--network none` and a
+temporary directory mounted for the fixture. A local test wrapper launched
+the service and relayed loopback traffic through `docker exec -i` for
+Playwright on macOS. The browser used the embedded production assets and
+real Desktop HTTP and WebSocket handlers. Only the ACP agent was simulated.
+
+- Ran `PLAYWRIGHT_BROWSERS_PATH="$PWD/target/k-dev/pw-browsers" target/k-dev/web-driver/bin/python -B tests/desktop_kylin_browser.py "$wrapper"`.
+  On native Linux the script accepts the client executable directly.
+- Confirmed the exact project directory with a space and Chinese characters.
+  Both Chinese compositions reached the agent intact (2/2). Both replies
+  rendered in the conversation. After the first turn, stopped the service,
+  launched a new process and opened the same route in a fresh browser
+  context. ACP `session/load` ran after restart. The second prompt continued
+  the same thread, and both page reloads preserved the expected replies (2/2).
+- Rechecked `shasum -a 256 -c aster-client.sha256` after the run. No local
+  URL or session token was retained in the evidence.
+
+## Manual candidate workflow
+
+Added a dispatch-only Ubuntu 24.04 job using pinned Studio and Desktop
+gitlinks. It runs the Linux build and browser check before archiving the
+client, checksum and guide. The workflow has read-only repository access.
+Ruby YAML parsing and `bash -n` passed for all three shell blocks.
+The repository lists STUDIO_READ_TOKEN but no DESKTOP_READ_TOKEN. The
+private Desktop checkout needs that read-only secret before dispatch.
+
+Packaged the local e1a491c binary with `COPYFILE_DISABLE=1 tar -czf`.
+Reopened the archive with `tar -xzf` into an empty directory. All three
+filenames matched, `test -x aster-client`, `shasum -a 256 -c aster-client.sha256`
+and `cmp` against the guide passed. Later account UI changes are outside
+this snapshot.
+
 ## Explicitly not claimed
 
 No Kylin V10 SP1 2503 hardware, kernel 5.4 runtime, native Tauri window,
-interactive browser, live model or production agent was tested. The host
-was macOS, so the native Linux builder script was not run end to end.
+system input method, default browser launcher, live model or production
+agent was tested. The host was macOS, so the native Linux builder script
+was not run end to end.
 The verified build reused the existing parent Office generation and web
 dependencies. The candidate is local only. No release or upload was made.

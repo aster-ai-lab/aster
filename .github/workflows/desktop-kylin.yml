@@ -1,0 +1,61 @@
+name: Desktop Kylin browser candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-studio
+        with:
+          token: ${{ secrets.STUDIO_READ_TOKEN }}
+      - name: Resolve pinned Desktop
+        id: desktop
+        run: |
+          test "$(git ls-tree HEAD apps/desktop | cut -d ' ' -f 1)" = 160000
+          echo "sha=$(git rev-parse HEAD:apps/desktop)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: aster-ai-lab/desktop
+          ref: ${{ steps.desktop.outputs.sha }}
+          path: apps/desktop
+          token: ${{ secrets.DESKTOP_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.12.0"
+      - name: Set up build and test tools
+        run: |
+          npm install --global pnpm@10 "$(node -p 'require("./package.json").packageManager')"
+          rustup target add wasm32-unknown-unknown
+          (cd apps/desktop && rustup target add x86_64-unknown-linux-musl)
+          cargo install --locked cargo-zigbuild --version 0.24.1
+          curl -fsSL https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install playwright==1.66.1
+          "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium
+      - name: Build and verify embedded UI, login and session recovery
+        run: |
+          bash scripts/build-desktop-kylin-client.sh
+          binary=apps/desktop/target/x86_64-unknown-linux-musl/release/aster-client
+          "$RUNNER_TEMP/browser/bin/python" tests/desktop_kylin_browser.py "$binary"
+          mkdir -p "$RUNNER_TEMP/candidate"
+          cp "$binary" docs/desktop-kylin.md "$RUNNER_TEMP/candidate/"
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum aster-client > aster-client.sha256
+          tar -czf "$RUNNER_TEMP/aster-client-kylin-x86_64.tar.gz" aster-client aster-client.sha256 desktop-kylin.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: aster-client-kylin-x86_64
+          path: ${{ runner.temp }}/aster-client-kylin-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 7

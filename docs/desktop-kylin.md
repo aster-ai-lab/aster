@@ -5,6 +5,21 @@
 在本机运行同一套 Rust 服务和 Web 界面，使用已有浏览器打开。托盘、原生窗口和
 桌面更新器不在此路径内。此方案仍需在 V10 SP1 2503 实机验证。
 
+## 从 CI 获取候选包
+
+维护者可手动运行 [Desktop Kylin browser candidate](../.github/workflows/desktop-kylin.yml)。
+仓库需分别配置仅可读取 Studio 和 Desktop 仓库的 `STUDIO_READ_TOKEN` 和
+`DESKTOP_READ_TOKEN`。流程使用主仓固定的子模块版本，在 Ubuntu 24.04 上
+验证静态链接、嵌入资源、本地认证和浏览器会话恢复。通过后保留 7 天构建产物，
+不发布到更新通道。解压 Actions 下载的 ZIP 后，在空目录中执行
+
+```sh
+tar -xzf aster-client-kylin-x86_64.tar.gz
+sha256sum -c aster-client.sha256
+```
+
+确认校验通过后，继续下方的麒麟目标机步骤。
+
 ## 在 Linux x86_64 构建机上
 
 构建机可以与麒麟目标机分开。使用主仓固定的 Desktop 和 Studio 子模块，
@@ -54,3 +69,16 @@ chmod +x aster-client
 验收时打开一个测试项目，创建会话并确认能收到回复，重启后检查会话恢复。
 反馈问题时可提供系统版本、客户端 SHA-256、浏览器版本和失败步骤，
 请移除登录地址、令牌、对话内容和个人目录。
+
+## 可选浏览器回归测试
+
+在已安装 Python Playwright 和对应 Chromium 的 Linux x86_64 构建机上，
+从主仓根目录执行
+
+```sh
+python3 tests/desktop_kylin_browser.py apps/desktop/target/x86_64-unknown-linux-musl/release/aster-client
+```
+
+测试使用临时目录和模拟 ACP 代理，在 Chromium 内打开中文路径项目，输入两条
+中文消息，刷新页面并重启客户端检查会话恢复。它不调用实际模型。麒麟上的
+系统输入法、默认浏览器启动和真实代理授权仍需实机验证。
