@@ -15,7 +15,7 @@ VERSION = "0.3.0"
 URL = f"https://codeload.github.com/lymvista/DeskDive/tar.gz/refs/tags/v{VERSION}"
 DIGEST = "1e87622a6bc90d403b4b21e727641f3e5f6584c814cdca63e1fe7f58d75ed2c5"
 LIMIT = 16 * 1024 * 1024
-BINARIES = {"macos": "asterdive", "windows": "asterdive.exe"}
+BINARIES = {"macos": "asterdive", "windows": "asterdive.exe", "linux": "asterdive"}
 
 
 def replace_once(path, old, new):
@@ -192,7 +192,7 @@ def unpack(data, root):
                     shutil.copyfileobj(source, out)
 
 
-def stage(platform, destination):
+def stage(platform, destination, target_triple=None, runner=None):
     binary = BINARIES[platform]
     destination = destination.resolve()
     destination.mkdir(parents=True, exist_ok=True)
@@ -209,10 +209,19 @@ def stage(platform, destination):
         unpack(data, root)
         prepare_capture(root / "src")
         localize(root / "src")
-        subprocess.run(["cargo", "build", "--locked", "--release", "--bin", "deskdive",
-                        "--manifest-path", str(root / "Cargo.toml"), "--target-dir", str(target)],
-                       check=True)
-        built = target / "release" / binary.replace("asterdive", "deskdive")
+        cmd = ["cargo"]
+        if runner:
+            cmd.append(runner)
+        if runner != "zigbuild":
+            cmd.append("build")
+        cmd.extend(["--locked", "--release", "--bin", "deskdive"])
+        if target_triple:
+            triple = f"{target_triple}.2.31" if platform == "linux" and runner == "zigbuild" else target_triple
+            cmd.extend(["--target", triple])
+        cmd.extend(["--manifest-path", str(root / "Cargo.toml"), "--target-dir", str(target)])
+        subprocess.run(cmd, check=True)
+        release_dir = (target / target_triple / "release") if target_triple else (target / "release")
+        built = release_dir / binary.replace("asterdive", "deskdive")
         with tempfile.TemporaryDirectory(dir=destination) as staging:
             staged = Path(staging) / binary
             shutil.copyfile(built, staged)
@@ -221,4 +230,11 @@ def stage(platform, destination):
 
 
 if __name__ == "__main__":
-    stage(sys.argv[1], Path(sys.argv[2]))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("platform", choices=tuple(BINARIES))
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--target", dest="target_triple", default=None)
+    parser.add_argument("--runner", default=None)
+    args = parser.parse_args()
+    stage(args.platform, args.destination, target_triple=args.target_triple, runner=args.runner)

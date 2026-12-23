@@ -39,3 +39,4 @@ sips -s format bmp apps/desktop/apps/desktop/icon.png --out "$icons/source.bmp" 
 sips -s format bmp "$icons/App.iconset/icon_512x512@2x.png" --out "$icons/bundled.bmp" >/dev/null
 cmp "$icons/source.bmp" "$icons/bundled.bmp"
 "$contents/MacOS/aster-acp" --version
+test "$("$contents/MacOS/aster-acp" --build-id)" = "$("$acp" --build-id)"

@@ -1,0 +1,30 @@
+name: Local desktop packages
+on: workflow_dispatch
+jobs:
+  darwin-arm64:
+    runs-on: self-hosted
+    steps:
+      - name: Build Aster Desktop
+        run: bash scripts/build-desktop-macos.sh
+      - name: Build ToWork with the same ACP
+        run: TOWORK_ACP="$PWD/target/release/aster-acp" bash apps/work/scripts/build-macos.sh
+  darwin-x64:
+    runs-on: self-hosted
+    steps:
+      - name: Build Intel companion
+        run: cargo build --locked --release --target x86_64-apple-darwin --target-dir target/desktop-intel -p aster-acp --bin aster-acp
+      - name: Build Intel applications
+        run: bash scripts/build-desktop-intel.sh
+  renderers:
+    runs-on: self-hosted
+    steps:
+      - name: Build shared Office kernel and both branded web bundles
+        run: |
+          set -eu
+          bun install --no-save --filter @aster-ai-lab/office
+          (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
+          for app in desktop work; do
+            pnpm --dir "apps/$app/apps/web" build
+            mkdir -p "target/desktop-080/renderers/$app"
+            rsync -a --delete "apps/$app/apps/web/dist/" "target/desktop-080/renderers/$app/"
+          done
