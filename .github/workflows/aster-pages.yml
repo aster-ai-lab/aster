@@ -56,6 +56,19 @@ jobs:
       - name: Stage only the public deployment files
         run: |
           python3 apps/web/scripts/stage_site.py _aster_site
+      - name: Check published files for cross-product references
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("_aster_site")
+          for path in root.rglob("*"):
+              if path.is_file():
+                  name = path.relative_to(root).as_posix().lower().encode()
+                  data = path.read_bytes().lower()
+                  if b"towork" in name or b"towork" in data:
+                      raise SystemExit(f"Unexpected product reference in {path}")
+          PY
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _aster_site
