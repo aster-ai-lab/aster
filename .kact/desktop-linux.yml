@@ -1,0 +1,38 @@
+name: Local Linux desktop installers
+on: workflow_dispatch
+jobs:
+  linux-acp:
+    runs-on: self-hosted
+    steps:
+      - name: Build the paired Linux ACP companion
+        run: bash scripts/build-desktop-linux.sh acp "$DESKTOP_ARCH"
+  linux-sysroot:
+    runs-on: self-hosted
+    steps:
+      - name: Resolve Debian system libraries for cross compilation
+        run: bash scripts/build-desktop-linux.sh sysroot "$DESKTOP_ARCH"
+  linux-libraries:
+    runs-on: self-hosted
+    steps:
+      - name: Download verified Linux ABI libraries
+        run: bash scripts/build-desktop-linux.sh libraries "$DESKTOP_ARCH"
+  linux-engines:
+    runs-on: self-hosted
+    steps:
+      - name: Build product-specific AsterDive companions
+        run: bash scripts/build-desktop-linux.sh engines "$DESKTOP_ARCH"
+  linux-hosts:
+    runs-on: self-hosted
+    steps:
+      - name: Compile Aster with its web renderer
+        run: bash scripts/build-desktop-linux.sh hosts "$DESKTOP_ARCH"
+  linux-work:
+    runs-on: self-hosted
+    steps:
+      - name: Compile ToWork with its web renderer in an independent Cargo directory
+        run: bash scripts/build-desktop-linux.sh work "$DESKTOP_ARCH"
+  linux-debs:
+    runs-on: self-hosted
+    steps:
+      - name: Package and verify both Debian installers
+        run: bash scripts/build-desktop-linux.sh debs "$DESKTOP_ARCH"
