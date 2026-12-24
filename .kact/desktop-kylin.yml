@@ -1,0 +1,8 @@
+name: Native Kylin desktop installers
+on: workflow_dispatch
+jobs:
+  kylin:
+    runs-on: self-hosted
+    steps:
+      - name: Build and verify native Flatpaks for both desktop products
+        run: bash scripts/build-desktop-kylin.sh "${KYLIN_STAGE:-build}" "${DESKTOP_ARCH:-all}"
