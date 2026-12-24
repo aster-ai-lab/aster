@@ -118,6 +118,11 @@ impl acp::Agent for AsterCodeAgent {
                     // Legacy initialize extension: global ACP handlers only. Core
                     // commands are session-specific and arrive after new/load.
                     "availableCommands": commands::acp_commands(),
+                    // Discovery must not start servers or expose launch arguments.
+                    "configuredMcpServers": self.launch.config.mcp_servers.iter()
+                        .filter(|server| server.enabled)
+                        .map(|server| server.name.as_str())
+                        .collect::<Vec<_>>(),
                     "cancelRewind": false,
                     "sessionRecap": false,
                     "aster/sessionPrefixFork": true,

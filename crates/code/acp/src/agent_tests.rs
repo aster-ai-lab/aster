@@ -97,6 +97,38 @@ async fn unknown_model_id_is_rejected_before_session_lookup() {
 }
 
 #[tokio::test]
+async fn initialize_lists_only_enabled_mcp_names_without_starting_servers() {
+    use aster_core::mcp::{McpServerConfig, McpTransportConfig};
+    let mut launch = test_launch(None);
+    for (name, enabled) in [("books", true), ("disabled", false)] {
+        launch.config.mcp_servers.push(McpServerConfig {
+            name: name.into(),
+            transport: McpTransportConfig::Stdio {
+                command: "missing-test-executable".into(),
+                args: vec!["private-argument".into()],
+            },
+            enabled,
+            env: HashMap::from([("TOKEN".into(), "synthetic-secret".into())]),
+            oauth: None,
+            tool_timeout_secs: 60,
+        });
+    }
+    let agent = AsterCodeAgent::new(launch);
+    let meta = acp::Agent::initialize(
+        &agent,
+        acp::InitializeRequest::new(acp::ProtocolVersion::V1),
+    )
+    .await
+    .expect("initialize")
+    .meta
+    .expect("metadata");
+    assert_eq!(meta["configuredMcpServers"], serde_json::json!(["books"]));
+    let wire = serde_json::to_string(&meta).expect("serialize");
+    assert!(!wire.contains("private-argument") && !wire.contains("synthetic-secret"));
+    assert!(agent.core_agent.lock().await.is_none());
+}
+
+#[tokio::test]
 async fn initialize_projects_feature_switch_admission() {
     let agent = AsterCodeAgent::new(test_launch(None));
     let init = acp::Agent::initialize(
