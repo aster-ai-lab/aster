@@ -10,6 +10,7 @@ apps/web/src/components/chat/OfficeDeliveryCard.tsx
 apps/web/src/components/chat/OptionPicker.tsx
 apps/web/src/components/chat/RateLimits.test.ts
 apps/web/src/components/chat/RateLimits.tsx
+apps/web/src/components/chat/SpiritPanel.tsx
 apps/web/src/components/chat/TurnRail.tsx
 apps/web/src/components/chat/composerHistory.test.ts
 apps/web/src/components/chat/math.ts
@@ -45,6 +46,7 @@ apps/web/src/lib/utils.test.ts
 apps/web/src/lib/utils.ts
 apps/web/src/state/officeContext.test.ts
 apps/web/src/state/officeContext.ts
+apps/web/src/state/taskMode.test.ts
 apps/web/src/state/toast.test.ts
 crates/aster-agent-acp/src/interaction.rs
 crates/aster-agent-acp/src/mapping.rs
