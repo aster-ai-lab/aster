@@ -665,3 +665,48 @@ async fn plan_mode_denial_explains_read_only_plan_mode() {
     }
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlink_venv_denial_identifies_link_and_target_without_command_arguments() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().canonicalize().unwrap().join("外 部 python3");
+    std::fs::write(&target, "synthetic-private-content").unwrap();
+    let bin = root.path().join(".venv/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    symlink(&target, bin.join("python3")).unwrap();
+    symlink("python3", bin.join("python")).unwrap();
+    let (base, executions) = executor_tools(root.path());
+    let mut tools = base.as_ref().clone();
+    tools.permission = PermissionPolicy::new().allow("bash");
+    tools.checker = Some(Arc::new(
+        crate::permissions::InteractiveToolGuardrail::default().with_workspace(root.path()),
+    ));
+    let tools = Arc::new(tools);
+    let mut call = request(
+        "venv-denied",
+        json!({"command":".venv/bin/python script.py synthetic-secret"}),
+    );
+    call.call.name = "bash".into();
+    let prepared = prepare_tools(Arc::clone(&tools), call, Default::default())
+        .await
+        .unwrap();
+    let result = execute_prepared(tools, prepared).await;
+    assert_eq!(result.outcome, ToolExecutionOutcome::Denied);
+    let output = result.output.as_str().unwrap();
+    for expected in [
+        "symlink_boundary_escape",
+        ".venv/bin/python",
+        target.to_str().unwrap(),
+        "--copies",
+        "execution_started=false",
+    ] {
+        assert!(output.contains(expected), "missing {expected}: {output}");
+    }
+    assert!(!output.contains("synthetic-secret"));
+    assert!(!output.contains("synthetic-private-content"));
+    assert_eq!(executions.load(Ordering::SeqCst), 0);
+}

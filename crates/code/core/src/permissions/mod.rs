@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub use crate::tool_name::canonical_tool_name;
+pub(crate) use interactive::denied_shell_link;
 pub use interactive::{InteractiveApprovalMode, InteractiveToolGuardrail};
 pub use manager::{MatchingRules, PermissionManager};
 pub use policy::{policy_for_posture, PermissionEnforcement, PermissionPolicy};

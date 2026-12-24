@@ -151,7 +151,8 @@ pub(super) async fn prepare_tools_with_refusal(
     };
     let original_permission = original_evaluation.decision();
     if let Some(reason) = original_evaluation.denial_reason() {
-        let denial_hint = permission_refusal_hint(reason, &request.call.args);
+        let denial_hint =
+            permission_refusal_hint(reason, &request.call.name, &request.call.args, &tools);
         denial = Some(format!(
             "tool_effect_effective_arguments_unapproved: {reason}; arguments_changed=false; execution_started=false; next_action=inspect the original denying authority{denial_hint}"
         ));
@@ -394,7 +395,8 @@ pub(super) async fn prepare_tools_with_refusal(
                 } else {
                     "inspect the denying authority; do not retry without changed authorization"
                 };
-                let denial_hint = permission_refusal_hint(reason, &request.call.args);
+                let denial_hint =
+                    permission_refusal_hint(reason, &request.call.name, &request.call.args, &tools);
                 denial = Some(format!(
                     "tool_effect_effective_arguments_unapproved: {reason}; arguments_changed={arguments_changed}; execution_started=false; next_action={next_action}{denial_hint}"
                 ));
@@ -1076,7 +1078,24 @@ fn is_malformed_read_batch_schema_denial(
     true
 }
 
-fn permission_refusal_hint(reason: &str, args: &serde_json::Value) -> String {
+fn permission_refusal_hint(
+    reason: &str,
+    tool: &str,
+    args: &serde_json::Value,
+    tools: &ExecutorTools,
+) -> String {
+    if reason == "symlink_boundary_escape" {
+        if let Some((link, target)) = tools
+            .context
+            .workspace_services
+            .local_root()
+            .and_then(|root| crate::permissions::denied_shell_link(root, tool, args))
+        {
+            return format!(
+                "; hint=workspace symbolic link {link:?} resolves outside the workspace to {target:?}. Use an authorized workspace-local executable. For Python virtual environments, if authorized, create a fresh environment with python3 -m venv --copies <new-directory> and restore dependencies. Chat approval cannot override this denial"
+            );
+        }
+    }
     match reason {
         "symlink_boundary_escape" => "; hint=a workspace path crosses a symbolic link. If its resolved target is confirmed inside the workspace, use that path directly. Requests for approval in chat cannot clear this hard denial".into(),
         "workspace_boundary_escape" => "; hint=use an authorized workspace path or report the missing workspace access".into(),

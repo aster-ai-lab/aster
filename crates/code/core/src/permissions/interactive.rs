@@ -231,11 +231,8 @@ fn invocation_crosses_local_symlink(
     }
 
     let tool = tool_name.to_ascii_lowercase();
-    if tool == "bash"
-        || (tool == "background"
-            && args.get("action").and_then(serde_json::Value::as_str) == Some("start"))
-    {
-        return shell_path_crosses_symlink(root, args);
+    if is_shell_command(&tool, args) {
+        return shell_symlink_denial(root, args).is_some();
     }
     if tool == "read" {
         if let Some(path) = args.get("file_path").and_then(serde_json::Value::as_str) {
@@ -270,16 +267,38 @@ fn invocation_crosses_local_symlink(
     }
 }
 
-fn shell_path_crosses_symlink(root: &std::path::Path, args: &serde_json::Value) -> bool {
-    args.get("command")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|command| {
-            command
-                .split_whitespace()
-                .map(clean_shell_token)
-                .filter(|token| !token.is_empty() && !token.starts_with('-'))
-                .any(|token| shell_token_path_crosses_symlink(root, token))
-        })
+fn is_shell_command(tool: &str, args: &serde_json::Value) -> bool {
+    tool.eq_ignore_ascii_case("bash")
+        || (tool.eq_ignore_ascii_case("background")
+            && args.get("action").and_then(serde_json::Value::as_str) == Some("start"))
+}
+
+enum SymlinkDenial {
+    Unresolved,
+    Outside(std::path::PathBuf, std::path::PathBuf),
+}
+
+pub(crate) fn denied_shell_link(
+    root: &std::path::Path,
+    tool: &str,
+    args: &serde_json::Value,
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    if !is_shell_command(tool, args) {
+        return None;
+    }
+    match shell_symlink_denial(root, args)? {
+        SymlinkDenial::Outside(link, target) => Some((link, target)),
+        SymlinkDenial::Unresolved => None,
+    }
+}
+
+fn shell_symlink_denial(root: &std::path::Path, args: &serde_json::Value) -> Option<SymlinkDenial> {
+    args.get("command")?
+        .as_str()?
+        .split_whitespace()
+        .map(clean_shell_token)
+        .filter(|token| !token.is_empty() && !token.starts_with('-'))
+        .find_map(|token| symlink_boundary_denial(root, token, true))
 }
 
 fn local_path_crosses_symlink(root: &std::path::Path, path: &str) -> bool {
@@ -287,29 +306,25 @@ fn local_path_crosses_symlink(root: &std::path::Path, path: &str) -> bool {
 }
 
 fn read_path_crosses_boundary(root: &std::path::Path, path: &str) -> bool {
-    path_crosses_symlink_boundary(root, path, false)
+    symlink_boundary_denial(root, path, false).is_some()
 }
 
-fn shell_token_path_crosses_symlink(root: &std::path::Path, path: &str) -> bool {
-    path_crosses_symlink_boundary(root, path, true)
-}
-
-fn path_crosses_symlink_boundary(
+fn symlink_boundary_denial(
     root: &std::path::Path,
     path: &str,
     stop_at_shell_glob: bool,
-) -> bool {
+) -> Option<SymlinkDenial> {
     if !path_crosses_symlink(root, path, stop_at_shell_glob) {
-        return false;
+        return None;
     }
     // In-workspace aliases (for example AGENTS.md -> CLAUDE.md or
     // build/wasi -> build/wasi-deps/...) preserve workspace authority when every
     // resolved symlink target stays inside the canonical workspace root.
     let Ok(canonical_root) = root.canonicalize() else {
-        return true;
+        return Some(SymlinkDenial::Unresolved);
     };
     let Some(relative) = workspace_relative_path(root, path) else {
-        return true;
+        return Some(SymlinkDenial::Unresolved);
     };
     let mut current = canonical_root.clone();
     for component in std::path::Path::new(&relative).components() {
@@ -321,28 +336,29 @@ fn path_crosses_symlink_boundary(
                         .to_string_lossy()
                         .contains(['*', '?', '[', ']', '{', '}'])
                 {
-                    return false;
+                    return None;
                 }
                 current.push(part);
                 match std::fs::symlink_metadata(&current) {
                     Ok(meta) if meta.file_type().is_symlink() => {
                         let Ok(resolved) = current.canonicalize() else {
-                            return true;
+                            return Some(SymlinkDenial::Unresolved);
                         };
                         if !resolved.starts_with(&canonical_root) {
-                            return true;
+                            let link = current.strip_prefix(&canonical_root).unwrap_or(&current);
+                            return Some(SymlinkDenial::Outside(link.to_owned(), resolved));
                         }
                         current = resolved;
                     }
                     Ok(_) => {}
-                    Err(err) if is_absent_path_component_error(&err) => return false,
-                    Err(_) => return true,
+                    Err(err) if is_absent_path_component_error(&err) => return None,
+                    Err(_) => return Some(SymlinkDenial::Unresolved),
                 }
             }
-            _ => return true,
+            _ => return Some(SymlinkDenial::Unresolved),
         }
     }
-    false
+    None
 }
 
 fn is_absent_path_component_error(error: &std::io::Error) -> bool {
