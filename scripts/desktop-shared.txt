@@ -14,10 +14,13 @@ apps/web/src/components/chat/SpiritPanel.tsx
 apps/web/src/components/chat/TurnRail.tsx
 apps/web/src/components/chat/composerHistory.test.ts
 apps/web/src/components/chat/math.ts
+apps/web/src/components/chat/slashCommand.test.ts
+apps/web/src/components/chat/slashCommand.ts
 apps/web/src/components/chat/streamText.test.ts
 apps/web/src/components/chat/streamText.ts
 apps/web/src/components/chat/turnPreview.test.ts
 apps/web/src/components/chat/turnPreview.ts
+apps/web/src/components/chat/useSlashCatalog.ts
 apps/web/src/components/drawer/OfficeBatchButton.tsx
 apps/web/src/components/drawer/OfficePreview.tsx
 apps/web/src/components/drawer/OfficeSelectionTools.tsx
