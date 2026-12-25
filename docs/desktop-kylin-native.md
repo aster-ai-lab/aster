@@ -2,6 +2,8 @@
 
 本地 kact 工作流为 x86_64 和 ARM64 构建独立的 Tauri 桌面安装包。每个产品有自己的应用 ID、图标、启动命令和配置。安装包使用 GNOME 50 Flatpak 运行时提供 WebKitGTK 4.1，不需要系统浏览器。
 
+只有麒麟 x86_64 构建机、只需要 Desktop 主程序或需要逐项排查旧图形库时，可参考[手动 Docker 构建与 Flatpak 排错指南](desktop-kylin-manual.md)。该社区路径只补充主程序打包方法，不替代这里的完整产品构建和验收。
+
 ## 构建
 
 在 Apple Silicon macOS 上准备 kact v0.7.1、已初始化的产品子模块、Bun、pnpm、Python 3、Zig、cargo-zigbuild、pkg-config 和仓库固定的 Rust 工具链。安装所选的 Rust GNU/Linux 目标和 Office 所需的 WASM 目标。使用能通过 kact SSH 和 SCP 访问的本地 Debian 或 Ubuntu 虚拟机，首次构建需要可用的 APT 索引和网络。虚拟机可用于两个架构的打包，无需模拟执行目标程序。
