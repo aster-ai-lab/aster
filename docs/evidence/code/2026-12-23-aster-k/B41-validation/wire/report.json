@@ -1,0 +1,150 @@
+{
+  "manifest": "f5ac1023c2f8b21a2e315128912bf35eb0b6281f34fa79c1c2c534af58dc4313",
+  "trials": "f1548fb3550ae35c179aef9ddbd3d035838a66065a59e1faeed96dac28f301cb",
+  "metrics": {
+    "A": {
+      "total": 2080,
+      "passed": 2080,
+      "failures": {},
+      "latency_ms": {
+        "n": 2080,
+        "min": 0.031,
+        "max": 15.736166,
+        "mean": 0.09584764759615386,
+        "p50": 0.044334,
+        "p95": 0.120584,
+        "p99": 0.848125
+      }
+    },
+    "B": {
+      "total": 2080,
+      "passed": 2080,
+      "failures": {},
+      "latency_ms": {
+        "n": 2080,
+        "min": 0.016292,
+        "max": 10.958333,
+        "mean": 0.17177940240384615,
+        "p50": 0.039541,
+        "p95": 0.578375,
+        "p99": 3.434417
+      }
+    }
+  },
+  "failures": [],
+  "response_differences": {},
+  "diagnostics": {
+    "A": {
+      "truncated": [],
+      "not-object": [],
+      "empty": [],
+      "invalid-id": [],
+      "fractional-id": [],
+      "duplicate-id": [],
+      "duplicate-method": [],
+      "conflicting-body": [
+        {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "result": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    "B": {
+      "truncated": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32700,
+            "message": "Parse error"
+          }
+        }
+      ],
+      "not-object": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ],
+      "empty": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ],
+      "invalid-id": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ],
+      "fractional-id": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ],
+      "duplicate-id": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ],
+      "duplicate-method": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ],
+      "conflicting-body": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        }
+      ]
+    }
+  },
+  "malformed_differences": [
+    "truncated",
+    "not-object",
+    "empty",
+    "invalid-id",
+    "fractional-id",
+    "duplicate-id",
+    "duplicate-method",
+    "conflicting-body"
+  ],
+  "malformed_candidate_failures": [],
+  "release_eligible": false
+}

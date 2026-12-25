@@ -26,19 +26,27 @@ except ImportError:  # executed directly as `python3 tests/cli_musl.py`
     )
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/kact"))
+from toolchain import engine_version
+
 PAIR_NAMES = ("aster", "aster-acp")
 VERSION_SOURCES = {
     "aster": ROOT / "apps/aster/Cargo.toml",
     "aster-acp": ROOT / "crates/code/acp/Cargo.toml",
+    "aster-core": ROOT / "crates/code/core/Cargo.toml",
 }
 
 
 def expected_versions() -> dict[str, str]:
-    """Release versions come from the same manifests that stamp the pair build ID."""
-    return {
-        name: tomllib.loads(path.read_text())["package"]["version"]
+    """Use the locked K engine and require exact agreement with the Rust reference."""
+    versions = {
+        name: tomllib.loads(path.read_text(encoding="utf-8"))["package"]["version"]
         for name, path in VERSION_SOURCES.items()
     }
+    engine = engine_version()
+    if not versions["aster-core"] == versions["aster-acp"] == engine:
+        raise ValueError("K and reference Core/ACP versions differ")
+    return {"aster": versions["aster"], "aster-acp": engine}
 
 
 def verify_binary(binary: Path, machine: int, version: str, launch: bool) -> None:
@@ -58,7 +66,9 @@ def verify_binary(binary: Path, machine: int, version: str, launch: bool) -> Non
         [str(binary), "--version"], capture_output=True, text=True, timeout=30
     )
     output = reported.stdout + reported.stderr
-    if reported.returncode or version not in output:
+    matches = (reported.stdout.strip() == version if binary.name == "aster-acp"
+               else reported.stdout.split()[:2] == ["aster", version])
+    if reported.returncode or not matches:
         raise ValueError(
             f"{binary.name} --version failed: exit={reported.returncode}, "
             f"expected {version}, output={output!r}"
@@ -98,8 +108,30 @@ class CliMuslContractTest(unittest.TestCase):
     def test_manifest_versions_are_release_triples(self):
         versions = expected_versions()
         self.assertEqual(set(versions), set(PAIR_NAMES))
+        self.assertEqual(versions["aster-acp"], engine_version())
         for version in versions.values():
             self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+", version), version)
+
+    def test_stale_reference_versions_block_static_release(self):
+        with tempfile.TemporaryDirectory(prefix="K 发布 ") as directory:
+            stale = Path(directory) / "Cargo.toml"
+            stale.write_text('[package]\nversion = "0.0.0"\n', encoding="utf-8")
+            for keys in (("aster-core",), ("aster-acp",), ("aster-core", "aster-acp")):
+                with self.subTest(keys=keys), patch.dict(VERSION_SOURCES, dict.fromkeys(keys, stale)):
+                    with self.assertRaisesRegex(ValueError, "versions differ"):
+                        expected_versions()
+
+    def test_version_prefix_is_not_a_release_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, version in expected_versions().items():
+                binary = Path(directory) / name
+                binary.write_bytes(self.static_elf())
+                prefix = "aster " if name == "aster" else ""
+                commands = [subprocess.CompletedProcess([], 0, "No version information", ""),
+                            subprocess.CompletedProcess([], 0, prefix + version + "0\n", "")]
+                with self.subTest(binary=name), patch.object(subprocess, "run", side_effect=commands):
+                    with self.assertRaisesRegex(ValueError, "version failed"):
+                        verify_binary(binary, MACHINES["x86_64"], version, launch=True)
 
     def test_static_pair_is_accepted_and_dynamic_or_glibc_is_refused(self):
         with tempfile.TemporaryDirectory(prefix="aster-cli-musl-") as directory:

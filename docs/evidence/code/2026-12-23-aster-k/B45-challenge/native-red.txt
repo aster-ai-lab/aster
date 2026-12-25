@@ -1,0 +1,7 @@
+running 2 tests
+test tests/search_challenge_test.k::test_search_challenge_after_first_card_rejects_stale_results ... FAILED (4422 ms)
+klang runtime error: assert failed (tests/search_challenge_test.k:9)
+test tests/search_challenge_test.k::test_search_challenge_overrides_empty_text ... FAILED (4451 ms)
+klang runtime error: assert failed (tests/search_challenge_test.k:16)
+
+test result: FAILED. 0 passed; 2 failed; 0 skipped; 0 filtered out (8874 ms)

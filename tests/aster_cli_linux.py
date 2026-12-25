@@ -11,11 +11,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    from .cli_pair_delivery import write_pair_fixture
+except ImportError:
+    from cli_pair_delivery import write_pair_fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "scripts/check-glibc-symbols.py"
 PACKAGE = ROOT / "scripts/package-aster-cli.sh"
 INSTALL = ROOT / "scripts/install.sh"
-IDENTITY = "aster-cli-pair-v1:fixture-source:fixture-target"
 NAMES = ("aster", "aster-acp")
 VERSION = "0.1.2"
 
@@ -123,10 +127,7 @@ class LinuxPackagingTest(unittest.TestCase):
             bins, commands = root / "bins", root / "commands"
             bins.mkdir()
             commands.mkdir()
-            for name in NAMES:
-                path = bins / name
-                path.write_text(f"#!/bin/sh\nprintf '%s\\n' '{IDENTITY}'\n")
-                path.chmod(0o755)
+            write_pair_fixture(bins, "linux-x64")
             reader = commands / "readelf"
             reader.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$FAKE_READELF_LOG"\nprintf "%s\\n" "$FAKE_ABI_DUMP"\n')
             reader.chmod(0o755)
@@ -170,17 +171,15 @@ class LinuxPackagingTest(unittest.TestCase):
             bins, commands = root / "bins", root / "commands"
             bins.mkdir()
             commands.mkdir()
-            for name in NAMES:
-                path = bins / name
-                path.write_text(f"#!/bin/sh\nprintf '%s\\n' '{IDENTITY}'\n")
-                path.chmod(0o755)
+            write_pair_fixture(bins, "linux-arm64-musl" if platform == "linux-musl-arm64" else "linux-x64-musl")
             verifier = commands / "python3"
-            verifier.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_VERIFY_LOG"\nexit "${FAKE_VERIFY_STATUS:-0}"\n')
+            verifier.write_text('#!/bin/sh\ncase "$1" in */cli_musl.py) ;; *) exec "$TEST_PYTHON" "$@" ;; esac\n'
+                                'printf "%s\\n" "$*" >> "$FAKE_VERIFY_LOG"\nexit "${FAKE_VERIFY_STATUS:-0}"\n')
             verifier.chmod(0o755)
             trace = root / "verifier.log"
             archive = root / "musl.tar.gz"
             env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
-                       FAKE_VERIFY_LOG=str(trace), FAKE_VERIFY_STATUS=str(verifier_status))
+                       FAKE_VERIFY_LOG=str(trace), FAKE_VERIFY_STATUS=str(verifier_status), TEST_PYTHON=sys.executable)
             result = subprocess.run(["bash", str(PACKAGE), platform, str(bins), str(archive)],
                                     env=env, capture_output=True, text=True, timeout=30)
             return result, archive.exists(), trace.read_text() if trace.exists() else ""

@@ -1,0 +1,64 @@
+diff --git a/src/k/compiler/cg_body.k b/src/k/compiler/cg_body.k
+index 758394f..1fbce7e 100644
+--- a/src/k/compiler/cg_body.k
++++ b/src/k/compiler/cg_body.k
+@@ -5297,7 +5297,12 @@ recursive fn cg_tg_walk_node(nid: u32) {
+         }
+     } else if n.kind == NK_CALL {
+         let sp = g_tc_nsym[nid as i64];
+-        if g_tc_nbi[nid as i64] == B_NONE && sp != NO_ID && sp < g_tc_specs.len {
++        let bi = g_tc_nbi[nid as i64];
++        // A child copies its globals from the spawning worker. Include
++        // transitive child dependencies even when this worker never reads
++        // them itself. The spec epoch guard also handles recursive spawns.
++        if (bi == B_NONE || bi == B_THREAD_SPAWN || bi == B_THREAD_SPAWN_CONTAINED) &&
++           sp != NO_ID && sp < g_tc_specs.len {
+             cg_tg_visit_spec(sp);
+         }
+         if bce_has_cinfo(nid) {
+diff --git a/test/expected/thread_const_globals.out b/test/expected/thread_const_globals.out
+index 12bf11c..238a6a5 100644
+--- a/test/expected/thread_const_globals.out
++++ b/test/expected/thread_const_globals.out
+@@ -3,3 +3,6 @@ worker 1: 4 [1, 1, 1] 100 7
+ main: 3 [1, 2, 3]
+ worker 2: 12 [2, 2, 2] 100 7
+ main: 10 [1, 2, 3]
++4 9 12
++4 9 12
++11
+diff --git a/test/threads/thread_const_globals.k b/test/threads/thread_const_globals.k
+index 6a90dbf..391c9ae 100644
+--- a/test/threads/thread_const_globals.k
++++ b/test/threads/thread_const_globals.k
+@@ -7,6 +7,22 @@ var table: const i64[3] = [1, 2, 3];
+ const LIMIT = 100;
+ let SCALE: const i64 = 7;
+ 
++// These globals are read only by a grandchild. The intermediate thread
++// still needs them to initialize the child's snapshot.
++const TEXT = "four";
++let LABEL = "immutable";
++var inherited: i64 = 8;
++
++thread_fn leaf() {
++    inherited += 1;
++    print(TEXT.len, " ", LABEL.len, " ", inherited);
++}
++
++thread_fn parent() {
++    thread_wait(thread_spawn(leaf));
++    thread_wait(thread_spawn_contained(leaf));
++}
++
+ thread_fn worker(k: i64) {
+     level += k;
+     table = [k, k, k];
+@@ -20,4 +36,7 @@ fn main() {
+     level = 10;
+     thread_wait(thread_spawn(worker, 2));
+     print("main: ", level, " ", table);
++    inherited = 11;
++    thread_wait(thread_spawn_contained(parent));
++    print(inherited);
+ }

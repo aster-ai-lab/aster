@@ -49,3 +49,8 @@
 # Preserve raw rustfmt context lines and the CLI help output byte-for-byte.
 /docs/evidence/governance/2026-10-29-microsoft-rust-guidelines/focused-format.log -text whitespace=-blank-at-eol
 /docs/evidence/governance/2026-10-29-microsoft-rust-guidelines/format.log -text whitespace=-blank-at-eof
+
+# Frozen K lock rows end in a tab. Pinned unified patches retain context markers.
+/k/k.lock -text whitespace=-blank-at-eol
+/scripts/kact/klang/0001-static-openssl.patch -text whitespace=-blank-at-eol
+/scripts/kact/patches/klang-nested-worker-globals.patch -text whitespace=-blank-at-eol

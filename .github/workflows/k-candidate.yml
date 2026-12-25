@@ -1,0 +1,88 @@
+name: K ACP development candidate
+on:
+  workflow_dispatch:
+    inputs:
+      verify_cli:
+        type: boolean
+        required: false
+        default: false
+        description: Check the complete paired CLI matrix on the local kact build host
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify the archive and measurement contracts
+        run: python3 -m unittest discover -s scripts/kact -v
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build native K and replay an isolated ACP turn
+        if: runner.os != 'Windows'
+        run: python3 scripts/kact/candidate.py smoke
+      - name: Build Windows K and replay an isolated ACP turn
+        if: runner.os == 'Windows'
+        run: python scripts/kact/candidate.py smoke
+      - name: Verify native Windows HTTP and child job behavior
+        if: runner.os == 'Windows'
+        run: python scripts/kact/windows_contracts.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k-transport-${{ matrix.os }}
+          path: |
+            target/k-candidates/*/*/report.json
+            target/k-windows-*/*.json
+            target/k-windows-*/*.jsonl
+          if-no-files-found: error
+  cli:
+    if: inputs.verify_cli
+    needs: contracts
+    runs-on: [self-hosted, macos, arm64]
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: [darwin-arm64, win32-x64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      # Cargo still loads all workspace manifests for the unmodified TUI.
+      - uses: ./.github/actions/checkout-studio
+        with:
+          token: ${{ secrets.STUDIO_READ_TOKEN }}
+      - name: Reuse the local build, execution and archive probes
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          just k-cli-dist "$TARGET" target/k-current-pair
+          just k-pack-cli target/k-current-pair target/k-checked-package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k-cli-${{ matrix.target }}
+          path: target/k-checked-package/
+          if-no-files-found: error
+  cli-readback:
+    needs: cli
+    runs-on: [self-hosted, macos, arm64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: k-cli-*
+          path: target/k-downloaded
+      - name: Recheck every archive and reconstruct an unpublished feed
+        run: |
+          packages=$(python3 -c 'import glob,os;print(os.pathsep.join(sorted(glob.glob("target/k-downloaded/k-cli-*"))))')
+          just k-stage-cli "$packages" target/k-cli-readback
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k-rehearsal-report
+          path: target/k-cli-readback/receipt.json
+          if-no-files-found: error

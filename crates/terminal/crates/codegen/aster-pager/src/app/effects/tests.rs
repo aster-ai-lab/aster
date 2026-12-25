@@ -3418,3 +3418,13 @@ async fn run_reconcile_session_handles_success_idempotent_and_errors() {
         }
     }
 }
+
+#[test]
+fn duplicate_pause_routes_only_the_scheduler_code() {
+    let error = acp::Error::new(-32603, "Internal error").data(serde_json::json!({
+        "message": "run.tool_refusal_cycle: duplicate_tool_call"
+    }));
+    assert_eq!(format_acp_error(&error, false), crate::app::error_display::DUPLICATE_NOTICE);
+    assert!(matches!(prompt_response_result(AgentId(0), Err(error), false, "id".into()),
+        TaskResult::PromptDuplicatePaused { .. }));
+}

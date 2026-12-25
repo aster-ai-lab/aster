@@ -652,6 +652,17 @@ fn decide(raw: &str, state: &mut MockState) -> String {
         .to_string();
         return reply_tool("bash", &args, state, streaming);
     }
+    if tools && raw.contains("EOF-LOOP-ORACLE") {
+        if raw.contains("继续原任务") {
+            return reply_text("EOF-CONTINUED", streaming);
+        }
+        return reply_tool(
+            "read",
+            r#"{"file_path":"product.k","offset":121,"limit":2000}"#,
+            state,
+            streaming,
+        );
+    }
     let recovery_turn = parsed["messages"].as_array().and_then(|messages| {
         let start = messages.iter().rposition(|message| {
             let content = message["content"].to_string();
@@ -4515,6 +4526,41 @@ fn shipped_tui_launch_resume_and_visible_commands() {
 }
 
 #[test]
+fn shipped_tui_continues_after_duplicate_eof_in_yolo() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let home = root.path().join("home");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(workspace.join("product.k"), "line\n".repeat(121)).unwrap();
+    let (addr, _) = spawn_mock(&workspace.join("unused"), &root.path().join("outside"));
+    let config = write_acl(&home, &workspace, &format!("http://{addr}/v1"));
+    let owned = child_env(&binaries::acp_binary(), &config, &home);
+    let env = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    let mut pty = open_pty(
+        &tui_binary(),
+        &["--cwd", workspace.to_str().unwrap(), "--yolo"],
+        &env,
+        &workspace,
+    );
+    pty.wait_for("mock/gpt", Duration::from_secs(45));
+    pty.type_text("EOF-LOOP-ORACLE");
+    pty.enter();
+    let paused = pty.wait_for("按回车", Duration::from_secs(45));
+    assert!(paused.contains("继续原任务"), "{paused}");
+    assert!(!paused.contains("run.tool_refusal_cycle"), "{paused}");
+    assert!(!paused.contains("EOF-CONTINUED"), "{paused}");
+    pty.enter();
+    pty.wait_for("EOF-CONTINUED", Duration::from_secs(30));
+    pty.type_text("/quit");
+    pty.enter();
+    assert!(pty.child.wait().unwrap().success());
+}
+
+#[test]
 fn shipped_tui_shows_recovery_and_an_actionable_stop_in_the_same_session() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
@@ -4547,9 +4593,10 @@ fn shipped_tui_shows_recovery_and_an_actionable_stop_in_the_same_session() {
     pty.wait_for("TOOL-RECOVERY-DONE", Duration::from_secs(30));
     pty.type_text("TOOL-RECOVERY-ORACLE STUBBORN-RECOVERY");
     pty.enter();
-    let stopped = pty.wait_for("Tool progress blocked", Duration::from_secs(30));
+    let stopped = pty.wait_for("任务暂时无法继续", Duration::from_secs(30));
     assert!(!stopped.contains("Try sending again"), "{stopped}");
-    assert!(stopped.contains("required host input"), "{stopped}");
+    assert!(stopped.contains("访问权限"), "{stopped}");
+    assert!(!stopped.contains("run.tool_refusal_cycle"), "{stopped}");
     pty.type_text("CONTROL-NEXT");
     pty.enter();
     pty.wait_for("CONTROL-NEXT-DONE", Duration::from_secs(30));
@@ -4595,7 +4642,7 @@ fn shipped_tui_read_recovery_e2e_completes_productive_rereads_twin_batch_and_bad
     pty.enter();
     let done = pty.wait_for("READ-RECOVERY-E2E-DONE", Duration::from_secs(45));
     assert!(
-        !done.contains("Tool progress blocked"),
+        !done.contains("任务暂时无法继续"),
         "productive reads and recoverable schema/symlink misses must not block: {done}"
     );
     pty.type_text("/quit");
@@ -4652,7 +4699,7 @@ fn shipped_tui_bash_symlink_and_recovery_e2e_recovers_and_completes() {
     pty.enter();
     let ask_prompt = pty.wait_for("Yes, proceed", Duration::from_secs(30));
     assert!(
-        !ask_prompt.contains("Tool progress blocked")
+        !ask_prompt.contains("任务暂时无法继续")
             && !ask_prompt.contains("Turn failed")
             && !ask_prompt.contains("symlink_boundary_escape"),
         "expected hard denial recovery into ordinary HITL prompt for in-workspace symlink: {ask_prompt}"
@@ -4660,7 +4707,7 @@ fn shipped_tui_bash_symlink_and_recovery_e2e_recovers_and_completes() {
     pty.write_bytes(b"1");
     let done = pty.wait_for("BASH-RECOVERY-E2E-DONE", Duration::from_secs(45));
     assert!(
-        !done.contains("Tool progress blocked")
+        !done.contains("任务暂时无法继续")
             && !done.contains("Turn failed")
             && !done.contains("repeated a refusal"),
         "bash refusal hint + in-workspace symlink command must recover cleanly: {done}"
@@ -4714,7 +4761,7 @@ fn shipped_tui_background_yolo_recovery_e2e_completes_without_refusal_cycle() {
     pty.enter();
     let done = pty.wait_for("BACKGROUND-RECOVERY-E2E-DONE", Duration::from_secs(45));
     assert!(
-        !done.contains("Tool progress blocked")
+        !done.contains("任务暂时无法继续")
             && !done.contains("Turn failed")
             && !done.contains("repeated a refusal")
             && !done.contains("does not support background execution"),
@@ -4772,7 +4819,7 @@ fn shipped_tui_split_batch_and_readonly_symlink_recovery_e2e_completes() {
     pty.enter();
     let done = pty.wait_for("SYSTEMIC-RECOVERY-E2E-DONE", Duration::from_secs(45));
     assert!(
-        !done.contains("Tool progress blocked")
+        !done.contains("任务暂时无法继续")
             && !done.contains("Turn failed")
             && !done.contains("repeated a refusal")
             && !done.contains("symlink_boundary_escape"),
@@ -4784,7 +4831,7 @@ fn shipped_tui_split_batch_and_readonly_symlink_recovery_e2e_completes() {
 
     let joined_facts = log_text(&workspace);
     assert!(
-        !joined_facts.contains("Tool progress blocked")
+        !joined_facts.contains("任务暂时无法继续")
             && !joined_facts.contains("Turn failed")
             && !joined_facts.contains("repeated a refusal")
             && !joined_facts.contains("symlink_boundary_escape")

@@ -1,0 +1,394 @@
+{
+  "release_eligible": false,
+  "source": {
+    "archive_sha256": "57428cbf4a6ef709ca50f577a777048ee7c94a33748ae3b1202e7539bc439990",
+    "files": 1619,
+    "moved": 1206,
+    "edits": [
+      "crates/code/acp/Cargo.toml",
+      "crates/rust-reference/acp/src/agent/host_methods_tests.rs",
+      "crates/rust-reference/acp/src/engineering.rs",
+      "crates/rust-reference/acp/src/host_context.rs",
+      "crates/rust-reference/acp/src/lib.rs",
+      "crates/rust-reference/acp/src/local_assets.rs",
+      "crates/code/acp/tests/long_horizon/tui_proxy_tests.rs",
+      "crates/code/core/Cargo.toml",
+      "crates/rust-reference/core/src/deep_e2e_live.rs",
+      "crates/rust-reference/core/src/moli_runtime/manifest.rs",
+      "crates/rust-reference/core/src/op_coverage.rs",
+      "crates/rust-reference/core/src/planning/llm_planner.rs",
+      "crates/rust-reference/core/src/prompts.rs",
+      "crates/rust-reference/core/src/workspace/retrieval/tests/chunking_strategies.rs"
+    ],
+    "release_eligible": false
+  },
+  "pair": {
+    "build_id": "aster-cli-pair-v1:6c377db73215e5817a3b2c0820437f7ce8149954:aarch64-apple-darwin",
+    "client_sha256": "14150c5c658c9a359a06f2c5bd50e6e24a0bcbc0ee1fb2e41bab03f4993077ee",
+    "acp_sha256": "61499604df1f3eba66238880e4c7f8dbb3d81c910b0cac67560a4bc302ccdabe",
+    "k_digest": "487f78361afea1816731afad7359ef162cfd0e8cd3aa6b7a24b8fcb73d4d1c03",
+    "inputs": 293,
+    "release_eligible": false
+  },
+  "formal": {
+    "report_sha256": "fa47e14c77444ac531c9bda278f239202c9e433014eb848f6f7fc37f4ce19f29",
+    "compiler_sha256": "3daaba65b1482e1269e8e7dc02444fdd99e842b5f2f94c8eeab2de9ab23c8bf3",
+    "proof": {
+      "smt_verified": 250,
+      "cross_checked": 250,
+      "cross_disagreements": 0,
+      "failed": 0,
+      "unknown": 0,
+      "vacuous": 0,
+      "freeze_ok": true,
+      "independent_z3": 250,
+      "application_ffi_assumptions": 194,
+      "protocol_ffi_assumptions": 171,
+      "sdk_ffi_assumptions": 171,
+      "z3_version": "Z3 version 5.3.3 - 64 bit",
+      "lock_sha256": "87ecf7294069f3ef761a5756e7d6587ca1d29ddf9dc69b61d684ad078b87775e"
+    },
+    "deadline": {
+      "smt_verified": 20,
+      "cross_checked": 20,
+      "cross_disagreements": 0,
+      "failed": 0,
+      "unknown": 0,
+      "vacuous": 0,
+      "freeze_ok": true,
+      "independent_z3": 20,
+      "application_ffi_assumptions": 194,
+      "protocol_ffi_assumptions": 171,
+      "sdk_ffi_assumptions": 171,
+      "z3_version": "Z3 version 5.3.3 - 64 bit",
+      "lock_sha256": "728d8c2f806f849c26ba1612997e9f4e3d0be716e09bb1999dc099bb2b641f74"
+    },
+    "TLC": {
+      "TurnQueue.tla": {
+        "distinct": 5021,
+        "generated": 20691,
+        "depth": 26
+      },
+      "ChildSettlement.tla": {
+        "distinct": 884,
+        "generated": 409,
+        "depth": 10
+      },
+      "ReceiptRecovery.tla": {
+        "distinct": 5485,
+        "generated": 8433,
+        "depth": 24
+      },
+      "PromptPriority.tla": {
+        "distinct": 142682,
+        "generated": 234280,
+        "depth": 33
+      },
+      "ControlReceipts.tla": {
+        "distinct": 6056,
+        "generated": 14067,
+        "depth": 12
+      },
+      "RunWindows.tla": {
+        "distinct": 7465,
+        "generated": 18301,
+        "depth": 5
+      },
+      "PackageDispatch.tla": {
+        "distinct": 1764,
+        "generated": 4712,
+        "depth": 11
+      },
+      "ProtocolReplay.tla": {
+        "distinct": 5101,
+        "generated": 121999,
+        "depth": 8
+      },
+      "MoliCache.tla": {
+        "distinct": 132,
+        "generated": 302,
+        "depth": 12
+      },
+      "SearchCascade.tla": {
+        "distinct": 7161,
+        "generated": 12162,
+        "depth": 6
+      },
+      "SearchCircuit.tla": {
+        "distinct": 103,
+        "generated": 247,
+        "depth": 13
+      },
+      "UsageReceipts.tla": {
+        "distinct": 3110,
+        "generated": 5959,
+        "depth": 7
+      },
+      "DiagnosticDelivery.tla": {
+        "distinct": 181,
+        "generated": 486,
+        "depth": 8
+      },
+      "ScopeTree.tla": {
+        "distinct": 72191,
+        "generated": 128367,
+        "depth": 19
+      }
+    }
+  },
+  "desktop_targets": {
+    "win32-arm64": {
+      "agent": "K",
+      "target": "win32-arm64",
+      "build_id": "aster-cli-pair-v1:632d31aed9c0f138f9b780595abfbff794b4b0e8:aarch64-pc-windows-msvc",
+      "sha256": "f70769697bc60dbfb31cf420c4dc8a0e7d8387a9b65e863658628613559bc0e4",
+      "release_eligible": false
+    },
+    "linux-arm64": {
+      "agent": "K",
+      "target": "linux-arm64",
+      "build_id": "aster-cli-pair-v1:5025c4e6bc52435bddb480878fb69d64293af06a:aarch64-unknown-linux-gnu",
+      "sha256": "795895c03f893aea5006ae443cdb378e6ac4bade7c6e090732a9a37ae8b8c894",
+      "release_eligible": false
+    },
+    "darwin-x64": {
+      "agent": "K",
+      "target": "darwin-x64",
+      "build_id": "aster-cli-pair-v1:28e93720709258d0e985388fe949730d30133def:x86_64-apple-darwin",
+      "sha256": "64c103f7ed7385382b7a42c87b2076e134b50eca6579856a451a269ef1a2108a",
+      "release_eligible": false
+    },
+    "win32-x64": {
+      "agent": "K",
+      "target": "win32-x64",
+      "build_id": "aster-cli-pair-v1:522de61ebbedd4de8b171bee904ca07261e83761:x86_64-pc-windows-msvc",
+      "sha256": "11797f52017751c592a4162cb70175b3ab7c574f89859cae351b716f8dc120c2",
+      "release_eligible": false
+    },
+    "darwin-arm64": {
+      "agent": "K",
+      "target": "darwin-arm64",
+      "build_id": "aster-cli-pair-v1:6c377db73215e5817a3b2c0820437f7ce8149954:aarch64-apple-darwin",
+      "sha256": "9c2f664a1fef660ef869c26267757a03154fa3ed0250447c949da502668a5ed1",
+      "release_eligible": false
+    },
+    "linux-x64": {
+      "agent": "K",
+      "target": "linux-x64",
+      "build_id": "aster-cli-pair-v1:5bea163a99e5541691cf36e722e55a22d8c58436:x86_64-unknown-linux-gnu",
+      "sha256": "8774d9d6878736b501cebe3f7013699f2f2844fbf950681213f8b0f0bd15d443",
+      "release_eligible": false
+    }
+  },
+  "windows": {
+    "normal": true,
+    "chunked": true,
+    "redirect": true,
+    "truncated": true,
+    "cancel-header": true,
+    "cancel-body": true,
+    "private-denied": true,
+    "command": true,
+    "stop": true,
+    "http-connect": true,
+    "socks-connect": true,
+    "socks-denied": true,
+    "outside-catalog": true,
+    "websocket": true,
+    "duplex-split": true,
+    "duplex-cancel": true,
+    "duplex-truncated": true,
+    "duplex-tls": true
+  },
+  "pty": {
+    "tui_913_hermetic": {
+      "ok": 15
+    },
+    "shipped_tui_e2e": {
+      "ignored": 2,
+      "ok": 66
+    },
+    "account_model_tui_e2e": {
+      "ok": 4
+    },
+    "cursor_account_tui_e2e": {
+      "ok": 4,
+      "ignored": 3
+    },
+    "tui_mouse_scroll_recovery_e2e": {
+      "ok": 1
+    },
+    "extra_goal_deadline": 1
+  },
+  "desktop": {
+    "interaction": {
+      "desktop": [
+        "forms",
+        "mcp",
+        "interaction",
+        "service",
+        "queue"
+      ],
+      "work": [
+        "forms",
+        "mcp",
+        "interaction",
+        "service",
+        "queue"
+      ]
+    },
+    "models": {
+      "desktop": [
+        "reject-402",
+        "reject-403",
+        "reject-400",
+        "reject-401",
+        "reject-404",
+        "reject-413",
+        "reject-422",
+        "reject-429",
+        "reject-503",
+        "transient-429",
+        "transient-503",
+        "single-retry",
+        "notice-empty",
+        "notice-diagnostic",
+        "notice-protocol",
+        "queue-control",
+        "queue-revoke",
+        "branches"
+      ],
+      "work": [
+        "reject-402",
+        "reject-403",
+        "reject-400",
+        "reject-401",
+        "reject-404",
+        "reject-413",
+        "reject-422",
+        "reject-429",
+        "reject-503",
+        "transient-429",
+        "transient-503",
+        "single-retry",
+        "notice-empty",
+        "notice-diagnostic",
+        "notice-protocol",
+        "queue-control",
+        "queue-revoke",
+        "branches"
+      ]
+    },
+    "office": {
+      "desktop": [
+        "document",
+        "batch",
+        "links",
+        "tools"
+      ],
+      "work": [
+        "document",
+        "batch",
+        "links",
+        "tools"
+      ]
+    }
+  },
+  "replay": {
+    "providers": {
+      "arms": {
+        "A": "2e1f401af40e1469a0cd8025b5129d177fe2666bd51fba9db56aea1694174ddd",
+        "B": "61499604df1f3eba66238880e4c7f8dbb3d81c910b0cac67560a4bc302ccdabe"
+      },
+      "passed": true,
+      "report_sha256": "e04d2f47b30cbb0988c0b4a058280f305c1042c2c3ff21c349d6b829c8ab5870",
+      "suites": {
+        "config_contracts": 0,
+        "provider_contracts": 0
+      }
+    },
+    "sessions": {
+      "arms": {
+        "A": "2e1f401af40e1469a0cd8025b5129d177fe2666bd51fba9db56aea1694174ddd",
+        "B": "61499604df1f3eba66238880e4c7f8dbb3d81c910b0cac67560a4bc302ccdabe"
+      },
+      "passed": true,
+      "report_sha256": "5454d696144c5cef710afbaaa19d197c309899243b2831376db55ccb4b152cad",
+      "suites": {
+        "session_contracts": 0,
+        "history_contracts": 0,
+        "goal_contracts": 0,
+        "goal_events": 0,
+        "review_contracts": 0,
+        "worktree_contracts": 0
+      }
+    },
+    "effects": {
+      "arms": {
+        "A": "2e1f401af40e1469a0cd8025b5129d177fe2666bd51fba9db56aea1694174ddd",
+        "B": "61499604df1f3eba66238880e4c7f8dbb3d81c910b0cac67560a4bc302ccdabe"
+      },
+      "passed": true,
+      "report_sha256": "e5fb2e69cab7175a185067ee3110e1a25c91728e711f60de91886f69371c80f7",
+      "suites": {
+        "tool_contracts": 0,
+        "memory_contracts": 0,
+        "plugin_contracts": 0
+      }
+    },
+    "protocol": {
+      "arms": {
+        "A": "2e1f401af40e1469a0cd8025b5129d177fe2666bd51fba9db56aea1694174ddd",
+        "B": "61499604df1f3eba66238880e4c7f8dbb3d81c910b0cac67560a4bc302ccdabe"
+      },
+      "passed": true,
+      "report_sha256": "c69a795c52716b5edc172fc1cac046b4665228c412bc1f9dec0bf96adfefc6d4",
+      "suites": {
+        "entrypoints": 0,
+        "wire_contracts": 0,
+        "session_transitions": 0,
+        "command_contracts": 0,
+        "agent_contracts": 0
+      }
+    }
+  },
+  "initial_unit": {
+    "passed": 354,
+    "failed": 1,
+    "skipped": 0,
+    "trials": "3602d15ddd9e943654ed056b538dd0c87c0aff44f429f71cd3d7f76e60118c54",
+    "failures": [
+      {
+        "name": "tests/guard_test.k::test_process_timeout_cleans_child_group",
+        "status": "failed",
+        "duration_ms": 22110,
+        "output": "klang runtime error: assert failed (tests/guard_test.k:66)\n"
+      }
+    ]
+  },
+  "guard_repeats": [
+    {
+      "name": "tests/guard_test.k::test_process_timeout_cleans_child_group",
+      "status": "ok",
+      "duration_ms": 6199
+    },
+    {
+      "name": "tests/guard_test.k::test_process_timeout_cleans_child_group",
+      "status": "ok",
+      "duration_ms": 6886
+    },
+    {
+      "name": "tests/guard_test.k::test_process_timeout_cleans_child_group",
+      "status": "ok",
+      "duration_ms": 9011
+    }
+  ],
+  "unit": {
+    "manifest": "65e140f36f20326c1b11557b4a37490e8f4515a522aa9f6227c8623b858514fb",
+    "trials": "3a8d4bc9c0e5d0252484e0d53a0e517e770e90949476d9499d4f21b78871a489",
+    "passed": 355,
+    "failed": 0,
+    "milliseconds": 2602538,
+    "release_eligible": false
+  }
+}

@@ -1,0 +1,787 @@
+name: Local ACP transport comparison
+on: workflow_dispatch
+jobs:
+  cli-pair:
+    runs-on: self-hosted
+    steps:
+      - name: Build and check an isolated CLI with the native K agent
+        run: |
+          set -- --cargo-target "${ASTER_K_CARGO_TARGET:-target/k-cli-cargo}"
+          if [ -n "$ASTER_K_PAIR" ]; then set -- "$@" --output "$ASTER_K_PAIR"; fi
+          python3 scripts/kact/cli_pair.py "$@"
+  cli-matrix:
+    runs-on: self-hosted
+    steps:
+      - name: Build and recheck every configured CLI package before staging locally
+        run: python3 scripts/kact/cli_matrix.py --out "$ASTER_K_EVIDENCE" --previous "${ASTER_K_PREVIOUS:-}"
+  cli-dist:
+    runs-on: self-hosted
+    steps:
+      - name: Build a distribution pair and probe native binaries
+        run: python3 scripts/kact/linux_archive.py --distribution --profile release-dist --target "$ASTER_K_TARGET" --output "$ASTER_K_PAIR"
+  compare:
+    runs-on: self-hosted
+    steps:
+      - name: Compare a matched Rust pair against the native K candidate
+        run: python3 scripts/kact/candidate.py ab --existing-pair
+  smoke:
+    runs-on: self-hosted
+    steps:
+      - name: Build K and replay an isolated ACP turn
+        run: python3 scripts/kact/candidate.py smoke
+  unit:
+    runs-on: self-hosted
+    steps:
+      - name: Compile and run the complete K unit suite
+        run: python3 scripts/kact/unit.py
+  formal:
+    runs-on: self-hosted
+    steps:
+      - name: Check the K contracts, proof certificate, SMT exports and TLA+ models
+        run: python3 scripts/kact/formal.py
+  retrieval:
+    runs-on: self-hosted
+    steps:
+      - name: Compare model vectors and labelled top-k retrieval
+        run: python3 scripts/kact/embedding_ab.py --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE/embedding"
+      - name: Verify cross-reader compatibility and reject corrupt index generations
+        run: python3 scripts/kact/index_ab.py --anchor "$ASTER_ACP_ANCHOR" --acp "$ASTER_K_BASELINE" --out "$ASTER_K_EVIDENCE/index"
+      - name: Compare search ranking without contacting an external engine
+        run: python3 scripts/kact/search_ab.py --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE/search"
+  fixtures:
+    runs-on: self-hosted
+    steps:
+      - name: Link reference data writers, isolated ACL helper and terminal observer
+        run: python3 scripts/kact/fixture_tools.py --acp "$ASTER_ACP_ANCHOR" --tui "$ASTER_TUI_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  replay:
+    runs-on: self-hosted
+    steps:
+      - name: Replay isolated companion contracts with synthetic data
+        run: python3 scripts/kact/replay_matrix.py --group "$ASTER_K_GROUP" --profile "$ASTER_K_PROFILE"
+  endurance:
+    runs-on: self-hosted
+    timeout-minutes: 4350
+    steps:
+      - name: Probe continuous ACP sessions with periodic metered Kimi turns
+        run: python3 scripts/kact/endurance.py --live --profile "$ASTER_K_PROFILE" --seconds "$ASTER_K_SECONDS"
+  live:
+    runs-on: self-hosted
+    steps:
+      - name: Qualify a local matched pair with the approved Kimi model
+        run: |
+          case "$ASTER_K_RESUME" in
+            start) set -- ;;
+            resume) set -- --resume ;;
+            *) exit 2 ;;
+          esac
+          python3 scripts/kact/qualification.py --live --phase "$ASTER_K_PHASE" --profile "$ASTER_K_PROFILE" "$@"
+  live-providers:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise native provider protocols with Kimi as the only inference engine
+        run: python3 scripts/kact/provider_kimi.py --live --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --out "$ASTER_K_EVIDENCE"
+  live-browser:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise CDP over an isolated loopback page with metered Kimi inference
+        run: python3 scripts/kact/provider_browser.py --live --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --browser "$ASTER_K_BROWSER" --out "$ASTER_K_EVIDENCE"
+  live-report:
+    runs-on: self-hosted
+    steps:
+      - name: Verify paired evidence and export per-request usage without credentials
+        run: |
+          set -f
+          python3 scripts/kact/live_report.py --run "$ASTER_K_RUN" --out "$ASTER_K_EVIDENCE" --phases $ASTER_K_PHASES
+      - name: Recalculate comparisons from the redacted tables alone
+        run: python3 scripts/kact/audit_export.py "$ASTER_K_EVIDENCE"
+  client-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise shipped client pairs with isolated local ACP fixtures on macOS
+        run: |
+          python3 scripts/kact/contracts.py --anchor "$ASTER_ACP_ANCHOR" \
+            --arm A "$ASTER_K_BASELINE/aster-acp" --arm-client A "$ASTER_K_BASELINE/aster" \
+            --arm B "$ASTER_K_CANDIDATE/aster-acp" --arm-client B "$ASTER_K_CANDIDATE/aster" \
+            --output "$ASTER_K_EVIDENCE" --discard-passing-harnesses --timeout 600 \
+            protocol_commands_stdio confirmation_timeout_stdio_e2e approval_rules_stdio \
+            workspace_layer_trust_stdio plugin_workspace_stdio memory_canonical_stdio \
+            towork_identity_and_ask_user_cap_stdio tui_913_hermetic
+  acp-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Relink the repository stdio integration suites against each ACP executable
+        run: |
+          python3 scripts/kact/contracts.py --anchor "$ASTER_ACP_ANCHOR" --arm A "$ASTER_K_BASELINE" --arm B "$ASTER_K_CANDIDATE" --output "$ASTER_K_EVIDENCE" --discard-passing-harnesses
+  agent-linkage:
+    runs-on: self-hosted
+    steps:
+      - name: Inspect packaged K agent imports and available symbols
+        run: python3 scripts/kact/agent_linkage.py "$ASTER_K_BUILD" "$ASTER_K_PAIR" "$ASTER_K_EVIDENCE"
+  contract-receipts:
+    runs-on: self-hosted
+    steps:
+      - name: Check complete replay suite receipts and unchanged runner sources
+        run: python3 scripts/kact/contract_receipts.py "$ASTER_K_EVIDENCE"
+  replay-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Recalculate local ACP wire, state or agent comparisons
+        run: python3 scripts/kact/replay_audit.py "$ASTER_K_EVIDENCE"
+  runtime-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Check exported Linux and Wine smoke receipts without provider credentials
+        run: python3 scripts/kact/runtime_audit.py "$ASTER_K_EVIDENCE"
+  browser-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Reconcile the exported browser trials and Kimi usage offline
+        run: python3 scripts/kact/browser_audit.py "$ASTER_K_EVIDENCE"
+  live-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Recalculate comparisons without using any provider credentials
+        run: python3 scripts/kact/audit_export.py "$ASTER_K_EVIDENCE"
+  agent-release-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Compare Agent manifest admission, identity, compatibility and publication
+        run: python3 scripts/kact/agent_release_contracts.py --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  agent-protocol-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Compare Agent commands, model pins and canonical digests
+        run: python3 scripts/kact/agent_protocol_contracts.py --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  agent-protocol-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check Kimi protocol receipts and idempotent replay
+        run: python3 scripts/kact/agent_protocol_live.py --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  agent-protocol-cancel:
+    runs-on: self-hosted
+    steps:
+      - name: Cancel a running tool and check both receipts with Kimi
+        run: python3 scripts/kact/agent_protocol_live.py --cancel --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  agent-protocol-collision:
+    runs-on: self-hosted
+    steps:
+      - name: Check start and recovery identities after reopening a Kimi session
+        run: python3 scripts/kact/agent_protocol_live.py --collision --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  agent-protocol-moli:
+    runs-on: self-hosted
+    steps:
+      - name: Validate the managed Moli cache and read its synthetic challenge with Kimi
+        run: python3 scripts/kact/agent_protocol_live.py --moli --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  agent-protocol-render:
+    runs-on: self-hosted
+    steps:
+      - name: Render an isolated JavaScript challenge with Moli and read its output with Kimi
+        run: python3 scripts/kact/agent_protocol_live.py --render "$ASTER_MOLI_ARCHIVE" --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  search-headless:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise Moli-backed search with metered Kimi turns
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter --moli-archive "$ASTER_MOLI_ARCHIVE"
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases web_engine_g web_engine_baidu web_engine_bing_browser web_engine_brave_browser
+  wiki-retry-proof:
+    runs-on: self-hosted
+    steps:
+      - name: Check session-scoped local knowledge retries and three negative controls
+        run: python3 scripts/kact/wiki_retry_proof.py --out "$ASTER_K_EVIDENCE"
+  source-pin-proof:
+    runs-on: self-hosted
+    steps:
+      - name: Check cached source validation and three negative controls
+        run: python3 scripts/kact/source_pin_proof.py --out "$ASTER_K_EVIDENCE"
+  stream-end-proof:
+    runs-on: self-hosted
+    steps:
+      - name: Check SSE terminal settlement and four negative controls
+        run: python3 scripts/kact/stream_end_proof.py --out "$ASTER_K_EVIDENCE"
+  frame-proof:
+    runs-on: self-hosted
+    steps:
+      - name: Check bounded frame delivery with a negative control
+        run: python3 scripts/kact/frame_proof.py --out "$ASTER_K_EVIDENCE"
+  eof-contract:
+    runs-on: self-hosted
+    steps:
+      - name: Check session creation and errors at EOF
+        run: >-
+          python3 scripts/kact/eof_contract.py --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B"
+          --out "$ASTER_K_EVIDENCE"
+  frame-benchmark:
+    runs-on: self-hosted
+    steps:
+      - name: Check ACP burst and EOF framing, size bounds and latency
+        run: >-
+          python3 scripts/kact/frame_benchmark.py --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B"
+          --out "$ASTER_K_EVIDENCE"
+  memory-top-proof:
+    runs-on: self-hosted
+    steps:
+      - name: Prove bounded insertion for memory ranking and replay the solver output
+        run: |
+          python3 scripts/kact/memory_top_proof.py "$ASTER_MEMORY_RANK" "$ASTER_K_EVIDENCE"
+          python3 scripts/kact/memory_top_proof.py "$ASTER_MEMORY_RANK" "$ASTER_K_EVIDENCE" --audit
+  memory-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Recompute balanced memory trials from archived ranks and elapsed times
+        run: python3 scripts/kact/memory_receipts.py "$ASTER_K_EVIDENCE"
+  memory-benchmark:
+    runs-on: self-hosted
+    steps:
+      - name: Replay the same 1000 memory queries in four balanced rounds
+        run: >-
+          python3 scripts/kact/memory_benchmark.py --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B"
+          --fixture "$ASTER_K_FIXTURE" --out "$ASTER_K_EVIDENCE"
+  retention-controls:
+    runs-on: self-hosted
+    steps:
+      - name: Check disabled and cancelled Kimi memory extraction
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases retention_disabled retention_cancel
+  wiki-multiplex:
+    runs-on: self-hosted
+    steps:
+      - name: Route notifications by session during metered Kimi wiki lookups
+        run: >-
+          python3 scripts/kact/wiki_multiplex.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-query-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check search input handling before connecting to the rejecting proxy
+        run: >-
+          python3 scripts/kact/search_query_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-validation-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify nested search argument diagnostics with Kimi
+        run: >-
+          python3 scripts/kact/search_validation_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-dispatch-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare exact nested web search dispatch errors with Kimi
+        run: >-
+          python3 scripts/kact/search_dispatch_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-live-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Recalculate paired search outcomes and usage offline
+        run: >-
+          python3 scripts/kact/search_live_audit.py "$ASTER_K_EVIDENCE" "$ASTER_SEARCH_SHA" "$ASTER_SEARCH_BUILD"
+  search-rank-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check configured reciprocal rank scores with metered Kimi
+        run: >-
+          python3 scripts/kact/search_rank_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-limits-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify ordered search range diagnostics with Kimi
+        run: >-
+          python3 scripts/kact/search_limits_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  stream-end-replay:
+    runs-on: self-hosted
+    steps:
+      - name: Check stalled and surplus data after the terminal event
+        run: python3 scripts/kact/stream_end_replay.py "$ASTER_K_STREAM_BINARY" "$ASTER_K_EVIDENCE"
+  stream-end-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check the client connection before the HTTP terminator with Kimi
+        run: >-
+          python3 scripts/kact/stream_end_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  wiki-query-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare model inputs and sanitized wiki callbacks with Kimi
+        run: >-
+          python3 scripts/kact/wiki_query_live.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  wiki-sessions:
+    runs-on: self-hosted
+    steps:
+      - name: Check session isolation and cancelled wiki callbacks with Kimi
+        run: >-
+          python3 scripts/kact/wiki_sessions.py --live
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  wiki-permissions:
+    runs-on: self-hosted
+    steps:
+      - name: Check denied wiki markers in metered Kimi requests
+        run: >-
+          python3 scripts/kact/wiki_permissions.py --live --fixture "$ASTER_K_FIXTURE"
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  local-notes-trace:
+    runs-on: self-hosted
+    steps:
+      - name: Verify nested wiki tool traces and repeat search with Kimi
+        run: >-
+          python3 scripts/kact/local_notes_trace.py --live --fixture "$ASTER_K_FIXTURE"
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  memory-overlap:
+    runs-on: self-hosted
+    steps:
+      - name: Check concurrent foreground reads during metered Kimi extraction
+        run: >-
+          python3 scripts/kact/memory_overlap.py --live --fixture "$ASTER_K_FIXTURE"
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  recall-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify durable identity after a second metered Kimi extraction
+        run: >-
+          python3 scripts/kact/recall_live.py --live --fixture "$ASTER_K_FIXTURE"
+          --baseline "$ASTER_SEARCH_A" --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  memory-live:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise memory retrieval through metered Kimi sessions
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter --fixture "$ASTER_K_FIXTURE"
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases memory retention
+  search-circuit:
+    runs-on: self-hosted
+    steps:
+      - name: Verify search suppression and per-session isolation with Kimi
+        run: >-
+          python3 scripts/kact/search_circuit.py --live --baseline "$ASTER_SEARCH_A"
+          --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-health-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check configured circuit thresholds with metered Kimi requests
+        run: >-
+          python3 scripts/kact/search_health_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B"
+          --out "$ASTER_K_EVIDENCE"
+
+  search-interstitial:
+    runs-on: self-hosted
+    steps:
+      - name: Compare search receipts from single metered DuckDuckGo calls
+        run: >-
+          python3 scripts/kact/search_interstitial_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B"
+          --out "$ASTER_K_EVIDENCE"
+
+  search-retry:
+    runs-on: self-hosted
+    steps:
+      - name: Record Retry-After on one ordinary Brave query per arm with Kimi
+        run: >-
+          python3 scripts/kact/search_retry.py --live --baseline "$ASTER_SEARCH_A"
+          --candidate "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+  search-cascade:
+    runs-on: self-hosted
+    steps:
+      - name: Verify tier stop, fallback and reverse order using Kimi and Moli
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter --moli-archive "$ASTER_MOLI_ARCHIVE"
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases web_engine_cascade_stop web_engine_cascade_continue web_engine_cascade_reverse
+  search-first:
+    runs-on: self-hosted
+    steps:
+      - name: Check the first ranked URL against actual ACP tool output
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --first-result --cases web_weight_zero web_weight_half web_weight_scaled
+  search-weights:
+    runs-on: self-hosted
+    steps:
+      - name: Verify ranked JSON scores from real metered ACP sessions
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases web_weight_zero web_weight_half web_weight_scaled
+  search-settings:
+    runs-on: self-hosted
+    steps:
+      - name: Check search settings and request precedence using real metered ACP sessions
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases web_config_enabled web_config_weighted web_config_labeled web_config_explicit web_config_invalid_blocked web_config_invalid_none
+  search-html-live:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise HTML search providers through metered Kimi requests
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases web_engine_ddg web_engine_brave web_engine_360 web_engine_sogou
+
+  search-diagnostics:
+    runs-on: self-hosted
+    steps:
+      - name: Inspect metered search validation and engine failures in paired synthetic workspaces
+        run: >-
+          python3 scripts/kact/live_features.py --live --meter
+          --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE"
+          --cases web_invalid_budget web_invalid_budget_literal web_engine_ddg web_engine_brave
+  moli-archive:
+    runs-on: self-hosted
+    steps:
+      - name: Verify a pinned Moli archive using K and an independent reader
+        run: python3 scripts/kact/moli_archive.py --archive "$ASTER_MOLI_ARCHIVE" --out "$ASTER_K_EVIDENCE"
+  sdk:
+    runs-on: self-hosted
+    steps:
+      - name: Compare the embedded SDK contract against the linked Rust reference
+        run: python3 scripts/kact/sdk_live.py --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  sdk-usage-live:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise embedded SDK stream, persistence and resume with Kimi
+        run: python3 scripts/kact/sdk_usage_trace.py --live --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE" --repeat "$ASTER_K_REPEATS"
+  sdk-live:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise embedded SDK stream, persistence and resume with Kimi
+        run: python3 scripts/kact/sdk_live.py --live --anchor "$ASTER_ACP_ANCHOR" --out "$ASTER_K_EVIDENCE" --repeat "$ASTER_K_REPEATS"
+  sdk-report:
+    runs-on: self-hosted
+    steps:
+      - name: Audit paired SDK outcomes and export measured Kimi receipts
+        run: python3 scripts/kact/sdk_report.py --run "$ASTER_K_RUN" --out "$ASTER_K_EVIDENCE"
+      - name: Recompute every SDK metric from the exported data
+        run: python3 scripts/kact/sdk_report.py --audit "$ASTER_K_EVIDENCE"
+  package-live:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise the packaged ACP through isolated metered Kimi
+        run: python3 scripts/kact/package_live.py --live --archive "$ASTER_K_BUILD" --out "$ASTER_K_EVIDENCE"
+  linux-runtime:
+    runs-on: self-hosted
+    steps:
+      - name: Send isolated synthetic Linux ACP tests to the configured Kimi endpoint
+        run: python3 scripts/kact/linux_runtime.py --live --build "$ASTER_K_BUILD" --out "$ASTER_K_EVIDENCE"
+  account-runtime:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise opt-in account transports with synthetic credentials inside a networkless guest
+        run: python3 scripts/kact/account_probe.py --live --build "$ASTER_K_BUILD" --out "$ASTER_K_EVIDENCE"
+  wine-runtime:
+    runs-on: self-hosted
+    steps:
+      - name: Check the Windows x64 PE under isolated Wine with the configured Kimi model
+        run: python3 scripts/kact/linux_runtime.py --live --wine --build "$ASTER_K_BUILD" --out "$ASTER_K_EVIDENCE"
+  windows-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise the Windows APIs in isolation
+        run: python3 scripts/kact/windows_contracts.py
+  rank-fusion-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check ranked titles through the actual ACP read tool with Kimi
+        run: >-
+          python3 scripts/kact/rank_fusion_live.py --live
+          --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE"
+          --drivers "$ASTER_K_BUILD" --out "$ASTER_K_EVIDENCE"
+  search-challenge:
+    runs-on: self-hosted
+    steps:
+      - name: Check challenge detection against the Rust search library
+        run: python3 scripts/kact/search_challenge_ab.py --anchor "$ASTER_K_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  rank-fusion:
+    runs-on: self-hosted
+    steps:
+      - name: Check calibrated and default scoring against the Rust search library
+        run: python3 scripts/kact/rank_fusion_ab.py --anchor "$ASTER_K_ANCHOR" --out "$ASTER_K_EVIDENCE"
+  search-ranking:
+    runs-on: self-hosted
+    steps:
+      - name: Compare search aggregation and structural result selection
+        run: |
+          set --
+          if [ -n "$ASTER_K_ANCHOR" ]; then set -- --anchor "$ASTER_K_ANCHOR"; fi
+          python3 scripts/kact/search_ab.py "$@"
+  wire-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Compare actual ACP framing and complete replies
+        run: python3 scripts/kact/wire_contracts.py --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --out "$ASTER_K_EVIDENCE"
+  state-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Compare complete session state transitions and error recovery
+        run: python3 scripts/kact/session_transitions.py --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --out "$ASTER_K_EVIDENCE"
+  agent-contracts:
+    runs-on: self-hosted
+    steps:
+      - name: Check paired HTTP streaming, cancellation, queuing, observations and recovery
+        run: python3 scripts/kact/agent_contracts.py --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --out "$ASTER_K_EVIDENCE"
+  entrypoints:
+    runs-on: self-hosted
+    steps:
+      - name: Compare CLI argument parsing and public output streams
+        run: python3 scripts/kact/entrypoints.py --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --out "$ASTER_K_EVIDENCE"
+  pack-cli:
+    runs-on: self-hosted
+    steps:
+      - name: Package a local TUI and K agent, extract it and run both launchers
+        run: python3 scripts/kact/stage_cli.py --pair "$ASTER_K_PAIR" --out "$ASTER_K_EVIDENCE"
+  stage-cli:
+    runs-on: self-hosted
+    steps:
+      - name: Check all CLI archives, the Linux alias and the local updater manifest
+        run: python3 scripts/kact/stage_cli.py --packages "$ASTER_K_PACKAGES" --out "$ASTER_K_EVIDENCE"
+  inventory-tests:
+    runs-on: self-hosted
+    steps:
+      - name: Exercise product manifests and readback failures
+        run: python3 -m unittest discover -s scripts/kact -v
+  cross:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: [darwin-x64, linux-arm64, linux-x64, linux-arm64-musl, linux-x64-musl, win32-x64, win32-arm64]
+    runs-on: self-hosted
+    steps:
+      - name: Compile and check the foreign executable
+        run: python3 scripts/kact/candidate.py build --cross ${{ matrix.target }}
+  desktop-build:
+    runs-on: self-hosted
+    steps:
+      - name: Build and read back an internal Desktop package with the verified K companion
+        run: python3 scripts/kact/stage_desktop.py --target "$ASTER_K_TARGET" --pair "$ASTER_K_PAIR" --out "$ASTER_K_EVIDENCE"
+  desktop:
+    runs-on: self-hosted
+    steps:
+      - name: Verify isolated macOS Desktop companions
+        run: python3 scripts/kact/desktop.py
+  inventory:
+    runs-on: self-hosted
+    steps:
+      - name: Compare staged release files with the downloaded copies
+        run: python3 scripts/kact/release.py "$ASTER_PRODUCT" "$ASTER_VERSION" "$ASTER_STAGE" --readback "$ASTER_READBACK"
+  acp-readback:
+    runs-on: self-hosted
+    steps:
+      - name: Validate standalone ACP archive members before runtime probes
+        run: python3 scripts/kact/acp_readback.py "$ASTER_K_REHEARSAL" "$ASTER_K_EVIDENCE"
+  stage-acp:
+    runs-on: self-hosted
+    steps:
+      - name: Rehearse packaging without publication
+        run: python3 scripts/kact/stage_acp.py
+  acp-runtime-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Recompute standalone ACP metrics and match the five local archives
+        run: python3 scripts/kact/acp_runtime_audit.py "$ASTER_K_EVIDENCE" "$ASTER_K_BASELINE_SHA256"
+  search-deadline-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check search engine deadlines with metered Kimi requests
+        run: >-
+          python3 scripts/kact/search_deadline_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B"
+          --out "$ASTER_K_EVIDENCE"
+
+  protocol-breakdown:
+    runs-on: self-hosted
+    steps:
+      - name: Verify Agent protocol outcomes and cache accounting from paired trials
+        run: python3 scripts/kact/protocol_breakdown.py "$ASTER_K_EVIDENCE" --check "$ASTER_K_OUTPUT_REPORT"
+
+  output-audit:
+    runs-on: self-hosted
+    steps:
+      - name: Verify Kimi output and reasoning attribution from paired exports
+        run: python3 scripts/kact/output_audit.py "$ASTER_K_EVIDENCE" --check "$ASTER_K_OUTPUT_REPORT"
+  mixed-provider-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify separate Tavily and AnySearch credentials on loopback with real Kimi tool calls
+        run: python3 scripts/kact/mixed_provider_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  bocha-reference:
+    runs-on: self-hosted
+    steps:
+      - name: Build isolated Rust ACP with loopback Bocha endpoint
+        run: python3 scripts/kact/bocha_reference.py "$ASTER_K_EVIDENCE"
+
+  desktop-rpc-trace:
+    runs-on: self-hosted
+    steps:
+      - name: Correlate Desktop RPC failures on isolated real model tasks
+        run: '"$ASTER_K_PYTHON" scripts/kact/desktop_rpc_trace.py --live --baseline "$ASTER_K_BASELINE" --candidate "$ASTER_K_CANDIDATE" --host "$ASTER_K_HOST" --out "$ASTER_K_EVIDENCE" --cases algorithm-02 formats-01 python-04 code_zh-09 formats-04'
+
+  cache-delta-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify ACP token accounting across message boundaries with real Kimi tool calls
+        run: python3 scripts/kact/cache_delta_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  bocha-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify Bocha credential isolation, summary and errors on loopback with real Kimi tool calls
+        run: python3 scripts/kact/bocha_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  gateway-readiness-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify gateway readiness, HTTP authentication and mixed search on loopback with real Kimi tool calls
+        run: python3 scripts/kact/gateway_readiness_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  gateway-mix-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify credentials and partial failures across three providers on loopback with real Kimi tool calls
+        run: python3 scripts/kact/gateway_mix_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  gateway-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify the Aster gateway wire contract on loopback with real Kimi tool calls
+        run: python3 scripts/kact/gateway_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  anysearch-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify the AnySearch wire contract on loopback with real Kimi tool calls
+        run: python3 scripts/kact/anysearch_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  tavily-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify the Tavily wire contract on loopback with real Kimi tool calls
+        run: python3 scripts/kact/tavily_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+  tavily-body-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare Tavily partial response timeouts using loopback and Kimi
+        run: python3 scripts/kact/tavily_body_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+
+  anysearch-recovery-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare AnySearch rate limit expiry and recovery using loopback and Kimi
+        run: python3 scripts/kact/anysearch_recovery_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  anysearch-errors-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare AnySearch JSON-RPC and embedded failures using loopback and Kimi
+        run: python3 scripts/kact/anysearch_errors_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  anysearch-limit-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare AnySearch rate limit and circuit behavior using loopback and Kimi
+        run: python3 scripts/kact/anysearch_limit_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  tavily-limit-live:
+    runs-on: self-hosted
+    steps:
+      - name: Compare Tavily rate limit and circuit behavior using loopback and Kimi
+        run: python3 scripts/kact/tavily_limit_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+  tavily-cascade-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify API and HTTP tier selection using loopback with Kimi
+        run: python3 scripts/kact/tavily_cascade_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  sdk-meter:
+    runs-on: self-hosted
+    steps:
+      - name: Reconcile first-session middleware usage against metered Kimi receipts
+        run: python3 scripts/kact/sdk_meter.py "$ASTER_K_EVIDENCE" --live-anchor "$ASTER_ACP_ANCHOR" --repeat "$ASTER_K_REPEATS"
+
+  firecrawl-reference:
+    runs-on: self-hosted
+    steps:
+      - name: Build isolated Rust ACP with loopback Firecrawl endpoint
+        run: python3 scripts/kact/firecrawl_reference.py "$ASTER_K_EVIDENCE"
+
+  firecrawl-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify Firecrawl credential isolation, search and errors on loopback with real Kimi tool calls
+        run: python3 scripts/kact/firecrawl_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  tinyfish-reference:
+    runs-on: self-hosted
+    steps:
+      - name: Build isolated Rust ACP with loopback TinyFish endpoint
+        run: python3 scripts/kact/tinyfish_live.py --build "$ASTER_K_EVIDENCE"
+
+  tinyfish-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify TinyFish credential isolation, search and errors on loopback with real Kimi tool calls
+        run: python3 scripts/kact/tinyfish_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  cloud-search-reference:
+    runs-on: self-hosted
+    steps:
+      - name: Build isolated Rust ACP with loopback Aliyun and Tencent endpoint
+        run: python3 scripts/kact/cloud_reference.py "$ASTER_K_EVIDENCE"
+
+  cloud-search-live:
+    runs-on: self-hosted
+    steps:
+      - name: Verify Aliyun and Tencent credential isolation, search and errors on loopback with real Kimi tool calls
+        run: python3 scripts/kact/cloud_live.py --live "$ASTER_SEARCH_A" "$ASTER_SEARCH_B" "$ASTER_K_EVIDENCE"
+
+  sdk-probe-build:
+    runs-on: self-hosted
+    steps:
+      - name: Build and freeze both SDK probes with source and binary digests
+        run: python3 scripts/kact/sdk_probe_build.py "$ASTER_ACP_ANCHOR" "$ASTER_K_EVIDENCE"
+
+  sdk-identifiers:
+    runs-on: self-hosted
+    steps:
+      - name: Compare identifier fidelity across Rust and two frozen K probes
+        run: python3 scripts/kact/sdk_identifiers.py --live "$ASTER_PRIOR" "$ASTER_NEXT" --repeat "$ASTER_K_REPEATS" "$ASTER_K_EVIDENCE"
+
+  package-set:
+    runs-on: self-hosted
+    steps:
+      - name: Rehash CLI and Desktop packages and replay metered receipts for a single source revision
+        run: python3 scripts/kact/package_set.py "$ASTER_K_PREFIX" "$ASTER_K_MATRIX" "$ASTER_K_MAC" "$ASTER_K_WINDOWS" "$ASTER_K_EVIDENCE"
+
+  sdk-frozen-live:
+    runs-on: self-hosted
+    steps:
+      - name: Run the full Kimi SDK comparison with verified identifier probes
+        run: python3 scripts/kact/sdk_frozen_live.py "$ASTER_K_PROBE" "$ASTER_K_PRIOR" "$ASTER_K_EVIDENCE" --repeat "$ASTER_K_REPEATS"
+
+  tui-symbol-probe:
+    runs-on: self-hosted
+    steps:
+      - name: Measure Kimi tool turn intervals in the native TypeScript outline test
+        run: python3 scripts/kact/tui_symbol_probe.py --profile "$ASTER_K_PROFILE" "$ASTER_K_EVIDENCE"
+
+  language-service-live:
+    runs-on: self-hosted
+    steps:
+      - name: Check real language service symbols, navigation and diagnostics through Kimi
+        run: |
+          export PATH="$ASTER_K_LSP:$PATH"
+          failed=0
+          python3 scripts/kact/live_features.py --live --meter --arm A "$ASTER_SEARCH_A" --arm B "$ASTER_SEARCH_B" --out "$ASTER_K_EVIDENCE" --cases code_ts_outline code_js_outline code_ts_definition code_ts_diagnostics || failed=1
+          test -s "$ASTER_K_EVIDENCE/report.json" || exit 1
+          python3 scripts/kact/feature_report.py "$ASTER_K_EVIDENCE" || exit 1
+          exit "$failed"

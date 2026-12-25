@@ -1,0 +1,184 @@
+{
+  "schema": "aster.k.proofs.v1",
+  "k_sources": "d99214aa0acdfe1a80611a45dfc03794ef0551994b3c69140018947e15366972",
+  "compiler_sha256": "3daaba65b1482e1269e8e7dc02444fdd99e842b5f2f94c8eeab2de9ab23c8bf3",
+  "proof": {
+    "protocol_preconditions": [
+      {
+        "name": "policy::child_lookup",
+        "tier": "Compiler-Proved",
+        "kind": "requires",
+        "line": 62,
+        "detail": "flow facts prove counts: ((policy::running >= 0) && (policy::finished >= 0))"
+      }
+    ],
+    "protocol_ffi_assumptions": 171,
+    "protocol_probe_sha256": "3a22d6bbf764747df57c0f0ce46ff580ff8bbe24f680309d51721715694a19df",
+    "contracts_sha256": "424481b29289c405c319e13fc024aabfdbb6ed9275fa474b8681a9d0699964ef",
+    "source_sha256": "0f376814897b71972078bb21a2c86f7adefe9969d79f2b3555758d0c0026552c",
+    "lock_sha256": "424481b29289c405c319e13fc024aabfdbb6ed9275fa474b8681a9d0699964ef",
+    "summary": {
+      "compiler_proved": 0,
+      "smt_verified": 210,
+      "bounded_checked": 0,
+      "cached_hits": 0,
+      "counterexamples": 0,
+      "vacuous": 0,
+      "weak_spec": 0,
+      "unknown": 0,
+      "failed": 0,
+      "assumed_ffi": 0,
+      "cross_checked": 210,
+      "cross_disagreements": 0,
+      "freeze_ok": true,
+      "proof_cert_written": "proof.cert",
+      "smt2_emitted": 210
+    },
+    "independent_z3": 210,
+    "linked_preconditions": [
+      {
+        "name": "policy::child_lookup",
+        "tier": "Compiler-Proved",
+        "kind": "requires",
+        "line": 62,
+        "detail": "flow facts prove counts: ((policy::running >= 0) && (policy::finished >= 0))"
+      }
+    ],
+    "z3_version": "Z3 version 5.3.3 - 64 bit",
+    "application_ffi_assumptions": 194,
+    "sdk_preconditions": [
+      {
+        "name": "policy::child_lookup",
+        "tier": "Compiler-Proved",
+        "kind": "requires",
+        "line": 62,
+        "detail": "flow facts prove counts: ((policy::running >= 0) && (policy::finished >= 0))"
+      }
+    ],
+    "sdk_ffi_assumptions": 171,
+    "sdk_probe_sha256": "93202d12385c4fe2c2109ffe222bcd48c724737fcfd828fe22d297b87fd567bd",
+    "sdk_dispatch_sha256": "0e8088a7956ec5e62dadbfb39091b6bcabeb9fc2bcb9baafeebd7559f66308a4"
+  },
+  "tlc": {
+    "files": {
+      "TurnQueue.tla": "61a63e4de7c37705b0aebd560c25b00dddbccf79f64859e7690e9fbdbe26fb92",
+      "TurnQueue.cfg": "733f810cafedca115a564420386236aaf134dec3e66a472967f59dd030f26bd3"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 20691,
+    "distinct": 5021,
+    "depth": 26,
+    "scope": "Single-session TurnQueue with weak fairness for Start and Settle"
+  },
+  "child_settlement": {
+    "files": {
+      "ChildSettlement.tla": "f9d507f9523a453bab564da9205bce7ae672b51b5ce54836adab0674821b561b",
+      "ChildSettlement.cfg": "b684adc43b52f9418fc9ee4213ed3dab61b8d9b803dc7e1ff6bb35b4ca3d94b7"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 409,
+    "distinct": 884,
+    "depth": 10,
+    "scope": "Two foreground branches and one detached branch with quorum one and weakly fair settlement"
+  },
+  "recovery": {
+    "files": {
+      "ReceiptRecovery.tla": "c4344d197537053a2a298486c0a0ff244ae69d72a0397d3c4fc0a9f7188e8258",
+      "ReceiptRecovery.cfg": "fc0713eb9fa2477d6504830557cd7e563a2d933e51c38893b456dc30f797724a"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 8433,
+    "distinct": 5485,
+    "depth": 24,
+    "scope": "Three strict turns, one possible non-replayable mutation per turn, cancellation, crash, acknowledgement, external write and explicit verification with weakly fair progress"
+  },
+  "priority": {
+    "files": {
+      "PromptPriority.tla": "987e4cd82c697052fc9881611de6d14964238852f79b26dce568a474b2ef07fa",
+      "PromptPriority.cfg": "3d2197545365daf2a45504882a2c805175950e353ab4831ecab614f87fa4273d"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 234280,
+    "distinct": 142682,
+    "depth": 33,
+    "scope": "Four normal or urgent admissions, capacity three, at most two model calls per run, session-wide cancellation and weakly fair service"
+  },
+  "controls": {
+    "files": {
+      "ControlReceipts.tla": "fce37dd21997e986da99d02ab773a7358e1abae89b51857d11bb31015b3a3dc1",
+      "ControlReceipts.cfg": "27909e110a6fc54d0798bb550f573617974f680fa06125aade00dfc9d4c36f43"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 14067,
+    "distinct": 6056,
+    "depth": 11,
+    "scope": "Two runs with two turns each, three request keys, queue capacity two, late notifications and weakly fair settlement"
+  },
+  "windows": {
+    "files": {
+      "RunWindows.tla": "6bd4218ec9a0a036c5865230bd39beff2dfa9603150f4da94a7df7ce05b8c218",
+      "RunWindows.cfg": "b7aee518b7ee616878dd91b8187c1bd193515787ba726c12b6a0dd7e33d0a4a1"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 18301,
+    "distinct": 7465,
+    "depth": 5,
+    "scope": "Two owners, four interleaved events with up to one oversized record per insertion, a two-record window and a three-unit byte budget"
+  },
+  "packages": {
+    "files": {
+      "PackageDispatch.tla": "93ed454624adcf16f88dd677b83e08e85bd27b721f92d050e0bb7bdc14522821",
+      "PackageDispatch.cfg": "0a53b526f15f33254633b3df2f9fb84df44214d5310cfe792f21e9be2e37fcda"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 4712,
+    "distinct": 1764,
+    "depth": 11,
+    "scope": "Two sessions and two binding generations with single-use approval, private response mailboxes, invalid results, expiry and weakly fair settlement"
+  },
+  "protocol": {
+    "files": {
+      "ProtocolReplay.tla": "3297110f5f3d287a68728b1b0be9c987f36007aeef779fe3760427028d0451d3",
+      "ProtocolReplay.cfg": "8136918a32e2c172c68b513dce280860b2645489fc293f06820942cefc58a33a"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 121999,
+    "distinct": 5101,
+    "depth": 8,
+    "scope": "One bound host, three runs, two prompt identities, cancellation, checkpoint recovery, conflicting replay and weakly fair settlement"
+  },
+  "moli": {
+    "files": {
+      "MoliCache.tla": "94d7e59f9e02913b20e03957f409d2f117be58766f6148c06df61807fad2a585",
+      "MoliCache.cfg": "f9ec63b78682110453715f69cfe825f9a6adc7d36c1bceb8f017990ae1ed38bc"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 302,
+    "distinct": 132,
+    "depth": 12,
+    "scope": "Two installers, exclusive lock, pinned archive validation, separate binary and receipt publication, abort and one binary corruption under a trusted receipt directory"
+  },
+  "cascade": {
+    "files": {
+      "SearchCascade.tla": "8f0160f7906d410f3a9c7c15128aaea1d49eb32c21072329e31780acddab3d0c",
+      "SearchCascade.cfg": "4bc5e7b7ed6d2ae6069f3d7158ee72fd24ed366175a8cede135179144825453d"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 2436,
+    "distinct": 1502,
+    "depth": 5,
+    "scope": "Public network and browser tiers in both orders, budgets zero through seven, abstract sufficiency, cancellation and weakly fair completion"
+  },
+  "circuit": {
+    "files": {
+      "SearchCircuit.tla": "cb0c959dcc7c2d0112fa21421fa1476099e694e9c66233cec55a3722019c56d5",
+      "SearchCircuit.cfg": "6e3e69d0fe7afba2690c9b57cd2cca270ab8d56b7a5b86b64a1a9dddbad89ff6"
+    },
+    "tla_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "generated": 247,
+    "distinct": 103,
+    "depth": 13,
+    "scope": "One engine, two concurrent request slots, four admissions, abstract retry deadlines, generation isolation, exclusive probes and weakly fair drain"
+  },
+  "release_eligible": false
+}

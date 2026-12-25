@@ -1,0 +1,20 @@
+{
+  "arms": {
+    "A": {
+      "tested": 4,
+      "passed": 3,
+      "failures": [
+        "web_engine_g"
+      ]
+    },
+    "B": {
+      "tested": 4,
+      "passed": 3,
+      "failures": [
+        "web_engine_g"
+      ]
+    }
+  },
+  "manifest": "6fd4b2547cd1e48d0fa5224bf99e7b2f7b9357186e779cc86f31658102eb70c2",
+  "trials": "09d593638e9760faf1060242e284e1f1d1fc8f0015a1737fabc46093f027e036"
+}

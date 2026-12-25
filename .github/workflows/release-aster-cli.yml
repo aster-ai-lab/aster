@@ -133,19 +133,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" -p aster
-          # CLI omits bundled-embedding; package-aster-cli.sh ships embedding/.
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" -p aster-acp \
-            --no-default-features --features svg-png,account-import
+          env -u GROK_VERSION python3 scripts/kact/release_cli.py windows --profile "$CLI_PROFILE"
       - name: Package aster-cli archive
         shell: bash
         run: |
-          if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
-            bin_dir="${CARGO_TARGET_DIR}/${CLI_PROFILE}"
-          else
-            bin_dir="target/${CLI_PROFILE}"
-          fi
+          bin_dir="target/k-release/bin"
           bash scripts/package-aster-cli.sh windows "$bin_dir" "$CLI_ASSET_NAME"
+          python3 scripts/kact/release_cli.py windows --archive "$CLI_ASSET_NAME"
       - name: Verify Windows pair installation and rollback
         shell: pwsh
         run: ./tests/cli_pair_delivery.ps1 -Archive "${{ env.CLI_ASSET_NAME }}"
@@ -162,7 +156,7 @@ jobs:
     if: ${{ (github.ref_type == 'tag' && inputs.artifact_run_id == '') || (github.ref == 'refs/heads/main' && inputs.warm_macos_cache) }}
     name: macos-bins
     runs-on: macos-latest
-    # A cold thin-LTO build can spend 180 minutes on aster before starting aster-acp.
+    # Allow enough time for a cold thin-LTO build of the paired TUI.
     timeout-minutes: 300
     env:
       CARGO_INCREMENTAL: "0"
@@ -227,17 +221,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" -p aster
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" -p aster-acp \
-            --no-default-features --features svg-png,account-import
+          env -u GROK_VERSION python3 scripts/kact/release_cli.py macos --profile "$CLI_PROFILE"
       - name: Upload macOS CLI binaries
         if: ${{ !inputs.warm_macos_cache }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: aster-cli-macos-bins
           path: |
-            target/${{ env.CLI_PROFILE }}/aster
-            target/${{ env.CLI_PROFILE }}/aster-acp
+            target/k-release/bin/aster
+            target/k-release/bin/aster-acp
+            target/k-release/pair.json
           if-no-files-found: error
 
   build-macos:
@@ -258,13 +251,15 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: aster-cli-macos-bins
-          path: target/${{ env.CLI_PROFILE }}
+          path: target/k-release
       - name: Package aster-cli archive
         shell: bash
         run: |
           set -euo pipefail
-          chmod 755 "target/${CLI_PROFILE}/aster" "target/${CLI_PROFILE}/aster-acp"
-          bash scripts/package-aster-cli.sh macos "target/${CLI_PROFILE}" "$CLI_ASSET_NAME"
+          chmod 755 target/k-release/bin/{aster,aster-acp}
+          bin_dir="target/k-release/bin"
+          bash scripts/package-aster-cli.sh macos "$bin_dir" "$CLI_ASSET_NAME"
+          python3 scripts/kact/release_cli.py macos --archive "$CLI_ASSET_NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: aster-cli-macos
@@ -310,7 +305,11 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential ca-certificates cmake curl git pkg-config \
-            python3 libssl-dev unzip
+            python3 python3-pip libssl-dev libsqlite3-dev unzip
+          # The glibc 2.31 container ships Python 3.8. Use the locked uv wheel for Python 3.12.
+          echo 'uv==0.13.8 --hash=sha256:e18a57b8b352eb7c8feb317b9f6f533c8f0ad9673fd6cf34bbe3cf1a9f6a8984 --hash=sha256:0b3e8b1a4f5e405e31e2ff33de8af4744831e9f7338539671efbd8c3c94e791d' | python3 -m pip install --require-hashes --no-deps -r /dev/stdin
+          uv python install 3.12
+          dirname "$(uv python find --managed-python 3.12)" >> "$GITHUB_PATH"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Check out pinned desktop sources
         uses: ./.github/actions/checkout-studio
@@ -354,16 +353,15 @@ jobs:
         run: |
           set -euo pipefail
           . "$HOME/.cargo/env"
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" -p aster
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" -p aster-acp \
-            --no-default-features --features svg-png,account-import
+          env -u GROK_VERSION python3 scripts/kact/release_cli.py "$CLI_PLATFORM" --profile "$CLI_PROFILE"
       - name: Package aster-cli archive
         shell: bash
         run: |
           set -euo pipefail
           . "$HOME/.cargo/env"
-          bin_dir="${CARGO_TARGET_DIR:-target}/${CLI_PROFILE}"
+          bin_dir="target/k-release/bin"
           bash scripts/package-aster-cli.sh "$CLI_PLATFORM" "$bin_dir" "$CLI_ASSET_NAME"
+          python3 scripts/kact/release_cli.py "$CLI_PLATFORM" --archive "$CLI_ASSET_NAME"
       # Kylin V10 SP1 x86_64 gets its own named asset. It is a byte-identical
       # copy of the linux archive, never a second build: the two channels cannot
       # diverge in ABI, build identity, or checksum.
@@ -459,11 +457,11 @@ jobs:
           case "$(uname -m)" in
             x86_64)
               zig_archive=x86_64-linux
-              zig_sha=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+              zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
               ;;
             aarch64)
               zig_archive=aarch64-linux
-              zig_sha=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17
+              zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
               ;;
             *) echo "unsupported Zig host: $(uname -m)" >&2; exit 1 ;;
           esac
@@ -480,11 +478,12 @@ jobs:
               ;;
             *) echo "unsupported musl target: $CLI_TARGET" >&2; exit 1 ;;
           esac
-          curl -fsSL "https://ziglang.org/download/0.16.0/zig-${zig_archive}-0.16.0.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+          curl -fsSL "https://ziglang.org/download/0.17.1/zig-${zig_archive}-0.17.1.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
           echo "$zig_sha  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
           zig_home="$RUNNER_TEMP/zig"
           mkdir -p "$zig_home"
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$zig_home" --strip-components=1
+          echo "$zig_home" >> "$GITHUB_PATH"
           cat > "$RUNNER_TEMP/zig-link" <<EOF
           #!/bin/sh
           exec "$zig_home/zig" cc -target "$zig_target" "\$@"
@@ -518,21 +517,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" --target "$CLI_TARGET" -p aster
-          env -u GROK_VERSION cargo build --locked --profile "$CLI_PROFILE" --target "$CLI_TARGET" -p aster-acp \
-            --no-default-features --features svg-png,account-import
+          env -u GROK_VERSION python3 scripts/kact/release_cli.py "$CLI_PLATFORM" --profile "$CLI_PROFILE"
       - name: Verify static musl pair
         shell: bash
         run: |
           python3 tests/cli_musl.py --machine "$CLI_MACHINE" \
-            "target/${CLI_TARGET}/${CLI_PROFILE}/aster" \
-            "target/${CLI_TARGET}/${CLI_PROFILE}/aster-acp"
+            target/k-release/bin/aster target/k-release/bin/aster-acp
       - name: Package aster-cli archive
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/package-aster-cli.sh "$CLI_PLATFORM" \
-            "target/${CLI_TARGET}/${CLI_PROFILE}" "$CLI_ASSET_NAME"
+          bin_dir="target/k-release/bin"
+          bash scripts/package-aster-cli.sh "$CLI_PLATFORM" "$bin_dir" "$CLI_ASSET_NAME"
+          python3 scripts/kact/release_cli.py "$CLI_PLATFORM" --archive "$CLI_ASSET_NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: aster-cli-${{ matrix.platform }}

@@ -7,13 +7,14 @@ jobs:
       - name: Build Aster Desktop
         run: bash scripts/build-desktop-macos.sh
       - name: Build ToWork with the same ACP
-        run: TOWORK_ACP="$PWD/target/release/aster-acp" bash apps/work/scripts/build-macos.sh
+        run: |
+          set -eu
+          python3 scripts/build-desktop-acp.py darwin-arm64 --verify
+          TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" bash apps/work/scripts/build-macos.sh
   darwin-x64:
     runs-on: self-hosted
     steps:
-      - name: Build Intel companion
-        run: cargo build --locked --release --target x86_64-apple-darwin --target-dir target/desktop-intel -p aster-acp --bin aster-acp
-      - name: Build Intel applications
+      - name: Build Intel K companion and both applications
         run: bash scripts/build-desktop-intel.sh
   renderers:
     runs-on: self-hosted

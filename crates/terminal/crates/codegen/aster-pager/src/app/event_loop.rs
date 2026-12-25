@@ -1680,6 +1680,7 @@ pub(crate) async fn run(
     app.auth_methods = connection.auth_methods.clone();
     apply_auth_commands_visible(&mut app, !connection.auth_methods.is_empty());
     if connection.is_aster {
+        app.btw_available = connection.btw_available;
         app.apply_aster_slash_gate();
     }
     let force_login = args.force_login && !connection.auth_methods.is_empty();
@@ -2826,6 +2827,7 @@ pub(crate) async fn run(
                         if app.is_aster && !deferred && matches!(&result,
                             TaskResult::PromptResponse { .. }
                                 | TaskResult::PromptVerificationPending { .. }
+                        | TaskResult::PromptDuplicatePaused { .. }
                                 | TaskResult::PromptCompletionProbed { result: Ok(Some(_)), .. }
                         ) {
                             let queued = acp_rx.len() + usize::from(acp_peek.is_some());
@@ -3771,6 +3773,7 @@ async fn settle_running_turns_before_quit(
                     Some(Ok(
                         TaskResult::PromptResponse { agent_id, .. }
                         | TaskResult::PromptVerificationPending { agent_id, .. }
+                        | TaskResult::PromptDuplicatePaused { agent_id, .. }
                     )) => {
                         pending_agents.remove(&agent_id);
                     }

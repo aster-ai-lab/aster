@@ -77,8 +77,6 @@ embedding_files=(
   "embedding/potion-code-16M-v2.tokenizer.json"
   "embedding/potion-code-16M-v2.config.json"
 )
-# Hermetic CLI tests package shell-script fixtures through this release script;
-# real release packaging never skips either ABI gate.
 check_python() {
   if command -v python3 >/dev/null 2>&1; then
     py=(python3)
@@ -89,18 +87,27 @@ check_python() {
     exit 1
   fi
 }
-if [[ -n "$max_glibc" && -z "${ASTER_CLI_PACKAGE_SKIP_GLIBC:-}" ]]; then
-  check_python
+check_python
+if [[ -n "$max_glibc" ]]; then
   "${py[@]}" "${script_dir}/check-glibc-symbols.py" --max "$max_glibc" \
     "${stage}/aster${suffix}" "${stage}/aster-acp${suffix}"
 elif [[ -n "$musl_machine" ]]; then
-  check_python
   "${py[@]}" "${script_dir}/../tests/cli_musl.py" --machine "$musl_machine" \
     "${stage}/aster" "${stage}/aster-acp"
 fi
+release_platform="$platform"
+if [[ "$platform" == kylin-x86_64 ]]; then release_platform=linux; fi
+expected_identity="$("${py[@]}" "${script_dir}/kact/release_cli.py" "$release_platform" \
+  --pair "${bin_dir}/.." --stage "$stage")"
 aster_identity="$("${stage}/aster${suffix}" --build-id)"
 acp_identity="$("${stage}/aster-acp${suffix}" --build-id)"
-if [[ "$aster_identity" != aster-cli-pair-v1:* || "$aster_identity" != "$acp_identity" ]]; then
+# Native Windows stdout may use CRLF. Bash strips only the LF.
+if [[ "$platform" == windows ]]; then
+  expected_identity="${expected_identity%$'\r'}"
+  aster_identity="${aster_identity%$'\r'}"
+  acp_identity="${acp_identity%$'\r'}"
+fi
+if [[ "$aster_identity" != aster-cli-pair-v1:* || "$aster_identity" != "$acp_identity" || "$aster_identity" != "$expected_identity" ]]; then
   echo "error: aster and aster-acp must have the same source build identity" >&2
   exit 1
 fi
@@ -119,18 +126,10 @@ case "$platform" in
   macos|linux|linux-arm64|linux-musl|linux-musl-arm64|kylin-x86_64)
     # File members only (no directory entries) so installers that refuse
     # non-regular members stay compatible.
-    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$out" \
+    COPYFILE_DISABLE=1 tar --format=ustar -C "$stage" -czf "$out" \
       "${release_files[@]}" BUILD_ID SHA256SUMS "${embedding_files[@]}"
     ;;
   windows)
-    if command -v python3 >/dev/null 2>&1; then
-      py=(python3)
-    elif command -v python >/dev/null 2>&1; then
-      py=(python)
-    else
-      echo "error: packaging the Windows archive needs python" >&2
-      exit 1
-    fi
     "${py[@]}" - "$stage" "$out" <<'PY'
 import sys, zipfile
 from pathlib import Path

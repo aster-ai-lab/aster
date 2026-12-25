@@ -1,0 +1,6 @@
+running 3 tests
+test tests/search_validation_test.k::test_invalid_query_errors_precede_transport_settings ... ok (36728 ms)
+test tests/search_validation_test.k::test_search_budget_error_precedes_proxy_validation ... ok (27628 ms)
+test tests/search_validation_test.k::test_dispatch_rejects_search_budget_before_lookup ... ok (31887 ms)
+
+test result: ok. 3 passed; 0 failed; 0 skipped; 0 filtered out (96244 ms)

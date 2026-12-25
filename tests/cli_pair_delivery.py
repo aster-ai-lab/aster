@@ -1,18 +1,25 @@
 """Hermetic release-pair packaging and install fault injection; no user binaries."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import shutil
+import sys
 import tarfile
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/kact"))
+import cli_archive
+from candidate import notice_inputs
+from toolchain import sha
+
 # Exercise the macOS archive on every Unix runner; Linux ELF checks are separate.
 PLATFORM = "macos"
-IDENTITY = "aster-cli-pair-v1:fixture-source:fixture-target"
+IDENTITY = "aster-cli-pair-v1:" + "a" * 40 + ":aarch64-apple-darwin"
 NAMES = ("aster", "aster-acp")
 EMBEDDING_MEMBERS = (
     "embedding/potion-code-16M-v2.safetensors",
@@ -20,6 +27,27 @@ EMBEDDING_MEMBERS = (
     "embedding/potion-code-16M-v2.config.json",
 )
 EXPECTED_MEMBERS = {*NAMES, "BUILD_ID", "SHA256SUMS", *EMBEDDING_MEMBERS}
+
+
+def write_pair_fixture(folder, target, *, notices=True):
+    names = cli_archive.binaries(target)
+    stamp = f"aster-cli-pair-v1:{'a' * 40}:{cli_archive.TARGETS[target]}"
+    for name in names:
+        binary = folder / name
+        content = f"#!/bin/sh\nprintf '%s\\n' '{stamp}'\nexit 0\n".encode()
+        if notices and name == names[1]:
+            content += b"\n".join((ROOT / path).read_bytes() for path in notice_inputs())
+        binary.write_bytes(content)
+        binary.chmod(0o755)
+    hashes = {name: sha(folder / name) for name in names}
+    runtime = dict(runner=dict(native=True, host=target.removesuffix("-musl"),
+                               script=sha(ROOT / "scripts/kact/pair_probe.py")),
+                   probes={name: {"build-id": stamp} for name in names})
+    receipt = dict(schema="aster.k.cli-pair.v1", release_eligible=False, agent="K",
+                   profile="release-dist", target=target, build_id=stamp, runtime=runtime,
+                   aster=dict(sha256=hashes[names[0]]), acp=dict(sha256=hashes[names[1]]))
+    (folder.parent / "pair.json").write_text(json.dumps(receipt), encoding="utf-8")
+    return stamp, hashes
 
 
 @unittest.skipUnless(os.name == "posix", "Unix installer requires a Unix host")
@@ -38,14 +66,9 @@ class PairDelivery(unittest.TestCase):
         (self.commands / "uname").write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
         (self.commands / "uname").chmod(0o755)
         self.archive = self.assets / f"aster-cli-v0.1.2-{PLATFORM}.tar.gz"
+        write_pair_fixture(self.bins, "darwin-arm64")
         for name in NAMES:
-            self.binary(name, IDENTITY)
             (self.prefix / name).write_text("old-" + name)
-
-    def binary(self, name, identity):
-        path = self.bins / name
-        path.write_text(f"#!/bin/sh\nprintf '%s\\n' '{identity}'\n")
-        path.chmod(0o755)
 
     def package(self):
         # Shell delivery fixtures use Unix packaging; Linux ELF checks have their own suite.
@@ -191,8 +214,53 @@ class PairDelivery(unittest.TestCase):
                 self.assert_old()
 
     def test_package_refuses_different_source_identities(self):
-        self.binary("aster-acp", IDENTITY + "-old")
+        acp = self.bins / "aster-acp"
+        acp.write_bytes(acp.read_bytes().replace(b"a" * 40, b"b" * 40))
+        receipt = self.root / "pair.json"
+        record = json.loads(receipt.read_bytes())
+        record["acp"]["sha256"] = sha(acp)
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("same source build identity", result.stderr)
+        self.assertFalse(self.archive.exists())
+
+    def test_package_refuses_matching_stamps_without_native_receipt(self):
+        (self.root / "pair.json").unlink()
         self.assertNotEqual(self.package().returncode, 0)
+        self.assertFalse(self.archive.exists())
+
+    def test_windows_packaging_canonicalizes_native_stamp_line_endings(self):
+        stamp, hashes = write_pair_fixture(self.bins, "win32-x64")
+        python = self.commands / "python3"
+        python.write_text('''#!/bin/sh
+case "$1" in
+  */release_cli.py) output=$("$TEST_PYTHON" "$@") || exit $?; printf '%s\\r\\n' "$output" ;;
+  *) exec "$TEST_PYTHON" "$@" ;;
+esac
+''', encoding="utf-8")
+        python.chmod(0o755)
+        archive = self.assets / "windows.zip"
+        env = dict(os.environ, PATH=str(self.commands) + os.pathsep + os.environ["PATH"], TEST_PYTHON=sys.executable)
+        result = subprocess.run(["bash", str(ROOT / "scripts/package-aster-cli.sh"), "windows", self.bins, archive],
+                                env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cli_archive.inspect(archive, "win32-x64", stamp, hashes)
+
+    def test_package_refuses_matching_stamps_without_embedded_k_notices(self):
+        write_pair_fixture(self.bins, "darwin-arm64", notices=False)
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing third-party notice", result.stderr)
+        self.assertFalse(self.archive.exists())
+
+    def test_package_refuses_substitution_before_executing_the_pair(self):
+        marker = self.root / "executed"
+        (self.bins / "aster-acp").write_text(f'#!/bin/sh\ntouch "{marker}"\n', encoding="utf-8")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs from native K release receipt", result.stderr)
+        self.assertFalse(marker.exists())
         self.assertFalse(self.archive.exists())
 
     def test_missing_binary_refuses_before_packaging(self):
@@ -254,7 +322,7 @@ class PairDelivery(unittest.TestCase):
     def test_matching_checksums_do_not_allow_mixed_build_identity(self):
         self.assertEqual(self.package().returncode, 0)
         def mix(entries):
-            entries["aster-acp"] = entries["aster-acp"].replace(b"fixture-source", b"older-source")
+            entries["aster-acp"] = entries["aster-acp"].replace(b"a" * 40, b"b" * 40)
             entries["SHA256SUMS"] = "".join(
                 f"{hashlib.sha256(entries[name]).hexdigest()}  {name}\n" for name in NAMES
             ).encode()

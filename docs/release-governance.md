@@ -48,14 +48,14 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 
 ### Core／ACP
 
-1. 在干净提交上完成 Core／ACP 验证并更新版本与发布说明。
+1. 在干净提交上完成 Core／ACP 验证并更新版本与发布说明。K Core 和 ACP 共用 `k/k.kcl` 的项目版本。更新后用固定 K 编译器重新生成 `k/k.lock`，核对 ACP 的版本输出与 Rust 兼容版本。分支验收运行 K 原生单测、冻结证明、TLC 和原生传输测试。
 2. 推送 `aster-acp-vX.Y.Z`，不要推送裸 `vX.Y.Z`，也不要再使用已退役的 `aster-vX.Y.Z` / `a3s-code-vX.Y.Z`。
-3. 由 `release-code.yml` 完成平台构建和 Release 创建；该流程固定 `--latest=false`。
+3. 由 `release-code.yml` 完成平台构建和 Release 创建；该流程固定 `--latest=false`。五个原生目标均使用 `scripts/kact/release_acp.py` 构建独立 K ACP，解包核对唯一成员、源码标识、许可和版本，并执行真实的本地回环对话。Rust 兼容构建保存在独立目录，禁止上传。
 
 ### Aster CLI
 
 1. 用 `release-aster-cli.yml` 构建平台归档。Aster CLI 包含 `aster`、`aster-acp`，以及离线 Model2Vec 资产目录 `embedding/`（`aster-acp` 发行构建关闭 `bundled-embedding`，运行时从该目录加载）。命令执行由 Core 内置的本地宿主执行器（进程组回收与有界输出捕获）提供，不再依赖 ksandbox、sandbox companions 或 kbox MicroVM。
-   CLI 与 Studio 的 ACP feature 分叉：CLI 为 `--no-default-features --features svg-png,account-import`；Studio / 本地默认保留 `bundled-embedding`（及 Office 等桌面能力）。`aster-core` 在 ACP 上显式启用 `local-code`。
+   CLI 的 TUI 仍由 Rust 编译，正式构建通过 `scripts/kact/release_cli.py` 配对 K Core 和 K ACP。每个平台必须原生运行配对探针，再解包校验摘要、K 许可声明及 ACP 新建会话。交叉构建产生的 `native-required` 记录不能作为发布依据。旧版 Studio 和 Rust 对照保留独立构建入口。
    在发布机上下载同一构建 run 的归档到 `dist/`，设置 `GH_REPO`、`BUILD_SHA`、`ARTIFACT_RUN_ID`，从干净的对应提交运行 `bash scripts/publish-aster-cli.sh`。
    发布脚本先核对归档来源提交的分支资格与归档成员，再生成草稿。当前版本要求六个标准归档（四个原有平台加 musl 双架构），带 `kylin-x86_64` 具名别名时为七个；musl 归档缺失或只缺一种架构均禁止发布。任一失败均禁止创建或上传 Release。
 2. 检查草稿的提交、归档成员、版本和 SHA-256 后，发布 `aster-cli-vX.Y.Z`。

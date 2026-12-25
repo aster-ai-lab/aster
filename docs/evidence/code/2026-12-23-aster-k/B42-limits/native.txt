@@ -1,0 +1,11 @@
+running 2 tests
+test tests/search_limits_test.k::test_search_limits_are_inclusive_and_optional ... ok (15074 ms)
+test tests/search_limits_test.k::test_search_limits_order_does_not_depend_on_json_order ... ok (13122 ms)
+
+test result: ok. 2 passed; 0 failed; 0 skipped; 0 filtered out (28200 ms)
+running 3 tests
+test tests/search_validation_test.k::test_invalid_query_errors_precede_transport_settings ... ok (68081 ms)
+test tests/search_validation_test.k::test_search_budget_error_precedes_proxy_validation ... ok (89602 ms)
+test tests/search_validation_test.k::test_dispatch_rejects_search_budget_before_lookup ... ok (23482 ms)
+
+test result: ok. 3 passed; 0 failed; 0 skipped; 0 filtered out (181166 ms)

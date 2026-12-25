@@ -3,10 +3,10 @@
     "src-tauri/src/agent_plane/acp.rs",
     "src-tauri/src/agent_plane/runtime_client.rs"
   ],
-  "shared_attempt_driver": "crates/code/acp/src/agent/attempt.rs",
+  "shared_attempt_driver": "crates/rust-reference/acp/src/agent/attempt.rs",
   "shared_attempt_callers": [
-    "crates/code/acp/src/agent/turn.rs:drain_turn",
-    "crates/code/acp/src/agent/unattended_turn.rs:unattended_attempt"
+    "crates/rust-reference/acp/src/agent/turn.rs:drain_turn",
+    "crates/rust-reference/acp/src/agent/unattended_turn.rs:unattended_attempt"
   ],
   "plan_legacy_readers": [
     "src/renderer/pages/agents/taskConversation/taskPlanProjection.ts",

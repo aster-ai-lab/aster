@@ -11,9 +11,13 @@ import textwrap
 import unittest
 
 try:
+    from .cli_pair_delivery import cli_archive, write_pair_fixture
     from .release_governance import workflow_script
 except ImportError:
+    from cli_pair_delivery import cli_archive, write_pair_fixture
     from release_governance import workflow_script
+
+from pair_runtime import ENGINE
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = "a" * 40
@@ -34,24 +38,32 @@ EXPECTED_MACOS_MEMBERS = {
 }
 
 
-def write_macos_pair_archive(path, version_label):
-    """Minimal pair archive that satisfies publish-aster-cli member verification."""
-    with tarfile.open(path, "w:gz") as package:
-        for name in sorted(EXPECTED_MACOS_MEMBERS):
-            body = f"fixture {version_label} {name}".encode()
-            entry = tarfile.TarInfo(name)
-            entry.size = len(body)
-            entry.mode = 0o755
-            package.addfile(entry, io.BytesIO(body))
-
-
 class ReleaseAssembly(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Reuse immutable archives across fault injections. Each case still runs
+        # the real download inspector on every platform before release creation.
+        fixtures = tempfile.TemporaryDirectory(prefix="aster 发布 ")
+        cls.addClassCleanup(fixtures.cleanup)
+        cls.archives = Path(fixtures.name)
+        bins = cls.archives / "bin"
+        bins.mkdir()
+        cls.hashes = {}
+        for name, target in zip(NAMES, ("darwin-arm64", "linux-x64", "linux-arm64", "linux-x64-musl",
+                                        "linux-arm64-musl", "win32-x64")):
+            stamp, hashes = write_pair_fixture(bins, target)
+            path = cls.archives / name
+            cli_archive.write(path, target, bins, stamp, hashes)
+            cls.hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        stamp, hashes = write_pair_fixture(bins, "win32-x64", notices=False)
+        cli_archive.write(cls.archives / "legacy.zip", "win32-x64", bins, stamp, hashes)
+
     def assemble(self, missing=False, extra=False, existing_draft=False, draft=True, draft_sha=SOURCE_SHA,
                  artifact_run_id="123", branch_qualification=1,
                  version="0.1.6", source_clean=True,
-                 checkout_sha=None, source_status_exit=0, core_version="9.2.3",
+                 checkout_sha=None, source_status_exit=0, core_version=ENGINE, acp_version=ENGINE,
                  macos_members=None, kylin=False, kylin_mismatch=False,
-                 musl=True, partial_musl=False):
+                 musl=True, partial_musl=False, legacy_windows=False):
         lines = (ROOT / ".github/workflows/release-aster-cli.yml").read_text().splitlines()
         start = lines.index("      - name: Assemble draft aster-cli")
         start = lines.index("        run: |", start) + 1
@@ -67,33 +79,32 @@ class ReleaseAssembly(unittest.TestCase):
             commands.mkdir()
             scripts = root / "scripts"
             scripts.mkdir()
+            (scripts / "kact").symlink_to(ROOT / "scripts/kact", target_is_directory=True)
             (scripts / "publish-aster-cli.sh").write_text(
                 (ROOT / "scripts/publish-aster-cli.sh").read_text())
-            for package, package_version in (("apps/aster", version), ("crates/code/acp", "9.2.3"),
+            for package, package_version in (("apps/aster", version), ("crates/code/acp", acp_version),
                                              ("crates/code/core", core_version)):
                 path = root / package
                 path.mkdir(parents=True)
                 (path / "Cargo.toml").write_text(f'[package]\nversion = "{package_version}"\n')
                 (path / "manifest.json").write_text(json.dumps({"version": package_version}))
             names = [name.replace("0.1.6", version) for name in NAMES]
-            for name in names:
+            for fixture, name in zip(NAMES, names):
                 if name in {n.replace("0.1.6", version) for n in MUSL_NAMES}:
                     if not musl or (partial_musl and name.endswith("-linux-musl.tar.gz")):
                         continue
                 path = dist / name
-                if name.endswith("-macos.tar.gz"):
-                    if macos_members is None:
-                        write_macos_pair_archive(path, name)
-                    else:
-                        with tarfile.open(path, "w:gz") as package:
-                            for member in sorted(macos_members):
-                                body = f"fixture {member}".encode()
-                                entry = tarfile.TarInfo(member)
-                                entry.size = len(body)
-                                entry.mode = 0o755
-                                package.addfile(entry, io.BytesIO(body))
+                if name.endswith("-macos.tar.gz") and macos_members is not None:
+                    with tarfile.open(path, "w:gz") as package:
+                        for member in sorted(macos_members):
+                            body = f"fixture {member}".encode()
+                            entry = tarfile.TarInfo(member)
+                            entry.size = len(body)
+                            entry.mode = 0o755
+                            package.addfile(entry, io.BytesIO(body))
                 else:
-                    path.write_bytes(("opaque fixture " + name).encode())
+                    source = "legacy.zip" if legacy_windows and name.endswith(".zip") else fixture
+                    os.link(self.archives / source, path)
             if kylin or kylin_mismatch:
                 alias = dist / f"aster-cli-v{version}-kylin-x86_64.tar.gz"
                 linux = dist / f"aster-cli-v{version}-linux.tar.gz"
@@ -187,13 +198,20 @@ print(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() + " *" + name)
         self.assertIsNone(args)
 
     def test_invalid_cli_or_mismatched_core_versions_refuse_publication(self):
-        for flags in ({"version": "0.1.6-beta"}, {"core_version": "9.2.4"}):
+        for flags in ({"version": "0.1.6-beta"}, {"core_version": "0.0.0"}):
             with self.subTest(**flags):
                 result, manifest, args = self.assemble(**flags)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid CLI version or mismatched Core/ACP versions", result.stderr)
                 self.assertIsNone(manifest)
                 self.assertIsNone(args)
+
+    def test_stale_reference_version_refuses_publication(self):
+        result, manifest, args = self.assemble(core_version="0.0.0", acp_version="0.0.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mismatched K and reference ACP versions", result.stderr)
+        self.assertIsNone(manifest)
+        self.assertIsNone(args)
 
     def test_current_platforms_form_a_draft_bound_to_the_artifact_source(self):
         result, manifest, args = self.assemble()
@@ -207,14 +225,16 @@ print(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() + " *" + name)
             name = entry["name"]
             self.assertIn(name, NAMES)
             self.assertIn("dist/" + name, args)
-            if name.endswith("-macos.tar.gz"):
-                self.assertEqual(len(entry["sha256"]), 64)
-                self.assertTrue(all(c in "0123456789abcdef" for c in entry["sha256"]))
-            else:
-                self.assertEqual(
-                    entry["sha256"],
-                    hashlib.sha256(("opaque fixture " + name).encode()).hexdigest(),
-                )
+            self.assertEqual(len(entry["sha256"]), 64)
+            self.assertTrue(all(c in "0123456789abcdef" for c in entry["sha256"]))
+            self.assertEqual(entry["sha256"], self.hashes[name])
+
+    def test_reused_foreign_archive_without_k_notices_never_reaches_draft(self):
+        result, manifest, args = self.assemble(legacy_windows=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing third-party notice", result.stderr)
+        self.assertIsNone(manifest)
+        self.assertIsNone(args)
 
     def test_missing_or_retired_archives_refuse_before_release_creation(self):
         for missing, extra, message in (
@@ -237,7 +257,7 @@ print(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() + " *" + name)
             self.assertEqual(manifest["assets"][platform]["name"], name)
             self.assertEqual(
                 manifest["assets"][platform]["sha256"],
-                hashlib.sha256(f"opaque fixture {name}".encode()).hexdigest(),
+                self.hashes[name],
             )
             self.assertIn("dist/" + name, args)
 
@@ -449,6 +469,12 @@ esac
         self.assertIn('push:\n    branches: ["**"]\n', text)
         self.assertIn("pull_request:", text)
         self.assertIn("paths:", text)
+        push, pull = text.split("  pull_request:", 1)
+        for trigger in (push, pull.split("permissions:", 1)[0]):
+            for tree in ("k", "crates/code", "crates/rust-reference"):
+                self.assertIn(f'      - "{tree}/**"', trigger)
+        self.assertIn("python3 scripts/kact/cli_pair.py --profile dev", text)
+        self.assertIn('python3 scripts/kact/contracts.py --arm B "$ASTER_ACP_BIN"', text)
         self.assertIn("Aster CLI tests (ubuntu-latest)", text)
         self.assertIn("runs-on: ubuntu-latest", text)
         self.assertNotIn("runs-on: macos-latest", text)

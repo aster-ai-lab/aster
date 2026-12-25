@@ -7584,3 +7584,39 @@ fn handle_prompt_response_suppresses_turn_failed_during_sidecar_reconnect() {
         "transient sidecar crash disconnect must not paint TurnFailed during reconnect"
     );
 }
+
+#[test]
+fn duplicate_pause_preserves_drafts_and_offers_only_a_new_continuation() {
+    for draft in ["", "我的草稿"] {
+        let mut app = test_app_with_agent();
+        let id = AgentId(0);
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.state = AgentState::TurnRunning;
+        agent.session.current_prompt_id = Some("repeat".into());
+        agent.prompt.set_text(draft);
+        let effects = dispatch(
+            Action::TaskComplete(TaskResult::PromptDuplicatePaused {
+                agent_id: id,
+                prompt_id: "repeat".into(),
+            }),
+            &mut app,
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::SendPrompt { .. }))
+        );
+        let agent = agent_ref(&app, id);
+        assert!(matches!(agent.session.state, AgentState::Idle));
+        let text = agent.prompt.text().to_owned();
+        if draft.is_empty() {
+            assert!(text.starts_with("继续原任务"));
+            let effects = dispatch(Action::SendPrompt(text.clone()), &mut app);
+            assert!(
+                matches!(effects.as_slice(), [Effect::SendPrompt { text: sent, .. }] if *sent == text)
+            );
+        } else {
+            assert_eq!(text, draft);
+        }
+    }
+}

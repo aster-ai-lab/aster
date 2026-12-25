@@ -312,6 +312,7 @@ fn test_app() -> AppView {
         backend_billed: false,
         tier_restricted_commands: Vec::new(),
         is_aster: false,
+        btw_available: false,
         leader_mode: true,
         credit_balance: None,
         auto_topup: None,

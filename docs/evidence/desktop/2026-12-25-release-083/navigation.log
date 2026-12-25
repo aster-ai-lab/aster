@@ -1,0 +1,59 @@
+macOS arm64 desktop
+BROWSER 161.0.8219.4
+PASS desktop-1360-en-light collapsed default, no controls
+PASS desktop-1360-en-light pinned controls, no overlap
+PASS desktop-1360-en-light first by click and last by keyboard inside this group
+PASS desktop-1360-en-light collapse from last, focus restored
+PASS desktop-1360-en-light 121 steps, one of two groups collapsed from middle by keyboard
+PASS desktop-380-zh-dark collapsed default, no controls
+PASS desktop-380-zh-dark pinned controls, no overlap
+PASS desktop-380-zh-dark first by click and last by keyboard inside this group
+PASS desktop-380-zh-dark collapse from last, focus restored
+PASS desktop-380-zh-dark 121 steps, one of two groups collapsed from middle by keyboard
+Windows x64 desktop
+BROWSER 155.0.4283.62
+PASS desktop-1360-en-light collapsed default, no controls
+PASS desktop-1360-en-light pinned controls, no overlap
+PASS desktop-1360-en-light first by click and last by keyboard inside this group
+PASS desktop-1360-en-light collapse from last, focus restored
+PASS desktop-1360-en-light 121 steps, one of two groups collapsed from middle by keyboard
+PASS desktop-380-zh-dark collapsed default, no controls
+PASS desktop-380-zh-dark pinned controls, no overlap
+PASS desktop-380-zh-dark first by click and last by keyboard inside this group
+PASS desktop-380-zh-dark collapse from last, focus restored
+PASS desktop-380-zh-dark 121 steps, one of two groups collapsed from middle by keyboard
+macOS arm64 work
+BROWSER 161.0.8219.4
+PASS work-1360-en-light collapsed default, no controls
+PASS work-1360-en-light pinned controls, no overlap
+PASS work-1360-en-light first by click and last by keyboard inside this group
+PASS work-1360-en-light collapse from last, focus restored
+PASS work-1360-en-light 121 steps, one of two groups collapsed from middle by keyboard
+PASS work-380-zh-dark collapsed default, no controls
+PASS work-380-zh-dark pinned controls, no overlap
+PASS work-380-zh-dark first by click and last by keyboard inside this group
+PASS work-380-zh-dark collapse from last, focus restored
+PASS work-380-zh-dark 121 steps, one of two groups collapsed from middle by keyboard
+Windows x64 work
+BROWSER 155.0.4283.62
+PASS work-1360-en-light collapsed default, no controls
+PASS work-1360-en-light pinned controls, no overlap
+PASS work-1360-en-light first by click and last by keyboard inside this group
+PASS work-1360-en-light collapse from last, focus restored
+PASS work-1360-en-light 121 steps, one of two groups collapsed from middle by keyboard
+PASS work-380-zh-dark collapsed default, no controls
+PASS work-380-zh-dark pinned controls, no overlap
+PASS work-380-zh-dark first by click and last by keyboard inside this group
+PASS work-380-zh-dark collapse from last, focus restored
+PASS work-380-zh-dark 121 steps, one of two groups collapsed from middle by keyboard
+desktop
+Tests  9 passed (9)
+i18n check passed: 1501 keys across [en, de, es, fr, ja, ko, zh-Hant, zh]
+desktop typecheck 0
+work
+Tests  9 passed (9)
+i18n check passed: 1501 keys across [en, de, es, fr, ja, ko, zh-Hant, zh]
+work typecheck 0
+Initial run revealed fractional clipping, obscured actions at narrow widths and visibility issues when opened near the viewport end.
+After layout fixes both mock clients passed. In remote testing the first synthetic click on an offscreen group timed out while following the bottom. The final driver scrolls up using the wheel before clicking.
+Remote browser cleanup verified for both profiles. No matching processes or temporary directories remained.

@@ -1,0 +1,32 @@
+{
+  "schema": "aster.k.linux-runtime.v1",
+  "build_id": "aster-k-candidate-v1:2d1a7ae578ae776ddb7e480aaadefdeee0b2cf1f74ca65577d1f8992eec611f0:linux-x64-musl",
+  "binary": "d636b04689577c59c211316f3f2529cce6609aa718e7a018b6cd45ef2ec5eefd",
+  "build": "6c7cec388e6c3cd4322cea0fb64e69089e4a5d0365c30899c4253706efa5bf95",
+  "dataset": "b7ad466636e0a339948a051422ac267bb45d940352d8f26ab5a933c53880ca33",
+  "tests": [
+    "python-02",
+    "chinese-03",
+    "read_reason-03"
+  ],
+  "model": {
+    "provider": "kimi-03",
+    "id": "k3.2-flash",
+    "identifier": "kimi-03/k3.2-flash",
+    "source": "~/.aster/config.acl",
+    "endpoint_sha256": "f5acde8ba5d28ed325557d2d0afc837363987e8e599c77d9e38c1d0d2548050d",
+    "mechanism": "live_https_streaming_meter",
+    "request_body": "unaltered",
+    "tls_verification": true,
+    "provider_seeded": false
+  },
+  "platform": "linux/amd64",
+  "target": "linux-x64-musl",
+  "daemon": "aarch64",
+  "userspace": "docker.io/library/python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2",
+  "translated": true,
+  "runner": "59ed50f205232c5d4ec63b5415a9bf447b71bf802ecb5a19b372412198e2ec3f",
+  "relay": "7ce62319318c8e047fdf892f96679a601f310fdceb3b88df8e85d2076d3fb332",
+  "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "release_eligible": false
+}

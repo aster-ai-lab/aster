@@ -1,0 +1,65 @@
+name: Cross Platform Desktop Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Desktop version (defaults to tauri.conf.json)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Desktop with K ACP (${{ matrix.target }})
+    runs-on: [self-hosted, macos, arm64]
+    strategy:
+      matrix:
+        target: [darwin-arm64, win32-x64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-studio
+        with:
+          token: ${{ secrets.STUDIO_READ_TOKEN }}
+      - name: Resolve pinned Desktop
+        id: desktop
+        run: |
+          test "$(git ls-tree HEAD apps/desktop | cut -d ' ' -f 1)" = 160000
+          echo "sha=$(git rev-parse HEAD:apps/desktop)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: aster-ai-lab/desktop
+          ref: ${{ steps.desktop.outputs.sha }}
+          path: apps/desktop
+          token: ${{ secrets.DESKTOP_READ_TOKEN }}
+          persist-credentials: false
+      - name: Install pinned Desktop web dependencies
+        run: pnpm --dir apps/desktop/apps/web install --frozen-lockfile
+      - name: Build and verify macOS ARM64 Aster.app
+        if: matrix.target == 'darwin-arm64'
+        run: |
+          export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.local/share/kwork-toolchain/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/build-desktop-macos.sh
+          VERSION="$(python3 -c 'import json; print(json.load(open("apps/desktop/apps/desktop/src-tauri/tauri.conf.json"))["version"])')"
+          SRC_ID="$(python3 scripts/build-desktop-acp.py darwin-arm64 --verify)"
+          BND_ID="$(apps/desktop/target/release/bundle/macos/Aster.app/Contents/MacOS/aster-acp --build-id)"
+          test "$SRC_ID" = "$BND_ID"
+          PLIST_VER="$(plutil -extract CFBundleShortVersionString raw apps/desktop/target/release/bundle/macos/Aster.app/Contents/Info.plist)"
+          test "$PLIST_VER" = "$VERSION"
+          mkdir -p dist/darwin-arm64
+          COPYFILE_DISABLE=1 tar -czf "dist/darwin-arm64/Aster-${VERSION}-macos-arm64.app.tar.gz" \
+            -C apps/desktop/target/release/bundle/macos Aster.app
+          (
+            cd dist/darwin-arm64
+            shasum -a 256 "Aster-${VERSION}-macos-arm64.app.tar.gz" > "Aster-${VERSION}-macos-arm64.app.tar.gz.sha256"
+            cat "Aster-${VERSION}-macos-arm64.app.tar.gz.sha256"
+          )
+          echo "DARWIN_ARM64_VERIFIED_OK version=$VERSION build_id=$BND_ID"
+
+      - name: Cross-compile, unpack and verify Windows x64 NSIS
+        if: matrix.target == 'win32-x64'
+        run: bash scripts/build-desktop-windows-cross.sh all

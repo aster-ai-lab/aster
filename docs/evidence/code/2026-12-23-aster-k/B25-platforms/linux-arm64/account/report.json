@@ -1,0 +1,28 @@
+{
+  "manifest": "e47ff354f9ea06eea8dae643c8bd79f97b50cfd19827301252e7d0e7fe14ccd2",
+  "trials": "2a16c3e684a432252013580df5f237fa52569142bb01e6b763d997a9cb17ccfe",
+  "passed": 6,
+  "total": 6,
+  "vendor_verified": false,
+  "latency_eligible": false,
+  "release_eligible": false,
+  "tls_negative": {
+    "passed": 4,
+    "total": 4,
+    "ledger": "1293ce02e4db54cffc7d0c105fca1770ab41beea754308e8abab7b9b98a9d089"
+  },
+  "usage": {
+    "calls": 10,
+    "measured": {
+      "uncached_input": 777,
+      "cached_input": 42772,
+      "output": 757
+    },
+    "unsplit_input": 0,
+    "missing_split": 0,
+    "missing_input": 0,
+    "missing_output": 0,
+    "observed_tokens": 44306,
+    "complete_totals": true
+  }
+}

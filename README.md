@@ -2,13 +2,16 @@
   <img alt="Aster" src="apps/web/public/tenant/aster/desktop.svg" width="144" height="144">
 
   <h1>Aster</h1>
-  <p><strong>终端、桌面与可嵌入的 Agent 执行内核</strong></p>
-  <p>读取项目、修改文件、执行工具，并保存执行记录与验证结果。</p>
+  <p><strong>事实日志驱动的 Agent 执行与恢复内核（终端 · 桌面 · 云端集群 · 可嵌入）</strong></p>
+  <p>把长程执行、崩溃恢复、危险操作防护、全链路观测与自我演进（RSI）建立在同一份不可变事实账本之上。</p>
+  <p>简体中文 · <a href="README.en.md">English</a></p>
 
   <p>
     <a href="https://aster-ai-lab.github.io/aster/">官网与下载</a> ·
-    <a href="#快速开始">快速开始</a> ·
+    <a href="#核心价值">核心价值</a> ·
+    <a href="#适用场景">适用场景</a> ·
     <a href="#项目架构">项目架构</a> ·
+    <a href="#快速开始">快速开始</a> ·
     <a href="#执行与恢复">执行与恢复</a> ·
     <a href="#上下文与知识">上下文与知识</a> ·
     <a href="#工具与扩展">工具与扩展</a> ·
@@ -17,8 +20,8 @@
   </p>
 </div>
 
-模型给出修改方案后，执行环境还要处理文件冲突、权限确认、命令失败和进程退出。
-Aster 将这些工作放在共享的 Rust 内核中。终端与桌面使用同一套执行路径，Rust 应用也能直接嵌入。
+大模型擅长给出方案，但把方案真正安全落地——面对断电崩溃、危险命令不可重复执行、异步审批、文件冲突、大规模并发调度、成本归因与事后取证——需要一套确定性的执行内核（Harness）。
+Aster 不靠易失的进程内存维护进度，而是用**只追加、可校验的事实日志（Fact Log）**统一驱动执行、恢复与验证。终端、桌面与嵌入式宿主共享同一套执行契约。
 
 在项目中输入任务：
 
@@ -30,9 +33,44 @@ Aster 将这些工作放在共享的 Rust 内核中。终端与桌面使用同�
 
 | 使用方式 | 入口 |
 | --- | --- |
-| 终端编程 | Aster CLI：交互、项目工具、会话管理与恢复。 |
-| 桌面工作区 | Studio：任务交互、文件预览、文档与浏览器集成。 |
-| Rust 嵌入 | Core：会话执行、流式事件、工具接入与运行控制。 |
+| 终端编程 | Aster CLI：交互、项目工具、会话管理与断点恢复。 |
+| 桌面工作区 | Studio / Desktop：任务交互、文件预览、文档与浏览器集成。 |
+| 嵌入式与云端宿主 | Core / ACP：进程内嵌入或 stdio 协议接入、流式事件、运行控制与批量调度。 |
+
+## 核心价值
+
+传统 Agent 将执行进度保存在内存循环与挂起回调里，一旦崩溃、断网或并发重试，轻则前功尽弃，重则重复执行破坏性命令。Aster 将整个执行引擎收敛为一个**基于不可变事实日志的确定性状态机**：
+
+```mermaid
+flowchart LR
+  L["不可变事实日志（JSONL + SHA-256 骑缝章）"] --> F["纯函数折叠 fold()：重建视图与债务"]
+  F --> C["因果集合差 T \ C：跳过已完成动作"]
+  C -->|"空集（静止 / 等审批 / 待核对）"| Q["安全退出，零内存占坑，随时恢复"]
+  C -->|"两阶段工具执行（2PC）"| E["先刷盘 tool.prepared，再执行，最后落盘 tool.result"]
+  E --> L
+```
+
+1. **执行与恢复同构，不怕崩溃、等待零占坑**
+   每一步输入、推理、审批与工具结果都落盘为不可变事实。**正常推进与崩溃重启执行的是同一套 `resume` 逻辑**：从头折叠日志，按 `cause` 跳过已完成动作，直接接上下一步。等待人工批准或外部事件时无需常驻内存死等，随时关机、隔天批准即可无缝续跑。
+2. **两阶段副作用提交（2PC），绝不瞎重试危险操作**
+   工具调用先落盘 `tool.prepared` 并 `fsync`，真正执行后再写带 `prepared_digest` 与文件变化观测的 `tool.result`。若在执行窗口突然断电：只读工具（`replay_safe`）自动重放；危险写操作（`never_replay`）强制 **Fail-Closed** 停机拦截，必须由人类操作者核对现场后写入 `effect.reconciled`（模型永远无权伪造该事实）。
+3. **密码学防篡改 + 改盘即废旧证，杜绝“假通过”**
+   日志逐行计算增量 SHA-256 链式指纹（`LogCut`），任何 1 字节篡改或写残都会在重放时被拦截；工作区修改按路径字典序生成顺序无关的状态指纹（`effect_digest`），验证通过后只要再改哪怕一行代码，旧验证证据立刻自动失效，必须重新验证。
+4. **面向长程任务的确定性守护，稳住真实环境成功率**
+   在 Terminal-Bench 等 20–60 轮真实终端/容器长链路任务中，大量失败源于框架失忆、死循环、僵尸进程污染或提前假完成而非模型智力。Aster 基于事实日志提供**五重成功率防线**：压缩时提取确定性事实快照（不失忆）、`duplicate_tool_call` 与拒绝循环短路纠偏（不死循环）、有界输出 + artifact 分页（不撑爆上下文）、进程树级取消与副作用回执（不脏环境）、紧凑 KV Cache + PTC 批量编排（在限时/限步内走得更深）。
+5. **K 后端与跨版本兼容验证**
+   TUI 和独立桌面客户端通过 ACP 使用 K Core。Rust 实现保留给 SDK 用户和兼容性测试。两端沿用 ACP 协议和 JSONL 事实日志，切换前需要核对配对标识并验证会话恢复。参见 [K 开发说明](k/README.md)和[有界验证结果](docs/evidence/code/2026-12-25-scope-tree-hardening/OUTCOME.md)。
+
+## 适用场景
+
+| 场景 | 传统内存 Agent 的痛点 | Aster 事实日志 Harness 带来的优势 |
+| --- | --- | --- |
+| **Terminal-Bench 等长程真实环境评测与高难任务** | 多轮压缩后忘记改过什么；重复报错死循环耗干步数；超时留僵尸进程污染容器；测试后顺手再改一行却直接“假完成” | 确定性事实压缩不失忆、重复调用短路打断死循环、进程树回收不脏环境、`effect_digest` 堵死假完成；失败账本可按 `cause` 精确归因并截断重放，把框架掉分逐项清零 |
+| **长程研发与高危运维** | 跑了几十分钟的大重构或迁移中途闪退/休眠即白干；重试脚本可能造成二次改库或删文件 | 断点精确续跑不浪费已耗 Token；危险操作半途断电自动刹车交由人工核对，宁停勿错 |
+| **大规模云端 Agent 集群** | Worker 带状态不敢用廉价抢占式实例（Spot）；上万个等审批会话白占大量内存；重试风暴易引发脑裂双写 | Worker 彻底无状态、随时漂移；等待态 Scale-to-Zero 零占坑；双文件锁租约 + 幂等键 + 2PC 防脑裂；K 候选单进程峰值内存约 9 MB，显著提升单机密度 |
+| **全链路观测、FinOps 与调试** | 监控日志与执行态割裂，出事只能翻碎文本猜原因；月底只见总账单、难拆浪费来源；难复现第 N 步偶发错误 | **账本即唯一真相源**：沿 `cause` 秒级根因归因；按轮次/工具/重试精准拆解 Token 成本；双锁支持无阻塞旁路只读监控；截断日志前缀即可做“时间旅行”定点复现与对照实验 |
+| **RSI（递归自我改进）与数据飞轮** | 模型容易“先过测再偷改”或自我放行（Reward Hacking）；改坏环境后带着脏状态放大错误；多代演化难回溯血缘 | 改盘即废旧证、模型无权写入人工对账单；前缀分叉（`sessionPrefixFork`）零污染并行探索演化树；天然产出带客观盘面验证标签与人类纠偏（`steer`/审批）的高质量 RL/SFT 轨迹；新旧代内核凭形式化不变量安全热交接 |
+| **企业合规审计与多 Agent 协作** | 事后无法自证日志未遭篡改，说不清谁批准了哪次变更；多 Agent 靠自然语言“传话”越传越失真 | 只追加账本 + SHA-256 骑缝章 + 文件变更前后哈希提供不可抵赖取证链；多 Agent 基于客观事实切片与盘面指纹无损交接 |
 
 ## 项目架构
 
@@ -40,9 +78,9 @@ Aster 将这些工作放在共享的 Rust 内核中。终端与桌面使用同�
   <img src="assets/readme/aster-architecture.svg" width="100%" alt="Aster 架构：CLI 和 Studio 经 ACP 调用 Core，Rust 宿主直接嵌入；Core 管理运行、知识、工具与完成判定。">
 </p>
 
-[Core](crates/code/core) 管理模型、工具和完成判定，[ACP](crates/code/acp) 接入终端与桌面，
-[Effect](crates/effect) 用事实日志驱动执行与恢复。
-命令隔离由锁定版本的 [ksandbox](https://github.com/kense-labs/ksandbox) 提供，使用操作系统进程边界。
+[K Core](k/packages/aster_core) 管理模型、工具、执行回执和完成判定，[K ACP](k/apps/aster-acp) 服务终端与独立桌面客户端。
+[Rust SDK](crates/rust-reference/core/src) 保持嵌入接口，[Rust ACP](crates/rust-reference/acp/src) 用于对照测试和旧版 Studio。
+命令执行默认通过宿主机工作区执行器直接运行，配合工作区路径与软链边界校验、有界输出捕获和进程树级取消清理。
 
 ## 快速开始
 
@@ -201,17 +239,17 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$bin\embedding"
 
 - **场景**：命令还在写文件，用户停止后立即提交新任务。
 - **为什么需要**：关闭输出流不会结束命令，旧任务可能干扰新任务。
-- **原理**：准入时绑定运行身份与取消令牌，由原执行器收尾后释放许可。[源码](crates/code/core/src/agent_api/conversation_runtime/owned_worker.rs)
+- **原理**：准入时绑定运行身份与取消令牌，由原执行器收尾后释放许可。[源码](crates/rust-reference/core/src/agent_api/conversation_runtime/owned_worker.rs)
 
 只读、幂等且声明可安全取消的工具即使一直挂起，取消也能结束等待。
 
 ### 事实日志与恢复
 
-- **场景**：工具执行后进程崩溃，重启继续任务。
-- **为什么需要**：只存对话无法确认工具执行状态，重试可能重复写入。
-- **原理**：`FactRun` 从日志重建状态，按 `cause` 跳过已提交动作；结果未知时先核实。[源码](crates/code/core/src/fact_control.rs)
+- **场景**：工具执行中途进程崩溃、机器被抢占、或需要异步等待人工审批后跨天续跑。
+- **为什么需要**：只存对话文本无法确认工具是否已产生副作用，盲目重试会造成重复写入或数据损坏；内存挂起等待也会随进程退出而断裂。
+- **原理**：`FactRun` 以不可变 JSONL 事实日志为唯一状态源，通过双文件锁（`run-owner` 运行租约 + 瞬时 `writer` 锁）隔离并发写并放行外部只读观测；执行工具前先落盘 `tool.prepared` 再写入绑定 `prepared_digest` 的 `tool.result`；重放时按 `cause` 跳过已提交动作，未决危险债务强制拦截直至宿主/操作者写入 `effect.reconciled`（模型无权调用），证据不足则记录负向溯源 `recovery.unproved`。[源码](crates/rust-reference/core/src/fact_control.rs) · [对账](crates/rust-reference/core/src/fact_control/effect_reconciled.rs) · [K 对等实现](k/packages/aster_core/effect_log.k)
 
-用 `aster --resume <会话 ID>` 重开指定会话。事实记录损坏时停止自动恢复，TUI 会显示原因。工具副作用待核对时保留恢复状态，并暂停进一步写入。[ACP 恢复](crates/code/acp/src/agent/resume.rs)
+用 `aster --resume <会话 ID>` 重开指定会话。事实记录或 `LogCut` 链式指纹损坏时停止自动恢复，TUI 会显示原因。工具副作用待核对时保留恢复状态，并暂停进一步写入。[ACP 恢复](crates/rust-reference/acp/src/agent/resume.rs)
 
 TUI 重启无响应的 ACP 前会先关闭连接，给原进程留出结算回执的时间。回执仍缺失时，使用 `/recover` 在同一工作区打开一份可编辑的只读核对草稿。草稿会等待你发送，原会话和未确认的回执可继续查阅。
 
@@ -219,19 +257,19 @@ TUI 重启无响应的 ACP 前会先关闭连接，给原进程留出结算回�
 
 - **场景**：只读问答、代码修改和长程任务使用不同执行策略。
 - **为什么需要**：复制多套循环会让权限、预算和完成规则分叉。
-- **原理**：组件共享事实日志并组合动作，权限与完成检查由内核保留。ACP 只开放预定义组合。[源码](crates/code/core/src/meta_harness.rs)
+- **原理**：组件共享事实日志并组合动作，权限与完成检查由内核保留。ACP 只开放预定义组合。[源码](crates/rust-reference/core/src/meta_harness.rs)
 
 ### 配置与权限
 
 - **场景**：打开陌生仓库，仓库配置声明了 MCP 命令和权限。
 - **为什么需要**：项目内容不能替用户启动进程、使用凭据或扩大权限。
-- **原理**：区分可信宿主层与工作区层；运行冻结权限，执行时优先检查拒绝规则。[配置](crates/code/acp/src/config.rs) · [权限](crates/code/core/src/permissions/policy.rs)
+- **原理**：区分可信宿主层与工作区层；运行冻结权限，执行时优先检查拒绝规则。[配置](crates/rust-reference/acp/src/config.rs) · [权限](crates/rust-reference/core/src/permissions/policy.rs)
 
-### 进程沙箱
+### 宿主机命令执行与工作区边界
 
-- **场景**：允许模型运行 Shell，但只授予限定的文件与网络访问。
-- **为什么需要**：允许一个工具，不等于允许它访问整个宿主。
-- **原理**：ksandbox 在操作系统层限制访问，默认拒绝网络；沙箱缺失时拒绝执行，提权另行授权。[源码](crates/code/core/src/sandbox/native.rs)
+- **场景**：允许模型运行本地构建、测试和 Shell 命令，同时防止越界访问或遗留僵尸子进程。
+- **为什么需要**：工作区中的符号链接或越界路径可能指向外部敏感文件，异常中断后若不清理进程树会留下孤儿进程持续写盘。
+- **原理**：内置宿主机执行器直接运行命令（不依赖 OS 进程沙箱），配合工作区路径与软链越界校验、权限姿态与拒绝规则、有界输出捕获，以及 Unix 进程组 / Windows Job Object 级取消清理。[源码](crates/rust-reference/core/src/sandbox/native.rs)
 
 macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
@@ -239,31 +277,31 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：调用超时，或工具返回大段错误与日志。
 - **为什么需要**：未知效果不能盲目重试，长输出会挤占上下文。
-- **原理**：按调用身份记录成功、失败、取消或未知；限制展示量，保留内容通过 artifact 分页取回。[回执](crates/code/core/src/fact_control/receipts.rs) · [输出](crates/code/core/src/tools/result_transform.rs)
+- **原理**：按调用身份记录成功、失败、取消或未知；限制展示量，保留内容通过 artifact 分页取回。[回执](crates/rust-reference/core/src/fact_control/receipts.rs) · [输出](crates/rust-reference/core/src/tools/result_transform.rs)
 
 ### 完成判定
 
 - **场景**：测试通过后，模型又修改了一行代码。
 - **为什么需要**：旧测试结果不能证明最终文件通过，文字声明也不能充当证据。
-- **原理**：验证或宿主豁免绑定当前 `effect_digest`，同时核对未决效果与子任务。无变更且无未决义务时允许答复结束。[源码](crates/code/core/src/harness_loop.rs)
+- **原理**：验证或宿主豁免绑定当前 `effect_digest`，同时核对未决效果与子任务。无变更且无未决义务时允许答复结束。[源码](crates/rust-reference/core/src/harness_loop.rs)
 
 ### 工作策略与评审
 
 - **场景**：修复者声称已处理评审意见，但被审查的文件已经变化。
 - **为什么需要**：修复声明不等于复核通过，旧评审不能覆盖新内容。
-- **原理**：意见绑定策略、目标内容与适用步骤；`addressed` 和 `accepted` 分别记录。[源码](crates/code/acp/src/engineering.rs)
+- **原理**：意见绑定策略、目标内容与适用步骤；`addressed` 和 `accepted` 分别记录。[源码](crates/rust-reference/acp/src/engineering.rs)
 
 ### 模型适配与结构化输出
 
 - **场景**：切换模型服务，或要求答案符合固定 JSON 结构。
 - **为什么需要**：协议不匹配和输出格式错误都会使后续调用失败。
-- **原理**：按协议创建客户端；JSON Schema 校验不通过时有限修复，任务完成另行判定。[协议](crates/code/core/src/llm/factory.rs) · [输出](crates/code/core/src/agent_api/structured_output_runtime.rs)
+- **原理**：按协议创建客户端；JSON Schema 校验不通过时有限修复，任务完成另行判定。[协议](crates/rust-reference/core/src/llm/factory.rs) · [输出](crates/rust-reference/core/src/agent_api/structured_output_runtime.rs)
 
 ### 预算与调度
 
 - **场景**：模型反复调用工具，或并行子任务占满模型容量。
 - **为什么需要**：重复尝试会耗尽资源，后台工作也可能长期抢不到执行机会。
-- **原理**：分别限制轮次、时间和静默等待；共享配额控制并发，等待较久的任务提升优先级。[预算](crates/code/core/src/fact_control.rs) · [调度](crates/code/core/src/task_scheduler.rs)
+- **原理**：分别限制轮次、时间和静默等待；共享配额控制并发，等待较久的任务提升优先级。[预算](crates/rust-reference/core/src/fact_control.rs) · [调度](crates/rust-reference/core/src/task_scheduler.rs)
 
 ## 上下文与知识
 
@@ -275,25 +313,25 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：项目指令、检索片段、记忆和工具结果同时进入输入。
 - **为什么需要**：重复与过期内容会挤掉有效信息，单一来源可能占满上下文。
-- **原理**：按来源更新、去重排序，分配条数与 token 预算；路径规则按目标注入。[装配](crates/code/core/src/context/assembler.rs) · [路径规则](crates/code/core/src/path_instructions.rs)
+- **原理**：按来源更新、去重排序，分配条数与 token 预算；路径规则按目标注入。[装配](crates/rust-reference/core/src/context/assembler.rs) · [路径规则](crates/rust-reference/core/src/path_instructions.rs)
 
 ### 压缩交接
 
 - **场景**：长会话接近模型窗口，任务仍有未完成步骤。
 - **为什么需要**：直接删除历史会丢失约束和待核实操作。
-- **原理**：摘要之外单独保留指令、目标与未决义务，原事实继续存储；摘要失败时使用有界回退。[源码](crates/code/core/src/fact_control/compaction.rs)
+- **原理**：摘要之外单独保留指令、目标与未决义务，原事实继续存储；摘要失败时使用有界回退。[源码](crates/rust-reference/core/src/fact_control/compaction.rs)
 
 ### 混合检索
 
 - **场景**：既要按概念找实现，也要精确定位符号，文件还在变化。
 - **为什么需要**：语义相近不等于名称命中，旧索引也不能代表当前源码。
-- **原理**：融合精确、词法、结构与语义排名；返回前重读文件，校验摘要和片段范围。[查询](crates/code/core/src/workspace/retrieval/hybrid_query.rs) · [校验](crates/code/core/src/workspace/retrieval/verification.rs)
+- **原理**：融合精确、词法、结构与语义排名；返回前重读文件，校验摘要和片段范围。[查询](crates/rust-reference/core/src/workspace/retrieval/hybrid_query.rs) · [校验](crates/rust-reference/core/src/workspace/retrieval/verification.rs)
 
 ### 记忆
 
 - **场景**：跨会话复用已确认的项目约定。
 - **为什么需要**：过时版本和未经核实的推测会污染后续判断。
-- **原理**：工作、会话和长期记忆分层；V2 按命名空间、修订号和激活证据控制召回。[分层](crates/code/core/src/memory.rs) · [V2](crates/code/core/src/durable_memory.rs)
+- **原理**：工作、会话和长期记忆分层；V2 按命名空间、修订号和激活证据控制召回。[分层](crates/rust-reference/core/src/memory.rs) · [V2](crates/rust-reference/core/src/durable_memory.rs)
 
 ## 工具与扩展
 
@@ -305,7 +343,7 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：读文件后行号发生偏移，或同一代码块出现多次。
 - **为什么需要**：按旧行号或模糊位置修改，可能误伤相邻逻辑。
-- **原理**：默认唯一内容匹配，整组替换先在内存试应用，再携带读取版本写入。语法正确性由修改后的检查确认。[源码](crates/code/core/src/tools/builtin/edit.rs)
+- **原理**：默认唯一内容匹配，整组替换先在内存试应用，再携带读取版本写入。语法正确性由修改后的检查确认。[源码](crates/rust-reference/core/src/tools/builtin/edit.rs)
 
 <p align="center">
   <img src="assets/readme/extensions-delegation.svg" width="100%" alt="扩展与委派：父运行冻结权限、能力和预算，Skill、Task、MCP 和 PTC 使用各自执行方式，子运行继承边界并回传结果与效果。">
@@ -315,7 +353,7 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：并行查调用链、修改独立模块，再汇总结果。
 - **为什么需要**：共享全部历史会相互干扰，独立授权又可能突破父任务限制。
-- **原理**：子任务使用独立上下文，继承权限、沙箱、共享预算与取消；后台结果和写入仍需观察。[源码](crates/code/core/src/tools/task.rs)
+- **原理**：子任务使用独立上下文，继承权限、沙箱、共享预算与取消；后台结果和写入仍需观察。[源码](crates/rust-reference/core/src/tools/task.rs)
 
 验证子任务超时后，父任务会收到收尾阶段取得的副作用观察结果。副作用核对完整时，父任务可以继续写入。
 
@@ -323,25 +361,25 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：复用团队写作规范，或运行一套限定工具的检查流程。
 - **为什么需要**：操作说明不需要额外代理，专用流程又需要收窄工具范围。
-- **原理**：指令型 Skill 无工具声明时返回内容；声明工具时启动受限子运行，并组合父级权限。[源码](crates/code/core/src/tools/skill.rs)
+- **原理**：指令型 Skill 无工具声明时返回内容；声明工具时启动受限子运行，并组合父级权限。[源码](crates/rust-reference/core/src/tools/skill.rs)
 
 ### MCP
 
 - **场景**：连接数据库、代码托管服务或本地辅助进程。
 - **为什么需要**：外部工具接口不同，发现工具也不代表已获授权。
-- **原理**：统一连接与工具投影，绑定服务器命名空间，再进入运行权限检查；仓库声明先取得信任。[管理器](crates/code/core/src/mcp/manager.rs) · [信任](crates/code/acp/src/config.rs)
+- **原理**：统一连接与工具投影，绑定服务器命名空间，再进入运行权限检查；仓库声明先取得信任。[管理器](crates/rust-reference/core/src/mcp/manager.rs) · [信任](crates/rust-reference/acp/src/config.rs)
 
 ### 程序化工具调用
 
 - **场景**：读多个文件、筛选结果，再按固定规则调用下一项工具。
 - **为什么需要**：确定的流程逐步交给模型，会增加往返与中间输出。
-- **原理**：模板或 QuickJS 脚本调用允许列表内工具，保留运行上下文，并限制调用数、内存、输出与时间。[源码](crates/code/core/src/tools/program_tool.rs)
+- **原理**：模板或 QuickJS 脚本调用允许列表内工具，保留运行上下文，并限制调用数、内存、输出与时间。[源码](crates/rust-reference/core/src/tools/program_tool.rs)
 
 ### 能力代际
 
 - **场景**：任务执行期间，插件更新或 MCP 工具发生变化。
 - **为什么需要**：同名工具更换实现后，原运行的授权与结果可能不再对应。
-- **原理**：运行租用固定能力代际，按 Session、Run、Subtask、Turn 管理许可与清理；新代际供后续准入使用。[源码](crates/code/core/src/capability)
+- **原理**：运行租用固定能力代际，按 Session、Run、Subtask、Turn 管理许可与清理；新代际供后续准入使用。[源码](crates/rust-reference/core/src/capability)
 
 ## 客户端与长期任务
 
@@ -353,25 +391,25 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：终端与桌面共用内核，但显示与宿主服务不同。
 - **为什么需要**：界面逻辑进入 Core，会让 Rust 嵌入者依赖桌面环境。
-- **原理**：stdio 请求映射到 `AgentSession`，事件按身份转换为文本与工具状态；额外能力走闭集扩展。[协议](crates/code/acp/src/agent/protocol.rs) · [事件](crates/code/acp/src/agent/turn.rs)
+- **原理**：stdio 请求映射到 `AgentSession`，事件按身份转换为文本与工具状态；额外能力走闭集扩展。[协议](crates/rust-reference/acp/src/agent/protocol.rs) · [事件](crates/rust-reference/acp/src/agent/turn.rs)
 
 ### 审批与表单
 
 - **场景**：同时等待命令授权和业务选择。
 - **为什么需要**：普通聊天回复难以确定对应哪次调用，也不能直接形成永久授权。
-- **原理**：请求与回答按 ID 配对；只有显式 `allow-always` 才按工作区保存受限命令规则。[交互](crates/code/acp/src/agent/permission_ask.rs) · [审批学习](crates/code/acp/src/approval_learning.rs)
+- **原理**：请求与回答按 ID 配对；只有显式 `allow-always` 才按工作区保存受限命令规则。[交互](crates/rust-reference/acp/src/agent/permission_ask.rs) · [审批学习](crates/rust-reference/acp/src/approval_learning.rs)
 
 ### 宿主工具
 
 - **场景**：桌面需要 Office、扫描页读取和浏览器面板，终端未必具备。
 - **为什么需要**：展示宿主没有的能力，会产生无法执行的调用。
-- **原理**：按宿主声明注册工具，再检查运行权限；Office 产物保存后重开验证，浏览器导航与页面控制分别授权。[源码](crates/code/acp/src/agent/session_open.rs)
+- **原理**：按宿主声明注册工具，再检查运行权限；Office 产物保存后重开验证，浏览器导航与页面控制分别授权。[源码](crates/rust-reference/acp/src/agent/session_open.rs)
 
 ### 长期目标
 
 - **场景**：迁移任务跨多轮执行，中途还要等待确认。
 - **为什么需要**：一轮回复结束不代表目标完成，重复尝试也不代表新进展。
-- **原理**：目标拆为多个 Run，tick 按计划版本、等待条件、进展、验收证据和预算决定下一步。[源码](crates/code/core/src/goal_control/continuation.rs)
+- **原理**：目标拆为多个 Run，tick 按计划版本、等待条件、进展、验收证据和预算决定下一步。[源码](crates/rust-reference/core/src/goal_control/continuation.rs)
 
 重开会话时，活动 Goal 恢复已接受的待办，已取消的 Goal 保留取消状态。TUI 用英文显示固定界面文案，用户内容保持原文。顶部显示 Goal 状态，收起 Tasks 后仍显示完成进度。用 `/goal status` 查看完整状态。
 
@@ -379,7 +417,7 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - **场景**：批处理或评测运行，没有用户在场回答。
 - **为什么需要**：交互等待会卡住任务，自动重试又可能无限消耗资源。
-- **原理**：宿主提供明确的确认与问答策略，在总时限内有限重试并保存结果；运行结束不代替业务验收。[源码](crates/code/acp/src/unattended.rs)
+- **原理**：宿主提供明确的确认与问答策略，在总时限内有限重试并保存结果；运行结束不代替业务验收。[源码](crates/rust-reference/acp/src/unattended.rs)
 
 ## 构建特性与启用条件
 
@@ -409,7 +447,9 @@ just build
 just code --cwd /path/to/project
 ```
 
-`just build` 构建终端与 ACP。`just code` 依赖 `build`，先构建再启动。
+`just build` 构建原版 TUI 和内置 K Core 的 K ACP，输出配对目录。`just code` 校验源码和配对后启动。
+独立桌面客户端的本地开发构建也使用这套后端。需要 Python 3.11 或更高版本，详见 [K 开发说明](k/README.md)。
+`just build-rust` 和 `just code-rust` 显式选择 Rust 对照。根目录直接运行 Cargo 只构建终端客户端，不会生成可分发的配对包。正式渠道仍须完成[发布验收](docs/release-governance.md)。
 桌面开发需要前端依赖和平台工具，见 [Studio 说明](apps/studio/README.md)。
 
 | 开发任务 | 命令或入口 |
@@ -418,7 +458,7 @@ just code --cwd /path/to/project
 | 构建 Studio、ACP 与 Office companion | `just build-studio` |
 | 启动当前源码的桌面开发环境 | `just dev` |
 | 指定桌面租户 | `just dev toyou` |
-| 嵌入 Core 与接口说明 | [Core](crates/code/core/src/lib.rs) · [手册索引](crates/code/manual/README.md) |
+| 嵌入 Core 与接口说明 | [Core](crates/rust-reference/core/src/lib.rs) · [手册索引](crates/code/manual/README.md) |
 | 共享界面与文档工具 | [UI](packages/ui) · [Office](packages/office) · [Form](packages/form) |
 | 官网与文档 | [apps/web](apps/web) |
 

@@ -11,6 +11,7 @@ apps/web/src/components/chat/OptionPicker.tsx
 apps/web/src/components/chat/RateLimits.test.ts
 apps/web/src/components/chat/RateLimits.tsx
 apps/web/src/components/chat/SpiritPanel.tsx
+apps/web/src/components/chat/TaskDraftCard.tsx
 apps/web/src/components/chat/TurnRail.tsx
 apps/web/src/components/chat/composerHistory.test.ts
 apps/web/src/components/chat/math.ts
@@ -43,6 +44,8 @@ apps/web/src/lib/officeProposalMessage.ts
 apps/web/src/lib/providerModels.ts
 apps/web/src/lib/subscriptions.test.ts
 apps/web/src/lib/subscriptions.ts
+apps/web/src/lib/taskDraft.test.ts
+apps/web/src/lib/taskDraft.ts
 apps/web/src/lib/threadForks.test.ts
 apps/web/src/lib/threadForks.ts
 apps/web/src/lib/utils.test.ts

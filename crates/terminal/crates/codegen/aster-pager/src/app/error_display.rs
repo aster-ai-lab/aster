@@ -181,6 +181,9 @@ fn classified_retry_headline(reason: &str, error_type: Option<&str>) -> Option<S
     }
 }
 
+pub(crate) const DUPLICATE_STOP: &str = "run.tool_refusal_cycle: duplicate_tool_call";
+pub(crate) const DUPLICATE_NOTICE: &str = "重复操作没有带来新进展，任务已暂停。已保留当前会话。";
+
 /// Otherwise the status is recovered from the message text.
 /// Server text is kept only when it adds information.
 /// A status-level next step is always kept when we have one.
@@ -266,6 +269,14 @@ pub(crate) fn format_request_failure(
             wire: WireErrorType::ToolEffectUnresolved,
         };
     }
+    if raw == DUPLICATE_STOP {
+        return FormattedRequestFailure {
+            status: None,
+            headline: DUPLICATE_NOTICE.into(),
+            detail: String::new(),
+            wire: WireErrorType::ToolProgressBlocked,
+        };
+    }
     let blocked = raw.split_once(':').and_then(|(code, detail)| {
         (WireErrorType::parse(Some(code)) == WireErrorType::ToolProgressBlocked)
             .then_some(detail.trim())
@@ -273,8 +284,12 @@ pub(crate) fn format_request_failure(
     if blocked.is_some() || error_type == Some(WireErrorType::ToolProgressBlocked) {
         return FormattedRequestFailure {
             status: None,
-            headline: "Tool progress blocked".into(),
-            detail: blocked.unwrap_or(raw).to_owned(),
+            headline: "任务暂时无法继续".into(),
+            detail: if raw.starts_with("run.tool_state_cycle:") {
+                "操作后没有新的进展。请补充新的信息，或换一种方法继续。".into()
+            } else {
+                "工具未能执行。请检查访问权限或补充所需信息，再换一种方法继续。".into()
+            },
             wire: WireErrorType::ToolProgressBlocked,
         };
     }
@@ -891,7 +906,10 @@ mod tests {
             let raw = format!("{code}: change the approach or obtain the required host input");
             let failure = format_request_failure(None, None, &raw);
             assert_eq!(failure.wire, WireErrorType::ToolProgressBlocked);
-            assert!(failure.message().contains("obtain the required host input"));
+            assert!(failure.message().contains("补充"));
+            assert!(failure.message().contains("换一种方法"));
+            assert!(!failure.message().contains("required host input"));
+            assert!(!failure.message().contains(code));
             assert!(!failure.message().contains("Try sending again"));
         }
     }

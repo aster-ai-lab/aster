@@ -25,6 +25,11 @@ source_commit="$(git rev-parse HEAD)"
 cli_inputs=(
   apps/aster
   crates
+  k
+  .kact
+  scripts/kact
+  .github/workflows/release-aster-cli.yml
+  .github/workflows/qualify-aster-cli.yml
   Cargo.toml
   Cargo.lock
   rust-toolchain.toml
@@ -39,10 +44,15 @@ if [[ "$source_commit" != "$built" || -n "$source_status" ]]; then
   exit 1
 fi
 version="$(cargo read-manifest --manifest-path apps/aster/Cargo.toml | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
-acp_version="$(cargo read-manifest --manifest-path crates/code/acp/Cargo.toml | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+reference_acp_version="$(cargo read-manifest --manifest-path crates/code/acp/Cargo.toml | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
 core_version="$(cargo read-manifest --manifest-path crates/code/core/Cargo.toml | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$acp_version" != "$core_version" ]]; then
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$reference_acp_version" != "$core_version" ]]; then
   echo "refusing release: invalid CLI version or mismatched Core/ACP versions" >&2
+  exit 1
+fi
+acp_version="$(python3 -c 'import sys; sys.path.insert(0, "scripts/kact"); from toolchain import engine_version; print(engine_version())')"
+if [[ "$acp_version" != "$reference_acp_version" ]]; then
+  echo "refusing release: mismatched K and reference ACP versions" >&2
   exit 1
 fi
 tag="aster-cli-v${version}"
@@ -86,10 +96,13 @@ if [[ "$successful_runs" -eq 0 ]]; then
   echo "refusing release: artifact source $built has no successful branch qualification" >&2
   exit 1
 fi
-python3 - "$tag" <<'PY'
+python3 - "$tag" "${files[@]}" <<'PY'
 from pathlib import Path
 import sys
 import tarfile
+
+sys.path.insert(0, "scripts/kact")
+from release_cli import check_download, release_target
 
 tag = sys.argv[1]
 archive = Path("dist") / f"{tag}-macos.tar.gz"
@@ -106,7 +119,13 @@ expected = {
 }
 if names != expected:
     raise SystemExit(f"unexpected archive members: {sorted(names)}")
-print(f"verified archive members for {archive.name}")
+# Reused artifacts must pass the same seven-file contract on every platform.
+# The optional Kylin alias is checked byte-for-byte against Linux below.
+for archive in map(Path, sys.argv[2:]):
+    platform = archive.name.removeprefix(tag+"-").split(".", 1)[0]
+    if platform != "kylin-x86_64":
+        check_download(release_target(platform), archive)
+        print(f"verified archive members for {archive.name}")
 PY
 macos_sha="$(shasum -a 256 -b "dist/${tag}-macos.tar.gz" | cut -d' ' -f1)"
 linux_sha="$(shasum -a 256 -b "dist/${tag}-linux.tar.gz" | cut -d' ' -f1)"
@@ -133,7 +152,7 @@ fi
 printf '{"version":"%s","tag":"%s","assets":{"macos":{"name":"%s-macos.tar.gz","sha256":"%s"},"linux":{"name":"%s-linux.tar.gz","sha256":"%s"},"linux-arm64":{"name":"%s-linux-arm64.tar.gz","sha256":"%s"},"windows":{"name":"%s-windows.zip","sha256":"%s"}%s%s}}\n' \
   "$version" "$tag" "$tag" "$macos_sha" "$tag" "$linux_sha" "$tag" "$linux_arm64_sha" "$tag" "$windows_sha" "$musl_entry" "$kylin_entry" > dist/latest.json
 cat > notes.md <<EOF
-aster-cli v${version} — Core / ACP ${acp_version}
+aster-cli v${version} — K Core / ACP ${acp_version}
 
 Aster CLI ships the aster + aster-acp pair plus the offline Model2Vec embedding assets under embedding/. Shell execution uses Core's built-in host runner without process-level sandboxing, sandbox companions, or kbox MicroVM.
 Each archive contains the locked release build of Aster ${version} and ACP ${acp_version} from this repository, with their shared BUILD_ID and SHA256SUMS. The binaries are unsigned.

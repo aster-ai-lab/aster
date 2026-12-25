@@ -1,0 +1,108 @@
+--- a/src/runtime/runtime_os.h
++++ b/src/runtime/runtime_os.h
+@@ -13689,6 +13689,58 @@
+    Native TLS 1.2 / 1.3 Client & Server Transport (lazy dlopen OpenSSL/LibreSSL)
+    ============================================================================ */
+ 
++/* Select this only when linking the TLS implementation into the final
++   executable. Static musl cannot load a shared object at runtime. */
++#define K_TLS_SYMBOLS(X) \
++    X(TLS_client_method) \
++    X(TLS_server_method) \
++    X(SSL_CTX_new) \
++    X(SSL_CTX_free) \
++    X(SSL_CTX_ctrl) \
++    X(SSL_CTX_set_default_verify_paths) \
++    X(SSL_CTX_load_verify_locations) \
++    X(SSL_CTX_set_verify) \
++    X(SSL_CTX_use_certificate_chain_file) \
++    X(SSL_CTX_use_PrivateKey_file) \
++    X(SSL_CTX_check_private_key) \
++    X(SSL_new) \
++    X(SSL_free) \
++    X(SSL_set_fd) \
++    X(SSL_ctrl) \
++    X(SSL_connect) \
++    X(SSL_accept) \
++    X(SSL_read) \
++    X(SSL_write) \
++    X(SSL_get_error) \
++    X(SSL_pending) \
++    X(SSL_shutdown) \
++    X(SSL_get0_param) \
++    X(X509_VERIFY_PARAM_set1_host) \
++    X(X509_VERIFY_PARAM_set1_ip_asc) \
++    X(ERR_get_error) \
++    X(ERR_error_string_n) \
++    X(ERR_clear_error)
++
++#ifdef K_TLS_STATIC_OPENSSL
++#include <openssl/ssl.h>
++#include <openssl/err.h>
++
++typedef struct {
++#define K_TLS_DECLARE(fn) __typeof__(&fn) fn;
++    K_TLS_SYMBOLS(K_TLS_DECLARE)
++#undef K_TLS_DECLARE
++} k_tls_api;
++
++static const k_tls_api g_k_tls = {
++#define K_TLS_BIND(fn) .fn = &fn,
++    K_TLS_SYMBOLS(K_TLS_BIND)
++#undef K_TLS_BIND
++};
++
++static int k_tls_ensure_loaded(void) {
++    return !k_rt_fi("rt.os.tls_dlopen_fail");
++}
++#else
+ typedef struct {
+     int loaded;
+     int ok;
+@@ -13775,35 +13827,8 @@
+         return 0;
+     }
+     void *S = g_k_tls.ssl_lib, *C = g_k_tls.crypto_lib;
+-#define K_TLS_LOAD(fn) g_k_tls.fn = k_tls_sym(S, C, #fn)
+-    K_TLS_LOAD(TLS_client_method);
+-    K_TLS_LOAD(TLS_server_method);
+-    K_TLS_LOAD(SSL_CTX_new);
+-    K_TLS_LOAD(SSL_CTX_free);
+-    K_TLS_LOAD(SSL_CTX_ctrl);
+-    K_TLS_LOAD(SSL_CTX_set_default_verify_paths);
+-    K_TLS_LOAD(SSL_CTX_load_verify_locations);
+-    K_TLS_LOAD(SSL_CTX_set_verify);
+-    K_TLS_LOAD(SSL_CTX_use_certificate_chain_file);
+-    K_TLS_LOAD(SSL_CTX_use_PrivateKey_file);
+-    K_TLS_LOAD(SSL_CTX_check_private_key);
+-    K_TLS_LOAD(SSL_new);
+-    K_TLS_LOAD(SSL_free);
+-    K_TLS_LOAD(SSL_set_fd);
+-    K_TLS_LOAD(SSL_ctrl);
+-    K_TLS_LOAD(SSL_connect);
+-    K_TLS_LOAD(SSL_accept);
+-    K_TLS_LOAD(SSL_read);
+-    K_TLS_LOAD(SSL_write);
+-    K_TLS_LOAD(SSL_get_error);
+-    K_TLS_LOAD(SSL_pending);
+-    K_TLS_LOAD(SSL_shutdown);
+-    K_TLS_LOAD(SSL_get0_param);
+-    K_TLS_LOAD(X509_VERIFY_PARAM_set1_host);
+-    K_TLS_LOAD(X509_VERIFY_PARAM_set1_ip_asc);
+-    K_TLS_LOAD(ERR_get_error);
+-    K_TLS_LOAD(ERR_error_string_n);
+-    K_TLS_LOAD(ERR_clear_error);
++#define K_TLS_LOAD(fn) g_k_tls.fn = k_tls_sym(S, C, #fn);
++    K_TLS_SYMBOLS(K_TLS_LOAD)
+ #undef K_TLS_LOAD
+     g_k_tls.ok = (g_k_tls.TLS_client_method && g_k_tls.TLS_server_method &&
+                   g_k_tls.SSL_CTX_new && g_k_tls.SSL_CTX_free && g_k_tls.SSL_new &&
+@@ -13814,6 +13839,8 @@
+     pthread_mutex_unlock(&g_k_tls_mu);
+     return ok;
+ }
++#endif
++#undef K_TLS_SYMBOLS
+ 
+ typedef struct {
+     void *ctx;

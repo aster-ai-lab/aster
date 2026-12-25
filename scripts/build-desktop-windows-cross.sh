@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cross-build NSIS on macOS with cargo-xwin. Both clients share the same ACP.
+# Cross-build NSIS on macOS with cargo-xwin. The public pair and both clients share the same ACP.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -21,10 +21,14 @@ case "$arch" in
   *) echo "Unsupported Windows architecture: $arch" >&2; exit 2 ;;
 esac
 export CARGO_TARGET_DIR="$cache"
-release="$cache/$target/release"
-acp="$release/aster-acp.exe"
-if [[ $# -gt 1 ]]; then
-  echo "Usage: $0 [compile|package|all|installers]" >&2
+acp="$root/target/desktop-acp/win32-$arch/aster-acp.exe"
+desktop="$root/apps/desktop"
+if [[ $# == 3 && $2 == --k-pair ]]; then
+  [[ $arch == x64 && "$stage" != installers ]]
+  desktop="${ASTER_K_DESKTOP_SOURCE:-$desktop}"
+  acp="$(python3 scripts/build-desktop-acp.py win32-x64 --pair "$3")"
+elif [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [compile|package|all] [--k-pair DIRECTORY]" >&2
   exit 2
 fi
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/aster-win-cross.XXXXXX")"
@@ -59,21 +63,8 @@ NSI
   if command -v makensis >/dev/null && (cd "$tmp" && makensis -V1 probe.nsi >/dev/null 2>&1); then
     return
   fi
-  docker image inspect aster-makensis:local >/dev/null
-  export NSIS_ROOT="$root" NSIS_CACHE="$cache"
-  cat > "$tmp/makensis" <<'SHIM'
-#!/bin/bash
-exec docker run --rm --network none \
-  -v "$NSIS_ROOT/apps:$NSIS_ROOT/apps:ro" \
-  -v "$HOME/Library/Caches/tauri/NSIS:$HOME/Library/Caches/tauri/NSIS:ro" \
-  -v "$NSIS_CACHE:$NSIS_CACHE" -w "$PWD" aster-makensis:local "$@"
-SHIM
-  chmod +x "$tmp/makensis"
-  export PATH="$tmp:$PATH"
-}
-
-build_companion() {
-  cargo xwin build --locked --release -p aster-acp --bin aster-acp --target "$target"
+  echo "A working native makensis with StrFunc.nsh is required" >&2
+  return 1
 }
 
 compile() {
@@ -89,7 +80,11 @@ compile() {
       bun install --no-save --filter @aster-ai-lab/office
       (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
     fi
-    pnpm --dir "$repo/apps/web" build
+    if [[ "$name" == Aster && "$repo" != "$root/apps/desktop" ]]; then
+      (cd "$repo/apps/web" && npm run build)
+    else
+      pnpm --dir "$repo/apps/web" build
+    fi
   fi
   test -s "$repo/apps/web/dist/index.html"
   python3 - "$acp" "$engine/asterdive.exe" > "$tmp/config.json" <<'PY'
@@ -114,7 +109,7 @@ package() {
   7zz x -y "-o$unpack" "$installer" >/dev/null
   python3 scripts/check-desktop-windows-cross.py "$target" "$repo" "$unpack" "$acp" "$engine/asterdive.exe" "$app_dir/$name.exe"
   if [[ $name == Aster ]]; then
-    python3 scripts/check_desktop_office.py "$unpack/Aster.exe"
+    python3 scripts/check_desktop_office.py "$unpack/Aster.exe" "$repo/apps/web/dist"
   fi
   local out="${K_DESKTOP_DIST:-$root/dist/win32-$arch}"
   local file="$name-$version-windows-$arch-setup.exe"
@@ -127,7 +122,7 @@ client() (
   name=$1
   case "$name" in
     Aster)
-      repo="$root/apps/desktop"
+      repo="$desktop"
       engine_script=scripts/prepare_desktop_engine.py
       ;;
     ToWork)
@@ -147,7 +142,7 @@ client() (
 
 case "$stage" in
   installers)
-    build_companion
+    python3 scripts/build-desktop-acp.py "win32-$arch"
     ensure_makensis
     client Aster
     client ToWork
@@ -155,7 +150,9 @@ case "$stage" in
   compile|package|all)
     if [[ "$stage" != package ]]; then
       ensure_makensis
-      build_companion
+      if [[ $# -lt 2 ]]; then python3 scripts/build-desktop-acp.py "win32-$arch"; fi
+    elif [[ $# -lt 2 ]]; then
+      python3 scripts/build-desktop-acp.py "win32-$arch" --verify
     fi
     client Aster
     ;;

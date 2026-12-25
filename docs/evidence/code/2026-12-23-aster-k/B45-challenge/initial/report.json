@@ -1,0 +1,39 @@
+{
+  "schema": "aster.k.search-challenge.v1",
+  "offline": true,
+  "release_eligible": false,
+  "sources": {
+    "scripts/kact/search_challenge_ab.py": "8f0f83e285ba3635b553effe75b1db8f7d7275b9b9462e60133846a2b5c21e4c",
+    "k/verification/search_challenge/main.k": "2331cbb94dc775210de7049f2719b5487fa1874978be733c1ee181055f0e2882",
+    "k/verification/search_challenge/reference.rs": "b26399d5fd5ba3f1f1ba8da155e20df9ca17d5908c89eb4bc1651702cec908a2",
+    "k/k.lock": "9d063b9e9bf5ee16c219f9e2cb61327fd894115dbd91161c30397d5dbd459840",
+    "k/packages/aster_web/aster_web.k": "5818a8d6ccb217daab71eea176520588637202164d78f0d2d27e8c0bf66dddd6",
+    "k/packages/aster_web/circuit.k": "3fd3ea4ca8a2be192dae3e85df0874597d452c16ea921ed719520fa26f0174df",
+    "k/packages/aster_web/download.k": "f72ef58e1c615f223e69a40e3cd1f9209ffa79d73fec9329d91e9de932510763",
+    "k/packages/aster_web/download_path.k": "8ded7d4959f7ceba95081601229f2b68cb9e8c5ba5659c3d64fab423903dd7fe",
+    "k/packages/aster_web/engine_run.k": "bd2199ab1c491de7a5467b5de4fab56e40fc9fccb3581d7ebd03d563de9b9352",
+    "k/packages/aster_web/fetch.k": "d76b81674d6f59fae77a549d3e7a09105a323eaa36c68cb5bfd5dcdbb9ef1afd",
+    "k/packages/aster_web/markup.k": "4dad41ce76d80cd04a2c81e66893d1360cf99891e73cca1b6d15bc0afd4535af",
+    "k/packages/aster_web/pinned_posix.k": "16d8b2e07c5ce6c747ccc418112b8b5f7cfa27a73785419c5fc6181d5d3d3ac9",
+    "k/packages/aster_web/pinned_windows.k": "ab677e40eb81b331b09ba59646a869fe70d49bd934598c95ed9e0de61cf31395",
+    "k/packages/aster_web/proxy.k": "dba5bf090220ff7f9cc1cc508e754beb06b7ebbbed95d62419e3c542d6aba502",
+    "k/packages/aster_web/resolve.k": "d0f8ff018be70d463421890fba6ca2e910e6a88390bf99ce1799394379fc3cfe",
+    "k/packages/aster_web/result_html.k": "7795b36cd38ba505825e56a1691b7c86a42f302ae542333d58fcf7900216a1b3",
+    "k/packages/aster_web/retry.k": "42ca08f135ec43ef7f66386ab0aede35ed1c3b772a3997d9676355a69a9100ea",
+    "k/packages/aster_web/search.k": "0d4077a1a6ef6cd1fa5d079d209c6ead0f5cdaa64d899e5bd213f8e3bd46a846",
+    "k/packages/aster_web/socks_windows.k": "3c0df5615f06eaae764c56e916a76f8729cea4fea5ab36f543378522fff0b066",
+    "k/packages/aster_web/window.k": "4782a34a8f59ed396e3b3b4eac3a983be1e27a663f129a483e836bfa3ae8a9b3"
+  },
+  "build": {
+    "library": "d91c7a58ee3aee3e0db8052fa7e2e01bd662ba764473262224f829fad2bf5d7c",
+    "compiler": "3daaba65b1482e1269e8e7dc02444fdd99e842b5f2f94c8eeab2de9ab23c8bf3",
+    "anchor": "d91c7a58ee3aee3e0db8052fa7e2e01bd662ba764473262224f829fad2bf5d7c"
+  },
+  "arms": {
+    "A": "6250b2987db15316324218a87b697941054b73e1471eef938c24dcc431097fc8",
+    "B": "968a49bfa0d9a303dbfdc41ad8e047be294ed1470cd59a6d58533bc1715507f6"
+  },
+  "trials": "6c7349b89c7022a0f9216200174f5db05d15d17661104295ae6e598db2390980",
+  "total": 380,
+  "matched": 378
+}

@@ -125,6 +125,15 @@ impl AgentView {
     ) -> Self {
         let mut agent = Self::new(session, scrollback);
         agent.post_turn_plan_review = app.post_turn_plan_review;
+        // On resume, a slash command can be submitted before the first UI tick.
+        if app.is_aster && agent.session.loading_replay {
+            agent.prompt.sync_acp_commands(
+                &agent.session.available_commands,
+                agent.session.available_tools.as_ref(),
+                &agent.session.models,
+            );
+            agent.acp_synced_generation = agent.session.available_commands_generation;
+        }
         agent
     }
     /// Create a new agent view with default UI state.

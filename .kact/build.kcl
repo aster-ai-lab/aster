@@ -1,0 +1,32 @@
+# Declarative kact local cross-platform build configuration for Aster Desktop.
+# Routes darwin-arm64 (native) and win32-x64 (cargo-xwin + makensis) onto the local Apple Silicon host
+# under kact's 32 GiB RAM wave budget guard.
+
+host {
+    ram_limit_gb = 32
+    reserve_host_gb = 2
+    max_guest_ram_gb = 13
+    max_parallel_vms = 2
+    max_parallel_native = 1
+    swap_pause_gb = 12
+    min_free_disk_gb = 30
+}
+
+project "aster" {
+    repo = "aster-ai-lab/aster"
+    workflow = ".github/workflows/cross-build.yml"
+    version_source = "apps/desktop/apps/desktop/src-tauri/tauri.conf.json"
+    targets = ["darwin-arm64", "win32-x64"]
+}
+
+cross_route "win32-x64" {
+    compile_runner = "macos-local"
+    verify_runner = "macos-local"
+    artifact_glob = "dist/win32-x64/*"
+}
+
+release {
+    channel = "stable"
+    require_macos_signed = true
+    two_phase_feed_barrier = true
+}

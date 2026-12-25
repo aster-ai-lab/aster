@@ -10,7 +10,7 @@ publish = false
 
 [lib]
 name = "aster_core"
-path = "src/lib.rs"
+path = "../../rust-reference/core/src/lib.rs"
 
 [[example]]
 name = "durable_memory_semantic_refresh_benchmark"

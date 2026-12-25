@@ -1,0 +1,1162 @@
+{
+  "A": {
+    "n": 4,
+    "passed": 3,
+    "pass_rate": 0.75,
+    "session_meter_checks": 0,
+    "failures": {
+      "web_engine_g": "web_provider_unavailable"
+    },
+    "http": {
+      "200": 12
+    },
+    "calls": 12,
+    "confirmed_calls": 12,
+    "cache_splits": 12,
+    "token_ledger": {
+      "calls": 12,
+      "measured": {
+        "uncached_input": 5944,
+        "cached_input": 49902,
+        "output": 1186
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 57032,
+      "complete_totals": true
+    },
+    "strict_usage": {
+      "counted": {
+        "uncached_input": 5944,
+        "cached_input": 49902,
+        "output": 1186
+      },
+      "missing_requests": 0
+    },
+    "metered_stream": {
+      "calls": 8,
+      "measured": {
+        "uncached_input": 4892,
+        "cached_input": 48878,
+        "output": 698
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 54468,
+      "complete_totals": true
+    },
+    "metered_auxiliary": {
+      "calls": 4,
+      "measured": {
+        "uncached_input": 1052,
+        "cached_input": 1024,
+        "output": 488
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 2564,
+      "complete_totals": true
+    },
+    "tools": {
+      "web_search": 4
+    },
+    "tool_states": {
+      "failed": 1,
+      "completed": 3
+    },
+    "successful_cases_per_second": 0.06182307468365493,
+    "per_case": {
+      "ms": {
+        "n": 4,
+        "min": 6287.36,
+        "max": 24976.648,
+        "mean": 12131.39275,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "processes": {
+        "n": 4,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "calls": {
+        "n": 4,
+        "min": 3,
+        "max": 3,
+        "mean": 3.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "confirmed_responses": {
+        "n": 4,
+        "min": 3,
+        "max": 3,
+        "mean": 3.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "bad_http": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "stream_calls": {
+        "n": 4,
+        "min": 2,
+        "max": 2,
+        "mean": 2.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "live_turns": {
+        "n": 4,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "tools": {
+        "n": 4,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "completed_tools": {
+        "n": 4,
+        "min": 0,
+        "max": 1,
+        "mean": 0.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "failed_tools": {
+        "n": 4,
+        "min": 0,
+        "max": 1,
+        "mean": 0.25,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "uncached_input": {
+        "n": 4,
+        "min": 947,
+        "max": 2637,
+        "mean": 1486.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cached_input": {
+        "n": 4,
+        "min": 11129,
+        "max": 12926,
+        "mean": 12475.5,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "output": {
+        "n": 4,
+        "min": 244,
+        "max": 365,
+        "mean": 296.5,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "unsplit_input": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "observed_tokens": {
+        "n": 4,
+        "min": 14052,
+        "max": 14491,
+        "mean": 14258.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "missing_input": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "missing_output": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cpu_ms": {
+        "n": 4,
+        "min": 627.481,
+        "max": 9188.603,
+        "mean": 3576.7547499999996,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cpu_user_ms": {
+        "n": 4,
+        "min": 484.967,
+        "max": 8693.743,
+        "mean": 3280.5735,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cpu_system_ms": {
+        "n": 4,
+        "min": 142.514,
+        "max": 494.86,
+        "mean": 296.18125,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "peak_rss_bytes": {
+        "n": 4,
+        "min": 91684864,
+        "max": 215252992,
+        "mean": 147910656.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "input_bytes": {
+        "n": 4,
+        "min": 894,
+        "max": 918,
+        "mean": 907.5,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "output_bytes": {
+        "n": 4,
+        "min": 39070,
+        "max": 42680,
+        "mean": 40672.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "approvals": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "denied": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "shutdown_ms": {
+        "n": 4,
+        "min": 1178.926,
+        "max": 1868.721,
+        "mean": 1564.522,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "voluntary_switches": {
+        "n": 4,
+        "min": 229,
+        "max": 582,
+        "mean": 389.5,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "involuntary_switches": {
+        "n": 4,
+        "min": 3671,
+        "max": 37906,
+        "mean": 15118.5,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "ttft_ms": {
+        "n": 4,
+        "min": 4442.98,
+        "max": 22930.903,
+        "mean": 10143.43125,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      }
+    },
+    "per_request": {
+      "first_byte_ms": {
+        "n": 12,
+        "min": 788.975,
+        "max": 1814.745,
+        "mean": 1161.8307499999999,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "headers_ms": {
+        "n": 12,
+        "min": 788.856,
+        "max": 1814.587,
+        "mean": 1161.5066666666667,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "model_ms": {
+        "n": 12,
+        "min": 924.63,
+        "max": 1814.936,
+        "mean": 1390.46575,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "bytes": {
+        "n": 12,
+        "min": 2038,
+        "max": 31709,
+        "mean": 20538.416666666668,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "response_bytes": {
+        "n": 12,
+        "min": 673,
+        "max": 3623,
+        "mean": 1971.8333333333333,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      }
+    }
+  },
+  "B": {
+    "n": 4,
+    "passed": 3,
+    "pass_rate": 0.75,
+    "session_meter_checks": 0,
+    "failures": {
+      "web_engine_g": "web_provider_unavailable"
+    },
+    "http": {
+      "200": 12
+    },
+    "calls": 12,
+    "confirmed_calls": 12,
+    "cache_splits": 12,
+    "token_ledger": {
+      "calls": 12,
+      "measured": {
+        "uncached_input": 2507,
+        "cached_input": 34863,
+        "output": 1053
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 38423,
+      "complete_totals": true
+    },
+    "strict_usage": {
+      "counted": {
+        "uncached_input": 2507,
+        "cached_input": 34863,
+        "output": 1053
+      },
+      "missing_requests": 0
+    },
+    "metered_stream": {
+      "calls": 8,
+      "measured": {
+        "uncached_input": 1935,
+        "cached_input": 33839,
+        "output": 780
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 36554,
+      "complete_totals": true
+    },
+    "metered_auxiliary": {
+      "calls": 4,
+      "measured": {
+        "uncached_input": 572,
+        "cached_input": 1024,
+        "output": 273
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 1869,
+      "complete_totals": true
+    },
+    "tools": {
+      "web_search": 4
+    },
+    "tool_states": {
+      "failed": 1,
+      "completed": 3
+    },
+    "successful_cases_per_second": 0.10263189575582558,
+    "per_case": {
+      "ms": {
+        "n": 4,
+        "min": 5665.496,
+        "max": 8840.56,
+        "mean": 7307.66975,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "processes": {
+        "n": 4,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "calls": {
+        "n": 4,
+        "min": 3,
+        "max": 3,
+        "mean": 3.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "confirmed_responses": {
+        "n": 4,
+        "min": 3,
+        "max": 3,
+        "mean": 3.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "bad_http": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "stream_calls": {
+        "n": 4,
+        "min": 2,
+        "max": 2,
+        "mean": 2.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "live_turns": {
+        "n": 4,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "tools": {
+        "n": 4,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "completed_tools": {
+        "n": 4,
+        "min": 0,
+        "max": 1,
+        "mean": 0.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "failed_tools": {
+        "n": 4,
+        "min": 0,
+        "max": 1,
+        "mean": 0.25,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "uncached_input": {
+        "n": 4,
+        "min": 557,
+        "max": 709,
+        "mean": 626.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cached_input": {
+        "n": 4,
+        "min": 8715,
+        "max": 8717,
+        "mean": 8715.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "output": {
+        "n": 4,
+        "min": 229,
+        "max": 292,
+        "mean": 263.25,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "unsplit_input": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "observed_tokens": {
+        "n": 4,
+        "min": 9564,
+        "max": 9679,
+        "mean": 9605.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "missing_input": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "missing_output": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cpu_ms": {
+        "n": 4,
+        "min": 267.56,
+        "max": 3454.663,
+        "mean": 1225.7255,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cpu_user_ms": {
+        "n": 4,
+        "min": 189.057,
+        "max": 3238.259,
+        "mean": 1098.41575,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "cpu_system_ms": {
+        "n": 4,
+        "min": 78.503,
+        "max": 216.404,
+        "mean": 127.30975000000001,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "peak_rss_bytes": {
+        "n": 4,
+        "min": 78626816,
+        "max": 189808640,
+        "mean": 111628288.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "input_bytes": {
+        "n": 4,
+        "min": 894,
+        "max": 918,
+        "mean": 907.5,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "output_bytes": {
+        "n": 4,
+        "min": 27509,
+        "max": 28628,
+        "mean": 28050.25,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "approvals": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "denied": {
+        "n": 4,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "shutdown_ms": {
+        "n": 4,
+        "min": 1033.708,
+        "max": 1239.859,
+        "mean": 1113.8015,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "voluntary_switches": {
+        "n": 4,
+        "min": 198,
+        "max": 352,
+        "mean": 263.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "involuntary_switches": {
+        "n": 4,
+        "min": 1261,
+        "max": 14910,
+        "mean": 5738.75,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "ttft_ms": {
+        "n": 4,
+        "min": 4271.113,
+        "max": 7179.685,
+        "mean": 5848.238,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      }
+    },
+    "per_request": {
+      "first_byte_ms": {
+        "n": 12,
+        "min": 773.499,
+        "max": 1208.953,
+        "mean": 929.7350833333334,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "headers_ms": {
+        "n": 12,
+        "min": 773.319,
+        "max": 1208.822,
+        "mean": 929.57225,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "model_ms": {
+        "n": 12,
+        "min": 921.632,
+        "max": 1688.182,
+        "mean": 1200.0964166666665,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "bytes": {
+        "n": 12,
+        "min": 1586,
+        "max": 20476,
+        "mean": 13713.416666666666,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "response_bytes": {
+        "n": 12,
+        "min": 604,
+        "max": 3830,
+        "mean": 1994.1666666666667,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      }
+    }
+  },
+  "schema": "aster.k.capability-compare.v1",
+  "model": "kimi-03/k3.2-flash",
+  "arms": {
+    "A": {
+      "sha256": "23f0b9cdfec21f5531bf284ba65abaf8a01d353bf412a78b300728a779aac864",
+      "build": "aster-cli-pair-v1:7ca818dbdf1b23349fb7e2214ca70f8f960b03ed:aarch64-apple-darwin"
+    },
+    "B": {
+      "sha256": "fce190c28c160ba2a680580bf372c97662c0021dca6a2ebabe474b00c18052bb",
+      "build": "aster-k-candidate-v1:f833d56d5a53fe8eea896b15ea613f5cbf83efb7ba893e6e411b43ef7da2b36e:darwin-arm64"
+    }
+  },
+  "input_seal": "3a392e5555e7b8abddda58a48da09b32f3c956e68fc0cba8c6fb454e9fbae607",
+  "cases": 4,
+  "counts": {
+    "both_fail": 1,
+    "both_pass": 3
+  },
+  "suite_sha256": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+  "meter_sha256": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "differing_approvals": [],
+  "differing_tool_multiset": [],
+  "paired_B_minus_A": {
+    "ms": {
+      "n": 4,
+      "min": -17613.335,
+      "max": 447.1350000000002,
+      "mean": -4823.723,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "processes": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "calls": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "confirmed_responses": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "bad_http": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "stream_calls": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "live_turns": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "tools": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "completed_tools": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "failed_tools": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "uncached_input": {
+      "n": 4,
+      "min": -2080,
+      "max": -327,
+      "mean": -859.25,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "cached_input": {
+      "n": 4,
+      "min": -4209,
+      "max": -2414,
+      "mean": -3759.75,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "output": {
+      "n": 4,
+      "min": -87,
+      "max": 6,
+      "mean": -33.25,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "unsplit_input": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "observed_tokens": {
+      "n": 4,
+      "min": -4918,
+      "max": -4488,
+      "mean": -4652.25,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "missing_input": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "missing_output": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "cpu_ms": {
+      "n": 4,
+      "min": -8346.783,
+      "max": -288.622,
+      "mean": -2351.0292499999996,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "cpu_user_ms": {
+      "n": 4,
+      "min": -7963.284000000001,
+      "max": -220.06500000000005,
+      "mean": -2182.1577500000003,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "cpu_system_ms": {
+      "n": 4,
+      "min": -383.499,
+      "max": -39.543000000000006,
+      "mean": -168.87150000000003,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "peak_rss_bytes": {
+      "n": 4,
+      "min": -94388224,
+      "max": -12238848,
+      "mean": -36282368.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "input_bytes": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "output_bytes": {
+      "n": 4,
+      "min": -15171,
+      "max": -11457,
+      "mean": -12622.5,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "approvals": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "denied": {
+      "n": 4,
+      "min": 0,
+      "max": 0,
+      "mean": 0.0,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "shutdown_ms": {
+      "n": 4,
+      "min": -835.0129999999999,
+      "max": -38.56600000000003,
+      "mean": -450.72049999999996,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "voluntary_switches": {
+      "n": 4,
+      "min": -304,
+      "max": -31,
+      "mean": -125.75,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "involuntary_switches": {
+      "n": 4,
+      "min": -33767,
+      "max": 1167,
+      "mean": -9379.75,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "ttft_ms": {
+      "n": 4,
+      "min": -17124.342999999997,
+      "max": 525.9680000000008,
+      "mean": -4295.193249999998,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    }
+  },
+  "strict_cost_bound": {
+    "upper_B_over_A": 0.887858347386172,
+    "status": "finite",
+    "ratios": {
+      "uncached_input": 0.42176985195154776,
+      "cached_input": 0.6986293134543705,
+      "output": 0.887858347386172
+    },
+    "assumption": "Shared nonnegative per-token prices by class, positive baseline bill. No fixed fees or tiers."
+  },
+  "relative_price_envelope": {
+    "upper_B_over_A": 0.887858347386172,
+    "status": "finite",
+    "split_uncertain": false,
+    "observed_usage_only": {
+      "upper_B_over_A": 0.887858347386172,
+      "status": "finite",
+      "ratios": {
+        "uncached_input": 0.42176985195154776,
+        "cached_input": 0.6986293134543705,
+        "output": 0.887858347386172
+      },
+      "assumption": "Shared nonnegative per-token prices by class, positive baseline bill. No fixed fees or tiers."
+    }
+  },
+  "artifacts": {
+    "capabilities.csv": "77feb140d82b3f46acbc63adf32d0d47a644cddf8237cdd7e31f7f9078bfe8e9",
+    "requests.csv": "25f70971f2761fc783fe821d337348e4e6e19779046d59ad7397813ca3e9ba8e"
+  },
+  "release_eligible": false,
+  "browser": {
+    "sha256": "44f1a90efc45e9d114619b00ea3b4ad48b6eef93be7ea89aa19277e12b926783",
+    "archive_sha256": "56deed4634b9c77641ce31f3802b9bb3f32c6d7f28073f73901540429a29864b",
+    "trials": [
+      {
+        "case": "web_engine_g",
+        "arm": "A",
+        "approved_once": false,
+        "matched": true,
+        "success": false,
+        "result_count": 0,
+        "observed_url": false
+      },
+      {
+        "case": "web_engine_g",
+        "arm": "B",
+        "approved_once": false,
+        "matched": true,
+        "success": false,
+        "result_count": 0,
+        "observed_url": false
+      },
+      {
+        "case": "web_engine_baidu",
+        "arm": "B",
+        "approved_once": false,
+        "matched": true,
+        "success": true,
+        "result_count": 9,
+        "observed_url": true
+      },
+      {
+        "case": "web_engine_baidu",
+        "arm": "A",
+        "approved_once": false,
+        "matched": true,
+        "success": true,
+        "result_count": 8,
+        "observed_url": true
+      },
+      {
+        "case": "web_engine_bing_browser",
+        "arm": "A",
+        "approved_once": false,
+        "matched": true,
+        "success": true,
+        "result_count": 10,
+        "observed_url": true
+      },
+      {
+        "case": "web_engine_bing_browser",
+        "arm": "B",
+        "approved_once": false,
+        "matched": true,
+        "success": true,
+        "result_count": 10,
+        "observed_url": true
+      },
+      {
+        "case": "web_engine_brave_browser",
+        "arm": "B",
+        "approved_once": false,
+        "matched": true,
+        "success": true,
+        "result_count": 1,
+        "observed_url": true
+      },
+      {
+        "case": "web_engine_brave_browser",
+        "arm": "A",
+        "approved_once": false,
+        "matched": true,
+        "success": true,
+        "result_count": 1,
+        "observed_url": true
+      }
+    ],
+    "consent": "explicit_host_no_download"
+  }
+}

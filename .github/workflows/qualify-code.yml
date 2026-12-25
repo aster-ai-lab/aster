@@ -13,6 +13,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  k-native:
+    name: K ACP native transport (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Exercise a real K session
+        if: runner.os != 'Windows'
+        run: python3 scripts/kact/candidate.py smoke
+      - name: Verify K transport and Windows job cleanup
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/kact/candidate.py smoke
+          python scripts/kact/windows_contracts.py
+
+  k-proof:
+    name: K native tests and bounded proofs
+    runs-on: macos-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check frozen obligations and all TLC models
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install z3
+          export ASTER_TLA_JAR="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$ASTER_TLA_JAR"
+          python3 scripts/kact/formal.py --output target/k-qualification-formal
+      - name: Compile and run all declared K unit tests
+        run: python3 scripts/kact/unit.py --output target/k-qualification-unit
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k-qualification
+          path: |
+            target/k-qualification-formal/report.json
+            target/k-qualification-unit/*.json
+          if-no-files-found: error
+
   test:
     name: Core/ACP tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -60,6 +105,8 @@ jobs:
         run: |
           cargo test --locked -p aster-effect
           cargo test --locked -p aster-core --lib convergence -- --test-threads=1
+          cargo test --locked -p aster-core --lib -- llm::anthropic::forced_tool_tests session_title_runtime::tests --test-threads=1
+          cargo test --locked -p aster-acp --test unattended_resilience_e2e kimi_thinking
           cargo test --locked -p aster-core --lib -- tool_history_tests batch_history_tests verification_metadata_tests compaction::tests compaction_budget_tests compaction_carry agent_api::tests::compact tools::artifact_view:: tools::builtin::search:: tools::builtin::grep:: tools::builtin::web_fetch:: truncated_completion_preserves prompts::tests final_delivery confirmation_snapshot completion_attestor --test-threads=1
       - name: Test native host execution
         shell: bash
@@ -141,6 +188,8 @@ jobs:
         run: |
           cargo test --locked -p aster-effect
           cargo test --locked -p aster-core --lib convergence -- --test-threads=1
+          cargo test --locked -p aster-core --lib -- llm::anthropic::forced_tool_tests session_title_runtime::tests --test-threads=1
+          cargo test --locked -p aster-acp --test unattended_resilience_e2e kimi_thinking
           cargo test --locked -p aster-core --lib -- tool_history_tests batch_history_tests verification_metadata_tests compaction::tests compaction_budget_tests compaction_carry agent_api::tests::compact tools::artifact_view:: tools::builtin::search:: tools::builtin::grep:: tools::builtin::web_fetch:: truncated_completion_preserves prompts::tests final_delivery confirmation_snapshot completion_attestor --test-threads=1
           cargo test --locked -p aster-acp --lib permission_denial_closes_each_tool_row_once -- --test-threads=1
           cargo test --locked -p aster-acp --test unattended_e2e convergence -- --test-threads=1

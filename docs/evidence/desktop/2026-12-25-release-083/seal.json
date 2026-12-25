@@ -1,0 +1,116 @@
+{
+  "release_eligible": false,
+  "version": "0.8.3",
+  "apple": {
+    "Aster-0.8.3-macos-arm64.zip": {
+      "id": "c81c1b6e-3012-437d-ac67-af496f2e7d00",
+      "status": "Accepted",
+      "submitted_sha256": "5a372fd6cb50ff7651cb06d12f61d1888ec60fa8a41508b35f14e3003b26d735",
+      "upload_time": "2026-12-25T14:11:35.893Z",
+      "ticket_entries": 6
+    },
+    "Aster-0.8.3-macos-arm64.dmg": {
+      "id": "1983426b-899f-45ae-b22b-f5278afc8022",
+      "status": "Accepted",
+      "submitted_sha256": "22aedc79831131299f93b9898412c126ae870133869b5963d59e890b18515837",
+      "upload_time": "2026-12-25T14:18:16.047Z",
+      "ticket_entries": 7
+    },
+    "Aster-0.8.3-macos-x64.zip": {
+      "id": "3b0e35f6-136e-4b72-ad18-adbb6524318f",
+      "status": "Accepted",
+      "submitted_sha256": "88ac3537b91d20b878770d249cdbc8e7b954bc61c60e817067da670f2b914368",
+      "upload_time": "2026-12-25T14:16:19.554Z",
+      "ticket_entries": 6
+    },
+    "Aster-0.8.3-macos-x64.dmg": {
+      "id": "02431579-e2c8-4942-80c6-68a0ba6e5c74",
+      "status": "Accepted",
+      "submitted_sha256": "62c779af6b06f172047a50e9130cf13095ee0a159de9eeb9a5ae1a824e1f6d32",
+      "upload_time": "2026-12-25T14:22:30.088Z",
+      "ticket_entries": 7
+    },
+    "ToWork-0.8.3-macos-arm64.zip": {
+      "id": "883c2448-a2c4-43cc-a48b-dce6b6cddc30",
+      "status": "Accepted",
+      "submitted_sha256": "6bf078533fe10bfa6e1a254dc76851c810f0dad65b7c355dc2e9fad080dfb1d3",
+      "upload_time": "2026-12-25T14:10:50.968Z",
+      "ticket_entries": 6
+    },
+    "ToWork-0.8.3-macos-arm64.dmg": {
+      "id": "6145175a-bdd9-4497-ac89-df842291a514",
+      "status": "Accepted",
+      "submitted_sha256": "157b58dbdc1afe1514769d5b3f260d384db4a877cfa5eb4cc60b4e33cbccccc7",
+      "upload_time": "2026-12-25T14:13:55.697Z",
+      "ticket_entries": 7
+    },
+    "ToWork-0.8.3-macos-x64.zip": {
+      "id": "574afa2e-62a2-4b0e-8b1f-3a000917d16c",
+      "status": "Accepted",
+      "submitted_sha256": "710682428905003e205cb983f0db5090a7bd7ea49b9c92d15ee11ca060197428",
+      "upload_time": "2026-12-25T14:12:21.382Z",
+      "ticket_entries": 6
+    },
+    "ToWork-0.8.3-macos-x64.dmg": {
+      "id": "04ac2828-5344-42e2-8246-213cd257e38c",
+      "status": "Accepted",
+      "submitted_sha256": "0b47385a627be9f8ab558d6ac2c37d648486d87dc2d749ed9dd05d31a0dae06a",
+      "upload_time": "2026-12-25T14:15:06.816Z",
+      "ticket_entries": 7
+    }
+  },
+  "Aster": {
+    "receipt": "bde44c16d63719bcaeac36f6a52cc1c432c1b51e234b6f8ec3f2888579fb6203",
+    "files": {
+      "Aster-0.8.3-linux-arm64.deb": "3a1f903eafc5c3e434858265b50440c1005a88e59f26e69ff275210301744e8e",
+      "Aster-0.8.3-linux-arm64.deb.sha256": "c2b82908bf709ed5918a9b2c3da0a7879150a00cf710764f88f651de14b4825b",
+      "Aster-0.8.3-linux-arm64.deb.sig": "85bb9122fa4dbecee9a598b90819f2f345514adb9da8860a85fe7881ab601c18",
+      "Aster-0.8.3-linux-x64.deb": "4c1e6d064c2b0a94872d402fa3eacdcbff74ccd5fb7645163d9b0e1d4f92858e",
+      "Aster-0.8.3-linux-x64.deb.sha256": "01105630819f69acf375106c0868cfd126cff9eccf70f35ba36cb7c5cc8aafd2",
+      "Aster-0.8.3-linux-x64.deb.sig": "80d9c557278d9a44e4691a9aaa5c5994eeb575f748dc1011e078fc9b47eaf188",
+      "Aster-0.8.3-macos-arm64.app.tar.gz": "275a0a2e4798c3510713cc89b76cb63e0b72802152e2d693dcb5e7cdc8eab3c4",
+      "Aster-0.8.3-macos-arm64.app.tar.gz.sig": "7ca5afcde2276915a75467c91fcd2acf82928347161a493447e793c7fe9f448a",
+      "Aster-0.8.3-macos-arm64.dmg": "b349892a7ec7120e9540706e5cdb355afa52db388c8efdf6e3d8eac433f4d206",
+      "Aster-0.8.3-macos-arm64.dmg.sha256": "97e9644eb2e7446567ee7bda2a35d51b4149d1c7c8ddd232e58f872740aa3026",
+      "Aster-0.8.3-macos-x64.app.tar.gz": "c1855658592f42a97f6536c99ffb94d220784a28efd58a01e04777652d39cb21",
+      "Aster-0.8.3-macos-x64.app.tar.gz.sig": "f1f852f7fd888b3bc7973f1173a3ba9d6aff05ab6449b3b51022e2644be717ff",
+      "Aster-0.8.3-macos-x64.dmg": "41babf40355db561d815a7502163703bf8c5841107903910bea44269660f2927",
+      "Aster-0.8.3-macos-x64.dmg.sha256": "fb1a14011aaf05573e0d8054a2960c2c0acdca4c4693d4f6c88ede98f35fe9df",
+      "Aster-0.8.3-windows-arm64-setup.exe": "a2140b69e16ab1eb3d3085472c19c3c8a12b48a56d413e4a6657dfcc1aa1be23",
+      "Aster-0.8.3-windows-arm64-setup.exe.sha256": "2f5e144dd9713f6a5ccda2ed4b5580cdb48c4e2b80db956024142a64545dc442",
+      "Aster-0.8.3-windows-arm64-setup.exe.sig": "19d767987c8ec2858cdebd71d0e803f97116230326e7db677285f5fb422c04b9",
+      "Aster-0.8.3-windows-x64-setup.exe": "514f6353d261e4d506f8a7eb7a80e08bad83e797f6cbd8588b209a10343dab4f",
+      "Aster-0.8.3-windows-x64-setup.exe.sha256": "2ad66f2d4859340774cdae6df625e756adaab0f27f247fd49dc01536d6d73dd7",
+      "Aster-0.8.3-windows-x64-setup.exe.sig": "13ce929495db0e471a64a1467a2deea969646fcfdd6bc0401517cbb9b6c6619c",
+      "latest.json": "68132f75f91b0debc59c25edf4677030284e8961f3084d187592366d2de3cdad"
+    },
+    "notes_sha256": "96efe3f452538e663dc8a38b6e06567a47f37c389bf0e615b7bc2811406ab8dd"
+  },
+  "ToWork": {
+    "receipt": "9a78d35e27444254e422efd597ca1f1427b82b7988b1a99b5ca468a41d57d0c7",
+    "files": {
+      "ToWork-0.8.3-linux-arm64.deb": "e1aa21ab0a1bdc91e4ff8022e8ee445bfb79b2df974f51f974c32e374350bdde",
+      "ToWork-0.8.3-linux-arm64.deb.sha256": "90e99a2c8569986d303f6fcdbfffb0cce9a7ec852f3832f8ba31a3ddbf6534f6",
+      "ToWork-0.8.3-linux-arm64.deb.sig": "6d8a7632f76991c4f3f7c0cf7eff541e22c79680ba70a9ad0b776de59179e3f2",
+      "ToWork-0.8.3-linux-x64.deb": "3857a81612ab7f8ae6c301cd900dd3618d99a06f705541f6e9403fca0fd595ee",
+      "ToWork-0.8.3-linux-x64.deb.sha256": "bec75f00ac4bd6d1ee0359ddf20fca12ffe0bc41e7d8456c9a337b315885c44a",
+      "ToWork-0.8.3-linux-x64.deb.sig": "5237174db7ee12b199425382565a7f4106b2667de99dfb6a85657303e9e9b6fa",
+      "ToWork-0.8.3-macos-arm64.app.tar.gz": "bbe5cf6bd828bed0fe2ac3646f9127c95738f7ff7cefbcdf4dea0f0c30d6e621",
+      "ToWork-0.8.3-macos-arm64.app.tar.gz.sig": "3a650cf219bfa1a91304d58ae1f7f3705fe94d0bd9ce8d5128724f8dfb8cd8b6",
+      "ToWork-0.8.3-macos-arm64.dmg": "9bd37d8040af0f6512b6947538da6be751b62b7a63a268c2b4e42ebc0a5bcf9a",
+      "ToWork-0.8.3-macos-arm64.dmg.sha256": "e65f450cc4a509b88101ea8bded7a915f9439a1759b043cad2a3b5d494efbc2d",
+      "ToWork-0.8.3-macos-x64.app.tar.gz": "d65eeea26ef26cf3785d3be14dac7c1f60e9ac49a08479d9079535f92f4016d2",
+      "ToWork-0.8.3-macos-x64.app.tar.gz.sig": "e2ec3ac46c930a6521a8714677ab289a22f09966bcd4a3fb989de3029be72b0a",
+      "ToWork-0.8.3-macos-x64.dmg": "fb3739bd853b95da81e49c74b3ddf60dfac4ba0d153d9dc383b64598220aa4e2",
+      "ToWork-0.8.3-macos-x64.dmg.sha256": "d39000c4c3b8ac29610f0e66e0ac1bf48daaf80efd3d391ca27292efb542a875",
+      "ToWork-0.8.3-windows-arm64-setup.exe": "e36b903ee956f58a4f12efbd255d1e2d52747a7bd6c5521415cb69e83c2cf647",
+      "ToWork-0.8.3-windows-arm64-setup.exe.sha256": "7ab4127947ed5cadaa916b8eb3d7c11ac0b8a5312979101d7fc6ceafa66f785e",
+      "ToWork-0.8.3-windows-arm64-setup.exe.sig": "d9f82262ab27c5b1ba5e6e8c3864901bf2b53cb9cecb8f8928e81ccf1bab49e4",
+      "ToWork-0.8.3-windows-x64-setup.exe": "3999bdd1f5b7d9d338f9e59a1e80adbd842faa748041a34cc6d7e7b9fc850a67",
+      "ToWork-0.8.3-windows-x64-setup.exe.sha256": "fdcc2f13021bb3d42a528644ae7f6d4c29574e8ea97c65f37e327be43d46034e",
+      "ToWork-0.8.3-windows-x64-setup.exe.sig": "5d7e1ce1926598f5ca05f1a1e66ab746e55d1caac08db70fd047a5066fc3f1a9",
+      "desktop-latest.json": "d4425d05507c8b8f5c06d2cd42d9990a255c964e05bc2828de925795e7b2f5c7"
+    },
+    "notes_sha256": "29ffa7dfb08c796103b760ac67ebaa90a4f6f3ea01732cc6ad8a6293c95df11e"
+  }
+}

@@ -2681,6 +2681,10 @@ pub enum TaskResult {
         /// `None` for synthetic/test constructions that don't need gating.
         prompt_id: Option<String>,
     },
+    PromptDuplicatePaused {
+        agent_id: AgentId,
+        prompt_id: String,
+    },
     PromptVerificationPending {
         agent_id: AgentId,
         message: String,

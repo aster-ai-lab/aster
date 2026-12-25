@@ -1,0 +1,53 @@
+{
+  "schema": "aster.k.live-features.v1",
+  "model": {
+    "provider": "kimi-03",
+    "id": "k3.2-flash",
+    "identifier": "kimi-03/k3.2-flash",
+    "source": "~/.aster/config.acl",
+    "endpoint_sha256": "f5acde8ba5d28ed325557d2d0afc837363987e8e599c77d9e38c1d0d2548050d",
+    "mechanism": "live_https_streaming_meter",
+    "request_body": "unaltered",
+    "tls_verification": true,
+    "provider_seeded": false
+  },
+  "suite_sha256": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+  "meter_sha256": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "requests_per_trial": 24,
+  "office_verifier_sha256": "d3313c46cc02634599d38c82e5bacdb98f00dcc027b128c94927cde0ebbb097c",
+  "mcp_fixture_sha256": "690007989f95d121ec0fc54c2a43ab16666fcf3cb725a474e28b01ab861b8945",
+  "arms": {
+    "A": {
+      "sha256": "b5c7a875472461d790aed6558b400cc310a4420aaf393c492a022279c250b764",
+      "build": "aster-cli-pair-v1:db6c81a3479bdcbd9760b0b3cbb607b400b57cbb:aarch64-apple-darwin"
+    },
+    "B": {
+      "sha256": "fce190c28c160ba2a680580bf372c97662c0021dca6a2ebabe474b00c18052bb",
+      "build": "aster-k-candidate-v1:f833d56d5a53fe8eea896b15ea613f5cbf83efb7ba893e6e411b43ef7da2b36e:darwin-arm64"
+    }
+  },
+  "publisher_sha256": null,
+  "cases": [
+    "web_engine_ddg",
+    "web_engine_brave",
+    "web_engine_360",
+    "web_engine_sogou"
+  ],
+  "release_eligible": false,
+  "fixture_sha256": null,
+  "sources": {
+    "live_features.py": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+    "kimi.py": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+    "office_checks.py": "d3313c46cc02634599d38c82e5bacdb98f00dcc027b128c94927cde0ebbb097c",
+    "mcp_peer.py": "690007989f95d121ec0fc54c2a43ab16666fcf3cb725a474e28b01ab861b8945",
+    "command_contracts.py": "545487543e5bcb4c81ca014b95a0d7e1c693ee81bd3862530123f05fe57c3b03",
+    "feature_report.py": "3dcd87012a5f5a168eb0b436e33ed74282724538c3cfad0038f999214ccb543d",
+    "review_contracts.py": "52cb74ea4ad2e212fd9a6643ad2ac05251e7b7be9395372797f42d503e643d0f",
+    "history_contracts.py": "fd240233463121e6edb21e9ace648b7cbc0703555ce194df8a3f2d5d0038c48a",
+    "worktree_contracts.py": "3b24b40474fb93c58c78b58543fb64397213821e630ec37aae0526c634717f7e",
+    "search_fixture.py": "dec43b773766779201c443d9e9d557d1475631b85e630f3733863e5c703db15c",
+    "paired_run.py": "f7cf862e67b57148f387c361e7626aa281f055b2c6a1fed67561a2a7a049baa5",
+    "paired_report.py": "9e39648fa2f186d1dacc5814f1f4ae7696cbc3adf4d42f1ea747272900df7209"
+  },
+  "session_meter_checks": []
+}

@@ -818,6 +818,31 @@ fn session_load_failed_clears_flag_no_fetches() {
     assert!(!expect_agent(&app, id).pending_extensions_fetch);
 }
 #[test]
+fn resumed_code_session_can_dispatch_advertised_goal_before_first_tick() {
+    for restore in [false, true] {
+        let mut app = test_app();
+        app.is_aster = true;
+        app.bootstrap_acp_commands = vec![acp::AvailableCommand::new(
+            "goal".to_string(),
+            "Set a goal".to_string(),
+        )];
+        if restore {
+            let app_cwd = app.cwd.to_str().unwrap().to_owned();
+            let _ = dispatch_load_session_with_restore(&mut app, "remote".into(), app_cwd);
+        } else {
+            dispatch(Action::LoadSession("local".into(), None, false), &mut app);
+        }
+        let agent = expect_agent(&app, AgentId(0));
+        let registry = agent.prompt.slash_controller.registry();
+        assert!(registry.get_for_dispatch("goal").is_some());
+        assert!(registry.get_for_dispatch("not-advertised").is_none());
+        assert_eq!(
+            agent.acp_synced_generation,
+            agent.session.available_commands_generation
+        );
+    }
+}
+#[test]
 fn load_session_seeds_available_commands_from_bootstrap() {
     let mut app = test_app();
     app.bootstrap_acp_commands = vec![acp::AvailableCommand::new(

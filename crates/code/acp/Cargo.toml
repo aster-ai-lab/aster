@@ -4,12 +4,15 @@ version = "9.5.1"
 edition = "2021"
 authors = ["Aster Team"]
 license = "MIT"
-description = "ACP stdio agent over aster-core for Aster desktop hosts"
+description = "ACP stdio agent over aster-core 9.5.1 for Aster desktop hosts"
 publish = false
+
+[lib]
+path = "../../rust-reference/acp/src/lib.rs"
 
 [[bin]]
 name = "aster-acp"
-path = "src/bin/aster-acp.rs"
+path = "../../rust-reference/acp/src/bin/aster-acp.rs"
 required-features = ["svg-png", "account-import"]
 
 [dependencies]

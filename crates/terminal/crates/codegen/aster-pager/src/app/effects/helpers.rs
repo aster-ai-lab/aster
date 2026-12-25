@@ -341,6 +341,12 @@ pub(super) fn prompt_response_result(
             prompt_id,
         };
     }
+    if let Err(error) = &result
+        && error_data_detail(error).as_deref().unwrap_or(&error.message)
+            == crate::app::error_display::DUPLICATE_STOP
+    {
+        return TaskResult::PromptDuplicatePaused { agent_id, prompt_id };
+    }
     let http_status = result.as_ref().err().and_then(http_status_from_error);
     TaskResult::PromptResponse {
         agent_id,

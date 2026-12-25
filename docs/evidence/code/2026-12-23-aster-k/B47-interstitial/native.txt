@@ -1,0 +1,13 @@
+running 10 tests
+test tests/search_interstitial_test.k::test_search_accepted_body_is_scoped_to_search ... ok (6980 ms)
+test tests/search_interstitial_test.k::test_search_accepted_challenge_worker_receipt ... ok (8451 ms)
+test tests/search_retry_test.k::test_retry_delay_header ... ok (7636 ms)
+test tests/search_retry_test.k::test_retry_date_header ... ok (7196 ms)
+test tests/search_retry_test.k::test_retry_scope_and_public_outcome ... ok (8270 ms)
+test tests/search_retry_test.k::test_retry_worker_delivery ... ok (10167 ms)
+test tests/search_challenge_test.k::test_search_challenge_after_first_card_rejects_stale_results ... ok (9489 ms)
+test tests/search_challenge_test.k::test_search_challenge_overrides_empty_text ... ok (9404 ms)
+test tests/search_challenge_test.k::test_search_challenge_status_opens_circuit ... ok (6694 ms)
+test tests/search_challenge_test.k::test_search_challenge_ignores_comments_and_script_text ... ok (8934 ms)
+
+test result: ok. 10 passed; 0 failed; 0 skipped; 0 filtered out (83229 ms)

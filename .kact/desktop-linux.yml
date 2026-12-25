@@ -9,7 +9,7 @@ jobs:
   linux-sysroot:
     runs-on: self-hosted
     steps:
-      - name: Resolve Debian system libraries for cross compilation
+      - name: Resolve signed Debian metadata in the selected Linux VM
         run: bash scripts/build-desktop-linux.sh sysroot "$DESKTOP_ARCH"
   linux-libraries:
     runs-on: self-hosted
@@ -34,5 +34,5 @@ jobs:
   linux-debs:
     runs-on: self-hosted
     steps:
-      - name: Package and verify both Debian installers
+      - name: Package and verify both installers in a matching Debian VM
         run: bash scripts/build-desktop-linux.sh debs "$DESKTOP_ARCH"

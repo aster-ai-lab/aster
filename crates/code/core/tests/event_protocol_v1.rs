@@ -567,6 +567,21 @@ fn representative_events() -> Vec<EventCase> {
             json!("session-1"),
         ),
         case(
+            "scope_tree_updated",
+            AgentEvent::ScopeTreeUpdated {
+                session_id: "session-1".into(),
+                snapshot: aster_core::fact_control::ScopeTreeSnapshot {
+                    schema: "aster.code.scope-tree-snapshot.v1".into(),
+                    active_scope_id: Some("s_1".into()),
+                    active_depth: 1,
+                    nodes: vec![],
+                    pressure: None,
+                },
+            },
+            "session_id",
+            json!("session-1"),
+        ),
+        case(
             "memory_stored",
             AgentEvent::MemoryStored {
                 memory_id: "memory-1".into(),

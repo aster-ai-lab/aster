@@ -819,6 +819,8 @@ pub struct AppView {
     /// Connected to `aster-acp` (`InitializeResponse.meta.asterCode`). When true, unsupported builtins are
     /// backend-unavailable (fully hidden) rather than tier-upsold.
     pub is_aster: bool,
+    /// Code exposes the local side-question handler only with explicit ACP support.
+    pub(crate) btw_available: bool,
     /// Whether the pager is connected via a leader (leader mode).
     /// The Agent Dashboard entry points (`/dashboard`, `Ctrl+\`, `aster dashboard`, the startup hook) are gated on this flag.
     /// They are only meaningful when a leader is coordinating a fleet of sessions.
@@ -1777,6 +1779,7 @@ impl AppView {
             backend_billed: false,
             tier_restricted_commands: Vec::new(),
             is_aster: false,
+            btw_available: false,
             leader_mode: false,
             credit_balance: None,
             auto_topup: None,
@@ -1901,6 +1904,7 @@ impl AppView {
         }
         ASTER_UNAVAILABLE_COMMANDS
             .iter()
+            .filter(|name| !self.btw_available || **name != "btw")
             .map(|n| (*n).to_string())
             .collect()
     }
@@ -3017,6 +3021,13 @@ impl AppView {
                     Some(agent) => {
                         let transcript_before = agent.active_subagent.clone();
                         let workflows_before = agent.show_workflows;
+                        if self.btw_available {
+                            agent
+                                .prompt
+                                .slash_controller
+                                .registry_mut()
+                                .set_btw_menu_visible(agent.session.state.is_turn_running());
+                        }
                         let outcome = if self.screen_mode.is_minimal() {
                             agent.handle_minimal_input(ev, &self.registry)
                         } else if prompt_paging {

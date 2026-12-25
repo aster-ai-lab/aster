@@ -1,0 +1,12 @@
+{
+  "schema": "aster.k.wire.v1",
+  "seed": 220952,
+  "arms": {
+    "A": "b5c7a875472461d790aed6558b400cc310a4420aaf393c492a022279c250b764",
+    "B": "ab557fea784febb9548e8e14b06c0bf4712405107caa20fd212ea55956ec65a8"
+  },
+  "live": false,
+  "release_eligible": false,
+  "runner": "181617baf84052aa48215953c87e25e31079bd0a0db5fc0eceade7633767ba0e",
+  "peer": "4ebff6004c7c0d8795dd729024a38f48632c34b73a70b868344010e44842cf97"
+}

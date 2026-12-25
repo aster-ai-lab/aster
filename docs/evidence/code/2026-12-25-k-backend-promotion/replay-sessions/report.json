@@ -1,0 +1,74 @@
+{
+  "manifest": "38b75be6833a4dcf8b3f97a408a52adc658116fa73ec7d4c143283511a374e9b",
+  "results": {
+    "session_contracts": {
+      "exit": 0,
+      "evidence": {
+        "session_contracts/A.json": "04fae52b241be762e00470fa504a12238a00f7afd9b69f1863dd77246bcf5bfc",
+        "session_contracts/B.json": "a859fda1609f6fcf50a1b820a831f9833c071b4de2e2c385ca470ea27e0de0fc"
+      },
+      "log": "91a6b9ead53bf599934bc638ad56978b087834f07e1a6902ac1eee753748ebe5",
+      "passed": true
+    },
+    "history_contracts": {
+      "exit": 0,
+      "evidence": {
+        "history_contracts/A.json": "c36dc7bcbca560e8b1b4355dfe02b1daf4548a2456a42b930d68c0ae6eb03f5a",
+        "history_contracts/B.json": "e12da124f2718f4b293e6e18dede5400583cb5a5c264f45d999be1dfcbf493f2"
+      },
+      "log": "5b2527e8b9aef620dbc960532608417a534d184d068dabf840dd4d9765ead544",
+      "passed": true
+    },
+    "goal_contracts": {
+      "exit": 0,
+      "evidence": {
+        "goal_contracts/A-A.json": "d364a112d5239304805c34ac7fcdd482954733209a69a31927901fee75fcaad4",
+        "goal_contracts/A-B.json": "802fb3163fcf034abf5e3b4474701c2437620701456556a4f3c8eeaac2f1d4a6",
+        "goal_contracts/B-A.json": "afdbac83353bc546bd675a759fb53ca5dbb431fe912acd6c6a40e63267e9f8ca",
+        "goal_contracts/B-B.json": "e054d4912739caf6858bce0938a2cbf74a2b4717860d4df9049759c4316a7471"
+      },
+      "log": "0238074ecac7341168437599a5c58045d86ea380d9ea9e0cdc4ae0a4ea17c5e9",
+      "passed": true
+    },
+    "goal_events": {
+      "exit": 0,
+      "evidence": {
+        "goal_events/A-A.json": "e9b6300b67ba7c7330c9dd384d477e4d15028f3311cf1f25a909c50fb9339421",
+        "goal_events/A-B.json": "0df70ca9f63bb0f9f03b7d30676af60585a5e7dee170dd7ab02a8fa6d5ce413f",
+        "goal_events/B-A.json": "b4603836003ac2e02e698d901e6623e78017c0c08f79d776ae7570ab0e842719",
+        "goal_events/B-B.json": "ad4faa712bb37d576cb6f3423865c543f25b5ed38b5470a26a8467717d4740e9"
+      },
+      "log": "a37b00aeb57890dba533458f4395d89d5ca65f99d5094dee27c998516fb97c70",
+      "passed": true
+    },
+    "review_contracts": {
+      "exit": 0,
+      "evidence": {
+        "review_contracts/A-A.json": "335664958e53c8d0bc751d3df29c7e119ef4397309fff58a38f7142f9b0cd747",
+        "review_contracts/A-B.json": "39d6a2739e385479bd820cc4d98df9a605ab5b5d13920e8d8bc93820492c152b",
+        "review_contracts/B-A.json": "216c1fd505f73c28ac78024db6990740a3ba5495bcb9d0fb69714cdc4e1566f3",
+        "review_contracts/B-B.json": "a780186ce57ef234bea749d85aab38717cf8b413ea33f6d4f42480430a92872e"
+      },
+      "log": "bf73afe599ff0d769dd6c93ac9d92a7221c4e16e822865382bc1ff49dfef62cd",
+      "passed": true
+    },
+    "worktree_contracts": {
+      "exit": 0,
+      "evidence": {
+        "worktree_contracts/AA-truncate.json": "5db1b91b99d35b1845ddfb2ff78422c8f4c14f65e25d9a3b1025d9eeb7b26da7",
+        "worktree_contracts/AA-wal.json": "a8291627ea85dd162f6ce903c07d91a453c91f4572a4dc7c56127aff0070d638",
+        "worktree_contracts/AB-truncate.json": "403cb4308c815b7a66eef9b8206d05f92c10724e7a075e8a55888f875d3504bc",
+        "worktree_contracts/AB-wal.json": "f3b935199333c5a5cf2cf188887c21a37c9dc57db6f5b8a6074b46a656f308d3",
+        "worktree_contracts/BA-truncate.json": "a5596206d71f64d58368ff876cd649f8f2b3503c69bd1030befdce674852b890",
+        "worktree_contracts/BA-wal.json": "4467b768ecea15fe9b998da1a65f7ab1753aa4cd1a46636919b7df743a8bdd01",
+        "worktree_contracts/BB-truncate.json": "b35d940d02b637c82db8191723f299969ff1eae80e6abbf460c70a5d1e748956",
+        "worktree_contracts/BB-wal.json": "a015b94cc7e404023240ce37947cc42eed8412bfac231bacbd6649d8c8c58b4e"
+      },
+      "log": "8168caf58ca4554ee998b375377e7cc15186be10637e475dabb7cd3ca746e0a4",
+      "passed": true
+    }
+  },
+  "passed": true,
+  "live": false,
+  "release_eligible": false
+}

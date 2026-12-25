@@ -1,0 +1,57 @@
+{
+  "schema": "aster.k.search-query.v1",
+  "pins": {
+    "A": "b5c7a875472461d790aed6558b400cc310a4420aaf393c492a022279c250b764",
+    "B": "3093327428ecc822a6ae0b71d607c90e848dcc10fbb3928dbf79fc69e3ca51e1",
+    "runner": "00354881009aaa2b3f6762e671a821924dc11d2d10d254f28e45fe529f78209f",
+    "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+    "client": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+    "reject": "74487afd17bea7f9ea3433ddecb890c39a43836921cadd9fdfa7d4f321db58f9",
+    "report": "ede729880145251e36e78f6fa78efec1d0644741477ab2ce444b8704e205fb16"
+  },
+  "model": {
+    "provider": "kimi-03",
+    "id": "k3.2-flash",
+    "identifier": "kimi-03/k3.2-flash",
+    "source": "~/.aster/config.acl",
+    "endpoint_sha256": "f5acde8ba5d28ed325557d2d0afc837363987e8e599c77d9e38c1d0d2548050d",
+    "mechanism": "live_https_streaming_meter",
+    "request_body": "unaltered",
+    "tls_verification": true,
+    "provider_seeded": false
+  },
+  "trials": "7e180d992251fd0345de8bc9a59e21e4bb33d68fd05fbe1ae5d8725af5cb554a",
+  "release_eligible": false,
+  "passed": {
+    "A": 2,
+    "B": 2
+  },
+  "usage": {
+    "A": {
+      "counted": {
+        "uncached_input": 4235,
+        "cached_input": 83379,
+        "output": 2033
+      },
+      "missing_requests": 0
+    },
+    "B": {
+      "counted": {
+        "uncached_input": 3305,
+        "cached_input": 56901,
+        "output": 2073
+      },
+      "missing_requests": 0
+    }
+  },
+  "cost": {
+    "upper_B_over_A": 1.0196753566158387,
+    "status": "finite",
+    "ratios": {
+      "uncached_input": 0.7804014167650531,
+      "cached_input": 0.6824380239628683,
+      "output": 1.0196753566158387
+    },
+    "assumption": "Shared nonnegative per-token prices by class, positive baseline bill. No fixed fees or tiers."
+  }
+}

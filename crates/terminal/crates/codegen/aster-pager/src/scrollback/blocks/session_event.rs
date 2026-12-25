@@ -58,9 +58,14 @@ pub enum SessionEvent {
     /// narrative close emits nothing — the marker line stays signal-only.
     /// The line is pre-formatted by its single copy owner
     /// (`turn_completion::turn_outcome_event`).
-    TurnOutcome { line: String },
+    TurnOutcome {
+        line: String,
+    },
     /// A reply was delivered with earlier workspace changes still awaiting verification.
     PriorVerificationPending,
+    DuplicatePaused {
+        offer: bool,
+    },
     /// Agent turn was cancelled.
     TurnCancelled {
         /// `None` when unknown: do not render `0.0s`.
@@ -149,7 +154,9 @@ pub enum SessionEvent {
     },
     /// `/flush` or `/dream` started; the invocation marker that pairs each run with its outcome line.
     /// Local scrollback block only, like [`SessionEvent::CompactStarted`].
-    MemoryCommandStarted { command: MemoryCommandKind },
+    MemoryCommandStarted {
+        command: MemoryCommandKind,
+    },
     /// `/flush` or `/dream` finished. `summary` comes from the shell's typed response.
     MemoryCommandCompleted {
         summary: String,
@@ -159,9 +166,13 @@ pub enum SessionEvent {
     },
     /// Hook annotation, displayed inline after a tool call.
     /// The message comes from the agent via `AsterSessionUpdate::HookAnnotation`.
-    HookAnnotation { message: String },
+    HookAnnotation {
+        message: String,
+    },
     /// A hook's verdict on the tool call above it (deny, failure, timeout); this block draws the tool-row bullet.
-    HookOutcome { message: String },
+    HookOutcome {
+        message: String,
+    },
     /// The session's persisted model is no longer available after re-auth.
     /// Both IDs are empty when re-shown on blocked prompt attempts.
     ModelUnavailable {
@@ -191,7 +202,9 @@ pub enum SessionEvent {
         auto: bool,
     },
     /// Not persisted: a resumed session shows only the `Plan: Enter` tool row.
-    PlanModeEnteredByAgent { permission: PermissionLabel },
+    PlanModeEnteredByAgent {
+        permission: PermissionLabel,
+    },
     PlanReviewClosed {
         outcome: PlanReviewOutcome,
         permission: PermissionLabel,
@@ -396,6 +409,14 @@ impl SessionEvent {
             }
             SessionEvent::TurnCompleted { elapsed: None } => "Turn completed.".to_string(),
             SessionEvent::TurnOutcome { line } => line.clone(),
+            SessionEvent::DuplicatePaused { offer } => {
+                let notice = crate::app::error_display::DUPLICATE_NOTICE;
+                if *offer {
+                    format!("{notice} 按回车换个方法继续，也可以编辑下方指令。")
+                } else {
+                    notice.into()
+                }
+            }
             SessionEvent::PriorVerificationPending => {
                 "Previous workspace changes still await verification".into()
             }
@@ -622,6 +643,7 @@ impl SessionEvent {
         matches!(
             self,
             SessionEvent::TurnCompleted { .. }
+                | SessionEvent::DuplicatePaused { .. }
                 | SessionEvent::PriorVerificationPending
                 | SessionEvent::TurnCancelled { .. }
                 | SessionEvent::TurnBlockedByHook { .. }

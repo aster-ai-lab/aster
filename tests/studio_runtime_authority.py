@@ -26,7 +26,7 @@ def relative(path, root=STUDIO):
 
 
 def function_block(text, name):
-    marker = f"fn {name}"
+    marker = f"fn {name}("
     start = text.find(marker)
     if start < 0:
         raise AssertionError(f"missing function {name}")
@@ -69,7 +69,7 @@ class StudioRuntimeAuthorityTest(unittest.TestCase):
         driver = ROOT / BASELINE["shared_attempt_driver"]
         self.assertTrue(driver.is_file(), "shared admitted-Run driver is missing")
         definitions = []
-        for path in files(ROOT / "crates/code/acp/src/agent", {".rs"}):
+        for path in files(ROOT / "crates/rust-reference/acp/src/agent", {".rs"}):
             if "async fn drive_attempt" in path.read_text(encoding="utf-8"):
                 definitions.append(relative(path, ROOT))
         self.assertEqual([BASELINE["shared_attempt_driver"]], definitions)
@@ -77,6 +77,13 @@ class StudioRuntimeAuthorityTest(unittest.TestCase):
             file_name, function = entry.rsplit(":", 1)
             text = (ROOT / file_name).read_text(encoding="utf-8")
             body = function_block(text, function)
+            if function == "drain_turn":
+                # The test-only wrapper must delegate to the same production driver.
+                self.assertIn("#[cfg(test)]\n    pub(super) async fn drain_turn(", text)
+                self.assertEqual(body.count("self.drain_turn_with_output("), 1)
+                self.assertNotIn("rx.recv()", body)
+                self.assertNotIn("tokio::select!", body)
+                body = function_block(text, "drain_turn_with_output")
             self.assertIn(".drive_attempt(", body, entry)
             self.assertNotIn("rx.recv()", body, f"independent receive loop in {entry}")
             self.assertNotIn("tokio::select!", body, f"independent cancel/deadline loop in {entry}")
@@ -102,7 +109,9 @@ class StudioRuntimeAuthorityTest(unittest.TestCase):
 
     def test_dynamic_catalog_replaces_static_execution_lists(self):
         capabilities = (STUDIO / "src/shared/ai/agentRuntimeCapabilities.ts").read_text(encoding="utf-8")
-        aster = capabilities.split("'aster':", 1)[1]
+        blocks = re.findall(r"^  (?:'aster'|aster): \{(.*?)^  \}", capabilities, re.M | re.S)
+        self.assertEqual(len(blocks), 1, "expected exactly one Aster runtime catalog")
+        aster = blocks[0]
         self.assertIn("permissionModes: []", aster)
         self.assertIn("slashCommands: []", aster)
         self.assertIn("builtinTools: () => []", aster)

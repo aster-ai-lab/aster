@@ -1502,14 +1502,22 @@ pub(super) fn supersede_open_reload_window(
 
 // TaskResult handlers.
 
+pub(super) enum PromptStop {
+    Normal,
+    Verification,
+    Duplicate,
+}
+
 pub(super) fn handle_prompt_response(
     app: &mut AppView,
     agent_id: AgentId,
     result: Result<acp::PromptResponse, String>,
     http_status: Option<u16>,
     prompt_id: Option<String>,
-    prior_verification_pending: bool,
+    stop: PromptStop,
 ) -> Vec<Effect> {
+    let prior_verification_pending = matches!(stop, PromptStop::Verification);
+    let duplicate = matches!(stop, PromptStop::Duplicate);
     // A server-authoritative queued prompt may have drained into the running slot while this turn was still finishing
     // The leader's `running_prompt_id` broadcast can arrive before this `PromptResponse`
     // Take any stashed adoption now; it is applied after `finish_turn` clears `current_prompt_id` below
@@ -1532,7 +1540,7 @@ pub(super) fn handle_prompt_response(
             .pending_turn_end_reconcile
             .as_ref()
             .is_some_and(|pending| response_pid.as_deref() == Some(pending.prompt_id.as_str()));
-        if (result.is_ok() || terminal_notified || prior_verification_pending)
+        if (result.is_ok() || terminal_notified || prior_verification_pending || duplicate)
             && let Some(pid) = response_pid.as_deref().filter(|pid| !pid.is_empty())
         {
             agent.terminal_prompt_ids.insert(pid.to_owned());
@@ -1777,6 +1785,20 @@ pub(super) fn handle_prompt_response(
         // Insert the session event message (skip TurnCompleted for bash-mode, which has no agent turn)
         let event = match (&result, was_cancelling) {
             (Ok(_), false) if agent.bash_turn => None,
+            (Err(_), _) if duplicate => {
+                let offer = !was_cancelling
+                    && !app.reconnect_pending
+                    && !reconnect_interrupted
+                    && agent.prompt.text().is_empty()
+                    && agent.prompt.images.is_empty()
+                    && agent.session.pending_prompts.is_empty()
+                    && agent.shared_queue.is_empty()
+                    && pending_adoption.is_none();
+                if offer {
+                    agent.prompt.set_text("继续原任务，沿用已确认的结果，换一种方法推进。跳过已读到末尾的内容，不要重复已完成的操作。");
+                }
+                Some(SessionEvent::DuplicatePaused { offer })
+            }
             (Err(_), _) if prior_verification_pending => {
                 agent.show_toast("Verify prior workspace changes or run /new to continue.");
                 Some(SessionEvent::PriorVerificationPending)
@@ -1838,7 +1860,7 @@ pub(super) fn handle_prompt_response(
                 };
                 Some((NotificationEventKind::TurnComplete, body))
             }
-            (Err(err), _) if !dedicated_ux_shown && !prior_verification_pending => {
+            (Err(err), _) if !dedicated_ux_shown && !prior_verification_pending && !duplicate => {
                 Some((NotificationEventKind::AgentError, format!("Error: {err}")))
             }
             _ => None,

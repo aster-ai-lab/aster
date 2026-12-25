@@ -323,6 +323,7 @@ pub(crate) fn test_app() -> AppView {
         backend_billed: false,
         tier_restricted_commands: Vec::new(),
         is_aster: false,
+        btw_available: false,
         leader_mode: true,
         credit_balance: None,
         auto_topup: None,
@@ -2236,6 +2237,64 @@ fn external_auth_provider_keeps_billing_off_after_auth_meta() {
             .is_restricted("usage")
     );
     assert!(!app.welcome_prompt.slash_controller.usage_command_visible());
+}
+
+#[test]
+fn code_btw_requires_explicit_support_and_only_unlocks_side_questions() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
+    assert!(!crate::acp::parse_btw_available(None));
+    for (meta, enabled) in [
+        (serde_json::json!({"asterCode": true}), false),
+        (serde_json::json!({"aster/btw": false}), false),
+        (serde_json::json!({"aster/btw": "true"}), false),
+        (serde_json::json!({"aster/btw": true}), true),
+    ] {
+        let mut app = test_app();
+        app.btw_available = crate::acp::parse_btw_available(meta.as_object());
+        app.apply_aster_slash_gate();
+        let registry = app.welcome_prompt.slash_controller.registry();
+        assert_eq!(registry.is_backend_unavailable("btw"), !enabled);
+        assert_eq!(registry.get_for_dispatch("btw").is_some(), enabled);
+        let hidden = app.aster_unavailable_command_names();
+        assert_eq!(
+            hidden.len() + usize::from(enabled),
+            ASTER_UNAVAILABLE_COMMANDS.len()
+        );
+        assert!(hidden.iter().any(|name| name == "feedback"));
+    }
+}
+
+#[test]
+fn code_btw_is_suggested_during_a_turn_and_dispatchable_while_idle() {
+    if crate::test_util::backend_test_ran_in_child() {
+        return;
+    }
+    let mut app = test_app_with_agent();
+    app.btw_available = true;
+    app.apply_aster_slash_gate();
+    let id = super::super::agent::AgentId(0);
+    for state in [
+        AgentState::Idle,
+        AgentState::TurnRunning,
+        AgentState::TurnCancelling,
+        AgentState::Idle,
+    ] {
+        let running = state.is_turn_running();
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.state = state;
+        agent.prompt.set_text("");
+        let _ = app.handle_input(&Event::Key(KeyEvent::new(
+            KeyCode::Char('/'),
+            KeyModifiers::NONE,
+        )));
+        let agent = app.active_agent().unwrap();
+        let registry = agent.prompt.slash_controller.registry();
+        assert_eq!(registry.get("btw").is_some(), running);
+        assert!(registry.get_for_dispatch("btw").is_some());
+    }
+    crate::app::ASTER_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
 }
 
 #[test]

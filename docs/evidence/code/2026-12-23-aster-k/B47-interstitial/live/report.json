@@ -1,0 +1,60 @@
+{
+  "schema": "aster.k.search-interstitial.v1",
+  "release_eligible": false,
+  "model": "kimi-03/k3.2-flash",
+  "runner": "622a3e40204d6f337e8d3a52ca3e1188f88200f2a7848784d8224aef493433c1",
+  "suite": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+  "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "trials": {
+    "A": "44e7500d76ffd7375df1cafbc8a728fee9cbb6f0e6eb095dac34fc6353af5c2b",
+    "B": "ec9cc4e479887f1e97f186dca90365d13f542c1985f34620e473028532289c67"
+  },
+  "retrieval": {
+    "A": false,
+    "B": false
+  },
+  "challenge": {
+    "A": true,
+    "B": true
+  },
+  "usage": {
+    "A": {
+      "calls": 3,
+      "measured": {
+        "uncached_input": 560,
+        "cached_input": 13130,
+        "output": 287
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 13977,
+      "complete_totals": true
+    },
+    "B": {
+      "calls": 3,
+      "measured": {
+        "uncached_input": 423,
+        "cached_input": 8858,
+        "output": 246
+      },
+      "unsplit_input": 0,
+      "missing_split": 0,
+      "missing_input": 0,
+      "missing_output": 0,
+      "observed_tokens": 9527,
+      "complete_totals": true
+    }
+  },
+  "cost": {
+    "upper_B_over_A": 0.8571428571428571,
+    "status": "finite",
+    "ratios": {
+      "uncached_input": 0.7553571428571428,
+      "cached_input": 0.6746382330540747,
+      "output": 0.8571428571428571
+    },
+    "assumption": "Shared nonnegative per-token prices by class, positive baseline bill. No fixed fees or tiers."
+  }
+}

@@ -14,12 +14,41 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkspaceDependenciesTest(unittest.TestCase):
+    def test_k_backend_is_not_shadowed_by_default_rust_build(self):
+        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+        self.assertIn("apps/aster", workspace["default-members"])
+        for member in ("crates/code/acp", "crates/code/core"):
+            self.assertIn(member, workspace["members"])
+            self.assertNotIn(member, workspace["default-members"])
+            directory = ROOT / member
+            # The private Studio host includes this shared notes writer by path.
+            shared = {"connector_notes.rs"} if directory.name == "acp" else set()
+            self.assertEqual({p.name for p in (directory / "src").glob("*")}, shared)
+            manifest = tomllib.loads((directory / "Cargo.toml").read_text())
+            reference = ROOT / "crates/rust-reference" / directory.name / "src"
+            self.assertEqual((directory / manifest["lib"]["path"]).resolve(strict=True), reference / "lib.rs")
+            if directory.name == "acp":
+                self.assertEqual((directory / manifest["bin"][0]["path"]).resolve(strict=True),
+                                 reference / "bin/aster-acp.rs")
+        graph = subprocess.check_output(
+            ["cargo", "tree", "--locked", "--edges", "normal,build",
+             "--prefix", "none", "--format", "{p}"], cwd=ROOT, text=True,
+        )
+        names = {line.split()[0] for line in graph.splitlines() if line.strip()}
+        self.assertIn("aster", names)
+        self.assertTrue({"aster-core", "aster-acp"}.isdisjoint(names))
+
     def test_root_installer_applies_office_runtime_patches(self):
         office = json.loads((ROOT / "packages/office/package.json").read_text())
         workspace = json.loads((ROOT / "package.json").read_text())
         patches = office["patchedDependencies"]
         self.assertIn("@embedpdf/snippet@2.14.3", patches)
-        required = {"@embedpdf/snippet@2.14.3": patches["@embedpdf/snippet@2.14.3"]}
+        view = f"prosemirror-view@{office['overrides']['prosemirror-view']}"
+        self.assertIn(view, patches)
+        required = {
+            "@embedpdf/snippet@2.14.3": patches["@embedpdf/snippet@2.14.3"],
+            view: patches[view],
+        }
         required.update({
             f"{name}@{version}": patches[f"{name}@{version}"]
             for name, version in office["dependencies"].items()

@@ -1,0 +1,42 @@
+import std;
+import aster_sdk;
+import aster_core;
+
+fn test_sdk_event_pages_preserve_sequence_gaps_snapshots_and_scopes() {
+    var app = sdk::Agent { .. };
+    app.sessions.push(sdk::Session { .. });
+    app.sessions.push(sdk::Session { .. });
+    assert(!sdk::set_retention_limits(app, 0, 0, 2, 4000));
+    assert(sdk::set_retention_limits(app, 0, 1, 2, 4000));
+    let limits = app.sessions[0].limits;
+    runview::begin(app.views, app.blocks, 0, 1, "session", "run-1", "question", limits, 200);
+    runview::begin(app.views, app.blocks, 1, 1, "another", "run-1", "foreign", limits, 200);
+    let usage = agent::Usage { .. };
+    runview::record(app.views[0], app.blocks, agent::TEXT, "", "sample", "", usage, 202);
+    runview::record(app.views[0], app.blocks, agent::TEXT, "", "-reply", "", usage, 201);
+    runview::record(app.views[0], app.blocks, agent::FINISHED, "end_turn", "", "", usage, 200);
+    runview::record(app.views[0], app.blocks, agent::MODEL_OPENED, "", "", "", usage, 200);
+    let snapshot = sdk::run_snapshot(app, 0, "run-1");
+    assert(find(snapshot, "\"status\":\"completed\"") >= 0 && find(snapshot, "\"event_count\":4") >= 0);
+    assert(find(snapshot, "\"result_text\":\"sample-reply\"") >= 0);
+    assert(find(snapshot, "\"updated_at_ms\":202") >= 0 && find(snapshot, "foreign") < 0);
+    assert(sdk::run_snapshot(app, 0, "missing").len == 0);
+    assert(sdk::run_events(app, 1, "run-1")[..] == "[]");
+    let first = sdk::run_event_page(app, 0, "run-1", -1, 1);
+    assert(find(first, "\"first_available_sequence\":2") >= 0 && find(first, "\"retention_gap\":true") >= 0);
+    assert(find(first, "\"next_after_sequence\":2") >= 0 && find(first, "\"has_more\":true") >= 0);
+    let second = sdk::run_event_page(app, 0, "run-1", 2, 1);
+    assert(find(second, "\"next_after_sequence\":3") >= 0 && find(second, "\"has_more\":false") >= 0);
+    assert(find(second, "\"retention_gap\":false") >= 0 && find(second, "\"timestamp_ms\":202") >= 0);
+    let zero = sdk::run_event_page(app, 0, "run-1", 1, 0);
+    assert(find(zero, "\"events\":[]") >= 0 && find(zero, "\"has_more\":true") >= 0);
+    assert(find(zero, "\"next_after_sequence\":1") >= 0);
+    runview::begin(app.views, app.blocks, 0, 2, "session", "run-2", "new", runview::Limits { runs: 1, bytes: 1, .. }, 200);
+    assert(sdk::run_snapshot(app, 0, "run-1").len == 0 && sdk::run_snapshot(app, 1, "run-1").len > 0);
+    runview::record(app.views[1], app.blocks, agent::ERROR, "", "failed", "", usage, 203);
+    assert(sdk::run_events(app, 0, "run-2")[..] == "[]");
+    let empty = sdk::run_event_page(app, 0, "run-2");
+    assert(find(empty, "\"first_available_sequence\":null") >= 0 && find(empty, "\"retention_gap\":true") >= 0);
+    assert(find(sdk::run_event_page(app, 0, "run-2", 0)[..], "\"retention_gap\":false") >= 0);
+    assert(find(sdk::runs(app, 0)[..], "failed") >= 0);
+}

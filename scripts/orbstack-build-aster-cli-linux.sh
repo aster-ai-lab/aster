@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build aster-cli Linux archives on an OrbStack machine via ubuntu:20.04.
+# Build K CLI archives on a provisioned native glibc 2.31 OrbStack guest.
 #
 # Usage:
 #   scripts/orbstack-build-aster-cli-linux.sh <orb-machine> <linux|linux-arm64> <out-tar.gz>
@@ -22,9 +22,6 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 mkdir -p "${repo_root}/dist"
 out_name="$(basename "$out")"
-chmod +x "${script_dir}/orbstack-linux-release-inner.sh" \
-  "${script_dir}/orbstack-linux-release-container.sh"
-
 orb -m "$machine" bash "${repo_root}/scripts/orbstack-linux-release-inner.sh" \
   "$platform" "$out_name" "$repo_root"
 

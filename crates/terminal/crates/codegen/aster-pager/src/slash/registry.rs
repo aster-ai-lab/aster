@@ -395,6 +395,19 @@ impl CommandRegistry {
         self.available_tools = Some(tools);
     }
 
+    /// Suggest a side question during a turn. An explicit question is also valid when idle.
+    pub(crate) fn set_btw_menu_visible(&mut self, visible: bool) {
+        if self.menu_hidden.contains("btw") != visible {
+            return;
+        }
+        if visible {
+            self.menu_hidden.remove("btw");
+        } else {
+            self.menu_hidden.insert("btw".to_string());
+        }
+        self.rebuild_triggers();
+    }
+
     /// Show or hide `/share` in the completion menu.
     /// Menu-only: when not visible the command is absent from dropdown / triggers but still resolves via [`Self::get_for_dispatch`].
     /// A fully typed `/share` thus reaches the pager handler (e.g. temporary client disable) instead of falling through as an unknown command.

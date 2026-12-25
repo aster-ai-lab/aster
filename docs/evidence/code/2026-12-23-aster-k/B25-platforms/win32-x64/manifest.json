@@ -1,0 +1,35 @@
+{
+  "schema": "aster.k.wine-runtime.v1",
+  "build_id": "aster-k-candidate-v1:2d1a7ae578ae776ddb7e480aaadefdeee0b2cf1f74ca65577d1f8992eec611f0:win32-x64",
+  "binary": "c101b05eadb4a0241e0f81e99eab41cd7672a974ce50aa1956b2290e3af77990",
+  "build": "357037b11ba4c6731e383dc1095cdf25fa04876e736a9cd432362404624c7d4d",
+  "dataset": "b7ad466636e0a339948a051422ac267bb45d940352d8f26ab5a933c53880ca33",
+  "tests": [
+    "python-02",
+    "chinese-03",
+    "read_reason-03"
+  ],
+  "model": {
+    "provider": "kimi-03",
+    "id": "k3.2-flash",
+    "identifier": "kimi-03/k3.2-flash",
+    "source": "~/.aster/config.acl",
+    "endpoint_sha256": "f5acde8ba5d28ed325557d2d0afc837363987e8e599c77d9e38c1d0d2548050d",
+    "mechanism": "live_https_streaming_meter",
+    "request_body": "unaltered",
+    "tls_verification": true,
+    "provider_seeded": false
+  },
+  "platform": "linux/amd64",
+  "target": "win32-x64",
+  "daemon": "aarch64",
+  "userspace": "sha256:a0ce06a7fda95e0031d389316fcb96b88166fd649df6de56fa89c65a28857984",
+  "translated": true,
+  "runner": "6277a52a65713e7c4034b745244e219997db0d94bd35cac1449bd430227001e1",
+  "relay": "7ce62319318c8e047fdf892f96679a601f310fdceb3b88df8e85d2076d3fb332",
+  "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "release_eligible": false,
+  "compatibility": "wine64",
+  "native_windows": false,
+  "recipe": "e9514045a139fa41fdedbf32ae633dbf98df8f524760cf3419251c6e7fb6ed6e"
+}

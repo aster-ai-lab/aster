@@ -1,0 +1,21 @@
+{
+  "manifest": "07e7b11626bad2ef0a70fae77148952a8f9ed3b60758032675d16cc99208e7b1",
+  "trials": "47a66b790b026912be6c84a8f57adc8b1ec16a74ca9db57821f66fdef351273e",
+  "passed": 3,
+  "total": 3,
+  "release_eligible": false,
+  "ledger": {
+    "calls": 7,
+    "measured": {
+      "uncached_input": 0,
+      "cached_input": 18326,
+      "output": 441
+    },
+    "unsplit_input": 0,
+    "missing_split": 0,
+    "missing_input": 0,
+    "missing_output": 0,
+    "observed_tokens": 18767,
+    "complete_totals": true
+  }
+}

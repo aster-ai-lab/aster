@@ -31,6 +31,20 @@ class CodeReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("release-aster-desktop", text)
         self.assertNotIn("release-aster-cli", text)
 
+    def test_only_k_standalone_archives_are_uploaded(self):
+        text = WORKFLOW.read_text()
+        self.assertIn("CARGO_TARGET_DIR: target/rust-reference", text)
+        self.assertIn('python3 scripts/kact/release_acp.py "${{ matrix.platform }}" --output target/k-acp-release', text)
+        self.assertIn('path: target/k-acp-release/aster-acp-v*', text)
+        self.assertNotIn('path: aster-acp-v*', text)
+        self.assertNotIn("Compress-Archive", text)
+        self.assertNotIn("tar -czf", text)
+        self.assertIn('tests/acp_musl.py --machine "${{ matrix.machine }}" target/k-acp-release/aster-acp', text)
+        self.assertIn('echo "$zig_home" >> "$GITHUB_PATH"', text)
+        qualify = QUALIFY.read_text()
+        for script in ("unit.py", "formal.py", "candidate.py smoke"):
+            self.assertIn("scripts/kact/" + script, qualify)
+
     def test_tag_publish_waits_for_qualification_and_all_cached_code_lanes(self):
         text = WORKFLOW.read_text()
         self.assertIn('tags:\n      - "aster-acp-v[0-9]+.[0-9]+.[0-9]+"', text)

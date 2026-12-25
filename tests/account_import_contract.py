@@ -11,8 +11,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ENUM = ROOT / "crates/code/core/src/config/account_import.rs"
-USAGE = ROOT / "crates/code/acp/src/bin/aster-acp.rs"
+ENUM = ROOT / "crates/rust-reference/core/src/config/account_import.rs"
+USAGE = ROOT / "crates/rust-reference/acp/src/bin/aster-acp.rs"
+K_USAGE = ROOT / "k/apps/aster-acp/main.k"
 
 
 def enum_names():
@@ -30,12 +31,14 @@ class AccountImportContractTest(unittest.TestCase):
         self.assertIn("closed set: " + ", ".join(names), ENUM.read_text())
 
     def test_the_usage_string_lists_every_import(self):
-        usage = USAGE.read_text()
         names = enum_names()
-        listed = re.search(r"\[--import-accounts ([^\]]+)\]", usage)
-        self.assertIsNotNone(listed, "usage string lost --import-accounts")
-        shown = [name.strip() for name in listed.group(1).split(",")]
-        self.assertEqual(shown, names)
+        for path in (K_USAGE, USAGE):
+            with self.subTest(path=path):
+                usage = path.read_text(encoding="utf-8")
+                listed = re.search(r"\[--deny-account-imports \| --import-accounts ([^\]]+)\]", usage)
+                self.assertIsNotNone(listed, "usage string lost account import controls")
+                shown = [name.strip() for name in listed.group(1).split(",")]
+                self.assertEqual(shown, names)
 
 
 if __name__ == "__main__":

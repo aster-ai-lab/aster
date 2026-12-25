@@ -23,10 +23,6 @@ copy() {
   }
 }
 guest 'test "$(uname -s)" = Linux && { { command -v flatpak && command -v ostree; } || command -v apt-get; }'
-if [[ $stage == package ]]; then
-  expected=$(target/release/aster-acp --build-id)
-  [[ $expected == aster-cli-pair-v1:*:* ]]
-fi
 version=$(python3 - <<'PY'
 import json
 from pathlib import Path
@@ -104,10 +100,7 @@ for arch in "${arches[@]}"; do
     done
   fi
   target="$machine-unknown-linux-gnu"
-  if [[ $stage == package ]]; then
-    LC_ALL=C grep -aFq "${expected%:*}:$target" "$base/$target/release/aster-acp" ||
-      { echo "Cached $arch ACP differs from the local release build" >&2; exit 1; }
-  fi
+  python3 scripts/build-desktop-acp.py "linux-$arch" --verify
   sysroot="$base/sysroot-$arch"
   payload="$scratch/$arch"
   mkdir "$payload"
@@ -122,7 +115,7 @@ for arch in "${arches[@]}"; do
     mkdir -p "$files/bin" "$files/lib" "$files/share/applications" "$files/share/icons/hicolor/128x128/apps"
     install -m755 "$base/$host/$target/release/$name" "$files/bin/$name"
     python3 scripts/check_desktop_office.py "$files/bin/$name" "apps/$app/apps/web/dist" "$base/$host/$target/release/build"
-    install -m755 "$base/$target/release/aster-acp" "$files/bin/aster-acp"
+    install -m755 "target/desktop-acp/linux-$arch/aster-acp" "$files/bin/aster-acp"
     install -m755 "$base/engine/$arch/$app-$arch" "$files/bin/asterdive"
     if [[ $app == work ]]; then
       LC_ALL=C grep -aFq 'You are ToWork,' "$files/bin/$name"

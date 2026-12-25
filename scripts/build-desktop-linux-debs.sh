@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run in the target Debian container. Check executables and packaged resources after extraction.
+# Run in a fresh staging directory in the target Debian VM.
 set -euo pipefail
 export LC_ALL=C
 arch=$1
@@ -7,17 +7,23 @@ target=$2
 deb=$3
 version=$4
 expected=$5
-test "$(dpkg --print-architecture)" = "$deb"
+phase=${6:-verify}
 case "$arch" in
-  arm64) machine=aarch64; elf_machine=183 ;;
-  x64) machine=x86_64; elf_machine=62 ;;
+  arm64) test "$deb" = arm64; machine=aarch64; elf_machine=183 ;;
+  x64) test "$deb" = amd64; machine=x86_64; elf_machine=62 ;;
   *) exit 2 ;;
 esac
-work=/src/target/desktop-linux
+test "$target" = "$machine-unknown-linux-gnu"
+case "$phase" in
+  assemble) mkdir dist ;;
+  verify) test "$(dpkg --print-architecture)" = "$deb" ;;
+  *) exit 2 ;;
+esac
+work="$PWD/target/desktop-linux"
 sysroot="$work/sysroot-$arch"
 libpath="$sysroot/usr/lib/$machine-linux-gnu:$sysroot/lib/$machine-linux-gnu"
-export HOME=/tmp/home
-mkdir -p "$HOME"
+export HOME="$PWD/home"
+mkdir "$HOME"
 for app in desktop work; do
   if [[ $app == desktop ]]; then
     host_dir=hosts
@@ -36,11 +42,30 @@ for app in desktop work; do
     other_name=Aster
     publisher=kense-labs
   fi
-  stage="/tmp/stage-$app"
-  readback="/tmp/verify-$app"
+  stage="$PWD/stage-$app"
+  readback="$PWD/verify-$app"
   install_dir="opt/$package"
   src="apps/$app/apps/desktop/src-tauri"
   output="$name-$version-linux-$arch.deb"
+  if [[ $phase == verify ]]; then
+    (cd dist && sha256sum -c "$output.sha256")
+    test "$(dpkg-deb -f "dist/$output" Architecture)" = "$deb"
+    dpkg-deb -x "dist/$output" "$readback"
+    for binary in "$name" aster-acp asterdive; do
+      full="$readback/$install_dir/$binary"
+      LD_LIBRARY_PATH="$libpath" ldd "$full" > links
+      if grep 'not found' links; then exit 1; fi
+    done
+    id=$(LD_LIBRARY_PATH="$libpath" "$readback/$install_dir/aster-acp" --build-id)
+    test "$id" = "$expected"
+    echo "$name $arch $id"
+    LD_LIBRARY_PATH="$libpath" "$readback/$install_dir/asterdive" --version
+    if [[ $app == work ]]; then
+      LD_LIBRARY_PATH="$libpath" "$readback/$install_dir/aster-acp" --config "$readback/$install_dir/towork.acl" \
+        --desktop-catalog --configured-models-only --list-provider-settings >/dev/null
+    fi
+    continue
+  fi
   mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$stage/usr/bin" "$stage/$install_dir"
   cat >"$stage/DEBIAN/control" <<EOF
 Package: $package
@@ -69,17 +94,17 @@ EOF
   mapfile -t offsets < <(grep -aobF "${marker}UNK" "$stage/$install_dir/$name" | cut -d: -f1)
   test "${#offsets[@]}" = 1
   printf DEB | dd of="$stage/$install_dir/$name" bs=1 seek="$((offsets[0] + ${#marker}))" conv=notrunc status=none
-  install -m755 "$work/$target/release/aster-acp" "$stage/$install_dir/aster-acp"
+  install -m755 "target/desktop-acp/linux-$arch/aster-acp" "$stage/$install_dir/aster-acp"
   install -m755 "$work/engine/$arch/$app-$arch" "$stage/$install_dir/asterdive"
   ln -s "/$install_dir/$name" "$stage/usr/bin/$package"
   if [[ $app == work ]]; then
     install -m644 "$src/towork.acl" "$stage/$install_dir/towork.acl"
   fi
-  dpkg-deb --build --root-owner-group -Zxz -z6 --threads-max=2 "$stage" "/tmp/$output"
-  test "$(dpkg-deb -f "/tmp/$output" Architecture)" = "$deb"
-  test "$(dpkg-deb -f "/tmp/$output" Version)" = "$version"
-  test "$(dpkg-deb -f "/tmp/$output" Package)" = "$package"
-  dpkg-deb -x "/tmp/$output" "$readback"
+  dpkg-deb --build --root-owner-group -Zxz -z6 --threads-max=2 "$stage" "dist/$output"
+  test "$(dpkg-deb -f "dist/$output" Architecture)" = "$deb"
+  test "$(dpkg-deb -f "dist/$output" Version)" = "$version"
+  test "$(dpkg-deb -f "dist/$output" Package)" = "$package"
+  dpkg-deb -x "dist/$output" "$readback"
   test "$(readlink "$readback/usr/bin/$package")" = "/$install_dir/$name"
   test "$(dd if="$readback/$install_dir/$name" bs=1 skip="${offsets[0]}" count="$((${#marker} + 3))" status=none)" = "${marker}DEB"
   if ! grep -aFq "$identifier" "$readback/$install_dir/$name"; then
@@ -103,17 +128,6 @@ EOF
     test -x "$full"
     cmp "$stage/$install_dir/$binary" "$full"
     test "$(od -An -tu2 -j18 -N2 "$full" | tr -d ' ')" = "$elf_machine"
-    LD_LIBRARY_PATH="$libpath" ldd "$full" > /tmp/links
-    if grep 'not found' /tmp/links; then exit 1; fi
   done
-  id=$(LD_LIBRARY_PATH="$libpath" "$readback/$install_dir/aster-acp" --build-id)
-  test "$id" = "$expected"
-  echo "$name $arch $id"
-  LD_LIBRARY_PATH="$libpath" "$readback/$install_dir/asterdive" --version
-  if [[ $app == work ]]; then
-    LD_LIBRARY_PATH="$libpath" "$readback/$install_dir/aster-acp" --config "$readback/$install_dir/towork.acl" \
-      --desktop-catalog --configured-models-only --list-provider-settings >/dev/null
-  fi
-  cp "/tmp/$output" /dist/
-  (cd /dist && sha256sum "$output" >"$output.sha256" && sha256sum -c "$output.sha256")
+  (cd dist && sha256sum "$output" >"$output.sha256" && sha256sum -c "$output.sha256")
 done

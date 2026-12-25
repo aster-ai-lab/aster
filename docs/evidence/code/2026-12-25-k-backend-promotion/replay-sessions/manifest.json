@@ -1,0 +1,26 @@
+{
+  "schema": "aster.k.replay-matrix.v1",
+  "group": "sessions",
+  "live": false,
+  "release_eligible": false,
+  "profile": "964d900714665d6e90014589a5757e53a2d51864374a301477cf67964856c691",
+  "scripts": {
+    "candidate": "40f6398900c48c4174620ded7694a4cb9b7dce27f53cc8cdb1ed7ab108cdcb1c",
+    "goal_contracts": "037b957dac14bb53ded72a531114e16c122004c42b41fe768651e654c1ca481b",
+    "goal_events": "9278194fcb3b6f30d9f87c7a8950771899e4462cc9ba454a0cbf7cb7e9ecb83f",
+    "history_contracts": "fd240233463121e6edb21e9ace648b7cbc0703555ce194df8a3f2d5d0038c48a",
+    "paired_report": "9e39648fa2f186d1dacc5814f1f4ae7696cbc3adf4d42f1ea747272900df7209",
+    "qualification": "30ea8f119ba6e0c1fdaa6b76a43c068a1119c407bffbc70debd8c2db506aee43",
+    "replay_matrix": "90f4647c788518676168347f5ac7fd3d34a6b499567f4d95e3a4dfcbfbbf9552",
+    "review_contracts": "52cb74ea4ad2e212fd9a6643ad2ac05251e7b7be9395372797f42d503e643d0f",
+    "session_contracts": "4ebff6004c7c0d8795dd729024a38f48632c34b73a70b868344010e44842cf97",
+    "tool_contracts": "734127e98b8f46897848334d75a6032ed4b570d8646884ed9733535aa1612fb3",
+    "toolchain": "47e755037524d3065736f8f3df30dd8007c302d13feb259e8c4e5861338fd604",
+    "worktree_contracts": "3b24b40474fb93c58c78b58543fb64397213821e630ec37aae0526c634717f7e"
+  },
+  "arms": {
+    "A": "2e1f401af40e1469a0cd8025b5129d177fe2666bd51fba9db56aea1694174ddd",
+    "B": "cea92a0b14b2af35b6c02ec707836de510ae13c894aa5043fb06c2a6d4d123cd"
+  },
+  "fixtures": {}
+}

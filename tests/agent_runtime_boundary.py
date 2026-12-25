@@ -15,7 +15,7 @@ BASELINE_PATH = Path(__file__).resolve().parent / "agent_runtime_boundary.json"
 
 ACP_CARGO = ROOT / "crates/code/acp/Cargo.toml"
 CORE_CARGO = ROOT / "crates/code/core/Cargo.toml"
-ACP_LIB = ROOT / "crates/code/acp/src/lib.rs"
+ACP_LIB = ROOT / "crates/rust-reference/acp/src/lib.rs"
 ASTER_CARGO = ROOT / "apps/aster/Cargo.toml"
 ASTER_MAIN = ROOT / "apps/aster/src/main.rs"
 CONFIG_LOADER = (

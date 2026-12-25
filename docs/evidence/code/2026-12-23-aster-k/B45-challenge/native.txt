@@ -1,0 +1,7 @@
+running 4 tests
+test tests/search_challenge_test.k::test_search_challenge_after_first_card_rejects_stale_results ... ok (6470 ms)
+test tests/search_challenge_test.k::test_search_challenge_overrides_empty_text ... ok (5900 ms)
+test tests/search_challenge_test.k::test_search_challenge_status_opens_circuit ... ok (5296 ms)
+test tests/search_challenge_test.k::test_search_challenge_ignores_comments_and_script_text ... ok (5894 ms)
+
+test result: ok. 4 passed; 0 failed; 0 skipped; 0 filtered out (23562 ms)

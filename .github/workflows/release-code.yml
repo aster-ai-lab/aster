@@ -109,11 +109,11 @@ jobs:
           case "$(uname -m)" in
             x86_64)
               zig_archive=x86_64-linux
-              zig_sha=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+              zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
               ;;
             aarch64)
               zig_archive=aarch64-linux
-              zig_sha=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17
+              zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
               ;;
             *) echo "unsupported Zig host: $(uname -m)" >&2; exit 1 ;;
           esac
@@ -130,11 +130,12 @@ jobs:
               ;;
             *) echo "unsupported musl target: ${{ matrix.target }}" >&2; exit 1 ;;
           esac
-          curl -fsSL "https://ziglang.org/download/0.16.0/zig-${zig_archive}-0.16.0.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+          curl -fsSL "https://ziglang.org/download/0.17.1/zig-${zig_archive}-0.17.1.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
           echo "$zig_sha  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
           zig_home="$RUNNER_TEMP/zig"
           mkdir -p "$zig_home"
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$zig_home" --strip-components=1
+          echo "$zig_home" >> "$GITHUB_PATH"
           cat > "$RUNNER_TEMP/zig-link" <<EOF
           #!/bin/sh
           exec "$zig_home/zig" cc -target "$zig_target" "\$@"
@@ -147,31 +148,25 @@ jobs:
             echo "${linker_var}=$RUNNER_TEMP/zig-link"
             echo "${linker_var%LINKER}RUSTFLAGS=-C force-unwind-tables=yes -C relro-level=full -C link-self-contained=no"
           } >> "$GITHUB_ENV"
-      - name: Build locked ACP release
+      - name: Build locked Rust compatibility reference outside the archive directory
+        env:
+          CARGO_TARGET_DIR: target/rust-reference
         shell: bash
         run: cargo build --locked --release --target "${{ matrix.target }}" -p aster-acp --bin aster-acp
+      - name: Build standalone K ACP and probe the extracted archive
+        shell: bash
+        run: python3 scripts/kact/release_acp.py "${{ matrix.platform }}" --output target/k-acp-release
       - name: Verify static musl ACP and native startup
         if: startsWith(matrix.platform, 'linux-musl')
         shell: bash
-        run: python3 tests/acp_musl.py --machine "${{ matrix.machine }}" "target/${{ matrix.target }}/release/aster-acp"
-      - name: Package ACP binary
-        if: runner.os != 'Windows'
-        shell: bash
         run: |
           set -euo pipefail
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("crates/code/acp/Cargo.toml", "rb"))["package"]["version"])')"
-          tar -czf "aster-acp-v${version}-${{ matrix.platform }}.tar.gz" -C "target/${{ matrix.target }}/release" aster-acp
-      - name: Package ACP binary for Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $manifest = Get-Content "crates/code/acp/Cargo.toml" -Raw
-          if ($manifest -notmatch '(?m)^version = "([^"]+)"') { throw "ACP version missing" }
-          Compress-Archive -Path "target/${{ matrix.target }}/release/aster-acp.exe" -DestinationPath "aster-acp-v$($Matches[1])-windows.zip"
+          python3 tests/acp_musl.py --machine "${{ matrix.machine }}" "target/rust-reference/${{ matrix.target }}/release/aster-acp"
+          python3 tests/acp_musl.py --machine "${{ matrix.machine }}" target/k-acp-release/aster-acp
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: aster-acp-${{ matrix.platform }}
-          path: aster-acp-v*
+          path: target/k-acp-release/aster-acp-v*
           if-no-files-found: error
 
   publish:

@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "passed": 3,
+  "failed": 0,
+  "skipped": 0,
+  "filtered_out": 0,
+  "duration_ms": 28840,
+  "tests": [
+    {
+      "name": "tests/search_config_test.k::test_search_acl_rejects_bad_settings",
+      "status": "ok",
+      "duration_ms": 7403
+    },
+    {
+      "name": "tests/search_config_test.k::test_search_acl_weighted_order_and_permission_selection",
+      "status": "ok",
+      "duration_ms": 8684
+    },
+    {
+      "name": "tests/search_config_test.k::test_search_acl_no_fallback_when_no_engine_is_available",
+      "status": "ok",
+      "duration_ms": 12752
+    }
+  ],
+  "test_sha256": "83a54e2bfa69ae7d3f8e1ae84d60fb7f588c8b9e1b6f16e169c1ae879974d17a"
+}

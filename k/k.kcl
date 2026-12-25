@@ -1,0 +1,29 @@
+package {
+    name = "aster_acp"
+    version = "9.5.1"
+    license = "MIT"
+    edition = "2026"
+}
+toolchain { version = "0.9.2" }
+
+dependencies {
+    aster_js = { path = "packages/aster_js" }
+    aster_json = { path = "packages/aster_json" }
+    aster_packages = { path = "packages/aster_packages" }
+    aster_schema = { path = "packages/aster_schema" }
+    aster_skills = { path = "packages/aster_skills" }
+    aster_form = { path = "packages/aster_form" }
+    aster_http = { path = "packages/aster_http" }
+    aster_browser = { path = "packages/aster_browser" }
+    aster_os = { path = "packages/aster_os" }
+    aster_sqlite = { path = "packages/aster_sqlite" }
+    aster_web = { path = "packages/aster_web" }
+    aster_office = { path = "packages/aster_office" }
+    aster_vec = { path = "packages/aster_vec" }
+    aster_embedding = { path = "packages/aster_embedding" }
+    aster_core = { path = "packages/aster_core" }
+    aster_moli = { path = "packages/aster_moli" }
+    aster_sdk = { path = "packages/aster_sdk" }
+    aster_release = { path = "packages/aster_release" }
+    aster_protocol = { path = "packages/aster_protocol" }
+}

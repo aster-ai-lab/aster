@@ -13,6 +13,54 @@ target="$machine-unknown-linux-gnu"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_TARGET_DIR="$PWD/target/desktop-linux"
 sysroot="$CARGO_TARGET_DIR/sysroot-$arch"
+# The kact job runs locally. A disposable Debian VM resolves signed metadata
+# and runs dpkg and the native executable checks. Only the inputs below cross.
+guest() {
+  if [[ -n ${DESKTOP_LINUX_SSH_CONFIG:-} ]]; then
+    ssh -F "$DESKTOP_LINUX_SSH_CONFIG" "$vm" "$@"
+  else
+    kact vm ssh --user "${DESKTOP_LINUX_USER:-kact}" "$vm" "$@"
+  fi
+}
+transfer() {
+  if [[ -n ${DESKTOP_LINUX_SSH_CONFIG:-} ]]; then
+    scp -q -F "$DESKTOP_LINUX_SSH_CONFIG" "$@"
+  else
+    kact vm cp --user "${DESKTOP_LINUX_USER:-kact}" "$@"
+  fi
+}
+scratch_dir() {
+  mkdir -p "$CARGO_TARGET_DIR"
+  scratch=$(mktemp -d "$CARGO_TARGET_DIR/prepare-$arch.XXXXXXXX")
+  remote=
+  trap cleanup EXIT
+}
+open_guest() {
+  vm=${1:-${DESKTOP_LINUX_VM:-}}
+  if [[ ! $vm =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+    echo "Set DESKTOP_LINUX_VM to a running Linux guest" >&2
+    exit 2
+  fi
+  local dir
+  dir=$(guest 'mktemp -d /tmp/aster-linux.XXXXXXXX')
+  [[ $dir =~ ^/tmp/aster-linux\.[a-zA-Z0-9]{8}$ ]] || exit 1
+  remote=$dir
+}
+close_guest() {
+  guest "rm -r -- '$remote'" || return 1
+  remote=
+}
+send_payload() {
+  local digest
+  COPYFILE_DISABLE=1 tar -czf "$scratch/input.tar.gz" "$@"
+  digest=$(shasum -a 256 "$scratch/input.tar.gz" | cut -d' ' -f1)
+  transfer "$scratch/input.tar.gz" "$vm:$remote/"
+  guest "cd '$remote' && echo '$digest  input.tar.gz' | sha256sum -c - && tar xzf input.tar.gz"
+}
+cleanup() {
+  if [[ -n $remote ]]; then close_guest || echo "Check guest directory $remote" >&2; fi
+  rm -r -- "$scratch"
+}
 check_libraries() {
   # Debian splits OpenSSL headers by architecture. Zig only sees the generic include path.
   local header
@@ -38,19 +86,44 @@ check_libraries() {
 
 case "$stage" in
   sysroot|libraries)
-    mkdir -p "$sysroot"
-    prepare() {
-      docker run --rm --platform "linux/$deb" -v "$sysroot:/output" \
-        -v "$PWD/scripts/build-desktop-linux-sysroot.sh:/prepare.sh:ro" \
-        debian:bookworm-slim sh /prepare.sh "$1"
-    }
-    if [[ $stage == sysroot ]]; then prepare metadata; fi
+    scratch_dir
+    if [[ $stage == sysroot ]]; then
+      open_guest
+      transfer scripts/build-desktop-linux-sysroot.sh "$vm:$remote/"
+      guest "cd '$remote' && sh build-desktop-linux-sysroot.sh vm-metadata '$deb'"
+      transfer "$vm:$remote/records" "$scratch/"
+      if ! cmp -s "$scratch/records" "$sysroot/records"; then
+        mkdir -p "$sysroot"
+        mv "$scratch/records" "$sysroot/records"
+      fi
+    fi
+    test -s "$sysroot/records"
     python3 scripts/build-desktop-linux-fetch.py "$sysroot"
-    if [[ ! "$sysroot/ready" -nt "$sysroot/records" ]]; then prepare extract; fi
-    check_libraries
+    if [[ ! "$sysroot/ready" -nt "$sysroot/records" ]]; then
+      mkdir "$scratch/root"
+      for pkg in "$sysroot"/archives/*.deb; do
+        if command -v dpkg-deb >/dev/null; then
+          dpkg-deb -x "$pkg" "$scratch/root"
+        else
+          # macOS bsdtar reads Debian's ar container and compressed data stream.
+          tar -xOf "$pkg" 'data.tar.*' | tar -xf - -C "$scratch/root" \
+            --exclude './usr/share/doc' --exclude './usr/share/man' --exclude './usr/share/locale'
+        fi
+      done
+      mkdir -p "$sysroot/usr/share"
+      for dir in "lib/$machine-linux-gnu" "usr/lib/$machine-linux-gnu" usr/include usr/share/pkgconfig; do
+        mkdir -p "$sysroot/${dir%/*}"
+        if [[ -d "$sysroot/$dir" ]]; then mv "$sysroot/$dir" "$scratch/${dir//\//-}"; fi
+        mv "$scratch/root/$dir" "$sysroot/$dir"
+      done
+      check_libraries
+      touch "$sysroot/ready"
+    else
+      check_libraries
+    fi
     ;;
   hosts|work)
-    test -f "$sysroot/ready"
+    [[ -s "$sysroot/records" && "$sysroot/ready" -nt "$sysroot/records" ]]
     check_libraries
     # Both Cargo workspaces use identical package names, versions and relative paths.
     if [[ $stage == hosts ]]; then
@@ -64,13 +137,16 @@ case "$stage" in
       test -s apps/web/dist/index.html
       cargo zigbuild --locked --release -p aster-desktop --features tauri/custom-protocol --target "$target.2.36"
     )
-    if [[ $app == desktop ]]; then
-      python3 scripts/check_desktop_office.py "$CARGO_TARGET_DIR/$target/release/Aster"
-    else
-      grep -aFq "You are ToWork," "$CARGO_TARGET_DIR/$target/release/ToWork"
+    release="$CARGO_TARGET_DIR/$target/release"
+    name=Aster
+    if [[ $app == work ]]; then
+      name=ToWork
+      LC_ALL=C grep -aFq "You are ToWork," "$release/$name"
     fi
+    python3 scripts/check_desktop_office.py "$release/$name" "apps/$app/apps/web/dist" "$release/build"
     ;;
   debs)
+    [[ -s "$sysroot/records" && "$sysroot/ready" -nt "$sysroot/records" ]]
     version=$(python3 - <<'PYTHON'
 import json
 from pathlib import Path
@@ -81,12 +157,34 @@ if len(versions) != 1:
 print(versions.pop())
 PYTHON
 )
-    expected=$(target/release/aster-acp --build-id)
-    [[ $expected == aster-cli-pair-v1:*:aarch64-apple-darwin ]]
+    expected=$(python3 scripts/build-desktop-acp.py "linux-$arch" --verify)
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $expected =~ ^aster-cli-pair-v1:[0-9a-f]{40}:$target$ ]]
+    scratch_dir
+    # dpkg-deb can assemble foreign binaries. Reserve emulation for the
+    # mandatory per-architecture checks on the final downloaded packages.
+    open_guest "${DESKTOP_LINUX_PACKAGE_VM:-}"
+    base=target/desktop-linux
+    send_payload scripts/build-desktop-linux-debs.sh "target/desktop-acp/linux-$arch/aster-acp" \
+      "$base/hosts/$target/release/Aster" "$base/work/$target/release/ToWork" \
+      "$base/engine/$arch/desktop-$arch" "$base/engine/$arch/work-$arch" \
+      apps/{desktop,work}/apps/desktop/src-tauri/icons/128x128.png \
+      apps/work/apps/desktop/src-tauri/towork.acl
+    guest "cd '$remote' && bash scripts/build-desktop-linux-debs.sh '$arch' '$target' '$deb' '$version' '$expected' assemble"
+    mkdir "$scratch/dist"
+    for name in Aster ToWork; do
+      output="$name-$version-linux-$arch.deb"
+      transfer "$vm:$remote/dist/$output" "$scratch/dist/"
+      transfer "$vm:$remote/dist/$output.sha256" "$scratch/dist/"
+      test "$(cat "$scratch/dist/$output.sha256")" = "$(cd "$scratch/dist" && shasum -a 256 "$output")"
+    done
+    close_guest
+    open_guest
+    guest "test \"\$(dpkg --print-architecture)\" = '$deb'"
+    send_payload scripts/build-desktop-linux-debs.sh "$base/sysroot-$arch/"{lib,usr/lib}/"$machine-linux-gnu/"*.so* \
+      -C "$scratch" dist
+    guest "cd '$remote' && bash scripts/build-desktop-linux-debs.sh '$arch' '$target' '$deb' '$version' '$expected' verify"
     mkdir -p "dist/linux-$arch"
-    docker run --rm --network=none --platform "linux/$deb" -v "$PWD:/src:ro" \
-      -v "$PWD/dist/linux-$arch:/dist" -w /src debian:bookworm-slim \
-      bash scripts/build-desktop-linux-debs.sh "$arch" "$target" "$deb" "$version" "${expected%:*}:$target"
+    mv "$scratch"/dist/*.deb "$scratch"/dist/*.deb.sha256 "dist/linux-$arch/"
     ;;
   engines)
     engine="$CARGO_TARGET_DIR/engine/$arch"
@@ -98,7 +196,7 @@ PYTHON
     done
     ;;
   acp)
-    cargo zigbuild --locked --release -p aster-acp --bin aster-acp --target "$target.2.31"
+    python3 scripts/build-desktop-acp.py "linux-$arch"
     ;;
   *) echo "Unknown stage" >&2; exit 2 ;;
 esac

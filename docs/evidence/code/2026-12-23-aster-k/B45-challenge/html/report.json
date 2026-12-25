@@ -1,0 +1,22 @@
+{
+  "arms": {
+    "A": {
+      "tested": 4,
+      "passed": 2,
+      "failures": [
+        "web_engine_ddg",
+        "web_engine_sogou"
+      ]
+    },
+    "B": {
+      "tested": 4,
+      "passed": 2,
+      "failures": [
+        "web_engine_ddg",
+        "web_engine_brave"
+      ]
+    }
+  },
+  "manifest": "949fc62a6f33953dfb32899d3a109964083784bb82080a8bcb5dd459d748ef88",
+  "trials": "c3f30c58d6ea3f0ad5dcb7cbcdb636f742e6c09f71416d20c9eaf2aa9d9c03a4"
+}

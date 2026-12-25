@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "passed": 10,
+  "failed": 0,
+  "skipped": 0,
+  "filtered_out": 0,
+  "duration_ms": 181931,
+  "tests": [
+    {
+      "name": "tests/moli_test.k::test_moli_release_targets_and_sidecars",
+      "status": "ok",
+      "duration_ms": 12921
+    },
+    {
+      "name": "tests/moli_test.k::test_moli_pinned_archive_receipt_and_lock",
+      "status": "ok",
+      "duration_ms": 16565
+    },
+    {
+      "name": "tests/moli_test.k::test_moli_cancel_and_explicit_failure",
+      "status": "ok",
+      "duration_ms": 16087
+    },
+    {
+      "name": "tests/moli_test.k::test_moli_zip_does_not_relax_office_xml_validation",
+      "status": "ok",
+      "duration_ms": 13889
+    },
+    {
+      "name": "tests/moli_test.k::test_moli_renderer_host_boundary",
+      "status": "ok",
+      "duration_ms": 14852
+    },
+    {
+      "name": "tests/moli_test.k::test_browser_search_engines_have_distinct_sources",
+      "status": "ok",
+      "duration_ms": 14042
+    },
+    {
+      "name": "tests/moli_test.k::test_moli_rendered_engine_cards",
+      "status": "ok",
+      "duration_ms": 13931
+    },
+    {
+      "name": "tests/moli_test.k::test_moli_search_host_authority",
+      "status": "ok",
+      "duration_ms": 29035
+    },
+    {
+      "name": "tests/moli_test.k::test_baidu_redirects_keep_distinct_results_with_private_urls",
+      "status": "ok",
+      "duration_ms": 26173
+    },
+    {
+      "name": "tests/moli_test.k::test_browser_approval_policy_is_scoped_to_host_selection",
+      "status": "ok",
+      "duration_ms": 24431
+    }
+  ],
+  "test_sha256": "425cf3d15029a04cec15e7143fafdeac08a5a2fc13b893d941bce121109ce99e"
+}

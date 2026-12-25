@@ -5,7 +5,14 @@ on:
     branches: ["**"]
     paths:
       - "apps/aster/**"
+      - "k/**"
+      - "scripts/kact/**"
+      - ".kact/products.json"
+      - ".kact/klang-*.sha256"
+      - "scripts/cli_pair_build.rs"
+      - "crates/embedding/assets/**"
       - "crates/code/**"
+      - "crates/rust-reference/**"
       - "crates/terminal/**"
       - "crates/oci-runtime/**"
       - "Cargo.toml"
@@ -27,7 +34,14 @@ on:
   pull_request:
     paths:
       - "apps/aster/**"
+      - "k/**"
+      - "scripts/kact/**"
+      - ".kact/products.json"
+      - ".kact/klang-*.sha256"
+      - "scripts/cli_pair_build.rs"
+      - "crates/embedding/assets/**"
       - "crates/code/**"
+      - "crates/rust-reference/**"
       - "crates/terminal/**"
       - "crates/oci-runtime/**"
       - "Cargo.toml"
@@ -115,6 +129,20 @@ jobs:
           printf 'PTY test pair %s\n' "$cli_build"
           export ASTER_TUI_BIN="$pair_dir/aster" ASTER_ACP_BIN="$pair_dir/aster-acp"
           cargo test --locked -p aster-acp --test shipped_tui_e2e --test tui_913_hermetic -- --test-threads=2
+      - name: Qualify the K backend with the production TUI
+        shell: bash
+        env:
+          RUST_MIN_STACK: "8388608"
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/kact
+          python3 scripts/kact/cli_pair.py --profile dev --output target/k-qualification --cargo-target "${CARGO_TARGET_DIR:-target}"
+          export ASTER_TUI_BIN="$PWD/target/k-qualification/bin/aster"
+          export ASTER_ACP_BIN="$PWD/target/k-qualification/bin/aster-acp"
+          # Cargo embeds its own ACP path at test compilation time.
+          python3 scripts/kact/contracts.py --arm B "$ASTER_ACP_BIN" --arm-client B "$ASTER_TUI_BIN" \
+            --output target/k-qualification-contracts --timeout 1200 \
+            shipped_tui_e2e tui_913_hermetic unattended_resilience_e2e
       - name: Test Aster CLI
         shell: bash
         run: cargo test --locked -p aster --bin aster -- --test-threads=4

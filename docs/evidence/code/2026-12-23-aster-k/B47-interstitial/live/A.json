@@ -1,0 +1,94 @@
+{
+  "utc": "2026-12-23T20:52:43.711104+00:00",
+  "arm": "A",
+  "binary": "b5c7a875472461d790aed6558b400cc310a4420aaf393c492a022279c250b764",
+  "ok": false,
+  "failure": "web_provider_unavailable",
+  "engine": {
+    "status": null,
+    "kind": "failure",
+    "reason": "challenge",
+    "count": 0,
+    "failed": 1,
+    "transient": true
+  },
+  "tools": [
+    [
+      "web_search",
+      "failed"
+    ]
+  ],
+  "ms": [
+    3576.599
+  ],
+  "requests": [
+    {
+      "stream": true,
+      "bytes": 28812,
+      "request_sha256": "06c2825d3688b3f8bf7823638368eb87c4537258d2151afbe4270769b5bddbe1",
+      "model": "k3.2-flash",
+      "tools": 26,
+      "has_prompt": true,
+      "headers_ms": 839.045,
+      "status": 200,
+      "first_byte_ms": 839.225,
+      "returned_model": "k3.2-flash",
+      "finish": "tool_calls",
+      "sent_finish": true,
+      "input_tokens": 6467,
+      "output_tokens": 145,
+      "cached_tokens": 6144,
+      "reasoning_tokens": 45,
+      "sent_usage": true,
+      "response_sha256": "97b51c0ea05fecb7c30afa65134cf860029e773c1753f9f2f49d55b2ac6537c6",
+      "response_bytes": 3318,
+      "model_ms": 1380.147
+    },
+    {
+      "stream": true,
+      "bytes": 29704,
+      "request_sha256": "d790d7598583506d7d68e050c3ab0dccf2726936583b7405a57f2b61986f963d",
+      "model": "k3.2-flash",
+      "tools": 26,
+      "has_prompt": true,
+      "headers_ms": 769.599,
+      "status": 200,
+      "first_byte_ms": 769.747,
+      "returned_model": "k3.2-flash",
+      "finish": "stop",
+      "sent_finish": true,
+      "input_tokens": 6704,
+      "output_tokens": 31,
+      "cached_tokens": 6467,
+      "reasoning_tokens": 15,
+      "sent_usage": true,
+      "response_sha256": "44fcd8098d7e158519ec5183b9fd50c1411c7ed8eaa5261f9f9227f93630bb1c",
+      "response_bytes": 1595,
+      "visible_sha256": "cc1d2f838445db7aec431df9ee8a871f40e7aa5e064fc056633ef8c60fab7b06",
+      "model_ms": 852.678
+    },
+    {
+      "stream": false,
+      "bytes": 2040,
+      "request_sha256": "9010588a282c94b17499ccc9e15106ee1db8dac98b1f387e971ebf39af227efc",
+      "model": "k3.2-flash",
+      "tools": 0,
+      "has_prompt": true,
+      "headers_ms": 1200.232,
+      "status": 200,
+      "first_byte_ms": 1200.335,
+      "returned_model": "k3.2-flash",
+      "finish": "stop",
+      "input_tokens": 519,
+      "output_tokens": 111,
+      "cached_tokens": 519,
+      "reasoning_tokens": 92,
+      "sent_finish": true,
+      "sent_usage": true,
+      "response_sha256": "188dd80670371daa5f2096c0592d884b594487f3f75f9bff06df1c576915c1af",
+      "response_bytes": 913,
+      "visible_sha256": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1",
+      "model_ms": 1200.468
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "passed": 10,
+  "failed": 0,
+  "skipped": 0,
+  "filtered_out": 0,
+  "duration_ms": 158098,
+  "tests": [
+    {
+      "name": "tests/git_web_test.k::test_remote_credential_redaction_and_pagination",
+      "status": "ok",
+      "duration_ms": 12221
+    },
+    {
+      "name": "tests/git_web_test.k::test_git_page_bounds_and_unicode",
+      "status": "ok",
+      "duration_ms": 14306
+    },
+    {
+      "name": "tests/git_web_test.k::test_search_proxy_endpoint_and_origin",
+      "status": "ok",
+      "duration_ms": 11281
+    },
+    {
+      "name": "tests/git_web_test.k::test_html_result_parsers_and_redaction",
+      "status": "ok",
+      "duration_ms": 14194
+    },
+    {
+      "name": "tests/git_web_test.k::test_search_result_limits_are_utf8_safe",
+      "status": "ok",
+      "duration_ms": 14517
+    },
+    {
+      "name": "tests/git_web_test.k::test_explicit_search_plan_is_never_silently_broadened",
+      "status": "ok",
+      "duration_ms": 15344
+    },
+    {
+      "name": "tests/git_web_test.k::test_search_explicit_full_text_budget_rejected_before_transport",
+      "status": "ok",
+      "duration_ms": 21242
+    },
+    {
+      "name": "tests/git_web_test.k::test_search_reports_actual_engine_outcomes",
+      "status": "ok",
+      "duration_ms": 14008
+    },
+    {
+      "name": "tests/git_web_test.k::test_ranking_preserves_consensus_and_domain_quorum",
+      "status": "ok",
+      "duration_ms": 18054
+    },
+    {
+      "name": "tests/git_web_test.k::test_sparse_pool_keeps_rank_when_no_better_window_exists",
+      "status": "ok",
+      "duration_ms": 22926
+    }
+  ],
+  "test_sha256": "f98761af02623868c4c58b78c6d5b9ce86c6e5e88daf2cba370e152d96c81407"
+}

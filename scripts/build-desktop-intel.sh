@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 target=x86_64-apple-darwin
-acp="$root/target/desktop-intel/$target/release/aster-acp"
+python3 scripts/build-desktop-acp.py darwin-x64
+acp="$root/target/desktop-acp/darwin-x64/aster-acp"
 test "$(lipo -archs "$acp")" = x86_64
 build_id=$("$acp" --build-id)
-[[ "$build_id" == *":$target" ]]
+[[ "$build_id" == "aster-cli-pair-v1:"*":$target" ]]
 bun install --no-save --filter @aster-ai-lab/office
 (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
 for product in desktop work; do

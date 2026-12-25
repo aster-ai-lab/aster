@@ -1,0 +1,42 @@
+name: Publish verified desktop installers
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Desktop version (x.y.z)
+        required: true
+        type: string
+      draft_id:
+        description: Numeric release ID of the staged draft
+        required: true
+        type: string
+      receipt:
+        description: SHA-256 of the locally verified file inventory
+        required: true
+        type: string
+
+permissions:
+  contents: write
+concurrency:
+  group: verified-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/publish_desktop.py
+          sparse-checkout-cone-mode: false
+      - name: Verify release inventory and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          RECEIPT: ${{ inputs.receipt }}
+        run: python3 scripts/publish_desktop.py

@@ -904,8 +904,29 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             http_status,
             prompt_id,
         } => {
-            let effects =
-                handle_prompt_response(app, agent_id, result, http_status, prompt_id, false);
+            let effects = handle_prompt_response(
+                app,
+                agent_id,
+                result,
+                http_status,
+                prompt_id,
+                super::prompt::PromptStop::Normal,
+            );
+            app.refresh_status_line_for(agent_id);
+            effects
+        }
+        TaskResult::PromptDuplicatePaused {
+            agent_id,
+            prompt_id,
+        } => {
+            let effects = handle_prompt_response(
+                app,
+                agent_id,
+                Err(crate::app::error_display::DUPLICATE_NOTICE.into()),
+                None,
+                Some(prompt_id),
+                super::prompt::PromptStop::Duplicate,
+            );
             app.refresh_status_line_for(agent_id);
             effects
         }
@@ -914,8 +935,14 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             message,
             prompt_id,
         } => {
-            let effects =
-                handle_prompt_response(app, agent_id, Err(message), None, Some(prompt_id), true);
+            let effects = handle_prompt_response(
+                app,
+                agent_id,
+                Err(message),
+                None,
+                Some(prompt_id),
+                super::prompt::PromptStop::Verification,
+            );
             app.refresh_status_line_for(agent_id);
             effects
         }

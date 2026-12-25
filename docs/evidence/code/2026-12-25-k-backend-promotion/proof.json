@@ -1,0 +1,139 @@
+{
+  "release_eligible": false,
+  "source": {
+    "archive_sha256": "57428cbf4a6ef709ca50f577a777048ee7c94a33748ae3b1202e7539bc439990",
+    "files": 1619,
+    "moved": 1206,
+    "edits": [
+      "crates/code/acp/Cargo.toml",
+      "crates/rust-reference/acp/src/agent/host_methods_tests.rs",
+      "crates/rust-reference/acp/src/engineering.rs",
+      "crates/rust-reference/acp/src/host_context.rs",
+      "crates/rust-reference/acp/src/lib.rs",
+      "crates/rust-reference/acp/src/local_assets.rs",
+      "crates/code/acp/tests/long_horizon/tui_proxy_tests.rs",
+      "crates/code/core/Cargo.toml",
+      "crates/rust-reference/core/src/deep_e2e_live.rs",
+      "crates/rust-reference/core/src/moli_runtime/manifest.rs",
+      "crates/rust-reference/core/src/op_coverage.rs",
+      "crates/rust-reference/core/src/planning/llm_planner.rs",
+      "crates/rust-reference/core/src/prompts.rs",
+      "crates/rust-reference/core/src/workspace/retrieval/tests/chunking_strategies.rs"
+    ],
+    "release_eligible": false
+  },
+  "pair": {
+    "build_id": "aster-cli-pair-v1:6c377db73215e5817a3b2c0820437f7ce8149954:aarch64-apple-darwin",
+    "client_sha256": "14150c5c658c9a359a06f2c5bd50e6e24a0bcbc0ee1fb2e41bab03f4993077ee",
+    "acp_sha256": "61499604df1f3eba66238880e4c7f8dbb3d81c910b0cac67560a4bc302ccdabe",
+    "k_digest": "487f78361afea1816731afad7359ef162cfd0e8cd3aa6b7a24b8fcb73d4d1c03",
+    "inputs": 293,
+    "release_eligible": false
+  },
+  "formal": {
+    "report_sha256": "fa47e14c77444ac531c9bda278f239202c9e433014eb848f6f7fc37f4ce19f29",
+    "compiler_sha256": "3daaba65b1482e1269e8e7dc02444fdd99e842b5f2f94c8eeab2de9ab23c8bf3",
+    "proof": {
+      "smt_verified": 250,
+      "cross_checked": 250,
+      "cross_disagreements": 0,
+      "failed": 0,
+      "unknown": 0,
+      "vacuous": 0,
+      "freeze_ok": true,
+      "independent_z3": 250,
+      "application_ffi_assumptions": 194,
+      "protocol_ffi_assumptions": 171,
+      "sdk_ffi_assumptions": 171,
+      "z3_version": "Z3 version 5.3.3 - 64 bit",
+      "lock_sha256": "87ecf7294069f3ef761a5756e7d6587ca1d29ddf9dc69b61d684ad078b87775e"
+    },
+    "deadline": {
+      "smt_verified": 20,
+      "cross_checked": 20,
+      "cross_disagreements": 0,
+      "failed": 0,
+      "unknown": 0,
+      "vacuous": 0,
+      "freeze_ok": true,
+      "independent_z3": 20,
+      "application_ffi_assumptions": 194,
+      "protocol_ffi_assumptions": 171,
+      "sdk_ffi_assumptions": 171,
+      "z3_version": "Z3 version 5.3.3 - 64 bit",
+      "lock_sha256": "728d8c2f806f849c26ba1612997e9f4e3d0be716e09bb1999dc099bb2b641f74"
+    },
+    "TLC": {
+      "TurnQueue.tla": {
+        "distinct": 5021,
+        "generated": 20691,
+        "depth": 26
+      },
+      "ChildSettlement.tla": {
+        "distinct": 884,
+        "generated": 409,
+        "depth": 10
+      },
+      "ReceiptRecovery.tla": {
+        "distinct": 5485,
+        "generated": 8433,
+        "depth": 24
+      },
+      "PromptPriority.tla": {
+        "distinct": 142682,
+        "generated": 234280,
+        "depth": 33
+      },
+      "ControlReceipts.tla": {
+        "distinct": 6056,
+        "generated": 14067,
+        "depth": 12
+      },
+      "RunWindows.tla": {
+        "distinct": 7465,
+        "generated": 18301,
+        "depth": 5
+      },
+      "PackageDispatch.tla": {
+        "distinct": 1764,
+        "generated": 4712,
+        "depth": 11
+      },
+      "ProtocolReplay.tla": {
+        "distinct": 5101,
+        "generated": 121999,
+        "depth": 8
+      },
+      "MoliCache.tla": {
+        "distinct": 132,
+        "generated": 302,
+        "depth": 12
+      },
+      "SearchCascade.tla": {
+        "distinct": 7161,
+        "generated": 12162,
+        "depth": 6
+      },
+      "SearchCircuit.tla": {
+        "distinct": 103,
+        "generated": 247,
+        "depth": 13
+      },
+      "UsageReceipts.tla": {
+        "distinct": 3110,
+        "generated": 5959,
+        "depth": 7
+      },
+      "DiagnosticDelivery.tla": {
+        "distinct": 181,
+        "generated": 486,
+        "depth": 8
+      },
+      "ScopeTree.tla": {
+        "distinct": 72191,
+        "generated": 128367,
+        "depth": 19
+      }
+    }
+  }
+}

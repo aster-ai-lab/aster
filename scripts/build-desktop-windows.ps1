@@ -1,23 +1,36 @@
-# Build the x64 NSIS installer with the same bundled ACP used for local sessions.
+# Build the selected x64 NSIS installer with the bundled K companion.
+param([switch]$ToWork)
 $ErrorActionPreference = 'Stop'
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Expected x64 Windows' }
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
-    cargo build --locked --release -p aster-acp --bin aster-acp
+    python scripts/build-desktop-acp.py win32-x64
     if ($LASTEXITCODE) { throw 'ACP build failed' }
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
-    $acp = (Resolve-Path (Join-Path $target 'release\aster-acp.exe')).Path
-    $engineDir = Join-Path $target 'release\desktop-engine'
-    python scripts/prepare_desktop_engine.py windows $engineDir
-    if ($LASTEXITCODE) { throw 'AsterDive staging failed' }
-    $engine = (Resolve-Path (Join-Path $engineDir 'asterdive.exe')).Path
+    $acp = (Resolve-Path 'target\desktop-acp\win32-x64\aster-acp.exe').Path
     $identity = & $acp --build-id
-    if ($LASTEXITCODE -or !$identity) { throw 'Missing ACP build identity' }
+    if ($LASTEXITCODE -or $identity -cnotmatch '^aster-cli-pair-v1:[a-f0-9]{40}:x86_64-pc-windows-msvc$') {
+        throw 'Missing ACP build identity'
+    }
 
     bun install --no-save --filter '@aster-ai-lab/office'
     if ($LASTEXITCODE) { throw 'Office dependency installation failed' }
     bash -c 'cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build'
     if ($LASTEXITCODE) { throw 'Office build failed' }
+    if ($ToWork) {
+        $previous = $env:TOWORK_ACP
+        try {
+            $env:TOWORK_ACP = $acp
+            & ./apps/work/scripts/build-windows.ps1
+        } finally {
+            $env:TOWORK_ACP = $previous
+        }
+        return
+    }
+    $engineDir = Join-Path $target 'release\desktop-engine'
+    python scripts/prepare_desktop_engine.py windows $engineDir
+    if ($LASTEXITCODE) { throw 'AsterDive staging failed' }
+    $engine = (Resolve-Path (Join-Path $engineDir 'asterdive.exe')).Path
     pnpm.cmd --dir apps/desktop/apps/web build
     if ($LASTEXITCODE) { throw 'Web build failed' }
     $desktopTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'apps/desktop/target' }

@@ -1,0 +1,67 @@
+{
+  "repository": "aster-ai-lab/aster",
+  "kact": "0.6.0",
+  "zig": "0.17.1",
+  "klang": "0.9.2",
+  "klang-runtime": {
+    "url": "https://codeload.github.com/kense-labs/klang/tar.gz/refs/tags/v0.9.2",
+    "sha256": "a0c8d2d22d342e419d1db19295fddb7e1f15bacd86ec84e9badfaf461a3578b1",
+    "patch": "scripts/kact/klang/0001-static-openssl.patch",
+    "patch_sha256": "1d8ee84e84ad7d58292e96899eda238155157f002d5bcf92603237339d9ab815",
+    "runtime_os_sha256": "9a70f566b6ddab470df942d8994203484d18364710b1753845d719c45da205cf",
+    "patched_os_sha256": "eba70b6eab7a3f4f436a3c259f95c393b4f7fbc6651730af5f8c3f0694bedc64",
+    "emitted_sha256": "9642961ae84485a69f0a997db88774bbeb3a1faa98214888cbf23ddfdf60d0d6",
+    "notices": {
+      "k/third_party/klang-LICENSE": "72b5e7f90ff5e7de3d11c9e61ab8c3aa804524cfe44ca005a2a86927a358e01c",
+      "k/third_party/klang-NOTICE": "76d6f828de717af66702cd11ab1d4df495dc4ffe5b401a5cdd922c55cee73a70",
+      "k/third_party/klang-LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  },
+  "openssl": {
+    "version": "3.5.10",
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+    "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+    "license": "Apache-2.0",
+    "notice": "k/third_party/openssl-LICENSE",
+    "notice_sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+    "static": ["linux-x64-musl", "linux-arm64-musl"],
+    "system": ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"]
+  },
+  "quickjs-ng": {
+    "version": "0.18.0",
+    "url": "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/quickjs-amalgam.zip",
+    "sha256": "6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e",
+    "source_sha256": "c58c7ee45ac100e89add606aa5a35ddd7648d8252835c5389b9439c9c9fcfc24",
+    "license": "MIT",
+    "notice": "k/third_party/quickjs-ng-LICENSE",
+    "notice_sha256": "d87922bc69421b002ec2dc1aaffe02eabd12ca6b6212273691fb8231f238b5a1"
+  },
+  "sqlite": {
+    "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+    "sha3_256": "d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214",
+    "source_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+    "license": "public-domain",
+    "targets": ["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "win32-x64", "win32-arm64"]
+  },
+  "products": {
+    "aster-acp": {
+      "tag": "aster-acp-v",
+      "workflow": "release-code.yml",
+      "targets": ["darwin-arm64", "win32-x64", "linux-x64", "linux-x64-musl", "linux-arm64-musl"]
+    },
+    "aster-cli": {
+      "tag": "aster-cli-v",
+      "workflow": "release-aster-cli.yml",
+      "channel": "aster-cli-stable/latest.json",
+      "targets": ["darwin-arm64", "win32-x64", "linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl"],
+      "optional": ["kylin-x64"]
+    },
+    "aster-desktop": {
+      "tag": "v",
+      "workflow": "release-aster-desktop.yml",
+      "channel": "desktop-stable/desktop-latest.json",
+      "targets": ["darwin-arm64"],
+      "candidate_only": ["win32-x64"]
+    }
+  }
+}

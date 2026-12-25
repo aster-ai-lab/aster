@@ -1,0 +1,126 @@
+{
+  "release_eligible": false,
+  "version": "0.8.3",
+  "artifacts": [
+    {
+      "filename": "Aster-0.8.3-linux-arm64.deb",
+      "role": "installer",
+      "bytes": 63933972,
+      "sha256": "3a1f903eafc5c3e434858265b50440c1005a88e59f26e69ff275210301744e8e",
+      "updater_signature_sha256": "85bb9122fa4dbecee9a598b90819f2f345514adb9da8860a85fe7881ab601c18",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "Aster-0.8.3-linux-x64.deb",
+      "role": "installer",
+      "bytes": 65882472,
+      "sha256": "4c1e6d064c2b0a94872d402fa3eacdcbff74ccd5fb7645163d9b0e1d4f92858e",
+      "updater_signature_sha256": "80d9c557278d9a44e4691a9aaa5c5994eeb575f748dc1011e078fc9b47eaf188",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "Aster-0.8.3-windows-arm64-setup.exe",
+      "role": "installer",
+      "bytes": 52875907,
+      "sha256": "a2140b69e16ab1eb3d3085472c19c3c8a12b48a56d413e4a6657dfcc1aa1be23",
+      "updater_signature_sha256": "19d767987c8ec2858cdebd71d0e803f97116230326e7db677285f5fb422c04b9",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "Aster-0.8.3-windows-x64-setup.exe",
+      "role": "installer",
+      "bytes": 54340731,
+      "sha256": "514f6353d261e4d506f8a7eb7a80e08bad83e797f6cbd8588b209a10343dab4f",
+      "updater_signature_sha256": "13ce929495db0e471a64a1467a2deea969646fcfdd6bc0401517cbb9b6c6619c",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "Aster-0.8.3-macos-arm64.zip",
+      "role": "notary submission input",
+      "bytes": 65916267,
+      "sha256": "5a372fd6cb50ff7651cb06d12f61d1888ec60fa8a41508b35f14e3003b26d735",
+      "bundle": "ai.aster.client",
+      "executables": {
+        "Aster": "ec26d47ec0cdb68eb426538248e53ee5579cc43733b99cc2975d9b6623f1f530",
+        "aster-acp": "8e58de025b28273a8e8ed1ed98f248dfd7215fadeaabf9dd02ce15a99a10adb1",
+        "asterdive": "988ca12af664b1ad306266e79be047054ad2bb776c7d67e1858e6600f1fb47c9"
+      },
+      "build_id": "aster-cli-pair-v1:6c377db73215e5817a3b2c0820437f7ce8149954:aarch64-apple-darwin",
+      "acp_probe": true
+    },
+    {
+      "filename": "Aster-0.8.3-macos-x64.zip",
+      "role": "notary submission input",
+      "bytes": 67516013,
+      "sha256": "88ac3537b91d20b878770d249cdbc8e7b954bc61c60e817067da670f2b914368",
+      "bundle": "ai.aster.client",
+      "executables": {
+        "Aster": "7df5c98cc6c19445ffbd76a65e28388938f87cc4dc12b6ffde7245d7891ee989",
+        "aster-acp": "fbf744a40fb774feca4d25b55920a8a0df5c09d30e5ea6005e1b0ec037106607",
+        "asterdive": "532bfaf6bc1637b28ad5544ed15f7089a189f5a5a77ae5df9c6fd6375adfa18c"
+      },
+      "build_id": "aster-cli-pair-v1:28e93720709258d0e985388fe949730d30133def:x86_64-apple-darwin",
+      "acp_probe": true
+    },
+    {
+      "filename": "ToWork-0.8.3-linux-arm64.deb",
+      "role": "installer",
+      "bytes": 67342056,
+      "sha256": "e1aa21ab0a1bdc91e4ff8022e8ee445bfb79b2df974f51f974c32e374350bdde",
+      "updater_signature_sha256": "6d8a7632f76991c4f3f7c0cf7eff541e22c79680ba70a9ad0b776de59179e3f2",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "ToWork-0.8.3-linux-x64.deb",
+      "role": "installer",
+      "bytes": 69322088,
+      "sha256": "3857a81612ab7f8ae6c301cd900dd3618d99a06f705541f6e9403fca0fd595ee",
+      "updater_signature_sha256": "5237174db7ee12b199425382565a7f4106b2667de99dfb6a85657303e9e9b6fa",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "ToWork-0.8.3-windows-arm64-setup.exe",
+      "role": "installer",
+      "bytes": 56415965,
+      "sha256": "e36b903ee956f58a4f12efbd255d1e2d52747a7bd6c5521415cb69e83c2cf647",
+      "updater_signature_sha256": "d9f82262ab27c5b1ba5e6e8c3864901bf2b53cb9cecb8f8928e81ccf1bab49e4",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "ToWork-0.8.3-windows-x64-setup.exe",
+      "role": "installer",
+      "bytes": 57876204,
+      "sha256": "3999bdd1f5b7d9d338f9e59a1e80adbd842faa748041a34cc6d7e7b9fc850a67",
+      "updater_signature_sha256": "5d7e1ce1926598f5ca05f1a1e66ab746e55d1caac08db70fd047a5066fc3f1a9",
+      "updater_key_sha256": "f4b03db895d0e97157408a324d551b88f06a5d3e05fd1c721b664330c9bc446e"
+    },
+    {
+      "filename": "ToWork-0.8.3-macos-arm64.zip",
+      "role": "notary submission input",
+      "bytes": 64106497,
+      "sha256": "6bf078533fe10bfa6e1a254dc76851c810f0dad65b7c355dc2e9fad080dfb1d3",
+      "bundle": "com.toyou.towork.client",
+      "executables": {
+        "ToWork": "3f5793e17f35d563504ddecb95425e4c4e7b7a19c2b62c31f4d96c2abbc3bf7d",
+        "aster-acp": "7f125087bccd22c6e35afe9efe1b6e7e65061e05662cab0562f2f9dee4fc0e46",
+        "asterdive": "902c83d3afc962fd1567625ebae6a836b8fb845f167cf95641c105d6d1079ade"
+      },
+      "build_id": "aster-cli-pair-v1:6c377db73215e5817a3b2c0820437f7ce8149954:aarch64-apple-darwin",
+      "acp_probe": true
+    },
+    {
+      "filename": "ToWork-0.8.3-macos-x64.zip",
+      "role": "notary submission input",
+      "bytes": 65596151,
+      "sha256": "710682428905003e205cb983f0db5090a7bd7ea49b9c92d15ee11ca060197428",
+      "bundle": "com.toyou.towork.client",
+      "executables": {
+        "ToWork": "29f32effac5739c93863225b0d3ebfb91b7cef187e52be9b1a532ea2f93d67e5",
+        "aster-acp": "2b26dbcc2dba6d7ea711062cf954ed721918a3900672c556c193b5bca91481fb",
+        "asterdive": "f299c09ad87c73acb6262e14378fd0771b056aaa0cc2f18c4bced622ee479642"
+      },
+      "build_id": "aster-cli-pair-v1:28e93720709258d0e985388fe949730d30133def:x86_64-apple-darwin",
+      "acp_probe": true
+    }
+  ]
+}

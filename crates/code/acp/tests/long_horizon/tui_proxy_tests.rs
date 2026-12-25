@@ -173,5 +173,8 @@ for line in sys.stdin:
 
 #[test]
 fn goal_completion_wait_matches_the_actual_english_producer() {
-    assert!(include_str!("../../src/agent/goal_ext.rs").contains(GOAL_FINISHED_TEXT));
+    assert!(
+        include_str!("../../../../rust-reference/acp/src/agent/goal_ext.rs")
+            .contains(GOAL_FINISHED_TEXT)
+    );
 }

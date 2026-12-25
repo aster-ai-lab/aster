@@ -141,6 +141,8 @@ pub struct AcpConnection {
     /// Whether the session-recap feature is rolled out for this connection. The client gates its automatic away-recap
     /// poll and the manual `/recap` on this so a disabled feature produces zero `aster/recap` traffic.
     pub session_recap_available: bool,
+    /// A Code agent must opt in to side questions in its initialization response.
+    pub btw_available: bool,
     /// Shell-side feedback trace-offer eligibility (see `feedbackTraceOffer`).
     pub feedback_trace_offer: bool,
     /// This launch created `~/.aster/config.acl`. Open the model config page.
@@ -342,6 +344,7 @@ pub(in crate::acp) async fn initialize_connection(
         leader_status_rx,
         cancel_rewind_enabled: agent.cancel_rewind_enabled,
         session_recap_available: agent.session_recap_available,
+        btw_available: agent.btw_available,
         feedback_trace_offer: agent.feedback_trace_offer,
         open_model_config: agent.open_model_config,
         auth_manager,
@@ -440,6 +443,7 @@ fn build_initialize_meta(flags: &ConnectFlags, target: CapabilityTarget) -> serd
         "clientType": client_type,
         "clientVersion": PAGER_CLIENT_VERSION,
         "aster/terminalMarkdown": true,
+        "aster/btw": true,
         (aster_acp_lib::ENGLISH_UI_META): true,
         "aster/modelDiscovery": true,
     });
@@ -527,6 +531,7 @@ pub(crate) struct InitializedAgent {
     pub(crate) available_commands: Vec<acp::AvailableCommand>,
     pub(crate) cancel_rewind_enabled: bool,
     pub(crate) session_recap_available: bool,
+    pub(crate) btw_available: bool,
     pub(crate) feedback_trace_offer: bool,
     pub(crate) open_model_config: bool,
 }
@@ -594,6 +599,7 @@ async fn initialize(
         available_commands,
         cancel_rewind_enabled,
         session_recap_available,
+        btw_available: parse_btw_available(resp.meta.as_ref()),
         feedback_trace_offer,
         open_model_config,
     })
@@ -603,6 +609,11 @@ async fn initialize(
 /// Default `false` when missing so legacy in-process shell agents keep full builtin surface.
 pub fn parse_aster(meta: Option<&acp::Meta>) -> bool {
     meta.and_then(|m| m.get("asterCode"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+pub(crate) fn parse_btw_available(meta: Option<&acp::Meta>) -> bool {
+    meta.and_then(|m| m.get("aster/btw"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
 }
@@ -1124,6 +1135,7 @@ mod tests {
         };
         let meta = build_initialize_meta(&flags, CapabilityTarget::Sidecar);
         assert_eq!(meta["aster/terminalMarkdown"], true);
+        assert_eq!(meta["aster/btw"], true);
         assert_eq!(meta[aster_acp_lib::ENGLISH_UI_META], true);
         assert_eq!(meta["aster/modelDiscovery"], true);
         assert_eq!(

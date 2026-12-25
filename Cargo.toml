@@ -138,7 +138,8 @@ members = [
     "crates/office/crates/formula-parser",
     "crates/office/crates/web-kernel",
 ]
-default-members = ["apps/aster", "crates/code/acp"]
+# Cargo owns the client. Use just build for the matched client and K backend.
+default-members = ["apps/aster"]
 
 [workspace.package]
 version = "0.1.0"
