@@ -6,66 +6,66 @@
       "product": "desktop",
       "platform": "macos",
       "arch": "aarch64",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "format": "DMG",
-      "tag": "v0.8.2",
-      "asset": "Aster-0.8.2-macos-arm64.dmg",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.2/Aster-0.8.2-macos-arm64.dmg"
+      "tag": "v0.8.3",
+      "asset": "Aster-0.8.3-macos-arm64.dmg",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.3/Aster-0.8.3-macos-arm64.dmg"
     },
     {
       "key": "desktop.windows",
       "product": "desktop",
       "platform": "windows",
       "arch": "x86_64",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "format": "EXE",
-      "tag": "v0.8.2",
-      "asset": "Aster-0.8.2-windows-x64-setup.exe",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.2/Aster-0.8.2-windows-x64-setup.exe"
+      "tag": "v0.8.3",
+      "asset": "Aster-0.8.3-windows-x64-setup.exe",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.3/Aster-0.8.3-windows-x64-setup.exe"
     },
     {
       "key": "desktop.macos-x64",
       "product": "desktop",
       "platform": "macos",
       "arch": "x86_64",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "format": "DMG",
-      "tag": "v0.8.2",
-      "asset": "Aster-0.8.2-macos-x64.dmg",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.2/Aster-0.8.2-macos-x64.dmg"
+      "tag": "v0.8.3",
+      "asset": "Aster-0.8.3-macos-x64.dmg",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.3/Aster-0.8.3-macos-x64.dmg"
     },
     {
       "key": "desktop.windows-arm64",
       "product": "desktop",
       "platform": "windows",
       "arch": "aarch64",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "format": "EXE",
-      "tag": "v0.8.2",
-      "asset": "Aster-0.8.2-windows-arm64-setup.exe",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.2/Aster-0.8.2-windows-arm64-setup.exe"
+      "tag": "v0.8.3",
+      "asset": "Aster-0.8.3-windows-arm64-setup.exe",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.3/Aster-0.8.3-windows-arm64-setup.exe"
     },
     {
       "key": "desktop.linux",
       "product": "desktop",
       "platform": "linux",
       "arch": "x86_64",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "format": "DEB",
-      "tag": "v0.8.2",
-      "asset": "Aster-0.8.2-linux-x64.deb",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.2/Aster-0.8.2-linux-x64.deb"
+      "tag": "v0.8.3",
+      "asset": "Aster-0.8.3-linux-x64.deb",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.3/Aster-0.8.3-linux-x64.deb"
     },
     {
       "key": "desktop.linux-arm64",
       "product": "desktop",
       "platform": "linux",
       "arch": "aarch64",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "format": "DEB",
-      "tag": "v0.8.2",
-      "asset": "Aster-0.8.2-linux-arm64.deb",
-      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.2/Aster-0.8.2-linux-arm64.deb"
+      "tag": "v0.8.3",
+      "asset": "Aster-0.8.3-linux-arm64.deb",
+      "url": "https://github.com/aster-ai-lab/aster/releases/download/v0.8.3/Aster-0.8.3-linux-arm64.deb"
     },
     {
       "key": "cli.macos",

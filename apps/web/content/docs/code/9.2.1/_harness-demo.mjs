@@ -1,7 +1,7 @@
 import { createElement as h } from 'react';
 import { realCases, attachGroups } from './_rsi-cases.mjs';
 
-const core = 'https://github.com/aster-ai-lab/aster/blob/main/crates/code/core/src/';
+const core = 'https://github.com/aster-ai-lab/aster/blob/main/crates/rust-reference/core/src/';
 const child = (label, detail) => ({ label, detail });
 const node = (id, label, kind, point, owner, detail, children, source = 'meta_harness.rs') => ({ id, label, kind, point, owner, detail, children, source: core + source });
 const nodes = [

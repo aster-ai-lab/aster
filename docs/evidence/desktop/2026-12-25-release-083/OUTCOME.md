@@ -241,10 +241,20 @@ All four imports and OSTree checkouts passed payload comparisons, desktop entry,
 
 All times are 2026-12-25 UTC+8. The version preflight started at 20:02:18. The twelve target builds and first round of signing finished at 22:03:23. Apple submission, stapling, verification and remaining update signing ran from 22:07:20 to 22:23:30. The elapsed interval from preflight to all signed packages was 2 h 21 min 12 s. Final receipt reconciliation and the local release simulation ended at 22:24:19, 2 h 22 min 01 s from preflight. Test suites ran concurrently. Neither figure measures time to public availability.
 
-The remote main revisions observed before staging were `e73ecbc1320d3aa589c6f5da6dcc0bff51628334` for the parent, `61892ac51ceeba8175bb1762c20ea8a16685091f` for the public client and `fc5d7a4e663c935d78d5d40afabf30c8bb57be31` for the private client. All local packages include uncommitted sources. No draft was made against an older revision. The new workflows remain local.
+The remote main revisions observed before staging were `e73ecbc1320d3aa589c6f5da6dcc0bff51628334` for the parent, `61892ac51ceeba8175bb1762c20ea8a16685091f` for the public client and `fc5d7a4e663c935d78d5d40afabf30c8bb57be31` for the private client. All local packages include uncommitted sources. No draft was made against an older revision. The subsequent authorized promotion is recorded below.
 
 The complete K unit rerun ended at 23:16:36, 3 h 14 min 18 s after the version preflight. See [the K test report](../../code/2026-12-25-k-backend-promotion/results.json) for the initial failed assertion and successful repetitions. A final read of GitHub at 23:10 UTC+8 showed 8/8 issue replies present, 8 open issues and both latest release tags at v0.8.2.
 
+## Publication on 2026-12-26 (UTC+8)
+
+The public [v0.8.3](https://github.com/aster-ai-lab/aster/releases/tag/v0.8.3) points to `79182ba89955d89d7581352fed6890454d1c9c95`. The client gitlinks at that commit are `aa4b6f5185b557fb1948c729cda1d9741c140925` and `e01f2c99a065d41b939964bf66efbf13df2a190d`. The private tag points to the latter. The local builds preceded their source commits. All 293 K source inputs were reconciled, including the externally pinned QuickJS source. The staging review excluded unrelated local edits. No separate clean-checkout rebuild is claimed.
+
+Following HTTP 408 responses, the final three private files were uploaded over an SSH tunnel in 32, 38 and 39 seconds. Authentication and TLS termination stayed with the local client and GitHub. Each draft matched 21/21 local asset hashes. The [public Actions job](https://github.com/aster-ai-lab/aster/actions/runs/51813332279) succeeded. The private hosted job 51813345807 was refused before execution by GitHub billing. The signing host ran the same checked-in private script with the original private draft ID, main SHA and inventory receipt. No billing or runner settings changed.
+
+- Public Latest at 00:18:34 and private Latest at 00:20:37. Elapsed from version preflight to both publications was 4 h 18 min 19 s, including verification and waiting for authorization.
+- After publication, both Latest IDs, tag SHAs, names, sizes and GitHub digests matched. All 42/42 assets matched and both six-entry manifests matched the exact versioned URLs and local signatures. The public workflow additionally downloaded and hashed all eight public binary payloads. CLI stable and Latest compatibility files matched byte for byte.
+- The initial site workflow 51807198728 exposed a stale main-branch Rust example link. Correcting the live source path preserved historical references. After `node apps/web/scripts/build_releases.mjs --refresh`, all six desktop links changed to 0.8.3 and all six CLI entries were unchanged. `npm --prefix apps/web test` passed 23/23 Python and 115/115 Node tests.
+
 ## Explicitly not claimed
 
-No production promotion, clean remote source provenance, issued release, installed updater, Authenticode, universal OS coverage or comprehensive account isolation is inferred from these checks. Browser tests do not cover a native WebView on every platform. No live model was needed for these client checks.
+No installed updater, Authenticode, universal OS coverage or comprehensive account isolation is inferred from these checks. Browser tests do not cover a native WebView on every platform. No live model was needed for these client checks.
