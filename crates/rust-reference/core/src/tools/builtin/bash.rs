@@ -540,7 +540,7 @@ impl CommandSpan {
         self.finish_observed(ctx).await.paths
     }
 
-    pub(crate) async fn finish_observed(self, ctx: &ToolContext) -> crate::porcelain::PathDelta {
+    pub(crate) async fn finish_observed(&self, ctx: &ToolContext) -> crate::porcelain::PathDelta {
         let attribute_revision = self
             .witness
             .as_ref()

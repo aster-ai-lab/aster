@@ -650,9 +650,129 @@ async fn unavailable_exit_code_never_claims_a_completed_process() {
     assert_eq!(terminal.payload["exit_code"], serde_json::Value::Null);
     assert_eq!(terminal.payload["disposition"], "unknown");
     assert_eq!(terminal.payload["process_settled"], false);
+    assert_eq!(terminal.payload["process_released"], false);
+    assert!(task.failure().unwrap().contains(&task.task_id));
     assert!(owned.turn.close().await.unwrap().is_clean());
-    assert!(!owned.run.close().await.unwrap().is_clean());
+    let report = owned.run.close().await.unwrap();
+    assert!(!report.is_clean());
+    assert!(!report.resources_released());
+    assert_eq!(owned.run.close().await.unwrap(), report);
     owned.session.close().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_observation_retries_the_original_baseline_after_a_transient_read_failure() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let task = bare_task(root, "retry");
+    let ctx = ToolContext::new(root.to_path_buf());
+    let span = super::super::bash::CommandSpan::begin_for_context(&ctx).await;
+    std::fs::write(root.join("late.txt"), b"last write").unwrap();
+    // A socket cannot be represented by the workspace file index. Remove it
+    // deterministically between the first incomplete read and the retry.
+    let socket_path = root.join("x");
+    let _socket = std::os::unix::net::UnixDatagram::bind(&socket_path).unwrap();
+    let mut calls = 0;
+    let observed = observe_background_workspace(&task, root, BG_OBSERVE_BUDGET, || {
+        calls += 1;
+        if calls == 2 {
+            std::fs::remove_file(&socket_path).unwrap();
+        }
+        span.finish_observed(&ctx)
+    })
+    .await;
+    assert_eq!(calls, 2);
+    assert_eq!(observed.attempts, 2);
+    assert!(!observed.incomplete());
+    assert_eq!(observed.paths, ["late.txt"]);
+    assert_eq!(observed.effects.changes[0].path, "late.txt");
+    assert!(observed.effects.changes[0].after.content_digest.is_some());
+}
+
+#[tokio::test]
+async fn background_observation_deadline_retains_partial_evidence() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join("partial.txt"), "recorded").unwrap();
+    let task = bare_task(workspace.path(), "deadline");
+    let mut calls = 0;
+    let observed =
+        observe_background_workspace(&task, workspace.path(), Duration::from_millis(500), || {
+            calls += 1;
+            let attempt = calls;
+            async move {
+                if attempt > 1 {
+                    std::future::pending::<()>().await;
+                }
+                crate::porcelain::PathDelta {
+                    paths: vec!["partial.txt".to_string()],
+                    incomplete: true,
+                    ..Default::default()
+                }
+            }
+        })
+        .await;
+    assert_eq!(calls, 2);
+    assert!(observed.timed_out);
+    assert!(observed.incomplete());
+    assert_eq!(observed.effects.changes[0].path, "partial.txt");
+    assert_eq!(
+        observed.effects.completeness,
+        aster_effect::ToolObservationCompleteness::Incomplete
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_observation_failure_releases_cancelled_process_without_settling_evidence() {
+    let workspace = tempfile::tempdir().unwrap();
+    let sandbox = Arc::new(
+        DeterministicBackgroundSandbox::new(workspace.path().to_path_buf(), "ready", 0, true)
+            .with_write("late.txt", b"last write", 0o600),
+    );
+    let owned = TestRun::in_workspace(workspace, Some(sandbox.clone()));
+    let tool = BackgroundTool::default();
+    assert!(start(&tool, &owned.ctx, "writer", "write").await.success);
+    let task = task(&tool, &owned.ctx, "writer");
+    let tail = tool
+        .execute(
+            &serde_json::json!({
+                "action": "tail", "name": "writer", "wait_for": "ready", "timeout_ms": 3000
+            }),
+            &owned.ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(tail.metadata.unwrap()["found"], true);
+    let _socket = std::os::unix::net::UnixDatagram::bind(owned.workspace.path().join("x")).unwrap();
+    assert!(owned.turn.close().await.unwrap().is_clean());
+    let report = owned.run.close().await.unwrap();
+    assert_eq!(report, owned.run.close().await.unwrap());
+    assert!(!report.is_clean());
+    assert!(report.resources_released(), "{report:?}");
+    assert_eq!(report.tasks_settled_with_diagnostic, 1);
+    assert_eq!(report.effects_settled_with_diagnostic, 1);
+    assert_eq!(sandbox.calls(), 1);
+    assert!(sandbox.was_released());
+    let diagnostic = task.failure().unwrap();
+    assert!(diagnostic.contains("background workspace observation is incomplete"));
+    assert!(diagnostic.contains(&task.task_id));
+    let terminals = owned
+        .facts()
+        .into_iter()
+        .filter(|fact| fact.payload["event"] == "exited")
+        .collect::<Vec<_>>();
+    assert_eq!(terminals.len(), 1);
+    let payload = &terminals[0].payload;
+    assert_eq!(payload["observation_attempts"], BG_OBSERVE_ATTEMPTS);
+    assert_eq!(payload["observation_timed_out"], false);
+    assert_eq!(payload["observation_incomplete"], true);
+    assert_eq!(payload["process_released"], true);
+    assert_eq!(payload["process_settled"], false);
+    assert_eq!(payload["disposition"], "unknown");
+    assert_eq!(payload["cancelled"], true);
+    assert_eq!(payload["output_complete"], false);
+    assert!(owned.session.close().await.unwrap().resources_released());
 }
 
 #[tokio::test]

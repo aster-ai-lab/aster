@@ -950,6 +950,152 @@ async fn bash_catastrophic_hint_and_in_workspace_symlink_recover_without_refusal
 
 #[cfg(unix)]
 #[tokio::test]
+async fn background_observation_retry_releases_owner_before_the_next_session_command() {
+    exercise_background_observation_retry(true).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_observation_gap_after_exit_fails_the_run_and_allows_the_next_verifier() {
+    exercise_background_observation_retry(false).await;
+}
+
+#[cfg(unix)]
+async fn exercise_background_observation_retry(repair_during_close: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = test_config();
+    config.memory = None;
+    let agent = crate::Agent::from_config(config).await.unwrap();
+    let client = Arc::new(ScriptedClient {
+        seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+        responses: std::sync::Mutex::new(vec![
+            tool_response(
+                "bg-start",
+                "background",
+                json!({
+                    "action": "start",
+                    "name": "writer",
+                    "command": "mkfifo transient.pipe && printf 'finished\\n'"
+                }),
+            ),
+            tool_response(
+                "bg-tail",
+                "background",
+                json!({
+                    "action": "tail",
+                    "name": "writer",
+                    "wait_for": "until-exit",
+                    "timeout_ms": 5000
+                }),
+            ),
+            text_response("Background command finished."),
+        ]),
+    });
+    let session = session_for(
+        &agent,
+        root.path(),
+        if repair_during_close {
+            "background-observation-retry"
+        } else {
+            "background-observation-failure"
+        },
+        Arc::clone(&client),
+        &crate::SessionOptions::new()
+            .with_permission_policy(crate::permissions::policy_for_posture("yolo"))
+            .with_permission_checker(Arc::new(
+                crate::permissions::InteractiveToolGuardrail::for_mode("force")
+                    .unwrap()
+                    .with_workspace(root.path()),
+            ))
+            .with_max_tool_rounds(0)
+            .with_auto_compact(false)
+            .with_auto_delegation_enabled(false)
+            .with_continuation(false),
+    );
+    // The real command leaves an unindexable FIFO. Wait for the reaper to
+    // observe that failure before repairing it, independent of process speed.
+    let repair = async {
+        loop {
+            let tasks = session.subagent_tasks.list().await;
+            if tasks.iter().any(|task| {
+                task.progress
+                    .iter()
+                    .any(|entry| entry.status == "retrying_workspace_observation")
+            }) {
+                if repair_during_close {
+                    std::fs::remove_file(root.path().join("transient.pipe")).unwrap();
+                }
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let (first, repaired) = tokio::join!(
+        session.send(
+            "Start the writer in the background and tail until exit.",
+            None
+        ),
+        tokio::time::timeout(std::time::Duration::from_secs(8), repair),
+    );
+    assert_eq!(first.is_ok(), repair_during_close, "{first:?}");
+    repaired.expect("the failed observation must be retried");
+    let facts = read_workspace_facts(root.path(), session.session_id()).unwrap();
+    let exits: Vec<_> = facts
+        .iter()
+        .filter(|fact| fact.kind == "background.output" && fact.payload["event"] == "exited")
+        .collect();
+    assert_eq!(exits.len(), 1);
+    let terminal = &exits[0].payload;
+    assert!(matches!(
+        terminal["observation_attempts"].as_u64(),
+        Some(2 | 3)
+    ));
+    assert_eq!(terminal["exit_code"], 0);
+    assert_eq!(terminal["observation_incomplete"], !repair_during_close);
+    assert_eq!(terminal["process_released"], true);
+    assert_eq!(terminal["process_settled"], true);
+    assert!(session.current_run_id.lock().await.is_none());
+    if !repair_during_close {
+        assert_eq!(terminal["observation_attempts"], 3);
+        let runs = session.run_store.list().await;
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, crate::run::RunStatus::Failed);
+        let events = session.run_store.events(&runs[0].id).await;
+        assert!(events.iter().any(|event| matches!(&event.event,
+            crate::AgentEvent::Error { message } if message.contains("background workspace observation")
+        )), "{events:?}");
+        assert!(!events.iter().any(|event| matches!(
+            event.event,
+            crate::AgentEvent::End { .. }
+                | crate::AgentEvent::RunCloseBlocked { .. }
+                | crate::AgentEvent::SubagentEnd { success: true, .. }
+        )));
+        std::fs::remove_file(root.path().join("transient.pipe")).unwrap();
+    }
+    *client.responses.lock().unwrap() = vec![
+        tool_response(
+            "verify",
+            "bash",
+            json!({"command": "printf 'verifier-ok\\n'"}),
+        ),
+        text_response("Verified."),
+    ];
+    let second = session.send("Run the shell verifier.", None).await;
+    assert!(second.is_ok(), "{second:?}");
+    let facts = read_workspace_facts(root.path(), session.session_id()).unwrap();
+    assert!(facts.iter().any(|fact| fact.kind == "tool.result"
+        && fact.payload["receipt"]["outcome"] == "succeeded"
+        && fact.payload["receipt"]["output"]
+            .as_str()
+            .is_some_and(|s| s.contains("verifier-ok"))));
+    // Session close may be retried after a background diagnostic.
+    session.close().await;
+    session.close().await;
+    agent.close().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn yolo_background_start_and_tail_complete_without_refusal_cycle() {
     let root = tempfile::tempdir().unwrap();
     let mut config = test_config();

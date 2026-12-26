@@ -1884,19 +1884,20 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
                     if !evidence_valid {
                         debt.invalidate_evidence(format!("background-evidence:{id}"));
                     }
+                    // A confirmed exit with an honestly reported read gap is
+                    // settled execution. Never let contradictory evidence clear it.
                     let complete = evidence_valid
-                        && if kind == "subagent.settled" {
-                            observation.as_ref().is_some_and(|effects| {
-                                (effects.completeness == ToolObservationCompleteness::Complete
-                                    || effects.budget_exceeded)
-                                    && effects.unresolved_external_operations.is_empty()
-                            })
-                        } else {
-                            background_terminal_settled(&fact.payload)
-                        }
-                        && observation.is_some()
-                        && paths_match
-                        && fact.payload.get("task_id").and_then(|value| value.as_str()) == Some(id);
+                        && observation.as_ref().is_some_and(|effects| {
+                            let gap = effects.completeness
+                                == ToolObservationCompleteness::Incomplete
+                                && !effects.budget_exceeded;
+                            if kind == "subagent.settled" {
+                                !gap && effects.unresolved_external_operations.is_empty()
+                            } else {
+                                fact.payload["observation_incomplete"] == gap
+                                    && background_terminal_settled(&fact.payload)
+                            }
+                        });
                     if evidence_valid {
                         let binding = workspace_child_bindings(
                             "subagent-settlement",
@@ -2132,6 +2133,8 @@ pub(crate) fn background_terminal_settled(payload: &serde_json::Value) -> bool {
     if flag("process_settled") != Some(true)
         || flag("execution_future_released") != Some(true)
         || flag("output_facts_retained") != Some(true)
+        || (disposition != Some(BackgroundDisposition::Completed)
+            && flag("observation_incomplete") != Some(false))
     {
         return false;
     }
@@ -2154,7 +2157,6 @@ pub(crate) fn background_terminal_settled(payload: &serde_json::Value) -> bool {
         ) => {
             flag("timed_out") == Some(false)
                 && flag("cancelled") == Some(false)
-                && flag("observation_incomplete") == Some(false)
                 && flag("output_complete") == Some(true)
                 && payload
                     .get("exit_code")
@@ -2177,7 +2179,6 @@ pub(crate) fn background_terminal_settled(payload: &serde_json::Value) -> bool {
         ) => {
             flag("timed_out") == Some(true)
                 && flag("cancelled") == Some(false)
-                && flag("observation_incomplete") == Some(false)
                 && flag("output_complete") == Some(false)
                 && payload
                     .get("exit_code")

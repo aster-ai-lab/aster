@@ -34,10 +34,13 @@ pub(super) async fn settle_owned_capability_run(
     }
     let closed = pinned.guard.close().await;
     pinned.parts.shutdown_host_event_bridge().await;
-    let incomplete = matches!(
-        closed,
-        Err(crate::capability::CapabilityRuntimeError::RunCloseIncomplete { .. })
-    );
+    let release_on_failure = match &closed {
+        Err(crate::capability::CapabilityRuntimeError::RunCloseIncomplete {
+            resources_released,
+            ..
+        }) => Some(*resources_released),
+        _ => None,
+    };
     if let Err(error) = pinned
         .original
         .record_scope_close(run_admission::OriginalScopeKind::Fact, &closed)
@@ -47,12 +50,17 @@ pub(super) async fn settle_owned_capability_run(
     apply_capability_close(&pinned.parts, outcome, cancelled_before_cleanup, closed)
         .await
         .map_err(|error| {
-            if incomplete {
+            if let Some(resources_released) = release_on_failure {
                 let detail = pinned.guard.close_failure().unwrap_or_default();
                 let provider = crate::security::DefaultSecurityProvider::new();
-                error.context(crate::capability::RunCloseBlocked {
-                    detail: crate::security::sanitize_text(&provider, &detail),
-                })
+                let detail = crate::security::sanitize_text(&provider, &detail);
+                if resources_released {
+                    error.context(format!(
+                        "Capability Run close was incomplete after resource release. {detail}"
+                    ))
+                } else {
+                    error.context(crate::capability::RunCloseBlocked { detail })
+                }
             } else {
                 error
             }
@@ -73,9 +81,7 @@ pub(super) async fn apply_capability_close(
         (Ok(result), Ok(_)) => Ok(result),
         (Err(error), Ok(_)) => Err(error),
         (Ok(_), Err(error)) => Err(error.into()),
-        (Err(error), Err(close)) => Err(anyhow::anyhow!(
-            "{error:#}; capability Run cleanup also failed: {close}"
-        )),
+        (Err(error), Err(close)) => Err(error.context(close)),
     };
     if let Some(surface) = parts.surface.as_ref().filter(|_| cleanup_succeeded) {
         crate::fact_control::replay_unsettled_mutations(surface);
@@ -198,7 +204,10 @@ pub(super) fn combine_retention_failure(
 ) -> std::result::Result<AgentResult, anyhow::Error> {
     match outcome {
         Ok(_) => Err(anyhow::anyhow!("{stage} failed: {error}")),
-        Err(primary) if primary.is::<crate::capability::RunCloseBlocked>() => {
+        Err(primary)
+            if primary.is::<crate::capability::RunCloseBlocked>()
+                || primary.is::<crate::capability::CapabilityRuntimeError>() =>
+        {
             Err(primary.context(format!("{stage} also failed: {error}")))
         }
         Err(primary) => Err(anyhow::anyhow!("{primary:#}; {stage} also failed: {error}")),

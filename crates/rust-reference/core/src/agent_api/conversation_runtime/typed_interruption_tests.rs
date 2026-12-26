@@ -178,6 +178,122 @@ async fn cancelled_success_uses_owned_token_after_active_slot_is_cleared() {
 }
 
 #[tokio::test]
+async fn released_background_diagnostic_fails_publication_without_retaining_the_run_permit() {
+    use crate::capability::{CapabilityEffect, CapabilityEffectError, CapabilityRuntimeError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ObservationFailure(Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl CapabilityEffect for ObservationFailure {
+        fn name(&self) -> &str {
+            "background-process-settlement"
+        }
+        async fn close(self: Box<Self>) -> std::result::Result<(), CapabilityEffectError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(CapabilityEffectError::settled_with_diagnostic(
+                "background workspace observation is incomplete (task bg-test)",
+            ))
+        }
+    }
+
+    let workspace = tempfile::tempdir().unwrap();
+    let session = session(workspace.path(), "next answer").await;
+    let lease = ExecutionCoordinator::admit(&session, "bg close")
+        .await
+        .unwrap();
+    let mut captured = OwnedConversationCapture::capture(&session, false).unwrap();
+    let (handoff, start, original) = ExecutionCoordinator::prepare_original_handoff(
+        &session,
+        lease,
+        run_admission::ExecutionMode::Blocking,
+        captured.preparation.cancellation.clone(),
+    )
+    .unwrap();
+    captured.controls = captured.controls.bind_original(original.clone()).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let actual = Arc::clone(&calls);
+    let worker = tokio::spawn(async move {
+        assert!(start.wait().await.unwrap());
+        original
+            .record_scope_not_attempted(run_admission::OriginalScopeKind::Command)
+            .unwrap();
+        let mut pinned = prepare_owned_fact(captured, original.clone(), "bg close", None, None)
+            .await
+            .unwrap();
+        pinned
+            .guard
+            .run_scope()
+            .register_effect(ObservationFailure(actual))
+            .unwrap();
+        let outcome = settle_owned_capability_run(&pinned, Ok(result("unverified answer"))).await;
+        let error = outcome.as_ref().unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<CapabilityRuntimeError>(),
+            Some(CapabilityRuntimeError::RunCloseIncomplete {
+                resources_released: true,
+                ..
+            })
+        ));
+        let diagnostic = error.to_string();
+        assert!(
+            diagnostic.contains("background workspace observation"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("retains the run permit"));
+        assert!(!error.is::<crate::capability::RunCloseBlocked>());
+        assert!(matches!(
+            pinned.guard.close().await,
+            Err(CapabilityRuntimeError::RunCloseIncomplete {
+                resources_released: true,
+                ..
+            })
+        ));
+        pinned.parts.retire_fact_host_events();
+        pinned.parts.retire_checkpoint_senders();
+        observe_owned_committer(&original).await.unwrap();
+        original.seal_original_controls().await.unwrap();
+        pinned
+            .finish
+            .publish_owned(&original, &outcome, false)
+            .await
+            .unwrap();
+        pinned.cleanup.finish_owned(&original).await.unwrap();
+    });
+    let (disposition, observed) = tokio::sync::oneshot::channel();
+    let proxy = handoff.supervise(worker, Vec::new(), disposition);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), observed)
+            .await
+            .unwrap()
+            .unwrap(),
+        run_admission::OwnerDisposition::Released
+    );
+    proxy.await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let runs = session.run_store.list().await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert!(!session
+        .run_store
+        .events(&runs[0].id)
+        .await
+        .iter()
+        .any(|event| {
+            matches!(
+                event.event,
+                AgentEvent::End { .. } | AgentEvent::RunCloseBlocked { .. }
+            )
+        }));
+    assert!(session.current_run_id.lock().await.is_none());
+    assert_eq!(
+        session.send("next", None).await.unwrap().text,
+        "next answer"
+    );
+    session.close().await;
+    session.close().await;
+}
+
+#[tokio::test]
 async fn public_cancel_keeps_cancellation_and_original_cleanup_error_event() {
     use crate::agent_api::tests::NonRetryableStreamingClient;
     use std::sync::atomic::{AtomicUsize, Ordering};

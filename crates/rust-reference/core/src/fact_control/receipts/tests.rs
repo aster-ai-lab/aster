@@ -562,6 +562,7 @@ fn background_evidence_does_not_clear_wrong_run_or_incomplete_terminals() {
         ("run", json!("other-effect")),
         ("task_id", json!("other-task")),
         ("output_facts_retained", json!(false)),
+        ("observation_incomplete", json!(true)),
         ("process_settled", json!(false)),
         ("execution_future_released", json!(false)),
         ("timed_out", json!(true)),
@@ -580,6 +581,22 @@ fn background_evidence_does_not_clear_wrong_run_or_incomplete_terminals() {
             debt.unresolved.contains("workspace-child:one"),
             "invalid {field} cleared execution debt"
         );
+        assert!(!debt
+            .settled_workspace_children
+            .contains("workspace-child:one"));
+    }
+}
+
+#[test]
+fn released_background_without_workspace_evidence_still_owes_its_receipt() {
+    for cancelled in [true, false] {
+        let mut facts = background_debt_fixture(cancelled);
+        facts[2].payload["process_released"] = json!(true);
+        facts[2].payload["changed_paths"] = json!([]);
+        facts[2].payload["effects"] = json!(ToolEffectObservationV1::incomplete("read failed"));
+        let debt = fold_debt(&facts);
+        assert!(debt.unresolved.contains("background-evidence:one"));
+        assert!(debt.unresolved.contains("workspace-child:one"));
         assert!(!debt
             .settled_workspace_children
             .contains("workspace-child:one"));

@@ -47,6 +47,9 @@ pub(crate) const BG_TAIL_OUTPUT_CAP: usize = 16 * 1024;
 /// Grace for termination at settlement and at explicit `stop`.
 /// Strictly < `DEFAULT_SCOPE_CLOSE_TIMEOUT` (6s) while exceeding slow monorepo `git status`.
 const BG_GRACE: Duration = Duration::from_secs(4);
+// Reserve the remainder of BG_GRACE for appending the terminal and waking close.
+const BG_OBSERVE_BUDGET: Duration = Duration::from_millis(3_200);
+const BG_OBSERVE_ATTEMPTS: u8 = 3;
 /// Background commands are additionally bounded even if their Run remains open.
 const BG_EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
 /// Lower bound for an explicit `execution_timeout_ms` on `start` / `extend`.
@@ -165,7 +168,8 @@ struct BackgroundTask {
     /// First failure to retain evidence. A process exit cannot erase it.
     failure: Arc<std::sync::Mutex<Option<String>>>,
     output_evidence_failed: Arc<std::sync::atomic::AtomicBool>,
-    process_settled: std::sync::atomic::AtomicBool,
+    /// A released backend may still owe workspace or output evidence.
+    process_released: std::sync::atomic::AtomicBool,
     append_order: Arc<std::sync::Mutex<()>>,
     output_lines: std::sync::Mutex<OutputLineBuffer>,
     output_summary: std::sync::Mutex<Option<CommandOutputSummary>>,
@@ -220,7 +224,7 @@ impl BackgroundTask {
             status: std::sync::Mutex::new(None),
             failure: Arc::new(std::sync::Mutex::new(None)),
             output_evidence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            process_settled: std::sync::atomic::AtomicBool::new(false),
+            process_released: std::sync::atomic::AtomicBool::new(false),
             append_order: Arc::new(std::sync::Mutex::new(())),
             output_lines: std::sync::Mutex::new(OutputLineBuffer::default()),
             output_summary: std::sync::Mutex::new(None),
@@ -273,7 +277,7 @@ impl BackgroundTask {
     }
 
     fn is_settled_exited(&self) -> bool {
-        self.status().is_some() && self.is_process_settled() && self.failure().is_none()
+        self.status().is_some() && self.is_process_released() && self.failure().is_none()
     }
 
     async fn emit_start(&self) {
@@ -300,6 +304,24 @@ impl BackgroundTask {
         }
         if let Some(events) = &self.events {
             let _ = events.send(start);
+            let _ = events.send(progress);
+        }
+    }
+
+    async fn emit_observation_retry(&self, attempt: u8) {
+        let progress = crate::agent::AgentEvent::SubagentProgress {
+            task_id: self.task_id.clone(),
+            session_id: self.task_id.clone(),
+            status: "retrying_workspace_observation".to_string(),
+            metadata: serde_json::json!({
+                "attempt": attempt,
+                "max_attempts": BG_OBSERVE_ATTEMPTS,
+            }),
+        };
+        if let Some(tracker) = &self.tracker {
+            tracker.record_event(&progress).await;
+        }
+        if let Some(events) = &self.events {
             let _ = events.send(progress);
         }
     }
@@ -434,8 +456,8 @@ impl BackgroundTask {
         .await;
     }
 
-    fn is_process_settled(&self) -> bool {
-        self.process_settled
+    fn is_process_released(&self) -> bool {
+        self.process_released
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -539,7 +561,7 @@ impl BackgroundTask {
 
     async fn finish_unstarted(&self, status: String) {
         let status = truncate_utf8(&status, BG_MAX_LINE_BYTES);
-        self.process_settled
+        self.process_released
             .store(true, std::sync::atomic::Ordering::SeqCst);
         *self
             .status
@@ -574,14 +596,12 @@ impl BackgroundTask {
             metadata["process_settlement_basis"] =
                 serde_json::json!(ProcessSettlementBasis::Unproven.as_str());
         }
-        let final_process_settled = metadata
-            .get("process_settled")
+        let process_released = metadata
+            .get("process_released")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
-        self.process_settled.store(
-            final_process_settled && retained,
-            std::sync::atomic::Ordering::SeqCst,
-        );
+        self.process_released
+            .store(process_released, std::sync::atomic::Ordering::SeqCst);
         let seq = self
             .emitted
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -593,9 +613,12 @@ impl BackgroundTask {
             }
         }
         self.append_batch_async(vec![self.stamp_fact(fact)]).await;
-        let (disposition, status) = if self
-            .output_evidence_failed
-            .load(std::sync::atomic::Ordering::SeqCst)
+        // The terminal records the actual process exit. A failed observation
+        // still makes the task unsuccessful for the host and completion gate.
+        let (disposition, status) = if metadata["observation_incomplete"] == true
+            || self
+                .output_evidence_failed
+                .load(std::sync::atomic::Ordering::SeqCst)
         {
             (
                 BackgroundDisposition::Unknown,
@@ -773,7 +796,7 @@ impl crate::capability::CapabilityEffect for BackgroundSettlementEffect {
         self.runs
             .remove(self.run, &self.task.name, &self.task.task_id);
         if let Some(failure) = self.task.failure() {
-            return Err(if self.task.is_process_settled() {
+            return Err(if self.task.is_process_released() {
                 crate::capability::CapabilityEffectError::settled_with_diagnostic(failure)
             } else {
                 crate::capability::CapabilityEffectError::new(failure)
@@ -1330,6 +1353,84 @@ impl BackgroundTool {
     }
 }
 
+struct BackgroundObservation {
+    paths: Vec<String>,
+    effects: aster_effect::ToolEffectObservationV1,
+    attempts: u8,
+    timed_out: bool,
+}
+
+impl BackgroundObservation {
+    fn unstarted() -> Self {
+        Self {
+            paths: Vec::new(),
+            effects: aster_effect::ToolEffectObservationV1::complete(Vec::new()),
+            attempts: 0,
+            timed_out: false,
+        }
+    }
+
+    fn incomplete(&self) -> bool {
+        self.timed_out
+            || (self.effects.completeness == aster_effect::ToolObservationCompleteness::Incomplete
+                && !self.effects.budget_exceeded)
+            || self.effects.validate().is_err()
+    }
+}
+
+/// The single deadline covers scans, byte reads and backoff. A metadata cap
+/// belongs to the run scan and cannot be repaired by repeating this read.
+async fn observe_background_workspace<F>(
+    task: &BackgroundTask,
+    workspace: &std::path::Path,
+    budget: Duration,
+    mut inspect: impl FnMut() -> F,
+) -> BackgroundObservation
+where
+    F: std::future::Future<Output = crate::porcelain::PathDelta>,
+{
+    let mut observation = BackgroundObservation::unstarted();
+    let observed = tokio::time::timeout(budget, async {
+        for attempt in 1..=BG_OBSERVE_ATTEMPTS {
+            if attempt > 1 {
+                task.emit_observation_retry(attempt).await;
+                tokio::time::sleep(Duration::from_millis(25 * u64::from(attempt - 1))).await;
+            }
+            observation.attempts = attempt;
+            let mut delta = inspect().await;
+            // A failed scan may already have identified some writes. Re-read
+            // their final bytes even if a later scan omitted a reverted path.
+            delta.paths.append(&mut observation.paths);
+            delta.paths.sort();
+            delta.paths.dedup();
+            observation.paths.clone_from(&delta.paths);
+            let root = workspace.to_path_buf();
+            observation.effects = tokio::task::spawn_blocking(move || {
+                crate::porcelain::observe_path_effects(&root, delta)
+            })
+            .await
+            .unwrap_or_else(|_| {
+                aster_effect::ToolEffectObservationV1::incomplete(
+                    "background workspace observation worker failed",
+                )
+            });
+            if !observation.incomplete() {
+                break;
+            }
+        }
+    })
+    .await;
+    if observed.is_err() {
+        if !observation.incomplete() {
+            observation.effects = aster_effect::ToolEffectObservationV1::incomplete(
+                "background workspace observation timed out",
+            );
+        }
+        observation.timed_out = true;
+    }
+    observation
+}
+
 /// The Run supervisor owns this worker. Dropping the execution future is
 /// supported only by backends that explicitly guarantee descendant cleanup.
 async fn execute_background(
@@ -1400,34 +1501,19 @@ async fn execute_background(
         }
         None => (None, true, false),
     };
-    // Keep post-exit observation strictly below `BG_GRACE` (4s) so `task.finish`
-    // always lands its `exited` fact with margin inside `BackgroundSettlementEffect::close`,
-    // while giving large monorepo `git status` sufficient headroom without falsely locking.
-    let observe_budget = Duration::from_millis(3_200);
-    let observed = match span {
+    // Cancellation stops execution, not the final read of its side effects.
+    // Reuse the original baseline, never submit the command a second time.
+    let observation = match &span {
         Some(span) => {
-            match tokio::time::timeout(observe_budget, span.finish_observed(&ctx)).await {
-                Ok(observed) => observed,
-                Err(_) => crate::porcelain::PathDelta {
-                    paths: Vec::new(),
-                    incomplete: true,
-                    budget_exceeded: false,
-                    status_budget: false,
-                },
-            }
+            observe_background_workspace(&task, ctx.workspace.as_path(), BG_OBSERVE_BUDGET, || {
+                span.finish_observed(&ctx)
+            })
+            .await
         }
-        None => crate::porcelain::PathDelta {
-            paths: Vec::new(),
-            incomplete: false,
-            budget_exceeded: false,
-            status_budget: false,
-        },
+        None => BackgroundObservation::unstarted(),
     };
-    let effects = crate::porcelain::observe_path_effects(ctx.workspace.as_path(), observed.clone());
-    let observation_incomplete = observed.incomplete
-        || (effects.completeness == aster_effect::ToolObservationCompleteness::Incomplete
-            && !effects.budget_exceeded)
-        || effects.validate().is_err();
+    let observation_incomplete = observation.incomplete();
+    let effects = observation.effects;
     // Derive fact `changed_paths` strictly from `effects.changes` (matching `subagent.settled`)
     // so `budget_exceeded` builds (>MAX_TOOL_EFFECT_PATHS) never fail `paths_match` in receipts.
     let effect_paths: Vec<String> = effects
@@ -1435,9 +1521,12 @@ async fn execute_background(
         .iter()
         .map(|change| change.path.clone())
         .collect();
-    let paths = observed.paths;
+    let paths = observation.paths;
     if observation_incomplete {
-        task.remember_failure("background workspace observation is incomplete".to_string());
+        task.remember_failure(format!(
+            "background workspace observation is incomplete (task {}, attempts {}, timed out {})",
+            task.task_id, observation.attempts, observation.timed_out
+        ));
     }
     let summary = *task
         .output_summary
@@ -1449,6 +1538,12 @@ async fn execute_background(
             if crate::sandbox::native::is_native_process_lifetime_unqualified(error)
                 || crate::sandbox::native::is_native_pre_spawn_refused(error)
     );
+    // Only positive backend release evidence can let the owner go. A failed
+    // read after that point still blocks verification of this workspace child.
+    let process_released = refused_before_start
+        || cancelled
+        || deadline_reached
+        || matches!(&result, Some(Ok(output)) if !output.timed_out && output.exit_code >= -1);
     let (status, exit_code, timed_out, disposition) = match result {
         Some(Ok(output)) => {
             if summary.is_none() {
@@ -1465,7 +1560,10 @@ async fn execute_background(
             let exit_code = (output.exit_code >= 0).then_some(output.exit_code);
             let signalled_exit = !output.timed_out && output.exit_code == -1;
             if exit_code.is_none() && !signalled_exit {
-                task.remember_failure("sandbox omitted a known background exit code".to_string());
+                task.remember_failure(format!(
+                    "sandbox omitted a known background exit code (task {})",
+                    task.task_id
+                ));
             }
             let status = if signalled_exit {
                 "terminated by signal".to_string()
@@ -1474,7 +1572,7 @@ async fn execute_background(
             };
             let disposition = if output.timed_out {
                 BackgroundDisposition::TimedOut
-            } else if summary.is_none() || observation_incomplete {
+            } else if summary.is_none() || (signalled_exit && observation_incomplete) {
                 BackgroundDisposition::Unknown
             } else if signalled_exit {
                 BackgroundDisposition::Signalled
@@ -1562,12 +1660,15 @@ async fn execute_background(
             "workspace_child": task.task_id,
             "changed_paths": effect_paths,
             "observation_incomplete": observation_incomplete,
+            "observation_attempts": observation.attempts,
+            "observation_timed_out": observation.timed_out,
             "effects": effects,
             "exit_code": exit_code,
             "cancelled": cancelled,
             "timed_out": timed_out,
             "disposition": disposition.as_str(),
             "process_settled": process_settled,
+            "process_released": process_released,
             "process_settlement_basis": settlement_basis.as_str(),
             // This worker is reachable only after explicit backend opt-in.
             // drop(execution) above precedes the complete workspace read.
@@ -1583,7 +1684,7 @@ async fn execute_background(
     task.clear_canceller().await;
     child_guard.settle_paths(paths);
     match task.failure() {
-        Some(failure) => Err(if task.is_process_settled() {
+        Some(failure) => Err(if task.is_process_released() {
             crate::capability::CapabilityEffectError::settled_with_diagnostic(failure)
         } else {
             crate::capability::CapabilityEffectError::new(failure)
