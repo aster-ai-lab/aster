@@ -1,0 +1,35 @@
+aster-acp: OK
+aster-client: OK
+acp_musl.py: OK
+desktop_kylin_browser.py: OK
+desktop_kylin_client.py: OK
+guest.py: OK
+interrupted_followup.py: OK
+musl_linker_flags.py: OK
+session_contracts.py: OK
+dist/index.html: OK
+dist/assets/index-DhiJ-cUx.js: OK
+Guest Ubuntu 24.04.5 LTS x86_64 6.8.0-155-generic
+Verified static x86_64 Desktop client, embedded UI and local login
+thinking-only truncation: recovered once, repeated limit stopped
+large end_turn None
+repeated truncation: stopped after two attempts, no file
+first end_turn None
+task None -32603
+['system', 'user', 'assistant', 'user', 'assistant', 'tool', 'user']
+reload, follow-up and subsequent request preserved the task and one settled receipt
+cycle explicit resume 1 users 5 observations, no replay
+consecutive explicit resume 2 users 1 observations, no replay
+image unsupported image resume refused consistently
+cancel explicit resume 1 users 1 observations, no replay
+Waiting for Chromium
+Browser round 1 passed
+Browser round 2 passed
+Fixture verified one restored session with exactly four messages
+K model request 1 messages 1
+Browser round 1 passed
+K model request 2 messages 3
+Browser round 2 passed
+K verified both user messages and the first assistant reply on the second request
+All guest tests passed
+Guest 411 exit 0

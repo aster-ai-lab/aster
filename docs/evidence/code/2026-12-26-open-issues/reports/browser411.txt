@@ -1,0 +1,12 @@
+fixture ACP
+Headless Chromium 161.0.8219.4
+Passed Chinese composition, reply and reload for round 1
+Headless Chromium 161.0.8219.4
+Passed Chinese composition, reply and reload for round 2
+Passed session restoration after Desktop restart
+K ACP
+Headless Chromium 161.0.8219.4
+Passed Chinese composition, reply and reload for round 1
+Headless Chromium 161.0.8219.4
+Passed Chinese composition, reply and reload for round 2
+Passed session restoration after Desktop restart

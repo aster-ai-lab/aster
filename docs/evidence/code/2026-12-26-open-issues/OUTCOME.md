@@ -52,6 +52,27 @@ The [browser wrapper](browser.py) starts a fresh single-process Chromium for eac
 
 For Windows, use an isolated temporary directory with `aster-acp.exe`, the folders `desktop` and `work` with `aster-client.exe` and their production `web/index.html` plus assets, the local Playwright driver package at `pw`, and [runner.py](windows/runner.py) with [timer.cjs](windows/timer.cjs) in the directory root. Keep the original paths of `.kact/products.json`, `scripts/kact/{replay,toolchain}.py` and the [task fixture](../../desktop/2026-12-25-release-083/task419.py). Run `python -I -X utf8 -u runner.py` there with Python 3.12, Node 26, Edge and Windows PowerShell. The test checks the executable path of the actual child process. The Windows archives were SHA-256 checked before extraction and the temporary directories removed afterward.
 
+## Long execution groups on Windows
+
+The [second Windows run](reports/large420.txt) exercised **123 steps in one group** alongside 58 in another, exceeding the reported 70. The two isolated copies matched 467 Desktop inputs and 470 Work inputs before the mock-only change. In each copy change the shot loop limit in `apps/web/src/mock/fixtures.ts` from 40 to 60. In a temporary copy of [navigation.py](../../desktop/2026-12-25-release-083/navigation.py) change the two expected counts of 63 to 123 and the logged total of 121 to 181. Preserve all other assertions. Rebuild each mock with the Vite command above. Call `navigation.check` with Playwright connected over CDP to a fresh Edge profile and the local mock origin, at 1360 px in English light mode and 380 px in Chinese dark mode.
+
+Both products passed all five assertions in each configuration, 20/20 in total. The controls stayed within their group. Clicking the first-step control, using the keyboard to reach the last step and collapsing from the middle or last step preserved focus and left the adjacent group intact. No unexpected network requests occurred. This exercises the Windows renderer in Edge. The installed WebView2 shell remains untested.
+
+## Kylin compatibility and issue [411](https://github.com/aster-ai-lab/aster/issues/411)
+
+The [native packaging guide](../../../desktop-kylin-native.md) now matches the per-architecture K companion checks. Four archived 0.8.3 Flatpaks yielded 42 matching payloads. Both Linux ACP checks rejected those older builds with `Source closure mismatch` against the current sources. Repackaging them would not qualify this revision.
+
+The static x86_64 browser client built from the local Desktop snapshot with 20 verified Office assets and SHA-256 `9b884eb44e1b71c4fad964e793c00e576ee57b83d4573f4ebaa1bdfd48fea1ea`. An [Ubuntu 24.04.5 guest](reports/linux411.txt) ran local login, nine K recovery cases, and two [browser runs](reports/browser411.txt) with a fixture and a Linux K ACP using a loopback model. Both retained Chinese input and replies across reloads and a service restart. The guest and its test inputs were local snapshots. These results cover the browser client on Ubuntu. Kylin V10 SP1 2503 graphical startup and recovery remain unverified. No candidate was released.
+
+```sh
+python3 -B tests/desktop_kylin_native.py
+python3 -B tests/kylin_input_method.py
+bash -n scripts/build-desktop-kylin.sh
+bash -n scripts/package-desktop-kylin.sh
+python3 scripts/build-desktop-acp.py linux-x64 --verify
+python3 scripts/build-desktop-acp.py linux-arm64 --verify
+```
+
 ## Explicitly not claimed
 
 There is no claim of per-client history or skills isolation, OS sandboxing, real-account access, language guarantees from GPT-6.3, specific third-party services such as Zotero or 12306, import of pre-existing operating system tasks, delivery of OS notifications or an interactive installed WebView2 session. The Windows browser exercised the native services through Edge. No release was published.

@@ -4,7 +4,7 @@
 
 ## 构建
 
-在 Apple Silicon macOS 上准备 kact v0.7.1、已初始化的产品子模块、Bun、pnpm、Python 3、Zig、cargo-zigbuild、pkg-config 和仓库固定的 Rust 工具链。安装所选的 Rust GNU/Linux 目标和 Office 所需的 WASM 目标。使用能通过 kact SSH 和 SCP 访问的本地 Debian 或 Ubuntu 虚拟机，首次构建需要可用的 APT 索引和网络。虚拟机可用于两个架构的打包，无需模拟执行目标程序。
+在 Apple Silicon macOS 上准备 仓库 [.kact/products.json](../.kact/products.json) 指定版本的 kact、已初始化的产品子模块、Bun、pnpm、Python 3、Zig、cargo-zigbuild、pkg-config 和仓库固定的 Rust 工具链。安装所选的 Rust GNU/Linux 目标和 Office 所需的 WASM 目标。使用能通过 kact SSH 和 SCP 访问的本地 Debian 或 Ubuntu 虚拟机，首次构建需要可用的 APT 索引和网络。虚拟机可用于两个架构的打包，无需模拟执行目标程序。
 
 从仓库根目录运行，先把变量改成实际虚拟机名和用户名。已启动的虚拟机可跳过启动步骤。
 
@@ -23,7 +23,14 @@ kact workflow_dispatch -W .kact/desktop-kylin.yml -j kylin \
 
 首次运行从 Debian 12 签名索引解析目标架构依赖，按 SHA-256 校验下载并缓存到 `target/desktop-linux/sysroot-<arch>`。既有 Linux 编译缓存可复用。虚拟机中缺少 Flatpak 或 OSTree 时，工作流把工具解包到临时目录，退出时清理。全流程不需要 Docker。
 
-`KYLIN_STAGE=package` 只打包已有的主程序、前端资源、ACP 和引擎。此模式还需要同源的本机 `target/release/aster-acp` 来比对构建标识。源码更改后应使用 `build`。
+`KYLIN_STAGE=package` 只打包已有的主程序、前端资源、ACP 和引擎。打包前会检查对应架构的 `target/desktop-acp/linux-<arch>/`。这里需要从当前源码构建、内置嵌入模型的 K ACP 和配套构建记录。可在仓库根目录单独检查已有产物。
+
+```sh
+python3 scripts/build-desktop-acp.py linux-x64 --verify
+python3 scripts/build-desktop-acp.py linux-arm64 --verify
+```
+
+只打包一个架构时只需检查该架构。若源码已变化、构建记录缺失或出现 `Source closure mismatch`，请用 `KYLIN_STAGE=build` 重新构建。
 
 ## 安装和验收
 

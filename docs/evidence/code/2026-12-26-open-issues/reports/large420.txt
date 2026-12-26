@@ -1,0 +1,47 @@
+desktop 467 inputs, only the shot loop changed
+desktop-1360-en-light 14 assets matched, 5/5 checks passed
+desktop-380-zh-dark 15 assets matched, 5/5 checks passed
+work 470 inputs, only the shot loop changed
+work-1360-en-light 53 assets matched, 5/5 checks passed
+work-380-zh-dark 53 assets matched, 5/5 checks passed
+Windows 11 Edge 155.0.4283.62 20/20 checks passed, 4 temporary profiles removed
+BEGIN edge desktop 1360 en light
+OS 10.0.22631 runtime Edge
+CDP browser 155.0.4283.62
+PASS desktop-1360-en-light collapsed default, no controls
+PASS desktop-1360-en-light pinned controls, no overlap
+PASS desktop-1360-en-light first by click and last by keyboard inside this group
+PASS desktop-1360-en-light collapse from last, focus restored
+PASS desktop-1360-en-light 181 steps, one of two groups collapsed from middle by keyboard
+Verified local mock files 14 unexpected requests 0
+cleaned temporary host and browser profile
+BEGIN edge desktop 380 zh dark
+OS 10.0.22631 runtime Edge
+CDP browser 155.0.4283.62
+PASS desktop-380-zh-dark collapsed default, no controls
+PASS desktop-380-zh-dark pinned controls, no overlap
+PASS desktop-380-zh-dark first by click and last by keyboard inside this group
+PASS desktop-380-zh-dark collapse from last, focus restored
+PASS desktop-380-zh-dark 181 steps, one of two groups collapsed from middle by keyboard
+Verified local mock files 15 unexpected requests 0
+cleaned temporary host and browser profile
+BEGIN edge work 1360 en light
+OS 10.0.22631 runtime Edge
+CDP browser 155.0.4283.62
+PASS work-1360-en-light collapsed default, no controls
+PASS work-1360-en-light pinned controls, no overlap
+PASS work-1360-en-light first by click and last by keyboard inside this group
+PASS work-1360-en-light collapse from last, focus restored
+PASS work-1360-en-light 181 steps, one of two groups collapsed from middle by keyboard
+Verified local mock files 53 unexpected requests 0
+cleaned temporary host and browser profile
+BEGIN edge work 380 zh dark
+OS 10.0.22631 runtime Edge
+CDP browser 155.0.4283.62
+PASS work-380-zh-dark collapsed default, no controls
+PASS work-380-zh-dark pinned controls, no overlap
+PASS work-380-zh-dark first by click and last by keyboard inside this group
+PASS work-380-zh-dark collapse from last, focus restored
+PASS work-380-zh-dark 181 steps, one of two groups collapsed from middle by keyboard
+Verified local mock files 53 unexpected requests 0
+cleaned temporary host and browser profile
