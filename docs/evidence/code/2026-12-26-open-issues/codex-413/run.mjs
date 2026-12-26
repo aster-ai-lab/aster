@@ -1,4 +1,4 @@
-// node run.mjs [desktop|work]
+// node run.mjs [desktop|work] [--english-control]
 // Uses pre-built aster-client and its own unchanged fake_app_server binary.
 // All subprocesses run in a disposable HOME with no inherited credentials.
 import assert from "node:assert/strict";
@@ -17,7 +17,9 @@ while (!existsSync(join(repo,"apps/desktop/crates/aster-agent-codex"))) {
 }
 const sha256=file=>createHash("sha256").update(readFileSync(file)).digest("hex");
 const quote=txt=>"'"+txt.replaceAll("'","'\\''")+"'";
-for (const app of process.argv.length>2?process.argv.slice(2):["desktop","work"]) {
+const englishControl=process.argv.slice(2).includes("--english-control");
+const apps=process.argv.slice(2).filter(a=>a!=="--english-control");
+for (const app of apps.length?apps:["desktop","work"]) {
   assert(["desktop","work"].includes(app));
   const build=join(repo,"apps",app,"target/debug");
   const host=join(build,"aster-client");
@@ -33,11 +35,7 @@ for (const app of process.argv.length>2?process.argv.slice(2):["desktop","work"]
   let proc,ws;
   const traceLines=()=>readFileSync(trace,"utf8").trim().split("\n").map(s=>JSON.parse(s));
   const timeout=ms=>AbortSignal.timeout(ms);
-  try {
-    // Also exercise all assertions in the compiled adapter fixture directly.
-    execFileSync(fixture,[],{cwd:project,env,timeout:30000,stdio:["ignore","ignore","pipe"]});
-    writeFileSync(codex,"#!/bin/sh\nexec "+[process.execPath,join(base,"fixture.mjs"),fixture,trace].map(quote).join(" ")+' "$@"\n',{mode:0o700});
-    writeFileSync(trace,"");
+  async function boot(){
     proc=spawn(host,["serve","--port","0"],{env,cwd:project,stdio:["ignore","pipe","ignore"]});
     const [link]=await once(createInterface({input:proc.stdout}),"line",{signal:timeout(10000)});
     const {origin,hash,hostname}=new URL(link);
@@ -46,6 +44,10 @@ for (const app of process.argv.length>2?process.argv.slice(2):["desktop","work"]
     const auth=await fetch(origin+"/api/auth/local",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({token}),signal:timeout(5000)});
     assert.equal(auth.status,200);
     const {session}=await auth.json();
+    return {origin,session};
+  }
+  async function connect({origin,session}){
+    if(ws?.readyState===WebSocket.OPEN)await disconnect();
     ws=new WebSocket(origin.replace("http:","ws:")+"/api/ws",{headers:{Origin:origin}});
     await once(ws,"open",{signal:timeout(5000)});
     const pending=new Map();
@@ -62,19 +64,35 @@ for (const app of process.argv.length>2?process.argv.slice(2):["desktop","work"]
       ws.send(JSON.stringify({id,method,params}));
       try {
         const {result,error}=await promise;
-        if(error)throw Error(method+" "+error.message);
+        if(error)throw Object.assign(Error(method+" "+error.message),{code:error.code});
         return result;
       }finally{
         clearTimeout(timer);pending.delete(id);
       }
     }
     await rpc("app.hello",{clientName:"fixture",protocolVersion:1,session});
+    return rpc;
+  }
+  async function disconnect(){
+    const closed=once(ws,"close",{signal:timeout(5000)});
+    ws.close();
+    await closed;
+  }
+  try {
+    // Also exercise all assertions in the compiled adapter fixture directly.
+    execFileSync(fixture,[],{cwd:project,env,timeout:30000,stdio:["ignore","ignore","pipe"]});
+    const fixtureArgs=englishControl?["--english-control"]:[];
+    writeFileSync(codex,"#!/bin/sh\nexec "+[process.execPath,join(base,"fixture.mjs"),fixture,trace,...fixtureArgs].map(quote).join(" ")+' "$@"\n',{mode:0o700});
+    writeFileSync(trace,"");
+    const login=await boot();
+    let rpc=await connect(login);
     const info=(await rpc("agents.list",{})).agents.find(a=>a.id==="codex");
     assert(info?.installed);
     assert.equal(info.path,codex,"Expected isolated fixture");
     const prompts=["请用中文汇总。","请继续，保留数字。"];
     const content=text=>[{type:"text",text}];
-    const {thread:{id:threadId}}=await rpc("threads.start",{agentId:"codex",cwd:project,content:content(prompts[0]),options:{}});
+    const start={agentId:"codex",cwd:project,content:content(prompts[0]),options:{},clientMessageId:"start-413"};
+    const {thread:{id:threadId}}=await rpc("threads.start",start);
     assert.equal(threadId,"codex:thread-2");
     async function completed(turnId) {
       for(let i=0;i<100;i++){
@@ -85,8 +103,24 @@ for (const app of process.argv.length>2?process.argv.slice(2):["desktop","work"]
       throw Error("No turn end "+turnId);
     }
     await completed("turn-other");
-    await rpc("threads.send",{threadId,content:content(prompts[1])});
+    rpc=await connect(login);
+    assert.equal((await rpc("threads.start",{...start,recoverOnly:true})).thread.id,threadId);
+    const afterCompact=await rpc("threads.open",{threadId});
+    assert.deepEqual(afterCompact.items.filter(it=>it.type==="user_message").map(it=>it.content),[start.content]);
+    const send={threadId,content:content(prompts[1]),clientMessageId:"send-413"};
+    await Promise.all([rpc("threads.send",send),rpc("threads.send",send)]);
+    await completed("followup");
+    rpc=await connect(login);
+    await rpc("threads.send",{...send,content:[],recoverOnly:true});
+    await assert.rejects(rpc("threads.send",{...send,clientMessageId:"missing-413",recoverOnly:true}),{code:"delivery_unknown"});
     const items=await completed("followup");
+    await disconnect();
+    const stopped=once(proc,"exit",{signal:timeout(5000)});
+    proc.kill("SIGINT");
+    await stopped;
+    rpc=await connect(await boot());
+    await assert.rejects(rpc("threads.start",{...start,recoverOnly:true}),{code:"delivery_unknown"});
+    await assert.rejects(rpc("threads.send",{...send,recoverOnly:true}),{code:"delivery_unknown"});
     const events=traceLines();
     assert(!events.some(e=>e.error));
     const turns=events.filter(e=>e.method==="turn/start").map(e=>e.params);
@@ -95,20 +129,21 @@ for (const app of process.argv.length>2?process.argv.slice(2):["desktop","work"]
     assert.deepEqual(outputs,["English file list","12 entries"]);
     const compact=events.findIndex(e=>e.item?.type==="contextCompaction");
     assert(compact>events.findLastIndex(e=>e.item?.type==="commandExecution") && compact<events.findLastIndex(e=>e.method==="turn/start"));
-    const answer="共 12 项。";
-    assert.equal(events.filter(e=>e.item?.type==="agentMessage").at(-1).item.text,answer);
+    const answer=englishControl?"There are 12 entries.":"共 12 项。";
+    assert.deepEqual(events.filter(e=>e.item?.type==="agentMessage").map(e=>e.item.text),[answer]);
     const history=JSON.stringify(items);
     for(const text of [...prompts,...outputs,"Codex compacted the context"])assert(history.includes(text),text);
     assert.equal(items.filter(m=>m.text===answer).length,1);
     assert.deepEqual(items.filter(m=>m.type==="agent_message").map(m=>m.text),[answer]);
     assert.equal(items.filter(m=>m.type==="tool_call").length,2);
-    assert.equal(items.filter(m=>m.type==="user_message").length,2);
+    assert.deepEqual(items.filter(m=>m.type==="user_message").map(m=>m.content),prompts.map(content));
     assert.deepEqual(events.filter(e=>e.method==="thread/start").map(e=>e.params),[{cwd:project}]);
     const report={app,status:"PASS",adapterSuite:true,realHost:true,fakeAppServer:true,realModel:false,
+      englishControl,reconnects:2,duplicateSends:1,acknowledgedRecoveries:2,unknownRecoveries:3,serviceRestarts:1,
       hostSha256:sha256(host),fixtureSha256:sha256(fixture),turns,outputs,contextCompaction:true,answer,
       history:items.map(it=>({type:it.type,turnId:it.turnId}))};
-    writeFileSync(join(base,app+".json"),JSON.stringify(report,null,2)+"\n");
-    console.log(app,"PASS adapter suite, real host, 2 exact Chinese turns, 2 English tool outputs, compaction, Chinese history");
+    writeFileSync(join(base,app+(englishControl?"-english-control":"")+".json"),JSON.stringify(report,null,2)+"\n");
+    console.log(app,"PASS 2 reconnects, 1 restart, concurrent duplicates deduplicated, 2 exact Chinese turns, 2 English tools, 1 reply",answer);
   } catch(error) {
     try { console.error(traceLines()); } catch {}
     throw error;

@@ -1,0 +1,82 @@
+{
+  "app": "desktop",
+  "status": "PASS",
+  "adapterSuite": true,
+  "realHost": true,
+  "fakeAppServer": true,
+  "realModel": false,
+  "englishControl": true,
+  "reconnects": 2,
+  "duplicateSends": 1,
+  "acknowledgedRecoveries": 2,
+  "unknownRecoveries": 3,
+  "serviceRestarts": 1,
+  "hostSha256": "b18e64d5c47a90b05ad3ae35033d7800a984668cf9f54eab096d480253281799",
+  "fixtureSha256": "3536ad310f51ec423d9ab6d70e671a556861a814f233eb09539252dd88f0234b",
+  "turns": [
+    {
+      "input": [
+        {
+          "text": "请用中文汇总。",
+          "text_elements": [],
+          "type": "text"
+        }
+      ],
+      "threadId": "thread-2"
+    },
+    {
+      "input": [
+        {
+          "text": "请继续，保留数字。",
+          "text_elements": [],
+          "type": "text"
+        }
+      ],
+      "threadId": "thread-2"
+    }
+  ],
+  "outputs": [
+    "English file list",
+    "12 entries"
+  ],
+  "contextCompaction": true,
+  "answer": "There are 12 entries.",
+  "history": [
+    {
+      "type": "user_message",
+      "turnId": "turn-other"
+    },
+    {
+      "type": "turn_end",
+      "turnId": "prior"
+    },
+    {
+      "type": "tool_call",
+      "turnId": "turn-other"
+    },
+    {
+      "type": "tool_call",
+      "turnId": "turn-other"
+    },
+    {
+      "type": "notice",
+      "turnId": "turn-other"
+    },
+    {
+      "type": "turn_end",
+      "turnId": "turn-other"
+    },
+    {
+      "type": "user_message",
+      "turnId": "followup"
+    },
+    {
+      "type": "agent_message",
+      "turnId": "followup"
+    },
+    {
+      "type": "turn_end",
+      "turnId": "followup"
+    }
+  ]
+}

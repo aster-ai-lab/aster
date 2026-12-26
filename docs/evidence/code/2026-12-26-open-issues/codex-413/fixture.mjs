@@ -1,4 +1,4 @@
-// Forward the Aster host's exact input and the fixture's exact events. The
+// By default forward all host inputs and fixture events unchanged. The
 // stock test reserves thread-1 for image approval. Prime it with a thread
 // allocation only, so the first user turn reaches the #413 branch, thread-2.
 import {spawn} from "node:child_process";
@@ -6,6 +6,8 @@ import {createInterface} from "node:readline";
 import {appendFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const [fixture, trace, ...args] = process.argv.slice(2);
+const englishControl=args[0]==="--english-control";
+if(englishControl)args.shift();
 assert.equal(args[0],"app-server");
 const child=spawn(fixture,args,{stdio:["pipe","pipe","pipe"]});
 const priming="fixture-allocate-empty-thread";
@@ -20,6 +22,13 @@ createInterface({input:child.stdout}).on("line",line=>{
     allocated=true;
     log({event:"allocated-empty-thread"});
     return;
+  }
+  // Control trial replaces only the final synthetic answer after compaction.
+  if(englishControl && msg.method==="item/completed" && msg.params.turnId==="followup" && msg.params.item.id==="final"){
+    assert.equal(msg.params.item.type,"agentMessage");
+    assert.equal(msg.params.item.text,"共 12 项。");
+    msg.params.item.text="There are 12 entries.";
+    line=JSON.stringify(msg);
   }
   if(msg.method==="item/completed")log({event:"item", item:msg.params.item});
   if(msg.method==="turn/completed")log({event:"turn", id:msg.params.turn.id});

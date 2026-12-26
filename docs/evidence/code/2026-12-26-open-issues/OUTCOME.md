@@ -13,6 +13,8 @@ The base revision was a24ecc6ea. Both submodules already contained local changes
 | [420](https://github.com/aster-ai-lab/aster/issues/420) | [Edge](reports/edge420.txt), [WebView2](reports/webview420.txt) | Windows 11 build 22631 and Edge 155.0.4283.62 passed 20/20 checks. The two groups contained 63 and 58 steps. The checks covered focus, first and last navigation, local collapse, keyboard access and other groups at 1360 and 380 px. All 14, 15, 53 and 53 unique resources matched their local build hashes. The WebView2 environment reported the same runtime version. Controller creation never called back in non-interactive Session 0. |
 | [421](https://github.com/aster-ai-lab/aster/issues/421) | [Restart test](reopen421.py), [six runs](reports/reopen421.txt) | On a new draft, sending `/mcp` generated a local result with zero model calls. After an ordinary message and a full service restart, the same thread offered a single command, no non-execution warning and a fresh local receipt without another model request. One initial Desktop attempt timed out waiting for the connector option during setup. With the original five-second assertion, both clients passed three consecutive repetitions. |
 
+For #413, all four transport trials passed, including the English controls for [Desktop](codex-413/desktop-english-control.json) and [Work](codex-413/work-english-control.json). Each trial reconnected twice, issued two concurrent follow-ups with the same message ID and restarted the service. Only one follow-up reached the test server. The host acknowledged both known IDs before restart and returned `delivery_unknown` for an unknown ID and both earlier IDs after restart. The history before restart held both original prompts and the one answer supplied by the fixture in its original language. The fixture simulated the compaction notification. A standalone Codex app-server check without either host reproduced the managed preference error and made zero requests to the local provider.
+
 The scheduled task check used an hourly chat draft and changed it to every minute after persistence. The first two columns below measure elapsed time between saving and the visible task heading. The last two measure the scheduler wakeup delay relative to its stored due time. The scheduler polls every ten seconds.
 
 | Platform | Desktop save | Work save | Desktop trigger | Work trigger |
@@ -32,6 +34,7 @@ export TEST_CONFIRM=0
 mkdir -p "$ISSUE_BUILD/bin" "$ISSUE_BUILD/tmp"
 export TMPDIR="$ISSUE_BUILD/tmp"
 node "$D/codex-413/run.mjs"
+node "$D/codex-413/run.mjs" --english-control
 for app in desktop work; do
     web="apps/$app/apps/web"
     host="apps/$app/target/debug/aster-client"

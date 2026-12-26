@@ -5,6 +5,12 @@
   "realHost": true,
   "fakeAppServer": true,
   "realModel": false,
+  "englishControl": false,
+  "reconnects": 2,
+  "duplicateSends": 1,
+  "acknowledgedRecoveries": 2,
+  "unknownRecoveries": 3,
+  "serviceRestarts": 1,
   "hostSha256": "b18e64d5c47a90b05ad3ae35033d7800a984668cf9f54eab096d480253281799",
   "fixtureSha256": "3536ad310f51ec423d9ab6d70e671a556861a814f233eb09539252dd88f0234b",
   "turns": [
