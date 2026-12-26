@@ -101,9 +101,12 @@ for arch in "${arches[@]}"; do
   fi
   target="$machine-unknown-linux-gnu"
   python3 scripts/build-desktop-acp.py "linux-$arch" --verify
+  acp_sha=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["sha256"])' <"target/desktop-acp/linux-$arch/agent.json")
+  [[ $acp_sha =~ ^[0-9a-f]{64}$ ]] || exit 1
   sysroot="$base/sysroot-$arch"
   payload="$scratch/$arch"
   mkdir "$payload"
+  cp scripts/desktop-kylin-libs.txt "$payload/runtime-libs.txt"
   cp scripts/package-desktop-kylin.sh "$payload/package.sh"
   for name in Aster ToWork; do
     case "$name" in
@@ -121,16 +124,12 @@ for arch in "${arches[@]}"; do
       LC_ALL=C grep -aFq 'You are ToWork,' "$files/bin/$name"
       install -m644 "$src/towork.acl" "$files/bin/towork.acl"
     fi
-    for pair in libxdo3:libxdo.so.3 libayatana-appindicator3-1:libayatana-appindicator3.so.1 \
-      libayatana-ido3-0.4-0:libayatana-ido3-0.4.so.0 libayatana-indicator3-7:libayatana-indicator3.so.7 \
-      libdbusmenu-glib4:libdbusmenu-glib.so.4 libdbusmenu-gtk3-4:libdbusmenu-gtk3.so.4; do
-      pkg=${pair%:*}
-      lib=${pair#*:}
+    while IFS=: read -r pkg lib; do
       install -m644 "$sysroot/usr/lib/$machine-linux-gnu/$lib" "$files/lib/$lib"
       mkdir -p "$files/share/doc/$pkg"
       ar p "$sysroot/archives/${pkg}_"*.deb data.tar.xz | tar -xJOf - "./usr/share/doc/$pkg/copyright" >"$files/share/doc/$pkg/copyright"
       test -s "$files/share/doc/$pkg/copyright"
-    done
+    done <"$payload/runtime-libs.txt"
     install -m644 "$src/icons/128x128.png" "$files/share/icons/hicolor/128x128/apps/$id.png"
     cat >"$files/share/applications/$id.desktop" <<DESKTOP
 [Desktop Entry]
@@ -146,9 +145,9 @@ DESKTOP
   open_remote
   COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$scratch/payload.tar.gz" -C "$payload" .
   copy "$scratch/payload.tar.gz" "$vm:$remote/"
-  guest "cd '$remote' && tar xzf payload.tar.gz && bash package.sh '$machine'"
+  guest "cd '$remote' && tar xzf payload.tar.gz && bash package.sh '$machine' '$acp_sha'"
   copy "$vm:$remote/results" "$payload/"
-  (cd "$payload/results" && shasum -a 256 -c SHA256SUMS)
+  (cd "$payload/results" && shasum -a 256 Aster.flatpak ToWork.flatpak | diff -u SHA256SUMS -)
   close_remote
   dest="dist/kylin-$arch"
   mkdir -p "$dest"

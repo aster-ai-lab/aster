@@ -9,7 +9,32 @@ case "$machine" in
 esac
 export LC_ALL=C.UTF-8
 diff -u <(cut -c67- files.sha256 | sort) <(find Aster ToWork ! -type d | sort)
+# Compare with the source contract even when the staging inventory is incomplete.
+app_id() {
+  case "$1" in
+    Aster) echo ai.aster.client ;;
+    ToWork) echo com.toyou.towork.client ;;
+  esac
+}
+expected_files() {
+  local name id pkg lib
+  for name in Aster ToWork; do
+    id=$(app_id "$name")
+    printf '%s\n' "$name/files/bin/"{"$name",aster-acp,asterdive} \
+      "$name/files/share/applications/$id.desktop" \
+      "$name/files/share/icons/hicolor/128x128/apps/$id.png"
+    while IFS=: read -r pkg lib; do
+      printf '%s\n' "$name/files/lib/$lib" "$name/files/share/doc/$pkg/copyright"
+    done <runtime-libs.txt
+  done
+  echo ToWork/files/bin/towork.acl
+}
+test -s runtime-libs.txt
+diff -u <(expected_files | sort) <(cut -c67- files.sha256 | sort)
 sha256sum -c files.sha256
+# Both products must carry the same K binary verified on the build host.
+acp_sha=${2:?Missing verified K ACP digest}
+printf '%s  %s\n' "$acp_sha" Aster/files/bin/aster-acp "$acp_sha" ToWork/files/bin/aster-acp | sha256sum -c -
 if ! command -v flatpak >/dev/null || ! command -v ostree >/dev/null; then
   # Use the guest's signed APT indexes without changing its installed packages.
   mkdir -p archives/partial tools
@@ -25,10 +50,7 @@ fi
 ostree --repo=verify init --mode=archive
 mkdir results
 for name in Aster ToWork; do
-  case "$name" in
-    Aster) id=ai.aster.client ;;
-    ToWork) id=com.toyou.towork.client ;;
-  esac
+  id=$(app_id "$name")
   cat >"$name/metadata" <<META
 [Application]
 name=$id

@@ -7,7 +7,7 @@
 
 ## 从 CI 获取候选包
 
-维护者可手动运行 [Desktop Kylin browser candidate](../.github/workflows/desktop-kylin.yml)。
+维护者可手动运行 [Desktop Kylin browser candidate](https://github.com/aster-ai-lab/aster/actions/workflows/desktop-kylin.yml)。
 仓库需分别配置仅可读取 Studio 和 Desktop 仓库的 `STUDIO_READ_TOKEN` 和
 `DESKTOP_READ_TOKEN`。流程使用主仓固定的子模块版本，在 Ubuntu 24.04 上
 验证静态链接、嵌入资源、本地认证和浏览器会话恢复。通过后保留 7 天构建产物，
@@ -58,7 +58,7 @@ chmod +x aster-client
 ```
 
 保持文件名 `aster-client`。使用内置 Aster 选项时，请先按
-[CLI 安装说明](../README.md#安装)安装配套的 `aster` 和 `aster-acp`，
+[CLI 安装说明](https://github.com/aster-ai-lab/aster/blob/main/README.md#安装)安装配套的 `aster` 和 `aster-acp`，
 确保同一终端可以找到 `aster-acp`。也可选择 `agents` 已识别的其他本地代理。
 模型配置和授权仍由所选代理管理。
 
