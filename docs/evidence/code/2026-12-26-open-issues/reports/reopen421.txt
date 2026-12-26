@@ -1,0 +1,18 @@
+desktop PASS local /mcp executed with zero model requests
+relay demo ['mcp__books__lookup']
+desktop PASS persisted thread and new /mcp receipt, same profile, fresh service, no extra model request
+desktop PASS local /mcp executed with zero model requests
+relay demo ['mcp__books__lookup']
+desktop PASS persisted thread and new /mcp receipt, same profile, fresh service, no extra model request
+desktop PASS local /mcp executed with zero model requests
+relay demo ['mcp__books__lookup']
+desktop PASS persisted thread and new /mcp receipt, same profile, fresh service, no extra model request
+work PASS local /mcp executed with zero model requests
+relay demo ['mcp__books__lookup']
+work PASS persisted thread and new /mcp receipt, same profile, fresh service, no extra model request
+work PASS local /mcp executed with zero model requests
+relay demo ['mcp__books__lookup']
+work PASS persisted thread and new /mcp receipt, same profile, fresh service, no extra model request
+work PASS local /mcp executed with zero model requests
+relay demo ['mcp__books__lookup']
+work PASS persisted thread and new /mcp receipt, same profile, fresh service, no extra model request

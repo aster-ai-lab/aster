@@ -1,0 +1,21 @@
+Sending 117613357
+10.0.22631 aster-k-acp-v1:13d165dc6e9c3181f873e914a4dd920dd9298206583bf19ce5fa9278568bc196:win32-x64
+ACP None OK
+ACP False OK
+ACP malformed OK
+ACP True OK
+desktop e4b67c50b6b24a2798261fec1ba7d0839fc07f0b97a5e67dd75614e404f6965d 15479b94650cc64adc1c1456c58194bd59c1925bce2e49187dd26d6baed72b03
+Edge 155.0.4283.62
+Save to visible ms 134
+PASS native ACP, draft, cancel, save, pause
+PASS persisted, listed, edited, resumed
+Automatic trigger delay ms 5086
+desktop PASS real automatic trigger, 1 scheduled prompt, 1 persisted task
+work 48a73f3d5901165124d6a5b5b23c30cd142c176420f70af025b4c11348821d4a 6805006fb275e90140057f5c0f15c55abe5544bed21e59f4a87befb806d825d2
+Edge 155.0.4283.62
+Save to visible ms 1020
+PASS native ACP, draft, cancel, save, pause
+PASS persisted, listed, edited, resumed
+Automatic trigger delay ms 4901
+work PASS real automatic trigger, 1 scheduled prompt, 1 persisted task
+Removed temporary profile and package

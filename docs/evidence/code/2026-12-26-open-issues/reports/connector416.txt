@@ -1,0 +1,8 @@
+relay demo ['mcp__books__lookup']
+relay demo ['mcp__books__lookup']
+relay demo ['mcp__books__lookup']
+desktop PASS
+relay demo ['mcp__books__lookup']
+relay demo ['mcp__books__lookup']
+relay demo ['mcp__books__lookup']
+work PASS
