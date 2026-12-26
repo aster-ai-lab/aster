@@ -1,0 +1,16 @@
+artifacts desktop b18e64d5c47a90b05ad3ae35033d7800a984668cf9f54eab096d480253281799 7b4e271d75823f202833ddc1bdc4416969d9f1eebe8252f90d058dba59fed5e3 056b1caa57dacce7062f5c5d32f9e2b6c5fa79d4bbfdbb8b695b7f62725708b4
+ACL Cursor 2 / Quark 1, configured Grok excluded, switches off
+PASS second window block / restore
+PASS second window block / restore with unsaved draft
+deny respected after toggle
+deny respected after restart
+restored trusted ACL with all CLI switches off
+PASS desktop
+artifacts work 1ccf4e926712c305195ff3e8172d5ef060bdd93b5edfa0f0d0cbd91d00129957 6713f6aa9852eec7a554c92994284d5a2ac3bb9906301bf489fde92b1cb63a8d 056b1caa57dacce7062f5c5d32f9e2b6c5fa79d4bbfdbb8b695b7f62725708b4
+ACL Cursor 2 / Quark 1, configured Grok excluded, switches off
+PASS second window block / restore
+PASS second window block / restore with unsaved draft
+deny respected after toggle
+deny respected after restart
+restored trusted ACL with all CLI switches off
+PASS work

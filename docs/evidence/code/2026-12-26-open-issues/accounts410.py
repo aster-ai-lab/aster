@@ -29,6 +29,49 @@ def check_grants(page):
         expect(switch(page,account)).not_to_be_checked()
     assert "fixture-synthetic-token" not in page.locator("body").inner_text()
     check_layout(page)
+def check_windows(page, deny, errors):
+    from urllib.parse import urlsplit
+    origin=urlsplit(page.url).netloc
+    page.context.route("**/*", lambda r: r.continue_() if urlsplit(r.request.url).netloc==origin else r.abort())
+    with page.expect_popup(timeout=5000) as popup:
+        page.evaluate("window.open(location.href, '_blank') && true")
+    other=popup.value
+    other.on("pageerror", lambda _: errors.append("pageerror"))
+    try:
+        other.get_by_role("button",name="Subscription accounts",exact=True).click(timeout=16000)
+        mirror=switch(other,"Block all account imports")
+        expect(mirror).to_be_enabled()
+        check_grants(other)
+        for editing in (False,True):
+            if editing:
+                other.get_by_role("button",name="Add provider",exact=True).click()
+                field=other.get_by_placeholder("my-provider",exact=True)
+                field.fill("unsaved-provider")
+            page.bring_to_front()
+            deny.click()
+            expect(deny).to_be_checked()
+            expect(deny).to_be_enabled()
+            for name in ("Cursor","Quark"): expect(source(page,name)).to_have_count(0)
+            other.bring_to_front()
+            if editing:
+                expect(field).to_have_value("unsaved-provider")
+                other.get_by_role("button",name="Cancel",exact=True).click()
+            expect(mirror).to_be_checked(timeout=6000)
+            expect(mirror).to_be_enabled()
+            for name in ("Cursor","Quark"): expect(source(other,name)).to_have_count(0)
+            for name in ("Codex","Cursor","Grok"): expect(switch(other,name)).to_be_disabled()
+            page.bring_to_front()
+            deny.click()
+            expect(deny).not_to_be_checked()
+            expect(deny).to_be_enabled()
+            check_grants(page)
+            other.bring_to_front()
+            expect(mirror).not_to_be_checked(timeout=6000)
+            expect(mirror).to_be_enabled()
+            check_grants(other)
+            print("PASS second window block / restore" + (" with unsaved draft" if editing else ""))
+    finally:
+        other.close()
 with tempfile.TemporaryDirectory(prefix="ui410-") as tmp:
     home=Path(tmp).resolve()
     project=home/"project"
@@ -78,6 +121,7 @@ providers "grok" {
                     if not restart:
                         check_grants(page)
                         print("ACL Cursor 2 / Quark 1, configured Grok excluded, switches off")
+                        check_windows(page,deny,errors)
                         button.scroll_into_view_if_needed()
                         page.screenshot(path=base/f"{app}-wide.png")
                         page.set_viewport_size({"width":390,"height":854})
