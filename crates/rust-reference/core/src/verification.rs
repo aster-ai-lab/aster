@@ -4,6 +4,8 @@
 //! stage is intentionally conservative: required checks start as
 //! `needs_review` until a verifier or the harness marks them passed/failed.
 
+pub(crate) mod directory_checks;
+
 use crate::program::ProgramVerificationHint;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

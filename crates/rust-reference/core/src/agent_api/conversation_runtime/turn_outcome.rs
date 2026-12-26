@@ -288,7 +288,7 @@ fn checked_surface_result(
     if let Ok(mut lock) = surface.reports.lock() {
         *lock = reports.clone();
     }
-    result.verification_reports = reports.clone();
+    result.verification_reports = reports;
     let strict_goal = goal_gate.is_some() || surface.goal_tick.is_some();
     let policy = if strict_goal {
         crate::harness_loop::CompletionPolicy::ContractEnforced
@@ -309,7 +309,7 @@ fn checked_surface_result(
             && matches!(
                 surface.agent.evaluate_fact_completion_gate_with_policy(
                     &ledger.without_background_children(&deferred),
-                    &reports,
+                    &mut result.verification_reports,
                     policy,
                 ),
                 Ok(crate::harness_loop::CompletionGate::Allow(_))
@@ -320,10 +320,11 @@ fn checked_surface_result(
             return Ok(result);
         }
     }
-    match surface
-        .agent
-        .evaluate_fact_completion_gate_with_policy(&ledger, &reports, policy)
-    {
+    match surface.agent.evaluate_fact_completion_gate_with_policy(
+        &ledger,
+        &mut result.verification_reports,
+        policy,
+    ) {
         Ok(crate::harness_loop::CompletionGate::Allow(terminal)) => {
             // The run closed accountable: mark the log position so the next
             // send's ledger replay starts here instead of inheriting this

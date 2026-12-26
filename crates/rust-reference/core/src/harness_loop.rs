@@ -368,6 +368,8 @@ pub struct MutationLedger {
     #[serde(skip)]
     nested_shell_verifications: std::collections::BTreeMap<String, NestedShellVerification>,
     #[serde(skip)]
+    pub(crate) directory_check: Option<crate::verification::directory_checks::DirectoryCheck>,
+    #[serde(skip)]
     nested_mutation_epoch: u64,
     #[serde(skip)]
     active_nested_mutations: u32,
@@ -1223,6 +1225,9 @@ impl MutationLedger {
         tool: &str,
         result: &aster_effect::ToolExecutionResultV1,
     ) {
+        if tool == "bash" && result.effects.changes.is_empty() {
+            self.directory_check.clone_from(&observed.directory_check);
+        }
         for change in &result.effects.changes {
             let path = &change.path;
             let Some(proof) = observed.native_artifact_verifications.get(path) else {

@@ -17,6 +17,8 @@ mod child_policy;
 mod confirmation_snapshot;
 mod convergence;
 mod deferred_catalog;
+#[cfg(unix)]
+mod directory_verification;
 mod durable_read;
 mod durable_source;
 mod execution_target;

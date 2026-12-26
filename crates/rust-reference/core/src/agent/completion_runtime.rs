@@ -68,7 +68,7 @@ impl crate::agent::TurnEngine {
             ledger,
             &mut reports,
         );
-        match self.evaluate_fact_completion_gate_with_policy(ledger, &reports, policy) {
+        match self.evaluate_fact_completion_gate_with_policy(ledger, &mut reports, policy) {
             Ok(CompletionGate::Allow(CompletionTerminal::Verified { .. })) => {
                 Some(if disk_content_verified {
                     ModelVerificationPreview::DiskContentVerified
@@ -103,7 +103,7 @@ impl crate::agent::TurnEngine {
     > {
         self.evaluate_fact_completion_gate_with_policy(
             ledger,
-            reports,
+            &mut reports.to_vec(),
             self.config.completion_policy,
         )
     }
@@ -111,12 +111,24 @@ impl crate::agent::TurnEngine {
     pub(crate) fn evaluate_fact_completion_gate_with_policy(
         &self,
         ledger: &crate::harness_loop::MutationLedger,
-        reports: &[crate::verification::VerificationReport],
+        reports: &mut Vec<crate::verification::VerificationReport>,
         policy: crate::harness_loop::CompletionPolicy,
     ) -> std::result::Result<
         crate::harness_loop::CompletionGate,
         crate::harness_loop::UnverifiedMutation,
     > {
+        // A directory digest omits descendant bytes. Even a previously
+        // published report for the same digest must be refreshed here.
+        reports.retain(|report| report.subject != crate::verification::directory_checks::SUBJECT);
+        if self.config.verification_contracts.is_empty() {
+            if let Some(report) = ledger
+                .directory_check
+                .as_ref()
+                .and_then(|proof| proof.report(&self.tool_context.workspace, ledger))
+            {
+                reports.push(report);
+            }
+        }
         crate::harness_loop::evaluate_with_policy(
             ledger,
             reports,

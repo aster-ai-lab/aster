@@ -370,6 +370,34 @@ impl crate::agent::TurnEngine {
         {
             return;
         }
+        // Only a live successful, effect-free Bash receipt can establish
+        // this proof. Never obtain it from model text or a replayed report.
+        if call.name == "bash"
+            && self.config.verification_contracts.is_empty()
+            && result.effects.changes.is_empty()
+        {
+            if let Some(command) = metadata.as_ref().and_then(|value| {
+                let command = value.get("verification_shell_command")?.as_str()?;
+                (call.args.get("command")?.as_str()? == command
+                    && value.get("exit_code")?.as_i64()? == 0
+                    && value.get("verification_author").is_none()
+                    && value
+                        .get("changed_paths")
+                        .is_none_or(|paths| paths.as_array().is_some_and(Vec::is_empty))
+                    && value
+                        .get("observation_incomplete")
+                        .is_none_or(|flag| flag.as_bool() == Some(false)))
+                .then_some(command)
+            }) {
+                if let Some(proof) = crate::verification::directory_checks::DirectoryCheck::capture(
+                    &self.tool_context.workspace,
+                    command,
+                    ledger,
+                ) {
+                    ledger.directory_check = Some(proof);
+                }
+            }
+        }
         if let Some(tool) = self.tool_executor.registry().get(&call.name) {
             let mut tool_output = crate::tools::ToolOutput::success(output);
             tool_output.metadata = metadata.clone();
@@ -478,6 +506,19 @@ impl crate::agent::TurnEngine {
                 state.verification_reports.push(report);
                 return;
             }
+        }
+        // A matching file segment alone cannot verify a directory or
+        // its siblings. Defer to the typed, live receipt hook above.
+        if crate::verification::directory_checks::has_directory(&state.mutations) {
+            self.bind_verification_contract(
+                state,
+                tool_call,
+                normalized.exit_code,
+                command,
+                &digest,
+                allow_synthesis,
+            );
+            return;
         }
         let checks = crate::verification::existence_checks(command);
         if checks.is_empty() {
@@ -821,6 +862,9 @@ fn on_disk_content_digest(workspace: &std::path::Path, relative: &str) -> Option
 
 #[cfg(test)]
 mod verification_metadata_tests;
+
+#[cfg(all(test, unix))]
+mod directory_verification_tests;
 
 #[cfg(test)]
 mod native_artifact_verification_tests;
