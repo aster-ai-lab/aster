@@ -127,11 +127,14 @@ fn inspect(run: const agent::Run&, name: const u8[:], args: json::Node?, pending
         }
         return true;
     }
-    if name == "download" || name == "patch" || name == "read" || name == "edit" || name == "write" || name == "studio_document_read" || name == "office_file" || name == "office_read" {
-        let requested = value::text(args, "file_path");
+    let directory = name == "ls" || name == "search";
+    if directory || name == "download" || name == "patch" || name == "read" || name == "edit" ||
+        name == "write" || name == "studio_document_read" || name == "office_file" || name == "office_read" {
+        let requested = value::text(args, if directory { "path" } else { "file_path" });
+        if (name == "read" || name == "search") && artifacts::address(requested) { return true; }
+        let local_links = directory || name == "read" || name == "studio_document_read";
         var path: u8[>..] = [];
-        if name == "read" && artifacts::address(requested) { return true; }
-        if requested.len > 0 && !tools::resolve_for(run, requested, false, path, true, name == "read" || name == "studio_document_read", name == "read") {
+        if requested.len > 0 && !tools::resolve_for(run, requested, false, path, true, local_links, name == "read") {
             refusal(name, escapes_link(run.workspace, requested), pending, result);
             return false;
         }

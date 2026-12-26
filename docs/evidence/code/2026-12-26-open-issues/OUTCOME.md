@@ -110,7 +110,7 @@ cargo test --locked -p aster-core --lib -- --exact tools::builtin::background::t
 
 ## K ACP and SDK
 
-The [run summary](reports/engines.json) records executable SHA-256 values, build identities and case outcomes. The two snapshots apply the same changes to the published source tree with K 0.9.2 and to the local tree with K 0.9.3. Each snapshot received its own compiler-generated lock. The 0.9.3 tree includes independent work on this machine. Neither candidate is a release. After the full native runs, a separate build of the local snapshot with concurrent changes to the CLI and the core module layout also passed the path, replay, directory and background checks below. Its results do not qualify later changes to the local checkout.
+For the K sources at `1370961f9`, the [run summary](reports/engines.json) records executable SHA-256 values, build identities and case outcomes. The two snapshots apply the same changes to the published source tree with K 0.9.2 and to the local tree with K 0.9.3. Each snapshot received its own compiler-generated lock. The 0.9.3 tree includes independent work on this machine. Neither candidate is a release. After the full native runs, a separate build of the local snapshot with concurrent changes to the CLI and the core module layout also passed the path, replay, directory and background checks below. Its results do not qualify later changes to the local checkout.
 
 | Check | 0.9.2 on macOS | 0.9.3 on macOS | 0.9.2 on Windows 11 |
 | --- | ---: | ---: | ---: |
@@ -125,6 +125,21 @@ The [run summary](reports/engines.json) records executable SHA-256 values, build
 ### Workspace paths and artifacts
 
 [The tool check](tools.py) runs real ACP operations with synthetic data and verifies the workspace and sibling contents on disk. On Windows, a path with backslashes that crossed a directory link could receive the generic workspace refusal. The diagnostic now handles platform separators in both the relative walk and the resolved target. This preserves the workspace boundary. [The macOS control](reports/mac-tools.txt) also recorded identical URIs for different projections followed by a successful write.
+
+### Directory diagnostics for [418](https://github.com/aster-ai-lab/aster/issues/418)
+
+After the complete runs above, a stricter test reproduced the generic `Invalid or denied workspace path` for an outside listing. Both `ls` and `search` now report the specific workspace or symbolic link refusal before execution, as the other four tools already do. Their execution-time checks remain in place. The test also covers local Unicode directory names, internal directory links, the workspace root, grep, glob and denied scopes in four search modes. On macOS it additionally searched and read the original tool output using its SHA-256 URI after replay and a write.
+
+The [follow-up results](reports/directory418.json) cover 37/37 path cases on Windows 11 x64 and 38/38 checks including replay on each macOS build. Three focused tests passed with K 0.9.2. The SDK test initially hit the compiler's default 120-second timeout. A rerun with the repository's 1,200-second compilation budget completed in 98.607 seconds.
+
+```sh
+python3 "$D/tools.py" "$agent" boundary replay directory
+# On Windows, use the Windows executable for $agent and pass boundary directory.
+cd k
+k test --build --offline tests/rust_sync_952_test.k --filter test_shell_symlink_denial_includes_link_and_target
+k test --build --offline tests/artifacts_test.k --filter test_listing_cursor_and_patterns
+k test tests/sdk_retrieval_test.k --build --timeout 1200 --require-tests --offline
+```
 
 ### Directory verification
 
