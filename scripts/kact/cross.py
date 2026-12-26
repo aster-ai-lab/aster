@@ -1,13 +1,15 @@
 """Compile the K compiler's application and runtime with Zig for foreign targets."""
 import hashlib
+from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
-from toolchain import ROOT, SPEC, STORE, sha
+from toolchain import ROOT, SPEC, STORE, VERSION, sha
 import static_tls
 
 TRIPLES = {
@@ -19,6 +21,7 @@ TRIPLES = {
     "win32-x64": "x86_64-windows-gnu",
     "win32-arm64": "aarch64-windows-gnu",
 }
+LINUX = tuple(t for t in TRIPLES if t.startswith("linux-"))
 
 
 def sqlite_source(tree, target):
@@ -49,11 +52,22 @@ def sqlite_source(tree, target):
     return path
 
 
-def compile_for(compiler, tree, target, binary):
-    quickjs = tree.parents[1] / "packages/aster_js/quickjs-amalgam.c"
-    if quickjs.is_symlink() or sha(quickjs) != SPEC["quickjs-ng"]["source_sha256"]:
-        raise ValueError("Unverified QuickJS cross build input")
-    generated = tree / "agent.c"
+def compile_for(compiler, tree, target, binary, *, ktui=False):
+    if ktui:
+        if target not in LINUX:
+            raise ValueError("Expected a Linux client target")
+        # k build emits klang.h for package C sources. k -o does not, so
+        # take this header from the same pinned source used for the runtime.
+        with tempfile.TemporaryDirectory(dir=tree) as temp:
+            source = static_tls.sources(Path(temp), SPEC["klang-runtime"],
+                                        f"klang-v{VERSION}.tar.gz", f"klang-{VERSION}")
+            shutil.copyfile(source / "src/runtime/klang.h", tree / "klang.h")
+        native = tree.parents[1] / "packages/ktui/src/infrastructure/native.c"
+    else:
+        native = tree.parents[1] / "packages/aster_js/quickjs-amalgam.c"
+        if native.is_symlink() or sha(native) != SPEC["quickjs-ng"]["source_sha256"]:
+            raise ValueError("Unverified QuickJS cross build input")
+    generated = tree / ("client.c" if ktui else "agent.c")
     # Keep the K runtime in its own translation unit, as native k build
     # does. The runtime and direct system API bindings include OS headers
     # with platform-specific declarations.
@@ -61,7 +75,7 @@ def compile_for(compiler, tree, target, binary):
     subprocess.run([compiler, "--emit-runtime", runtime], cwd=tree, check=True)
     subprocess.run([compiler, "-o", generated, tree / "main.k"], cwd=tree, check=True)
     if target == "darwin-x64":
-        subprocess.run(["xcrun", "clang", "-target", TRIPLES[target], "-O2", generated, runtime, quickjs,
+        subprocess.run(["xcrun", "clang", "-target", TRIPLES[target], "-O2", generated, runtime, native,
                         "-o", binary, "-lm", "-pthread", "-lsqlite3"], check=True)
         if subprocess.check_output(["lipo", "-archs", binary], text=True).strip() != "x86_64":
             raise ValueError("Incorrect macOS architecture")
@@ -70,6 +84,8 @@ def compile_for(compiler, tree, target, binary):
     if version != SPEC["zig"]:
         raise ValueError(f"Expected Zig {SPEC['zig']}, found {version}")
     flags = ["-static", "-Wl,-z,relro", "-Wl,-z,now"] if target.endswith("-musl") else []
+    if ktui:
+        flags.extend(["-I" + str(tree), "-I" + str(native.parent)])
     if target == "linux-x64-musl":
         flags.append("-fPIC")
     if target.startswith("linux"):
@@ -83,7 +99,7 @@ def compile_for(compiler, tree, target, binary):
         libs.extend(["-lws2_32", "-lwinhttp", "-lsecur32", "-lbcrypt", "-lcrypt32", "-ladvapi32", "-liphlpapi"])
     subprocess.run(["zig", "cc", "-target", TRIPLES[target], "-O2", "-fno-sanitize=undefined",
                     "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_THREADSAFE=1", "-DSQLITE_DQS=0",
-                    *flags, generated, runtime, quickjs, sqlite_source(tree, target), "-o", binary, *libs], check=True)
+                    *flags, generated, runtime, native, sqlite_source(tree, target), "-o", binary, *libs], check=True)
     data = binary.read_bytes()
     arm = "arm64" in target
     if target.startswith("win32"):

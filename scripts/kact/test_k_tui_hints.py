@@ -117,7 +117,12 @@ class HintTests(unittest.TestCase):
             page = view.observe("\x10", "Commands", "/help", "Tab shortcuts")
             self.assertNotIn("/mcp", page)
             down, up = "\x1b[6~", "\x1b[5~"
-            bottom = view.observe(down * 2, "/mcp", "/tools", "/goal status")
+            # New commands wrap onto separate pages at 38 columns.
+            view.observe(down, "/doctor", "/minimal")
+            middle = view.observe(down, "/goal status", "/tools")
+            self.assertNotIn("/help", middle)
+            view.observe(down, "/mcps, /mcp", "/usage, /cost")
+            bottom = view.observe(down * 2, "/tasks", "/memory, /mem", "/queue")
             self.assertNotIn("/help", bottom)
             view.observe("\t", "Keyboard shortcuts", "Ctrl+p", "Tab commands")
             bottom = view.observe(down * 3, "cancel turn or quit", "PgUp / PgDn")

@@ -49,6 +49,111 @@ fn test_slash_dispatch_respects_local_ownership_and_session_advertisements() {
     assert(tui::submit(chat, client, "/quit") && chat.done && !chat.new_session);
 }
 
+fn test_mcps_requires_the_advertised_mcp_command_and_no_arguments() {
+    let catalog = """[{"name":"mcp"}]""";
+    assert(tui::agent_request(catalog, "mcps", "")[..] == "/mcp");
+    assert(tui::agent_request(catalog, "mcp", "")[..] == "/mcp");
+    assert(tui::agent_request("""[{"name":"mcps"}]""", "mcps", "").len == 0);
+    assert(tui::agent_request("[]", "mcps", "").len == 0);
+    for text in ["/mcps add server", "/mcps delete server", "/queue clear"] {
+        var client = acpclient::Client { .. };
+        client.available_commands = str(catalog);
+        var chat = tui::Chat { .. };
+        assert(tui::submit(chat, client, text) && chat.help == .Closed && chat.note.len > 0);
+        assert(!client.active && chat.history.len == 0);
+    }
+}
+
+fn test_queue_panel_preserves_running_prompt_and_all_waiting_messages() {
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    var client = acpclient::Client { request: 9, .. };
+    var chat = tui::Chat { help_scroll: 10, .. };
+    var draft = tui::Editor { .. };
+    assert(tui::submit(chat, client, "/queue") && chat.help == .Queue && chat.help_scroll == 0);
+    assert(tui::queue_report(chat)[..] == "No queued prompts.");
+    assert(tui::handle_key(chat, client, draft, esc) && chat.help == .Closed);
+    client.active = true;
+    for i in 5 {
+        let text = if i == 0 { "first" } else if i == 1 { "排队\nsecond" } else if i == 2 { "third" }
+            else if i == 3 { "fourth" } else { " /queue " };
+        tui::handle_paste(chat, draft, text);
+        assert(tui::handle_key(chat, client, draft, enter));
+        assert(draft.text.len == 0 && draft.cursor == 0);
+    }
+    assert(chat.help == .Queue && client.active && client.request == 9 && chat.history.len == 0);
+    let expected = "1. first\n2. 排队\nsecond\n3. third\n4. fourth";
+    assert(tui::queue_report(chat)[..] == expected && tui::queue_count(chat) == 4);
+    tui::handle_paste(chat, draft, "do not queue");
+    assert(tui::handle_key(chat, client, draft, enter) && draft.text.len == 0);
+    assert(tui::handle_key(chat, client, draft, esc) && chat.help == .Closed);
+    assert(client.active && client.request == 9 && !chat.done && !chat.stopping && tui::ready_followup(chat));
+    assert(tui::queue_report(chat)[..] == expected && chat.queue_mode == .Composer);
+}
+
+fn test_session_queries_route_only_read_only_forms_to_advertised_commands() {
+    let catalog = """[{"name":"cost"},{"name":"tasks"},{"name":"memory"},{"name":"flush"},{"name":"dream"}]""";
+    for command in ["cost", "usage"] {
+        assert(tui::agent_request(catalog, command, "")[..] == "/cost");
+        assert(tui::agent_request(catalog, command, "show")[..] == "/cost");
+        assert(tui::agent_request("[]", command, "show").len == 0);
+    }
+    for command in ["memory", "mem"] {
+        assert(tui::agent_request(catalog, command, "")[..] == "/memory");
+        assert(tui::agent_request(catalog, command, "list")[..] == "/memory list");
+        assert(tui::agent_request(catalog, command, "list 项目 A")[..] == "/memory list 项目 A");
+        assert(tui::agent_request("invalid", command, "list").len == 0);
+    }
+    assert(tui::agent_request(catalog, "tasks", "")[..] == "/tasks");
+    let aliases = """[{"name":"usage"},{"name":"mem"}]""";
+    assert(tui::agent_request(aliases, "usage", "").len == 0);
+    assert(tui::agent_request(aliases, "mem", "").len == 0);
+    var query = str("list ");
+    for i in 1024 { query.push('x'); }
+    assert(tui::agent_request(catalog, "memory", query).len > 0);
+    query.push('x');
+    assert(tui::agent_request(catalog, "memory", query).len == 0);
+    for text in ["/usage manage", "/cost show now", "/tasks stop unconfirmed", "/tasks　stop",
+                 "/memory delete id rev", "/mem read id", "/memory next cursor", "/mem list\ndelete id rev",
+                 "/flush", "/dream", "　/usage"] {
+        var chat = tui::Chat { .. };
+        var client = acpclient::Client { .. };
+        client.available_commands = str(catalog);
+        assert(tui::submit(chat, client, text));
+        assert(chat.note.len > 0 && !chat.done && !client.active && chat.history.len == 0);
+    }
+}
+
+fn test_paired_memory_listing_storage_failure_keeps_session_and_rejects_unrelated_errors() {
+    let failure = """{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Invalid params","data":"failed: Cannot read the durable memory collection safely."}}""";
+    var client = acpclient::Client { kind: .Prompt, interactive: true, paired: true, aster: true, session: "same",
+        request: 7, memory_list_request: 7, active: true, .. };
+    var chat = tui::Chat { .. };
+    let status = acpclient::dispatch(client, failure);
+    assert(status == 6 && !client.active && client.error.len == 0 && client.memory_list_request == 0);
+    assert(tui::apply_update(chat, client, failure, status));
+    assert(!chat.done && find(chat.history, "Memory list failed.") >= 0 && client.session[..] == "same");
+    client.active = true;
+    client.request = 8;
+    let done = """{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}""";
+    assert(acpclient::dispatch(client, done) == 2 && client.session[..] == "same" && !client.active);
+    for reply in [
+        """{"jsonrpc":"2.0","id":8,"error":{"code":-32602,"message":"Invalid params","data":"busy: Memory owner is unavailable."}}""",
+        """{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Invalid params","data":"invalid: Invalid memory operation or arguments."}}""",
+        """{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"Invalid params","data":"busy: Memory owner is unavailable."}}""",
+        """{"jsonrpc":"2.0","id":7,"result":{},"error":{"code":-32602,"message":"Invalid params","data":"busy: Memory owner is unavailable."}}""",
+    ] {
+        var next = acpclient::Client { kind: .Prompt, interactive: true, paired: true, aster: true,
+            request: 7, memory_list_request: 7, active: true, .. };
+        assert(acpclient::dispatch(next, reply) == -1);
+    }
+    for external in [true, false] {
+        var next = acpclient::Client { kind: .Prompt, interactive: true, paired: !external, aster: true,
+            request: 7, memory_list_request: if external { 7 } else { 0 }, active: true, .. };
+        assert(acpclient::dispatch(next, failure) == -1);
+    }
+}
+
 fn test_suggestion_only_applies_to_the_original_idle_turn() {
     var client = acpclient::Client { request: 2, suggestion_request: 2, .. };
     let reply = """{"jsonrpc":"2.0","id":2,"result":{"generation":2,"suggestion":"Next step?"}}""";
@@ -367,4 +472,57 @@ fn test_local_help_keeps_the_draft_and_does_not_submit() {
     chat.request_id = str("approval");
     assert(tui::handle_key(chat, client, draft, commands) && chat.help == .Closed);
     assert(chat.request_id[..] == "approval" && !chat.done && !chat.stopping);
+}
+
+fn test_doctor_and_terminal_aliases_are_read_only_local_panels() {
+    let escape = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    let down = ktui::KeyEvent { code: ktui::KeyCode.Down, .. };
+    let tab = ktui::KeyEvent { code: ktui::KeyCode.Tab, .. };
+    for command in ["/doctor", "/terminal-setup", "/terminal-check", "/terminal-info"] {
+        var client = acpclient::Client { .. };
+        var draft = tui::Editor { .. };
+        var chat = tui::Chat { help_scroll: 12, .. };
+        assert(tui::submit(chat, client, command) && chat.help == .Doctor && chat.help_scroll == 0);
+        assert(starts_with(chat.doctor_report, "Terminal: ") && find(chat.doctor_report, "Clipboard: ") >= 0);
+        assert(find(chat.doctor_report, "Findings") >= 0);
+        assert(tui::handle_key(chat, client, draft, down) && chat.help_scroll == 1);
+        assert(tui::handle_key(chat, client, draft, tab) && chat.help == .Commands && chat.help_scroll == 0);
+        assert(tui::handle_key(chat, client, draft, escape) && chat.help == .Closed);
+        assert(!chat.done && !client.active && chat.history.len == 0 && chat.entries.len == 0);
+    }
+    for command in ["/doctor fix", "/terminal-setup now", "/terminal-check --json", "/terminal-info run"] {
+        var client = acpclient::Client { .. };
+        var chat = tui::Chat { .. };
+        assert(tui::submit(chat, client, command) && chat.help == .Closed && chat.note.len > 0);
+        assert(!client.active && chat.doctor_report.len == 0 && chat.history.len == 0);
+    }
+}
+
+fn test_goal_setup_activity_tracks_only_the_current_prompt() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { active: true, kind: .Prompt, request: 8, session: "s", .. };
+    let begin = """{"jsonrpc":"2.0","method":"_aster/goal/setup_activity","params":{"sessionId":"s","stage":"planning"}}""";
+    let end = """{"jsonrpc":"2.0","method":"_aster/goal/setup_activity","params":{"sessionId":"s","stage":null}}""";
+    let progress = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"step"}}}}""";
+    let done = """{"jsonrpc":"2.0","id":8,"result":{"stopReason":"cancelled"}}""";
+    tui::start_turn(chat.transcript);
+    let other = """{"jsonrpc":"2.0","method":"_aster/goal/setup_activity","params":{"sessionId":"other","stage":"planning"}}""";
+    let missing = """{"jsonrpc":"2.0","method":"_aster/goal/setup_activity","params":{"stage":"planning"}}""";
+    assert(tui::apply_update(chat, client, other, 1) && chat.transcript.phase == .Thinking);
+    assert(tui::apply_update(chat, client, missing, 1) && chat.transcript.phase == .Thinking);
+    assert(acpclient::dispatch(client, begin) == 1 && tui::apply_update(chat, client, begin, 1));
+    assert(tui::activity_label(chat.transcript.phase, false) == "Preparing the goal plan");
+    assert(tui::activity_label(chat.transcript.phase, true) == "Cancelling");
+    let first = chat.transcript.phase_start;
+    assert(tui::apply_update(chat, client, begin, 1) && first == chat.transcript.phase_start);
+    assert(acpclient::dispatch(client, end) == 1 && tui::apply_update(chat, client, end, 1));
+    assert(chat.transcript.phase == .Thinking && chat.history.len == 0 && chat.entries.len == 0);
+    assert(tui::apply_update(chat, client, begin, 1));
+    assert(tui::apply_update(chat, client, progress, 1) && chat.transcript.phase == .Responding);
+    assert(tui::apply_update(chat, client, end, 1) && chat.transcript.phase == .Responding);
+    assert(tui::apply_update(chat, client, begin, 1));
+    chat.stopping = true;
+    assert(acpclient::dispatch(client, done) == 2 && tui::apply_update(chat, client, done, 2));
+    assert(!chat.stopping && !client.active);
+    assert(tui::apply_update(chat, client, begin, 1) && chat.transcript.phase == .Thinking);
 }

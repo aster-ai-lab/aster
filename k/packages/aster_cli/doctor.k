@@ -37,7 +37,7 @@ fn run(topic: cli::Topic, start: i32, version: const u8[:]) -> i32 {
     if topic == .Inspect { return inspection::run(machine, version); }
     if topic == .Setup { return inspection::setup(machine); }
     let facts = terminal_probe::collect();
-    var report = Report { machine: machine, .. };
+    var report = Report { output: if machine { ReportOutput.Json } else { ReportOutput.Human }, .. };
     if machine { json_facts(report, facts); }
     else { human_facts(facts); }
     findings(report, facts);
@@ -45,8 +45,10 @@ fn run(topic: cli::Topic, start: i32, version: const u8[:]) -> i32 {
     return 0;
 }
 
+enum ReportOutput { Human, Json, Panel }
+
 root struct Report {
-    machine: bool,
+    output: ReportOutput,
     data: u8[>..] = [],
     issues: i64 = 0,
     recommendations: i64 = 0,
@@ -114,7 +116,11 @@ fn json_facts(r: Report&, f: const terminal_probe::Facts&) {
 fn finding(r: Report&, issue: bool, id: const u8[:], message: const u8[:], note: const u8[:]) {
     let first = r.issues + r.recommendations == 0;
     if issue { r.issues++; } else { r.recommendations++; }
-    if !r.machine {
+    if r.output == .Panel {
+        format(r.data, "\n", if issue { "! " } else { "i " }, message, "\n  ", note);
+        return;
+    }
+    if r.output == .Human {
         if first { print("\nFindings"); }
         row(id, message, if issue { "!" } else { "i" });
         print("      ", note);
@@ -156,8 +162,23 @@ fn findings(r: Report&, f: const terminal_probe::Facts&) {
     }
 }
 
+// Snapshot once when the panel opens. No clipboard access or terminal mode changes.
+fn interactive_report() -> u8[>..] {
+    let f = terminal_probe::collect();
+    var r = Report { output: .Panel, .. };
+    format(r.data, "Terminal: ", f.label[..], "\nMultiplexer: ", f.mux_label[..],
+        "\nSSH: ", if f.ssh { "yes" } else { "no" },
+        "\nNO_COLOR: ", if f.no_color { "set" } else { "unset" },
+        "\nClipboard: ", f.delivery[..], " (route estimate)",
+        "\nOSC 52: ", if f.osc { f.capability[..] } else { "off" },
+        "\n\nFindings");
+    findings(r, f);
+    if r.issues + r.recommendations == 0 { r.data.append("\nNo issues detected."); }
+    return str(r.data[..]);
+}
+
 fn probe(r: Report&, name: const u8[:]) {
-    if r.machine {
+    if r.output == .Json {
         if r.probes > 0 { r.data.push(','); }
         format(r.data, "{\"probe\":", value::quoted(name)[..], ",\"status\":\"unavailable\",\"message\":null}");
     } else if name != "runtime.xtversion" && name != "terminal.color" && name != "wayland.data-control" {
@@ -167,7 +188,7 @@ fn probe(r: Report&, name: const u8[:]) {
 }
 
 fn notes(r: Report&, f: const terminal_probe::Facts&) {
-    if r.machine { r.data.append("],\"probeNotes\":["); }
+    if r.output == .Json { r.data.append("],\"probeNotes\":["); }
     else { print("\nChecks not completed"); }
     if f.tmux {
         for name in ["tmux.version", "tmux.extended-keys", "tmux.set-clipboard", "tmux.allow-passthrough-support", "tmux.control-mode", "tmux.client-features"] {
@@ -179,7 +200,7 @@ fn notes(r: Report&, f: const terminal_probe::Facts&) {
     probe(r, "runtime.kitty-flags-pushed");
     probe(r, "runtime.xtversion");
     if !f.no_color { probe(r, "terminal.color"); }
-    if r.machine {
+    if r.output == .Json {
         format(r.data, "],\"counts\":{\"issues\":", r.issues, ",\"recommendations\":", r.recommendations, ",\"probeNotes\":", r.probes, "}}");
         print(r.data[..]);
     } else {

@@ -27,6 +27,7 @@ root struct Client {
     error_code: i64 = 0,
     request: i64 = 0,
     last_control: i64 = 0,
+    memory_list_request: i64 = 0,
     interject_request: i64 = 0,
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
@@ -133,6 +134,7 @@ fn close(client: Client&) {
     client.prompt_id.clear();
     client.request = 0;
     client.last_control = 0;
+    client.memory_list_request = 0;
     client.superseded = 0;
     client.previous_prompt.clear();
     client.interject_request = 0;
@@ -263,7 +265,8 @@ fn clear_permission(client: Client&) {
 }
 
 // 0 timeout, 1 notification or handled server request, 2 matching response,
-// 3 interactive permission, 4 delivered interjection, 5 rejected, -1 terminal error.
+// 3 interactive permission, 4 delivered interjection, 5 rejected interjection,
+// 6 memory list unavailable, -1 terminal error.
 fn receive(client: Client&, line: u8[>..]&, timeout_ms: i32) -> i32 {
     line.clear();
     if client.request == 0 || timeout_ms < 0 { return -1; }
@@ -422,6 +425,17 @@ fn parse_options(options: Option[>..]&, choices: json::Node?) -> bool {
     return options.len > 0;
 }
 
+// A failed listing does not invalidate the session. Only the paired server's
+// known storage failures are recoverable, never an arbitrary request error.
+fn memory_list_failure(error: json::Node?) -> bool {
+    if !value::fields(error, " code message data ") || value::number(error, "code") != -32602 ||
+       value::text(error, "message") != "Invalid params" { return false; }
+    let detail = value::text(error, "data");
+    return detail == "failed: Cannot read the durable memory collection safely." ||
+        detail == "failed: Invalid stored memory record." || detail == "busy: Memory owner is unavailable." ||
+        detail == "limit: Memory inspection exceeds 16 MiB.";
+}
+
 fn dispatch(client: Client&, line: const u8[:]) -> i32 {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -511,7 +525,15 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         fail(client, "Unexpected ACP response");
         return -1;
     }
+    let listing = id > 0 && id == client.memory_list_request;
+    client.memory_list_request = 0;
     if error {
+        if listing && client.kind == .Prompt && client.interactive && client.aster && client.paired &&
+           client.permission_id.len == 0 && client.interject_request == 0 &&
+           value::fields(packet, " jsonrpc id error ") && memory_list_failure(error) {
+            client.active = false;
+            return 6;
+        }
         client.error_code = value::number(error, "code");
         fail(client, "ACP request failed");
         return -1;

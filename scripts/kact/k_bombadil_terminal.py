@@ -86,7 +86,9 @@ def scenarios():
         "queue-order": [
             start, queue,
             step("second", "move\r", "1 queued"),
-            step("pick second", UP, "2 queued", "#2 move"),
+            step("open queue", "/queue\r", "2 queued", "#2 move"),
+            step("close queue", ESC, "Queued prompts", "1. draft", "2. move", "Esc close"),
+            step("pick second", UP, "2 queued", "#2 move", absent=("Queued prompts",)),
             step("reorder", "K", "› #2 move"),
             step("next", "j", "› #1 move", "#2 draft"),
             step("delete", "x", "› #2 draft"),

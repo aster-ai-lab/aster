@@ -1,0 +1,115 @@
+name: Pure K native archive qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/qualify-k-native.yml'
+      - '.kact/**'
+      - 'k/**'
+      - 'scripts/kact/**'
+      - 'scripts/check-glibc-symbols.py'
+      - 'tests/*_musl.py'
+      - 'tests/musl_linker_flags.py'
+      - 'apps/aster/Cargo.toml'
+      - 'crates/code/*/Cargo.toml'
+      - 'crates/embedding/assets/**'
+      - 'crates/terminal/crates/codegen/aster-pager/assets/logo/**'
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, target: darwin-arm64}
+          - {os: windows-latest, target: win32-x64}
+          - {os: ubuntu-24.04, target: linux-x64}
+          - {os: ubuntu-24.04-arm, target: linux-arm64}
+          - {os: ubuntu-24.04, target: linux-x64-musl}
+          - {os: ubuntu-24.04-arm, target: linux-arm64-musl}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+        with:
+          python-version: '3.12'
+      - name: Install Linux dependencies and pinned Zig
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential ca-certificates cmake curl pkg-config libssl-dev xz-utils binutils patch perl
+          case "$(uname -m)" in
+            x86_64) zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;;
+            aarch64) zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 "https://ziglang.org/download/0.17.1/zig-$(uname -m)-linux-0.17.1.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "$zig_sha  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Build both K executables and verify installed archives
+        run: python scripts/kact/tui_native_ci.py --target "${{ matrix.target }}" --out target/k-native
+      - name: Exercise the paired terminal without external model access
+        if: matrix.target == 'darwin-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/kact/tui_test.py --ktui-screen target/k-native/pair --out target/k-native/tests
+          export ASTER_K_PAIR="$PWD/target/k-native/pair/bin"
+          python scripts/kact/test_k_tui_hints.py -v
+          python scripts/kact/test_k_tui_recovery.py -v
+          python scripts/kact/test_k_long_session.py --pair target/k-native/pair/bin --out target/k-native/long
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.target == 'darwin-arm64'
+        with:
+          name: k-terminal-tests
+          path: |
+            target/k-native/tests/report.json
+            target/k-native/long/summary.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k-native-${{ matrix.target }}
+          path: target/k-native/packet/
+          if-no-files-found: error
+          retention-days: 7
+
+  readback:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+        with:
+          python-version: '3.12'
+      - name: Check archive and evidence contracts
+        run: python -m unittest discover -s scripts/kact -p 'test_tui_*py' -v
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: k-native-*
+          path: target/downloaded
+      - name: Recheck all downloaded archives and native receipts at this revision
+        run: python scripts/kact/tui_native_ci.py --collect target/downloaded --out target/readback
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k-archive-qualification
+          path: target/readback/
+          if-no-files-found: error

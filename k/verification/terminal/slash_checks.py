@@ -104,6 +104,39 @@ def check(client, workspace, env, server, ktui=False):
             wait_for(b"\x1b[?1049h")
             wait_for(b"mock/gpt")
             observed[name] = "fullscreen"
+        for name in ("doctor", "terminal-check", "terminal-info", "terminal-setup"):
+            os.write(master, b"/" + name.encode() + b"\r")
+            page = wait_for(b"Aster Code Doctor", rendered=True)
+            if not all(label in page for label in (b"Mode: fullscreen", b"Viewport:", b"Terminal:",
+                                                     b"Clipboard:", b"Findings", b"Esc close")):
+                raise AssertionError("Incomplete diagnostic panel for /" + name)
+            os.write(master, b"\x1b")
+            wait_for(b"Type a message", rendered=True)
+            observed[name] = "doctor"
+        os.write(master, b"/queue\r")
+        page = wait_for(b"No queued prompts.", rendered=True)
+        if b"Queued prompts" not in page or b"Esc close" not in page:
+            raise AssertionError("Incomplete queue panel")
+        os.write(master, b"\x1b")
+        wait_for(b"Type a message", rendered=True)
+        observed["queue"] = "queue"
+        # Read distinct fresh output after each draft. The aliases must also
+        # produce an ACP response, without sending a prompt to a model.
+        for name, action, marker in [
+            ("usage", "usage", b"0 prompt, 0 completion, 0 total"),
+            ("memory", "memory", b"Stored memories: 0"),
+            ("cost", "usage", b"0 prompt, 0 completion, 0 total"),
+            ("tasks", "tasks", b"No background tasks."),
+            ("mem", "memory", b"Stored memories: 0"),
+            ("mcps", "mcps", b"No MCP servers connected."),
+        ]:
+            command = b"/" + name.encode()
+            os.write(master, command)
+            wait_for(command, rendered=True)
+            os.write(master, b"\r")
+            wait_for(marker)
+            wait_for(b"Add a follow-up", rendered=True)
+            observed[name] = action
         for name in sorted(names - observed.keys() - {"new", "clear", "quit", "exit"}):
             command = b"/" + name.encode()
             # A second rejected command can leave exactly the same cells.
@@ -115,14 +148,12 @@ def check(client, workspace, env, server, ktui=False):
             observed[name] = "unsupported"
         os.write(master, b"/tools\r")
         wait_for(b"update_plan")
-        wait_for(b"Add a")
-        wait_for(b"follow-up")
+        wait_for(b"Add a follow-up", rendered=True)
         if server.requests:
             raise AssertionError("Slash commands reached the model")
         os.write(master, b"\x1b[200~" + QUESTION.encode() + b"\x1b[201~\r")
         wait_for(CHUNKS[0].encode())
-        wait_for(b"Add a")
-        wait_for(b"follow-up")
+        wait_for(b"Add a follow-up", rendered=True)
         fresh("clear")
         quit_session("exit")
         # /clear must leave the previous conversation resumable.

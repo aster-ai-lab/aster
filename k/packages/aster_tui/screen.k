@@ -8,6 +8,7 @@ import text.unicode;
 import aster_json;
 import aster_acp_client;
 import aster_cli.persistence;
+import aster_cli.doctor;
 import .editor;
 import .input;
 import .terminal;
@@ -16,7 +17,7 @@ import .turn;
 
 struct PromptRange { start: i64, end: i64 }
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -43,6 +44,7 @@ root struct Chat {
     session_info: bool = false,
     help: HelpPage = .Closed,
     help_scroll: i64 = 0,
+    doctor_report: u8[>..] = [],
 }
 
 fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
@@ -316,6 +318,7 @@ fn exit_command(input: const u8[:]) -> bool {
 // overwrites the current history, while the TUI alias starts a fresh session.
 fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     let input = trim(text);
+    var request: u8[>..] = [];
     // ACP splits on ASCII whitespace. A slash after Unicode whitespace
     // must not slip into the ordinary prompt route.
     var first = 0;
@@ -334,6 +337,13 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             return true;
         }
         if input == "/help" { chat.help = .Commands; chat.help_scroll = 0; return true; }
+        if input == "/queue" { chat.help = .Queue; chat.help_scroll = 0; return true; }
+        if input == "/doctor" || input == "/terminal-setup" || input == "/terminal-check" || input == "/terminal-info" {
+            chat.doctor_report = diagnostics::interactive_report();
+            chat.help = .Doctor;
+            chat.help_scroll = 0;
+            return true;
+        }
         if input == "/minimal" { chat.mode = .Minimal; return true; }
         if input == "/session-info" { chat.session_info = true; return true; }
         if input == "/fullscreen" || input == "/full" { chat.mode = .Fullscreen; return true; }
@@ -347,12 +357,18 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
-        if !contains(name, '/') && (!aligned || !agent_command(client.available_commands, name)) {
-            chat.note = "Unsupported command in this TUI. Nothing was sent.";
-            return true;
+        if !contains(name, '/') {
+            if aligned { request = agent_request(client.available_commands, name, trim(input[end..])); }
+            if request.len == 0 {
+                chat.note = "Unsupported command in this TUI. Nothing was sent.";
+                return true;
+            }
         }
     }
-    if !acpclient::prompt(client, text) { return false; }
+    if !acpclient::prompt(client, if request.len > 0 { request[..] } else { text }) { return false; }
+    if request[..] == "/memory" || request[..] == "/memory list" || starts_with(request, "/memory list ") {
+        client.memory_list_request = client.request;
+    }
     start_turn(chat.transcript);
     append_prompt(chat, text, true);
     chat.scroll = 0;
@@ -360,10 +376,28 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     return true;
 }
 
+// The catalog advertises ACP names. Keep the user's spelling in the transcript
+// and translate aliases only on the wire. A listing never authorizes changes.
+fn agent_request(catalog: const u8[:], name: const u8[:], arg: const u8[:]) -> u8[>..] {
+    if name == "mcps" && arg.len > 0 { return str(""); }
+    let command = if name == "usage" { "cost" } else if name == "mem" { "memory" }
+        else if name == "mcps" { "mcp" } else { name };
+    if !agent_command(catalog, command) { return str(""); }
+    if arg.len == 0 { return str("/", command); }
+    if command == "cost" && arg == "show" { return str("/cost"); }
+    if command == "memory" {
+        let action, tail, _ = split_once(arg, ' ');
+        if action != "list" || arg.len > 4096 || trim(tail).len > 1024 { return str(""); }
+    } else if command != "goal" && command != "mcp" && command != "tools" {
+        return str("");
+    }
+    return str("/", command, " ", arg);
+}
+
 fn agent_command(catalog: const u8[:], name: const u8[:]) -> bool {
-    // Only these agent commands have no pager action in the Rust registry.
-    // A session update can withdraw them at any time.
-    if name != "goal" && name != "mcp" && name != "tools" { return false; }
+    // A session update can withdraw any of these commands at any time.
+    if name != "goal" && name != "mcp" && name != "tools" && name != "cost" &&
+       name != "memory" && name != "tasks" { return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let commands, err = json::parse(catalog, nodes, decoded);
@@ -381,18 +415,34 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:]) {
     let h = area.height as i64;
     if h < 3 || w < 5 { frame.render_widget("Esc"); return; }
     let commands = chat.help == .Commands;
-    let title = if commands { "Commands" } else { "Keyboard shortcuts" };
+    let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Doctor { "Aster Code Doctor" }
+        else { "Keyboard shortcuts" };
     var text: u8[>..] = [];
     if commands {
         text.append("/help                   Browse commands and shortcuts\n");
         text.append("/new, /clear            Start a new session\n");
         text.append("/session-info           Show session details\n");
+        text.append("/doctor                 Check terminal and clipboard support\n");
         text.append("/minimal                Switch to minimal mode\n");
         text.append("/fullscreen, /full      Switch to fullscreen\n");
         text.append("/exit, /quit            Quit Aster");
         if agent_command(catalog, "goal") { text.append("\n/goal status            Show the current goal"); }
         if agent_command(catalog, "tools") { text.append("\n/tools                  List available tools"); }
-        if agent_command(catalog, "mcp") { text.append("\n/mcp                    List MCP servers"); }
+        if agent_command(catalog, "mcp") { text.append("\n/mcps, /mcp             List connected MCP servers"); }
+        if agent_command(catalog, "cost") { text.append("\n/usage, /cost           Show session usage"); }
+        if agent_command(catalog, "tasks") { text.append("\n/tasks                  List background tasks"); }
+        if agent_command(catalog, "memory") { text.append("\n/memory, /mem           List memories (list [query])"); }
+        text.append("\n/queue                  List queued prompts");
+    } else if chat.help == .Queue {
+        text = queue_report(chat);
+    } else if chat.help == .Doctor {
+        let mode = match chat.mode {
+            Fullscreen => "fullscreen",
+            Inline => "inline",
+            Minimal => "minimal",
+        };
+        format(text, "Mode: ", mode, "\nViewport: ", w, "x", h, "\n", chat.doctor_report[..]);
     } else {
         text.append("Ctrl+p / Ctrl+x         Commands / shortcuts\n");
         text.append("Enter                   Send a message or queue a follow-up\n");
@@ -440,11 +490,12 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         chat.scroll = 0;
         chat.permission = str("Permission requested: ", client.permission_title[..], "\n\n");
         value::write(chat.permission, json::member(json::member(params, "toolCall"), "rawInput"));
-    } else if status == 2 {
+    } else if status == 2 || status == 6 {
         chat.request_id.clear();
         chat.permission.clear();
         chat.stopping = false;
-        let reason = value::text(json::member(packet, "result"), "stopReason");
+        let reason = if status == 6 { "Memory list failed. Check the memory store and try again." }
+            else { value::text(json::member(packet, "result"), "stopReason") };
         if reason != "end_turn" {
             if chat.queued.len > 0 && !chat.queue_paused {
                 chat.queue_paused = true;
@@ -464,8 +515,22 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
                 elapsed: clock_ns() - chat.transcript.started, .. });
         }
         chat.transcript.started = 0;
+        if chat.transcript.phase == .Planning { chat.transcript.phase = .Thinking; }
         if reason == "end_turn" && chat.queued.len == 0 && !acpclient::suggest(client) { return false; }
         chat.history.append("\n\n");
+    } else if value::text(packet, "method") == "_aster/goal/setup_activity" {
+        if !client.active || client.kind != .Prompt || client.session.len == 0 ||
+            value::text(params, "sessionId") != client.session[..] || json::member(packet, "id") { return true; }
+        let stage = json::member(params, "stage");
+        if stage {
+            match stage.val {
+                Str s => { if s.s == "planning" { set_phase(chat.transcript, .Planning, clock_ns()); } },
+                Null => {
+                    if chat.transcript.phase == .Planning { set_phase(chat.transcript, .Thinking, clock_ns()); }
+                },
+                _ => {},
+            }
+        }
     } else if value::text(packet, "method") == "_aster/session_notification" {
         let update = json::member(params, "update");
         if value::text(update, "sessionUpdate") == "model_info" {
@@ -564,6 +629,17 @@ fn browse_prompt(chat: const Chat&, draft: Editor&, key: ktui::KeyEvent) -> bool
 // Store byte boundaries between messages, never a delimiter that could also be pasted.
 fn queue_count(chat: const Chat&) -> i64 {
     return if chat.queued.len == 0 { 0 } else { chat.queue_breaks.len + 1 };
+}
+
+fn queue_report(chat: const Chat&) -> u8[>..] {
+    let count = queue_count(chat);
+    if count == 0 { return str("No queued prompts."); }
+    var text: u8[>..] = [];
+    for i in count {
+        if i > 0 { text.push('\n'); }
+        format(text, i + 1, ". ", queue_text(chat, i));
+    }
+    return text;
 }
 
 fn queue_text(chat: const Chat&, index: i64) -> const u8[:] {
@@ -800,6 +876,10 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 draft.text.clear();
                 draft.cursor = 0;
             }
+        } else if client.active && !ctrl && chat.queue_mode == .Composer && trim(draft.text[..]) == "/queue" {
+            if !submit(chat, client, draft.text) { return false; }
+            draft.text.clear();
+            draft.cursor = 0;
         } else if client.active && !ctrl && chat.queue_mode == .Composer && exit_command(trim(draft.text[..])) {
             // The last text can reach the screen before ACP finishes the turn.
             chat.done = true;

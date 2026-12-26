@@ -1,4 +1,4 @@
-"""Build a native K/KTUI candidate in a new directory. Never install it."""
+"""Build a K/KTUI pair for the host or a pinned Linux ABI. Never install it."""
 import argparse
 import hashlib
 import json
@@ -12,15 +12,18 @@ import tempfile
 from candidate import build, dump, output, select_modules, source_identity
 from cli_archive import TARGETS, binaries, metadata
 from cli_pair import PairInputs
+from cross import LINUX, compile_for
 from ktui_source import SHA256, stage_ktui
 from pair_runtime import VERSION, runtime
+from static_tls import compiler_for
 from toolchain import ROOT, TARGET, install, sha
 
 LOGOS = tuple(f"crates/terminal/crates/codegen/aster-pager/assets/logo/{name}.txt"
               for name in ("aster", "aster-small"))
 
 
-def prepare(project, compiler, sources):
+def prepare(project, compiler, sources, cross=None):
+    target = cross or TARGET
     for source, pin in sources.items():
         if source.startswith("k/") or source in LOGOS:
             dest = project.parent / source
@@ -45,17 +48,17 @@ def prepare(project, compiler, sources):
     deps = "".join(f'\n    {p} = {{ path = "packages/{p}" }}'
                    for p in ("aster_cli", "aster_acp_client", "aster_tui", "ktui"))
     manifest.write_text(text.replace("dependencies {", "dependencies {" + deps), encoding="utf-8", newline="\n")
-    if TARGET.startswith("win32"):
+    if target.startswith("win32"):
         terminal = project / "packages/aster_tui/terminal.k"
         src = terminal.read_text("utf-8")
         if src.count("import .terminal_posix;") != 1:
             raise ValueError("Missing terminal platform binding")
         terminal.write_text(src.replace(".terminal_posix;", ".terminal_windows;"), encoding="utf-8", newline="\n")
     subprocess.run([compiler, "lock", "--offline"], cwd=project, check=True)
-    return select_modules(compiler, project, TARGET, False)
+    return select_modules(compiler, project, target, False, cross_link=cross is not None)
 
 
-def compile_client(project, compiler, binary, stamp, version):
+def compile_client(project, compiler, binary, stamp, version, cross=None):
     main = project / "apps/aster/main.k"
     text = main.read_text("utf-8")
     for marker, value in (("unpaired-k-development", stamp), ("unversioned-k-development", version)):
@@ -63,14 +66,23 @@ def compile_client(project, compiler, binary, stamp, version):
             raise ValueError("Missing or ambiguous CLI stamp")
         text = text.replace(json.dumps(marker), json.dumps(value))
     main.write_text(text, encoding="utf-8", newline="\n")
+    if cross:
+        compile_for(compiler, main.parent, cross, binary, ktui=True)
+        return
     subprocess.run([compiler, "build", main, "-o", binary, "--offline"], cwd=project, check=True)
     if output(binary, "--build-id") != stamp:
         raise ValueError("Unexpected CLI build ID")
 
 
-def candidate(directory):
+def candidate(directory, target=None):
+    if target not in (None, TARGET, *LINUX):
+        raise ValueError("Expected the host target or a supported Linux ABI")
+    # Explicit Linux builds pin the libc baseline even on a matching host.
+    # Keep the no-argument developer build on the host K toolchain.
+    cross = target if target in LINUX else None
+    target = target or TARGET
     directory.mkdir(parents=True)
-    compiler = install()
+    compiler = compiler_for(install(), target)
     bundle = directory / "bin"
     bundle.mkdir()
     sources, digest = source_identity()
@@ -85,26 +97,26 @@ def candidate(directory):
     version = f"{VERSION} ({revision[:12]})"
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         project = Path(tmp) / "k"
-        lock = prepare(project, compiler, sources)
-        manifest = dict(schema="aster.k.tui-input.v1", target=TARGET, compiler=sha(compiler),
+        lock = prepare(project, compiler, sources, cross)
+        manifest = dict(schema="aster.k.tui-input.v1", target=target, compiler=sha(compiler),
                         version=version, ktui_sha256=SHA256, k_digest=digest, sources=sources,
                         client_lock_sha256=lock, bundled_embedding=False)
         pin = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
         dump(directory / "cli-input.json", manifest)
-        inputs = PairInputs(TARGET, TARGETS[TARGET], digest, tuple(sorted(sources)), pin[:40], False)
-        client = bundle / binaries(TARGET)[0]
-        compile_client(project, compiler, client, inputs.stamp(), version)
+        inputs = PairInputs(target, TARGETS[target], digest, tuple(sorted(sources)), pin[:40], False)
+        client = bundle / binaries(target)[0]
+        compile_client(project, compiler, client, inputs.stamp(), version, cross)
         shutil.copyfile(project / "k.lock", directory / "client.lock")
-    _, agent = build(bundle, None, bundled=False, pair_inputs=inputs)
+    _, agent = build(bundle, cross, bundled=False, pair_inputs=inputs)
     dump(directory / "agent.json", agent)
-    check = runtime(TARGET, bundle, inputs.stamp())
-    hashes = {name: sha(bundle / name) for name in binaries(TARGET)}
-    for name, data in metadata(TARGET, inputs.stamp(), hashes).items():
+    check = runtime(target, bundle, inputs.stamp(), distribution=True)
+    hashes = {name: sha(bundle / name) for name in binaries(target)}
+    for name, data in metadata(target, inputs.stamp(), hashes).items():
         (bundle / name).write_bytes(data)
     if any(sha(ROOT / name) != expected for name, expected in sources.items()) or source_identity()[1] != digest:
         raise ValueError("Build inputs changed during candidate compilation")
     dump(directory / "pair.json", dict(schema="aster.k.tui-pair.v1", build_id=inputs.stamp(),
-         target=TARGET, runtime=check, binaries=hashes, input_sha256=sha(directory / "cli-input.json"),
+         target=target, runtime=check, binaries=hashes, input_sha256=sha(directory / "cli-input.json"),
          release_eligible=False))
     return bundle
 
@@ -112,4 +124,7 @@ def candidate(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    print(candidate(parser.parse_args().directory.resolve()))
+    parser.add_argument("--target", choices=sorted({TARGET, *LINUX}),
+                        help="Pin the Linux libc baseline or select the host OS (default: host compiler)")
+    args = parser.parse_args()
+    print(candidate(args.directory.resolve(), args.target))

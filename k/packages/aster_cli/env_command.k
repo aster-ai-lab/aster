@@ -34,16 +34,24 @@ root struct Declarations {
 
 enum Format { Text, Json, Acl }
 
-fn run(start: i32) -> i32 {
+fn run(start: i32, help_only: bool) -> i32 {
     var i = start as i64;
     var action: u8[>..] = [];
     if i < arg_count() { arg(i, action); i++; }
-    if action[..] == "help" && i < arg_count() {
-        action.clear();
-        arg(i, action);
+    // Both "help env set" and "env help set" must stop before parsing assignments.
+    if help_only || action[..] == "help" {
+        if !help_only {
+            action.clear();
+            if i < arg_count() { arg(i, action); i++; }
+        }
+        if i < arg_count() {
+            var extra: u8[>..] = [];
+            arg(i, extra);
+            return invalid(str("unexpected argument '", extra[..], "' found"), "aster env [OPTIONS] <COMMAND>");
+        }
         return help(action);
     }
-    if action.len == 0 || action[..] == "-h" || action[..] == "--help" || action[..] == "help" {
+    if action.len == 0 || action[..] == "-h" || action[..] == "--help" {
         return help("", action.len == 0);
     }
     let show = action[..] == "show";

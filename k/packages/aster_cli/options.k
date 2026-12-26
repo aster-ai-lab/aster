@@ -62,6 +62,7 @@ Commands:
   doctor       Check terminal, clipboard, color, and input support
   env          Show or edit environment variables in .aster/env.acl
   export       Export a session transcript as Markdown
+  help         Print help for a command or subcommand
   inspect      Show the configuration Aster discovers for this directory
   mcp          Manage MCP server configurations
   models       List available models and exit
@@ -118,6 +119,11 @@ fn parse(options: Options&) -> i32 {
             if global.labels.len != 0 && !options.version { return invalid("global options for this command"); }
             if plan { return invalid("--plan"); }
             if i == arg_count() { return 0; }
+            if version_command {
+                var extra: u8[>..] = [];
+                arg(i, extra);
+                return argument_error(str("unexpected argument '", extra[..], "' found"), VERSION_USAGE);
+            }
             if has_prompt || i + 1 != arg_count() { return invalid(token); }
             arg(i, options.prompt);
             return 0;
@@ -322,6 +328,7 @@ fn help_command(options: Options&) -> i32 {
     var name: u8[>..] = [];
     arg(2, name);
     if name[..] == "version" || name[..] == "v" { options.topic = .Version; }
+    else if name[..] == "env" { options.command = .Env; options.start = 3; return 0; }
     else if name[..] == "mcp" { options.command = .Mcp; options.start = 3; return 0; }
     else if name[..] == "models" { options.topic = .Models; }
     else if name[..] == "doctor" { options.topic = .Doctor; }

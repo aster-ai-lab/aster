@@ -20,6 +20,7 @@ import time
 import replay
 from candidate import dump
 from k_bombadil_cli import engine
+from k_tui_screen import viewport
 from live_cli import require, stop_client, verify_child
 from quality import RUNS, check_trace
 from quality_external import emit
@@ -29,8 +30,13 @@ DRIVER = Path(__file__).resolve()
 SPEC = ROOT / "tests/bombadil/k_slash.ts"
 REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
 BASE = ROOT / "target/k-bombadil-pure"
-LOCAL = ["clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
-ACP = {"goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan"}
+DIAGNOSTICS = ("doctor", "terminal-check", "terminal-info", "terminal-setup")
+PANELS = (*DIAGNOSTICS, "queue")
+LOCAL = [*PANELS, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+QUERIES = {"mcps": "No MCP servers connected.",
+           "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
+           "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
+ACP = {"goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
 ENTER, LEAVE, FRAME = b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?2026l"
 REFUSAL = b"Unsupported command in this TUI. Nothing was sent."
 
@@ -43,8 +49,8 @@ def inventory():
     entries = read(REGISTRY)["slash"]
     names = [name for item in entries for name in [item["name"], *item["aliases"]]]
     require(len(names) == len(set(names)) == 107 and set(LOCAL) <= set(names)
-            and not set(names).intersection(ACP), "review changed slash inventory")
-    return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL)))
+            and set(names).intersection(ACP) == set(QUERIES) and not set(LOCAL).intersection(ACP), "review changed slash inventory")
+    return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL) - set(QUERIES)))
 
 
 def manifest(pair):
@@ -58,7 +64,7 @@ def manifest(pair):
     return dict(schema="aster.k.bombadil-slash.v1", target=TARGET, binaries=hashes,
                 pair=sha(pair.parent / "pair.json"), build_id=info["build_id"], bombadil=sha(engine()),
                 driver=sha(DRIVER), spec=sha(SPEC), registry=sha(REGISTRY), inventory=inventory(),
-                agent_queries=["/goal status", "/mcp", "/tools"],
+                agent_queries=["/goal status" if n == "goal" else "/" + n for n in ACP],
                 release_eligible=False)
 
 
@@ -96,7 +102,9 @@ class Terminal:
         end = time.monotonic() + 40
         while True:
             if all(marker in data for marker in markers):
-                return bytes(data)
+                # A split PTY read may contain the end of an older frame.
+                if FRAME not in markers or all(data.find(m) <= data.rfind(FRAME) for m in markers):
+                    return bytes(data)
             if len(data) > 4096 * 1024 or time.monotonic() >= end:
                 raise AssertionError(f"{keys!r} missing {markers!r} from {data[-300:]!r}")
             if select.select([self.master], [], [], 0.1)[0]:
@@ -140,6 +148,21 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in PANELS:
+        # KTUI draws only changed cells. Verify the actual panel, including the
+        # mode line which can reuse cells from the previous frame.
+        stream = base64.b64decode(row["opening"], validate=True)
+        draft = ("/" + name).encode()
+        stream += io(draft, draft)
+        stream += io(b"\r", b"close", FRAME)
+        screen = viewport(stream, 40, 135)
+        required = ((b"Queued prompts", b"No queued prompts.", b"Esc close") if name == "queue" else
+                    (b"Aster Code Doctor", b"Mode: fullscreen", b"Viewport: 135x40",
+                     b"Terminal:", b"Clipboard:", b"Findings", b"Esc close"))
+        require(all(m in screen for m in required), "incomplete panel: " + name)
+        io(b"\x1b", b"mock/gpt", FRAME)
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "panel terminal not restored")
     elif name == "session-info":
         command("/session-info", b"Session Info", row["session"].encode(), b"mock/gpt", b"close", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
@@ -160,9 +183,10 @@ def exercise(name, io, row):
 
 
 def measure(term, name):
-    if term.proc is None:
-        term.start()
+    opening = term.start() if term.proc is None else None
     row = dict(name=name, session=term.sid, events=[])
+    if name in PANELS:
+        row["opening"] = base64.b64encode(opening).decode()
     original = term.sessions()
     require(term.sid in original, "current session missing")
     requests = len(term.model.requests)
@@ -182,6 +206,7 @@ def measure(term, name):
             row["clean_exit"] = term.proc.wait(timeout=10) == 0 and termios.tcgetattr(term.slave) == term.attrs
             term.close()
         row["events"].append([keys.decode(), base64.b64encode(data).decode()])
+        return data
 
     exercise(name, io, row)
     calls = term.model.requests[requests:]
@@ -198,6 +223,7 @@ def verify(row, name):
         sent, data = events.pop(0)
         response = base64.b64decode(data, validate=True)
         require(sent.encode() == keys and all(m in response for m in markers), "bad PTY observation: " + name)
+        return response
 
     exercise(name, replay_event, row)
     require(not events, "unexpected PTY events")
@@ -228,7 +254,13 @@ def drive(pair, path, actions):
                 return
             name = event["action"]
             require(event["type"] == "apply_action" and name in remaining, "invalid action")
-            group = "accepted" if name in LOCAL or name in ACP else "rejected"
+            # Each empty-session query must observe its own reply, regardless of action order.
+            if name in PANELS:
+                group = "panels"
+            elif name in QUERIES:
+                group = name
+            else:
+                group = "accepted" if name in LOCAL or name in ACP else "rejected"
             if group not in terminals:
                 terminals[group] = Terminal(stack, pair, root / group)
             row = measure(terminals[group], name)
@@ -243,7 +275,9 @@ def drive(pair, path, actions):
                 for term in terminals.values():
                     if term.proc is not None:
                         term.turn(b"/exit\r", LEAVE)
-                        require(term.proc.wait(timeout=10) == 0, "final exit failed")
+                        require(term.proc.wait(timeout=10) == 0 and termios.tcgetattr(term.slave) == term.attrs,
+                                "final exit failed")
+                require(all(not terminals[n].model.requests for n in QUERIES), "query reached model")
                 require(not terminals["rejected"].model.requests, "rejected command reached model")
                 stack.close()
 

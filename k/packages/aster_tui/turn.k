@@ -7,7 +7,7 @@ import .editor;
 import .welcome;
 
 enum BlockRole { User, Assistant, Tool, Outcome }
-enum Phase { Thinking, Responding, Tool }
+enum Phase { Thinking, Planning, Responding, Tool }
 
 struct TurnBlock {
     role: BlockRole,
@@ -37,15 +37,19 @@ fn start_turn(view: Transcript&) {
     view.stream_bytes = 0;
 }
 
+fn set_phase(view: Transcript&, phase: Phase, now: i64) {
+    if phase != view.phase {
+        view.phase = phase;
+        view.phase_start = now;
+    }
+}
+
 fn message_block(view: Transcript&, entries: TurnBlock[>..]&, role: BlockRole, start: i64, end: i64) {
     if end <= start { return; }
     let now = clock_ns();
     if role == .Assistant || role == .Tool {
         let phase = if role == .Tool { Phase.Tool } else { Phase.Responding };
-        if phase != view.phase {
-            view.phase = phase;
-            view.phase_start = now;
-        }
+        set_phase(view, phase, now);
         if role == .Tool {
             view.stream_start = 0;
             view.stream_bytes = 0;
@@ -108,6 +112,7 @@ fn activity_label(phase: Phase, stopping: bool) -> const u8[:] {
     if stopping { return "Cancelling"; }
     return match phase {
         Thinking => "Thinking",
+        Planning => "Preparing the goal plan",
         Responding => "Responding",
         Tool => "Running tool",
     };

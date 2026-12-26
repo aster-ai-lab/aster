@@ -24,7 +24,7 @@ fn main() {
         Sessions => { exit(sessions::run(options.start)); },
         Usage => { exit(usagecommand::run(options.start)); },
         Export => { exit(transcript_export::run(options.start)); },
-        Env => { exit(envcommand::run(options.start)); },
+        Env => { exit(envcommand::run(options.start, options.help)); },
         Mcp => { exit(mcp_cli::run(options.start, options.help)); },
         Models => { exit(modelcommand::run(options.start, BUILD_ID, VERSION)); },
         Doctor => { exit(diagnostics::run(.Doctor, options.start, VERSION)); },
