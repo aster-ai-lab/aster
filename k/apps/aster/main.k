@@ -1,0 +1,65 @@
+// The isolated candidate builder stamps both executables with the same identity.
+import std;
+import os;
+import aster_cli;
+import aster_cli.sessions;
+import aster_cli.resume;
+import aster_cli.usage_command;
+import aster_cli.export_command;
+import aster_cli.env_command;
+import aster_cli.mcp_command;
+import aster_cli.models;
+import aster_cli.doctor;
+import aster_tui;
+
+const BUILD_ID = "unpaired-k-development";
+const VERSION = "unversioned-k-development";
+
+fn main() {
+    var options = cli::Options { .. };
+    let code = cli::parse(options);
+    if code != 0 { exit(code); }
+    if options.build_id { print(BUILD_ID); return; }
+    match options.command {
+        Sessions => { exit(sessions::run(options.start)); },
+        Usage => { exit(usagecommand::run(options.start)); },
+        Export => { exit(transcript_export::run(options.start)); },
+        Env => { exit(envcommand::run(options.start)); },
+        Mcp => { exit(mcp_cli::run(options.start, options.help)); },
+        Models => { exit(modelcommand::run(options.start, BUILD_ID, VERSION)); },
+        Doctor => { exit(diagnostics::run(.Doctor, options.start, VERSION)); },
+        Inspect => { exit(diagnostics::run(.Inspect, options.start, VERSION)); },
+        Setup => { exit(diagnostics::run(.Setup, options.start, VERSION)); },
+        Run => {},
+    }
+    if options.notices {
+        print("KTUI\n", embed_file("../../packages/ktui/LICENSE"));
+        print(embed_file("../../packages/ktui/PALETTE-LICENSE.txt"));
+        print(embed_file("../../packages/ktui/RATATUI-LICENSE.txt"));
+        print(embed_file("../../packages/ktui/UNICODE-LICENSE.txt"));
+        print("\nK runtime\n", embed_file("../../third_party/klang-LICENSE"));
+        print(embed_file("../../third_party/klang-NOTICE"));
+        print(embed_file("../../third_party/klang-LICENSE-APACHE"));
+        return;
+    }
+    if options.help { cli::usage(options); return; }
+    if options.version {
+        if options.json_version {
+            print("{\"product\":\"Aster\",\"currentVersion\":\"", VERSION, "\",\"channel\":\"unknown\"}");
+        } else { print("aster ", VERSION); }
+        return;
+    }
+    if !options.single && (!is_tty(0) || !is_tty(1)) {
+        let selected = if options.model.len > 0 { options.model[..] } else { "selected at interactive startup" };
+        print("Aster ", VERSION, "\nmodel: ", selected, "\nInteractive TUI requires terminal input and output.");
+        return;
+    }
+    if options.directory.len == 0 && !cwd(options.directory) {
+        write_stderr("Error: Cannot determine working directory\n");
+        exit(1);
+    }
+    if !resume::resolve(options.resume, options.directory, !options.single) { exit(1); }
+    if options.single { exit(cli::headless(options, BUILD_ID)); }
+    exit(tui::run(options.directory, options.model, options.effort, options.prompt, BUILD_ID,
+        options.resume, options.continue_last, options.no_alt_screen, options.minimal, VERSION));
+}

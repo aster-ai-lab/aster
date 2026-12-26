@@ -87,7 +87,7 @@ thread_fn durable_status(slot: i64, id: u8[], dir: u8[], sid: u8[]) {
     var log = effects::Journal { .. };
     let error = effects::inspect(log, dir, sid);
     let state = if error.len > 0 { "" } else if effects::unresolved(log)[..] != "[]" { "recovery_required" }
-        else if log.resumable { "resumable" } else { "idle" };
+        else if transcript::can_resume(log) { "resumable" } else { "idle" };
     let result = status_frame("null", "idle", "", state);
     agent::post(agent::Event { kind: agent::STATUS_RESULT, owner: slot, key: id[..], data: result[..], .. });
 }

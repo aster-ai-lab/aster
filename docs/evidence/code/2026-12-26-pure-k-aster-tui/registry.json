@@ -1,0 +1,4971 @@
+{
+  "schema": "aster.tui.inventory.v1",
+  "target": "darwin-arm64",
+  "build_id": "aster-cli-pair-v1:a9031fc960ba6e14705cd1384fc7f35e9a445d87:aarch64-apple-darwin",
+  "head": "b8f153429c209324386784377ae7171c21fac1d6",
+  "executables": {
+    "aster": "ea8e38060edb4129930b0c767aad0899745af010f05beeeeae58dfe6fff0fb07",
+    "aster-acp": "67c54a5ee3e512ca5d449f20ae1ea452666cdd9056087d61252b6098c7487292"
+  },
+  "observer_source": "b6f03fbd6a5d83750b5dd63caa3c6ed782a5e0c18ae516208857ad5a40142139",
+  "anchor": "9e0043fe04d91f6b99fc22c9fd35b9b0609149613458003d23a29ccfe6343c3f",
+  "source_list_sha256": "f512ecef3d23bbcf78c2ad0b825e4c1a34418e86518bd5e2216009d6d89d3641",
+  "client_inputs": 4895,
+  "k_inputs": 293,
+  "manifest_sha256": "cc330c46d2cfbe84997d0882af230b71ba1eec63a883b9f2a0bd7205f998912c",
+  "k_digest": "13d165dc6e9c3181f873e914a4dd920dd9298206583bf19ce5fa9278568bc196",
+  "compiler": "8b66283b08a4f4b78d0fbb01a32f4e3a7113ec7db6301b0a8e3bd76dbbc74dc4",
+  "cli": {
+    "name": "aster",
+    "aliases": [],
+    "hidden": false,
+    "arguments": [
+      {
+        "id": "version",
+        "short": "v",
+        "long": "version",
+        "aliases": [],
+        "short_aliases": [
+          "V"
+        ],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "cwd",
+        "short": null,
+        "long": "cwd",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "leader_socket",
+        "short": null,
+        "long": "leader-socket",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "debug",
+        "short": null,
+        "long": "debug",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "debug_file",
+        "short": null,
+        "long": "debug-file",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "yolo",
+        "short": null,
+        "long": "yolo",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "trust",
+        "short": null,
+        "long": "trust",
+        "aliases": [
+          "trust-folder"
+        ],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "allow_rules",
+        "short": null,
+        "long": "allow",
+        "aliases": [
+          "allowedTools"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Append",
+        "values": []
+      },
+      {
+        "id": "deny_rules",
+        "short": null,
+        "long": "deny",
+        "aliases": [
+          "disallowedTools"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Append",
+        "values": []
+      },
+      {
+        "id": "single",
+        "short": "p",
+        "long": "single",
+        "aliases": [
+          "print"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "prompt_json",
+        "short": null,
+        "long": "prompt-json",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "prompt_file",
+        "short": null,
+        "long": "prompt-file",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "verbatim",
+        "short": null,
+        "long": "verbatim",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "output_format",
+        "short": null,
+        "long": "output-format",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": [
+          "plain",
+          "json",
+          "streaming-json",
+          "streaming-messages-json"
+        ]
+      },
+      {
+        "id": "include_partial_messages",
+        "short": null,
+        "long": "include-partial-messages",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "json_schema",
+        "short": null,
+        "long": "json-schema",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "model",
+        "short": "m",
+        "long": "model",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "reasoning_effort",
+        "short": null,
+        "long": "reasoning-effort",
+        "aliases": [
+          "effort"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "rules",
+        "short": null,
+        "long": "rules",
+        "aliases": [
+          "append-system-prompt"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "compaction_mode",
+        "short": null,
+        "long": "compaction-mode",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "compaction_detail",
+        "short": null,
+        "long": "compaction-detail",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "system_prompt_override",
+        "short": null,
+        "long": "system-prompt-override",
+        "aliases": [
+          "system-prompt"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "resume_session",
+        "short": "r",
+        "long": "resume",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "load_session",
+        "short": null,
+        "long": "load",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "continue_last_session",
+        "short": "c",
+        "long": "continue",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "session_id",
+        "short": "s",
+        "long": "session-id",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "fork_session",
+        "short": null,
+        "long": "fork-session",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "worktree",
+        "short": "w",
+        "long": "worktree",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "worktree_ref",
+        "short": null,
+        "long": "worktree-ref",
+        "aliases": [
+          "ref"
+        ],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "restore_code",
+        "short": null,
+        "long": "restore-code",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "plan",
+        "short": null,
+        "long": "plan",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_plan",
+        "short": null,
+        "long": "no-plan",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_subagents",
+        "short": null,
+        "long": "no-subagents",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_ask_user",
+        "short": null,
+        "long": "no-ask-user",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "experimental_memory",
+        "short": null,
+        "long": "experimental-memory",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_memory",
+        "short": null,
+        "long": "no-memory",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "memory_flush",
+        "short": null,
+        "long": "memory-flush",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "agent",
+        "short": null,
+        "long": "agent",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "agents_json",
+        "short": null,
+        "long": "agents",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "cli_tools",
+        "short": null,
+        "long": "tools",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "cli_disallowed_tools",
+        "short": null,
+        "long": "disallowed-tools",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "max_turns",
+        "short": null,
+        "long": "max-turns",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "permission_mode_flag",
+        "short": null,
+        "long": "permission-mode",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": [
+          "default",
+          "acceptEdits",
+          "auto",
+          "dontAsk",
+          "bypassPermissions",
+          "plan"
+        ]
+      },
+      {
+        "id": "disable_web_search",
+        "short": null,
+        "long": "disable-web-search",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_wait_for_background",
+        "short": null,
+        "long": "no-wait-for-background",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "background_wait_timeout_secs",
+        "short": null,
+        "long": "background-wait-timeout",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "sandbox",
+        "short": null,
+        "long": "sandbox",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "storage_mode",
+        "short": null,
+        "long": "storage-mode",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "client_identifier",
+        "short": null,
+        "long": "client-identifier",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "hunk_tracker_mode",
+        "short": null,
+        "long": "hunk-tracker-mode",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "terminal",
+        "short": null,
+        "long": "terminal",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "fs_read",
+        "short": null,
+        "long": "fs-read",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "fs_write",
+        "short": null,
+        "long": "fs-write",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_auto_update",
+        "short": null,
+        "long": "no-auto-update",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "todo_gate",
+        "short": null,
+        "long": "todo-gate",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "installer",
+        "short": null,
+        "long": "installer",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "Set",
+        "values": []
+      },
+      {
+        "id": "no_alt_screen",
+        "short": null,
+        "long": "no-alt-screen",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "minimal",
+        "short": null,
+        "long": "minimal",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "fullscreen",
+        "short": null,
+        "long": "fullscreen",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "log_sampling",
+        "short": null,
+        "long": "log-sampling",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "force_login",
+        "short": null,
+        "long": "force-login",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "oauth",
+        "short": null,
+        "long": "oauth",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "leader",
+        "short": null,
+        "long": "leader",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "no_leader",
+        "short": null,
+        "long": "no-leader",
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": true,
+        "required": false,
+        "action": "SetTrue",
+        "values": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "prompt",
+        "short": null,
+        "long": null,
+        "aliases": [],
+        "short_aliases": [],
+        "hidden": false,
+        "required": false,
+        "action": "Set",
+        "values": []
+      }
+    ],
+    "children": [
+      {
+        "name": "agent",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "reauthenticate",
+            "short": null,
+            "long": "reauth",
+            "aliases": [
+              "--reauthenticate"
+            ],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "model",
+            "short": "m",
+            "long": "model",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "reasoning_effort",
+            "short": null,
+            "long": "reasoning-effort",
+            "aliases": [
+              "effort"
+            ],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "yolo",
+            "short": null,
+            "long": "yolo",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "agent_profile",
+            "short": null,
+            "long": "agent-profile",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "plugin_dirs",
+            "short": null,
+            "long": "plugin-dir",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Append",
+            "values": []
+          },
+          {
+            "id": "leader",
+            "short": null,
+            "long": "leader",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "no_leader",
+            "short": null,
+            "long": "no-leader",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "grok_ws_origin",
+            "short": null,
+            "long": "aster-ws-origin",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "grok_ws_url",
+            "short": null,
+            "long": "aster-ws-url",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "cli_chat_proxy_base_url",
+            "short": null,
+            "long": "cli-chat-proxy-base-url",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "aster_api_base_url",
+            "short": null,
+            "long": "aster-api-base-url",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          }
+        ],
+        "children": [
+          {
+            "name": "stdio",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [],
+            "children": []
+          },
+          {
+            "name": "headless",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "grok_ws_origin",
+                "short": null,
+                "long": "aster-ws-origin",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "grok_ws_url",
+                "short": null,
+                "long": "aster-ws-url",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "serve",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "bind",
+                "short": null,
+                "long": "bind",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "secret",
+                "short": null,
+                "long": "secret",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "remote",
+                "short": null,
+                "long": "remote",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "grok_ws_origin",
+                "short": null,
+                "long": "aster-ws-origin",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "grok_ws_url",
+                "short": null,
+                "long": "aster-ws-url",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "leader",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "no_exit_on_disconnect",
+                "short": null,
+                "long": "no-exit-on-disconnect",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "relay_on_demand",
+                "short": null,
+                "long": "relay-on-demand",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "no_auto_update",
+                "short": null,
+                "long": "no-auto-update",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "grok_ws_origin",
+                "short": null,
+                "long": "aster-ws-origin",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "grok_ws_url",
+                "short": null,
+                "long": "aster-ws-url",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "inspect",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "doctor",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": [
+          {
+            "name": "fix",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "id",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "yes",
+                "short": null,
+                "long": "yes",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "leader",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "list",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "info",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "pid",
+                "short": null,
+                "long": "pid",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "kill",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "logout",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": []
+      },
+      {
+        "name": "login",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "legacy",
+            "short": null,
+            "long": "legacy",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": true,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "oauth",
+            "short": null,
+            "long": "oauth",
+            "aliases": [
+              "oidc"
+            ],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "device_auth",
+            "short": null,
+            "long": "device-auth",
+            "aliases": [
+              "device-code"
+            ],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "mcp",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "list",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "add",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "command_or_url",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "args",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "transport",
+                "short": "t",
+                "long": "transport",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": [
+                  "stdio",
+                  "http",
+                  "sse"
+                ]
+              },
+              {
+                "id": "scope",
+                "short": "s",
+                "long": "scope",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": [
+                  "user",
+                  "project"
+                ]
+              },
+              {
+                "id": "env",
+                "short": "e",
+                "long": "env",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "header",
+                "short": "H",
+                "long": "header",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "command",
+                "short": null,
+                "long": "command",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": true,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "legacy_args",
+                "short": null,
+                "long": "args",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": true,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "url",
+                "short": null,
+                "long": "url",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": true,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "transport_type",
+                "short": null,
+                "long": "type",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": true,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "remove",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "scope",
+                "short": "s",
+                "long": "scope",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": [
+                  "user",
+                  "project"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "enable",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "disable",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "doctor",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "plugin",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "list",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "available",
+                "short": null,
+                "long": "available",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "install",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "source",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "trust",
+                "short": null,
+                "long": "trust",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "uninstall",
+            "aliases": [
+              "rm",
+              "remove"
+            ],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "confirm",
+                "short": null,
+                "long": "confirm",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "keep_data",
+                "short": null,
+                "long": "keep-data",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "update",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "enable",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "disable",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "details",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "validate",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "path",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "tag",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "path",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "push",
+                "short": null,
+                "long": "push",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "force",
+                "short": "f",
+                "long": "force",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run",
+                "short": null,
+                "long": "dry-run",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "marketplace",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [],
+            "children": [
+              {
+                "name": "list",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [
+                  {
+                    "id": "json",
+                    "short": null,
+                    "long": "json",
+                    "aliases": [],
+                    "short_aliases": [],
+                    "hidden": false,
+                    "required": false,
+                    "action": "SetTrue",
+                    "values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                ],
+                "children": []
+              },
+              {
+                "name": "add",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [
+                  {
+                    "id": "url",
+                    "short": null,
+                    "long": null,
+                    "aliases": [],
+                    "short_aliases": [],
+                    "hidden": false,
+                    "required": true,
+                    "action": "Set",
+                    "values": []
+                  },
+                  {
+                    "id": "force",
+                    "short": null,
+                    "long": "force",
+                    "aliases": [],
+                    "short_aliases": [],
+                    "hidden": false,
+                    "required": false,
+                    "action": "SetTrue",
+                    "values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                ],
+                "children": []
+              },
+              {
+                "name": "remove",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [
+                  {
+                    "id": "source",
+                    "short": null,
+                    "long": null,
+                    "aliases": [],
+                    "short_aliases": [],
+                    "hidden": false,
+                    "required": true,
+                    "action": "Set",
+                    "values": []
+                  }
+                ],
+                "children": []
+              },
+              {
+                "name": "update",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [
+                  {
+                    "id": "name",
+                    "short": null,
+                    "long": null,
+                    "aliases": [],
+                    "short_aliases": [],
+                    "hidden": false,
+                    "required": false,
+                    "action": "Set",
+                    "values": []
+                  }
+                ],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "upgrade",
+            "aliases": [
+              "up"
+            ],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "bump",
+                "short": "b",
+                "long": "bump",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "pin",
+                "short": null,
+                "long": "pin",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "exclude",
+                "short": "x",
+                "long": "exclude",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "prune",
+                "short": null,
+                "long": "prune",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "no_prune",
+                "short": null,
+                "long": "no-prune",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run",
+                "short": "n",
+                "long": "dry-run",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run_code",
+                "short": null,
+                "long": "dry-run-code",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "offline",
+                "short": null,
+                "long": "offline",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "reshim",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [],
+            "children": []
+          },
+          {
+            "name": "prune",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "configs",
+                "short": null,
+                "long": "configs",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "tools",
+                "short": null,
+                "long": "tools",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "yes",
+                "short": "y",
+                "long": "yes",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run",
+                "short": "n",
+                "long": "dry-run",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run_code",
+                "short": null,
+                "long": "dry-run-code",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "shim-exec",
+            "aliases": [],
+            "hidden": true,
+            "arguments": [
+              {
+                "id": "home",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "command",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Append",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "install",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "offline",
+                "short": null,
+                "long": "offline",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "locked",
+                "short": null,
+                "long": "locked",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "lock",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "offline",
+                "short": null,
+                "long": "offline",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "ls-remote",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "offline",
+                "short": null,
+                "long": "offline",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "use",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "global",
+                "short": null,
+                "long": "global",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "ls",
+            "aliases": [
+              "list"
+            ],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "which",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "uninstall",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "tool",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "all",
+                "short": "a",
+                "long": "all",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "project",
+                "short": null,
+                "long": "project",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "yes",
+                "short": "y",
+                "long": "yes",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run",
+                "short": "n",
+                "long": "dry-run",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run_code",
+                "short": null,
+                "long": "dry-run-code",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "unpin",
+                "short": null,
+                "long": "unpin",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "env",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "show",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "set",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "assignment",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "global",
+                "short": null,
+                "long": "global",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "unset",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "name",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "global",
+                "short": null,
+                "long": "global",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "exec",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "tools",
+            "short": "t",
+            "long": "tool",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Append",
+            "values": []
+          },
+          {
+            "id": "no_install",
+            "short": null,
+            "long": "no-install",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "offline",
+            "short": null,
+            "long": "offline",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "locked",
+            "short": null,
+            "long": "locked",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "command",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Append",
+            "values": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "activate",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "shell",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "use",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "args",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Append",
+            "values": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "memory",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "clear",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "workspace",
+                "short": null,
+                "long": "workspace",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "global",
+                "short": null,
+                "long": "global",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "all",
+                "short": null,
+                "long": "all",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "yes",
+                "short": "y",
+                "long": "yes",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "models",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": []
+      },
+      {
+        "name": "sessions",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "list",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "limit",
+                "short": "n",
+                "long": "limit",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "search",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "query",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "limit",
+                "short": "n",
+                "long": "limit",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "delete",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "id",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "usage",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "session_id",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "turn",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "setup",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "share",
+        "aliases": [],
+        "hidden": true,
+        "arguments": [
+          {
+            "id": "session_id",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Set",
+            "values": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "wrap",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "command",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Append",
+            "values": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "export",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "session_id",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "output",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "clipboard",
+            "short": "c",
+            "long": "clipboard",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "trace",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "session_id",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "local",
+            "short": null,
+            "long": "local",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "output",
+            "short": "o",
+            "long": "output",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "update",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "check",
+            "short": null,
+            "long": "check",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "force_reinstall",
+            "short": null,
+            "long": "force-reinstall",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "version",
+            "short": null,
+            "long": "version",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "alpha",
+            "short": null,
+            "long": "alpha",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "stable",
+            "short": null,
+            "long": "stable",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "enterprise",
+            "short": null,
+            "long": "enterprise",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": true,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "trigger",
+            "short": null,
+            "long": "trigger",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": true,
+            "required": false,
+            "action": "Set",
+            "values": []
+          },
+          {
+            "id": "auto",
+            "short": null,
+            "long": "auto",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": true,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "version",
+        "aliases": [
+          "v"
+        ],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "completions",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "shell",
+            "short": null,
+            "long": null,
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": true,
+            "action": "Set",
+            "values": [
+              "bash",
+              "elvish",
+              "fish",
+              "powershell",
+              "zsh"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "worktree",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": [
+          {
+            "name": "list",
+            "aliases": [
+              "ls"
+            ],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "repo",
+                "short": null,
+                "long": "repo",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "type",
+                "short": null,
+                "long": "type",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "all",
+                "short": null,
+                "long": "all",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "show",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "id_or_path",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Set",
+                "values": []
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "rm",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "ids",
+                "short": null,
+                "long": null,
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": true,
+                "action": "Append",
+                "values": []
+              },
+              {
+                "id": "force",
+                "short": "f",
+                "long": "force",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "dry_run",
+                "short": null,
+                "long": "dry-run",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "gc",
+            "aliases": [
+              "prune"
+            ],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "dry_run",
+                "short": null,
+                "long": "dry-run",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "max_age",
+                "short": null,
+                "long": "max-age",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "force",
+                "short": "f",
+                "long": "force",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "db",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [],
+            "children": [
+              {
+                "name": "rebuild",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [],
+                "children": []
+              },
+              {
+                "name": "stats",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [],
+                "children": []
+              },
+              {
+                "name": "path",
+                "aliases": [],
+                "hidden": false,
+                "arguments": [],
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "du",
+        "aliases": [
+          "disk-usage"
+        ],
+        "hidden": false,
+        "arguments": [
+          {
+            "id": "json",
+            "short": null,
+            "long": "json",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "clean",
+            "short": null,
+            "long": "clean",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "clean_orphaned",
+            "short": null,
+            "long": "clean-orphaned",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "id": "yes",
+            "short": null,
+            "long": "yes",
+            "aliases": [],
+            "short_aliases": [],
+            "hidden": false,
+            "required": false,
+            "action": "SetTrue",
+            "values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "children": []
+      },
+      {
+        "name": "workspace",
+        "aliases": [],
+        "hidden": true,
+        "arguments": [],
+        "children": [
+          {
+            "name": "start",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "hub_url",
+                "short": null,
+                "long": "hub-url",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "cwd",
+                "short": null,
+                "long": "cwd",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "leader",
+                "short": null,
+                "long": "leader",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "no_leader",
+                "short": null,
+                "long": "no-leader",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "pause",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "pid",
+                "short": null,
+                "long": "pid",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "resume",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "pid",
+                "short": null,
+                "long": "pid",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "stop",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "pid",
+                "short": null,
+                "long": "pid",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "restart",
+            "aliases": [],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "hub_url",
+                "short": null,
+                "long": "hub-url",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "cwd",
+                "short": null,
+                "long": "cwd",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "leader",
+                "short": null,
+                "long": "leader",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "no_leader",
+                "short": null,
+                "long": "no-leader",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          },
+          {
+            "name": "status",
+            "aliases": [
+              "list"
+            ],
+            "hidden": false,
+            "arguments": [
+              {
+                "id": "pid",
+                "short": null,
+                "long": "pid",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "Set",
+                "values": []
+              },
+              {
+                "id": "json",
+                "short": null,
+                "long": "json",
+                "aliases": [],
+                "short_aliases": [],
+                "hidden": false,
+                "required": false,
+                "action": "SetTrue",
+                "values": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "dashboard",
+        "aliases": [],
+        "hidden": false,
+        "arguments": [],
+        "children": []
+      }
+    ]
+  },
+  "slash": [
+    {
+      "name": "tutorial",
+      "aliases": [
+        "tour",
+        "onboarding"
+      ],
+      "usage": "/tutorial",
+      "description": "Quick tips to get the most out of Aster Code",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "settings",
+      "aliases": [
+        "preferences",
+        "prefs"
+      ],
+      "usage": "/settings",
+      "description": "Open the settings modal",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "config",
+      "aliases": [],
+      "usage": "/config",
+      "description": "Add and configure providers and models",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "dashboard",
+      "aliases": [
+        "agents-dashboard",
+        "sessions"
+      ],
+      "usage": "/dashboard",
+      "description": "Open the Agent Dashboard",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "workflows",
+      "aliases": [],
+      "usage": "/workflows",
+      "description": "Browse installed workflows",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "plugins",
+      "aliases": [
+        "plugin"
+      ],
+      "usage": "/plugins",
+      "description": "View plugins",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "btw",
+      "aliases": [],
+      "usage": "/btw <question>",
+      "description": "Ask a side question without interrupting",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "voice",
+      "aliases": [],
+      "usage": "/voice",
+      "description": "Toggle dictation (Ctrl+Space/F8; Esc/Enter to stop)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "new",
+      "aliases": [
+        "clear"
+      ],
+      "usage": "/new",
+      "description": "Start a new session",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "effort",
+      "aliases": [],
+      "usage": "/effort <level>",
+      "description": "Set reasoning effort for the current model",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "model",
+      "aliases": [
+        "m"
+      ],
+      "usage": "/model <name> [effort]",
+      "description": "Switch the active model",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "context",
+      "aliases": [],
+      "usage": "/context",
+      "description": "View context usage",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "compact",
+      "aliases": [],
+      "usage": "/compact compaction instructions",
+      "description": "Compact conversation history",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "fork",
+      "aliases": [],
+      "usage": "/fork [--worktree|--no-worktree] [directive]",
+      "description": "Branch the current session into a peer agent",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "resume",
+      "aliases": [],
+      "usage": "/resume",
+      "description": "Resume a previous session",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "recover",
+      "aliases": [],
+      "usage": "/recover",
+      "description": "Draft a review in a new session",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "reconcile",
+      "aliases": [],
+      "usage": "/reconcile",
+      "description": "Unlock this session after verifying workspace effects",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "loop",
+      "aliases": [],
+      "usage": "/loop [interval] <prompt>",
+      "description": "Run a prompt on a recurring interval",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": [
+        "scheduler_create"
+      ]
+    },
+    {
+      "name": "plan",
+      "aliases": [],
+      "usage": "/plan [description]",
+      "description": "Enter plan mode",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "view-plan",
+      "aliases": [
+        "show-plan",
+        "plan-view"
+      ],
+      "usage": "/view-plan",
+      "description": "View the current plan",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "remember",
+      "aliases": [],
+      "usage": "/remember [text]",
+      "description": "Save a memory note",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "memory",
+      "aliases": [
+        "mem"
+      ],
+      "usage": "/memory",
+      "description": "Browse, view, and manage your memories",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "flush",
+      "aliases": [],
+      "usage": "/flush",
+      "description": "Save this session's memory to disk now",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "dream",
+      "aliases": [],
+      "usage": "/dream",
+      "description": "Consolidate memory now (merge observations into topics)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "recap",
+      "aliases": [
+        "summarize"
+      ],
+      "usage": "/recap",
+      "description": "Summarize the session so far",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "rewind",
+      "aliases": [
+        "undo"
+      ],
+      "usage": "/rewind",
+      "description": "Rewind to a previous turn",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "jump",
+      "aliases": [],
+      "usage": "/jump",
+      "description": "Jump to a turn in the conversation",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "expand",
+      "aliases": [],
+      "usage": "/expand",
+      "description": "Re-print the last collapsed block, fully expanded (minimal mode)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "edit-prompt",
+      "aliases": [],
+      "usage": "/edit-prompt",
+      "description": "Open an external editor for an empty prompt; use the command palette to preserve a draft",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "queue",
+      "aliases": [],
+      "usage": "/queue",
+      "description": "List the prompts queued behind the running turn",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "session-info",
+      "aliases": [],
+      "usage": "/session-info",
+      "description": "Show session info",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "share",
+      "aliases": [],
+      "usage": "/share",
+      "description": "Share this session via URL",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "rename",
+      "aliases": [
+        "title"
+      ],
+      "usage": "/rename <title> | --auto",
+      "description": "Rename the current session",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "history",
+      "aliases": [],
+      "usage": "/history",
+      "description": "Search prompt history",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "transcript",
+      "aliases": [
+        "log"
+      ],
+      "usage": "/transcript",
+      "description": "View the conversation transcript in your pager ($PAGER)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "export",
+      "aliases": [],
+      "usage": "/export [filename]",
+      "description": "Export the current conversation to a file or clipboard",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "copy",
+      "aliases": [],
+      "usage": "/copy [N] [file]",
+      "description": "Copy last response to clipboard or file (/copy [N] [file])",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "find",
+      "aliases": [],
+      "usage": "/find [text]",
+      "description": "Search the conversation scrollback",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "usage",
+      "aliases": [
+        "cost"
+      ],
+      "usage": "/usage [show|manage]",
+      "description": "View usage",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "tasks",
+      "aliases": [],
+      "usage": "/tasks",
+      "description": "List background tasks, subagents, and scheduled tasks",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "skills",
+      "aliases": [],
+      "usage": "/skills",
+      "description": "View skills",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "mcps",
+      "aliases": [],
+      "usage": "/mcps",
+      "description": "Show MCP server status",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "hooks",
+      "aliases": [],
+      "usage": "/hooks",
+      "description": "View hooks",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "marketplace",
+      "aliases": [],
+      "usage": "/marketplace",
+      "description": "View marketplace",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "workflow",
+      "aliases": [],
+      "usage": "/workflow",
+      "description": "Launch a saved workflow, list runs, or manage a run (pause, resume, stop, save)",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "personas",
+      "aliases": [],
+      "usage": "/personas",
+      "description": "Manage personas (create, edit, delete)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "config-agents",
+      "aliases": [
+        "agents"
+      ],
+      "usage": "/config-agents",
+      "description": "Manage agent definitions",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "theme",
+      "aliases": [
+        "t"
+      ],
+      "usage": "/theme <name>",
+      "description": "Switch the color theme",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "auto",
+      "aliases": [],
+      "usage": "/auto",
+      "description": "Toggle auto mode (classifier approves safe tools)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "yolo",
+      "aliases": [],
+      "usage": "/yolo",
+      "description": "Toggle YOLO mode (skip all permission prompts)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "vim-mode",
+      "aliases": [],
+      "usage": "/vim-mode",
+      "description": "Toggle vim-style scrollback keybindings (j/k, h/l, g/G, y/Y, …)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "multiline",
+      "aliases": [
+        "ml"
+      ],
+      "usage": "/multiline",
+      "description": "Toggle multiline input mode (swap Enter and Shift+Enter)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "compact-mode",
+      "aliases": [],
+      "usage": "/compact-mode",
+      "description": "Toggle compact UI (less padding, more content)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "timestamps",
+      "aliases": [],
+      "usage": "/timestamps",
+      "description": "Toggle message timestamps on/off",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "toggle-mouse-reporting",
+      "aliases": [],
+      "usage": "/toggle-mouse-reporting",
+      "description": "Toggle terminal mouse reporting (native click-drag copy/paste)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "minimal",
+      "aliases": [],
+      "usage": "/minimal",
+      "description": "Switch this session to minimal (scrollback-native) mode, back with /fullscreen",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "fullscreen",
+      "aliases": [
+        "full"
+      ],
+      "usage": "/fullscreen",
+      "description": "Switch this session to fullscreen mode, back with /minimal",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "timeline",
+      "aliases": [],
+      "usage": "/timeline",
+      "description": "Toggle the timeline sidebar",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "cd",
+      "aliases": [],
+      "usage": "/cd [path]",
+      "description": "Change the working directory for new agents",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": true,
+      "required_tools": []
+    },
+    {
+      "name": "imagine",
+      "aliases": [],
+      "usage": "/imagine <description>",
+      "description": "Generate an image from a text description",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": [
+        "image_gen"
+      ]
+    },
+    {
+      "name": "imagine-video",
+      "aliases": [],
+      "usage": "/imagine-video <description>",
+      "description": "Generate a video from a text description",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": [
+        "image_to_video"
+      ]
+    },
+    {
+      "name": "docs",
+      "aliases": [
+        "howto",
+        "guides"
+      ],
+      "usage": "/docs [web|title]",
+      "description": "Open How-to Guides or online Build docs",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "init",
+      "aliases": [],
+      "usage": "/init",
+      "description": "Generate an AGENTS.md project overview for AI agents",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "release-notes",
+      "aliases": [
+        "changelog"
+      ],
+      "usage": "/release-notes",
+      "description": "View release notes for the current version",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "announcements",
+      "aliases": [],
+      "usage": "/announcements hide | show",
+      "description": "Show or hide announcements",
+      "takes_args": true,
+      "args_required": true,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "feedback",
+      "aliases": [],
+      "usage": "/feedback [text]",
+      "description": "Send feedback about the current session",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "privacy",
+      "aliases": [],
+      "usage": "/privacy",
+      "description": "Open coding data, retention, and training settings",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "doctor",
+      "aliases": [
+        "terminal-setup",
+        "terminal-check",
+        "terminal-info"
+      ],
+      "usage": "/doctor [fix [FIX]]",
+      "description": "Check this session and show available fixes",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "import-claude",
+      "aliases": [],
+      "usage": "/import-claude",
+      "description": "Open the Claude settings import modal",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "login",
+      "aliases": [],
+      "usage": "/login",
+      "description": "Log in or re-authenticate (when the agent requires account auth)",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "logout",
+      "aliases": [],
+      "usage": "/logout",
+      "description": "Log out and return to the login screen",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "home",
+      "aliases": [
+        "welcome"
+      ],
+      "usage": "/home",
+      "description": "Return to the welcome screen",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "delete",
+      "aliases": [],
+      "usage": "/delete",
+      "description": "Delete this session",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "help",
+      "aliases": [],
+      "usage": "/help",
+      "description": "Browse commands and keyboard shortcuts",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "quit",
+      "aliases": [
+        "exit"
+      ],
+      "usage": "/quit",
+      "description": "Quit the application",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "gboom",
+      "aliases": [],
+      "usage": "/gboom",
+      "description": "Hidden easter egg",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": true,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "scroll-debug",
+      "aliases": [],
+      "usage": "/scroll-debug",
+      "description": "Toggle the scroll-diagnostics HUD",
+      "takes_args": false,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    },
+    {
+      "name": "debug",
+      "aliases": [],
+      "usage": "/debug [scroll|fps|log]",
+      "description": "Toggle debug overlays",
+      "takes_args": true,
+      "args_required": false,
+      "session_scoped": false,
+      "dashboard_only": false,
+      "required_tools": []
+    }
+  ]
+}

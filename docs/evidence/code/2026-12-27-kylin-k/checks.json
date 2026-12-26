@@ -1,0 +1,83 @@
+{
+  "archive": {
+    "name": "aster-k-kylin-2503-x86_64.tar.gz",
+    "sha256": "f6c384c8204dd49245cdf0a18515e1aae14b4edd4a19e547db83dc5b8759366e",
+    "bytes": 36456577,
+    "members": {
+      "aster": {
+        "sha256": "f117ffc897c7c605fe68f35051023fefb86956250e2384917daeb48a5c08cf63",
+        "bytes": 3443504
+      },
+      "aster-acp": {
+        "sha256": "91144eecd1f5a085dedb863a42aa145d1d6e497cee75b034dfa59c7eb4526587",
+        "bytes": 16476296
+      },
+      "BUILD_ID": {
+        "sha256": "1bb93d60ce3971058eec4612da1615c048a66249f9b59bff9cc15f6028f60e08",
+        "bytes": 84
+      },
+      "SHA256SUMS": {
+        "sha256": "f0895e891a90b0a988107afa92da7994d0e394af79b5c51c1f9c0c54bba61db4",
+        "bytes": 148
+      },
+      "embedding/potion-code-16M-v2.config.json": {
+        "sha256": "148e5691a6fcc553437156859701fba017a1ba5d340b170f17e0f3668fb861a7",
+        "bytes": 59
+      },
+      "embedding/potion-code-16M-v2.tokenizer.json": {
+        "sha256": "107bbdcbad4bff1d299b7a4c3a2fb17c52890688b7dd0e4c9deab79d3c4f3d45",
+        "bytes": 1024340
+      },
+      "embedding/potion-code-16M-v2.safetensors": {
+        "sha256": "75cf7a6c2171b230ad19b1e7d8e0b1aee86da5a02af8e7cacedd9921d227623c",
+        "bytes": 32490072
+      }
+    }
+  },
+  "runtime": {
+    "runner": {
+      "host": "linux-x64",
+      "script": "edb965b85417ef454d839eb87cb7e0d062d1dbd87aa0e987988ad4fd6c076c2e",
+      "native": true
+    },
+    "probes": {
+      "aster": {
+        "build-id": "aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu",
+        "version": "aster 0.6.3 (7967a12b2d86)",
+        "help": "4f43cb76a241ac48ab43c7fdae711ace590ccc828c1cf6224c9ddf525e43986a"
+      },
+      "aster-acp": {
+        "build-id": "aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu",
+        "version": "9.5.1",
+        "help": "eb7ee4e7f87e2d6c4807a01b07583ca6c0c8a667dc752f7779702f72829d635e"
+      }
+    }
+  },
+  "acp": {
+    "protocol": 1,
+    "aster": true,
+    "text": "你好，Aster \"K\"!\n",
+    "stop": "end_turn"
+  },
+  "cli": {
+    "plain": {
+      "exit": 0,
+      "streams": 1,
+      "answer": "你好，Aster \"K\"!\n"
+    },
+    "streaming-json": {
+      "exit": 0,
+      "streams": 1,
+      "answer": "你好，Aster \"K\"!\n"
+    },
+    "streaming-messages-json": {
+      "exit": 0,
+      "streams": 1,
+      "answer": "你好，Aster \"K\"!\n"
+    },
+    "yaml": {
+      "exit": 2,
+      "requests": 0
+    }
+  }
+}

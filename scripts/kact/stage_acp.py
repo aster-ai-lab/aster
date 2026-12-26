@@ -19,7 +19,7 @@ VERSION = engine_version()
 def pack(binary, target, destination):
     suffix = SUFFIX[target]
     name = f"aster-acp-v{VERSION}-{suffix}"
-    if suffix == "windows":
+    if target.startswith("win32-"):
         archive = destination / (name + ".zip")
         with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
             z.write(binary, binary.name)

@@ -1,0 +1,2 @@
+install/bin/aster: glibc <= 2.31
+install/bin/aster-acp: glibc <= 2.31

@@ -1,0 +1,30 @@
+{
+  "schema": "aster.k.tui-pair.v1",
+  "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+  "target": "darwin-arm64",
+  "runtime": {
+    "runner": {
+      "host": "darwin-arm64",
+      "script": "edb965b85417ef454d839eb87cb7e0d062d1dbd87aa0e987988ad4fd6c076c2e",
+      "native": true
+    },
+    "probes": {
+      "aster": {
+        "build-id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+        "version": "aster 0.6.3 (7967a12b2d86)",
+        "help": "0fd09247545e1ab40693bbf6e927b63f134e6d4e0f6d92f1c790c329578404a5"
+      },
+      "aster-acp": {
+        "build-id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+        "version": "9.5.1",
+        "help": "eb7ee4e7f87e2d6c4807a01b07583ca6c0c8a667dc752f7779702f72829d635e"
+      }
+    }
+  },
+  "binaries": {
+    "aster": "bd9066b3d13c2234d9ba173c4b915f411fe806313d54fa2a3bcc627f1faa975d",
+    "aster-acp": "687e636eb80276f57d840ebe90b5f57ebf87486984f7a4dac5cd18f34280410a"
+  },
+  "input_sha256": "d148f3c6f99fb0222168fdf76474ea996b46e932c89687a2985c3f699698e6ba",
+  "release_eligible": false
+}

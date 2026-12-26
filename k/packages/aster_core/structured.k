@@ -1,5 +1,5 @@
-// Auxiliary calls never have working directory tools. Chat endpoints
-// receive a JSON instruction, native tools are reserved for other protocols.
+// Auxiliary calls never have working directory tools. Chat session titles
+// use the same single forced tool as the reference client when supported.
 namespace structured;
 import std;
 import json;
@@ -45,7 +45,10 @@ fn counted(run: const agent::Run&, instruction: const u8[:], request: const u8[:
     var detail: u8[>..] = [];
     let provider = config::connection(run.provider, run.model);
     let protocol = config::protocol_of(provider);
-    let native_json = (protocol != "anthropic" && protocol != "openai-responses") ||
+    // k3.2-flash accepts ordinary chat tools but rejects the forced
+    // session_title call. Use the same JSON schema without a failed attempt.
+    let title_tool = protocol == "openai" && name == "session_title" && run.model.id[..] != "k3.2-flash";
+    let native_json = (!title_tool && protocol != "anthropic" && protocol != "openai-responses") ||
         model::kimi_requires_automatic_tools(run.model.id, provider.url);
     if protocol == "gemini" {
         if !model::infer(run, message, reply, totals, false, run.cancel, detail, false, instruction, false, false, schema) ||

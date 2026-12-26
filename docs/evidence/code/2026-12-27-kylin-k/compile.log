@@ -1,0 +1,25 @@
+K --version
+k v0.9.3 (runtime 2cc3ef25422c)
+K lock --offline
+Dependency graph verified
+K lock --offline
+Dependency graph verified
+K lock --offline --locked
+Dependency graph verified
+K build /media/kylin/ASTERBUILD/k-work/candidate/tmpmh9wxhq3/k/apps/aster/main.k -o /media/kylin/ASTERBUILD/k-work/candidate/bin/aster --offline
+building the package ktui's C
+compiling the runtime for gcc 9.3.0
+built /media/kylin/ASTERBUILD/k-work/candidate/bin/aster
+K --version
+k v0.9.3 (runtime 2cc3ef25422c)
+K lock --locked --offline
+Dependency graph verified
+K lock --offline
+Dependency graph verified
+K lock --offline --locked
+Dependency graph verified
+K build /media/kylin/ASTERBUILD/k-work/candidate/bin/tmpuctvj7zt/k/apps/aster-acp/main.k -o /media/kylin/ASTERBUILD/k-work/candidate/bin/aster-acp --offline
+building the package aster_js's C
+compiling the runtime for gcc 9.3.0
+built /media/kylin/ASTERBUILD/k-work/candidate/bin/aster-acp
+/media/kylin/ASTERBUILD/k-work/candidate/bin

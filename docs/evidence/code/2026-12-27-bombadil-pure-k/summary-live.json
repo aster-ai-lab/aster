@@ -1,0 +1,174 @@
+{
+  "schema": "aster.k.bombadil.v1",
+  "build_id": "aster-cli-pair-v1:b06357f88ded78741e3bbee3bb2e09cbf810b2b6:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "5885a8cf26b5d967b42b059378c72556effce7c248babc2bb7eb43e27b25d3af",
+    "aster-acp": "d5c0d042583bd1126a0d74278680dc753b42af9f7f13b9923b9d3d50fad83fe2"
+  },
+  "bombadil": "032a89982290e4170f04ef723b8773d452eae7b18e00eeb7c7befb3a1209a837",
+  "version": "0.9.0",
+  "target": "darwin-arm64",
+  "manifest": "fd30cd5c949c57e8e144ae669abf44d49ba98bf2e362e9cb3062c0830d06b54d",
+  "input_sha256": "75f784c9797727c84e8bc0f5f9e85e0cdae18717a973491384a0b1e47f623cc1",
+  "runner": "0cbeca228aab6c1b88da5d95d377cf789055ba73fa5463726a124cad4946de80",
+  "release_eligible": false,
+  "reports": {
+    "cli": "183b6149f71445ab3952d8cefbf882fd900a5a46fc2d1d9d45880fc7b9708a82",
+    "recovery": "d0f1007b37bce62d4581f2b8977264b154f70fa8056fb68baf9f270cfd6c0aeb",
+    "slash": "e3f674976d42b7c8bd00e1cb35b753a3084bd25c226c14f5c688f8cb11e007f9",
+    "terminal": "bdd22b508bd4d9eaf221905342bf44b03c0cd6f5b1ee2988f6d5cb75722f6e48",
+    "backend": "c2ed83bae9c5eae367d9c126a74712ede7dbee95f55b887ac1c5e43031de553b",
+    "kimi": "0ce56d09c923c865d34e7f548dbf87e9d8fccec1a990e83a24c7195580531c35"
+  },
+  "cli": {
+    "rounds": 3,
+    "reproductions": 3,
+    "actions": 852,
+    "states": 858,
+    "replay": "4438a182464ed36cf9a3e9bd41fb3a6dee5b846adb5a9fe53ca2469bcff6572e",
+    "groups_per_round": {
+      "arg": 38,
+      "catalog": 8,
+      "diagnostic": 30,
+      "help": 21,
+      "search": 17,
+      "usage": 22,
+      "workflow": 6
+    }
+  },
+  "recovery": {
+    "rounds": 3,
+    "reproductions": 3,
+    "actions": 120,
+    "states": 126,
+    "replay": "6a79b425b70714c187ff3b27e0c1e9da97099d78f1b9c86fd08d4c49c47ef644",
+    "groups_per_round": {
+      "image": 2,
+      "invalid": 12,
+      "resume": 4,
+      "terminal": 1,
+      "titles": 1
+    }
+  },
+  "slash": {
+    "rounds": 3,
+    "reproductions": 3,
+    "local": [
+      "clear",
+      "exit",
+      "full",
+      "fullscreen",
+      "minimal",
+      "new",
+      "quit",
+      "session-info"
+    ],
+    "agent": [
+      "goal",
+      "mcp",
+      "tools"
+    ],
+    "rejected_names": 99,
+    "positive_actions": 66,
+    "rejection_actions": 594
+  },
+  "terminal": {
+    "rounds": 3,
+    "scenarios": [
+      "read-history",
+      "editor",
+      "resize",
+      "queue-edit",
+      "queue-order",
+      "interject",
+      "queue-send",
+      "cancel-retry",
+      "permission-allow",
+      "permission-deny",
+      "permission-reject",
+      "permission-session",
+      "scroll",
+      "queue-escape",
+      "queue-batch",
+      "suggestion",
+      "history-revert"
+    ],
+    "runs": 51,
+    "states": 10434,
+    "inputs": 300,
+    "streams": 105
+  },
+  "backend": {
+    "rounds": 3,
+    "reproductions": 3,
+    "actions": {
+      "acp": 102,
+      "tools": 174,
+      "effects": 156,
+      "catalog": 18,
+      "sdk": 54,
+      "sdk-checks": 282
+    },
+    "sdk_operations": 82,
+    "refusal_only": [
+      "session.git",
+      "session.web_search",
+      "session.tool:web_search",
+      "session.tool:web_fetch",
+      "session.tool:download"
+    ],
+    "replay_only": [
+      "agent_protocol.start",
+      "agent_protocol.recover"
+    ]
+  },
+  "kimi": {
+    "model": "kimi-03/k3.2-flash",
+    "verified_answers": 2,
+    "streams": 3,
+    "auxiliary": [
+      {
+        "status": 400,
+        "tools": 1,
+        "sent_finish": false,
+        "sent_usage": false,
+        "disconnected": false
+      },
+      {
+        "status": 200,
+        "tools": 0,
+        "sent_finish": true,
+        "sent_usage": true,
+        "disconnected": false
+      },
+      {
+        "status": 200,
+        "tools": 0,
+        "sent_finish": true,
+        "sent_usage": true,
+        "disconnected": false
+      },
+      {
+        "status": 200,
+        "tools": 0,
+        "sent_finish": true,
+        "sent_usage": true,
+        "disconnected": false
+      },
+      {
+        "status": 200,
+        "tools": 0,
+        "sent_finish": true,
+        "sent_usage": true,
+        "disconnected": false
+      },
+      {
+        "status": 200,
+        "tools": 0,
+        "sent_finish": true,
+        "sent_usage": true,
+        "disconnected": false
+      }
+    ]
+  }
+}

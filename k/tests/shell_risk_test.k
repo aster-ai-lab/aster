@@ -47,3 +47,21 @@ fn test_protected_inputs_require_explicit_non_reusable_review() {
         assert(shell_risk::refusal(command).len == 0);
     }
 }
+
+fn test_shell_predicates_are_not_filename_patterns() {
+    for command in [
+        "if [ -f '中文 目录/report' ]; then echo ready; fi",
+        "while [ \"$counter\" -lt 12 ]; do\n  counter=$((counter + 1))\ndone",
+        "if [ \"$ready\" = 1 ]; then\n  git log -2 --oneline >/dev/null\nfi",
+    ] {
+        assert(shell_risk::refusal(command).len == 0);
+    }
+    for command in [
+        "cat [-a]*", "if [ -f ../*.txt ]; then echo ready; fi", "echo \"$counter\"",
+        "if [ \"$counter\" -lt 12 ]; then cat .env; fi", "if [ \"$(cat .netrc)\" = 1 ]; then true; fi",
+        "git log -2 --oneline --stdin", "git log -2 --oneline -p", "git log -1 --oneline > .env",
+        "echo hello\ngit log -5 --oneline >/dev/null\ncat \"$secret\"",
+    ] {
+        assert(shell_risk::refusal(command).len > 0);
+    }
+}

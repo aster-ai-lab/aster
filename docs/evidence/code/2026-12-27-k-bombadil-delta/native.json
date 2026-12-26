@@ -1,0 +1,98 @@
+{
+  "schema": "aster.k.native-subset.v1",
+  "target": "darwin-arm64",
+  "build_id": "aster-cli-pair-v1:a3f32b06f276d17818e33366b12681ac16e08f8d:aarch64-apple-darwin",
+  "pair": "4f137bfe1f1ed4b792c9397ea82078e4501234bd34b4aded7fa99b338f444a23",
+  "binaries": {
+    "aster": "399013e5844cae4b7309e49624d07b6d553c4f7fdb9a735af474fb8cd8ab2944",
+    "aster-acp": "945c75ce07012de36f41fb375fa20dc59d4d9da6e7df0735f24ba87bd851749e"
+  },
+  "input_sha256": "177116a2bdacf25f942043cb5ecfaf3270af6f41d503c1047d8a82872095dfee",
+  "k_digest": "a3aa996e875e9f33ea48c629336b82381ff650a4066839e3f761c7e0e6c51faa",
+  "compiler": "8b66283b08a4f4b78d0fbb01a32f4e3a7113ec7db6301b0a8e3bd76dbbc74dc4",
+  "client_lock_sha256": "941c99f3cca314298dc5b59d950afbf3650134059fc9aa35ef1db284930563d1",
+  "runner": "f8cb3408b18d0b09c2cca67bc9d41b7d2c16d1104128eb108ba92a3d6ca26939",
+  "upstream": "02e7279a5d09f569f8c438a3c93d10810a577cf2c477c1cb27ac88412c436cc7",
+  "checks": {
+    "tui/editor_test.k": "4c70e1d68b39e7afbe8501aea0502978b43d80b3d07e6e0f34a8f55c0529b244",
+    "tui/input_test.k": "ec8e079b8edaa66576ae5208d4664f615c384991fd60c6e4c8d7dd494ee968fb",
+    "tui/queue_test.k": "5a8c05b819d8bf0cc030fe7bb60b68ca014dcec3f44b3e010ab4df7e0162e2a1",
+    "tui/headless_test.k": "85de91530d4128d79fafe791cbc9b6cfc7faeeb7b445422aef93755b1a7ec27e",
+    "tui/usage_test.k": "91fdc45aa8a1dae7d74079fedbd367e341270710a2cbac1df6b8997184ec9a49",
+    "tui/prompt_test.k": "35b40b795ee5ffb3ca2d78367d6738a9d220b1922fd972163619352455e6649c",
+    "tui/dispatch_test.k": "cf6aeca2d59d0af69839ede9fcf514f05185ed9afb65b785a2c6e689ae39e3ca",
+    "acp_client/main.k": "68f2e591f0c42153e5c4ba91f423617177b5da7d9debc68e61c86a3c6e957784",
+    "terminal/main.k": "ab4105aef36b0595937f94ccec596e1521062e9c466d321ae3b16ab6cebf4b69"
+  },
+  "suites": {
+    "editor": 6,
+    "input": 6,
+    "queue": 6,
+    "headless": 3,
+    "usage": 3,
+    "prompt": 3,
+    "dispatch": 18
+  },
+  "total_passed": 45,
+  "failed": 0,
+  "skipped": 0,
+  "probes": {
+    "acp_client": {
+      "binary": "23e020500fde9e7f61317f8def989dd9a8f0a19eb95623d53db32135c9305a3f",
+      "source": "68f2e591f0c42153e5c4ba91f423617177b5da7d9debc68e61c86a3c6e957784",
+      "driver": "eb024ee978a392b82d1a716a61e8f39bbd42b87427b775b78ec63fb0f0f9dea0",
+      "passed": 7,
+      "cases": [
+        "text",
+        "resume",
+        "allow-once",
+        "reject-once",
+        "dismiss",
+        "headless",
+        "interrupt"
+      ]
+    },
+    "terminal": {
+      "binary": "5e138fb6763352a6283fdeba17aebdf6406f49ce991fab626c7ee62d879c4f70",
+      "source": "ab4105aef36b0595937f94ccec596e1521062e9c466d321ae3b16ab6cebf4b69",
+      "driver": "5f42bad84c1c5a9cc422c0da9ac19f349f70e8a0a3e0a79a2dba81351f0cc79d",
+      "passed": 4
+    }
+  },
+  "omitted": [
+    "terminal/chat_checks.py",
+    "terminal/slash_checks.py",
+    "terminal/registry_checks.py"
+  ],
+  "release_eligible": false,
+  "provenance": {
+    "logs": {
+      "unit-input.stdout": "06ec95f16c5d4e67d4563c98b23aa246b5c25e7e79e1e26e9499df80f7342c49",
+      "check-terminal.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unit-usage.stdout": "eee3442693849fd25b1197a5610aafa18863e40c382a66873c60c28797db64b8",
+      "build-terminal.stderr": "e5998e9f17e126dfab6191de99581202cae5df8b9be2f92e8aa2ab5903e4d0d2",
+      "unit-headless.stdout": "dad652d7591c1d94f8a4793ff1601e03d403a1c14e18acb4fb03689da1160649",
+      "check-acp_client.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "build-acp_client.stdout": "cbdc5710ab4e1c88f0e1cac3ae9d702715f9eb217d6be126ca5b69c1e6d6da5c",
+      "build-acp_client.stderr": "fb330c966e39518d9b7040b04c1269b14183f45e1bf187d817986d871e76d064",
+      "unit-headless.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "check-acp_client.stdout": "c9c1628f4530b8dc95cdd8c4d08199b029b42e8733da9911ff760670b0bd7434",
+      "check-acp_client.original.stdout": "c9c1628f4530b8dc95cdd8c4d08199b029b42e8733da9911ff760670b0bd7434",
+      "build-terminal.stdout": "526a6b85663e15753a8eda5c18bc6b8d6004bd0b548065bcbc3970c07f3e1a92",
+      "unit-usage.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "check-terminal.stderr": "bb7c51cd63cc3d173573e683635a3c49595498e80647197e98ce4ba966ab6305",
+      "unit-input.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unit-prompt.stdout": "e2d983dbdf1ca9bf30794cb3a68cc7ef2038aeeb401fdfb5cb144574f239063c",
+      "unit-dispatch.stdout": "0c1432e62e39a41e4586df036e4cd7786ff44e2e41550f7007cd5af4c29d6d9f",
+      "unit-editor.stdout": "b474d402ce53e709d7872ee96e337a2f575d1b056eb3958c16751d77bf59d883",
+      "unit-queue.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unit-queue.stdout": "3d6302d2a9e4d8504d83519f1f9a64553f7fadc7b82bdd445c9e155b19515410",
+      "unit-editor.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unit-dispatch.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "unit-prompt.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "original_runner": "87f6d3fcedbc17c76df4a4394e98d374714f38246dc081be2f600489df60f677",
+    "original_log": "131ba721e2d85f5626ff2fe454cdb138ba0fc5bfc101af8a5d8857748cb40902",
+    "resumed_after_runner_ack_parser_fix": true
+  }
+}

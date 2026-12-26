@@ -1,0 +1,52 @@
+dist_id=Kylin-Desktop-V10-SP1-2503-Release-20250430-X86_64-2025-04-17 19:00:06
+build.py: OK
+compiler-libc.deb: OK
+k_pty.py: OK
+python.tgz: OK
+revision: OK
+source.tgz: OK
+start.sh: OK
+verify.py: OK
+verify.sh: OK
+dist_id=Kylin-Desktop-V10-SP1-2503-Release-20250430-X86_64-2025-04-17 19:00:06
+Linux 5.4.18-142-generic x86_64
+glibc 2.31
+gcc (Kylin 9.3.0-10kylin5k0.5) 9.3.0
+999
+K --version
+k v0.9.3 (runtime 2cc3ef25422c)
+K lock --offline
+Dependency graph verified
+K lock --offline
+Dependency graph verified
+K lock --offline --locked
+Dependency graph verified
+K build /media/kylin/ASTERBUILD/k-work/candidate/tmpmh9wxhq3/k/apps/aster/main.k -o /media/kylin/ASTERBUILD/k-work/candidate/bin/aster --offline
+building the package ktui's C
+compiling the runtime for gcc 9.3.0
+built /media/kylin/ASTERBUILD/k-work/candidate/bin/aster
+K --version
+k v0.9.3 (runtime 2cc3ef25422c)
+K lock --locked --offline
+Dependency graph verified
+K lock --offline
+Dependency graph verified
+K lock --offline --locked
+Dependency graph verified
+K build /media/kylin/ASTERBUILD/k-work/candidate/bin/tmpuctvj7zt/k/apps/aster-acp/main.k -o /media/kylin/ASTERBUILD/k-work/candidate/bin/aster-acp --offline
+building the package aster_js's C
+compiling the runtime for gcc 9.3.0
+built /media/kylin/ASTERBUILD/k-work/candidate/bin/aster-acp
+/media/kylin/ASTERBUILD/k-work/candidate/bin
+PASS installed aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu
+PASS K ACP replay
+PASS plain
+PASS streaming-json
+PASS streaming-messages-json
+PASS yaml
+aster: OK
+aster-acp: OK
+install/bin/aster: glibc <= 2.31
+install/bin/aster-acp: glibc <= 2.31
+{"status": "PASS", "python": "3.12.16", "buildId": "aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu", "sha256": {"aster": "f117ffc897c7c605fe68f35051023fefb86956250e2384917daeb48a5c08cf63", "aster-acp": "91144eecd1f5a085dedb863a42aa145d1d6e497cee75b034dfa59c7eb4526587"}, "pty": "100x28", "pairedChild": true, "chineseInputs": 2, "chineseAnswers": 2, "model": "loopback", "contextVerified": true, "exitCommand": "/exit", "exitCode": 0, "restored": true}
+PASS Kylin native K pair

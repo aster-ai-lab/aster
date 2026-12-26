@@ -1,0 +1,67 @@
+{
+  "inputs": {
+    "domain": "catalog",
+    "k_sources": "a3aa996e875e9f33ea48c629336b82381ff650a4066839e3f761c7e0e6c51faa",
+    "compiler": "0.9.3",
+    "binary": "945c75ce07012de36f41fb375fa20dc59d4d9da6e7df0735f24ba87bd851749e",
+    "release_eligible": false,
+    "harness": {
+      "quality_external.py": "36984c84fba6e2b26c20b6a88fd99a7c15b0afd931a859d9e2f26bfcdf52112f",
+      "backend.ts": "f7d0eb0ff1cd1f565c35dc46e4f8e11308e95ee7fdaace883e4e591e017fe967",
+      "positive.py": "a0eff112e0844f7264d775f9e3b2ef4516e1536c7cf884299828d476edb6233a",
+      "quality.py": "315393bb930e28fb46be6da7391f4cd81067b7579d50ba603bae6afa77f5fd38",
+      "command_contracts.py": "db0cf28fd957e5fad3165ce5bef13ffe9e1e2c3dccb798ab90cd1cc81d2b3694",
+      "session_contracts.py": "4ebff6004c7c0d8795dd729024a38f48632c34b73a70b868344010e44842cf97",
+      "interrupted_followup.py": "a0be09e760e7c2a9f1954db9a1a5c78a727ed9ba8a1d772609f528dee6059810",
+      "bombadil.py": "d6d13ed839d83ee6abf0b08b3b10b9a34916ff1ee430bb221a3fad89d880b6db",
+      "sdk_live.py": "f224cec5ef9e7f13ea4499487604c736153e0fcf7390ab0a42c541444992efd3",
+      "sdk_schema.py": "18020e1e464fb8d65fe3bb61c1d818ff1b12d5cb308f5155471738ba7d9b54cc",
+      "live_features.py": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+      "tool_contracts.py": "734127e98b8f46897848334d75a6032ed4b570d8646884ed9733535aa1612fb3",
+      "yolo_replay.py": "b4661673ad8b92b4cd81e03a613a38e9994db65461c92de1a55cd7806d4a4ccb"
+    }
+  },
+  "actions": [
+    "base",
+    "desktop",
+    "computer"
+  ],
+  "runs": [
+    {
+      "test": {
+        "receipt": "166a78785ddb14d9f3fadca2d70eb56ab694750cd52b29c904d7f8adb35359bb",
+        "trace": "90cfedfb294624fe6e2258f80d3e45dcc62410bc75677c323756bfcd39034c9e",
+        "count": 3
+      },
+      "reproduce": {
+        "receipt": "166a78785ddb14d9f3fadca2d70eb56ab694750cd52b29c904d7f8adb35359bb",
+        "trace": "be79ce9983392541e952ec15c794a4b5c78462468fa88989657e47fe3715d5dc",
+        "count": 3
+      }
+    },
+    {
+      "test": {
+        "receipt": "5647b4046c66815be0c0dc71ada8256c87f31f407b513e3a5340dc0789cb8d98",
+        "trace": "88d7e4582e867968e848fcafa25fe39d449c71986ec89a12eb8edb23357012eb",
+        "count": 3
+      },
+      "reproduce": {
+        "receipt": "5647b4046c66815be0c0dc71ada8256c87f31f407b513e3a5340dc0789cb8d98",
+        "trace": "1d60ec892d52d86d257ed797c48fe59266835f33e5aa80ef8eff704e033260a4",
+        "count": 3
+      }
+    },
+    {
+      "test": {
+        "receipt": "5647b4046c66815be0c0dc71ada8256c87f31f407b513e3a5340dc0789cb8d98",
+        "trace": "39a10a4c14712289132eb60e3c0ea0eb3be606e87cf86dca9d8c796730189146",
+        "count": 3
+      },
+      "reproduce": {
+        "receipt": "5647b4046c66815be0c0dc71ada8256c87f31f407b513e3a5340dc0789cb8d98",
+        "trace": "b47444593bd12233e0228e443e7cf9835f7547b97465e955ab8cdb34cdd82f14",
+        "count": 3
+      }
+    }
+  ]
+}

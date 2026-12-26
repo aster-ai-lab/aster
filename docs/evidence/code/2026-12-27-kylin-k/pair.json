@@ -1,0 +1,30 @@
+{
+  "schema": "aster.k.tui-pair.v1",
+  "build_id": "aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu",
+  "target": "linux-x64",
+  "runtime": {
+    "runner": {
+      "host": "linux-x64",
+      "script": "edb965b85417ef454d839eb87cb7e0d062d1dbd87aa0e987988ad4fd6c076c2e",
+      "native": true
+    },
+    "probes": {
+      "aster": {
+        "build-id": "aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu",
+        "version": "aster 0.6.3 (7967a12b2d86)",
+        "help": "4f43cb76a241ac48ab43c7fdae711ace590ccc828c1cf6224c9ddf525e43986a"
+      },
+      "aster-acp": {
+        "build-id": "aster-cli-pair-v1:6cf23a1678ff3b2eaedff454d223fe002df498a9:x86_64-unknown-linux-gnu",
+        "version": "9.5.1",
+        "help": "eb7ee4e7f87e2d6c4807a01b07583ca6c0c8a667dc752f7779702f72829d635e"
+      }
+    }
+  },
+  "binaries": {
+    "aster": "f117ffc897c7c605fe68f35051023fefb86956250e2384917daeb48a5c08cf63",
+    "aster-acp": "91144eecd1f5a085dedb863a42aa145d1d6e497cee75b034dfa59c7eb4526587"
+  },
+  "input_sha256": "8263141118d64f99e5767e4a52aed2eb7ee6de2071a1f23302b50cf490d5b157",
+  "release_eligible": false
+}

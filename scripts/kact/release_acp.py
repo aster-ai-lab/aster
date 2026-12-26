@@ -30,13 +30,22 @@ def verify_binary(binary, info, target, digest):
 
 
 def release(platform, directory):
-    target = native_target(platform)
+    return build_archive(native_target(platform), directory, native=True)
+
+
+def build_archive(target, directory, *, native):
     directory.mkdir(parents=True)
     binary, info = build(directory, None if target == TARGET else target, standalone=True)
     sources, digest = source_identity()
     if info["sources"] != sources:
         raise ValueError("ACP source drift")
-    verify_binary(binary, info, target, digest)
+    if native:
+        verify_binary(binary, info, target, digest)
+    else:
+        checked_notice(binary)
+        stamp = f"aster-k-acp-v1:{digest}:{target}"
+        if not info["bundled_embedding"] or info["build_id"] != stamp or stamp.encode() not in binary.read_bytes():
+            raise ValueError("Invalid cross-built standalone identity")
     checksum = sha(binary)
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         staging = Path(temp)
@@ -46,11 +55,15 @@ def release(platform, directory):
         restored.chmod(0o700)
         if sha(restored) != checksum:
             raise ValueError("ACP archive content mismatch")
-        verify_binary(restored, info, target, digest)
-        if probe(restored, True)["sha256"] != checksum or source_identity()[0] != sources:
+        if native:
+            verify_binary(restored, info, target, digest)
+            if probe(restored, True)["sha256"] != checksum:
+                raise ValueError("ACP probe mismatch")
+        if source_identity()[0] != sources or sha(restored) != checksum:
             raise ValueError("ACP probe or source drift")
         archive.rename(directory / archive.name)
     print(info["build_id"], checksum, archive.name, sha(directory / archive.name))
+    return directory / archive.name
 
 
 if __name__ == "__main__":

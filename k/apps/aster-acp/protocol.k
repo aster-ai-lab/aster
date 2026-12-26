@@ -573,9 +573,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         }
         let ids = effects::unresolved(log);
         let clear = error.len == 0 && ids[..] == "[]" && !server.unattended;
-        var additional: u8[>..] = [];
-        var original: u8[>..] = [];
-        let resumable = clear && log.resumable && transcript::interrupted(log, additional, original);
+        let resumable = clear && transcript::can_resume(log);
         format(result, "\"_meta\":{\"interruptedTurnUnresolvedTool\":", ids[..] != "[]" || error.len > 0,
             ",\"interruptedTurnResumable\":", resumable,
             ",\"activeGoalResumable\":", clear && active_goal && (!log.resumable || resumable),

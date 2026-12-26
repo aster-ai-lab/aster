@@ -1,0 +1,177 @@
+{
+  "writer": "d18da2268d82ca7b735caf733f277f31ad4cfdabb76d2aeffb61b3bdc1c2db9f",
+  "reader": "d18da2268d82ca7b735caf733f277f31ad4cfdabb76d2aeffb61b3bdc1c2db9f",
+  "suite": "037b957dac14bb53ded72a531114e16c122004c42b41fe768651e654c1ca481b",
+  "results": [
+    {
+      "name": "other_workspace",
+      "elapsed_ns": 261500,
+      "ok": true
+    },
+    {
+      "name": "wrong_policy",
+      "elapsed_ns": 368083,
+      "ok": true
+    },
+    {
+      "name": "false_achievement",
+      "elapsed_ns": 468708,
+      "ok": true
+    },
+    {
+      "name": "future_scope",
+      "elapsed_ns": 716084,
+      "ok": true
+    },
+    {
+      "name": "claim_progress",
+      "elapsed_ns": 533958,
+      "ok": true
+    },
+    {
+      "name": "duplicate_scope",
+      "elapsed_ns": 590667,
+      "ok": true
+    },
+    {
+      "name": "empty_criteria",
+      "elapsed_ns": 574125,
+      "ok": true
+    },
+    {
+      "name": "invalid_creation_revision",
+      "elapsed_ns": 519083,
+      "ok": true
+    },
+    {
+      "name": "create",
+      "elapsed_ns": 9562958,
+      "ok": true
+    },
+    {
+      "name": "create_idempotent",
+      "elapsed_ns": 1429209,
+      "ok": true
+    },
+    {
+      "name": "conflicting_operation",
+      "elapsed_ns": 3588666,
+      "ok": true
+    },
+    {
+      "name": "duplicate_id",
+      "elapsed_ns": 1128042,
+      "ok": true
+    },
+    {
+      "name": "unknown_dependency",
+      "elapsed_ns": 1345583,
+      "ok": true
+    },
+    {
+      "name": "cycle",
+      "elapsed_ns": 1120833,
+      "ok": true
+    },
+    {
+      "name": "self_dependency",
+      "elapsed_ns": 958166,
+      "ok": true
+    },
+    {
+      "name": "duplicate_dependency",
+      "elapsed_ns": 839250,
+      "ok": true
+    },
+    {
+      "name": "unknown_field",
+      "elapsed_ns": 1012042,
+      "ok": true
+    },
+    {
+      "name": "missing_step_criterion",
+      "elapsed_ns": 1089000,
+      "ok": true
+    },
+    {
+      "name": "propose",
+      "elapsed_ns": 4987041,
+      "ok": true
+    },
+    {
+      "name": "proposal_idempotent",
+      "elapsed_ns": 905584,
+      "ok": true
+    },
+    {
+      "name": "wrong_proposal",
+      "elapsed_ns": 2869500,
+      "ok": true
+    },
+    {
+      "name": "accept",
+      "elapsed_ns": 5198583,
+      "ok": true
+    },
+    {
+      "name": "stale_pause",
+      "elapsed_ns": 988042,
+      "ok": true
+    },
+    {
+      "name": "pause",
+      "elapsed_ns": 6333334,
+      "ok": true
+    },
+    {
+      "name": "prior_operation_idempotent",
+      "elapsed_ns": 1863583,
+      "ok": true
+    },
+    {
+      "name": "state_projection",
+      "elapsed_ns": 656500,
+      "ok": true
+    },
+    {
+      "name": "cross_load",
+      "elapsed_ns": 6448625,
+      "ok": true
+    },
+    {
+      "name": "cross_projection",
+      "elapsed_ns": 377916,
+      "ok": true
+    },
+    {
+      "name": "cross_resume",
+      "elapsed_ns": 3438833,
+      "ok": true
+    },
+    {
+      "name": "cross_cancel",
+      "elapsed_ns": 7824625,
+      "ok": true
+    },
+    {
+      "name": "terminal_state",
+      "elapsed_ns": 1666,
+      "ok": true
+    },
+    {
+      "name": "terminal_reject",
+      "elapsed_ns": 897500,
+      "ok": true
+    },
+    {
+      "name": "roundtrip_load",
+      "elapsed_ns": 1713459,
+      "ok": true
+    },
+    {
+      "name": "roundtrip_projection",
+      "elapsed_ns": 511958,
+      "ok": true
+    }
+  ]
+}

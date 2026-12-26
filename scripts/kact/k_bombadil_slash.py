@@ -1,0 +1,325 @@
+"""Drive the real K terminal with Bombadil external actions, then audit PTY and trace receipts."""
+import argparse
+import base64
+from contextlib import ExitStack
+import fcntl
+import hashlib
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+import replay
+from candidate import dump
+from k_bombadil_cli import engine
+from live_cli import require, stop_client, verify_child
+from quality import RUNS, check_trace
+from quality_external import emit
+from toolchain import ROOT, TARGET, sha
+
+DRIVER = Path(__file__).resolve()
+SPEC = ROOT / "tests/bombadil/k_slash.ts"
+REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
+BASE = ROOT / "target/k-bombadil-pure"
+LOCAL = ["clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+ACP = {"goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan"}
+ENTER, LEAVE, FRAME = b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?2026l"
+REFUSAL = b"Unsupported command in this TUI. Nothing was sent."
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def inventory():
+    entries = read(REGISTRY)["slash"]
+    names = [name for item in entries for name in [item["name"], *item["aliases"]]]
+    require(len(names) == len(set(names)) == 107 and set(LOCAL) <= set(names)
+            and not set(names).intersection(ACP), "review changed slash inventory")
+    return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL)))
+
+
+def manifest(pair):
+    info = read(pair.parent / "pair.json")
+    hashes = {name: sha(pair / name) for name in ("aster", "aster-acp")}
+    require(info["schema"] == "aster.k.tui-pair.v1" and info["target"] == TARGET
+            and info["binaries"] == hashes and info["input_sha256"] == sha(pair.parent / "cli-input.json"),
+            "unmatched pure K pair")
+    require(all(info["runtime"]["probes"][name]["build-id"] == info["build_id"] for name in hashes),
+            "pair build identity mismatch")
+    return dict(schema="aster.k.bombadil-slash.v1", target=TARGET, binaries=hashes,
+                pair=sha(pair.parent / "pair.json"), build_id=info["build_id"], bombadil=sha(engine()),
+                driver=sha(DRIVER), spec=sha(SPEC), registry=sha(REGISTRY), inventory=inventory(),
+                agent_queries=["/goal status", "/mcp", "/tools"],
+                release_eligible=False)
+
+
+class Terminal:
+    def __init__(self, stack, pair, home):
+        self.work = home / "worktree"
+        self.work.mkdir(parents=True)
+        self.model = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), replay.Model))
+        self.model.requests = []
+        threading.Thread(target=self.model.serve_forever, args=(0.02,), daemon=True).start()
+        stack.callback(self.model.shutdown)
+        self.env = replay.test_environment(home, self.model.server_port)
+        self.env.update(TERM="xterm-256color", LANG="en_US.UTF-8", GIT_CEILING_DIRECTORIES=str(home))
+        self.pair = pair
+        self.master, self.slave = os.openpty()
+        stack.callback(os.close, self.master)
+        stack.callback(os.close, self.slave)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 135, 0, 0))
+        self.attrs = termios.tcgetattr(self.slave)
+        self.proc = None
+        stack.callback(self.close)
+
+    def close(self):
+        if self.proc is not None:
+            stop_client(self.proc)
+            self.proc = None
+
+    def sessions(self):
+        return {read(p)["info"]["id"] for p in (self.work.parent / ".aster/sessions").glob("*/*/summary.json")}
+
+    def turn(self, keys, *markers):
+        if keys:
+            os.write(self.master, keys)
+        data = bytearray()
+        end = time.monotonic() + 40
+        while True:
+            if all(marker in data for marker in markers):
+                return bytes(data)
+            if len(data) > 4096 * 1024 or time.monotonic() >= end:
+                raise AssertionError(f"{keys!r} missing {markers!r} from {data[-300:]!r}")
+            if select.select([self.master], [], [], 0.1)[0]:
+                data.extend(os.read(self.master, 65536))
+            elif self.proc.poll() is not None:
+                raise AssertionError(f"unexpected terminal exit {self.proc.returncode}: {data[-300:]!r}")
+
+    def start(self, resume=""):
+        before = self.sessions()
+        argv = [self.pair / "aster", "--fullscreen"]
+        if resume:
+            argv.extend(["--resume", resume])
+        self.proc = subprocess.Popen(argv, cwd=self.work, env=self.env, start_new_session=True,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        data = self.turn(b"", ENTER, b"mock/gpt", FRAME)
+        require(verify_child(self.proc.pid, self.pair / "aster-acp"), "unmatched ACP child")
+        if not resume:
+            self.sid, = self.sessions() - before
+        return data
+
+
+def exercise(name, io, row):
+    # The auditor replays each distinct PTY write and checks the bytes received
+    # after it. A stale rejection cannot stand in for the next command's draft.
+    def command(text, *markers):
+        io(text.encode(), text.encode())
+        return io(b"\r", *markers)
+
+    def minimal():
+        command("/minimal", LEAVE, b"\x1b[6n")
+        io(b"\x1b[1;1R", b"Ctrl+C")
+
+    if name in ("exit", "quit"):
+        command("/" + name, LEAVE)
+        require(row["clean_exit"], "terminal settings not restored")
+    elif name in ("full", "fullscreen", "minimal"):
+        minimal()
+        command("/" + ("fullscreen" if name == "minimal" else name), ENTER, b"mock/gpt", FRAME)
+    elif name == "help":
+        command("/help", b"Commands", b"/session-info", b"/minimal", b"Tab shortcuts", FRAME)
+        # The synchronized repaint reuses the previous footer prefix "Tab ".
+        io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
+        io(b"\x1b", b"mock/gpt", FRAME)
+    elif name == "session-info":
+        command("/session-info", b"Session Info", row["session"].encode(), b"mock/gpt", b"close", FRAME)
+        io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in ("new", "clear"):
+        marker = "history-" + name
+        command(marker, replay.CHUNKS[0].encode(), b"Add a", b"follow-up")
+        command("/" + name, LEAVE, ENTER, b"mock/gpt", FRAME)
+        require(row["fresh"] != row["session"] and row["preserved"], "history lost")
+        command("/session-info", b"Session Info", row["fresh"].encode(), b"close", FRAME)
+        io(b"\x1b", b"mock/gpt", FRAME)
+        io(b"/exit\r", LEAVE)
+        io(b"", ENTER, marker.encode(), replay.CHUNKS[0].encode(), FRAME)
+    elif name in ACP:
+        text = "/goal status" if name == "goal" else "/" + name
+        command(text, ACP[name].encode(), b"Add a", b"follow-up")
+    else:
+        command("/" + name, REFUSAL, FRAME)
+
+
+def measure(term, name):
+    if term.proc is None:
+        term.start()
+    row = dict(name=name, session=term.sid, events=[])
+    original = term.sessions()
+    require(term.sid in original, "current session missing")
+    requests = len(term.model.requests)
+
+    def io(keys, *markers):
+        if not keys:
+            data = term.start(term.sid)
+            require(all(m in data for m in markers), "missed resumed transcript")
+        else:
+            data = term.turn(keys, *markers)
+        if LEAVE in markers and ENTER in markers:
+            current = term.sessions()
+            row["fresh"], = current - original
+            row["preserved"] = original < current
+            require(verify_child(term.proc.pid, term.pair / "aster-acp"), "unmatched new session ACP")
+        if markers == (LEAVE,):
+            row["clean_exit"] = term.proc.wait(timeout=10) == 0 and termios.tcgetattr(term.slave) == term.attrs
+            term.close()
+        row["events"].append([keys.decode(), base64.b64encode(data).decode()])
+
+    exercise(name, io, row)
+    calls = term.model.requests[requests:]
+    row["requests"] = len(calls)
+    row["prompts"] = [c["messages"][-1]["content"] for c in calls if c.get("stream")]
+    return row
+
+
+def verify(row, name):
+    require(row["name"] == name and row["session"], "invalid command receipt")
+    events = list(row["events"])
+
+    def replay_event(keys, *markers):
+        sent, data = events.pop(0)
+        response = base64.b64decode(data, validate=True)
+        require(sent.encode() == keys and all(m in response for m in markers), "bad PTY observation: " + name)
+
+    exercise(name, replay_event, row)
+    require(not events, "unexpected PTY events")
+    if name in ("clear", "new"):
+        require(row["clean_exit"] and row["requests"] >= 1 and row["prompts"] == ["history-" + name],
+                "lost ordinary prompt")
+    else:
+        require(row["requests"] == 0 and not row["prompts"], "slash reached model: " + name)
+
+
+def outcome(name):
+    return "local" if name in LOCAL else "agent" if name in ACP else "rejected"
+
+
+def drive(pair, path, actions):
+    emit(type="initialized", name="aster-k-slash", protocol=0, stall_timeout_ms=150000)
+    with ExitStack() as stack, path.open("x", encoding="utf-8") as log:
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        terminals = {}
+        remaining, passed = list(actions), []
+        digest = None
+        while True:
+            emit(type="state", state=dict(remaining=remaining, passed=passed, total=len(actions), receipt=digest,
+                                          outcome=outcome(passed[-1]) if passed else None))
+            event = json.loads(input())
+            if event["type"] == "terminate":
+                require(not remaining, "premature termination")
+                return
+            name = event["action"]
+            require(event["type"] == "apply_action" and name in remaining, "invalid action")
+            group = "accepted" if name in LOCAL or name in ACP else "rejected"
+            if group not in terminals:
+                terminals[group] = Terminal(stack, pair, root / group)
+            row = measure(terminals[group], name)
+            verify(row, name)
+            line = json.dumps(row)
+            digest = hashlib.sha256(line.encode()).hexdigest()
+            print(line, file=log, flush=True)
+            remaining.remove(name)
+            passed.append(name)
+            if not remaining:
+                # Complete PTY teardown before Bombadil starts its short shutdown timer.
+                for term in terminals.values():
+                    if term.proc is not None:
+                        term.turn(b"/exit\r", LEAVE)
+                        require(term.proc.wait(timeout=10) == 0, "final exit failed")
+                require(not terminals["rejected"].model.requests, "rejected command reached model")
+                stack.close()
+
+
+def trial(pair, out, name, actions, audit, original=None):
+    trace, receipt = out / f"{name}.trace", out / f"{name}.jsonl"
+    if not audit:
+        cmd = [engine(), "external", "test", "--specification", SPEC, "--time-limit", "10m",
+               "--exit-on-violation", "--output-path", trace]
+        if original:
+            cmd.extend(["--reproduce", original])
+        cmd.extend(["--", sys.executable, "-B", DRIVER, "--pair", pair, "--drive", receipt])
+        with (out / f"{name}.log").open("xb") as log:
+            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=660)
+    lines = receipt.read_bytes().splitlines()
+    rows = [json.loads(line) for line in lines]
+    order = [row["name"] for row in rows]
+    require(sorted(order) == actions, "incomplete action set")
+    decoded = subprocess.run([engine(), "trace", "--json", trace], capture_output=True, check=True, timeout=30,
+                             env=dict(os.environ, RUST_LOG="warn"))
+    require(not decoded.stderr, "trace decoding error")
+    records = [json.loads(line) for line in decoded.stdout.splitlines()]
+    for i, record in enumerate(records):
+        state = record["metadata"]["state"]
+        digest = hashlib.sha256(lines[i - 1]).hexdigest() if i else None
+        status = outcome(order[i - 1]) if i else None
+        require(state.pop("receipt") == digest and state.pop("outcome") == status, "trace receipt mismatch")
+    check_trace(records, actions, order)
+    for row in rows:
+        verify(row, row["name"])
+    print("audit" if audit else "run", name, len(order), flush=True)
+    return dict(trace=sha(trace), receipt=sha(receipt), order=order)
+
+
+def run(pair, out, audit):
+    report = manifest(pair)
+    actions = sorted(sum(report["inventory"].values(), []))
+    report["runs"] = []
+    for n in range(RUNS):
+        test = trial(pair, out, str(n), actions, audit)
+        again = trial(pair, out, f"{n}-reproduced", actions, audit, out / f"{n}.trace")
+        require(test["order"] == again["order"], "reproduction order changed")
+        report["runs"].append(dict(test=test, reproduced=again))
+    require(len({tuple(r["test"]["order"]) for r in report["runs"]}) == RUNS, "duplicate action order")
+    require(manifest(pair) == {k: v for k, v in report.items() if k != "runs"}, "input drift")
+    if audit:
+        require(report == read(out / "report.json"), "slash report changed")
+    else:
+        dump(out / "report.json", report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pair", type=Path, default=BASE / "candidate/bin")
+    parser.add_argument("--out", type=Path, default=BASE / "slash")
+    parser.add_argument("--audit", action="store_true")
+    parser.add_argument("--drive", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    pair = args.pair.resolve(strict=True)
+    if args.drive:
+        drive(pair, args.drive, sorted(sum(inventory().values(), [])))
+        return
+    out = args.out.resolve()
+    if not args.audit:
+        out.mkdir(parents=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        os.environ.clear()
+        os.environ.update(HOME=tmp, USERPROFILE=tmp, TMPDIR=tmp, LANG="en_US.UTF-8",
+                          PATH="/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1", GIT_CEILING_DIRECTORIES=tmp)
+        tempfile.tempdir = tmp
+        os.chdir(tmp)
+        if not args.audit:
+            run(pair, out, False)
+        run(pair, out, True)
+    print("PASS K TUI slash audit", out, {k:len(v) for k,v in inventory().items()})
+
+
+if __name__ == "__main__":
+    main()

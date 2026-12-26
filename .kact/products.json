@@ -1,11 +1,12 @@
 {
   "repository": "aster-ai-lab/aster",
-  "kact": "0.6.0",
+  "kact": "0.7.2",
   "zig": "0.17.1",
-  "klang": "0.9.2",
+  "klang": "0.9.3",
+  "klang-rc": "1.0.1-rc.1",
   "klang-runtime": {
-    "url": "https://codeload.github.com/kense-labs/klang/tar.gz/refs/tags/v0.9.2",
-    "sha256": "a0c8d2d22d342e419d1db19295fddb7e1f15bacd86ec84e9badfaf461a3578b1",
+    "url": "https://codeload.github.com/kense-labs/klang/tar.gz/refs/tags/v0.9.3",
+    "sha256": "26c32b605609a6976f0dc904ab6ed9aa590ceb3a5b6ea615ae5317fa5749f112",
     "patch": "scripts/kact/klang/0001-static-openssl.patch",
     "patch_sha256": "1d8ee84e84ad7d58292e96899eda238155157f002d5bcf92603237339d9ab815",
     "runtime_os_sha256": "9a70f566b6ddab470df942d8994203484d18364710b1753845d719c45da205cf",

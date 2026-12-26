@@ -1,0 +1,59 @@
+{
+  "schema": "aster.k.bombadil.long.v1",
+  "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "bd9066b3d13c2234d9ba173c4b915f411fe806313d54fa2a3bcc627f1faa975d",
+    "aster-acp": "687e636eb80276f57d840ebe90b5f57ebf87486984f7a4dac5cd18f34280410a"
+  },
+  "runner": "6562b7210f51d0ebb43b5796b6b52b938bc32926ddba8db040ba3f95752e79d4",
+  "engine": "032a89982290e4170f04ef723b8773d452eae7b18e00eeb7c7befb3a1209a837",
+  "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "receipt": "cc8a8954bf687c08b627b0a39e1ab09d143d11c8066ecc859dfe6f372a7a48fc",
+  "model": "kimi-03/k3.2-flash",
+  "live": true,
+  "turns": 12,
+  "restarts": 2,
+  "reads": 3,
+  "final_sha256": "6733f7e396de1558baba35ead0b964026000f7adec7cac783bd2ce20510ee62b",
+  "phases": [
+    {
+      "through_turn": 4,
+      "resumed": false,
+      "states": 1008,
+      "elapsed": 37.327,
+      "journal": "b3ba0665c5858da117ddaa655514483e296e98651b0c88c3ddf76751d570bf5d",
+      "sequence": 17,
+      "trace": "f29859843590613b019af380eaae54a15d33db82739647db7274b93391cf2f94",
+      "spec": "037776d956aaed3f888d440cf6fc5f12883092e25ed466dd86c90e0308a42793"
+    },
+    {
+      "through_turn": 8,
+      "resumed": true,
+      "states": 1018,
+      "elapsed": 37.973,
+      "journal": "0a0d88a9b35552dca2422c86b696fb97fc0ae3232c171d045a3b2f8a339aab0e",
+      "sequence": 32,
+      "trace": "c2d7cf5496a28f9280b46c45bb392cfd8a03937c03c88e598ebe4b52077caa46",
+      "spec": "04d3d2dcbe9713d17be4bb86b6f87e5e3130a160eed426a888db3f37eb7732aa"
+    },
+    {
+      "through_turn": 12,
+      "resumed": true,
+      "states": 1034,
+      "elapsed": 38.624,
+      "journal": "4b9ccc00c484f1b293d3b14c17231a5938bc154e366829d4f8491fcfc929036e",
+      "sequence": 47,
+      "trace": "e55ae4bb4e1a29bd5bf54cd0f495095329910fec3a2498a131e14658d6607c01",
+      "spec": "9de08325fc063c78d9f05c25087a2676ef42011e0ccb30556b6d86284692e9dd"
+    }
+  ],
+  "states": 3060,
+  "seconds": 113.924,
+  "release_eligible": false,
+  "requests": 40,
+  "streams": 15,
+  "auxiliary": 25,
+  "all_http_200": true,
+  "input_tokens": 90066,
+  "output_tokens": 15756
+}

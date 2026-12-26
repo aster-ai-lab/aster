@@ -9,9 +9,8 @@ import crypto;
 import time;
 import text.unicode;
 import .value;
-import .store;
-import .config;
-import .turn;
+import .store_files;
+import .config_paths;
 
 const SCHEMA = "aster.code.session-catalog.v1";
 const MAX_LOG = 16777216;
@@ -342,10 +341,4 @@ fn list(root: const u8[:], workspace: const u8[:], query: const Query&, result: 
         ",\"unclassifiedPageEntries\":", unclassified, ",\"headlessPolicy\":\"", query.headless[..],
         "\",\"kindFacets\":", query.facets[..], "}}}");
     return true;
-}
-
-thread_fn lookup(id: u8[], workspace: u8[], state: u8[], query: Query) {
-    var out: u8[>..] = [];
-    let ok = list(state, workspace, query, out);
-    agent::post(agent::Event { kind: agent::CATALOG_RESULT, owner: if ok { 1 } else { 0 }, key: id[..], data: out[..], .. });
 }

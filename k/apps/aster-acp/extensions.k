@@ -63,6 +63,18 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
     if !commands::local(command) || command == "/goal" { return false; }
     if command == "/help" { reply_local(s, id, "Use /help to see available commands."); }
     else if command == "/tools" { reply_local(s, id, commands::listing(commands::tools_list(s.mode, remote, s.host), false)); }
+    else if arg.len == 0 && (command == "/flush" || command == "/dream") {
+        // Retention commits each extraction independently. Never acknowledge a
+        // completed flush while this session still owns an extraction ticket.
+        for slot in server.extraction {
+            if slot.thread >= 0 && slot.session[..] == s.id[..] {
+                reply_local(s, id, "Memory extraction is in progress. Check /tasks before trying again.");
+                return true;
+            }
+        }
+        if command == "/flush" { reply_local(s, id, "No pending memory writes."); }
+        else { reply_local(s, id, "No pending memory observations to consolidate."); }
+    }
     else if command == "/memory" {
         var out: u8[>..] = [];
         if memory_command(s, cat, arg, out) { reply_local(s, id, out); }

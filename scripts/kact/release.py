@@ -8,7 +8,8 @@ from pathlib import Path
 
 from toolchain import ROOT, SPEC, sha
 
-SUFFIX = {"darwin-arm64": "macos", "win32-x64": "windows", "linux-x64": "linux",
+SUFFIX = {"darwin-x64": "macos-x64", "win32-arm64": "windows-arm64",
+          "darwin-arm64": "macos", "win32-x64": "windows", "linux-x64": "linux",
           "linux-arm64": "linux-arm64", "linux-x64-musl": "linux-musl",
           "linux-arm64-musl": "linux-musl-arm64", "kylin-x64": "kylin-x86_64"}
 

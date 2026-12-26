@@ -1,0 +1,61 @@
+app,group,case,K,K elapsed seconds,Rust control,K after navigation,note
+desktop,models,reject-402,FAILED,23.1,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-403,FAILED,22.6,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-400,FAILED,23.33,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-401,FAILED,21.62,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-404,FAILED,21.16,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-413,FAILED,21.73,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-422,FAILED,21.26,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-429,FAILED,21.87,ok,ok,追加时 Send 按钮不可用
+desktop,models,reject-503,FAILED,21.83,ok,ok,追加时 Send 按钮不可用
+desktop,models,transient-429,FAILED,21.25,ok,—,限流后暂停
+desktop,models,transient-503,ok,2.2,ok,—,
+desktop,models,single-retry,ok,2.32,ok,—,
+desktop,models,notice-empty,ok,1.95,ok,—,
+desktop,models,notice-diagnostic,ok,1.91,ok,—,
+desktop,models,notice-protocol,ok,1.88,ok,—,
+desktop,models,queue-control,ok,2.46,ok,—,
+desktop,models,queue-revoke,ok,2.71,ok,—,
+desktop,models,branches,ok,6.34,ok,—,
+work,models,reject-402,FAILED,21.17,ok,ok,追加时 Send 按钮不可用
+work,models,reject-403,FAILED,21.02,ok,ok,追加时 Send 按钮不可用
+work,models,reject-400,FAILED,21.11,ok,ok,追加时 Send 按钮不可用
+work,models,reject-401,FAILED,21.46,ok,ok,追加时 Send 按钮不可用
+work,models,reject-404,FAILED,21.89,ok,ok,追加时 Send 按钮不可用
+work,models,reject-413,FAILED,21.32,ok,ok,追加时 Send 按钮不可用
+work,models,reject-422,FAILED,21.06,ok,ok,追加时 Send 按钮不可用
+work,models,reject-429,FAILED,21.15,ok,ok,追加时 Send 按钮不可用
+work,models,reject-503,FAILED,21.07,ok,ok,追加时 Send 按钮不可用
+work,models,transient-429,FAILED,21.08,ok,—,限流后暂停
+work,models,transient-503,ok,1.32,ok,—,
+work,models,single-retry,ok,1.7,ok,—,
+work,models,notice-empty,ok,1.87,ok,—,
+work,models,notice-diagnostic,ok,1.9,ok,—,
+work,models,notice-protocol,ok,1.76,ok,—,
+work,models,queue-control,ok,2.2,ok,—,
+work,models,queue-revoke,ok,2.49,ok,—,
+work,models,branches,ok,5.68,ok,—,
+desktop,office,document,FAILED,3.44,ok,—,工具回执 ID 与网关 ID 不一致
+desktop,office,batch,FAILED,2.37,ok,—,工具回执 ID 与网关 ID 不一致
+desktop,office,links,FAILED,2.53,ok,—,工具回执 ID 与网关 ID 不一致
+desktop,office,tools,FAILED,2.0,ok,—,工具回执 ID 与网关 ID 不一致
+work,office,document,FAILED,2.67,ok,—,工具回执 ID 与网关 ID 不一致
+work,office,batch,FAILED,1.62,ok,—,工具回执 ID 与网关 ID 不一致
+work,office,links,FAILED,1.66,ok,—,工具回执 ID 与网关 ID 不一致
+work,office,tools,FAILED,2.64,ok,—,工具回执 ID 与网关 ID 不一致
+desktop,interaction,forms,FAILED,3.23,ok,—,表单纠错提示契约不符
+desktop,interaction,mcp,ok,3.27,ok,—,K 确认一次，Rust 按原脚本执行
+desktop,interaction,interaction,ok,13.96,ok,—,
+desktop,interaction,service,ok,3.0,ok,—,
+desktop,interaction,queue,ok,13.64,ok,—,
+work,interaction,forms,FAILED,2.2,ok,—,表单纠错提示契约不符
+work,interaction,mcp,ok,5.99,ok,—,K 确认一次，Rust 按原脚本执行
+work,interaction,interaction,ok,16.57,ok,—,
+work,interaction,service,ok,1.07,ok,—,
+work,interaction,queue,ok,13.18,ok,—,
+desktop,native,idle,ok,,—,—,macOS AX
+desktop,native,waiting,ok,,—,—,macOS AX
+desktop,native,running,ok,,—,—,macOS AX
+work,native,idle,ok,,—,—,macOS AX
+work,native,waiting,ok,,—,—,macOS AX
+work,native,running,ok,,—,—,macOS AX

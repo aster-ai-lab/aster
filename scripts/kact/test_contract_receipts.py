@@ -14,7 +14,7 @@ class ContractReceipts(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.d = Path(tmp.name)/"copy"
-        source = Path(__file__).resolve().parents[2]/"docs/evidence/code/2026-12-25-k-backend-promotion/replay-sessions"
+        source = Path(__file__).resolve().parents[2]/"docs/evidence/code/2026-12-26-k-enterprise-quality/replay/replay-sessions"
         shutil.copytree(source, self.d)
 
     def test_verified(self):

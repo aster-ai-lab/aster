@@ -592,7 +592,9 @@ fn prepare(run: const agent::Run&, log: effects::Journal&, text: const u8[:], to
     if !command && (!exists || status != "active") { return ORDINARY; }
     if command && (arg == "pause" || arg == "resume" || arg == "clear") && !exists { return respond(run, "No goal is set."); }
     if status == "completed" || status == "cancelled" {
-        if command && arg == "clear" { return say_status(run, progress); }
+        if command && (arg == "clear" || (arg == "resume" && status == "completed")) {
+            return say_status(run, progress);
+        }
         return refuse(run, "goal_refused", "goal.condition_unsupported", "This goal has ended. Use /new to start another goal.");
     }
     if command && arg == "clear" {

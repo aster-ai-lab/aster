@@ -8,6 +8,7 @@ import .store;
 import .config;
 import .carry;
 import .effect_log;
+import .policy;
 import .history_seed;
 
 fn message(history: u8[>..]&, role: const u8[:], text: const u8[:]) {
@@ -46,8 +47,27 @@ fn tool_messages(history: u8[>..]&, item: json::Node?) -> bool {
 
 // A restart continues from observations already recorded by the first owner.
 // No user message, tool execution, or receipt is repeated by this projection.
-fn interrupted(journal: const effects::Journal&, history: u8[>..]&, prompt: u8[>..]&) -> bool {
-    if !journal.resumable || journal.owner == 0 { return false; }
+fn interrupted(journal: const effects::Journal&, history: u8[>..]&, prompt: u8[>..]&, after: i64) -> bool {
+    if journal.owner == 0 { return false; }
+    var suffix: u8[>..] = [];
+    if !project_interruption(journal, suffix, prompt, after, history[..]) { return false; }
+    if suffix.len > 0 {
+        if history.len + suffix.len + 1 > store::MAX_HISTORY - 16384 { return false; }
+        if history.len > 0 { history.push(','); }
+        history.append(suffix[..]);
+    }
+    return true;
+}
+
+// Status probes are read-only and must not acquire a run lease.
+fn can_resume(journal: const effects::Journal&) -> bool {
+    var suffix: u8[>..] = [];
+    var prompt: u8[>..] = [];
+    return project_interruption(journal, suffix, prompt, -1, "");
+}
+
+fn project_interruption(journal: const effects::Journal&, history: u8[>..]&, prompt: u8[>..]&, after: i64, snapshot: const u8[:]) -> bool {
+    if !journal.resumable { return false; }
     for intent in journal.pending { if intent.pending { return false; } }
     var raw: u8[>..] = [];
     var log = Log { .. };
@@ -56,23 +76,40 @@ fn interrupted(journal: const effects::Journal&, history: u8[>..]&, prompt: u8[>
         log.question || log.unfinished { return false; }
     var first = -1;
     for entry, i in log.rows {
-        if entry.kind[..] == "user" { first = i; }
+        // Keep the first unsaved request across consecutive interruptions.
+        // A persisted pause still needs its original prompt for explicit resume.
+        if entry.kind[..] == "user" && (after < 0 || first < 0 || log.rows[first].end <= after) { first = i; }
         if entry.kind[..] == "turn_complete" { first = -1; }
     }
     if first < 0 { return false; }
+    var at_user = false;
+    if log.rows[first].end <= after && first + 1 < log.rows.len && log.rows[first+1].end <= after {
+        // Cancellation snapshots roll context back to the user checkpoint
+        // while the log retains settled observations. A duplicate pause keeps both.
+        var table: json::Node[>..] = [];
+        var strings: u8[>..] = [];
+        let saved = str("[", snapshot, "]");
+        let messages, err = json::parse(saved, table, strings);
+        if err.len > 0 || !messages { return false; }
+        json::each(messages) { msg => at_user = value::text(msg, "role") == "user"; }
+    }
+    let cut = policy::recovery_cut(after, log.end, log.rows[first].end, at_user);
+    if cut == -2 { return false; }
     for i in first..log.rows.len {
         let row = log.rows[i];
+        let replay = policy::replay_after_cut(row.end, cut, log.end);
         let data = log.payloads[row.offset..row.offset+row.length];
         var table: json::Node[>..] = [];
         var strings: u8[>..] = [];
         let item, err = json::parse(data, table, strings);
         if err.len > 0 { return false; }
         if row.kind[..] == "user" {
+            prompt.clear();
             prompt.append(value::text(item, "text"));
             if trim(prompt[..]).len == 0 || starts_with(trim(prompt[..]), "/goal") { return false; }
-            message(history, "user", prompt);
+            if replay { message(history, "user", prompt); }
         } else if row.kind[..] == "tool" {
-            if !tool_messages(history, item) { return false; }
+            if replay && !tool_messages(history, item) { return false; }
         } else { return false; }
         if history.len > store::MAX_HISTORY - 16384 { return false; }
     }

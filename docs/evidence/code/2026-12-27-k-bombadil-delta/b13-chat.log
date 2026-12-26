@@ -1,0 +1,17 @@
+--fullscreen text passed
+--no-alt-screen text passed
+--minimal text passed
+--fullscreen native-cr passed
+--fullscreen native-crlf passed
+--fullscreen approve passed
+--fullscreen reject passed
+--fullscreen number passed
+--fullscreen number-deny passed
+--fullscreen dismiss passed
+--fullscreen cancel passed
+--fullscreen queue passed
+--fullscreen queue-many passed
+--fullscreen queue-now passed
+--fullscreen interject passed
+--fullscreen /quit passed
+--fullscreen /exit passed

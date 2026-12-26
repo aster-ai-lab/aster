@@ -1,5 +1,6 @@
 namespace store;
 import std;
+import .store_files;
 import os;
 import aster_os;
 import json;
@@ -10,19 +11,10 @@ import crypto;
 import .value;
 import .config;
 
-const MAX_HISTORY = 67108864;
-
 fn unique() -> u8[>..] {
     var id: u8[>..] = [];
     uuid::format(uuid::v4(), id);
     return id;
-}
-
-fn private_dir(dir: const u8[:]) -> bool {
-    let kind = stat_kind(dir, false);
-    if kind == 2 { return true; }
-    if kind != 0 || !make_dir(dir) || stat_kind(dir, false) != 2 { return false; }
-    return chmod(dir, 448);
 }
 
 fn day() -> u8[>..] {
@@ -41,27 +33,6 @@ fn valid_id(id: const u8[:]) -> bool {
     if id.len == 0 || id.len > 128 || id[..] == "." || id[..] == ".." { return false; }
     for c in id { if !ascii::is_alnum(c) && c != '-' && c != '_' && c != '.' { return false; } }
     return true;
-}
-
-fn read_bounded(file: const u8[:], cap: i64, out: u8[>..]&) -> bool {
-    let info, ok = os::lstat(file);
-    if !ok || info.kind != 1 || info.size < 0 || info.size > cap { return false; }
-    let fd = os_reader::open(file);
-    if fd == 0 { return false; }
-    defer os_reader::close(fd);
-    let start = out.len;
-    loop {
-        let n = os_reader::read(fd, out, min(65536, cap + 1 - (out.len - start)));
-        if n < 0 || out.len - start > cap { return false; }
-        if n == 0 { return true; }
-    }
-}
-
-fn write_private(file: const u8[:], data: const u8[:]) -> bool {
-    let kind = stat_kind(file, false);
-    if kind != 1 && kind != 0 { return false; }
-    if !write_file_atomic(file, data) { return false; }
-    return chmod(file, 384);
 }
 
 fn save(dir: const u8[:], id: const u8[:], model: const u8[:], history: const u8[:]) -> bool {
@@ -169,16 +140,6 @@ fn text_content(content: json::Node?) -> u8[>..] {
     return s;
 }
 
-fn product_home() -> u8[>..] {
-    var root: u8[>..] = [];
-    if env("ASTER_HOME", root) && root.len > 0 { return root; }
-    if env("GROK_HOME", root) && root.len > 0 { return root; }
-    let home = config::home();
-    if home.len > 0 { root.append(config::join_path(home, ".aster")); }
-    else { root.append(".aster"); }
-    return root;
-}
-
 fn snapshot_root(configured: const u8[:]) -> u8[>..] {
     if configured.len > 0 { return str(configured); }
     return config::join_path(product_home(), "session-store");
@@ -280,6 +241,11 @@ fn load_product(root: const u8[:], workspace: const u8[:], id: const u8[:], hist
 }
 
 fn load(root: const u8[:], dir: const u8[:], workspace: const u8[:], id: const u8[:], history: u8[>..]&, model: u8[>..]&, configured: const u8[:] = "") -> bool {
+    var offset = -1;
+    return load_bound(root, dir, workspace, id, history, model, configured, offset);
+}
+
+fn load_bound(root: const u8[:], dir: const u8[:], workspace: const u8[:], id: const u8[:], history: u8[>..]&, model: u8[>..]&, configured: const u8[:], offset: i64&) -> bool {
     if !valid_id(id) || !matches(dir, workspace, id) { return false; }
     let file = config::join_path(dir, "history.k.json");
     if stat_kind(file, false) == 0 { return load_product(root, workspace, id, history, model, configured); }
@@ -295,6 +261,7 @@ fn load(root: const u8[:], dir: const u8[:], workspace: const u8[:], id: const u
     if cut < facts.len && newer(facts[cut..]) && stat_kind(snapshot_path(snapshot_root(configured), id), false) != 0 {
         return load_product(root, workspace, id, history, model, configured);
     }
+    offset = cut;
     model.append(value::text(record, "model"));
     let messages = json::member(record, "messages");
     guard messages else { return false; }

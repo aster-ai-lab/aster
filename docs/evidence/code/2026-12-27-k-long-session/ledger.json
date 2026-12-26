@@ -1,0 +1,57 @@
+{
+  "schema": "aster.k.long-session.v1",
+  "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+  "target": "darwin-arm64",
+  "binaries": {
+    "aster": "bd9066b3d13c2234d9ba173c4b915f411fe806313d54fa2a3bcc627f1faa975d",
+    "aster-acp": "687e636eb80276f57d840ebe90b5f57ebf87486984f7a4dac5cd18f34280410a"
+  },
+  "runner": "7ab34ba7433f5a6a8bbd5507a1bc8473b10ae207f1b907163f53a449c0df1c15",
+  "live": false,
+  "elapsed_seconds": 5.858,
+  "evidence": "2eec83ed8f4efbd4976731eeffe3ab880daf508151125f8e19eb89981cd5d749",
+  "journal": {
+    "records": 332,
+    "users": 100,
+    "replies": 100,
+    "reads": 10,
+    "completed": 100,
+    "sha256": "8f23ec3fb54ac664f31c4e5e9062a33224934ae721449feaa391d8d33d9eef22"
+  },
+  "reloads": [
+    {
+      "turn": 25,
+      "interrupted": false,
+      "checkpoint": "3ce27df5a9611cccbe01f9ddb9cd704f54d038467068c653a98b09766d94855a"
+    },
+    {
+      "turn": 50,
+      "interrupted": false,
+      "checkpoint": "6c98af6ab330a9736f9d084b175a8a68bb9f6ae94cd481261367233121b6bff0"
+    },
+    {
+      "turn": 60,
+      "interrupted": true,
+      "checkpoint": "599944265d4468553d882b88b290f54968ea27bfab07a9838e146a0488753b41"
+    },
+    {
+      "turn": 75,
+      "interrupted": false,
+      "checkpoint": "4c99629bac14c5aea9729edff24ac4d76453339180294c98a851df750b38a878"
+    },
+    {
+      "turn": 100,
+      "interrupted": false,
+      "checkpoint": "8f23ec3fb54ac664f31c4e5e9062a33224934ae721449feaa391d8d33d9eef22"
+    }
+  ],
+  "interruption": {
+    "turn": 60,
+    "status": 400,
+    "resumed": true,
+    "repeated_reads": 0
+  },
+  "streaming_requests": 111,
+  "auxiliary": 0,
+  "balance": 4226709
+}

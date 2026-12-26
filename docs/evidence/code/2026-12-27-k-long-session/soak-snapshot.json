@@ -1,0 +1,13 @@
+{
+  "batches": 12671,
+  "actions": 101368,
+  "elapsed": 25517.383510540705,
+  "max_batch_ms": 220.06533341482282,
+  "peak_sampled_rss_kib": 5856,
+  "completed_24h": false,
+  "release_eligible": false,
+  "observed": "2026-12-27T03:09:11+08:00",
+  "live_model": false,
+  "max_gap_seconds": 2.2282101660966873,
+  "prefix_sha256": "44f8e30b7922cd8c9628675ba618481f2babbc3207d5bdc9b4a0a22a0b521bd2"
+}

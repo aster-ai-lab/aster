@@ -1,0 +1,6 @@
+Verified 336 inputs and pinned Linux K compiler
+archive f6c384c8204dd49245cdf0a18515e1aae14b4edd4a19e547db83dc5b8759366e 36456577 bytes 7 members
+aster x86_64 ['libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'libc.so.6'] max glibc 2.29
+aster-acp x86_64 ['libm.so.6', 'libpthread.so.0', 'libdl.so.2', 'libc.so.6'] max glibc 2.29
+rejected wrong binary digest Unexpected member bytes aster
+rejected wrong pair id Identity or checksum mismatch BUILD_ID

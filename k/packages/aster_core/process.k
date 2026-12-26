@@ -9,6 +9,7 @@ import .config;
 import .turn;
 import .render;
 import .value;
+import .policy;
 
 fn delta(owner: i64, call_id: const u8[:], bytes: const u8[:]) {
     if bytes.len == 0 || call_id.len == 0 || owner < 0 { return; }
@@ -56,18 +57,22 @@ fn run(argv: const u8[:], cwd: const u8[:], input: const u8[:], timeout: i64, li
     var last = 0;
     loop {
         let mask = owned_child::poll(child, input, 20);
-        if mask < 0 || sync::cancel_token_is_canceled(cancel) || clock_ns() - began >= timeout * 1000000 {
+        let cancelled = sync::cancel_token_is_canceled(cancel);
+        let expired = clock_ns() - began >= timeout * 1000000;
+        if mask < 0 || cancelled || expired {
             let stopped = owned_child::stop(child);
-            if mask < 0 { return -1; }
+            // Cleanup may receive a late cancellation. Preserve the cause
+            // observed before stopping the child and draining its output.
+            let status = policy::command_stop(cancelled, expired, mask >= 0 && stopped);
+            if status == -1 { return -1; }
             // The deadline can expire after poll reports data but before
             // the normal read below. Preserve already written diagnostics.
-            if !stopped { return -1; }
             while stdout.len + stderr.len < limit {
                 let a = owned_child::read_stream(child, false, stdout, min(32768, limit - stdout.len - stderr.len));
                 let b = owned_child::read_stream(child, true, stderr, min(32768, limit - stdout.len - stderr.len));
                 if a <= 0 && b <= 0 { break; }
             }
-            return if sync::cancel_token_is_canceled(cancel) { CANCELLED } else { TIMED_OUT };
+            return status;
         }
         let a = owned_child::read_stream(child, false, stdout, 32768);
         let b = owned_child::read_stream(child, true, stderr, 32768);

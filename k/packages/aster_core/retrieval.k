@@ -20,6 +20,7 @@ import .value;
 import .config;
 import .store;
 import .phase_log;
+import .policy;
 
 // Paths and payloads use offsets into owned buffers. No pointer or slice
 // survives a resize. Only the dedicated index worker mutates this state.
@@ -219,6 +220,7 @@ fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
         walker.dirs[n].ignore_len = local.len;
         walker.rules.append(local[..]);
     }
+    var bytes: u8[>..] = [];
     for entry in entries {
         if idx.scanned >= 100000 || idx.chunks.len >= 100000 || idx.texts.len >= 67108864 || idx.terms.len >= 134217728 {
             idx.partial = true;
@@ -247,7 +249,7 @@ fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
         }
         else {
             idx.scanned++;
-            var bytes: u8[>..] = [];
+            bytes.clear();
             if read_source(root, rel, bytes) { add_file(idx, rel, bytes); }
         }
     }
@@ -318,7 +320,7 @@ fn segment_name(generation: i64) -> u8[>..] {
 // Only use disk postings matched against freshly admitted local sources.
 // A corrupt or unrecognized snapshot cannot widen the admission set.
 fn read_generation(idx: Index&, gen: const u8[:]) -> bool {
-    if stat_kind(gen, false) != 2 { return false; }
+    if !policy::index_complete(idx.partial, idx.chunks.len) || stat_kind(gen, false) != 2 { return false; }
     let dir = config::join_path(gen, "collection");
     let segments = config::join_path(dir, "segments");
     if stat_kind(dir, false) != 2 || stat_kind(segments, false) != 2 { return false; }
@@ -382,7 +384,7 @@ fn read_generation(idx: Index&, gen: const u8[:]) -> bool {
 }
 
 fn publish(idx: Index&, root: const u8[:], trace: const u8[:] = "", session: const u8[:] = "") -> bool {
-    if idx.partial || idx.chunks.len == 0 || !store::private_dir(root) { return false; }
+    if !policy::index_complete(idx.partial, idx.chunks.len) || !store::private_dir(root) { return false; }
     let lock_path = config::join_path(root, ".index.lock");
     if stat_kind(lock_path, false) == 0 && !append_file(lock_path, "") { return false; }
     let guard_handle = filelock::acquire(lock_path, true);
@@ -425,34 +427,41 @@ fn sort_rank(items: Rank[>..]&) {
     sort(items[..]) { a, b => a.score > b.score || (a.score == b.score && a.doc < b.doc) }
 }
 
-fn refresh(idx: Index&, root: const u8[:], model: const embedding::Model&, location: const u8[:] = "",
-           trace: const u8[:] = "", session: const u8[:] = "") {
-    if root == idx.owner[..] && clock_ns() < idx.valid_until { return; }
+fn refresh_catalog(idx: Index&, root: const u8[:], location: const u8[:], trace: const u8[:], session: const u8[:]) {
     let prev = idx.durable;
     let began = clock_ns();
     let hash = capture(idx, root);
     phases::finish(trace, "catalog_build_compute", began, session, "", str("files=", idx.files, " chunks=", idx.chunks.len));
-    idx.valid_until = clock_ns() + 2000000000;
     let base = if location.len > 0 { str(location) } else { config::join_path(root, ".aster/index") };
-    if root == idx.owner[..] && hash[..] == idx.fingerprint[..] &&
-        (!model.ready || idx.vectors.len == idx.chunks.len * 256) {
-        idx.durable = prev && idx.generation[..] == pointer(base)[..];
-        if idx.durable || idx.chunks.len == 0 { return; }
+    // A skipped subtree may leave every visible chunk unchanged.
+    if prev && policy::index_complete(idx.partial, idx.chunks.len) && root == idx.owner[..] &&
+        hash[..] == idx.fingerprint[..] && idx.generation[..] == pointer(base)[..] {
+        idx.durable = true;
+        return;
     }
     idx.owner.clear();
     idx.owner.append(root);
     idx.fingerprint.clear();
     idx.fingerprint.append(hash[..]);
+    idx.generation.clear();
     idx.vectors.clear();
     idx.durable = publish(idx, base, trace, session);
-    if model.ready {
+}
+
+fn refresh(idx: Index&, root: const u8[:], model: const embedding::Model&, location: const u8[:] = "",
+           trace: const u8[:] = "", session: const u8[:] = "", embed: bool = true) {
+    let scan = idx.partial || root != idx.owner[..] || clock_ns() >= idx.valid_until;
+    if scan { refresh_catalog(idx, root, location, trace, session); }
+    let encode = embed && model.ready && idx.vectors.len != idx.chunks.len * 256;
+    if encode {
+        idx.vectors.clear();
         for c in idx.chunks {
             var vec: f32[256] = [0.0; 256];
             if !embedding::encode(model, content(idx, c), vec[..]) { idx.vectors.clear(); return; }
             idx.vectors.append(vec[..]);
         }
     }
-    idx.valid_until = clock_ns() + 2000000000;
+    if scan { idx.valid_until = if idx.partial { 0 } else { clock_ns() + 2000000000 }; }
 }
 
 // Score terms in two passes. Document frequency counts each matching
@@ -681,7 +690,7 @@ fn search(idx: Index&, model: const embedding::Model&, enabled: bool, job: const
     format(metadata, "{\"algorithm\":\"rrf_k60\",\"lexical_engine\":\"", engine, "\",\"index_kind\":\"", kind,
         "\",\"catalog_revision\":", idx.revision, ",\"source_revision\":", idx.revision,
         ",\"semantic_status\":{\"phase\":\"", phase, "\",\"model\":", provider, ",\"indexedFiles\":", if ready { idx.files } else { 0 },
-        ",\"coverageBps\":", if ready && idx.files > 0 { 10000 } else { 0 }, ",\"totalFiles\":", idx.files,
+        ",\"coverageBps\":", if ready && idx.files > 0 && !idx.partial { 10000 } else { 0 }, ",\"totalFiles\":", idx.files,
         "},\"channels\":[", channels[..], "],\"truncated\":", idx.partial || count < fused.len, ",\"source_anchors\":[", anchors[..],
         "],\"results\":[", rows[..], "],\"returned_results\":", count, "}");
 }
@@ -725,12 +734,15 @@ thread_fn worker(ch: channel::Channel<agent::SearchJob>, enabled: bool, location
         if job.query.len == 0 || idx.owner[..] != job.workspace[..] || admitted >= idx.valid_until {
             phases::finish(trace, "catalog_build_queue", job.queued, job.session);
         }
-        if enabled && !model.ready && load_error.len == 0 {
+        // Session warm-up publishes the lexical catalog. Only a semantic
+        // query or an explicit SDK status request needs model weights.
+        let embed = enabled && !job.lexical && (job.query.len > 0 || job.replies.id != 0);
+        if embed && !model.ready && load_error.len == 0 {
             let load_start = clock_ns();
             embedding::load(model, load_error);
             phases::finish(trace, "bundled_model_load", load_start, job.session, "", str("success=", model.ready));
         }
-        refresh(idx, job.workspace, model, location, trace, job.session);
+        refresh(idx, job.workspace, model, location, trace, job.session, embed);
         if job.query.len == 0 {
             if job.replies.id != 0 { channel::try_send(job.replies, catalog_status(idx, enabled, model.ready, channel::len(ch))); }
             continue;

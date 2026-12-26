@@ -13,6 +13,61 @@ fn can_queue(waiting: i64) -> bool
     return waiting >= 0 && waiting < 32;
 }
 
+fn index_complete(partial: bool, chunks: i64) -> bool
+    ensures no_partial: !result || !partial
+    ensures bounded: !result || (chunks > 0 && chunks <= 100000)
+    ensures complete: partial || chunks < 1 || chunks > 100000 || result
+{
+    return !partial && chunks > 0 && chunks <= 100000;
+}
+
+// A cancelled snapshot can end at the request while its verified journal
+// already contains observations. -1 means legacy history, -2 rejects the cut.
+fn recovery_cut(saved: i64, total: i64, request: i64, at_request: bool) -> i64
+    ensures reject: (result == -2) == (saved < -1 || saved > total || request < 1 || request > total)
+    ensures bounded: result == -2 || (result >= -1 && result <= saved)
+    ensures rollback: result == -2 || !at_request || request > saved || result == request
+    ensures preserve: result == -2 || (at_request && request <= saved) || result == saved
+{
+    if saved < -1 || saved > total || request < 1 || request > total { return -2; }
+    if at_request && request <= saved { return request; }
+    return saved;
+}
+
+// Only a confirmed process-tree stop has a terminal cause. A simultaneous
+// cancellation wins over expiry, and a failed poll is never a settled stop.
+fn command_stop(cancelled: bool, expired: bool, settled: bool) -> i64
+    ensures cancellation: (result == -3) == (settled && cancelled)
+    ensures timeout: (result == -2) == (settled && !cancelled && expired)
+    ensures unknown: (result == -1) == (!settled || (!cancelled && !expired))
+{
+    if !settled { return -1; }
+    if cancelled { return -3; }
+    if expired { return -2; }
+    return -1;
+}
+
+// A cancellation arriving during post-tool observation stops the turn,
+// but cannot change an already settled shell outcome.
+fn receipt_cancelled(shell: bool, status: i64, cancelled: bool) -> bool
+    ensures stopped: !shell || status != -3 || result
+    ensures settled: !shell || (status != -2 && status < 0) || !result
+    ensures other: (shell && (status == -3 || status == -2 || status >= 0)) || result == cancelled
+{
+    if shell && status == -3 { return true; }
+    if shell && (status == -2 || status >= 0) { return false; }
+    return cancelled;
+}
+
+// A loaded checkpoint is inclusive. Legacy projections have no known cut.
+fn replay_after_cut(row_end: i64, saved: i64, total: i64) -> bool
+    ensures bounded: !result || (row_end > 0 && row_end <= total && saved >= -1)
+    ensures no_duplicates: row_end > saved || !result
+    ensures preserve_suffix: saved < -1 || row_end <= 0 || row_end > total || row_end <= saved || result
+{
+    return saved >= -1 && row_end > 0 && row_end <= total && row_end > saved;
+}
+
 fn cancel_waiter(same_session: bool, urgent: bool, already: bool) -> bool
     ensures sticky: !already || result
     ensures no_cross_session: same_session || result == already
@@ -101,6 +156,15 @@ fn access(mode: i64, action: i64, denied: bool, granted: bool) -> i64
     if mode == 1 { return -1; }
     if granted || (mode >= 2 && action == 1) || (mode == 3 && action == 2) { return 1; }
     return 0;
+}
+
+// Only an interactive YOLO selection supplies per-call consent. Unattended
+// runs may default to mode 3 without any such selection.
+fn automatic_grant(mode: i64, unattended: bool, review: bool) -> bool
+    ensures scope: !result || (mode == 3 && !unattended && !review)
+    ensures automatic: mode != 3 || unattended || review || result
+{
+    return mode == 3 && !unattended && !review;
 }
 
 // A trusted host can approve its own outer call. Nested batch/JavaScript
@@ -231,6 +295,23 @@ fn restart_stream(attempt: i64, interrupted: bool, finished: bool, cancelled: bo
 {
     if finished || cancelled || !interrupted { return false; }
     return attempt == 1 || attempt == 2;
+}
+
+// One recovery budget shared by thinking-only output and an incomplete
+// single write. The caller checks this before admitting any tool from the batch.
+fn retry_limited(retried: bool, exhausted: bool, cancelled: bool, terminal: bool, limited: bool,
+                 refused: bool, status: i64, remaining: i64, accepted: bool, calls: i64,
+                 write: bool, text: bool, thought: bool) -> bool
+    ensures one_attempt: !result || (!retried && !exhausted && remaining > 0 && !cancelled)
+    ensures limit_only: !result || (terminal && limited && !refused && status == 200)
+    ensures no_executed_action: !result || ((accepted && calls == 0 && !text && thought) || (!accepted && calls == 1 && write))
+    ensures recover: retried || exhausted || cancelled || !terminal || !limited || refused || status != 200 || remaining <= 0 ||
+                     !((accepted && calls == 0 && !text && thought) || (!accepted && calls == 1 && write)) || result
+{
+    if retried || exhausted || cancelled || remaining <= 0 { return false; }
+    if !terminal || !limited || refused || status != 200 { return false; }
+    if accepted { return calls == 0 && !text && thought; }
+    return calls == 1 && write;
 }
 
 fn question_allowed(asked: i64, unattended: bool, cancelled: bool) -> bool

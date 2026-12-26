@@ -1,0 +1,32 @@
+build.py: OK
+compiler-libc.deb: OK
+k_pty.py: OK
+python.tgz: OK
+revision: OK
+source.tgz: OK
+start.sh: OK
+verify.py: OK
+verify.sh: OK
+Isolated build directory <checkout>/target/ky-live.tFMq3kq5
+no oauth token found for github.com
+[Aster K on Kylin V10 SP1 2503/kylin-vm] ⭐ Run Set up job
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   ✅  Success - Set up job
+[Aster K on Kylin V10 SP1 2503/kylin-vm] ⭐ Run Main Prepare the offline build disk and boot the Kylin ISO
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | {"ok":true,"imported":1}
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | {"ok":true,"effectiveRamMb":6144,"vm":{"name":"krun-amd64","os":"linux","osVer":"Ubuntu 24.04 LTS","arch":"x64","accel":"tcg","machine":"q35","vcpus":4,"ramMb":6144,"tpm":false,"sshPort":22864,"state":"ready","pid":33121,"swtpmPid":0,"activeLeases":0,"diskPath":"<checkout>/target/ky-live.tFMq3kq5/krun-amd64/disk.qcow2","vmDir":"<checkout>/target/ky-live.tFMq3kq5/krun-amd64","labels":"self-hosted,linux,x64,qemu,tcg","role":"Linux x64 TCG Package & Smoke","specHash":"","osLayerHash":"","toolsLayerHash":"","cacheDiskPath":"","vmMode":"persistent","idleTimeoutSec":300}}
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | Boot requested. The build result must be checked in the guest.
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   ✅  Success - Main Prepare the offline build disk and boot the Kylin ISO
+[Aster K on Kylin V10 SP1 2503/kylin-vm] ⭐ Run Main Build, install and exercise the K pair in the live guest
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | Kylin build started. Waiting for guest shutdown.
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   ✅  Success - Main Build, install and exercise the K pair in the live guest
+[Aster K on Kylin V10 SP1 2503/kylin-vm] ⭐ Run Main Verify the exported archive and guest evidence
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | No errors were found on the image.
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | 9015/262144 = 3.44% allocated, 2.21% fragmented, 0.00% compressed clusters
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | Image end offset: 591855616
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | debugfs 1.47.4 (6-Mar-2025)
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   | Verified native K package <checkout>/target/ky-live.tFMq3kq5/results/aster-k-kylin-2503-x86_64.tar.gz
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   ✅  Success - Main Verify the exported archive and guest evidence
+[Aster K on Kylin V10 SP1 2503/kylin-vm] ⭐ Run Complete job
+[Aster K on Kylin V10 SP1 2503/kylin-vm]   ✅  Success - Complete job
+[Aster K on Kylin V10 SP1 2503/kylin-vm] 🏁  Job succeeded
+VM database <checkout>/target/ky-live.tFMq3kq5/state.db

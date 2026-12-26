@@ -1,0 +1,252 @@
+{
+  "writer": "d18da2268d82ca7b735caf733f277f31ad4cfdabb76d2aeffb61b3bdc1c2db9f",
+  "reader": "d18da2268d82ca7b735caf733f277f31ad4cfdabb76d2aeffb61b3bdc1c2db9f",
+  "suite": "9278194fcb3b6f30d9f87c7a8950771899e4462cc9ba454a0cbf7cb7e9ecb83f",
+  "results": [
+    {
+      "test": "absent",
+      "ok": true,
+      "elapsed_ns": 586333
+    },
+    {
+      "test": "ambiguous",
+      "ok": true,
+      "elapsed_ns": 2122000
+    },
+    {
+      "test": "duplicate",
+      "ok": true,
+      "elapsed_ns": 1610708
+    },
+    {
+      "test": "no_paused",
+      "ok": true,
+      "elapsed_ns": 3584250
+    },
+    {
+      "test": "oversize",
+      "ok": true,
+      "elapsed_ns": 1702916
+    },
+    {
+      "test": "empty",
+      "ok": true,
+      "elapsed_ns": 1183959
+    },
+    {
+      "test": "symlink",
+      "ok": true,
+      "elapsed_ns": 360833
+    },
+    {
+      "test": "preview",
+      "ok": true,
+      "elapsed_ns": 659750
+    },
+    {
+      "test": "preview_compare",
+      "ok": true,
+      "elapsed_ns": 440000
+    },
+    {
+      "test": "definition_cannot_import",
+      "ok": true,
+      "elapsed_ns": 167083
+    },
+    {
+      "test": "objective_conflict",
+      "ok": true,
+      "elapsed_ns": 562750
+    },
+    {
+      "test": "pause_mismatch",
+      "ok": true,
+      "elapsed_ns": 854916
+    },
+    {
+      "test": "preview_changed",
+      "ok": true,
+      "elapsed_ns": 1240208
+    },
+    {
+      "test": "commit_changed",
+      "ok": true,
+      "elapsed_ns": 697167
+    },
+    {
+      "test": "commit",
+      "ok": true,
+      "elapsed_ns": 3960167
+    },
+    {
+      "test": "bound_conflict",
+      "ok": true,
+      "elapsed_ns": 646333
+    },
+    {
+      "test": "commit_replay_source_retired",
+      "ok": true,
+      "elapsed_ns": 556375
+    },
+    {
+      "test": "other_load",
+      "ok": true,
+      "elapsed_ns": 2550666
+    },
+    {
+      "test": "other_read",
+      "ok": true,
+      "elapsed_ns": 444500
+    },
+    {
+      "test": "resume",
+      "ok": true,
+      "elapsed_ns": 7492584
+    },
+    {
+      "test": "propose",
+      "ok": true,
+      "elapsed_ns": 5899083
+    },
+    {
+      "test": "unaccepted",
+      "ok": true,
+      "elapsed_ns": 780125
+    },
+    {
+      "test": "accept",
+      "ok": true,
+      "elapsed_ns": 4163375
+    },
+    {
+      "test": "missing_step",
+      "ok": true,
+      "elapsed_ns": 746208
+    },
+    {
+      "test": "invalid_due",
+      "ok": true,
+      "elapsed_ns": 585167
+    },
+    {
+      "test": "question",
+      "ok": true,
+      "elapsed_ns": 6476959
+    },
+    {
+      "test": "wait_tick",
+      "ok": true,
+      "elapsed_ns": 305750
+    },
+    {
+      "test": "overlap",
+      "ok": true,
+      "elapsed_ns": 565583
+    },
+    {
+      "test": "evidence_type",
+      "ok": true,
+      "elapsed_ns": 453042
+    },
+    {
+      "test": "empty_answer",
+      "ok": true,
+      "elapsed_ns": 424667
+    },
+    {
+      "test": "return_load",
+      "ok": true,
+      "elapsed_ns": 1722167
+    },
+    {
+      "test": "return_read",
+      "ok": true,
+      "elapsed_ns": 456875
+    },
+    {
+      "test": "answer",
+      "ok": true,
+      "elapsed_ns": 5040334
+    },
+    {
+      "test": "advance_tick",
+      "ok": true,
+      "elapsed_ns": 274875
+    },
+    {
+      "test": "extra_observation",
+      "ok": true,
+      "elapsed_ns": 1058916
+    },
+    {
+      "test": "confirmation",
+      "ok": true,
+      "elapsed_ns": 5314375
+    },
+    {
+      "test": "declined",
+      "ok": true,
+      "elapsed_ns": 8700250
+    },
+    {
+      "test": "watch",
+      "ok": true,
+      "elapsed_ns": 6284167
+    },
+    {
+      "test": "source_mismatch",
+      "ok": true,
+      "elapsed_ns": 775250
+    },
+    {
+      "test": "unchanged",
+      "ok": true,
+      "elapsed_ns": 1013167
+    },
+    {
+      "test": "changed",
+      "ok": true,
+      "elapsed_ns": 5978958
+    },
+    {
+      "test": "past",
+      "ok": true,
+      "elapsed_ns": 6229625
+    },
+    {
+      "test": "forged_time",
+      "ok": true,
+      "elapsed_ns": 761959
+    },
+    {
+      "test": "due",
+      "ok": true,
+      "elapsed_ns": 8119542
+    },
+    {
+      "test": "future",
+      "ok": true,
+      "elapsed_ns": 6677958
+    },
+    {
+      "test": "quiet_due",
+      "ok": true,
+      "elapsed_ns": 1308875
+    },
+    {
+      "test": "pause",
+      "ok": true,
+      "elapsed_ns": 4410250
+    },
+    {
+      "test": "reload",
+      "ok": true,
+      "elapsed_ns": 1809542
+    },
+    {
+      "test": "final_projection",
+      "ok": true,
+      "elapsed_ns": 558458
+    }
+  ]
+}

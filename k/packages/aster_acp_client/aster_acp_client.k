@@ -1,0 +1,601 @@
+// Single-owner ACP client. Tool execution stays in the agent. A permission
+// request is cancelled unless the caller explicitly handles interactive input.
+namespace acpclient;
+import std;
+import os;
+import path;
+import json;
+import uuid;
+import text.unicode;
+import aster_json;
+import aster_os;
+import aster_core.frame_chunk;
+import .policy;
+
+struct Option {
+    id: u8[..256] = "",
+    name: u8[..4096] = "",
+    kind: u8[..16] = "",
+}
+
+enum Request { Initialize, Catalog, Models, Create, Load, Prompt }
+
+root struct Client {
+    io: duplex::Endpoint = duplex::Endpoint { .. },
+    session: u8[..256] = "",
+    error: u8[..256] = "",
+    error_code: i64 = 0,
+    request: i64 = 0,
+    last_control: i64 = 0,
+    interject_request: i64 = 0,
+    superseded: i64 = 0,
+    previous_prompt: u8[>..] = [],
+    suggestion_request: i64 = 0,
+    suggestion: u8[>..] = [],
+    kind: Request = .Initialize,
+    active: bool = false,
+    interactive: bool = false,
+    paired: bool = false,
+    aster: bool = false,
+    prompt_id: u8[>..] = [],
+    available_commands: u8[>..] = [],
+    current_model: u8[>..] = [],
+    model_name: u8[>..] = [],
+    model_ids: u8[>..] = [],
+    permission_id: u8[>..] = [],
+    permission_title: u8[>..] = [],
+    options: Option[>..] = [],
+    chunk: u8[>..] = [],
+    cursor: i64 = 0,
+    partial: u8[>..] = [],
+    replay: u8[>..] = [],
+    replay_cursor: i64 = 0,
+}
+
+fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
+        model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
+        resume: const u8[:] = "", continue_last: bool = false) -> bool {
+    if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
+        return fail(client, "Invalid session selection");
+    }
+    var work: u8[>..] = [];
+    if !connect(client, expected_build_id, directory, work, model, effort, interactive) { return false; }
+    let workspace = value::quoted(work);
+    if continue_last {
+        let query = str("{\"cwd\":", workspace[..], ",\"limit\":100,\"headless\":\"",
+            if interactive { "exclude" } else { "include" }, "\"}");
+        if !handshake(client, .Catalog, "_aster/session/list", query) { return false; }
+    } else { client.session = resume; }
+    if client.session.len > 0 {
+        let load = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
+            ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive, "}}");
+        return handshake(client, .Load, "session/load", load);
+    }
+    let create = str("{\"cwd\":", workspace[..], ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"",
+        if interactive { "interactive" } else { "headless" }, "\"}}");
+    return handshake(client, .Create, "session/new", create);
+}
+
+fn models(client: Client&, identity: const u8[:], directory: const u8[:], version: const u8[:]) -> bool {
+    var work: u8[>..] = [];
+    return connect(client, identity, directory, work, "", "", false, version) &&
+        handshake(client, .Models, "_aster/models/list", "{}");
+}
+
+fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[:], work: u8[>..]&,
+           model: const u8[:], effort: const u8[:], interactive: bool, pager_version: const u8[:] = "") -> bool {
+    close(client);
+    client.error.clear();
+    client.error_code = 0;
+    client.interactive = interactive;
+    if !realpath(directory, work) || !is_dir(work) || work.len > 3800 || !unicode::valid_utf8(work) {
+        return fail(client, "Invalid ACP working directory");
+    }
+    if contains(model, 0) || contains(effort, 0) { return fail(client, "Invalid ACP argument"); }
+    var environment: u8[>..] = [];
+    if !env_all(environment) { return fail(client, "Cannot read the ACP environment"); }
+    environment.push(0);
+    var binary: u8[>..] = [];
+    let external = env("ASTER_ACP_AGENT_BIN", binary);
+    if !external && !sibling(binary) { return fail(client, "Cannot locate the paired aster-acp"); }
+    var executable: u8[>..] = [];
+    if !realpath(binary, executable) || stat_kind(executable, true) != 1 {
+        return fail(client, "Missing aster-acp executable");
+    }
+    if !external && !matches(executable, work, environment, expected_build_id) {
+        return fail(client, "ACP build identity check failed. Rebuild or reinstall aster and aster-acp together.");
+    }
+    client.paired = !external;
+    var argv = str(executable[..], "\0--cwd\0", work[..], "\0");
+    if effort.len > 0 { format(argv, "--reasoning-effort\0", effort, "\0"); }
+    if model.len > 0 { format(argv, "--model\0", model, "\0"); }
+    var config: u8[>..] = [];
+    if env("ASTER_CONFIG", config) && config.len > 0 { format(argv, "--config\0", config[..], "\0"); }
+    argv.push(0);
+    if !duplex::create(client.io, argv, work, environment) { return fail(client, "Cannot start aster-acp"); }
+    if pager_version.len > 0 {
+        let init = str("{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{},\"terminal\":false},",
+            "\"_meta\":{\"clientType\":\"grok-pager\",\"clientVersion\":", value::quoted(pager_version)[..], "}}");
+        return handshake(client, .Initialize, "initialize", init);
+    }
+    let capabilities = if interactive {
+        """{"protocolVersion":1,"clientCapabilities":{},"_meta":{"aster/terminalMarkdown":true,"aster/englishUi":true}}"""
+    } else { """{"protocolVersion":1,"clientCapabilities":{}}""" };
+    return handshake(client, .Initialize, "initialize", capabilities);
+}
+
+fn close(client: Client&) {
+    duplex::close(client.io);
+    client.session.clear();
+    client.active = false;
+    client.paired = false;
+    client.aster = false;
+    client.prompt_id.clear();
+    client.request = 0;
+    client.last_control = 0;
+    client.superseded = 0;
+    client.previous_prompt.clear();
+    client.interject_request = 0;
+    client.suggestion_request = 0;
+    client.suggestion.clear();
+    client.available_commands.clear();
+    client.current_model.clear();
+    client.model_name.clear();
+    client.model_ids.clear();
+    clear_permission(client);
+    client.cursor = 0;
+    client.chunk.clear();
+    client.partial.clear();
+    client.replay.clear();
+    client.replay_cursor = 0;
+}
+
+fn prompt(client: Client&, text: const u8[:]) -> bool {
+    if text.len > 67108864 || !unicode::valid_utf8(text) { return false; }
+    return prompt_blocks(client, str("[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]"));
+}
+
+fn prompt_blocks(client: Client&, blocks: const u8[:]) -> bool {
+    if !tuipolicy::can_prompt(client.session.len > 0, client.active) { return false; }
+    return send_prompt(client, blocks, false);
+}
+
+// Direct Ctrl+Enter replaces the active prompt. A queued-row edit instead
+// steers the current turn at the next model boundary via interject().
+fn send_now(client: Client&, text: const u8[:]) -> bool {
+    if !can_interrupt(client) || text.len > 67108864 || !unicode::valid_utf8(text) ||
+        trim(text).len == 0 { return false; }
+    return send_prompt(client, str("[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]"), true);
+}
+
+fn can_interrupt(client: const Client&) -> bool {
+    return client.kind == .Prompt && client.aster && client.interactive && client.session.len > 0 &&
+        tuipolicy::interruptible(client.active, client.request, client.superseded, client.interject_request,
+            client.permission_id.len > 0);
+}
+
+fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool) -> bool {
+    client.suggestion.clear();
+    let id = max(client.request, client.last_control) + 1;
+    var key: u8[>..] = [];
+    uuid::format(uuid::v4(), key);
+    let title = client.aster && client.paired && !client.interactive;
+    let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
+        value::quoted(client.session)[..], ",\"prompt\":", blocks,
+        ",\"_meta\":{\"promptId\":\"", key[..], "\",\"screenMode\":\"",
+        if client.interactive { "fullscreen" } else { "headless" }, "\"",
+        if client.aster { ",\"permissionPosture\":\"default\"" } else { "" },
+        if replace_active { ",\"sendNow\":true" } else { "" },
+        if title { ",\"generateTitle\":true" } else { "" }, "}}}");
+    if !send(client, message) { return false; }
+    if replace_active {
+        client.superseded = client.request;
+        client.previous_prompt = str(client.prompt_id[..]);
+        client.last_control = id;
+    }
+    client.prompt_id = str(key[..]);
+    client.request = id;
+    client.kind = .Prompt;
+    client.active = true;
+    return true;
+}
+
+// Keep the prompt id live while ACP acknowledges a concurrent interjection.
+fn interject(client: Client&, text: const u8[:]) -> bool {
+    if !can_interrupt(client) || text.len > 131072 ||
+        !unicode::valid_utf8(text) || trim(text).len == 0 { return false; }
+    let id = max(client.request, client.last_control) + 1;
+    var key: u8[>..] = [];
+    uuid::format(uuid::v4(), key);
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"_aster/interject\",\"params\":{\"sessionId\":", value::quoted(client.session)[..],
+        ",\"text\":", value::quoted(text)[..], ",\"interjectionId\":\"", key[..], "\"}}")) { return false; }
+    client.last_control = id;
+    client.interject_request = id;
+    return true;
+}
+
+fn cancel(client: Client&) -> bool {
+    if !client.active { return false; }
+    clear_permission(client);
+    return send(client, str("{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":",
+        value::quoted(client.session)[..], ",\"_meta\":{\"promptId\":\"", client.prompt_id[..], "\"}}}"));
+}
+
+// Suggestions are asynchronous. A later prompt takes precedence over an
+// outstanding prediction and must not wait for it to complete.
+fn suggest(client: Client&) -> bool {
+    if client.active || !client.aster || !client.interactive || client.suggestion_request != 0 { return true; }
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"_aster/suggestPrompt\",\"params\":{\"sessionId\":", value::quoted(client.session)[..],
+        ",\"generation\":", id, "}}")) { return false; }
+    client.request = id;
+    client.suggestion_request = id;
+    return true;
+}
+
+// Use the original, opaque request id displayed by the caller. Neither a stale
+// UI event nor an unadvertised option can select a new permission grant.
+fn select_option(client: Client&, request_id: const u8[:], index: i64) -> bool {
+    if !tuipolicy::can_select(request_id.len > 0, request_id == client.permission_id[..], client.options.len, index) {
+        return false;
+    }
+    let selected = value::quoted(client.options[index].id);
+    let response = str("{\"jsonrpc\":\"2.0\",\"id\":", request_id,
+        ",\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":", selected[..], "}}}");
+    clear_permission(client);
+    return send(client, response);
+}
+
+fn dismiss(client: Client&, request_id: const u8[:]) -> bool {
+    if request_id.len == 0 || request_id != client.permission_id[..] { return false; }
+    let response = str("{\"jsonrpc\":\"2.0\",\"id\":", request_id,
+        ",\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}");
+    clear_permission(client);
+    return send(client, response);
+}
+
+fn clear_permission(client: Client&) {
+    client.permission_id.clear();
+    client.permission_title.clear();
+    client.options.clear();
+}
+
+// 0 timeout, 1 notification or handled server request, 2 matching response,
+// 3 interactive permission, 4 delivered interjection, 5 rejected, -1 terminal error.
+fn receive(client: Client&, line: u8[>..]&, timeout_ms: i32) -> i32 {
+    line.clear();
+    if client.request == 0 || timeout_ms < 0 { return -1; }
+    if client.replay_cursor < client.replay.len && !(client.kind == .Load && client.active) {
+        let start = client.replay_cursor;
+        let end = start + find(client.replay[start..], "\n");
+        line.append(client.replay[start..end]);
+        client.replay_cursor = end + 1;
+        if client.replay_cursor == client.replay.len { client.replay.clear(); client.replay_cursor = 0; }
+        return 1;
+    }
+    let deadline = clock_ns() + (timeout_ms as i64) * 1000000;
+    loop {
+        if client.cursor < client.chunk.len {
+            let status = frames::consume(client.partial, client.chunk, client.cursor);
+            if status < 0 { fail(client, "ACP frame exceeds 64 MiB"); return -1; }
+            if status == 1 {
+                line.append(trim(client.partial[..]));
+                client.partial.clear();
+                return dispatch(client, line);
+            }
+        }
+        client.chunk.clear();
+        client.cursor = 0;
+        let remaining = max(0, (deadline - clock_ns()) / 1000000);
+        let n = duplex::pull(client.io, client.chunk, min(remaining, 10) as i32);
+        if n < 0 { fail(client, "ACP connection closed"); return -1; }
+        if n == 0 && clock_ns() >= deadline { return 0; }
+        if n > 0 && clock_ns() > deadline && timeout_ms > 0 { return 0; }
+    }
+}
+
+fn sibling(out: u8[>..]&) -> bool {
+    var image: u8[>..] = [];
+    var canonical: u8[>..] = [];
+    var system: u8[>..] = [];
+    if !product::executable(image) || !realpath(image, canonical) || !host_os(system) { return false; }
+    path::join(path::dir(canonical), if system[..] == "windows" { "aster-acp.exe" } else { "aster-acp" }, out);
+    return path::is_abs(out);
+}
+
+fn matches(binary: const u8[:], work: const u8[:], environment: const u8[:], expected: const u8[:]) -> bool {
+    if expected.len == 0 { return false; }
+    var child = owned_child::Handle { .. };
+    if !owned_child::start(child, str(binary, "\0--build-id\0\0"), work, environment, "") { return false; }
+    defer owned_child::close(child);
+    var output: u8[>..] = [];
+    var errors: u8[>..] = [];
+    let deadline = clock_ns() + 10000000000;
+    while clock_ns() < deadline {
+        let mask = owned_child::poll(child, "", 10);
+        let a = owned_child::read_stream(child, false, output, 4096);
+        let b = owned_child::read_stream(child, true, errors, 4096);
+        if mask < 0 || a == -1 || b == -1 || output.len + errors.len > 4096 { break; }
+        if mask & 4 != 0 && a <= 0 && b <= 0 {
+            return owned_child::wait(child) == 0 && trim(output[..]) == expected;
+        }
+    }
+    owned_child::stop(child);
+    return false;
+}
+
+fn fail(client: Client&, message: const u8[:]) -> bool {
+    close(client);
+    client.error = message;
+    return false;
+}
+
+fn send(client: Client&, message: const u8[:]) -> bool {
+    if !tuipolicy::line_fits(0, message.len) { return fail(client, "ACP frame exceeds 64 MiB"); }
+    let frame = str(message, "\n");
+    var sent = 0;
+    let deadline = clock_ns() + 10000000000;
+    while sent < frame.len {
+        let n = duplex::push(client.io, frame[sent..], 10);
+        if n < 0 || clock_ns() >= deadline { return fail(client, "Cannot send ACP request"); }
+        sent += n;
+    }
+    return true;
+}
+
+fn handshake(client: Client&, kind: Request, method: const u8[:], params: const u8[:]) -> bool {
+    let id = max(client.request, client.last_control) + 1;
+    let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params, "}");
+    if !send(client, message) { return false; }
+    client.request = id;
+    client.kind = kind;
+    client.active = true;
+    let deadline = clock_ns() + 30000000000;
+    var line: u8[>..] = [];
+    while clock_ns() < deadline {
+        let status = receive(client, line, 100);
+        if status < 0 { return false; }
+        if status == 2 { return true; }
+        // session/load delivers transcript notifications before its result.
+        // Headless output contains only the new turn.
+        if status == 1 && kind == .Load && client.interactive {
+            if !tuipolicy::line_fits(client.replay.len, line.len) { return fail(client, "ACP replay exceeds 64 MiB"); }
+            client.replay.append(line[..]);
+            client.replay.push('\n');
+        }
+    }
+    return fail(client, "ACP startup timed out");
+}
+
+fn recent(result: json::Node?, interactive: bool) -> const u8[:] {
+    let sessions = json::member(result, "sessions");
+    let meta = json::member(result, "_meta");
+    let catalog = json::member(meta, "asterCode/sessionCatalog");
+    if value::text(meta, "aster/listScope") != "cwd" ||
+        value::text(catalog, "schema") != "aster.code.session-catalog.v1" || !value::is_array(sessions) { return ""; }
+    guard sessions else { return ""; }
+    json::each(sessions) { entry =>
+        if value::number(entry, "numMessages") > 0 && value::text(entry, "source") == "local" &&
+            (!interactive || value::text(entry, "sessionKind") == "interactive") {
+            return value::text(entry, "id");
+        }
+    }
+    return "";
+}
+
+fn permission(client: Client&, key: json::Node?, params: json::Node?) -> i32 {
+    let choices = json::member(params, "options");
+    let title = value::text(json::member(params, "toolCall"), "title");
+    if !tuipolicy::permission_owner(client.active, client.session.len > 0, value::text(params, "sessionId") == client.session[..]) ||
+        title.len == 0 || !value::is_array(choices) {
+        fail(client, "Invalid ACP permission request");
+        return -1;
+    }
+    // The agent can time out a previous request and ask again on the same turn.
+    clear_permission(client);
+    value::write(client.permission_id, key);
+    if !client.interactive { return if dismiss(client, client.permission_id) { 1 } else { -1 }; }
+    client.permission_title.append(title);
+    if !parse_options(client.options, choices) { fail(client, "Invalid ACP permission options"); return -1; }
+    return 3;
+}
+
+fn parse_options(options: Option[>..]&, choices: json::Node?) -> bool {
+    if choices {
+        json::each(choices) { choice =>
+            let id = value::text(choice, "optionId");
+            let name = value::text(choice, "name");
+            let kind = value::text(choice, "kind");
+            var item = Option { .. };
+            if id.len == 0 || id.len > item.id.cap || name.len == 0 || name.len > item.name.cap ||
+                !tuipolicy::option_fits(options.len) || (kind != "allow_once" && kind != "allow_always" &&
+                kind != "reject_once" && kind != "reject_always") { return false; }
+            for previous in options { if previous.id[..] == id { return false; } }
+            item.id = id;
+            item.name = name;
+            item.kind = kind;
+            options.push(item);
+        }
+    }
+    return options.len > 0;
+}
+
+fn dispatch(client: Client&, line: const u8[:]) -> i32 {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let packet, err = json::parse(line, nodes, decoded);
+    if err.len > 0 || !unicode::valid_utf8(line) || !value::fields(packet, " jsonrpc id method params result error _meta ") ||
+        value::text(packet, "jsonrpc") != "2.0" {
+        fail(client, "Invalid ACP frame");
+        return -1;
+    }
+    let result = json::member(packet, "result");
+    let error = json::member(packet, "error");
+    if json::member(packet, "method") {
+        let method = value::text(packet, "method");
+        let params = json::member(packet, "params");
+        let sid = value::text(params, "sessionId");
+        if method.len == 0 || result || error || (client.session.len > 0 && sid.len > 0 && sid != client.session[..]) ||
+            (method == "session/update" && sid.len == 0) {
+            fail(client, "Unexpected ACP event");
+            return -1;
+        }
+        let key = json::member(packet, "id");
+        if key {
+            let _, numeric = json::as_i64(key);
+            let _, string_id = json::as_string(key);
+            if !numeric && !string_id { fail(client, "Invalid ACP request id"); return -1; }
+            if method == "session/request_permission" { return permission(client, key, params); }
+            let reply = ",\"error\":{\"code\":-32601,\"message\":\"Method unavailable\"}}";
+            if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", value::encode(key)[..], reply)) { return -1; }
+        } else if method == "session/update" {
+            let update = json::member(params, "update");
+            if value::text(update, "sessionUpdate") == "available_commands_update" {
+                let commands = json::member(update, "availableCommands");
+                if !value::is_array(commands) { fail(client, "Invalid ACP command list"); return -1; }
+                client.available_commands.clear();
+                value::write(client.available_commands, commands);
+            }
+        } else if method == "_aster/models/update" {
+            set_session_model(client, params);
+        }
+        return 1;
+    }
+    let id = value::number(packet, "id", -1);
+    if client.superseded != 0 {
+        if tuipolicy::retired_reply(client.active, client.superseded, client.request, id) {
+            if error || value::text(result, "stopReason").len == 0 {
+                fail(client, "Invalid replaced prompt response");
+                return -1;
+            }
+            client.superseded = 0;
+            client.previous_prompt.clear();
+            return 4;
+        }
+        // The queue can reject the new prompt before cancelling the old one.
+        if id == client.request && error && !result {
+            client.request = client.superseded;
+            client.prompt_id = str(client.previous_prompt[..]);
+            client.superseded = 0;
+            client.previous_prompt.clear();
+            return 5;
+        }
+        if id == client.request {
+            fail(client, "Out-of-order prompt response");
+            return -1;
+        }
+    }
+    if client.interject_request != 0 && id == client.interject_request {
+        client.interject_request = 0;
+        if !client.active || client.kind != .Prompt || id <= client.request || (result && error) ||
+            (!error && !value::is_object(result)) {
+            fail(client, "Unexpected interjection response");
+            return -1;
+        }
+        return if !error && value::flag(result, "ok") { 4 } else { 5 };
+    }
+    if client.suggestion_request != 0 && id == client.suggestion_request {
+        client.suggestion_request = 0;
+        if !error && client.request == id && value::number(result, "generation", -1) == id {
+            let suggestion = value::text(result, "suggestion");
+            if suggestion.len <= 16384 && unicode::valid_utf8(suggestion) {
+                for byte in suggestion { if byte < 32 || byte == 127 { return 1; } }
+                client.suggestion.append(suggestion);
+            }
+        }
+        return 1;
+    }
+    if !tuipolicy::current_reply(client.active, client.request, id) || (error && result) {
+        fail(client, "Unexpected ACP response");
+        return -1;
+    }
+    if error {
+        client.error_code = value::number(error, "code");
+        fail(client, "ACP request failed");
+        return -1;
+    }
+    if !value::is_object(result) { fail(client, "Missing ACP result"); return -1; }
+    if client.kind == .Initialize {
+        if value::number(result, "protocolVersion") != 1 { fail(client, "Incompatible ACP version"); return -1; }
+        let meta = json::member(result, "_meta");
+        client.aster = value::flag(meta, "asterCode");
+        let commands = json::member(meta, "availableCommands");
+        if value::is_array(commands) { value::write(client.available_commands, commands); }
+    } else if client.kind == .Models {
+        var current: u8[>..] = [];
+        var ids: u8[>..] = [];
+        if !read_models(result, current, ids) {
+            fail(client, "Invalid ACP model state");
+            return -1;
+        }
+        client.current_model.clear();
+        client.model_name.clear();
+        client.current_model.append(current[..]);
+        client.model_ids.append(ids[..]);
+    } else if client.kind == .Catalog {
+        let sid = recent(result, client.interactive);
+        if sid.len == 0 || sid.len > client.session.cap {
+            fail(client, "No session found for current directory. Use 'aster' to start a new session.");
+            return -1;
+        }
+        client.session = sid;
+    } else if client.kind == .Create || client.kind == .Load {
+        let sid = value::text(result, "sessionId");
+        if client.kind == .Create {
+            if sid.len == 0 || sid.len > client.session.cap { fail(client, "Invalid ACP session id"); return -1; }
+            client.session = sid;
+        } else if sid.len > 0 && sid != client.session[..] { fail(client, "Wrong ACP session id"); return -1; }
+        set_session_model(client, json::member(result, "models"));
+    } else if value::text(result, "stopReason").len == 0 { fail(client, "Missing ACP stop reason"); return -1; }
+    clear_permission(client);
+    client.active = false;
+    return 2;
+}
+
+// Preserve the wire identifier for session persistence. The UI uses only a
+// name advertised for this exact identifier in the same ACP model state.
+fn set_session_model(client: Client&, state: json::Node?) {
+    client.current_model.clear();
+    client.model_name.clear();
+    let id = value::text(state, "currentModelId");
+    client.current_model.append(id);
+    let rows = json::member(state, "availableModels");
+    if id.len == 0 || !value::is_array(rows) { return; }
+    guard rows else { return; }
+    json::each(rows) { item =>
+        if value::text(item, "modelId") == id {
+            let name = value::text(item, "name");
+            if name.len > 0 && display_id(name) { client.model_name.append(name); }
+            return;
+        }
+    }
+}
+
+fn display_model(client: const Client&) -> const u8[:] {
+    return if client.model_name.len > 0 { client.model_name[..] } else { client.current_model[..] };
+}
+
+fn read_models(result: json::Node?, current: u8[>..]&, ids: u8[>..]&) -> bool {
+    let problem = json::member(result, "error");
+    let state = json::member(result, "result");
+    let rows = json::member(state, "availableModels");
+    let raw, valid = json::as_string(json::member(state, "currentModelId"));
+    if (problem && value::encode(problem)[..] != "null") || !valid || !display_id(raw) ||
+        !value::is_array(rows) { return false; }
+    current.append(raw);
+    guard rows else { return false; }
+    json::each(rows) { item =>
+        let model = value::text(item, "modelId");
+        if model.len == 0 || !display_id(model) { return false; }
+        if ids.len > 0 { ids.push('\n'); }
+        ids.append(model);
+    }
+    return true;
+}
+
+fn display_id(id: const u8[:]) -> bool {
+    for byte in id { if byte < 32 || byte == 127 { return false; } }
+    return true;
+}

@@ -1,0 +1,37 @@
+{
+  "groups": {
+    "image": 2,
+    "invalid": 12,
+    "resume": 4,
+    "terminal": 1,
+    "titles": 1
+  },
+  "inputs": "06aee4e3ca50064beb665c32711fccea1fe5f2f0317749d025a83297b92b617d",
+  "release_eligible": false,
+  "runs": [
+    {
+      "actions": 20,
+      "log": "c13e5a6d67fd5c245cbdce63c13cd205f5376b323d0fc6ade4a33fb0189560b4",
+      "order": "2fca04784d221185861cbcf55157d5228a7c1272d12d552912f38137afee3253",
+      "receipts": "b0a2f1f3f89025bc5768ec12ef0cde18e4a346522aaf5fe08a29e3fff422c0c3",
+      "states": 21,
+      "trace": "87468494aaac905e0fe4389f2acdd28711f5db9d0018ad872c34134d687a8247"
+    },
+    {
+      "actions": 20,
+      "log": "dccf79561d9b0cd8a3bbef48ccaa9b7375956f9230b18328bd696e8864eccb74",
+      "order": "52f1359202725f0f41ef369bd4eba839eeb584e9178b2c879944ab50785d687a",
+      "receipts": "5a3e471f7e901b8ecf4df53fdcd5392fda1f6fa019b4290c220263d91189a312",
+      "states": 21,
+      "trace": "6ea07ac2ee41b85505917bdae470bf6257d3eb2c26a5375d77f8f342a1847c31"
+    },
+    {
+      "actions": 20,
+      "log": "4cc0955cc964266d765d5c442632526ea78ffa98d0fc1d6db6d99ed36feed6b9",
+      "order": "6f7515a16d8a3e351a9ff8c6ffbb81de643db4816d805efca7e4a3e073e56397",
+      "receipts": "39da1952e769583ce8acb587037c7883f98f4c936d27cc7551125dcdb5c2b8e3",
+      "states": 21,
+      "trace": "66c7740c185b3284d5e36b6cecf139ea77746d15bc79bd0a7babc99e2e84bca4"
+    }
+  ]
+}

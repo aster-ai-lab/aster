@@ -1,0 +1,17 @@
+{
+  "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+  "driver": "03415d0f5377fc3e167d9d9d7aed89890ffe8f5bc7175b449714639884201666",
+  "held_seconds": 8.25,
+  "trust_exit": 2,
+  "planning_banner": false,
+  "actual_banner": "Thinking",
+  "closed": true,
+  "reopened": true,
+  "plans": 2,
+  "accepted": 1,
+  "setup_cancel_goal_facts": 0,
+  "clean_exits": 2,
+  "restored_pty": true,
+  "retry_reached_write_approval": true,
+  "no_writes": true
+}

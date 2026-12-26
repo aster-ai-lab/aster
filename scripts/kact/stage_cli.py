@@ -17,11 +17,10 @@ from toolchain import ROOT, SPEC, TARGET, sha
 PRODUCT = "aster-cli"
 SPECIFICATION = SPEC["products"][PRODUCT]
 TAG = SPECIFICATION["tag"] + VERSION
-EXTRA = {"darwin-x64":"macos-x64", "win32-arm64":"windows-arm64"}
 
 
 def name_for(target):
-    suffix = (SUFFIX | EXTRA)[target]
+    suffix = SUFFIX[target]
     return f"{TAG}-{suffix}" + (".zip" if target.startswith("win32-") else ".tar.gz")
 
 

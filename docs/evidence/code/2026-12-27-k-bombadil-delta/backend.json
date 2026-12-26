@@ -1,0 +1,98 @@
+{
+  "schema": "aster.k.bombadil.acp-delta.v1",
+  "build_id": "aster-cli-pair-v1:a3f32b06f276d17818e33366b12681ac16e08f8d:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "399013e5844cae4b7309e49624d07b6d553c4f7fdb9a735af474fb8cd8ab2944",
+    "aster-acp": "945c75ce07012de36f41fb375fa20dc59d4d9da6e7df0735f24ba87bd851749e"
+  },
+  "manifest": "4f137bfe1f1ed4b792c9397ea82078e4501234bd34b4aded7fa99b338f444a23",
+  "input_sha256": "177116a2bdacf25f942043cb5ecfaf3270af6f41d503c1047d8a82872095dfee",
+  "compiler": "8b66283b08a4f4b78d0fbb01a32f4e3a7113ec7db6301b0a8e3bd76dbbc74dc4",
+  "k_version": "0.9.3",
+  "bombadil": "032a89982290e4170f04ef723b8773d452eae7b18e00eeb7c7befb3a1209a837",
+  "version": "0.9.0",
+  "release_eligible": false,
+  "sdk_included": false,
+  "harness": {
+    "backend-run.py": "9095dd85d249e949a076861cf07525e777835622713c6b16e6f1119a16dc09e1",
+    "k_bombadil_backend.py": "5b93320edfce721a5fb434ebdac8128165ba446a1bc61440c4c83163275d8ea0",
+    "k_bombadil.py": "0cbeca228aab6c1b88da5d95d377cf789055ba73fa5463726a124cad4946de80"
+  },
+  "rounds": 3,
+  "reproductions": 3,
+  "domains": {
+    "acp": {
+      "actions": 102,
+      "states": 108,
+      "traces": 6,
+      "orders": 3,
+      "actions_per_round": 17,
+      "report_sha256": "cb2bbb1ac5b6c1cb31204c1a1cb3832e2756b1a40375a2d25bdd74d2f289a54b"
+    },
+    "tools": {
+      "actions": 174,
+      "states": 180,
+      "traces": 6,
+      "orders": 3,
+      "actions_per_round": 29,
+      "report_sha256": "9058e89725558d7bcf0864826fa6a1f6a9f1dc78ec586c29a2d8c45c797b0dd4"
+    },
+    "catalog": {
+      "actions": 18,
+      "states": 24,
+      "traces": 6,
+      "orders": 2,
+      "actions_per_round": 3,
+      "report_sha256": "e8e3776c43fdcfb4727d7794c63caab3dd16f6ac0606765df6743bc58f136f6e"
+    },
+    "effects": {
+      "actions": 156,
+      "states": 162,
+      "traces": 6,
+      "orders": 3,
+      "actions_per_round": 26,
+      "report_sha256": "0132b7c362bd1ea93ec3f92efe66b4c3ded3203f36380bacb84e725f8e2dd332"
+    }
+  },
+  "actions": 450,
+  "states": 474,
+  "traces": 24,
+  "extra_effects": {
+    "rows": 26,
+    "tools": 29,
+    "files": 6,
+    "completed": 24,
+    "rejected": 2,
+    "sha256": "fdc58d1b5e13e66b61ae0eebd6cd6394a99a5271e029c676d1b15381145a9277"
+  },
+  "inventory": {
+    "commands": 13,
+    "tools": 29,
+    "modes": [
+      "default",
+      "plan",
+      "auto",
+      "yolo"
+    ],
+    "profiles": {
+      "base": {
+        "default": 29,
+        "plan": 18,
+        "auto": 29,
+        "yolo": 29
+      },
+      "desktop": {
+        "default": 34,
+        "plan": 22,
+        "auto": 34,
+        "yolo": 34
+      },
+      "computer": {
+        "default": 35,
+        "plan": 22,
+        "auto": 35,
+        "yolo": 35
+      }
+    }
+  }
+}

@@ -1,0 +1,741 @@
+{
+  "cli": [
+    "arg:short-version",
+    "arg:upper-version",
+    "arg:long-version",
+    "arg:version",
+    "arg:v",
+    "arg:version-json",
+    "arg:non-tty",
+    "arg:non-tty-model",
+    "arg:direct-mode",
+    "arg:printed",
+    "arg:single",
+    "arg:plain",
+    "arg:prompt-json",
+    "arg:prompt-wrapped",
+    "arg:prompt-file",
+    "arg:prompt-file-json",
+    "arg:json",
+    "arg:streaming-json",
+    "arg:streaming-messages-json",
+    "arg:model-cwd",
+    "arg:empty-single",
+    "arg:empty-blocks",
+    "arg:invalid-output",
+    "arg:duplicate-single",
+    "arg:duplicate-output",
+    "arg:duplicate-version",
+    "arg:conflicting-mode",
+    "arg:conflicting-session",
+    "arg:conflicting-source",
+    "arg:missing-title",
+    "arg:missing-model",
+    "arg:missing-output-format",
+    "arg:missing-single",
+    "arg:missing-prompt-file",
+    "arg:missing-prompt-json",
+    "arg:missing-load",
+    "arg:missing-cwd",
+    "arg:missing-effort",
+    "usage:all",
+    "usage:turn",
+    "usage:explicit-plus",
+    "usage:unicode",
+    "usage:zero",
+    "usage:defaults",
+    "usage:missing-turn",
+    "usage:last-u32",
+    "usage:missing-session",
+    "usage:no-summary",
+    "usage:missing-usage",
+    "usage:blank",
+    "usage:ambiguous",
+    "usage:invalid-id",
+    "usage:missing-id",
+    "usage:non-number",
+    "usage:overflow",
+    "usage:negative",
+    "usage:extra",
+    "usage:broken-json",
+    "usage:bad-counter",
+    "usage:help",
+    "diagnostic:doctor-plain",
+    "diagnostic:doctor-no-color",
+    "diagnostic:doctor-apple",
+    "diagnostic:doctor-iterm",
+    "diagnostic:doctor-vscode",
+    "diagnostic:doctor-kitty",
+    "diagnostic:doctor-vte",
+    "diagnostic:doctor-tmux",
+    "diagnostic:doctor-byobu",
+    "diagnostic:doctor-zellij",
+    "diagnostic:doctor-ssh",
+    "diagnostic:doctor-ssh-apple",
+    "diagnostic:doctor-wrap",
+    "diagnostic:doctor-text",
+    "diagnostic:doctor-no-color-text",
+    "diagnostic:doctor-bad-action",
+    "diagnostic:inspect-json",
+    "diagnostic:inspect-instructions",
+    "diagnostic:inspect-text",
+    "diagnostic:setup-json",
+    "diagnostic:setup-text",
+    "diagnostic:doctor-help",
+    "diagnostic:doctor-unknown",
+    "diagnostic:doctor-duplicate",
+    "diagnostic:inspect-help",
+    "diagnostic:inspect-unknown",
+    "diagnostic:inspect-duplicate",
+    "diagnostic:setup-help",
+    "diagnostic:setup-unknown",
+    "diagnostic:setup-duplicate",
+    "help:env",
+    "help:env show",
+    "help:env set",
+    "help:env unset",
+    "help:version",
+    "help:models",
+    "help:usage",
+    "help:sessions",
+    "help:sessions list",
+    "help:sessions search",
+    "help:export",
+    "help:doctor",
+    "help:inspect",
+    "help:setup",
+    "help:mcp",
+    "help:mcp add",
+    "help:mcp list",
+    "help:mcp enable",
+    "help:mcp disable",
+    "help:mcp remove",
+    "help:mcp doctor",
+    "catalog:default",
+    "catalog:multiple",
+    "catalog:unexpected",
+    "catalog:empty",
+    "catalog:empty-key",
+    "catalog:ASTER_API_KEY",
+    "catalog:GROK_CODE_ASTER_API_KEY",
+    "catalog:GROK_DEPLOYMENT_KEY",
+    "search:anon",
+    "search:deployment",
+    "search:zero",
+    "search:limit",
+    "search:remote-only-limit",
+    "search:large-limit",
+    "search:combined",
+    "search:local-full",
+    "search:empty",
+    "search:malformed",
+    "search:partial",
+    "search:unauthorized",
+    "search:deployment-invalid",
+    "search:forbidden",
+    "search:server-error",
+    "search:socket-closed",
+    "search:timeout",
+    "workflow:identity",
+    "workflow:env",
+    "workflow:flags",
+    "workflow:mcp",
+    "workflow:history",
+    "workflow:inventory"
+  ],
+  "domains": {
+    "acp": [
+      "goal",
+      "clear",
+      "compact",
+      "cost",
+      "dream",
+      "flush",
+      "help",
+      "history",
+      "mcp",
+      "memory",
+      "model",
+      "tasks",
+      "tools",
+      "mode",
+      "reject-mode",
+      "scope",
+      "health"
+    ],
+    "catalog": [
+      "base",
+      "desktop",
+      "computer"
+    ],
+    "effects": [
+      "reference",
+      "question",
+      "form",
+      "plan",
+      "count",
+      "object",
+      "shell",
+      "git",
+      "background",
+      "batch",
+      "program",
+      "symbols",
+      "navigation",
+      "diagnostic",
+      "search",
+      "scope",
+      "result",
+      "stop",
+      "fetch-denied",
+      "download-denied",
+      "file-edit",
+      "file-ls",
+      "file-patch",
+      "file-read",
+      "file-search",
+      "file-write"
+    ],
+    "sdk": [
+      "inventory",
+      "context_alnum",
+      "verification",
+      "artifact",
+      "governance",
+      "direct",
+      "memory",
+      "skill",
+      "mcp"
+    ],
+    "tools": [
+      "Skill",
+      "ask_user",
+      "ask_user_form",
+      "background",
+      "bash",
+      "batch",
+      "code_diagnostics",
+      "code_navigation",
+      "code_symbols",
+      "download",
+      "edit",
+      "generate_object",
+      "get_task_output",
+      "git",
+      "kill_task",
+      "ls",
+      "output_check",
+      "patch",
+      "program",
+      "read",
+      "scope_close",
+      "scope_next",
+      "scope_open",
+      "search",
+      "task",
+      "update_plan",
+      "web_fetch",
+      "web_search",
+      "write"
+    ]
+  },
+  "recovery": [
+    "titles:collision",
+    "resume:consecutive",
+    "resume:cycle",
+    "resume:cancel",
+    "resume:image",
+    "image:inline",
+    "image:file",
+    "invalid:malformed",
+    "invalid:wrapper",
+    "invalid:missing",
+    "invalid:scalar",
+    "invalid:unknown",
+    "invalid:wrong-text",
+    "invalid:whitespace",
+    "invalid:mime",
+    "invalid:base64",
+    "invalid:empty-image",
+    "invalid:utf8-file",
+    "invalid:missing-file",
+    "terminal:acp-loss"
+  ],
+  "sdk": {
+    "agent.close": [
+      "context_alnum"
+    ],
+    "agent.create": [
+      "context_alnum"
+    ],
+    "agent.resume_session": [
+      "context_alnum"
+    ],
+    "agent.session": [
+      "context_alnum"
+    ],
+    "agent_protocol.cancel": [
+      "agent_protocol.cancel"
+    ],
+    "agent_protocol.events": [
+      "agent_protocol.events"
+    ],
+    "agent_protocol.recover": [
+      "agent_protocol.recover"
+    ],
+    "agent_protocol.start": [
+      "agent_protocol.start"
+    ],
+    "moli.default": [
+      "moli.default"
+    ],
+    "moli.ensure": [
+      "moli.ensure"
+    ],
+    "moli.packaged": [
+      "moli.packaged"
+    ],
+    "release.admit": [
+      "agent_release"
+    ],
+    "release.bind_publication": [
+      "agent_release"
+    ],
+    "release.verify": [
+      "agent_release"
+    ],
+    "session.active_tools": [
+      "steer_allow"
+    ],
+    "session.add_mcp": [
+      "mcp"
+    ],
+    "session.add_skill": [
+      "skill"
+    ],
+    "session.bash": [
+      "direct"
+    ],
+    "session.cancel": [
+      "session.cancel"
+    ],
+    "session.confirm_tool_use": [
+      "steer_allow",
+      "steer_deferred"
+    ],
+    "session.current_package_binding": [
+      "package"
+    ],
+    "session.edit_file": [
+      "direct"
+    ],
+    "session.get_artifact": [
+      "artifact"
+    ],
+    "session.git": [
+      "session.git"
+    ],
+    "session.glob": [
+      "direct"
+    ],
+    "session.governed_tool": [
+      "direct"
+    ],
+    "session.grep": [
+      "direct"
+    ],
+    "session.history": [
+      "context_alnum"
+    ],
+    "session.hybrid_search": [
+      "retrieval"
+    ],
+    "session.interrupt": [
+      "interrupt"
+    ],
+    "session.ls": [
+      "direct"
+    ],
+    "session.mcps": [
+      "mcp"
+    ],
+    "session.memory": [
+      "memory",
+      "supported",
+      "unsupported",
+      "memory_empty",
+      "memory_array",
+      "memory_sse"
+    ],
+    "session.memory_stats": [
+      "memory",
+      "supported",
+      "unsupported",
+      "memory_empty",
+      "memory_array",
+      "memory_sse"
+    ],
+    "session.model_generation_pool_health": [
+      "external",
+      "hybrid"
+    ],
+    "session.model_middleware_health": [
+      "external",
+      "hybrid"
+    ],
+    "session.package_binding": [
+      "package"
+    ],
+    "session.patch_file": [
+      "direct"
+    ],
+    "session.pending_confirmations": [
+      "interrupt"
+    ],
+    "session.program": [
+      "program"
+    ],
+    "session.queue_stats": [
+      "external",
+      "hybrid"
+    ],
+    "session.read_file": [
+      "direct"
+    ],
+    "session.recall": [
+      "memory",
+      "supported",
+      "unsupported",
+      "memory_empty",
+      "memory_array",
+      "memory_sse"
+    ],
+    "session.register_hook": [
+      "governance"
+    ],
+    "session.register_worker_agent": [
+      "worker_fanout"
+    ],
+    "session.remember": [
+      "memory",
+      "supported",
+      "unsupported",
+      "memory_empty",
+      "memory_array",
+      "memory_sse"
+    ],
+    "session.remove_mcp": [
+      "mcp"
+    ],
+    "session.run": [
+      "context_alnum"
+    ],
+    "session.run_control_snapshot": [
+      "interrupt"
+    ],
+    "session.run_event_page": [
+      "retrieval",
+      "runtime"
+    ],
+    "session.run_events": [
+      "retrieval",
+      "runtime"
+    ],
+    "session.run_snapshot": [
+      "retrieval",
+      "runtime"
+    ],
+    "session.runs": [
+      "retrieval",
+      "runtime"
+    ],
+    "session.save": [
+      "context_alnum"
+    ],
+    "session.semantic_search": [
+      "retrieval"
+    ],
+    "session.send": [
+      "context_alnum"
+    ],
+    "session.send_with_attachments": [
+      "attachment"
+    ],
+    "session.set_budget_guard": [
+      "governance"
+    ],
+    "session.set_lane_handler": [
+      "external",
+      "hybrid"
+    ],
+    "session.skill_names": [
+      "skill"
+    ],
+    "session.steer": [
+      "steer_allow",
+      "steer_deferred"
+    ],
+    "session.stream": [
+      "context_alnum"
+    ],
+    "session.subagent_tasks": [
+      "worker_fanout"
+    ],
+    "session.task": [
+      "worker"
+    ],
+    "session.task_scheduler_health": [
+      "external",
+      "hybrid"
+    ],
+    "session.task_scheduler_stats": [
+      "external",
+      "hybrid"
+    ],
+    "session.tasks": [
+      "worker_fanout"
+    ],
+    "session.tool": [
+      "direct"
+    ],
+    "session.tool:batch": [
+      "batch"
+    ],
+    "session.tool:code_diagnostics": [
+      "session.tool:code_diagnostics"
+    ],
+    "session.tool:code_navigation": [
+      "session.tool:code_navigation"
+    ],
+    "session.tool:code_symbols": [
+      "session.tool:code_symbols"
+    ],
+    "session.tool:download": [
+      "session.tool:download"
+    ],
+    "session.tool:program": [
+      "session.tool:program"
+    ],
+    "session.tool:use_runtime_task": [
+      "session.tool:use_runtime_task"
+    ],
+    "session.tool:web_fetch": [
+      "session.tool:web_fetch"
+    ],
+    "session.tool:web_search": [
+      "session.tool:web_search"
+    ],
+    "session.tool_definitions": [
+      "session.tool_definitions"
+    ],
+    "session.verify_commands": [
+      "verification"
+    ],
+    "session.web_search": [
+      "web_budget"
+    ],
+    "session.workspace_retrieval_status": [
+      "retrieval"
+    ],
+    "session.write_file": [
+      "direct"
+    ]
+  },
+  "sdk_checks": [
+    "context_alnum",
+    "skill",
+    "session.tool:code_symbols",
+    "session.tool_definitions",
+    "steer_allow",
+    "web_budget",
+    "session.tool:download",
+    "program",
+    "session.tool:program",
+    "agent_protocol.start",
+    "governance",
+    "verification",
+    "batch",
+    "memory_array",
+    "session.tool:code_diagnostics",
+    "supported",
+    "session.tool:use_runtime_task",
+    "session.tool:web_search",
+    "worker_fanout",
+    "session.git",
+    "agent_release",
+    "attachment",
+    "interrupt",
+    "session.cancel",
+    "external",
+    "memory",
+    "memory_sse",
+    "agent_protocol.events",
+    "steer_deferred",
+    "agent_protocol.recover",
+    "session.tool:web_fetch",
+    "mcp",
+    "worker",
+    "moli.ensure",
+    "artifact",
+    "direct",
+    "memory_empty",
+    "runtime",
+    "unsupported",
+    "inventory",
+    "agent_protocol.cancel",
+    "hybrid",
+    "retrieval",
+    "moli.packaged",
+    "moli.default",
+    "session.tool:code_navigation",
+    "package"
+  ],
+  "sdk_refusal_only": [
+    "session.git",
+    "session.web_search",
+    "session.tool:web_search",
+    "session.tool:web_fetch",
+    "session.tool:download"
+  ],
+  "sdk_replay_only": [
+    "agent_protocol.start",
+    "agent_protocol.recover"
+  ],
+  "slash": {
+    "agent": [
+      "goal",
+      "mcp",
+      "tools"
+    ],
+    "local": [
+      "clear",
+      "exit",
+      "full",
+      "fullscreen",
+      "minimal",
+      "new",
+      "quit",
+      "session-info"
+    ],
+    "rejected": [
+      "agents",
+      "agents-dashboard",
+      "announcements",
+      "auto",
+      "btw",
+      "cd",
+      "changelog",
+      "compact",
+      "compact-mode",
+      "config",
+      "config-agents",
+      "context",
+      "copy",
+      "cost",
+      "dashboard",
+      "debug",
+      "delete",
+      "docs",
+      "doctor",
+      "dream",
+      "edit-prompt",
+      "effort",
+      "expand",
+      "export",
+      "feedback",
+      "find",
+      "flush",
+      "fork",
+      "gboom",
+      "guides",
+      "help",
+      "history",
+      "home",
+      "hooks",
+      "howto",
+      "imagine",
+      "imagine-video",
+      "import-claude",
+      "init",
+      "jump",
+      "log",
+      "login",
+      "logout",
+      "loop",
+      "m",
+      "marketplace",
+      "mcps",
+      "mem",
+      "memory",
+      "ml",
+      "model",
+      "multiline",
+      "onboarding",
+      "personas",
+      "plan",
+      "plan-view",
+      "plugin",
+      "plugins",
+      "preferences",
+      "prefs",
+      "privacy",
+      "queue",
+      "recap",
+      "reconcile",
+      "recover",
+      "release-notes",
+      "remember",
+      "rename",
+      "resume",
+      "rewind",
+      "scroll-debug",
+      "sessions",
+      "settings",
+      "share",
+      "show-plan",
+      "skills",
+      "summarize",
+      "t",
+      "tasks",
+      "terminal-check",
+      "terminal-info",
+      "terminal-setup",
+      "theme",
+      "timeline",
+      "timestamps",
+      "title",
+      "toggle-mouse-reporting",
+      "tour",
+      "transcript",
+      "tutorial",
+      "undo",
+      "usage",
+      "view-plan",
+      "vim-mode",
+      "voice",
+      "welcome",
+      "workflow",
+      "workflows",
+      "yolo"
+    ]
+  },
+  "terminal": [
+    "read-history",
+    "editor",
+    "resize",
+    "queue-edit",
+    "queue-order",
+    "interject",
+    "queue-send",
+    "cancel-retry",
+    "permission-allow",
+    "permission-deny",
+    "permission-reject",
+    "permission-session",
+    "scroll",
+    "queue-escape",
+    "queue-batch",
+    "suggestion",
+    "history-revert"
+  ]
+}

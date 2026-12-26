@@ -1,0 +1,93 @@
+{
+  "inputs": {
+    "domain": "tools",
+    "k_sources": "a3aa996e875e9f33ea48c629336b82381ff650a4066839e3f761c7e0e6c51faa",
+    "compiler": "0.9.3",
+    "binary": "945c75ce07012de36f41fb375fa20dc59d4d9da6e7df0735f24ba87bd851749e",
+    "release_eligible": false,
+    "harness": {
+      "quality_external.py": "36984c84fba6e2b26c20b6a88fd99a7c15b0afd931a859d9e2f26bfcdf52112f",
+      "backend.ts": "f7d0eb0ff1cd1f565c35dc46e4f8e11308e95ee7fdaace883e4e591e017fe967",
+      "positive.py": "a0eff112e0844f7264d775f9e3b2ef4516e1536c7cf884299828d476edb6233a",
+      "quality.py": "315393bb930e28fb46be6da7391f4cd81067b7579d50ba603bae6afa77f5fd38",
+      "command_contracts.py": "db0cf28fd957e5fad3165ce5bef13ffe9e1e2c3dccb798ab90cd1cc81d2b3694",
+      "session_contracts.py": "4ebff6004c7c0d8795dd729024a38f48632c34b73a70b868344010e44842cf97",
+      "interrupted_followup.py": "a0be09e760e7c2a9f1954db9a1a5c78a727ed9ba8a1d772609f528dee6059810",
+      "bombadil.py": "d6d13ed839d83ee6abf0b08b3b10b9a34916ff1ee430bb221a3fad89d880b6db",
+      "sdk_live.py": "f224cec5ef9e7f13ea4499487604c736153e0fcf7390ab0a42c541444992efd3",
+      "sdk_schema.py": "18020e1e464fb8d65fe3bb61c1d818ff1b12d5cb308f5155471738ba7d9b54cc",
+      "live_features.py": "d5b1b272440b76a9553a422f76ce3c829228b223e5c049ee3ca17c0a0e35d80d",
+      "tool_contracts.py": "734127e98b8f46897848334d75a6032ed4b570d8646884ed9733535aa1612fb3",
+      "yolo_replay.py": "b4661673ad8b92b4cd81e03a613a38e9994db65461c92de1a55cd7806d4a4ccb"
+    }
+  },
+  "actions": [
+    "Skill",
+    "ask_user",
+    "ask_user_form",
+    "background",
+    "bash",
+    "batch",
+    "code_diagnostics",
+    "code_navigation",
+    "code_symbols",
+    "download",
+    "edit",
+    "generate_object",
+    "get_task_output",
+    "git",
+    "kill_task",
+    "ls",
+    "output_check",
+    "patch",
+    "program",
+    "read",
+    "scope_close",
+    "scope_next",
+    "scope_open",
+    "search",
+    "task",
+    "update_plan",
+    "web_fetch",
+    "web_search",
+    "write"
+  ],
+  "runs": [
+    {
+      "test": {
+        "receipt": "0c010239e7580ce897ee3166cc990441abed5a74ee6c5705f954da3ba3e58afd",
+        "trace": "77b4f98958951124467df1ec0db1bcaa9b67e733500a54525d1ce6862e56ff1e",
+        "count": 29
+      },
+      "reproduce": {
+        "receipt": "0c010239e7580ce897ee3166cc990441abed5a74ee6c5705f954da3ba3e58afd",
+        "trace": "08cadde663e109c9bf2761fdead692124f301b322b70d7bd8a251f6806c7f744",
+        "count": 29
+      }
+    },
+    {
+      "test": {
+        "receipt": "fbc91557af18f373646c57bb2534ed2a281cd9b34ef5afe8424473b3380ce120",
+        "trace": "69d534c09ab0b469a67dee90964006713f8db7509d7db95bcc751af34526a44f",
+        "count": 29
+      },
+      "reproduce": {
+        "receipt": "fbc91557af18f373646c57bb2534ed2a281cd9b34ef5afe8424473b3380ce120",
+        "trace": "dc667ac65e9c58515c6fff15e79ee364f6a8a6cf8db6a923a8a91ec8ff65e31c",
+        "count": 29
+      }
+    },
+    {
+      "test": {
+        "receipt": "434c32254e484de8a22bf17ed781379e4cbacd6bf0b872b3ab4b5390d6b75cca",
+        "trace": "5d6e057f4ba2babecd6c44775eaecf74d7ee578ee53f3501d2b181b54b73b1b3",
+        "count": 29
+      },
+      "reproduce": {
+        "receipt": "434c32254e484de8a22bf17ed781379e4cbacd6bf0b872b3ab4b5390d6b75cca",
+        "trace": "ea2faf3d73b28fd391b5fe2bd4e416a9de0542a96afd91a276be9ae26946c205",
+        "count": 29
+      }
+    }
+  ]
+}

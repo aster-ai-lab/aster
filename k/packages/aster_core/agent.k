@@ -496,6 +496,8 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
     var recovered = false;
     var recovery = false;
     var duplicate_recovery = false;
+    var shorter_reply = false;
+    var retried_limit = false;
     var duplicate_tool: u8[..64] = "";
     var incomplete_recovery_tool: u8[..64] = "";
     var screen = desktop::State { .. };
@@ -514,9 +516,13 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
         var reply = model::Completion { .. };
         var retry_context: u8[>..] = [];
         let finalize = stage == policy::FINALIZE;
-        let detached = recovery || duplicate_recovery || screen.frame.len > 0 || stage == policy::SYNTHESIZE || finalize;
+        let detached = shorter_reply || recovery || duplicate_recovery || screen.frame.len > 0 || stage == policy::SYNTHESIZE || finalize;
         if detached { retry_context.append(history[..]); }
         desktop::attach(screen, retry_context);
+        if shorter_reply {
+            admission::add_user(retry_context, "[host output recovery] The previous response hit its output limit before any action in that response ran. Keep reasoning brief and take the next concrete step immediately. For large files use a short complete write, then append small chunks with mode=append and expected_offset equal to the verified file size in bytes. Do not repeat prior completed operations.");
+            shorter_reply = false;
+        }
         if recovery {
             admission::add_user(retry_context, "[host tool recovery] The action was refused before execution. Use a different authorized route or report the blocker. Do not retry the same action.");
         } else if duplicate_recovery {
@@ -549,8 +555,18 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
         if run.observe { post(Event { kind: MODEL_OPENED, owner: run.owner, .. }); }
         let accepted = model::infer(run, if use_scoped { scoped_context[..] } else if detached { retry_context[..] } else { history[..] }, reply, totals, false, run.cancel, error, false, "", exhausted);
         if run.observe { post(Event { kind: MODEL_CLOSED, owner: run.owner, .. }); }
+        let cancelled = sync::cancel_token_is_canceled(run.cancel);
+        if policy::retry_limited(retried_limit, exhausted, cancelled, reply.terminal, reply.limited, reply.refused,
+            totals.last_status, policy::remaining_budget(if run.unattended { 256 } else { 64 }, totals.calls),
+            accepted, reply.calls.len, reply.calls.len == 1 && reply.calls[0].name[..] == "write",
+            reply.text.len > 0, reply.thought.len > 0) {
+            retried_limit = true;
+            shorter_reply = true;
+            error.clear();
+            continue;
+        }
+        if cancelled { return "cancelled"; }
         if !accepted {
-            if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
             if totals.context_exceeded && !recovered {
                 recovered = true;
                 error.clear();
@@ -787,19 +803,21 @@ fn unattended_run(run: const Run&, log: effects::Journal&, history: u8[>..]&, ta
         if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
         gate.slice++;
         let count = totals.tools;
-        var reason: const u8[:] = drive(run, log, history, totals, error);
-        while reason == "error" && !run.continuation && gate.provider_retries < 2 &&
-              (totals.last_status == 429 || totals.last_status >= 500) && !sync::cancel_token_is_canceled(run.cancel) {
+        loop {
+            let reason = drive(run, log, history, totals, error);
+            if reason == "end_turn" { break; }
+            if reason != "error" || run.continuation || gate.provider_retries >= 2 ||
+               (totals.last_status != 429 && totals.last_status < 500) || sync::cancel_token_is_canceled(run.cancel) {
+                return reason;
+            }
             gate.provider_retries++;
             if !model::backoff(gate.provider_retries, 1000, run.cancel) { return "cancelled"; }
             error.clear();
             if log.changed && !log.verified {
                 admission::add_user(history, "Next step: run one `bash` command to check the actual result. Do not repeat the mutation.");
             }
-            reason = drive(run, log, history, totals, error);
         }
-        if reason != "end_turn" { return reason; }
-        totals.verdict = verification::decide(run, log, reason);
+        totals.verdict = verification::decide(run, log, "end_turn");
         if policy::may_complete(totals.verdict, false) && !effects::complete(log) { error.append(effects::UNAVAILABLE); return "error"; }
         var next: u8[>..] = [];
         if !admission::after_attempt(run, log, gate, task, history, totals, totals.tools > count, next, error) {
@@ -818,7 +836,7 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
              first: const u8[:], original: const u8[:]) {
     let started = clock_ns();
     var request = str(first);
-    var stop: const u8[:] = "end_turn";
+    var stop = str("end_turn");
     var initial = true;
     loop {
         let text = if initial { original } else { "continue" };
@@ -832,32 +850,32 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
         let baseline = totals;
         var detail: u8[>..] = [];
         var turn = output::Receipt { .. };
-        stop = run_model(run, log, history, totals, detail, turn);
-        if stop == "error" && policy::resume_slice(true, totals.last_status, totals.calls == baseline.calls,
+        stop = str(run_model(run, log, history, totals, detail, turn));
+        if stop[..] == "error" && policy::resume_slice(true, totals.last_status, totals.calls == baseline.calls,
                 history.len == checkpoint.len, sync::cancel_token_is_canceled(run.cancel)) {
             if model::backoff(1, 1000, run.cancel) {
                 detail.clear();
-                stop = run_model(run, log, history, totals, detail, turn);
-            } else { stop = "cancelled"; }
+                stop = str(run_model(run, log, history, totals, detail, turn));
+            } else { stop = str("cancelled"); }
         }
-        if stop == "error" {
+        if stop[..] == "error" {
             if !goal::settle(run, log, progress, totals, true) { detail.append(" Could not settle the interrupted goal."); }
             post(Event { kind: ERROR, owner: run.owner, data: detail[..], usage: totals, .. });
             return;
         }
-        if stop == "cancelled" { history.clear(); history.append(checkpoint[..]); }
+        if stop[..] == "cancelled" { history.clear(); history.append(checkpoint[..]); }
         totals.verdict = verification::decide(run, log, stop);
-        let accept = policy::may_complete(totals.verdict, stop == "cancelled") && stop == "end_turn" &&
+        let accept = policy::may_complete(totals.verdict, stop[..] == "cancelled") && stop[..] == "end_turn" &&
             totals.checks > baseline.checks && goal::achieved(run, log, progress, history, totals);
-        if sync::cancel_token_is_canceled(run.cancel) { stop = "cancelled"; }
-        let accountable = policy::may_complete(totals.verdict, stop == "cancelled");
+        if sync::cancel_token_is_canceled(run.cancel) { stop = str("cancelled"); }
+        let accountable = policy::may_complete(totals.verdict, stop[..] == "cancelled");
         let digest = effects::cut(log.state);
         if accountable && !effects::complete(log, stop) {
             post(Event { kind: ERROR, owner: run.owner, data: effects::UNAVAILABLE, .. });
             return;
         }
         progress.completion = if accountable { log.seq } else { 0 };
-        if accept && stop == "end_turn" && !goal::accept_step(run, log, progress, digest) {
+        if accept && stop[..] == "end_turn" && !goal::accept_step(run, log, progress, digest) {
             post(Event { kind: ERROR, owner: run.owner, data: "Cannot bind goal acceptance to the original receipts.", usage: totals, .. });
             return;
         }
@@ -874,7 +892,7 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
             post(Event { kind: ERROR, owner: run.owner, data: effects::UNAVAILABLE, .. });
             return;
         }
-        if stop != "end_turn" { break; }
+        if stop[..] != "end_turn" { break; }
         if goal::tick(progress) == "\"complete\"" {
             if run.unattended {
                 admission::plan_update(run, original, "completed");
@@ -896,7 +914,7 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
         let within = if run.unattended { policy::allow_next_slice(progress.since_progress, progress.slices, cancelled) }
             else { policy::advance_goal(progress.since_progress, progress.slices, cancelled, (clock_ns() - started) / 1000000) };
         if !within {
-            if cancelled { stop = "cancelled"; }
+            if cancelled { stop = str("cancelled"); }
             else if run.unattended {
                 admission::plan_update(run, original, "needs_input");
                 post(Event { kind: ERROR, owner: run.owner, data: "goal.continuation_stopped: needs_input, no fresh progress or slice limit reached", usage: totals, .. });
@@ -915,14 +933,14 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
         let action = goal::admit(run, log, progress, following);
         if action == goal::FAILED { return; }
         if action != goal::EXECUTE {
-            if action == goal::CANCELLED { stop = "cancelled"; }
+            if action == goal::CANCELLED { stop = str("cancelled"); }
             break;
         }
         request.clear();
         request.append(following[..]);
         if !run.unattended { post(Event { kind: TEXT, owner: run.owner, data: "\n\n", .. }); }
     }
-    post(Event { kind: FINISHED, owner: run.owner, key: stop, data: usage_payload(totals)[..], usage: totals, .. });
+    post(Event { kind: FINISHED, owner: run.owner, key: stop[..], data: usage_payload(totals)[..], usage: totals, .. });
 }
 
 fn run_turn(run: Run&, submission: const Submission&) {
@@ -956,7 +974,8 @@ fn run_turn(run: Run&, submission: const Submission&) {
     run.outputs = channel::open_bytes(1, store::MAX_HISTORY);
     run.output_lock = sync::mutex_new();
     defer { channel::release(run.outputs); sync::mutex_free(run.output_lock); }
-    if run.outputs.id == 0 || run.output_lock.h == 0 || !store::load(run.root, run.directory, run.workspace, run.session, history, previous_model, run.sessions_dir) ||
+    var saved_bytes = -1;
+    if run.outputs.id == 0 || run.output_lock.h == 0 || !store::load_bound(run.root, run.directory, run.workspace, run.session, history, previous_model, run.sessions_dir, saved_bytes) ||
         (!run.unattended && !snapshot::verify(run.sessions_dir, run.workspace, run.directory, run.session, run.outputs, run.package_context.binding)) {
         post(Event { kind: ERROR, owner: run.owner, data: "Unable to load a valid session snapshot.", .. });
         return;
@@ -972,7 +991,15 @@ fn run_turn(run: Run&, submission: const Submission&) {
         retention::recall(run.memory_dir, original, recalled);
         run.recalled.append(recalled[..]);
     }
-    if submission.resume && (run.unattended || original.len > 0 || submission.compact != 0 || !transcript::interrupted(log, history, original)) {
+    if !submission.resume && !run.unattended && !run.unreconciled && submission.compact == 0 &&
+        log.resumable && saved_bytes >= 0 && saved_bytes < log.bytes && !starts_with(trim(original[..]), "/") {
+        var prior: u8[>..] = [];
+        if !transcript::interrupted(log, history, prior, saved_bytes) && prior.len > 0 {
+            post(Event { kind: ERROR, owner: run.owner, data: "The interrupted turn cannot be resumed safely.", .. });
+            return;
+        }
+    }
+    if submission.resume && (run.unattended || original.len > 0 || submission.compact != 0 || !transcript::interrupted(log, history, original, saved_bytes)) {
         post(Event { kind: ERROR, owner: run.owner, data: "The interrupted turn cannot be resumed safely.", .. });
         return;
     }

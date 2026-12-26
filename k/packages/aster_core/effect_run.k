@@ -10,6 +10,7 @@ import .stream;
 import .turn;
 import .effect_log;
 import .effect_workspace;
+import .policy;
 
 fn steer_key(session: const u8[:], run: const u8[:], request: const u8[:]) -> u8[>..] {
     let identity = str("[", value::quoted(session)[..], ",", value::quoted(run)[..], ",", value::quoted(request)[..], "]");
@@ -140,8 +141,9 @@ fn result(log: Journal&, identity: const u8[:], call: const model::Call&, succes
     let n = find_pending(log, digest("aster.code.tool-invocation.v1", identity));
     if n < 0 { return false; }
     let pending = log.pending[n];
-    let outcome = if success { "succeeded" } else if declined { "denied" } else if cancelled { "cancelled" } else { "failed" };
-    let status = result_code(call.name, success, declined, cancelled, exit_status);
+    let interrupted = policy::receipt_cancelled(call.name[..] == "bash", exit_status, cancelled);
+    let outcome = if success { "succeeded" } else if declined { "denied" } else if interrupted { "cancelled" } else { "failed" };
+    let status = result_code(call.name, success, declined, interrupted, exit_status);
     let code = if status < 0 { str("null") } else { str(status) };
     var meta = str(",\"metadata\":{");
     // Only K-generated observations may contribute top-level metadata.

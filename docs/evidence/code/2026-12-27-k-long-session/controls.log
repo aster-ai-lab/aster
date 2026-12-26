@@ -1,0 +1,13 @@
+test_budget_exceeded (test_k_bombadil_long.LongSession.test_budget_exceeded) ... ok
+test_duplicate_phase_trace (test_k_bombadil_long.LongSession.test_duplicate_phase_trace) ... ok
+test_hidden_value_known_before_read (test_k_bombadil_long.LongSession.test_hidden_value_known_before_read) ... ok
+test_history_dropped_on_reopen (test_k_bombadil_long.LongSession.test_history_dropped_on_reopen) ... ok
+test_missing_final_completion (test_k_bombadil_long.LongSession.test_missing_final_completion) ... ok
+test_missing_first_prompt_at_restart (test_k_bombadil_long.LongSession.test_missing_first_prompt_at_restart) ... ok
+test_old_region_in_final_manifest (test_k_bombadil_long.LongSession.test_old_region_in_final_manifest) ... ok
+test_resume_created_another_session (test_k_bombadil_long.LongSession.test_resume_created_another_session) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.002s
+
+OK

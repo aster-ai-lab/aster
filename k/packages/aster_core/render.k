@@ -4,6 +4,7 @@ import json;
 import .value;
 import .catalog;
 import .executor;
+import .process;
 import text.unicode;
 
 // ACP content is a bounded UI preview. rawOutput and model context have
@@ -33,7 +34,7 @@ fn raw(name: const u8[:], args: const u8[:], ok: bool, code: i64, output: const 
         return str(",\"rawOutput\":{\"type\":\"Bash\",\"command\":", value::quoted(command)[..],
             ",\"output\":", content[..], ",\"output_for_prompt\":", content[..], ",\"exit_code\":", code,
             ",\"total_bytes\":", output.len, ",\"discarded_bytes\":0,\"signal\":null,\"description\":null,\"current_dir\":\"\",\"output_file\":\"\",\"truncated\":false,\"timed_out\":",
-            code < 0 && output == "Command cancelled or timed out", "}");
+            code == process::TIMED_OUT, "}");
     }
     if ok && name == "office_file" {
         var nodes: json::Node[>..] = [];

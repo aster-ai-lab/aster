@@ -1,0 +1,167 @@
+{
+  "writer": "d18da2268d82ca7b735caf733f277f31ad4cfdabb76d2aeffb61b3bdc1c2db9f",
+  "reader": "d18da2268d82ca7b735caf733f277f31ad4cfdabb76d2aeffb61b3bdc1c2db9f",
+  "suite": "52cb74ea4ad2e212fd9a6643ad2ac05251e7b7be9395372797f42d503e643d0f",
+  "results": [
+    {
+      "name": "target",
+      "ok": true,
+      "elapsed_ns": 1879250
+    },
+    {
+      "name": "canonical_order",
+      "ok": true,
+      "elapsed_ns": 1299834
+    },
+    {
+      "name": "repeat",
+      "ok": true,
+      "elapsed_ns": 2071708
+    },
+    {
+      "name": "absent",
+      "ok": true,
+      "elapsed_ns": 2809834
+    },
+    {
+      "name": "empty",
+      "ok": true,
+      "elapsed_ns": 1357208
+    },
+    {
+      "name": "traversal",
+      "ok": true,
+      "elapsed_ns": 1273167
+    },
+    {
+      "name": "absolute",
+      "ok": true,
+      "elapsed_ns": 1598209
+    },
+    {
+      "name": "directory",
+      "ok": true,
+      "elapsed_ns": 1259042
+    },
+    {
+      "name": "limit",
+      "ok": true,
+      "elapsed_ns": 1501417
+    },
+    {
+      "name": "escape",
+      "ok": true,
+      "elapsed_ns": 1728000
+    },
+    {
+      "name": "no_findings",
+      "ok": true,
+      "elapsed_ns": 1910834
+    },
+    {
+      "name": "unknown_scenario",
+      "ok": true,
+      "elapsed_ns": 1985750
+    },
+    {
+      "name": "wrong_policy",
+      "ok": true,
+      "elapsed_ns": 1704958
+    },
+    {
+      "name": "bad_target",
+      "ok": true,
+      "elapsed_ns": 2035375
+    },
+    {
+      "name": "stale_step",
+      "ok": true,
+      "elapsed_ns": 2069458
+    },
+    {
+      "name": "invalid_second",
+      "ok": true,
+      "elapsed_ns": 1809625
+    },
+    {
+      "name": "oversized",
+      "ok": true,
+      "elapsed_ns": 2118000
+    },
+    {
+      "name": "target_changed",
+      "ok": true,
+      "elapsed_ns": 3041667
+    },
+    {
+      "name": "admit",
+      "ok": true,
+      "elapsed_ns": 38726959
+    },
+    {
+      "name": "snapshot",
+      "ok": true,
+      "elapsed_ns": 774500
+    },
+    {
+      "name": "accept_without_address",
+      "ok": true,
+      "elapsed_ns": 3561333
+    },
+    {
+      "name": "missing_finding",
+      "ok": true,
+      "elapsed_ns": 2323167
+    },
+    {
+      "name": "cross_load",
+      "ok": true,
+      "elapsed_ns": 3325292
+    },
+    {
+      "name": "wrong_subject",
+      "ok": true,
+      "elapsed_ns": 2959667
+    },
+    {
+      "name": "address",
+      "ok": true,
+      "elapsed_ns": 32894500
+    },
+    {
+      "name": "double_address",
+      "ok": true,
+      "elapsed_ns": 2386291
+    },
+    {
+      "name": "waive_addressed",
+      "ok": true,
+      "elapsed_ns": 3241208
+    },
+    {
+      "name": "waive_pending",
+      "ok": true,
+      "elapsed_ns": 47774292
+    },
+    {
+      "name": "return_load",
+      "ok": true,
+      "elapsed_ns": 1383167
+    },
+    {
+      "name": "accept",
+      "ok": true,
+      "elapsed_ns": 35836167
+    },
+    {
+      "name": "terminal",
+      "ok": true,
+      "elapsed_ns": 3041500
+    },
+    {
+      "name": "final",
+      "ok": true,
+      "elapsed_ns": 203958
+    }
+  ]
+}

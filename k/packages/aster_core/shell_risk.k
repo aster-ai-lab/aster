@@ -194,6 +194,43 @@ fn narrow_git(command: const u8[:]) -> bool {
     return ok && rev.len > 0 && file.len > 0 && !contains(file, ':');
 }
 
+// Inspect a complete simple command, never a prefix of a longer argument.
+fn simple_line(command: const u8[:], start: i64) -> const u8[:] {
+    var end = start;
+    while end < command.len && !contains(";\n", command[end]) {
+        if end - start >= 256 { return ""; }
+        end++;
+    }
+    return trim(command[start..end]);
+}
+
+fn bounded_log(line: const u8[:]) -> bool {
+    var cmd = line;
+    if ends_with(cmd, ">/dev/null") { cmd = trim(cmd[..cmd.len - 10]); }
+    let parts = split(cmd, ' ');
+    if parts.len != 4 || parts[0] != "git" || parts[1] != "log" || parts[3] != "--oneline" { return false; }
+    let limit = parts[2];
+    if limit.len < 2 || limit.len > 3 || limit[0] != '-' || limit[1] == '0' { return false; }
+    for ch in limit[1..] { if !ascii::is_digit(ch) { return false; } }
+    return true;
+}
+
+// The quoted operand cannot expand into command arguments. Only admit a
+// simple variable compared with a decimal literal, without substitutions.
+fn scalar_condition(line: const u8[:]) -> bool {
+    let parts = split(line, ' ');
+    if parts.len != 6 || (parts[0] != "if" && parts[0] != "while" && parts[0] != "until") ||
+        parts[1] != "[" || parts[5] != "]" { return false; }
+    let operand = parts[2];
+    if operand.len < 4 || !starts_with(operand, "\"$") || !ends_with(operand, "\"") ||
+        ascii::is_digit(operand[2]) { return false; }
+    for ch in operand[2..operand.len - 1] { if !ascii::is_alnum(ch) && ch != '_' { return false; } }
+    if parts[4].len == 0 { return false; }
+    for ch in parts[4] { if !ascii::is_digit(ch) { return false; } }
+    for op in ["=", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge"] { if parts[3] == op { return true; } }
+    return false;
+}
+
 // Only admit the entire simple command. A line can contain the whole file,
 // and negative or '+' offsets are not byte bounds.
 fn bounded(command: const u8[:], review: bool&) -> bool {
@@ -235,6 +272,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
     var pending = false;
     var glob = false;
     var start = 0;
+    var line_start = 0;
     for i in command.len + 1 {
         let ch = if i == command.len { 0 as u8 } else { command[i] };
         if ch == 0 || (!escape && quote == 0 && contains(" \t\r\n;&|<>()", ch)) {
@@ -248,7 +286,8 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
                     if sensitive(word) || (contains(raw, '\\') && sensitive(raw)) {
                         if !bounded(command, review) { return "sensitive file disclosure"; }
                     }
-                    if glob && !(a.removal && initial && private_cleanup(work, home, word)) {
+                    // A lone '[' is the POSIX test command, not a character class.
+                    if glob && raw != "[" && !(a.removal && initial && private_cleanup(work, home, word)) {
                         if broad_target(word) || (word.len > 0 && contains("?[{", word[0])) || find(word[..], "/.") >= 0 {
                             return "wildcard may select an option or an external path";
                         }
@@ -262,7 +301,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
                         if word[..] == "--stdin" || starts_with(word[..], ":") || find(word[..], ":(") >= 0 || contains(word, '*') ||
                             contains(word, '?') || contains(word, '[') { return "unbounded Git input or pathspec"; }
                         if !review && (word[..] == "diff" || word[..] == "show" || word[..] == "log" || word[..] == "grep") {
-                            if !narrow_git(command) { review = true; }
+                            if !narrow_git(command) && !(word[..] == "log" && bounded_log(simple_line(command, line_start))) { review = true; }
                         }
                     }
                     if a.test && starts_with(word[..], "$(") && ends_with(word[..], ")") {
@@ -278,6 +317,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
             }
             if ch == '(' && i + 1 < command.len && command[i + 1] == ')' { return "shell function definition"; }
             if ch == '>' { a.redirect = true; }
+            if ch == ';' || ch == '\n' { line_start = i + 1; }
             if contains("\n;&|()", ch) {
                 initial = false;
                 let piping = ch == '|' && (a.source || a.pipe);
@@ -292,7 +332,8 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
         if !escape && quote != 39 {
             let next = if i + 1 < command.len { command[i + 1] } else { 0 as u8 };
             // Parentheses outside quotes are token boundaries scanned below.
-            if ch == 96 || (ch == '$' && next != '?' && !(next == '(' && (quote == 0 || a.test))) { review = true; }
+            if ch == 96 || (ch == '$' && next != '?' && !(next == '(' && (quote == 0 || a.test)) &&
+                !(quote == '"' && scalar_condition(simple_line(command, line_start)))) { review = true; }
         }
         if escape { escape = false; if ch != '\n' { word.push(ch); } }
         else if ch == '\\' && quote != 39 { escape = true; }

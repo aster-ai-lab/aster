@@ -1,0 +1,370 @@
+import std;
+import ktui;
+import aster_tui;
+import aster_acp_client;
+import aster_cli.mcp_config;
+
+fn test_draft_precedes_interrupt_and_escape_is_only_a_reminder() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { active: true, .. };
+    let cancel = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'c' }, modifiers: ktui::CONTROL, .. };
+    let escape = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::edit_insert(draft, "hello 界"));
+    assert(tui::handle_key(chat, client, draft, cancel));
+    assert(draft.text.len == 0 && draft.cursor == 0 && client.active && !chat.stopping && !chat.done);
+    assert(tui::handle_key(chat, client, draft, escape));
+    assert(chat.note[..] == "Press Ctrl+c to cancel the turn" && client.active && !chat.stopping);
+    client.active = false;
+    assert(tui::edit_insert(draft, "again"));
+    assert(tui::handle_key(chat, client, draft, cancel));
+    assert(!chat.done && draft.text.len == 0);
+}
+
+fn test_slash_dispatch_respects_local_ownership_and_session_advertisements() {
+    let catalog = """[{"name":"clear"},{"name":"model"},{"name":"tools"},{"name":"goal"},{"name":"mcp"}]""";
+    for command in ["tools", "goal", "mcp"] {
+        assert(tui::agent_command(catalog, command));
+        assert(!tui::agent_command("[]", command));
+        assert(!tui::agent_command("invalid", command));
+    }
+    for text in [" /model private/project", "/clear extra", "/goalx", "/m private", "/LOGIN", "　/login", "/model　x/y", "/new\nhello", "/"] {
+        var chat = tui::Chat { .. };
+        var client = acpclient::Client { .. };
+        client.available_commands = str(catalog);
+        assert(tui::submit(chat, client, text));
+        assert(chat.note.len > 0 && !chat.done && !client.active && chat.history.len == 0);
+    }
+    for text in ["/clear", " /new "] {
+        var chat = tui::Chat { .. };
+        var client = acpclient::Client { .. };
+        client.available_commands = str(catalog);
+        assert(tui::submit(chat, client, text));
+        assert(chat.done && chat.new_session && !client.active && chat.history.len == 0);
+    }
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    assert(tui::submit(chat, client, "/minimal") && chat.mode == .Minimal);
+    assert(tui::submit(chat, client, "/full") && chat.mode == .Fullscreen);
+    assert(tui::submit(chat, client, "/quit") && chat.done && !chat.new_session);
+}
+
+fn test_suggestion_only_applies_to_the_original_idle_turn() {
+    var client = acpclient::Client { request: 2, suggestion_request: 2, .. };
+    let reply = """{"jsonrpc":"2.0","id":2,"result":{"generation":2,"suggestion":"Next step?"}}""";
+    assert(acpclient::dispatch(client, reply) == 1);
+    var draft = tui::Editor { .. };
+    var chat = tui::Chat { .. };
+    assert(tui::edit_insert(draft, "Ne") && tui::predicted(client, draft));
+    let accept = ktui::KeyEvent { code: ktui::KeyCode.Tab, .. };
+    assert(tui::handle_key(chat, client, draft, accept));
+    assert(draft.text[..] == "Next step?" && !tui::predicted(client, draft));
+    client.suggestion_request = 2;
+    client.request = 3;
+    client.active = true;
+    assert(acpclient::dispatch(client, reply) == 1);
+    assert(client.suggestion.len == 0 && client.request == 3 && client.active);
+}
+
+fn test_history_recall_preserves_edits_permissions_and_suggestions() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { .. };
+    let up = ktui::KeyEvent { code: ktui::KeyCode.Up, .. };
+    let down = ktui::KeyEvent { code: ktui::KeyCode.Down, .. };
+    let accept = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    let del = ktui::KeyEvent { code: ktui::KeyCode.Delete, .. };
+    let replay = """{"method":"session/update","params":{"update":{"sessionUpdate":"user_message_chunk","content":{"text":"old"}}}}""";
+    assert(tui::apply_update(chat, client, replay, 1));
+    tui::append_prompt(chat, "new\n界", true);
+    tui::append_prompt(chat, " new\n界 ", true);
+    assert(chat.prompts.len == 2);
+    client.suggestion.append("new\n界 predicted");
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(draft.text[..] == "new\n界" && draft.cursor == draft.text.len && !tui::predicted(client, draft));
+    assert(tui::handle_key(chat, client, draft, up) && draft.text[..] == "old");
+    assert(tui::handle_key(chat, client, draft, up) && draft.text[..] == "old");
+    assert(tui::handle_key(chat, client, draft, down) && draft.text[..] == "new\n界");
+    assert(tui::handle_key(chat, client, draft, down) && draft.text.len == 0 && tui::predicted(client, draft));
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(tui::handle_key(chat, client, draft, esc) && draft.text.len == 0 && client.suggestion.len > 0);
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(tui::handle_key(chat, client, draft, accept) && draft.recall < 0 && !client.active);
+    assert(tui::handle_key(chat, client, draft, up) && draft.cursor == 2 && draft.text[..] == "new\n界");
+    assert(tui::handle_key(chat, client, draft, del) && draft.text[..] == "ne\n界");
+    assert(tui::prompt_text(chat, 1) == "new\n界");
+    chat.request_id.append("ticket");
+    client.options.push(acpclient::Option { .. });
+    assert(tui::handle_key(chat, client, draft, down) && chat.choice == 0 && draft.cursor == 2);
+    assert(tui::handle_key(chat, client, draft, del) && draft.text[..] == "ne\n界");
+    for i in 201 { tui::append_prompt(chat, str(i), true); }
+    assert(chat.prompts.len == 200 && tui::prompt_text(chat, 0) == "1" && tui::prompt_text(chat, 199) == "200");
+}
+
+fn test_model_listing_requires_ordered_displayable_ids_and_no_server_error() {
+    var client = acpclient::Client { request: 2, kind: .Models, active: true, .. };
+    let reply = """{"jsonrpc":"2.0","id":2,"result":{"error":null,"result":{"currentModelId":"second","availableModels":[{"modelId":"first"},{"modelId":"second"}]}}}""";
+    assert(acpclient::dispatch(client, reply) == 2);
+    assert(client.current_model[..] == "second" && client.model_ids[..] == "first\nsecond");
+    for bad in [
+        """{"error":"offline","result":{"currentModelId":"m","availableModels":[]}}""",
+        """{"result":{"currentModelId":"m","availableModels":[{"modelId":"a\nb"}]}}""",
+        """{"result":{"currentModelId":"m","availableModels":{}}}""",
+    ] {
+        var next = acpclient::Client { request: 2, kind: .Models, active: true, .. };
+        assert(acpclient::dispatch(next, str("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":", bad, "}")) == -1);
+        assert(next.model_ids.len == 0);
+    }
+}
+
+fn test_interjection_acknowledges_once_without_finishing_the_prompt() {
+    var client = acpclient::Client { active: true, kind: .Prompt, request: 8, interject_request: 9, .. };
+    var chat = tui::Chat { .. };
+    chat.interjection.append("edit 界");
+    let ack = """{"jsonrpc":"2.0","id":9,"result":{"ok":true}}""";
+    let delivered = acpclient::dispatch(client, ack);
+    assert(delivered == 4 && client.active && client.request == 8 && client.interject_request == 0);
+    assert(tui::apply_update(chat, client, ack, delivered));
+    assert(chat.interjection.len == 0 && chat.prompts.len == 1 && tui::prompt_text(chat, 0) == "edit 界");
+    assert(acpclient::dispatch(client, """{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}""") == 2);
+    assert(!client.active && acpclient::dispatch(client, ack) == -1);
+}
+
+fn test_rejected_interjection_can_only_be_resubmitted_by_the_user() {
+    var client = acpclient::Client { active: true, kind: .Prompt, request: 8, interject_request: 9, .. };
+    var chat = tui::Chat { .. };
+    chat.interjection.append("retry");
+    let nack = """{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"not active"}}""";
+    let rejected = acpclient::dispatch(client, nack);
+    assert(rejected == 5 && client.active && client.request == 8);
+    assert(tui::apply_update(chat, client, nack, rejected));
+    assert(chat.interjection.len == 0 && chat.prompts.len == 0 && chat.history.len == 0);
+    let end = """{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}""";
+    assert(acpclient::dispatch(client, end) == 2 && tui::apply_update(chat, client, end, 2));
+    assert(chat.queue_paused && chat.queued[..] == "retry");
+    var draft = tui::Editor { .. };
+    let up = ktui::KeyEvent { code: ktui::KeyCode.Up, .. };
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(!chat.queue_paused && chat.queued.len == 0 && draft.text[..] == "retry");
+}
+
+fn test_queue_focus_and_edit_preserve_the_saved_copy() {
+    var client = acpclient::Client { active: true, .. };
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    let up = ktui::KeyEvent { code: ktui::KeyCode.Up, .. };
+    let edit = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'e' }, .. };
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::edit_insert(draft, "draft 界"));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.queued[..] == "draft 界" && draft.text.len == 0 && tui::ready_followup(chat));
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(chat.queue_mode == .Selected && draft.text.len == 0);
+    assert(tui::handle_key(chat, client, draft, edit));
+    assert(chat.queue_mode == .Editing && !tui::ready_followup(chat));
+    assert(draft.text[..] == "draft 界" && draft.cursor == draft.text.len);
+    tui::handle_paste(chat, draft, "-fix");
+    assert(chat.queued[..] == "draft 界" && draft.text[..] == "draft 界-fix");
+    assert(tui::handle_key(chat, client, draft, esc));
+    assert(draft.text.len == 0 && chat.queue_mode == .Composer && chat.queued[..] == "draft 界");
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.queue_mode == .Editing && !tui::ready_followup(chat));
+    tui::edit_backspace(draft);
+    assert(tui::edit_insert(draft, "edited"));
+    client.active = false;
+    assert(!tui::ready_followup(chat));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.queued[..] == "draft edited" && draft.text.len == 0 && tui::ready_followup(chat));
+}
+
+fn test_queue_selection_yields_to_permissions_and_rejects_accidental_delivery() {
+    var client = acpclient::Client { active: true, .. };
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    let up = ktui::KeyEvent { code: ktui::KeyCode.Up, .. };
+    let del = ktui::KeyEvent { code: ktui::KeyCode.Delete, .. };
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    chat.queued.append("saved");
+    assert(tui::handle_key(chat, client, draft, up));
+    chat.request_id.append("permission");
+    assert(tui::handle_key(chat, client, draft, del));
+    assert(chat.queued[..] == "saved" && chat.queue_mode == .Selected);
+    chat.request_id.clear();
+    assert(tui::handle_key(chat, client, draft, enter));
+    draft.text.clear();
+    draft.cursor = 0;
+    assert(tui::edit_insert(draft, "/clear"));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.queued[..] == "saved" && !tui::ready_followup(chat) && !chat.new_session);
+    let cancelled = """{"jsonrpc":"2.0","id":8,"result":{"stopReason":"cancelled"}}""";
+    assert(tui::apply_update(chat, client, cancelled, 2));
+    assert(chat.queue_paused && !tui::ready_followup(chat));
+    assert(tui::handle_key(chat, client, draft, ktui::KeyEvent { code: ktui::KeyCode.Esc, .. }));
+    assert(chat.queue_paused && !tui::ready_followup(chat) && chat.queued[..] == "saved");
+    assert(tui::handle_key(chat, client, draft, up));
+    assert(chat.queued.len == 0 && draft.text[..] == "saved" && !chat.queue_paused);
+}
+
+fn test_busy_exit_is_local_and_does_not_submit_a_queued_prompt() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { active: true, .. };
+    var draft = tui::Editor { .. };
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    chat.queued.append("saved");
+    assert(tui::edit_insert(draft, "/quit later"));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(!chat.done && draft.text[..] == "/quit later");
+    draft.text.clear();
+    draft.cursor = 0;
+    assert(tui::edit_insert(draft, " /quit "));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.done && !chat.new_session && chat.queued[..] == "saved" && client.active);
+}
+
+fn test_send_now_ignores_retired_completion_and_keeps_new_prompt_active() {
+    var client = acpclient::Client { request: 11, superseded: 10, last_control: 11,
+                                     kind: .Prompt, active: true, interactive: true, aster: true, .. };
+    client.session = "session";
+    client.prompt_id.append("now");
+    client.previous_prompt.append("was");
+    assert(!acpclient::send_now(client, "second") && !acpclient::interject(client, "interleaved"));
+    let retired = """{"jsonrpc":"2.0","id":10,"result":{"stopReason":"cancelled"}}""";
+    assert(acpclient::dispatch(client, retired) == 4);
+    assert(client.active && client.request == 11 && client.prompt_id[..] == "now");
+    assert(client.superseded == 0 && client.previous_prompt.len == 0);
+    assert(acpclient::dispatch(client, """{"jsonrpc":"2.0","id":11,"result":{"stopReason":"end_turn"}}""") == 2);
+    assert(!client.active && acpclient::dispatch(client, retired) == -1);
+}
+
+fn test_send_now_queue_refusal_restores_old_cancel_target() {
+    var client = acpclient::Client { request: 11, superseded: 10, last_control: 11,
+                                     kind: .Prompt, active: true, interactive: true, aster: true, .. };
+    client.session = "session";
+    client.prompt_id.append("now");
+    client.previous_prompt.append("was");
+    let refusal = """{"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"Session prompt queue is full"}}""";
+    assert(acpclient::dispatch(client, refusal) == 5);
+    assert(client.active && client.request == 10 && client.prompt_id[..] == "was");
+    assert(client.last_control == 11 && client.superseded == 0 && client.previous_prompt.len == 0);
+    assert(acpclient::dispatch(client, """{"jsonrpc":"2.0","id":10,"result":{"stopReason":"end_turn"}}""") == 2);
+}
+
+fn test_mcp_edit_preserves_other_tables_and_transport_identity() {
+    let data = "theme = \"dark\"\n[mcp_servers.a]\ncommand = \"node\"\nargs = [\"one\", \"二\"]\n[mcp_servers.ab]\nurl = \"http://localhost:1/mcp\"\n";
+    let change = "[mcp_servers.a]\nurl = \"http://localhost:2/events?k=1\"\ntype = \"sse\"\n[mcp_servers.a.headers]\nX-Test = \"yes\"\n";
+    var out: u8[>..] = [];
+    assert(mcp_cli::rewrite(data, "a", "add", change, "", out));
+    assert(starts_with(out[..], "theme = \"dark\"\n") && find(out[..], "command =") < 0);
+    var items: mcp_cli::Server[>..] = [];
+    var disabled: u8[>..] = [];
+    assert(mcp_cli::decode(out, "config.toml", "project", items, disabled));
+    assert(items.len == 2 && mcp_cli::lookup(items, "ab") >= 0 && mcp_cli::lookup(items, "a") >= 0);
+    for entry in items {
+        assert(!entry.declaration.host);
+        if entry.declaration.name == "a" {
+            assert(entry.declaration.url == "http://localhost:2/events?k=1");
+            assert(entry.declaration.legacy && entry.declaration.headers == "X-Test: yes\r\n");
+        } else { assert(entry.declaration.url == "http://localhost:1/mcp" && !entry.declaration.legacy); }
+    }
+}
+
+fn test_mcp_rejects_injected_headers_and_ambiguous_execution() {
+    for config in ["[mcp_servers.a]\nurl = \"http://localhost/\"\n[mcp_servers.a.headers]\nX = \"ok\\r\\nOther: value\"",
+                   "[mcp_servers.a]\nurl = \"http://localhost/\"\ncommand = \"node\"",
+                   "[mcp_servers.a]\ncommand = \"node\"\nargs = [1]"] {
+        var items: mcp_cli::Server[>..] = [];
+        var disabled: u8[>..] = [];
+        assert(!mcp_cli::decode(config, "config.toml", "user", items, disabled) && items.len == 0);
+    }
+}
+
+fn test_mcp_toggle_keeps_other_disabled_servers() {
+    let config = "disabled_mcp_servers = [\"b\"]\n[mcp_servers.a]\ncommand = \"node\"\nenabled = true\n";
+    var out: u8[>..] = [];
+    assert(mcp_cli::rewrite(config, "a", "disable", "", "b\n", out));
+    var items: mcp_cli::Server[>..] = [];
+    var disabled: u8[>..] = [];
+    assert(mcp_cli::decode(out, "config.toml", "user", items, disabled));
+    assert(mcp_cli::disabled_name(disabled, "a") && mcp_cli::disabled_name(disabled, "b"));
+    for entry in items { assert(!entry.declaration.enabled); }
+    var restored: u8[>..] = [];
+    assert(mcp_cli::rewrite(out, "a", "enable", "", disabled, restored));
+    assert(find(restored[..], "disabled_mcp_servers = [\"b\"]") >= 0);
+    assert(find(restored[..], "enabled = true") >= 0);
+}
+
+fn test_mcp_update_replaces_quoted_subtables_and_multiline_disabled_entry() {
+    let raw = str("disabled_mcp_servers = [\n  \"other\", # ]\n  \"demo\",\n]\n",
+        "[mcp_servers.demo]\nurl=\"http://localhost:1/old\"\n[mcp_servers . \"demo\" . headers]\nX-Test=\"before\"\n",
+        "[mcp_servers.other]\ncommand=\"keep\"\n[mcp_servers.other.env]\nNOTE=\"kept\"\n");
+    var original: mcp_cli::Server[>..] = [];
+    var disabled: u8[>..] = [];
+    assert(mcp_cli::decode(raw, "config.toml", "user", original, disabled));
+    var out: u8[>..] = [];
+    let update = "[mcp_servers.demo]\nurl=\"http://localhost:2/new\"\nenabled=true\n";
+    assert(mcp_cli::rewrite(raw, "demo", "add", update, disabled, out));
+    var saved: mcp_cli::Server[>..] = [];
+    var names: u8[>..] = [];
+    assert(mcp_cli::decode(out, "config.toml", "user", saved, names));
+    assert(saved.len == 2 && mcp_cli::disabled_name(names, "other") && !mcp_cli::disabled_name(names, "demo"));
+    for entry in saved {
+        if entry.declaration.name == "demo" {
+            assert(entry.declaration.enabled && entry.declaration.headers.len == 0);
+            assert(entry.declaration.url == "http://localhost:2/new");
+        } else {
+            assert(entry.declaration.command == "keep" && entry.declaration.env_map == "{\"NOTE\":\"kept\"}");
+        }
+    }
+}
+
+fn test_mcp_rejects_duplicate_tables_and_ambiguous_literal_paths() {
+    for raw in ["[mcp_servers.demo]\ncommand=\"one\"\n[mcp_servers.\"demo\"]\nenabled=false\n",
+                "[settings]\nfirst=true\n[settings]\nsecond=false\n",
+                "[\"mcp_servers.demo\"]\ncommand=\"not a server\"\n"] {
+        var items: mcp_cli::Server[>..] = [];
+        var disabled: u8[>..] = [];
+        assert(!mcp_cli::decode(raw, "config.toml", "user", items, disabled));
+        assert(items.len == 0);
+    }
+}
+
+fn test_mcp_enabling_a_project_definition_keeps_the_project_list_unchanged() {
+    let raw = "disabled_mcp_servers = [\"other\"]\n[mcp_servers.\"demo\"]\ncommand=\"fixture\"\n\"enabled\"=false\n";
+    var out: u8[>..] = [];
+    assert(mcp_cli::rewrite(raw, "demo", "unstick", "", "", out));
+    var saved: mcp_cli::Server[>..] = [];
+    var names: u8[>..] = [];
+    assert(mcp_cli::decode(out, "config.toml", "project", saved, names));
+    assert(saved.len == 1 && mcp_cli::disabled_name(names, "other"));
+    for entry in saved { assert(entry.declaration.enabled && !entry.declaration.host); }
+}
+
+fn test_local_help_keeps_the_draft_and_does_not_submit() {
+    var client = acpclient::Client { .. };
+    var draft = tui::Editor { .. };
+    var chat = tui::Chat { .. };
+    let shortcuts = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'x' }, modifiers: ktui::CONTROL, .. };
+    let commands = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'p' }, modifiers: ktui::CONTROL, .. };
+    let tab = ktui::KeyEvent { code: ktui::KeyCode.Tab, .. };
+    let escape = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    assert(tui::submit(chat, client, "/help") && chat.help == .Commands && !client.active);
+    assert(tui::handle_key(chat, client, draft, tab) && chat.help == .Shortcuts);
+    assert(tui::handle_key(chat, client, draft, escape) && chat.help == .Closed);
+    assert(tui::edit_insert(draft, "keep 草稿"));
+    assert(tui::handle_key(chat, client, draft, shortcuts) && chat.help == .Shortcuts);
+    tui::handle_paste(chat, draft, "ignore");
+    assert(tui::handle_key(chat, client, draft, enter) && !client.active && chat.help == .Shortcuts);
+    assert(tui::handle_key(chat, client, draft, escape));
+    assert(tui::handle_key(chat, client, draft, commands) && chat.help == .Commands);
+    assert(tui::handle_key(chat, client, draft, escape) && chat.help == .Closed);
+    assert(draft.text[..] == "keep 草稿" && draft.cursor == draft.text.len && chat.history.len == 0);
+    client.active = true;
+    assert(tui::handle_key(chat, client, draft, shortcuts) && chat.help == .Closed);
+    chat.request_id = str("approval");
+    assert(tui::handle_key(chat, client, draft, commands) && chat.help == .Closed);
+    assert(chat.request_id[..] == "approval" && !chat.done && !chat.stopping);
+}

@@ -40,12 +40,13 @@ def sha(path):
     return digest.hexdigest()
 
 
-def install():
+def install(*, rc=False):
+    version = SPEC["klang-rc"] if rc else VERSION
     os_name = {"win32": "windows", "darwin": "macos", "linux": "linux"}[SYSTEM]
-    flavor = "-cloud" if TARGET == "linux-arm64" else ""
-    name = f"klang-v{VERSION}-{os_name}-{ARCH}{flavor}"
+    flavor = ("-core" if rc else "-cloud") if TARGET == "linux-arm64" else ""
+    name = f"klang-v{version}-{os_name}-{ARCH}{flavor}"
     archive = name + (".zip" if EXE else ".tar.gz")
-    lock = CONFIG / f"klang-v{VERSION}.sha256"
+    lock = CONFIG / f"klang-v{version}.sha256"
     pins = {file: digest for digest, file in (line.split() for line in lock.read_text().splitlines())}
     if archive not in pins:
         raise SystemExit(f"No locked K compiler for {TARGET}")
@@ -54,7 +55,7 @@ def install():
     with tempfile.TemporaryDirectory(dir=STORE) as temp:
         if not cache.exists():
             download = Path(temp) / archive
-            url = f"https://github.com/kense-labs/klang/releases/download/v{VERSION}/{archive}"
+            url = f"https://github.com/kense-labs/klang/releases/download/v{version}/{archive}"
             with urllib.request.urlopen(url, timeout=120) as response, download.open("wb") as output:
                 shutil.copyfileobj(response, output)
             if sha(download) != pins[archive]:

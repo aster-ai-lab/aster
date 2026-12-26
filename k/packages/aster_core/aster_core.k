@@ -76,7 +76,7 @@ import .carry;
 import .verification;
 import .plugins;
 import .phase_log;
-import .session_catalog;
+import .session_lookup;
 import .task_view;
 import .prefix;
 import .history_seed;

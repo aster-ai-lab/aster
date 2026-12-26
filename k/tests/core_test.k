@@ -12,6 +12,16 @@ fn test_transport_bounds() {
     assert(!policy::can_queue(32));
 }
 
+fn test_replay_after_verified_cut() {
+    assert(policy::replay_after_cut(1, -1, 1));
+    assert(policy::replay_after_cut(17, 16, 17));
+    assert(!policy::replay_after_cut(16, 16, 17));
+    assert(!policy::replay_after_cut(15, 16, 17));
+    assert(!policy::replay_after_cut(18, 16, 17));
+    assert(!policy::replay_after_cut(1, -2, 17));
+    assert(!policy::replay_after_cut(0, -1, 17));
+}
+
 fn test_permissions() {
     for mode in 4 {
         for action in 4 {
@@ -70,4 +80,21 @@ fn test_json_round_trip() {
     let node, err = json::parse(text, doc, decoded);
     assert(err.len == 0);
     assert(value::encode(node)[..] == text);
+}
+
+fn test_interactive_yolo_is_call_scoped() {
+    for mode in 4 {
+        for action in 4 {
+            for granted in [false, true] {
+                assert(tools::tool_access(mode, action, true, granted, false, false) == -1);
+                let ordinary = policy::access(mode, action, false, granted);
+                assert(tools::tool_access(mode, action, false, granted, true, false) == ordinary);
+                assert(tools::tool_access(mode, action, false, granted, false, false) == (if mode == 3 { 1 } else { ordinary }));
+            }
+        }
+    }
+    assert(tools::tool_access(3, tools::action("web_search"), false, false, false, false) == 1);
+    assert(tools::tool_access(3, 3, false, true, false, true) == -1);
+    assert(tools::tool_access(3, -1, false, false, false, false) == -1);
+    assert(tools::tool_access(0, 3, false, false, false, false) == 0);
 }

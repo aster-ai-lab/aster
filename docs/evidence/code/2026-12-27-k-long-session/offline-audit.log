@@ -1,0 +1,7 @@
+PASS recomputed 100 ledger totals, 111 requests, 10 reads, 5 reloads, single interrupted turn
+PASS pinned runner, K binary pair, artifact linkage and redaction
+Rejected changed_balance
+Rejected duplicate_user
+Rejected replayed_tool
+Rejected missing_reply
+Rejected lost_checkpoint

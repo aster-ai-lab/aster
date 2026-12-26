@@ -1,0 +1,39 @@
+{
+  "groups": {
+    "arg": 38,
+    "catalog": 8,
+    "diagnostic": 30,
+    "help": 21,
+    "search": 17,
+    "usage": 22,
+    "workflow": 6
+  },
+  "inputs": "3b44351c277fb846d8d6693b0fe285278e19b340f1189e1b6822b32f357ff2d1",
+  "release_eligible": false,
+  "runs": [
+    {
+      "actions": 142,
+      "log": "a80872970989399276916f8c0178ea7b0bb56310b085f9b91babd113e3d5e59c",
+      "order": "b6b3afa8ed04971f9b8b5375e550fcdd972fb98fe1467bbcf789cecc4974604b",
+      "receipts": "3ae277c1186454f5fa314b0e5582e324a25c6e128d8de5f3b8e38e1e4342720e",
+      "states": 143,
+      "trace": "a181885ab68a6b5686271849c06abd52e4cc2cbf0d5c8cb6d3a49c7f3c2beb31"
+    },
+    {
+      "actions": 142,
+      "log": "1af788f3ce43c063e66563f6ae8ae1c808e7cc5cc3e926fcbc768c30f0d32baa",
+      "order": "3e79395f6564617cef69f8a9ad93f00ba084747a0a1120cdd3a981189269787e",
+      "receipts": "2102abdd768e8499f7b9c4a20dbe619bfbf9d61c4c56e8742a85861a62e9e376",
+      "states": 143,
+      "trace": "2226219e685b103112c7a007f91b40e156e73f312bfc0bf8157849c5b7b7804c"
+    },
+    {
+      "actions": 142,
+      "log": "da71d08ffd2b536bf635ccbebc7c369a3581db30680c14fc74b82eac82ba454c",
+      "order": "c1519bb7e3b5fbfc595d2f94003c204992e8bd6d4508bb646b5d2a1f99d7be14",
+      "receipts": "021742a818157b70c2338cd73090156066026bb292fc834009209cad59dfd0ba",
+      "states": 143,
+      "trace": "c5261942d6a7f25d1c4288d390afdf49fa1086fa23f7b3efd3bd6dfa2348e3af"
+    }
+  ]
+}

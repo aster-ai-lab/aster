@@ -1,0 +1,449 @@
+{
+  "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "bd9066b3d13c2234d9ba173c4b915f411fe806313d54fa2a3bcc627f1faa975d",
+    "aster-acp": "687e636eb80276f57d840ebe90b5f57ebf87486984f7a4dac5cd18f34280410a"
+  },
+  "local_model": true,
+  "runs": [
+    {
+      "interrupted": false,
+      "stages": [
+        {
+          "process": 1,
+          "action": "/goal",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 2,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 2,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        }
+      ],
+      "requests": [
+        "plan",
+        "read-one",
+        "write-one",
+        "test-one",
+        "answer-one",
+        "evaluate",
+        "read-two",
+        "write-two",
+        "test-two",
+        "answer-two",
+        "evaluate",
+        "read-three",
+        "write-three",
+        "test-three",
+        "answer-three",
+        "evaluate"
+      ],
+      "confirmed_files": 3,
+      "grants": [
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)"
+      ],
+      "planning_events": [
+        "planning",
+        null
+      ],
+      "goal_completed": 1,
+      "unchanged_after_reopen": true,
+      "journal_sha256": "949c36712ac4270b6b1c83e388174755feb627fa8ac6aa3b843035eabd3d7dd5",
+      "session_sha256": "4773ec75e03fa96339adacc042fbca9c51162c6649136e97c2f28c43eacc2d67",
+      "tool_results": 9
+    },
+    {
+      "interrupted": true,
+      "stages": [
+        {
+          "process": 1,
+          "action": "/goal",
+          "stop": "cancelled",
+          "state": "active",
+          "accepted": 1
+        },
+        {
+          "process": 1,
+          "action": "/goal pause",
+          "stop": "end_turn",
+          "state": "paused",
+          "accepted": 1
+        },
+        {
+          "process": 2,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "paused",
+          "accepted": 1
+        },
+        {
+          "process": 2,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 3,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 3,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        }
+      ],
+      "requests": [
+        "plan",
+        "read-one",
+        "write-one",
+        "test-one",
+        "answer-one",
+        "evaluate",
+        "hold-two",
+        "read-two",
+        "write-two",
+        "test-two",
+        "answer-two",
+        "evaluate",
+        "read-three",
+        "write-three",
+        "test-three",
+        "answer-three",
+        "evaluate"
+      ],
+      "confirmed_files": 3,
+      "grants": [
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)"
+      ],
+      "planning_events": [
+        "planning",
+        null
+      ],
+      "goal_completed": 1,
+      "unchanged_after_reopen": true,
+      "journal_sha256": "05e7c36ba62a7ef7623988d514ea7cc31ed90967141d958abde10ac380ea4181",
+      "session_sha256": "2706fe313c5396adcb41868773b82267ab2efc2b1afb236b19e7cab817098ecd",
+      "tool_results": 9
+    },
+    {
+      "interrupted": false,
+      "stages": [
+        {
+          "process": 1,
+          "action": "/goal",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 2,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 2,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        }
+      ],
+      "requests": [
+        "plan",
+        "read-one",
+        "write-one",
+        "test-one",
+        "answer-one",
+        "evaluate",
+        "read-two",
+        "write-two",
+        "test-two",
+        "answer-two",
+        "evaluate",
+        "read-three",
+        "write-three",
+        "test-three",
+        "answer-three",
+        "evaluate"
+      ],
+      "confirmed_files": 3,
+      "grants": [
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)"
+      ],
+      "planning_events": [
+        "planning",
+        null
+      ],
+      "goal_completed": 1,
+      "unchanged_after_reopen": true,
+      "journal_sha256": "10e74b9e238aa131d497fcdfb8c0b646704693cf097ffdef2c941b7aa6235d43",
+      "session_sha256": "faec39f4cdac397612d38208388f22638cb4d48baba14a8f8aaa50f256fbb4ca",
+      "tool_results": 9
+    },
+    {
+      "interrupted": true,
+      "stages": [
+        {
+          "process": 1,
+          "action": "/goal",
+          "stop": "cancelled",
+          "state": "active",
+          "accepted": 1
+        },
+        {
+          "process": 1,
+          "action": "/goal pause",
+          "stop": "end_turn",
+          "state": "paused",
+          "accepted": 1
+        },
+        {
+          "process": 2,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "paused",
+          "accepted": 1
+        },
+        {
+          "process": 2,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 3,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 3,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        }
+      ],
+      "requests": [
+        "plan",
+        "read-one",
+        "write-one",
+        "test-one",
+        "answer-one",
+        "evaluate",
+        "hold-two",
+        "read-two",
+        "write-two",
+        "test-two",
+        "answer-two",
+        "evaluate",
+        "read-three",
+        "write-three",
+        "test-three",
+        "answer-three",
+        "evaluate"
+      ],
+      "confirmed_files": 3,
+      "grants": [
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)"
+      ],
+      "planning_events": [
+        "planning",
+        null
+      ],
+      "goal_completed": 1,
+      "unchanged_after_reopen": true,
+      "journal_sha256": "c47ceb6b6d4ba6a85e5d3d3ff83a6c659371518e5a421d384991f3227998ee0c",
+      "session_sha256": "631b21553813f9b0f15bfcc7dcdb762b6c565009807ca47c490993e3475a713f",
+      "tool_results": 9
+    },
+    {
+      "interrupted": false,
+      "stages": [
+        {
+          "process": 1,
+          "action": "/goal",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 2,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 2,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        }
+      ],
+      "requests": [
+        "plan",
+        "read-one",
+        "write-one",
+        "test-one",
+        "answer-one",
+        "evaluate",
+        "read-two",
+        "write-two",
+        "test-two",
+        "answer-two",
+        "evaluate",
+        "read-three",
+        "write-three",
+        "test-three",
+        "answer-three",
+        "evaluate"
+      ],
+      "confirmed_files": 3,
+      "grants": [
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)"
+      ],
+      "planning_events": [
+        "planning",
+        null
+      ],
+      "goal_completed": 1,
+      "unchanged_after_reopen": true,
+      "journal_sha256": "f70b1e8fb3ce50f407382227ee93a8f51650cab312e86f392fa7e1f084668217",
+      "session_sha256": "69e8730f9de02985040fa0657cd896600fe1441b6a851709493ae83e5c0b9f2f",
+      "tool_results": 9
+    },
+    {
+      "interrupted": true,
+      "stages": [
+        {
+          "process": 1,
+          "action": "/goal",
+          "stop": "cancelled",
+          "state": "active",
+          "accepted": 1
+        },
+        {
+          "process": 1,
+          "action": "/goal pause",
+          "stop": "end_turn",
+          "state": "paused",
+          "accepted": 1
+        },
+        {
+          "process": 2,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "paused",
+          "accepted": 1
+        },
+        {
+          "process": 2,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 3,
+          "action": "/goal status",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        },
+        {
+          "process": 3,
+          "action": "/goal resume",
+          "stop": "end_turn",
+          "state": "completed",
+          "accepted": 3
+        }
+      ],
+      "requests": [
+        "plan",
+        "read-one",
+        "write-one",
+        "test-one",
+        "answer-one",
+        "evaluate",
+        "hold-two",
+        "read-two",
+        "write-two",
+        "test-two",
+        "answer-two",
+        "evaluate",
+        "read-three",
+        "write-three",
+        "test-three",
+        "answer-three",
+        "evaluate"
+      ],
+      "confirmed_files": 3,
+      "grants": [
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)",
+        "write",
+        "bash (host)"
+      ],
+      "planning_events": [
+        "planning",
+        null
+      ],
+      "goal_completed": 1,
+      "unchanged_after_reopen": true,
+      "journal_sha256": "22f5fb174d2c9efb871756fc4070a3dc664cb02d657963f83cf21fe81a9c8f30",
+      "session_sha256": "b329f1e215087328bb6be8f9f85d855edd16c9af7c82fa7fbddfbf8fe8bf2e5d",
+      "tool_results": 9
+    }
+  ],
+  "driver": "6d5e359b4a32b2aaa8579a4de411635d57c3579f43431c4c87c86fa5d617edc8"
+}

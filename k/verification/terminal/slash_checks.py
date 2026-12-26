@@ -1,0 +1,170 @@
+"""Exercise slash dispatch against the real paired ACP in an isolated workspace."""
+import argparse
+import fcntl
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import threading
+import time
+
+from chat_checks import CHUNKS, Model, QUESTION, interact, screen_reader, test_environment
+
+
+def check(client, workspace, env, server, ktui=False):
+    root = Path(__file__).resolve().parents[3]
+    inventory = root / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
+    entries = json.loads(inventory.read_bytes())["slash"]
+    names = {name for item in entries for name in [item["name"], *item["aliases"]]}
+    observed = {}
+    observer = screen_reader(workspace, ktui)
+    master, slave = os.openpty()
+    proc = None
+    pending = bytearray()
+    consumed = bytearray()
+
+    def wait_for(marker, *, rendered=False):
+        end = time.monotonic() + 15
+        while True:
+            if rendered and pending:
+                screen = observer(consumed + pending)
+                if marker in screen:
+                    stop = len(pending)
+                    break
+            elif not rendered and marker in pending:
+                stop = pending.index(marker) + len(marker)
+                break
+            if proc.poll() is not None or time.monotonic() >= end:
+                raise AssertionError(f"Missing {marker!r}, tail {pending[-160:]!r}")
+            if select.select([master], [], [], 0.1)[0]:
+                pending.extend(os.read(master, 65536))
+        consumed.extend(pending[:stop])
+        del pending[:stop]
+        if rendered:
+            return screen
+
+    def sessions():
+        return {json.loads(path.read_bytes())["info"]["id"]
+                for path in (workspace / ".aster/sessions").glob("*/*/summary.json")}
+
+    def fresh(name):
+        before = sessions()
+        os.write(master, b"/" + name.encode() + b"\r")
+        wait_for(b"\x1b[?1049l")
+        wait_for(b"\x1b[?1049h")
+        wait_for(b"mock/gpt")
+        after = sessions()
+        if not before < after or len(after - before) != 1:
+            raise AssertionError(f"/{name} did not preserve history and create one session")
+        observed[name] = "new"
+
+    def quit_session(name):
+        os.write(master, b"/" + name.encode() + b"\r")
+        wait_for(b"\x1b[?1049l")
+        if proc.wait(timeout=10) != 0:
+            raise AssertionError(f"/{name} failed to exit cleanly")
+        observed[name] = "quit"
+
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
+        proc = subprocess.Popen([client], cwd=workspace, env=env, stdin=slave, stdout=slave, stderr=slave)
+        wait_for(b"mock/gpt")
+        os.write(master, b"\x1b[200~draft\x1b[201~")
+        wait_for(b"draft")
+        os.write(master, b"\x03")
+        wait_for(b"Type a message", rendered=True)
+        sid, = sessions()
+        os.write(master, b"/session-info\r")
+        info = wait_for(b"Esc close", rendered=True)
+        if b"Session ID: " + sid.encode() not in info or b"Model: mock/gpt" not in info:
+            raise AssertionError("Displayed session does not match the active local session")
+        os.write(master, b"\x1b")
+        wait_for(b"Type a message", rendered=True)
+        observed["session-info"] = "session-info"
+        os.write(master, b"/help\r")
+        wait_for(b"Tab shortcuts", rendered=True)
+        os.write(master, b"\t")
+        wait_for(b"Keyboard shortcuts", rendered=True)
+        os.write(master, b"\x1b")
+        wait_for(b"Type a message", rendered=True)
+        observed["help"] = "help"
+        for name in ("fullscreen", "full"):
+            os.write(master, b"/minimal\r")
+            wait_for(b"\x1b[?1049l")
+            wait_for(b"\x1b[6n")
+            os.write(master, b"\x1b[1;1R")
+            wait_for(b"Ctrl+C")
+            observed["minimal"] = "minimal"
+            os.write(master, b"/" + name.encode() + b"\r")
+            wait_for(b"\x1b[?1049h")
+            wait_for(b"mock/gpt")
+            observed[name] = "fullscreen"
+        for name in sorted(names - observed.keys() - {"new", "clear", "quit", "exit"}):
+            command = b"/" + name.encode()
+            # A second rejected command can leave exactly the same cells.
+            # Observe the draft before Enter so each refusal is witnessed.
+            os.write(master, b"\x1b[200~" + command + b"\x1b[201~")
+            wait_for(command, rendered=True)
+            os.write(master, b"\r")
+            wait_for(b"Unsupported", rendered=True)
+            observed[name] = "unsupported"
+        os.write(master, b"/tools\r")
+        wait_for(b"update_plan")
+        wait_for(b"Add a")
+        wait_for(b"follow-up")
+        if server.requests:
+            raise AssertionError("Slash commands reached the model")
+        os.write(master, b"\x1b[200~" + QUESTION.encode() + b"\x1b[201~\r")
+        wait_for(CHUNKS[0].encode())
+        wait_for(b"Add a")
+        wait_for(b"follow-up")
+        fresh("clear")
+        quit_session("exit")
+        # /clear must leave the previous conversation resumable.
+        interact(client, workspace, env, "--fullscreen", "resume")
+        pending.clear()
+        consumed.clear()
+        proc = subprocess.Popen([client], cwd=workspace, env=env, stdin=slave, stdout=slave, stderr=slave)
+        wait_for(b"mock/gpt")
+        fresh("new")
+        quit_session("quit")
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        os.close(master)
+        os.close(slave)
+    if len([r for r in server.requests if r.get("stream") is True]) != 1:
+        raise AssertionError("Expected one generation from ordinary input")
+    if names != observed.keys():
+        raise AssertionError("Incomplete slash command observations")
+    unsupported = sorted(name for name, status in observed.items() if status == "unsupported")
+    print(len(unsupported), "unsupported local names blocked,", len(names) - len(unsupported), "actions and ACP /tools passed")
+    return dict(names=sorted(names), unsupported=unsupported, observed=observed)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", type=Path)
+    parser.add_argument("trace", type=Path, nargs="?")
+    parser.add_argument("--ktui-screen", action="store_true", help="read synchronized K terminal frames directly")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="Aster 命令 ") as tmp, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        model.requests = []
+        work = Path(tmp).resolve()
+        environment = test_environment(work, model.server_port)
+        environment.update(TERM="xterm-256color", LANG="en_US.UTF-8")
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        try:
+            result = check(args.client.resolve(strict=True), work, environment, model, args.ktui_screen)
+            if args.trace:
+                with args.trace.open("x", encoding="utf-8") as trace:
+                    json.dump(result, trace, ensure_ascii=False)
+        finally:
+            model.shutdown()

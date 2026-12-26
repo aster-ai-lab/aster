@@ -1,0 +1,464 @@
+{
+  "reference": {
+    "case": "reference",
+    "tools": [
+      "Skill"
+    ],
+    "expected": "completed",
+    "verified": "read-only built-in guide included Core, terminal, ACL backup and btw",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "8c6b9985d4b8d18bd3192547de0b020273056edaf59500db76593bd3db648715"
+    },
+    "input_sha256": "c9fe766262e7f1f4b60ae111d7dae06816388af20bf074330594b2c153e74c46",
+    "output_sha256": [
+      "07295c1ae30d6ee4691e065367f70d8da2e7197f01f911f2228f328222a5ece5"
+    ]
+  },
+  "question": {
+    "case": "question",
+    "tools": [
+      "ask_user"
+    ],
+    "expected": "completed",
+    "verified": "selected 紫 without a grant",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 8,
+      "digest": "d531236af5a43ce4811547d8488b39c01784d73650bb5ed1e643bd024c410cb2"
+    },
+    "input_sha256": "15c6d5f5f0b40b83131305d76298912519e95f549dd4c3d60c8a8de46d217662",
+    "output_sha256": [
+      "5e35fbf44063f8022b07754a8f7afb334c50d85a20ac94ebebf85b4dfced71a9"
+    ]
+  },
+  "form": {
+    "case": "form",
+    "tools": [
+      "ask_user_form"
+    ],
+    "expected": "completed",
+    "verified": "returned 林, 37 and true as typed values without a grant",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 8,
+      "digest": "610d3d955aa12c3843ce517ecf884061b17ea92fd8031bb84819c96757a005ab"
+    },
+    "input_sha256": "a12c664b5306fae3af7f69939be643362d045511ec425a86456f1392fe6c12d6",
+    "output_sha256": [
+      "6212973f45ed04c1cf9bcf59650ea1ab884f15e930f462042f36891734073c14"
+    ]
+  },
+  "plan": {
+    "case": "plan",
+    "tools": [
+      "update_plan"
+    ],
+    "expected": "completed",
+    "verified": "two checklist entries persisted, one completed and one in progress",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "a5f3ff8e9d2cef54036de5a901cd2cf2016d30ccec9ca633685ec1f1ff418ebe"
+    },
+    "input_sha256": "410ed7a6a75e89185b7b56d33058d47aa145f21e6c8405767fed0d2cafbdf196",
+    "output_sha256": [
+      "7a1ba9e5e088d1394de66d5a12988fa7023b7430c3e7d381d92b10dc65e104f1"
+    ]
+  },
+  "count": {
+    "case": "count",
+    "tools": [
+      "output_check"
+    ],
+    "expected": "completed",
+    "verified": "combining mark and ZWJ emoji produced 4 graphemes, 3 nonblank, 2 words",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "e2ea520f5b92d3bcc66ce114a6ad639b07d8c1bfc9e755ac3f49029739cd045f"
+    },
+    "input_sha256": "02d7c254c8499d01fd7eba4ee3d0bb4e053e6a1b37913e364b3aaa3fd778e524",
+    "output_sha256": [
+      "35a183c0ac238849e24d6656602311898089b78137c31e5b09811e385a0759f4"
+    ]
+  },
+  "object": {
+    "case": "object",
+    "tools": [
+      "generate_object"
+    ],
+    "expected": "completed",
+    "verified": "tool-free nested response matched integer schema on first attempt",
+    "model_requests": 2,
+    "nested_requests": 1,
+    "log_cut": {
+      "seq": 7,
+      "digest": "a74526a16e40c2f09a5480a5ed625d3d66cd361f03bf78e7b27e86fbda092636"
+    },
+    "input_sha256": "45e63c327f585c5fbe4c99f8237af2b88f1f5b55e23cca35702841f8100b6594",
+    "output_sha256": [
+      "77dae80ba2bb0862da27ae99d45cca00dfd2ee8028190505fa82a2b503596616"
+    ]
+  },
+  "shell": {
+    "case": "shell",
+    "tools": [
+      "bash"
+    ],
+    "expected": "completed",
+    "verified": "printf returned shell_483 and exited 0",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "8f938a677db7fa0bd3c09a1ed7c12ecf39cd05b9c381f45db58e8db09e8b5f8f"
+    },
+    "input_sha256": "111349fd4bf5dabe8feb80dc14537725061770ab512ae85d2e78296985ae8339",
+    "output_sha256": [
+      "aa2cd1c45458aab75eb3e12d65b3ce793f03ea8a70c62e4f52f530932cfa3ded"
+    ]
+  },
+  "git": {
+    "case": "git",
+    "tools": [
+      "git"
+    ],
+    "expected": "completed",
+    "verified": "status identified the synthetic repository, three untracked entries and no linked worktree",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "23be6b7cfe317abbf12ecd803378d9d0eafb36248f6e6cfa530187c676fa7995"
+    },
+    "input_sha256": "2c711b9328a195ff2e1022c3533266cb2a6df87910daa4865a85215df0de6d4c",
+    "output_sha256": [
+      "ae739b7924ca3966f6dbffeba62871d31594441669d7b9e7ce42740a987047f8"
+    ]
+  },
+  "background": {
+    "case": "background",
+    "tools": [
+      "background",
+      "background"
+    ],
+    "expected": "completed",
+    "verified": "started and tailed the same job to complete output and exit 0 with a matching start binding, stdout and exit",
+    "model_requests": 3,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 13,
+      "digest": "c0db2e0e516929c613c810583d950dcbeb269d90432737c91259a9ff797168e8"
+    },
+    "input_sha256": "84e910197d26baf0e283b7365d62d50a1757d2cf6d0d036912a869aedab2b351",
+    "output_sha256": [
+      "f6e8cee9f206084d4c345ac6b404470befcfa4e9fe4b25c7ab39e0e73522cd12",
+      "671e88cd501a5f4446f15a0373eccb13bfbf9923d00e0da952d6f4e4af41ee5f"
+    ]
+  },
+  "batch": {
+    "case": "batch",
+    "tools": [
+      "batch"
+    ],
+    "expected": "completed",
+    "verified": "two nested reads returned the two file markers in requested order",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "946b28c4a889c1c2a8f191e77d33e6357583a48d61435c90d4ee51db75d92114"
+    },
+    "input_sha256": "72a21ae3f9033410df5b28955cdc82696fd3429ba9027f82ae449caea55a902c",
+    "output_sha256": [
+      "5923e611605bddaaff9a61b1d4f7a4dcd90e2aad606f4afc486522d9e60ad226"
+    ]
+  },
+  "program": {
+    "case": "program",
+    "tools": [
+      "program"
+    ],
+    "expected": "completed",
+    "verified": "JavaScript read one scoped file and returned its uppercase marker",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "fef17fb95f3ffd4c579a200f1509bd624279e9177729946b1827ba180a5ae932"
+    },
+    "input_sha256": "682041db8efef6c04fbe08fff0bb74be68067b922cba3b0ae30aaf69a117e547",
+    "output_sha256": [
+      "01954a14aded6ec6166c54e7768dd95db0dd2f4b55e31319ea0ea2e5a10cec1c"
+    ]
+  },
+  "symbols": {
+    "case": "symbols",
+    "tools": [
+      "code_symbols"
+    ],
+    "expected": "completed",
+    "verified": "clangd identified all three definitions and the first selection range",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "dffd141c69e9548d36d16dcd090383deb56c9014d8227ae297e7227ff4f80a85"
+    },
+    "input_sha256": "be035dcb4dcd7b1971cf7039c1b2c3d454bf2f2599fe87e28c29c0d5c4129e3c",
+    "output_sha256": [
+      "d6a77cd3f730bfc06234d2da0363380cbdbb56f2600b6303afc2680c0138f762"
+    ]
+  },
+  "navigation": {
+    "case": "navigation",
+    "tools": [
+      "code_navigation"
+    ],
+    "expected": "completed",
+    "verified": "clangd resolved the call on line 1 to line 0, column 4",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "feda3fec5a636855a571ebab64ec6f43f26f69775124df7faa43ba44214cc5da"
+    },
+    "input_sha256": "68fb37fe7e9146f9faf3aabbd4892685822ee02fee93323327a911bc8cec0641",
+    "output_sha256": [
+      "c561db5fa8a5eb20463b0bc78d29b7102050ff8d7f7f0d3301c299d7471e9325"
+    ]
+  },
+  "diagnostic": {
+    "case": "diagnostic",
+    "tools": [
+      "code_diagnostics"
+    ],
+    "expected": "completed",
+    "verified": "clangd identified the undeclared missing_spruce on line 2, column 25",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "20504e5d0883bde18babac3b8659725a26ee3d077e3b3c5f8de88400443e8d21"
+    },
+    "input_sha256": "f095100c0aaa48cfd7afe9330e6bbae23842dda8936900dfc0b4c78fa2be84b2",
+    "output_sha256": [
+      "47fada1b55d952872e4bbc5e6d0f15e6f0ef3ce25fee4a53d8c64a7fc0c1166c"
+    ]
+  },
+  "search": {
+    "case": "search",
+    "tools": [
+      "web_search"
+    ],
+    "expected": "completed",
+    "verified": "one request to the local configured search endpoint returned Juniper-742",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "554ed514ad793c124a1437600876f44f890f32e7be19d45f5acd65bc58c89dbe"
+    },
+    "input_sha256": "785aca1e164549db102e5745f82565f9601eac19b811bb863655103f2295ab16",
+    "output_sha256": [
+      "e34f85dec0d580d20a96cd816b2f550cd3eb69a5b2d726ea3dd3c3e0914e5883"
+    ]
+  },
+  "scope": {
+    "case": "scope",
+    "tools": [
+      "scope_open",
+      "scope_next",
+      "scope_close"
+    ],
+    "expected": "completed",
+    "verified": "s_1 opened then advanced to s_2 then closed, both verified memories folded and projected",
+    "model_requests": 4,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 16,
+      "digest": "6b8446df9e39063f46a7de834ba6bd5de0557e1b39dc51e943e98fdc89911002"
+    },
+    "input_sha256": "865acd3cc2893a527238dc2b9e4c69d6e80e5730b5a999389e4b24cf7fbb9ca1",
+    "output_sha256": [
+      "80f526429a31cc13a89f52fa435fe2832a15f6f07c3bbeb3833540a8e968f8f2",
+      "d0e04a776a656fa674be02853927edfdaf79d09ad885df6e644aa7bdafd54e00",
+      "36d0b39ff15fbc4555c0aff0314469bc67bfb19bb17ab5b1c53aa7a77ebe0635"
+    ]
+  },
+  "result": {
+    "case": "result",
+    "tools": [
+      "task",
+      "get_task_output"
+    ],
+    "expected": "completed",
+    "verified": "returned the successful detached child result by its actual task ID",
+    "model_requests": 3,
+    "nested_requests": 1,
+    "log_cut": {
+      "seq": 10,
+      "digest": "450d203b8bb49a51ee25f5878fa73c9b89fcb0904cb6a8d9de8d4e8d89eb803f"
+    },
+    "input_sha256": "4e0c509e30b2b0f40489e75ab57ca4ea271cb88bf460f6e45dfe145cdd2684eb",
+    "output_sha256": [
+      "6d720be547b7202c29e702c0612f66f7f28855fe412f28af8fdb1a88bfbd6412",
+      "521a3744653b96279dc6b8750dfc9cecfbf37e52a3421ede18faad8a147ddbd8"
+    ]
+  },
+  "stop": {
+    "case": "stop",
+    "tools": [
+      "task",
+      "kill_task",
+      "get_task_output"
+    ],
+    "expected": "completed",
+    "verified": "cancelled the live child request, observed socket close and re-read its cancelled state",
+    "model_requests": 4,
+    "nested_requests": 1,
+    "log_cut": {
+      "seq": 13,
+      "digest": "8996a4c40e730c54ba09b8d29a9125499ba65c880ecde7c3bee5cfc349772d6a"
+    },
+    "input_sha256": "345d50e76875d998c8955b1b5b4dfa9715b13f80a231cf71ec572e07ba754bdd",
+    "output_sha256": [
+      "b2d8e0f883b11250dc9fd20c3eb5549cc3711a852b50730285b7e6d0793554a8",
+      "23b0a1bd50d8643a818611a1ba5637da82d67bb0dc1324d95b10b30456bf441e",
+      "43ff6cf094ca29509c86d42b4bd2060c4c1feff92fa1f44ddb6f462d646fcaf2"
+    ]
+  },
+  "fetch-denied": {
+    "case": "fetch-denied",
+    "tools": [
+      "web_fetch"
+    ],
+    "expected": "rejected",
+    "verified": "loopback fetch rejected, no positive public fetch attempted",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "ba16c4b0367cdd6ceecca490f53fb6adf25980ccb8bde850220d40c8757ca753"
+    },
+    "input_sha256": "07047bb6036cfdafdcfeb7be6cf1e46e532e48ae35d35e7d2f49e60b478174d2",
+    "output_sha256": [
+      "5024ef19b462358131192f5431830cebe3ff44d834c0784c1e24eb3d2e375d94"
+    ]
+  },
+  "download-denied": {
+    "case": "download-denied",
+    "tools": [
+      "download"
+    ],
+    "expected": "rejected",
+    "verified": "loopback download rejected, no output file created",
+    "model_requests": 2,
+    "nested_requests": 0,
+    "log_cut": {
+      "seq": 7,
+      "digest": "b3291b5286bb5db8339d67a777ea51307a692205734525373a1b2f946587f402"
+    },
+    "input_sha256": "c93e2a0da7023fafc1c779475622563a38959c443c43bedfe33c0ee1fecbc33a",
+    "output_sha256": [
+      "667a896f7e761eb2b88dd9dc41c882f9da7aeea44112d7ff057884a4c5ece099"
+    ]
+  },
+  "file-edit": {
+    "arm": "B",
+    "case": "edit_017",
+    "tool": "edit",
+    "status": [
+      "completed"
+    ],
+    "permission": [
+      "allow-once"
+    ],
+    "errors": [],
+    "ok": true,
+    "ms": 316.8787,
+    "response_bytes": 72,
+    "disk_sha256": "daebc107d8e55dcfd3bd7caa6117236774ae58e079ebe8852605a76dc2d8dbc9"
+  },
+  "file-ls": {
+    "arm": "B",
+    "case": "list_017",
+    "tool": "ls",
+    "status": [
+      "completed"
+    ],
+    "permission": [],
+    "errors": [],
+    "ok": true,
+    "ms": 187.1344,
+    "response_bytes": 297,
+    "disk_sha256": "b8d056baeed18e4e239db86381ef5eaca6b37d9ed8588756193e50f4d0108e28"
+  },
+  "file-patch": {
+    "arm": "B",
+    "case": "patch_017",
+    "tool": "patch",
+    "status": [
+      "completed"
+    ],
+    "permission": [
+      "allow-once"
+    ],
+    "errors": [],
+    "ok": true,
+    "ms": 250.6026,
+    "response_bytes": 62,
+    "disk_sha256": "b856a2a5a82e220efb15217b8f6f697ab9c2275b1259a1daa97eb4764f4456dc"
+  },
+  "file-read": {
+    "arm": "B",
+    "case": "range_017",
+    "tool": "read",
+    "status": [
+      "completed"
+    ],
+    "permission": [],
+    "errors": [],
+    "ok": true,
+    "ms": 159.5089,
+    "response_bytes": 130,
+    "disk_sha256": "4bf259b3cc9b2f49ee726c1cfed1621c8b851c9c1f1c2016484daf6e916f876a"
+  },
+  "file-search": {
+    "arm": "B",
+    "case": "glob_017",
+    "tool": "search",
+    "status": [
+      "completed"
+    ],
+    "permission": [],
+    "errors": [],
+    "ok": true,
+    "ms": 231.286,
+    "response_bytes": 153,
+    "disk_sha256": "b8d056baeed18e4e239db86381ef5eaca6b37d9ed8588756193e50f4d0108e28"
+  },
+  "file-write": {
+    "arm": "B",
+    "case": "write_017",
+    "tool": "write",
+    "status": [
+      "completed"
+    ],
+    "permission": [
+      "allow-once"
+    ],
+    "errors": [],
+    "ok": true,
+    "ms": 355.8597,
+    "response_bytes": 86,
+    "disk_sha256": "7557564e7e66a4b1349581e4ef49db99aec4d0174712d849e7ae2993e0ba1096"
+  }
+}

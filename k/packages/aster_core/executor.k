@@ -64,7 +64,7 @@ fn shell(run: const agent::Run&, args: json::Node?, out: u8[>..]&, exit_status: 
     let code = process::run(argv, run.workspace, "\n", timeout, 1048576, if sync::cancel_token_valid(child) { child } else { run.cancel }, raw, errors, run.owner, call_id);
     if code == process::TIMED_OUT || code == process::CANCELLED {
         exit_status = code;
-        out.append("Command cancelled or timed out");
+        out.append(if code == process::CANCELLED { "Command cancelled" } else { "Command timed out" });
         return false;
     }
     if code < 0 { out.append("Command output unavailable or exceeds 1 MiB"); return false; }
@@ -115,6 +115,11 @@ fn denied(run: const agent::Run&, name: const u8[:], args: json::Node? = null) -
         (run.client_workspace[..] != run.workspace[..] && permissions::matches(run.denies, name, true, run.client_workspace, args));
 }
 
+fn tool_access(mode: i64, action: i64, denied: bool, granted: bool, unattended: bool, review: bool) -> i64 {
+    let consent = policy::automatic_grant(mode, unattended, review);
+    return policy::access(mode, action, denied || (mode == 3 && review), consent || (granted && !review));
+}
+
 fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:], args: json::Node?, result: u8[>..]&, timeout_meta: u8[>..]&, declined: bool&, grants: i64&, shell_review: bool = false) -> bool {
     let name = call.name[..];
     if name == "computer_use" && (!run.host.computer || run.unattended || run.model.text_only) {
@@ -162,8 +167,8 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     let web_read = policy::public_web(name == "web_search" || name == "web_fetch", browser, selected, run.headless.download, proxied);
     let routine = policy::routine_access(installed, web_read, name == "git" && gitops::automatic(args), network || escalate);
     let effect = if installed { 3 } else if routine { 0 } else { action(name) };
-    let decision = policy::access(run.mode, if network || shell_review { 3 } else { effect },
-        denied(run, name, args), grant && !network && !escalate && !shell_review);
+    let decision = tool_access(run.mode, if network || shell_review { 3 } else { effect },
+        denied(run, name, args), grant && !network && !escalate && !shell_review, run.unattended, shell_review);
     if decision < 0 { result.append("Tool denied by the active policy"); return false; }
     if !installed && name == "web_search" && !webtool::search_budget(args, result) { return false; }
     if decision == 1 { return !sync::cancel_token_is_canceled(run.cancel); }

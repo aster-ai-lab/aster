@@ -1,0 +1,8 @@
+test_help_scroll (__main__.HintTests.test_help_scroll) ... ok
+test_narrow (__main__.HintTests.test_narrow) ... ok
+test_normal (__main__.HintTests.test_normal) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 5.076s
+
+OK

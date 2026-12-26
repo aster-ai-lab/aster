@@ -1,0 +1,54 @@
+{
+  "schema": "aster.k.bombadil.long.v1",
+  "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "bd9066b3d13c2234d9ba173c4b915f411fe806313d54fa2a3bcc627f1faa975d",
+    "aster-acp": "687e636eb80276f57d840ebe90b5f57ebf87486984f7a4dac5cd18f34280410a"
+  },
+  "runner": "6562b7210f51d0ebb43b5796b6b52b938bc32926ddba8db040ba3f95752e79d4",
+  "engine": "032a89982290e4170f04ef723b8773d452eae7b18e00eeb7c7befb3a1209a837",
+  "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "receipt": "892bf7d3bf7135ba6359e400ca5d921f70cbc72930b68f0cb6bd1ab507d651de",
+  "model": "local/fixture",
+  "live": false,
+  "turns": 12,
+  "restarts": 2,
+  "reads": 3,
+  "final_sha256": "ee567c6ea98ef1018af7e7619677e8a7e6a96d02304a1484bce261cd2a30a792",
+  "phases": [
+    {
+      "through_turn": 4,
+      "resumed": false,
+      "states": 88,
+      "elapsed": 3.619,
+      "journal": "9825888f0e670e2a1dee4b1d715035c2cfd324774253a1422430062badd51cf8",
+      "sequence": 17,
+      "trace": "ceafdc9a018e674c1ffc358d88542a38da05a52dfc8c16f9ac8a467da05aea0c",
+      "spec": "06a23609ef5f3866b0788327a561ce206cafb4734a5eeef078ffd088fde1b303"
+    },
+    {
+      "through_turn": 8,
+      "resumed": true,
+      "states": 91,
+      "elapsed": 4.062,
+      "journal": "08a3f2c9088f9b1e19fe4e8a0eb08bf4e85da4dc6fa04cc35ec6192a6da1be52",
+      "sequence": 32,
+      "trace": "708ed2ce7695247a5d1c01b039e0ef7d1ca5693ebe45003c591e2c5f6df34c9b",
+      "spec": "0f15b1c82a6f62a0e8fda41fbbd2a26e116cfb7aca13d8315c4574244bd30bfd"
+    },
+    {
+      "through_turn": 12,
+      "resumed": true,
+      "states": 88,
+      "elapsed": 3.994,
+      "journal": "2ec06ef3ba4f91a10ec316f32ca8992e224d6a20be6c4affdba2477a1cfa7153",
+      "sequence": 47,
+      "trace": "2cf74e1e413a2760b96df6c5a89eda6e803cc3cf203cc6f0c528aeef5950bffc",
+      "spec": "9e45de5a6133d2cdb780c0a468109148fac8928875a686a7c2f49e966a1786aa"
+    }
+  ],
+  "states": 267,
+  "seconds": 11.675,
+  "release_eligible": false,
+  "streams": 15
+}

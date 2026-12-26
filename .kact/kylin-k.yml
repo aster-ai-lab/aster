@@ -1,0 +1,12 @@
+name: Aster K on Kylin V10 SP1 2503
+on: workflow_dispatch
+jobs:
+  kylin-vm:
+    runs-on: self-hosted
+    steps:
+      - name: Prepare the offline build disk and boot the Kylin ISO
+        run: python3 scripts/kact/kylin_vm.py "$KYLIN_ISO" "$KYLIN_KIT" "$KYLIN_VM_ROOT"
+      - name: Build, install and exercise the K pair in the live guest
+        run: python3 scripts/kact/kylin_console.py "$KYLIN_VM_ROOT" "$KYLIN_ISO"
+      - name: Verify the exported archive and guest evidence
+        run: python3 scripts/kact/kylin_collect.py "$KYLIN_VM_ROOT" "$KYLIN_KIT"

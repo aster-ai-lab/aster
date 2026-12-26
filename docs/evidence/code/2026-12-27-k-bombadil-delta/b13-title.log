@@ -1,0 +1,16 @@
+aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin
+test_flash_uses_json_for_title (__main__.TitleRequests.test_flash_uses_json_for_title) ... kimi-03 k3.2-flash [('json', 200)] read and session summary verified
+compatible k3.2-flash [('json', 200)] read and session summary verified
+ok
+test_forbidden_title_is_not_retried (__main__.TitleRequests.test_forbidden_title_is_not_retried) ... compatible generic [('forced', 403)] read and session summary verified
+ok
+test_other_model_keeps_forced_title (__main__.TitleRequests.test_other_model_keeps_forced_title) ... kimi-03 k3.2-flash-plus [('forced', 200)] read and session summary verified
+ok
+test_other_model_recovers_after_rejection (__main__.TitleRequests.test_other_model_recovers_after_rejection) ... compatible generic [('forced', 400), ('json', 200)] read and session summary verified
+compatible generic [('forced', 422), ('json', 200)] read and session summary verified
+ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 3.554s
+
+OK

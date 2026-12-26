@@ -1,0 +1,85 @@
+{
+  "build_id": "aster-cli-pair-v1:a3f32b06f276d17818e33366b12681ac16e08f8d:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "399013e5844cae4b7309e49624d07b6d553c4f7fdb9a735af474fb8cd8ab2944",
+    "aster-acp": "945c75ce07012de36f41fb375fa20dc59d4d9da6e7df0735f24ba87bd851749e"
+  },
+  "model": "kimi-03/k3.2-flash",
+  "driver": "032a89982290e4170f04ef723b8773d452eae7b18e00eeb7c7befb3a1209a837",
+  "runner": "770c33d08eea0a396d96321bfd0c8a7f27d4d7215ba8fb8c959a658b22bd53ff",
+  "meter": "69fe309ba54c8cf3d579962869798a0365cf4a656fbf53b093633000b7cd7ffa",
+  "trace": "6ad3eb2d53133aacb637f7828652371b7779a60982e1a771823da130b9484e7c",
+  "receipt": "3ce4ab6520ecf9c65503100215cb5dc758d49b3448e1562ca5fbc4763ac2ed8b",
+  "states": 487,
+  "answers": 2,
+  "saved_title": "ee359b96653b0fa5070fbc68be621929e15e0404ff6bc6f794ee9f619e6657d4",
+  "main": [
+    {
+      "status": 200,
+      "returned_model": "k3.2-flash",
+      "finish": "tool_calls",
+      "witness_in_tool": false,
+      "input_tokens": 4707,
+      "output_tokens": 89,
+      "sent_usage": true,
+      "visible_sha256": null
+    },
+    {
+      "status": 200,
+      "returned_model": "k3.2-flash",
+      "finish": "stop",
+      "witness_in_tool": true,
+      "input_tokens": 4820,
+      "output_tokens": 78,
+      "sent_usage": true,
+      "visible_sha256": "08ff56c0ee9ffc0e0cc737c8bd9e512cf98bb5e0fd6fda9d6906481c2acf8aa4"
+    },
+    {
+      "status": 200,
+      "returned_model": "k3.2-flash",
+      "finish": "stop",
+      "witness_in_tool": true,
+      "input_tokens": 4874,
+      "output_tokens": 131,
+      "sent_usage": true,
+      "visible_sha256": "81359d2b26d8a904b89959932dba92b2c6ee6984b203b190af02ecbaa3edaf32"
+    }
+  ],
+  "auxiliary": [
+    {
+      "status": 200,
+      "tools": 0,
+      "sent_finish": true,
+      "sent_usage": true,
+      "disconnected": false
+    },
+    {
+      "status": 200,
+      "tools": 0,
+      "sent_finish": true,
+      "sent_usage": true,
+      "disconnected": false
+    },
+    {
+      "status": 200,
+      "tools": 0,
+      "sent_finish": true,
+      "sent_usage": true,
+      "disconnected": false
+    },
+    {
+      "status": 200,
+      "tools": 0,
+      "sent_finish": true,
+      "sent_usage": true,
+      "disconnected": false
+    },
+    {
+      "status": 200,
+      "tools": 0,
+      "sent_finish": true,
+      "sent_usage": true,
+      "disconnected": false
+    }
+  ]
+}

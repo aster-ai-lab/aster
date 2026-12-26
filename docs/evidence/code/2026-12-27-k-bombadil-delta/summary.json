@@ -1,0 +1,72 @@
+{
+  "schema": "aster.k.bombadil.delta.v1",
+  "platform": "darwin-arm64",
+  "release_eligible": false,
+  "source_count": 341,
+  "b13_source_delta": [
+    "k/packages/aster_tui/screen.k"
+  ],
+  "candidate": {
+    "build_id": "aster-cli-pair-v1:a3f32b06f276d17818e33366b12681ac16e08f8d:aarch64-apple-darwin",
+    "terminal_runs": 69,
+    "terminal_inputs": 432,
+    "terminal_states": 4227,
+    "slash_positive": 72,
+    "slash_expected_refusals": 588,
+    "cli": 852,
+    "recovery": 120,
+    "backend": 450,
+    "external_total": 2082,
+    "live": {
+      "model": "kimi-03/k3.2-flash",
+      "answers": 2,
+      "requests": 8,
+      "streaming": 3,
+      "auxiliary": 5,
+      "all_http_200": true
+    },
+    "native": {
+      "suites": 45,
+      "probes": {
+        "acp_client": 7,
+        "terminal": 4
+      },
+      "registry": 10,
+      "chat_subset": 9
+    },
+    "title_cases": 18,
+    "title_logs": [
+      {
+        "b12": "b0a069ec2d3fac1edf3b69b6fe047b3725c0d674ed17ed6de00b4522488cc20a",
+        "candidate": "8e333b73101d35e7c936cbbb3e6ed8d0baa2ed415c38354dc0bd6c7416f02a00"
+      },
+      {
+        "b12": "d2cba88096cef57f69b13cda89f13d33f83817de4baf3205d333eb8f072b2e3b",
+        "candidate": "65d9f8fe1c6752a28351657b68a8a59d8c9aa8ca4e1049323dda49422882d4bf"
+      },
+      {
+        "b12": "a23bcc0100572f6528c99ebf16fb0147aabb86f7f6607e997131ae0d7452bcca",
+        "candidate": "9310ad07f537316cf54a955bb8fc3857c931a9e6aae01f0f5b10394a5e9e1efd"
+      }
+    ],
+    "hints_logs": [
+      "49f280114ab0b4bd9db8ef0fc5cb1753c4a060d992de510eafec03e7facadf28",
+      "aa7cb59c8644495c83a05e5d09ac66f474b5997b359b60988133cc22cd47eaa7",
+      "ef7db0a269b2e841e2473b40b860482e7cf4b8ee2ec04761d5c6a5cff3facc77"
+    ],
+    "hints_cases": 9,
+    "control_tests": 25
+  },
+  "b13": {
+    "build_id": "aster-cli-pair-v1:5d7207737be6c5781ebe5b13ed3cae98d97491de:aarch64-apple-darwin",
+    "terminal_runs": 69,
+    "terminal_inputs": 432,
+    "terminal_states": 5554,
+    "slash_positive": 72,
+    "slash_expected_refusals": 588,
+    "chat_checks": 17,
+    "hints_cases": 3,
+    "title_cases": 6,
+    "local_slash_sha256": "2cefed7c5617039983e65656d10713dc2df86de73a405fb9c0310ec4ef40573f"
+  }
+}

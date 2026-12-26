@@ -1,0 +1,1092 @@
+{
+  "build_id": "aster-cli-pair-v1:a3f32b06f276d17818e33366b12681ac16e08f8d:aarch64-apple-darwin",
+  "binaries": {
+    "aster": "399013e5844cae4b7309e49624d07b6d553c4f7fdb9a735af474fb8cd8ab2944",
+    "aster-acp": "945c75ce07012de36f41fb375fa20dc59d4d9da6e7df0735f24ba87bd851749e"
+  },
+  "driver": "032a89982290e4170f04ef723b8773d452eae7b18e00eeb7c7befb3a1209a837",
+  "template": "fce1cc6866b98ba29e6ca11478afa7a57db3ba40fd4960c57e2d9268563aa23a",
+  "runner": "41b840d6c9ae33d7a227130060c4110aca969e602ec85d7e4e047cc41b0af7e8",
+  "rounds": 3,
+  "cases": [
+    "read-history",
+    "editor",
+    "resize",
+    "queue-edit",
+    "queue-order",
+    "interject",
+    "queue-send",
+    "cancel-retry",
+    "permission-allow",
+    "permission-deny",
+    "permission-reject",
+    "permission-session",
+    "permission-digit-allow",
+    "permission-digit-session",
+    "permission-digit-reject",
+    "permission-navigation",
+    "editor-kill-yank",
+    "help",
+    "scroll",
+    "queue-escape",
+    "queue-batch",
+    "suggestion",
+    "history-revert"
+  ],
+  "results": [
+    {
+      "case": "read-history",
+      "trace": "afd3dfa3403c25016b78592b1a661bc19407ab03f0ce92bca6ca55175a3e8269",
+      "receipt": "3c2d2ab46ddb2baadacdae880f0f82c7c018f235051710d524bc8840e8c95764",
+      "states": 33,
+      "steps": [
+        "draft",
+        "repair and send",
+        "browse",
+        "accept without sending",
+        "discard draft",
+        "follow up",
+        "session info",
+        "close info",
+        "exit after completion"
+      ],
+      "requests": 3
+    },
+    {
+      "case": "editor",
+      "trace": "f178dd1ec600eb9c811d3a2f1af77ebc090c2edea288241c33fb9b2325c00718",
+      "receipt": "e89fba591fe49e9ea453854755d657df58dc3a8e6addb15c5f7eb3cac68fc659",
+      "states": 21,
+      "steps": [
+        "seed draft",
+        "left and backspace",
+        "end",
+        "home",
+        "delete before cursor",
+        "clear",
+        "bracketed paste",
+        "submit once",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "resize",
+      "trace": "73dce8a87f5a04b2c29ba6bf5be50bc704879586133903afd61ed52e7f3fce03",
+      "receipt": "f4fad6b81117f7a4dd2195ac502ad72b2174da58a5e785abf664c3a1d27c6f60",
+      "states": 16,
+      "steps": [
+        "random size",
+        "random prompt",
+        "resize transcript",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "queue-edit",
+      "trace": "7a4b8aeb6a0ca094fe9058ff6d33357f0529648cbf3491de12af09d9343a1023",
+      "receipt": "213d24954b17abada3bfe01d250c72d0a82300061f9adb26a056bc61ac4daf00",
+      "states": 289,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "select",
+        "edit",
+        "save",
+        "review",
+        "return",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-order",
+      "trace": "5d53de52bdda169c489941e95d97c061817ef6f8240fb9dd513080a9aac8c3a4",
+      "receipt": "b80366d1608ab16d084b8684a2588c74e6864c36c9612257ff53db83f38f13aa",
+      "states": 283,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "second",
+        "pick second",
+        "reorder",
+        "next",
+        "delete",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "interject",
+      "trace": "befaf6897d22009db3f192828a40f20b5fe5143cefeb4c0ed52bd9bdb800ed60",
+      "receipt": "4d4dee9b6835b13854f1ebea9dd9ef8f8400097d2973cd26f8adb55943e6d150",
+      "states": 22,
+      "steps": [
+        "start held turn",
+        "send now",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-send",
+      "trace": "4c8635212516458fe8a1e93c4dc911ed7cee0103a3e61218044bdd070890a5ce",
+      "receipt": "00090f8e302b73d3bc1ca142aa66ad1fbe125d10c08305baea2161fe549054e2",
+      "states": 26,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "send queued now",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "cancel-retry",
+      "trace": "2d9adb37bc13999d393fbd278f797419a022dc0c7f657e8516e1ce01c9bcfff6",
+      "receipt": "60ae7f0027066d5d7103f5b34c1a1d371f526b7940c61c30f57da2285a3a05b3",
+      "states": 30,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "cancel held turn",
+        "restore paused draft",
+        "retry explicitly",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-allow",
+      "trace": "d252907a70460778f12b4927e13b5863260dd1f2b141e0314d7a8331b44ad524",
+      "receipt": "875c8532c42e943233071e79d71adae180b44d189254ac87fac02d55cae2df95",
+      "states": 22,
+      "steps": [
+        "request write",
+        "choose once",
+        "approve",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-deny",
+      "trace": "9e2912a8d0dbfc7f703789ed931cc655c5abcb16887bbe8443530e753aa66c0a",
+      "receipt": "94402ff5d74b4cd9983056cc2d7e88f3b4303828f993b93e93939dc95b21af4b",
+      "states": 23,
+      "steps": [
+        "request write",
+        "dismiss",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-reject",
+      "trace": "d989ef32cb41eb4a0fdb48f41cb7287ab8a1c206704da6688f58cace27564795",
+      "receipt": "ee25ab1678efff3be248b8512aab2c9ecc929efd1de198a18192a9a9418bea70",
+      "states": 29,
+      "steps": [
+        "request write",
+        "enter with no choice",
+        "select rejection",
+        "decline explicitly",
+        "new turn after rejection",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-session",
+      "trace": "fec3a980762ab6c5705c632e8883892193261d1f8d64926ea015538bb10d38d1",
+      "receipt": "bcf71ff0fd1863919960cc227e9477fda3c89c527fa9b180438283807c2c571d",
+      "states": 29,
+      "steps": [
+        "request write",
+        "select session permission",
+        "approve for session",
+        "request another write",
+        "exit after completion"
+      ],
+      "requests": 4
+    },
+    {
+      "case": "permission-digit-allow",
+      "trace": "47d33df04e9d01bcf2af7952a5c57eaa8417d1ad6d9dd5b58056c72cce79c077",
+      "receipt": "07682665c65472a4c5ef0bfd3bf45b7d0d7481b8f87d546b64f2527c51a0b504",
+      "states": 20,
+      "steps": [
+        "request write",
+        "allow once",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-digit-session",
+      "trace": "10cce82960442944c3736fbc35e9f2b3f4eea1d98a8224f369318fcd57345f13",
+      "receipt": "057021b6e5e9d24bbeadf2bfc81356e38b53adcaf4347a17197c6f8ffbfdd4ea",
+      "states": 26,
+      "steps": [
+        "request write",
+        "allow session",
+        "second write",
+        "exit after completion"
+      ],
+      "requests": 4
+    },
+    {
+      "case": "permission-digit-reject",
+      "trace": "8c0004539244575c226aebbff4de177b29c6f1c5721634118e1995d36d94a452",
+      "receipt": "0c39241c419a967552c5ce5f729b8081e6751462ada377def578e81f759ed5dd",
+      "states": 30,
+      "steps": [
+        "request write",
+        "ignore out of range",
+        "ignore bracketed paste",
+        "ignore burst",
+        "no shortcuts on approval",
+        "reject",
+        "follow up",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-navigation",
+      "trace": "0c999d672607c0a686737517ff233bcc54809bea06ee4991ab129090ae0eb794",
+      "receipt": "183737f48ae9101a6992c902bfd3538a38d74aadaf8c490bb23f1fab1c55927d",
+      "states": 30,
+      "steps": [
+        "request write",
+        "first",
+        "second",
+        "previous",
+        "advance",
+        "wrap",
+        "reject",
+        "follow up",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "editor-kill-yank",
+      "trace": "9b749c885be337534c82857309b50c088b11aff76292a7793fdc53a0b1dc3cdc",
+      "receipt": "7ad7409e5caa27645a1c339e43e57445abfb67b94890a0c5dcdf50c29b64727a",
+      "states": 21,
+      "steps": [
+        "seed draft",
+        "cut suffix",
+        "restore suffix",
+        "cut prefix",
+        "restore prefix",
+        "submit",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "help",
+      "trace": "d6ad5f2315c4ca443e01571d40f31f8ff1653d7c07045f51f95cf613d3174503",
+      "receipt": "e2a3fc8f616b5cdf9102aef5364e3f53ca15bcfff63bd076693dbee219cff3f6",
+      "states": 30,
+      "steps": [
+        "open help",
+        "browse keys",
+        "close",
+        "type draft",
+        "open commands",
+        "preserve draft",
+        "ignore submit",
+        "dismiss",
+        "open keyboard help",
+        "resize help",
+        "close after resize",
+        "submit unchanged",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "scroll",
+      "trace": "283ba3974053bd56b35dc37df95bf7f4d12497664007cdfb9304897361e6fcf0",
+      "receipt": "ab83f63b01858d322df761d692bdef64bcb8e4d193182b39180a35886f764bb9",
+      "states": 19,
+      "steps": [
+        "request long answer",
+        "page up",
+        "back down",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "queue-escape",
+      "trace": "ed61cf6cfa04372e6dc63c3c1d7a48b2720c9a0d5e7f20bef1fced977814887c",
+      "receipt": "32da71dae6eaa64e8253a96f167dee28fa683ecf17ef7bc37660a381a7c2ef05",
+      "states": 29,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "select",
+        "edit",
+        "revise",
+        "revert",
+        "send original only",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-batch",
+      "trace": "a7352a12550de2be4de719c0e19322cec5f7431eea077e1948dcba64c1bdb9fc",
+      "receipt": "b408be4d3f186d8b74cdc038ddd318e460a4b28982972402cfd65a4558de5d37",
+      "states": 285,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "append",
+        "select last",
+        "select first",
+        "demote",
+        "release selection",
+        "exit after completion"
+      ],
+      "requests": 3
+    },
+    {
+      "case": "suggestion",
+      "trace": "69fdcae7b91a89527874f46e5a326dee8fe8c7a4893d36035b157b0ecc46daab",
+      "receipt": "9c5ac1db65a3f562f73f39b26e9b1a72993981cc2f0f434e1c6de8b9d6dc4626",
+      "states": 34,
+      "steps": [
+        "ask",
+        "accept with Tab",
+        "submit prediction",
+        "dismiss new prediction",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "history-revert",
+      "trace": "3f6d219982dc218d16ba036b32ea1d82ac010a18b172eb130fe5bd6df4bc3fda",
+      "receipt": "9c4c2aa00659fc3aecef019d55c450fa290f53f9411ef5cca3aabb63b7eab30d",
+      "states": 33,
+      "steps": [
+        "send first",
+        "send second",
+        "latest",
+        "older",
+        "escape",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "read-history",
+      "trace": "73baeb242bf8b622c43ef93f5630005588d00881cbe8c6d91bd4c6257eadbcf0",
+      "receipt": "ac2066e01a5b1de299a56baae1a69a928c0b8e7e299ec63df2907055eb62ad60",
+      "states": 35,
+      "steps": [
+        "draft",
+        "repair and send",
+        "browse",
+        "accept without sending",
+        "discard draft",
+        "follow up",
+        "session info",
+        "close info",
+        "exit after completion"
+      ],
+      "requests": 3
+    },
+    {
+      "case": "editor",
+      "trace": "88a86a2578c9337d68e767b6c3303860781c0298790fa25178c7da61faad952c",
+      "receipt": "ab89ace82020424ec2a4d7df8a0a0d54194139e380f77158455849e75e345930",
+      "states": 25,
+      "steps": [
+        "seed draft",
+        "left and backspace",
+        "end",
+        "home",
+        "delete before cursor",
+        "clear",
+        "bracketed paste",
+        "submit once",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "resize",
+      "trace": "2daf39341fc700e6b1dd9c18034af15117850d00759a62498fdfae558b0ba16e",
+      "receipt": "5710d607bdfd77766d925d4cd060fc48d11bfaada0fb641b4d66c423ad99a765",
+      "states": 133,
+      "steps": [
+        "random size",
+        "random prompt",
+        "resize transcript",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "queue-edit",
+      "trace": "9c2ae3d2202648d7cffbab3b95f9f5fbe7aa7d9ba4c2d98696afbf8beee26454",
+      "receipt": "9142d858b451fd36013b2e0bfd5c5b6ab257a9fa94fd0eb28b7a270206d766b1",
+      "states": 303,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "select",
+        "edit",
+        "save",
+        "review",
+        "return",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-order",
+      "trace": "cf55d9ea3edf286a673524ca17628df730fd290d96591ec1f586e0a01d15e4e9",
+      "receipt": "2aed4254efc135394345952d2b6bb324a438a73f84db2ac6343b7f19ce75ef61",
+      "states": 281,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "second",
+        "pick second",
+        "reorder",
+        "next",
+        "delete",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "interject",
+      "trace": "37aa389fa8ccc35aab6b84df81df16a391dc21d244f009de9dbcb7be93312d02",
+      "receipt": "d0ecf830278a33818d31b9e343bdab7d08625d3c5e770010551cde3aa707476e",
+      "states": 23,
+      "steps": [
+        "start held turn",
+        "send now",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-send",
+      "trace": "ac9ef01f443301918b3c52dc7e2dcacaf6397a225c06f6c56222c89a889c534e",
+      "receipt": "3778364198b2fa873b8da24380c759ccef646fbee99a2635f735f84cf5ad135b",
+      "states": 21,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "send queued now",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "cancel-retry",
+      "trace": "b9c6dcabc68738e71978f20a2e6b5b8def2adb860534c646dec6e6b080efecc2",
+      "receipt": "fb5facb07b963c7a677b46f92e7caf9c579ba1bb41c6627934cbd43ea8f4d5cf",
+      "states": 25,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "cancel held turn",
+        "restore paused draft",
+        "retry explicitly",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-allow",
+      "trace": "2846edfc005e42495a2f0f16fde120462ce78fd9ed6c0af1d968c09b5fac464c",
+      "receipt": "45a02aa6263671a15372d80d124ad544d7a30efc32c61062712a539a3f85a8d3",
+      "states": 21,
+      "steps": [
+        "request write",
+        "choose once",
+        "approve",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-deny",
+      "trace": "2c618ad5690546b0c3b229f9fbb17450d77859c8ac9122f36c27d14dd2c5c79f",
+      "receipt": "73a2c076ffcaffdaeab6fa21252ce44dcf075d9c5fe26249287f7aed9d8989a2",
+      "states": 19,
+      "steps": [
+        "request write",
+        "dismiss",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-reject",
+      "trace": "b8a1f530bcf9baae233015d2bc8c79b54802697852e58fe4dfb54627e688f16b",
+      "receipt": "9b4b1ba3e7030cbc723e4d48f5d1f90bb4fa2062fee0ce7e7e815767fec403e2",
+      "states": 26,
+      "steps": [
+        "request write",
+        "enter with no choice",
+        "select rejection",
+        "decline explicitly",
+        "new turn after rejection",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-session",
+      "trace": "c631c2f47c7ffbe07979bacb748f69b060fdef3898b5a3b00e0bcc47aa12719a",
+      "receipt": "643195d0aa88b025dcd249dba82d4480b1e07023d4dad411f680e657781b3a6f",
+      "states": 28,
+      "steps": [
+        "request write",
+        "select session permission",
+        "approve for session",
+        "request another write",
+        "exit after completion"
+      ],
+      "requests": 4
+    },
+    {
+      "case": "permission-digit-allow",
+      "trace": "561044e1a9febef693bfbe25af48b490303450715bc1ee961e5705458dacf5b6",
+      "receipt": "611571e19ae713a30776aee58bc92c1f571fc98e18b0679710671c1c6ea77a59",
+      "states": 21,
+      "steps": [
+        "request write",
+        "allow once",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-digit-session",
+      "trace": "86ff570f2b3a3effac42a807e17e1339e3f2365016bb7e42e07c19da9a529baa",
+      "receipt": "8935d9fb13684f3f693c64ec952f7cd3e70ac6e1db9b638475d614482c386a81",
+      "states": 28,
+      "steps": [
+        "request write",
+        "allow session",
+        "second write",
+        "exit after completion"
+      ],
+      "requests": 4
+    },
+    {
+      "case": "permission-digit-reject",
+      "trace": "bf28b2f6be2413b52a05a970ca55bbdd3d615b9b7e8864904781c3484db80dd3",
+      "receipt": "8bd9dcb7ddb68b1c10a24a351cbca612dde08de0274c3e496abe9c8d896b490a",
+      "states": 28,
+      "steps": [
+        "request write",
+        "ignore out of range",
+        "ignore bracketed paste",
+        "ignore burst",
+        "no shortcuts on approval",
+        "reject",
+        "follow up",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-navigation",
+      "trace": "74bffd9afa7f6b81bbd4de580608d7d44db8608102afa1f2f3aff17d5ed744af",
+      "receipt": "316b4e1a76339e49c3feabc442e77d1ea14a1fefb615b966e58c15968a6ab903",
+      "states": 28,
+      "steps": [
+        "request write",
+        "first",
+        "second",
+        "previous",
+        "advance",
+        "wrap",
+        "reject",
+        "follow up",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "editor-kill-yank",
+      "trace": "40f206f842fac8bf4fe51258411eb4ae9faf715c6fba55252f5064e3c9af57f1",
+      "receipt": "d14bd595dcd6635a43c47ba06835efea0fd85df6ca752120b24637f219f76ba1",
+      "states": 21,
+      "steps": [
+        "seed draft",
+        "cut suffix",
+        "restore suffix",
+        "cut prefix",
+        "restore prefix",
+        "submit",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "help",
+      "trace": "6dc5155cb5abeaa8445b78e4bcbd32d54b7562bbf04c6893a4ffe047e155dda5",
+      "receipt": "26a60055351ed45ba953b023d501a818d3b9f7983ff71861cb2e9ffe5b60ed48",
+      "states": 30,
+      "steps": [
+        "open help",
+        "browse keys",
+        "close",
+        "type draft",
+        "open commands",
+        "preserve draft",
+        "ignore submit",
+        "dismiss",
+        "open keyboard help",
+        "resize help",
+        "close after resize",
+        "submit unchanged",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "scroll",
+      "trace": "facf4e5b6a9564253f1aa005161cf77f8f7a108892c404048c1096cb244d4b2f",
+      "receipt": "aea2d124caea22a86761b60429894f39b106867ac2cfa894ff73a0c844eeedb2",
+      "states": 22,
+      "steps": [
+        "request long answer",
+        "page up",
+        "back down",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "queue-escape",
+      "trace": "0c3f3d6732070858bbb509668aaedc093576335065097671cec9113d81c5392b",
+      "receipt": "2f52ccbc805db385bb48fc486b0df5bca923a278f003ddd636e418338a0ec2af",
+      "states": 38,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "select",
+        "edit",
+        "revise",
+        "revert",
+        "send original only",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-batch",
+      "trace": "c76fa2b112455a26902fdbba0849f0a398dba2b316e8ec71471c4cccc6ff5448",
+      "receipt": "bc3974fa6a05dfd0cc01d0b8b9d716b26b69feb9a9ee92fa0a27b4e023343954",
+      "states": 266,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "append",
+        "select last",
+        "select first",
+        "demote",
+        "release selection",
+        "exit after completion"
+      ],
+      "requests": 3
+    },
+    {
+      "case": "suggestion",
+      "trace": "c7d86969e83bd7b2d03747807b0c29eac246035522bdbc794b47a7b26a56694d",
+      "receipt": "9847a4d53db68330abea30a44a911ab9d90a92fd3e4b2929d5c7b6ed9e95a86d",
+      "states": 34,
+      "steps": [
+        "ask",
+        "accept with Tab",
+        "submit prediction",
+        "dismiss new prediction",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "history-revert",
+      "trace": "d3566c44798276b8b9cce773e08b07966ee09b5388e3cbb8b07b72f97fbdc004",
+      "receipt": "1dd0551e86903d1289b6f89fb142b5ce7b1cfcbf2c0071573e630ce4e4eecdae",
+      "states": 28,
+      "steps": [
+        "send first",
+        "send second",
+        "latest",
+        "older",
+        "escape",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "read-history",
+      "trace": "06a9207673b18ce6930517c0b1cbc16b0f9cf794e6acd45b21679812950b845b",
+      "receipt": "4f5929f5b846b0b107d159a25b8d83a2204ec1dc421709cb26771db680c46ef6",
+      "states": 31,
+      "steps": [
+        "draft",
+        "repair and send",
+        "browse",
+        "accept without sending",
+        "discard draft",
+        "follow up",
+        "session info",
+        "close info",
+        "exit after completion"
+      ],
+      "requests": 3
+    },
+    {
+      "case": "editor",
+      "trace": "49031efe8e3cda91e59f6157f520fffeeda2bb56b44a89aa9caa25e641e6aca9",
+      "receipt": "c57d6f084a63f2fc863d2020eb431e6b94460f85bc14461677656cdee0751be9",
+      "states": 25,
+      "steps": [
+        "seed draft",
+        "left and backspace",
+        "end",
+        "home",
+        "delete before cursor",
+        "clear",
+        "bracketed paste",
+        "submit once",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "resize",
+      "trace": "280525081fed0077cb12d09f940dad81a5730573477328d3fe95be0447546af8",
+      "receipt": "72708e14732be78a87bc8eb99b9b2cb1fcb1bd881516c995c704d8b9f3ddd8d1",
+      "states": 22,
+      "steps": [
+        "random size",
+        "random prompt",
+        "resize transcript",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "queue-edit",
+      "trace": "4da35ff8e6b82cf3371a22b72be5bcad6a52b328f839c2b82f96ad67ef7a1ade",
+      "receipt": "1d5bd71f25adfc325bdff861d2b8c8cc55715143c800107b9c917aca7b7bba73",
+      "states": 280,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "select",
+        "edit",
+        "save",
+        "review",
+        "return",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-order",
+      "trace": "f5630b0881212d7350633e356ce2fff88e49ded32363fe4d3464ff3d3b09fb84",
+      "receipt": "013c38e0398fa9ddab40f613a380e93554d96f481f5b505a74c9bf1d6c5c2665",
+      "states": 287,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "second",
+        "pick second",
+        "reorder",
+        "next",
+        "delete",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "interject",
+      "trace": "f179846ede3bad8240fc8b3939f2e0c99d8bb836ec2bbc5cb9df507453e2359b",
+      "receipt": "c26cbe128133101ca308b45031ebaa72b898d8786f92e7543d96de9a11f228bd",
+      "states": 21,
+      "steps": [
+        "start held turn",
+        "send now",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-send",
+      "trace": "b2bb06566808e340f535ce3c68402d62e73383763b543ff1b16e2de669754ba7",
+      "receipt": "1150a372b1178f1f10c56a0c21f65065893649aaaeba9b01b657b92cb2feb2b4",
+      "states": 25,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "send queued now",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "cancel-retry",
+      "trace": "c02c57bc84ea3ca84668ba1658a9c8f4101437e4131b38d27d6b295b06677101",
+      "receipt": "bf952823809d880864c290f0a2e90da0f47307776781a96b8c1d47327d247456",
+      "states": 22,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "cancel held turn",
+        "restore paused draft",
+        "retry explicitly",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-allow",
+      "trace": "c34df787808287d25a5564b67239f37aff8b741464446723389ec96f7e515689",
+      "receipt": "52338fdadb680bd1a8390edd3fbb7d70a7702e4045c8e8958b654860d96779e0",
+      "states": 19,
+      "steps": [
+        "request write",
+        "choose once",
+        "approve",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-deny",
+      "trace": "0f2cfeb86eaeaa544ad35df3bde3698353b9e3e02918f3910e377aea48a8e4e8",
+      "receipt": "c86d518eef5e2c8c96046842495b68a9df8aeb87730c54186793b923adc7c64d",
+      "states": 20,
+      "steps": [
+        "request write",
+        "dismiss",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-reject",
+      "trace": "539704fad986e9036f292f050fc063b43d9a54515c2a800d96aa370f023b7031",
+      "receipt": "d002eefb477cd4082c70c16cdbaad3259dd62e53823a5aee2148f87447ddd96b",
+      "states": 26,
+      "steps": [
+        "request write",
+        "enter with no choice",
+        "select rejection",
+        "decline explicitly",
+        "new turn after rejection",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-session",
+      "trace": "4a78dfb6ec642909368e832072f24b59dd16d22cc8de575bec8f030bafa4fc13",
+      "receipt": "c158593a0e2a6679f144d18236d66c968b5af5f28f9e0eaea5092a9e03115e30",
+      "states": 29,
+      "steps": [
+        "request write",
+        "select session permission",
+        "approve for session",
+        "request another write",
+        "exit after completion"
+      ],
+      "requests": 4
+    },
+    {
+      "case": "permission-digit-allow",
+      "trace": "74c70d0a53e7c06d6b66889dea031f4073ff63e066bc8a1d3980947b81be82b0",
+      "receipt": "3460b7cdd76248e051c369a9985ee9c6bbb6656d1879f3eec508faff602caec2",
+      "states": 18,
+      "steps": [
+        "request write",
+        "allow once",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-digit-session",
+      "trace": "b95778ed98e2fbedc301882fa2077416a503cbac9c1d640d9645d8cb6e4c6d4a",
+      "receipt": "79cd6e3cc3c2516493c067a15080751babd266389f5049e5a9a28ca47dea6716",
+      "states": 27,
+      "steps": [
+        "request write",
+        "allow session",
+        "second write",
+        "exit after completion"
+      ],
+      "requests": 4
+    },
+    {
+      "case": "permission-digit-reject",
+      "trace": "67b578f358cb322d2fb321bc5bc1de5471fa51d146d52cdc236cc8dce6ba13fd",
+      "receipt": "b5c905ecc00dc8e7b548aaa0ab9e0d5a51a30770609262b0723c8fd1707d02c5",
+      "states": 28,
+      "steps": [
+        "request write",
+        "ignore out of range",
+        "ignore bracketed paste",
+        "ignore burst",
+        "no shortcuts on approval",
+        "reject",
+        "follow up",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "permission-navigation",
+      "trace": "f97a3de7d7866e853a014eebaef7573e87b79270d3c8c2ad86b4198e799c95ee",
+      "receipt": "effad2d9e5bfaf82b171b89807e7b4daaec6c68562b01ee44e95118ef2adcd85",
+      "states": 29,
+      "steps": [
+        "request write",
+        "first",
+        "second",
+        "previous",
+        "advance",
+        "wrap",
+        "reject",
+        "follow up",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "editor-kill-yank",
+      "trace": "0eab065bf79f623ea95a11e32a3f89928562e20d8c90301f97ec46ac64ebe050",
+      "receipt": "c5e59e047f99ad595e449b6628ad11c900d25399f9e84b6d0f2f77dd6d83ab24",
+      "states": 21,
+      "steps": [
+        "seed draft",
+        "cut suffix",
+        "restore suffix",
+        "cut prefix",
+        "restore prefix",
+        "submit",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "help",
+      "trace": "969131f3e804a1895f40b32b578a9d06e4d40891c52942e1ad2d717527f34a38",
+      "receipt": "5b573008b9cc6ddb4a388134a3a309631646ac158ea9b2a76a0001e85c364e1b",
+      "states": 30,
+      "steps": [
+        "open help",
+        "browse keys",
+        "close",
+        "type draft",
+        "open commands",
+        "preserve draft",
+        "ignore submit",
+        "dismiss",
+        "open keyboard help",
+        "resize help",
+        "close after resize",
+        "submit unchanged",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "scroll",
+      "trace": "698256f659776d1d8f9a643dcbde6e2dc0c716f3c3a02dd12ca7fba0524ab881",
+      "receipt": "102dc6717bd8be65406c9c670bf4fbbd9ed98c77f7dfc8e7bac3bdbf45b502e7",
+      "states": 19,
+      "steps": [
+        "request long answer",
+        "page up",
+        "back down",
+        "exit after completion"
+      ],
+      "requests": 1
+    },
+    {
+      "case": "queue-escape",
+      "trace": "518af8265471715a655f0b8dc3f680c6785f30021df1573cc11a704324970672",
+      "receipt": "466a109f13f6f2486010aed8ac47ce7a27d48fbbf705f37ad7502ac358262f14",
+      "states": 28,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "select",
+        "edit",
+        "revise",
+        "revert",
+        "send original only",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "queue-batch",
+      "trace": "eb42a50664ba91a431fd40bd7e28de0417b696643ffeeb660276ea49cb9cda50",
+      "receipt": "cc475900ec157cba50d8eb3cc8af6066154de97af70f97bca59db04722825ccb",
+      "states": 293,
+      "steps": [
+        "start held turn",
+        "queue first",
+        "append",
+        "select last",
+        "select first",
+        "demote",
+        "release selection",
+        "exit after completion"
+      ],
+      "requests": 3
+    },
+    {
+      "case": "suggestion",
+      "trace": "3e24d96200c205857048fe8084aee7721bff1e671e4731ee57e316b3d30d3543",
+      "receipt": "85695874c29e9178ce8a27fa94b8d29a1cd702b348517f58552a717e050d05ad",
+      "states": 35,
+      "steps": [
+        "ask",
+        "accept with Tab",
+        "submit prediction",
+        "dismiss new prediction",
+        "exit after completion"
+      ],
+      "requests": 2
+    },
+    {
+      "case": "history-revert",
+      "trace": "b796de1e9567aa2a84e59af0fff3e3e60a0d2db9fb7ee127cddb49147d7c35e9",
+      "receipt": "84fed18ef742af601413729173611f14bf090e5e86f5408cbd911b82bffd60d7",
+      "states": 28,
+      "steps": [
+        "send first",
+        "send second",
+        "latest",
+        "older",
+        "escape",
+        "exit after completion"
+      ],
+      "requests": 2
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,30 @@
+test_followup_echoes_first_answer (test_k_bombadil_live.RecordedLive.test_followup_echoes_first_answer) ... ok
+test_forced_tool_even_if_accepted (test_k_bombadil_live.RecordedLive.test_forced_tool_even_if_accepted) ... ok
+test_incomplete_usage (test_k_bombadil_live.RecordedLive.test_incomplete_usage) ... ok
+test_missing_saved_title (test_k_bombadil_live.RecordedLive.test_missing_saved_title) ... ok
+test_no_auxiliary_response (test_k_bombadil_live.RecordedLive.test_no_auxiliary_response) ... ok
+test_rejected_request_before_success (test_k_bombadil_live.RecordedLive.test_rejected_request_before_success) ... ok
+test_wrong_model (test_k_bombadil_live.RecordedLive.test_wrong_model) ... ok
+test_early_queue (test_k_bombadil_terminal.RecordedTerminal.test_early_queue) ... ok
+test_invalid_clock (test_k_bombadil_terminal.RecordedTerminal.test_invalid_clock) ... ok
+test_late_intervention (test_k_bombadil_terminal.RecordedTerminal.test_late_intervention) ... ok
+test_missing_second_write (test_k_bombadil_terminal.RecordedTerminal.test_missing_second_write) ... ok
+test_missing_tool_history (test_k_bombadil_terminal.RecordedTerminal.test_missing_tool_history) ... ok
+test_missing_write (test_k_bombadil_terminal.RecordedTerminal.test_missing_write) ... ok
+test_scenario_substitution (test_k_bombadil_terminal.RecordedTerminal.test_scenario_substitution) ... ok
+test_trace_truncated_even_after_digest_update (test_k_bombadil_terminal.RecordedTerminal.test_trace_truncated_even_after_digest_update) ... ok
+test_ui_without_agent (test_k_bombadil_terminal.RecordedTerminal.test_ui_without_agent) ... ok
+test_unapproved_file (test_k_bombadil_terminal.RecordedTerminal.test_unapproved_file) ... ok
+test_unintended_extra_turn (test_k_bombadil_terminal.RecordedTerminal.test_unintended_extra_turn) ... ok
+test_wrong_model_input (test_k_bombadil_terminal.RecordedTerminal.test_wrong_model_input) ... ok
+test_wrong_role (test_k_bombadil_terminal.RecordedTerminal.test_wrong_role) ... ok
+test_copied_replay (test_k_bombadil_terminal.ReplayTests.test_copied_replay) ... ok
+test_complete (test_k_bombadil_cli.TraceTests.test_complete) ... ok
+test_incomplete_or_reordered (test_k_bombadil_cli.TraceTests.test_incomplete_or_reordered) ... ok
+test_modified_observation_or_choice (test_k_bombadil_cli.TraceTests.test_modified_observation_or_choice) ... ok
+test_modified_receipt (test_k_bombadil_cli.TraceTests.test_modified_receipt) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 0.766s
+
+OK

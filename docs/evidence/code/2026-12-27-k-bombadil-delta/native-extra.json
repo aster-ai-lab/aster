@@ -1,0 +1,62 @@
+{
+  "schema": "aster.k.native-extra.v1",
+  "build_id": "aster-cli-pair-v1:a3f32b06f276d17818e33366b12681ac16e08f8d:aarch64-apple-darwin",
+  "pair": "4f137bfe1f1ed4b792c9397ea82078e4501234bd34b4aded7fa99b338f444a23",
+  "reports": "0e9eb58726f6397d67f0574ace8b484b61f9af19ec27d006a34c1816c63f23a2",
+  "runner": "2878d5cba97a2592b714d6745c911aaf71169ffe09ddc43ff2ad3451d22c5cff",
+  "drivers": {
+    "chat_checks.py": "8515d6f480e0d879b9047b3c330722cc81d25d1b8d7901590740c536bfc6b287",
+    "registry_checks.py": "2666a2703608df2c708a84e317a30da9c2b96c36e71aa51f74eee5c554a873f8"
+  },
+  "registry": [
+    "Loopback control passed",
+    "GROK_CONFIG passed",
+    "GROK_CONFIG_PATH passed",
+    "auth.json passed",
+    "managed_config.toml passed",
+    "config.toml passed",
+    "requirements.toml passed",
+    "managed_config.sig.json passed",
+    "endpoint-with-query passed",
+    "unsupported-proxy passed"
+  ],
+  "chat": [
+    [
+      "--fullscreen",
+      "text"
+    ],
+    [
+      "--no-alt-screen",
+      "text"
+    ],
+    [
+      "--minimal",
+      "text"
+    ],
+    [
+      "--fullscreen",
+      "approve"
+    ],
+    [
+      "--fullscreen",
+      "reject"
+    ],
+    [
+      "--fullscreen",
+      "number"
+    ],
+    [
+      "--fullscreen",
+      "number-deny"
+    ],
+    [
+      "--fullscreen",
+      "dismiss"
+    ],
+    [
+      "--fullscreen",
+      "cancel"
+    ]
+  ],
+  "release_eligible": false
+}

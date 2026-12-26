@@ -1,0 +1,115 @@
+"""Build a native K/KTUI candidate in a new directory. Never install it."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from candidate import build, dump, output, select_modules, source_identity
+from cli_archive import TARGETS, binaries, metadata
+from cli_pair import PairInputs
+from ktui_source import SHA256, stage_ktui
+from pair_runtime import VERSION, runtime
+from toolchain import ROOT, TARGET, install, sha
+
+LOGOS = tuple(f"crates/terminal/crates/codegen/aster-pager/assets/logo/{name}.txt"
+              for name in ("aster", "aster-small"))
+
+
+def prepare(project, compiler, sources):
+    for source, pin in sources.items():
+        if source.startswith("k/") or source in LOGOS:
+            dest = project.parent / source
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(ROOT / source, dest)
+            if sha(dest) != pin:
+                raise ValueError(f"Changed K source: {source}")
+    stage_ktui(project / "packages/ktui")
+    # The pinned VT decoder aliases LF to Enter before the application can
+    # distinguish CRLF from two CRs. Let LF reach its Ctrl+J decoder instead.
+    # Only this isolated copy changes, before K locks the client graph.
+    decoder = project / "packages/ktui/src/infrastructure/posix_input.k"
+    data = decoder.read_bytes()
+    guard = rb"if byte == '\r' || byte == '\n' { return posix_emit_key(1, 0, extra_mods, 0); }"
+    if data.count(guard) != 1:
+        raise ValueError("Unexpected KTUI plain-byte decoder")
+    decoder.write_bytes(data.replace(guard, guard.replace(rb" || byte == '\n'", b"")))
+    manifest = project / "k.kcl"
+    text = manifest.read_text("utf-8")
+    if text.count("dependencies {") != 1:
+        raise ValueError("Missing or ambiguous K dependencies")
+    deps = "".join(f'\n    {p} = {{ path = "packages/{p}" }}'
+                   for p in ("aster_cli", "aster_acp_client", "aster_tui", "ktui"))
+    manifest.write_text(text.replace("dependencies {", "dependencies {" + deps), encoding="utf-8", newline="\n")
+    if TARGET.startswith("win32"):
+        terminal = project / "packages/aster_tui/terminal.k"
+        src = terminal.read_text("utf-8")
+        if src.count("import .terminal_posix;") != 1:
+            raise ValueError("Missing terminal platform binding")
+        terminal.write_text(src.replace(".terminal_posix;", ".terminal_windows;"), encoding="utf-8", newline="\n")
+    subprocess.run([compiler, "lock", "--offline"], cwd=project, check=True)
+    return select_modules(compiler, project, TARGET, False)
+
+
+def compile_client(project, compiler, binary, stamp, version):
+    main = project / "apps/aster/main.k"
+    text = main.read_text("utf-8")
+    for marker, value in (("unpaired-k-development", stamp), ("unversioned-k-development", version)):
+        if text.count(json.dumps(marker)) != 1:
+            raise ValueError("Missing or ambiguous CLI stamp")
+        text = text.replace(json.dumps(marker), json.dumps(value))
+    main.write_text(text, encoding="utf-8", newline="\n")
+    subprocess.run([compiler, "build", main, "-o", binary, "--offline"], cwd=project, check=True)
+    if output(binary, "--build-id") != stamp:
+        raise ValueError("Unexpected CLI build ID")
+
+
+def candidate(directory):
+    directory.mkdir(parents=True)
+    compiler = install()
+    bundle = directory / "bin"
+    bundle.mkdir()
+    sources, digest = source_identity()
+    for path in (*LOGOS, "k/packages/aster_js/.gitignore", "apps/aster/Cargo.toml", "scripts/kact/tui_pair.py",
+                 "scripts/kact/ktui_source.py", "scripts/kact/candidate.py", "scripts/kact/toolchain.py",
+                 "scripts/kact/cli_archive.py", "scripts/kact/cli_pair.py", "scripts/kact/quickjs_source.py",
+                 "scripts/kact/pair_runtime.py", "scripts/kact/static_tls.py", "scripts/kact/cross.py"):
+        sources[path] = sha(ROOT / path)
+    revision = os.environ.get("GROK_COMMIT") or output("git", "rev-parse", "HEAD")
+    if not re.fullmatch("[0-9a-fA-F]{12,40}", revision):
+        raise ValueError("Invalid CLI revision")
+    version = f"{VERSION} ({revision[:12]})"
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        project = Path(tmp) / "k"
+        lock = prepare(project, compiler, sources)
+        manifest = dict(schema="aster.k.tui-input.v1", target=TARGET, compiler=sha(compiler),
+                        version=version, ktui_sha256=SHA256, k_digest=digest, sources=sources,
+                        client_lock_sha256=lock, bundled_embedding=False)
+        pin = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+        dump(directory / "cli-input.json", manifest)
+        inputs = PairInputs(TARGET, TARGETS[TARGET], digest, tuple(sorted(sources)), pin[:40], False)
+        client = bundle / binaries(TARGET)[0]
+        compile_client(project, compiler, client, inputs.stamp(), version)
+        shutil.copyfile(project / "k.lock", directory / "client.lock")
+    _, agent = build(bundle, None, bundled=False, pair_inputs=inputs)
+    dump(directory / "agent.json", agent)
+    check = runtime(TARGET, bundle, inputs.stamp())
+    hashes = {name: sha(bundle / name) for name in binaries(TARGET)}
+    for name, data in metadata(TARGET, inputs.stamp(), hashes).items():
+        (bundle / name).write_bytes(data)
+    if any(sha(ROOT / name) != expected for name, expected in sources.items()) or source_identity()[1] != digest:
+        raise ValueError("Build inputs changed during candidate compilation")
+    dump(directory / "pair.json", dict(schema="aster.k.tui-pair.v1", build_id=inputs.stamp(),
+         target=TARGET, runtime=check, binaries=hashes, input_sha256=sha(directory / "cli-input.json"),
+         release_eligible=False))
+    return bundle
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    print(candidate(parser.parse_args().directory.resolve()))
