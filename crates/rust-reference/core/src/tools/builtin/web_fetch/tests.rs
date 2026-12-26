@@ -492,7 +492,9 @@ async fn a_multi_page_fetch_retains_the_full_text_for_read_and_grep() {
         + "\nNEEDLE at the end\n";
     let budget = crate::tools::ToolResultTransformPolicyV1::default().max_output_bytes;
     let range = content_range(&page, 0, DEFAULT_MAX_CHARS, page_byte_budget(budget)).unwrap();
-    let uri = retain_full_text(&ctx, &page, &range, 0).expect("multi-page fetch retains");
+    let uri = retain_full_text(&ctx, &page, &range, 0)
+        .unwrap()
+        .expect("multi-page fetch retains");
     assert!(uri.starts_with("aster://tool-output/web_fetch/"));
     assert!(full_text_note(&uri).len() <= FULL_TEXT_NOTE_RESERVE_BYTES);
     assert!(
@@ -500,7 +502,10 @@ async fn a_multi_page_fetch_retains_the_full_text_for_read_and_grep() {
         "a page with its notes must not be bounded again"
     );
     assert_eq!(store.get(&uri).unwrap().content, page);
-    assert_eq!(retain_full_text(&ctx, &page, &range, 0), Some(uri.clone()));
+    assert_eq!(
+        retain_full_text(&ctx, &page, &range, 0).unwrap(),
+        Some(uri.clone())
+    );
 
     let grep = crate::tools::artifact_view::grep(
         &ctx,
@@ -522,9 +527,17 @@ async fn a_multi_page_fetch_retains_the_full_text_for_read_and_grep() {
     );
 
     let whole = content_range("short page", 0, DEFAULT_MAX_CHARS, 16 * 1024).unwrap();
-    assert_eq!(retain_full_text(&ctx, "short page", &whole, 0), None);
+    assert_eq!(
+        retain_full_text(&ctx, "short page", &whole, 0).unwrap(),
+        None
+    );
+    let mut collision = store.get(&uri).unwrap();
+    collision.tool_name = "other".to_string();
+    store.put(collision.clone());
+    assert!(retain_full_text(&ctx, &page, &range, 0).is_err());
+    assert_eq!(store.get(&uri), Some(collision));
     let bare = ToolContext::new(std::env::temp_dir());
-    assert_eq!(retain_full_text(&bare, &page, &range, 0), None);
+    assert_eq!(retain_full_text(&bare, &page, &range, 0).unwrap(), None);
 }
 
 #[tokio::test]
@@ -552,7 +565,9 @@ async fn web_fetch_rejects_invalid_intent_before_network_and_retains_for_bm25() 
         "# Service Docs\n{}\n## Auth Rate Limits\nUse Retry-After exponential backoff on HTTP 429.\n",
         "boilerplate overview line padding-padding\n".repeat(250)
     );
-    let uri = retain_full_text_unconditionally(&ctx, &doc).expect("retain");
+    let uri = retain_full_text_unconditionally(&ctx, &doc)
+        .unwrap()
+        .expect("retain");
     let budget = page_byte_budget(ctx.result_budget_bytes());
     let filtered = crate::tools::intent_filter::filter_output_by_intent(
         &doc,

@@ -1423,7 +1423,7 @@ impl Tool for BashTool {
                     error_kind: None,
                     trust: crate::tools::ToolResultTrustV1::WorkspaceData,
                 };
-                return Ok(apply_bash_intent_filter(ctx, intent.as_deref(), completed));
+                return apply_bash_intent_filter(ctx, intent.as_deref(), completed);
             }
         }
 
@@ -1542,7 +1542,7 @@ impl Tool for BashTool {
             error_kind: None,
             trust: crate::tools::ToolResultTrustV1::WorkspaceData,
         };
-        Ok(apply_bash_intent_filter(ctx, intent.as_deref(), completed))
+        apply_bash_intent_filter(ctx, intent.as_deref(), completed)
     }
 }
 
@@ -1550,30 +1550,22 @@ fn apply_bash_intent_filter(
     ctx: &ToolContext,
     intent: Option<&str>,
     mut output: ToolOutput,
-) -> ToolOutput {
+) -> Result<ToolOutput> {
     let Some(intent) = intent else {
-        return output;
+        return Ok(output);
     };
     let budget = ctx.result_budget_bytes();
     let needs_artifact = output.content.len()
         > crate::tools::intent_filter::INTENT_FILTER_THRESHOLD_BYTES
         || output.content.len() > budget;
-    let retained_artifact = if needs_artifact {
-        ctx.artifact_store.as_ref().map(|store| {
+    let retained_artifact =
+        if let Some(store) = ctx.artifact_store.as_ref().filter(|_| needs_artifact) {
             let meta = crate::tools::tool_output_artifact("bash", &output.content, 0);
-            let _ = store.put_content_addressed(crate::tools::ToolArtifact {
-                artifact_id: meta.artifact_id.clone(),
-                artifact_uri: meta.artifact_uri.clone(),
-                tool_name: "bash".to_string(),
-                content: output.content.clone(),
-                original_bytes: meta.original_bytes,
-                shown_bytes: 0,
-            });
-            meta
-        })
-    } else {
-        None
-    };
+            store.retain_tool_output("bash", &output.content, &meta)?;
+            Some(meta)
+        } else {
+            None
+        };
 
     let outcome = crate::tools::intent_filter::filter_output_by_intent(
         &output.content,
@@ -1615,7 +1607,7 @@ fn apply_bash_intent_filter(
         ));
     }
     output.metadata = wrapped;
-    output
+    Ok(output)
 }
 
 /// A command that does not name its files must not hide a path another

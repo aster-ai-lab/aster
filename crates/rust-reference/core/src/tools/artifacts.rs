@@ -48,7 +48,7 @@ pub struct ArtifactStoreLimits {
 }
 
 /// Conflict raised when a content-addressed URI is reused for different
-/// artifact bytes or metadata.  The existing [`ArtifactStore::put`] method
+/// artifact bytes or identity.  The existing [`ArtifactStore::put`] method
 /// remains available for mutable cache callers; research and replay paths
 /// should use [`ArtifactStore::put_content_addressed`] instead.
 #[derive(Debug, Clone, Eq, PartialEq, Error)]
@@ -124,8 +124,8 @@ impl ArtifactStore {
 
     /// Insert an artifact without allowing an existing URI to be overwritten.
     ///
-    /// Exact replay is idempotent and returns `Ok(false)`.  A URI collision
-    /// with different bytes or metadata fails closed and leaves the retained
+    /// Replay returns `Ok(false)` even when a projection shows a different
+    /// number of bytes. Different bytes or identity fail closed and leave the retained
     /// artifact untouched.  Retention eviction remains explicit store policy:
     /// after an object is evicted, a later create-only write may reinsert its
     /// URI because the store no longer owns that historical object.
@@ -136,7 +136,13 @@ impl ArtifactStore {
         let mut state = self.inner.write().unwrap();
         let artifact_uri = artifact.artifact_uri.clone();
         if let Some(existing) = state.artifacts.get(&artifact_uri) {
-            if existing == &artifact {
+            // Only the per-call projection may vary. Preserve the first view
+            // in storage and compare every other field, including new ones.
+            let replay = ToolArtifact {
+                shown_bytes: existing.shown_bytes,
+                ..artifact
+            };
+            if existing == &replay {
                 return Ok(false);
             }
             return Err(ArtifactStoreError::Conflict { artifact_uri });
@@ -147,6 +153,24 @@ impl ArtifactStore {
         state.artifacts.insert(artifact_uri, artifact);
         self.enforce_limits(&mut state);
         Ok(true)
+    }
+
+    pub(super) fn retain_tool_output(
+        &self,
+        tool_name: &str,
+        content: &str,
+        artifact: &super::ToolOutputArtifact,
+    ) -> Result<()> {
+        self.put_content_addressed(ToolArtifact {
+            artifact_id: artifact.artifact_id.clone(),
+            artifact_uri: artifact.artifact_uri.clone(),
+            tool_name: tool_name.to_string(),
+            content: content.to_string(),
+            original_bytes: artifact.original_bytes,
+            shown_bytes: artifact.shown_bytes,
+        })
+        .map_err(|error| anyhow::anyhow!("immutable Tool artifact conflict: {error}"))?;
+        Ok(())
     }
 
     pub fn get(&self, artifact_uri: &str) -> Option<ToolArtifact> {
@@ -510,14 +534,37 @@ mod tests {
         assert!(!store.put_content_addressed(artifact.clone()).unwrap());
         assert_eq!(store.len(), 1);
 
-        let mut conflicting = artifact.clone();
-        conflicting.content = "different output".to_string();
-        assert_eq!(
-            store.put_content_addressed(conflicting),
-            Err(ArtifactStoreError::Conflict {
-                artifact_uri: artifact.artifact_uri.clone()
-            })
-        );
+        let mut projected = artifact.clone();
+        projected.shown_bytes = 0;
+        assert!(!store.put_content_addressed(projected).unwrap());
+
+        for conflicting in [
+            ToolArtifact {
+                content: "different output".into(),
+                ..artifact.clone()
+            },
+            ToolArtifact {
+                artifact_id: "another-id".into(),
+                ..artifact.clone()
+            },
+            ToolArtifact {
+                tool_name: "another-tool".into(),
+                ..artifact.clone()
+            },
+            ToolArtifact {
+                original_bytes: 17,
+                ..artifact.clone()
+            },
+        ] {
+            assert_eq!(
+                store.put_content_addressed(conflicting),
+                Err(ArtifactStoreError::Conflict {
+                    artifact_uri: artifact.artifact_uri.clone()
+                })
+            );
+        }
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.total_bytes(), artifact.content.len());
         assert_eq!(store.get(&artifact.artifact_uri), Some(artifact));
     }
 

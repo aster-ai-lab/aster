@@ -240,6 +240,74 @@ async fn drain_turn(session: &aster_core::AgentSession, prompt: &str) -> Vec<Age
     events
 }
 
+const BUILD_OUTPUT: &str = "python3 -c 'for i in range(1, 701):\n    if i == 350:\n        print(\"ERROR[E0425]: undefined symbol auth_verify_token in crates/auth/src/lib.rs\")\n    else:\n        print(f\"build step {i:04d} ok compiling standard module padding-padding-padding\")\n'";
+
+#[tokio::test]
+async fn e2e_replaying_a_filtered_observation_keeps_following_writes_available() {
+    let workspace = tempfile::tempdir().unwrap();
+    let client = Arc::new(ScriptedZeroCompactLlmClient::new(
+        vec![
+            ScriptedZeroCompactLlmClient::tool_call_response(
+                "filtered",
+                "bash",
+                serde_json::json!({"command": BUILD_OUTPUT, "intent": "undefined symbol auth_verify_token"}),
+                500,
+            ),
+            ScriptedZeroCompactLlmClient::tool_call_response(
+                "plain",
+                "bash",
+                serde_json::json!({"command": BUILD_OUTPUT}),
+                600,
+            ),
+            ScriptedZeroCompactLlmClient::tool_call_response(
+                "after-replay",
+                "write",
+                serde_json::json!({"file_path": "next.txt", "content": "ok\n"}),
+                700,
+            ),
+            ScriptedZeroCompactLlmClient::text_response("Done.", 800),
+        ],
+        "Done.",
+        800,
+    ));
+    let agent = Agent::from_config(e2e_config()).await.unwrap();
+    let options = SessionOptions::new()
+        .with_session_id("projection-replay")
+        .with_session_store(Arc::new(MemorySessionStore::new()))
+        .with_llm_client(client)
+        .with_permission_policy(PermissionPolicy::new().allow_all(&["bash", "write"]))
+        .with_planning_mode(PlanningMode::Disabled)
+        .with_auto_delegation_enabled(false)
+        .with_manual_delegation_enabled(false)
+        .with_continuation(false)
+        .with_allow_process_host_sandbox(true);
+    let session = agent
+        .session_builder(workspace.path().display().to_string())
+        .options(options)
+        .build()
+        .await
+        .unwrap();
+    let events = drain_turn(&session, "Observe the build twice and write next.txt.").await;
+    let mut completed = vec![];
+    for event in &events {
+        if let AgentEvent::ToolEnd {
+            name,
+            exit_code,
+            output,
+            ..
+        } = event
+        {
+            assert_eq!(*exit_code, 0, "{name}: {output}");
+            completed.push(name.as_str());
+        }
+    }
+    assert_eq!(completed, ["bash", "bash", "write"]);
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("next.txt")).unwrap(),
+        "ok\n"
+    );
+}
+
 #[tokio::test]
 async fn e2e_bash_intent_filter_retains_artifact_and_supports_bm25_and_read_recovery() {
     let workspace = tempfile::tempdir().expect("workspace");
@@ -247,7 +315,7 @@ async fn e2e_bash_intent_filter_retains_artifact_and_supports_bm25_and_read_reco
     let registry = executor.registry();
 
     // Generate >32 KB of real shell output with a single buried error needle.
-    let cmd = "python3 -c 'for i in range(1, 701):\n    if i == 350:\n        print(\"ERROR[E0425]: undefined symbol auth_verify_token in crates/auth/src/lib.rs\")\n    else:\n        print(f\"build step {i:04d} ok compiling standard module padding-padding-padding\")\n'";
+    let cmd = BUILD_OUTPUT;
     let filtered = registry
         .execute(
             "bash",
@@ -285,6 +353,20 @@ async fn e2e_bash_intent_filter_retains_artifact_and_supports_bm25_and_read_reco
 
     let uri = extract_artifact_uri(&filtered.output);
     assert!(uri.starts_with("aster://tool-output/bash/"), "{uri}");
+
+    let retained = registry.get_artifact(&uri).expect("retained original");
+    assert_eq!(retained.content.len() as u64, original_bytes);
+    assert_eq!(metadata["artifact"]["shown_bytes"], filtered_bytes);
+    let unfiltered = registry
+        .execute("bash", &serde_json::json!({"command": cmd}))
+        .await
+        .expect("replay identical bytes without intent");
+    assert_eq!(unfiltered.exit_code, 0, "{}", unfiltered.output);
+    let plain = &unfiltered.metadata.as_ref().unwrap()["artifact"];
+    assert_eq!(plain["artifact_uri"], uri);
+    assert_eq!(plain["original_bytes"], original_bytes);
+    assert_ne!(plain["shown_bytes"].as_u64().unwrap(), filtered_bytes);
+    assert_eq!(registry.get_artifact(&uri), Some(retained));
 
     // Recover via search(mode="bm25") over both the exact URI and session-wide scope.
     for target in [

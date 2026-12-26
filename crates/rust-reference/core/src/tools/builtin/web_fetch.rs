@@ -198,7 +198,7 @@ impl Tool for WebFetchTool {
                 > crate::tools::intent_filter::INTENT_FILTER_THRESHOLD_BYTES
                 || page.content.len() > max_bytes;
             let artifact_uri = if needs_artifact {
-                retain_full_text_unconditionally(ctx, &page.content)
+                retain_full_text_unconditionally(ctx, &page.content)?
             } else {
                 None
             };
@@ -233,7 +233,7 @@ impl Tool for WebFetchTool {
             Ok(range) => range,
             Err(error) => return Ok(invalid_fetch_argument(&error)),
         };
-        let artifact_uri = retain_full_text(ctx, &page.content, &range, offset);
+        let artifact_uri = retain_full_text(ctx, &page.content, &range, offset)?;
         if let Some(uri) = &artifact_uri {
             range.content.push_str(&full_text_note(uri));
         }
@@ -492,26 +492,20 @@ fn retain_full_text(
     content: &str,
     range: &ContentRange,
     offset: usize,
-) -> Option<String> {
+) -> Result<Option<String>> {
     if offset == 0 && range.next_offset.is_none() {
-        return None;
+        return Ok(None);
     }
     retain_full_text_unconditionally(ctx, content)
 }
 
-fn retain_full_text_unconditionally(ctx: &ToolContext, content: &str) -> Option<String> {
-    let store = ctx.artifact_store.as_ref()?;
+fn retain_full_text_unconditionally(ctx: &ToolContext, content: &str) -> Result<Option<String>> {
+    let Some(store) = &ctx.artifact_store else {
+        return Ok(None);
+    };
     let artifact = crate::tools::tool_output_artifact("web_fetch", content, 0);
-    // The URI is the content digest, so a conflict can only be differing metadata.
-    let _ = store.put_content_addressed(crate::tools::ToolArtifact {
-        artifact_id: artifact.artifact_id,
-        artifact_uri: artifact.artifact_uri.clone(),
-        tool_name: "web_fetch".to_string(),
-        content: content.to_string(),
-        original_bytes: artifact.original_bytes,
-        shown_bytes: artifact.shown_bytes,
-    });
-    Some(artifact.artifact_uri)
+    store.retain_tool_output("web_fetch", content, &artifact)?;
+    Ok(Some(artifact.artifact_uri))
 }
 
 fn content_range(

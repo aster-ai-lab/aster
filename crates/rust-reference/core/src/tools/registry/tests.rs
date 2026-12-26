@@ -516,6 +516,45 @@ async fn test_registry_truncates_large_tool_output() {
 }
 
 #[tokio::test]
+async fn registry_replays_original_across_projections_in_either_order() {
+    let narrow = ToolResultTransformPolicyV1::default();
+    let wide = ToolResultTransformPolicyV1::conservative();
+    assert_ne!(
+        narrow.head_bytes + narrow.tail_bytes,
+        wide.head_bytes + wide.tail_bytes
+    );
+    for policies in [[&narrow, &wide], [&wide, &narrow]] {
+        let registry = ToolRegistry::new(PathBuf::from("/tmp"));
+        registry.register(Arc::new(LargeOutputTool));
+        let original = "x".repeat(super::super::MAX_OUTPUT_SIZE + 1);
+        let expected = tool_output_artifact("large_output", &original, 0);
+        for policy in policies {
+            registry
+                .set_tool_result_transform_policy(policy.clone())
+                .unwrap();
+            let result = registry
+                .execute("large_output", &serde_json::json!({}))
+                .await
+                .unwrap();
+            assert_eq!(result.exit_code, 0);
+            let metadata = result.metadata.unwrap();
+            let view = &metadata["artifact"];
+            assert_eq!(view["artifact_uri"], expected.artifact_uri);
+            assert_eq!(view["artifact_id"], expected.artifact_id);
+            assert_eq!(view["shown_bytes"], policy.head_bytes + policy.tail_bytes);
+            assert_eq!(view["original_bytes"], original.len());
+            let retained = registry.get_artifact(&expected.artifact_uri).unwrap();
+            assert_eq!(retained.content, original);
+            assert_eq!(
+                retained.shown_bytes,
+                policies[0].head_bytes + policies[0].tail_bytes
+            );
+            assert_eq!(registry.artifact_store.len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
 async fn unknown_tool_result_still_carries_context_evidence() {
     let registry = ToolRegistry::new(PathBuf::from("/tmp"));
     let result = registry

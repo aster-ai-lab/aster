@@ -752,16 +752,7 @@ impl ToolRegistry {
         }
 
         self.artifact_store
-            .put_content_addressed(ToolArtifact {
-                artifact_id: artifact.artifact_id.clone(),
-                artifact_uri: artifact.artifact_uri.clone(),
-                tool_name: tool_name.to_string(),
-                content: content.to_string(),
-                original_bytes: artifact.original_bytes,
-                shown_bytes: artifact.shown_bytes,
-            })
-            .map_err(|error| anyhow::anyhow!("immutable Tool artifact conflict: {error}"))?;
-        Ok(())
+            .retain_tool_output(tool_name, content, artifact)
     }
 
     async fn compact_change_metadata(
