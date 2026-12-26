@@ -33,7 +33,9 @@ fn escapes_link_detail(root: const u8[:], arg: const u8[:], sym_link: u8[>..]&, 
     }
     var name = str(root);
     var rel_walk: u8[>..] = [];
-    for part in split(relative, '/') {
+    var normalized: u8[>..] = [];
+    for c in relative { normalized.push(if path::is_sep(c) { '/' } else { c }); }
+    for part in split(normalized[..], '/') {
         if part.len == 0 || part == "." { continue; }
         if part == ".." { break; }
         for a in part { if contains("*?[]{}", a) { return false; } }
@@ -45,7 +47,8 @@ fn escapes_link_detail(root: const u8[:], arg: const u8[:], sym_link: u8[>..]&, 
         if kind == 3 {
             var actual: u8[>..] = [];
             if !realpath(name, actual) { return true; }
-            if actual[..] != root && !starts_with(actual[..], str(root, "/")[..]) {
+            if actual[..] != root && (actual.len <= root.len || !starts_with(actual[..], root) ||
+                !path::is_sep(actual[root.len])) {
                 sym_link.clear();
                 sym_link.append(rel_walk[..]);
                 sym_target.clear();

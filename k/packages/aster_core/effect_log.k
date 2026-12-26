@@ -24,6 +24,27 @@ struct Obligation {
     unsafe: bool = true,
 }
 
+// Monotonic observation windows are comparable within one run only.
+struct ObservationWindow {
+    source: u8[..256] = "",
+    first: i64 = 0,
+    last: i64 = 0,
+}
+
+fn observed(source: const u8[:], first: i64, last: i64) -> ObservationWindow {
+    var window = ObservationWindow { .. };
+    if source.len > 0 && source.len <= window.source.cap && first > 0 && last >= first {
+        window.source.append(source);
+        window.first = first;
+        window.last = last;
+    }
+    return window;
+}
+
+fn observed(source: const u8[:], payload: json::Node?) -> ObservationWindow {
+    return observed(source, value::number(payload, "observed_from_ns"), value::number(payload, "observed_to_ns"));
+}
+
 struct Change {
     offset: i64,
     length: i64,
@@ -31,6 +52,16 @@ struct Change {
     mode: i64 = -1,
     hash: u8[..71] = "",
     checked: bool = false,
+    observation: ObservationWindow = ObservationWindow { .. },
+}
+
+// A checked file need not itself be a mutation. Keep its bytes bound
+// to the current run without inventing a path in the effect digest.
+struct CheckedDescendant {
+    name: u8[..4096] = "",
+    bytes: i64 = 0,
+    mode: i64 = -1,
+    hash: u8[..71] = "",
 }
 
 struct ScopeEvent {
@@ -75,6 +106,7 @@ root struct Journal {
     standing: u8[>..] = [],
     modified: u8[>..] = [],
     entries: Change[>..] = [],
+    descendants: CheckedDescendant[>..] = [],
     previous: u8[..128] = "",
     observations: crypto::Sha256 = crypto::Sha256 { .. },
 }
@@ -99,6 +131,69 @@ fn cut(state: crypto::Sha256) -> u8[>..] {
     return out;
 }
 
+fn background_exit_proven(payload: json::Node?) -> bool {
+    if !value::flag(payload, "process_settled") || !value::flag(payload, "execution_future_released") ||
+        !value::flag(payload, "output_facts_retained") { return false; }
+    let disposition = value::text(payload, "disposition");
+    let basis = value::text(payload, "process_settlement_basis");
+    let cancelled, has_cancelled = json::as_bool(json::member(payload, "cancelled"));
+    let timeout, has_timeout = json::as_bool(json::member(payload, "timed_out"));
+    let output, has_output = json::as_bool(json::member(payload, "output_complete"));
+    let exit_code = json::member(payload, "exit_code");
+    if !has_cancelled || !has_timeout || !has_output || !exit_code { return false; }
+    if disposition == "completed" {
+        return basis == "execution_returned" && output && !cancelled && !timeout && value::number(payload, "exit_code", -1) >= 0;
+    }
+    return basis == "backend_drop_contract" && !output && value::encode(exit_code)[..] == "null" &&
+        ((disposition == "cancelled" && cancelled && !timeout) || (disposition == "timed_out" && timeout && !cancelled));
+}
+
+fn track_background(log: Journal&, key: const u8[:]) {
+    var obligation = Obligation { .. };
+    obligation.key.append(key);
+    log.pending.push(obligation);
+}
+
+// Both live appends and replay must invalidate a foreground check when a
+// later background command wrote a different file or could not be observed.
+fn fold_background(log: Journal&, payload: json::Node?) {
+    let event = value::text(payload, "event");
+    if event != "started" && event != "exited" { return; }
+    let source = value::text(payload, "source_run");
+    let task = value::text(payload, "task_id");
+    let key = str("background:", source.len, ":", source, ":", task);
+    let pos = find_pending(log, key);
+    let bound = task.len > 0 && source.len > 0 && key.len <= 512 && log.pending.len < 4096;
+    if event == "started" {
+        if !bound || pos >= 0 {
+            log.incomplete = true; log.changed = true; log.verified = false;
+            return;
+        }
+        track_background(log, key);
+        return;
+    }
+    let observation = json::member(payload, "effects");
+    let list = json::member(observation, "changes");
+    let incomplete, present = json::as_bool(json::member(payload, "observation_incomplete"));
+    let proved = present && !incomplete && !value::flag(payload, "observation_timed_out") &&
+        !value::flag(observation, "budget_exceeded") && background_exit_proven(payload) && value::is_array(list) &&
+        value::text(observation, "completeness") == "complete" && value::text(payload, "run") == source;
+    // A missing terminal or incomplete read keeps just this task unresolved
+    // until explicit reconciliation. Keep the known paths for a later verifier.
+    if pos >= 0 { log.pending[pos].pending = !proved; }
+    // Older writers recorded only the terminal. Preserve a recoverable
+    // obligation when its task and run identify the failed observation.
+    else if !proved && bound && value::text(payload, "run") == source { track_background(log, key); }
+    else if !proved { log.incomplete = true; }
+    let changes = if value::is_array(list) { remember_paths(log, list, observed(source, payload)) } else { 0 };
+    if changes > 0 || !proved || log.incomplete {
+        log.changed = true;
+        log.verified = false;
+        log.verified_suite = -1;
+    }
+    crypto::sha256_update(log.observations, value::encode(observation));
+}
+
 fn fold(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:], payload: const u8[:], bytes: i64, parsed: json::Node? = null) {
     log.seq++;
     log.bytes += bytes;
@@ -111,6 +206,16 @@ fn fold(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:], 
         if !starts_with(key, "run-steer-v1:") { log.tool_runs = 0; }
     }
     if kind == "tool.result" { log.cycle++; }
+    if kind == "background.output" {
+        if parsed { fold_background(log, parsed); }
+        else {
+            var nodes: json::Node[>..] = [];
+            var decoded: u8[>..] = [];
+            let body, issue = json::parse(payload, nodes, decoded);
+            if issue.len != 0 { log.incomplete = true; log.changed = true; log.verified = false; }
+            else { fold_background(log, body); }
+        }
+    }
     // Both replay and synced appends pass through fold. Closed scopes still affect context.
     if kind == "scope.open" || kind == "scope.next" || kind == "scope.close" { log.has_scope_events = true; }
     let message = kind == "user.message" || kind == "model.turn" || kind == "tool.result" || kind == "question.answered";
@@ -183,6 +288,9 @@ fn acknowledge(log: Journal&, key: const u8[:], payload: json::Node?) -> bool {
         let pos = find_pending(log, k);
         if pos < 0 { return false; }
         log.pending[pos].pending = false;
+        // The operator accepted a replacement workspace baseline. A later
+        // prompt must not automatically replay a stale background start.
+        if starts_with(k, "background:") { log.resumable = false; }
         previous.clear();
         previous.append(k);
     }
@@ -217,7 +325,8 @@ fn validate_tool(log: Journal&, kind: const u8[:], payload: json::Node?) -> bool
     if log.keys.len > 0 { log.keys.push(','); }
     json::format_string(log.keys, k);
     if observation {
-        let count = remember_changes(log, observation);
+        let source = value::text(json::member(id, "admission"), "run_id");
+        let count = remember_changes(log, observation, observed(source, payload));
         log.changed = log.changed || count > 0 || value::text(observation, "completeness") == "incomplete";
         crypto::sha256_update(log.observations, value::encode(observation));
     }
@@ -289,7 +398,7 @@ fn decode(log: Journal&, line: const u8[:]) -> bool {
         if terminal == "unverified" && digest.len > 0 && digest.len <= log.previous.cap {
             log.previous.clear();
             log.previous.append(digest);
-        } else if terminal == "verified" {
+        } else if terminal == "verified" && unresolved(log)[..] == "[]" {
             log.previous.clear();
             reset_ledger = true;
         }
@@ -432,15 +541,27 @@ fn entry_index(log: const Journal&, path: const u8[:]) -> i64 {
     return -1;
 }
 
+fn clear_directory_checks(log: Journal&) {
+    log.descendants.clear();
+    for entry, i in log.entries {
+        if entry.kind == 2 { log.entries[i].checked = false; }
+    }
+}
+
 // Bind evidence to the last observed content at each path. A later write to
 // one file invalidates its check even when the filename did not change.
-fn remember_changes(log: Journal&, observation: json::Node?) -> i64 {
+fn remember_changes(log: Journal&, observation: json::Node?, window: ObservationWindow = ObservationWindow { .. }) -> i64 {
     let list = json::member(observation, "changes");
     if !list || value::text(observation, "completeness") != "complete" {
         log.incomplete = true;
         log.verified = false;
         return 0;
     }
+    return remember_paths(log, list, window);
+}
+
+fn remember_paths(log: Journal&, list: json::Node?, window: ObservationWindow) -> i64 {
+    if !list { return 0; }
     var count = 0;
     json::each(list) { item =>
         count++;
@@ -459,15 +580,33 @@ fn remember_changes(log: Journal&, observation: json::Node?) -> i64 {
             log.modified.append(path);
             log.modified.push('\n');
         }
-        var entry = log.entries[index];
-        entry.hash.clear();
-        entry.checked = false;
-        let kind = value::text(after, "kind");
-        entry.kind = if kind == "file" { 1 } else if kind == "directory" { 2 } else if kind == "missing" { 0 } else { -1 };
-        entry.mode = value::number(after, "mode", -1);
-        let content = value::text(after, "content_digest");
-        if value::text(after, "kind") == "file" && valid_digest(content) { entry.hash.append(content); }
-        log.entries[index] = entry;
+        let previous = log.entries[index];
+        let prior = previous.observation;
+        let same_run = window.first > 0 && window.source[..] == prior.source[..];
+        // A late tail must not roll a path back to an earlier observation.
+        if same_run && window.last < prior.first {
+            count--;
+        } else {
+            var entry = previous;
+            entry.observation = window;
+            entry.hash.clear();
+            entry.checked = false;
+            let kind = value::text(after, "kind");
+            entry.kind = if kind == "file" { 1 } else if kind == "directory" { 2 } else if kind == "missing" { 0 } else { -1 };
+            entry.mode = value::number(after, "mode", -1);
+            let content = value::text(after, "content_digest");
+            if value::text(after, "kind") == "file" && valid_digest(content) { entry.hash.append(content); }
+            if same_run && window.first <= prior.last {
+                // Overlapping reads do not establish an order for different bytes.
+                if previous.kind != entry.kind || previous.mode != entry.mode || previous.hash[..] != entry.hash[..] {
+                    entry.kind = -1;
+                    entry.hash.clear();
+                }
+                entry.observation.first = max(prior.first, window.first);
+                entry.observation.last = max(prior.last, window.last);
+            }
+            log.entries[index] = entry;
+        }
     }
     return count;
 }

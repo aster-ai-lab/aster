@@ -2,7 +2,9 @@ import aster_core;
 import aster_os;
 import std;
 import os;
+import json;
 import sync;
+import channel;
 
 extern fn duplicate_lease(fd: i32) -> i32 = "dup";
 extern fn close_duplicate(fd: i32) -> i32 = "close";
@@ -195,4 +197,125 @@ fn test_host_task_snapshots_have_one_owner_and_one_terminal_result() {
     assert(find(first, "\"status\":\"stopped\"") >= 0 && find(first, "\"error\":\"user requested stop\"") >= 0);
     assert(find(first, "wrong") < 0 && find(second, "user requested stop") < 0);
     assert(find(second, "\"completedAt\":null") >= 0 && find(second, "\"status\":\"in_progress\"") >= 0);
+}
+
+fn test_background_exit_and_failure_evidence() {
+    assert(jobs::release_proven(0, true));
+    assert(jobs::release_proven(17, true));
+    assert(jobs::release_proven(process::CANCELLED, true));
+    assert(jobs::release_proven(process::TIMED_OUT, true));
+    assert(!jobs::release_proven(-1, true));
+    assert(!jobs::release_proven(0, false));
+    assert(!jobs::release_proven(process::CANCELLED, false));
+    let common = """{"event":"exited","process_settled":true,"execution_future_released":true,"output_facts_retained":true,"process_settlement_basis":"execution_returned","disposition":"completed","cancelled":false,"timed_out":false,"output_complete":true,"observation_incomplete":false,""";
+    for end in [
+        """"exit_code":null,"effects":{"completeness":"complete","changes":[]}}""",
+        """"exit_code":-1,"effects":{"completeness":"complete","changes":[]}}""",
+        """"effects":{"completeness":"complete","changes":[]}}""",
+        """"exit_code":0}""",
+        """"exit_code":0,"observation_timed_out":true,"effects":{"completeness":"complete","changes":[]}}""",
+        """"exit_code":0,"effects":{"completeness":"complete","changes":[],"budget_exceeded":true}}""",
+        """"exit_code":0,"effects":{"completeness":"incomplete","changes":[],"budget_exceeded":true}}""",
+    ] {
+        var log = effects::Journal { verified: true, verified_suite: 1, .. };
+        effects::fold(log, "background.output", "bg:task:0", "", str(common, end), 1);
+        assert(log.changed && log.incomplete && !log.verified && log.verified_suite == -1);
+    }
+}
+
+fn test_late_background_mutation_invalidates_earlier_proof_live_and_on_replay() {
+    var dir: u8[>..] = [];
+    assert(os::create_temp_dir("aster-k-background-", dir));
+    defer { os::remove_dir_all(dir); }
+    assert(store::write_private(config::join_path(dir, "sample.jsonl"), ""));
+    var log = effects::Journal { .. };
+    assert(effects::open(log, dir, "sample").len == 0);
+    assert(effects::begin(log, "background build"));
+    log.verified = true;
+    log.verified_suite = 7;
+    let record = """{"event":"exited","process_settled":true,"execution_future_released":true,"output_facts_retained":true,"process_settlement_basis":"execution_returned","disposition":"completed","cancelled":false,"timed_out":false,"output_complete":true,"observation_incomplete":false,"exit_code":0,"effects":{"completeness":"complete","changes":[{"path":"late.txt","after":{"kind":"file","mode":420,"content_digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}]}}""";
+    assert(effects::append(log, "background.output", "bg:writer:1", "", record));
+    assert(log.changed && !log.incomplete && !log.verified && log.verified_suite == -1);
+    assert(log.entries.len == 1 && effects::entry_index(log, "late.txt") == 0 && !log.entries[0].checked);
+    let digest = effects::current_digest(log);
+    effects::close(log);
+    var replay = effects::Journal { .. };
+    assert(effects::open(replay, dir, "sample").len == 0);
+    defer { effects::close(replay); }
+    assert(!replay.incomplete && replay.changed && replay.entries.len == 1);
+    assert(effects::current_digest(replay)[..] == digest[..]);
+}
+
+thread_fn exit_without_background_terminal(out: channel::ByteChannel) {
+    channel::close(out);
+}
+
+fn test_background_close_cannot_erase_a_missing_terminal_on_retry() {
+    var job = jobs::Job { timeout: 1000, stop: sync::cancel_token_new(),
+        out: channel::open_bytes(4, 4096), extend: channel::open<i64>(1), .. };
+    job.thread = thread_spawn(exit_without_background_terminal, job.out);
+    var jobs_list: jobs::Job[>..] = [];
+    jobs_list.push(job);
+    var log = effects::Journal { .. };
+    for _ in 2 {
+        var error: u8[>..] = [];
+        assert(!jobs::finish(jobs_list, log, error));
+        assert(find(error, "terminal evidence is missing") >= 0 && !jobs_list[0].done && jobs_list[0].joined && log.seq == 0);
+    }
+}
+
+fn test_background_gap_is_bound_to_one_task_until_operator_reconciliation() {
+    var log = effects::Journal { .. };
+    let start = """{"event":"started","source_run":"r","task_id":"one"}""";
+    let complete = """{"event":"exited","task_id":"two","run":"r","source_run":"r","process_settled":true,"execution_future_released":true,"output_facts_retained":true,"process_settlement_basis":"execution_returned","disposition":"completed","cancelled":false,"timed_out":false,"output_complete":true,"observation_incomplete":false,"exit_code":0,"effects":{"completeness":"complete","changes":[]}}""";
+    let gap = """{"event":"exited","task_id":"one","run":"r","source_run":"r","process_settled":true,"execution_future_released":true,"output_facts_retained":true,"process_settlement_basis":"execution_returned","disposition":"completed","cancelled":false,"timed_out":false,"output_complete":true,"observation_incomplete":true,"exit_code":0,"effects":{"completeness":"incomplete","changes":[]}}""";
+    effects::fold(log, "background.output", "bg:one:start", "", start, 1);
+    let pending = effects::unresolved(log);
+    assert(pending[..] != "[]");
+    effects::fold(log, "background.output", "bg:two:1", "", complete, 1);
+    assert(effects::unresolved(log)[..] == pending[..]);
+    effects::fold(log, "background.output", "bg:one:1", "", gap, 1);
+    assert(effects::unresolved(log)[..] == pending[..]);
+    assert(log.changed && !log.verified && !log.incomplete);
+    log.subject.append("subject");
+    log.resumable = true;
+    let ack = effects::reconciliation(log.subject, pending, "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 1);
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let payload, err = json::parse(ack, nodes, strings);
+    assert(err.len == 0 && effects::acknowledge(log, effects::reconcile_key(ack), payload));
+    assert(effects::unresolved(log)[..] == "[]" && !log.resumable && !log.verified);
+    var legacy = effects::Journal { .. };
+    effects::fold(legacy, "background.output", "bg:one:1", "", gap, 1);
+    assert(effects::unresolved(legacy)[..] == pending[..] && !legacy.incomplete && legacy.changed);
+    var unbound = effects::Journal { .. };
+    effects::fold(unbound, "background.output", "bg:one:1", "",
+        """{"event":"exited","source_run":"r","run":"mismatch","task_id":"one","observation_incomplete":true}""", 1);
+    assert(unbound.incomplete && effects::unresolved(unbound)[..] == "[]");
+}
+
+fn test_background_observation_order_is_independent_of_tail_order() {
+    var log = effects::Journal { .. };
+    var nodes: json::Node[>..] = [];
+    var text: u8[>..] = [];
+    let latest, latest_err = json::parse("""[{"path":"same","after":{"kind":"directory","mode":448}}]""", nodes, text);
+    assert(latest_err.len == 0);
+    var earlier_nodes: json::Node[>..] = [];
+    var earlier_text: u8[>..] = [];
+    let earlier, earlier_err = json::parse("""[{"path":"same","after":{"kind":"directory","mode":493}},{"path":"other","after":{"kind":"directory","mode":493}}]""", earlier_nodes, earlier_text);
+    assert(earlier_err.len == 0);
+    let recent = effects::observed("first-run", 30, 40);
+    assert(effects::remember_paths(log, latest, recent) == 1);
+    log.entries[0].checked = true;
+    // An old observation cannot replace a newer bound mode. Its unrelated
+    // change must still be recorded.
+    assert(effects::remember_paths(log, earlier, effects::observed("first-run", 10, 20)) == 1);
+    assert(log.entries.len == 2 && log.entries[0].mode == 448 && log.entries[0].checked);
+    assert(log.entries[1].mode == 493 && !log.entries[1].checked);
+    // Conflicting snapshots whose reads overlap have no provable order.
+    assert(effects::remember_paths(log, earlier, effects::observed("first-run", 38, 45)) == 2);
+    assert(log.entries[0].kind == -1 && !log.entries[0].checked);
+    // An unrelated run may use a different monotonic time origin.
+    assert(effects::remember_paths(log, latest, effects::observed("next-run", 2, 3)) == 1);
+    assert(log.entries[0].kind == 2 && log.entries[0].mode == 448);
 }

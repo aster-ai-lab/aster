@@ -56,7 +56,7 @@ fn direct_call(run: Run&, call: const model::Call&, raw: const u8[:], totals: Us
     let success = invoke_one(run, call, raw, totals, result, timeout_meta, declined, progress, refused, active,
         trees, log, exit_status, diff, photos, committed, screen, details, source);
     var outputs: u8[>..] = [];
-    let captured = jobs::finish(active, log) && artifacts::snapshot_array(run, outputs);
+    let captured = jobs::finish(active, log, result) && artifacts::snapshot_array(run, outputs);
     let changed = prior[..] != outputs[..];
     let saved = captured && ((totals.calls == 0 && !changed) ||
         snapshot::auxiliary(run.sessions_dir, run.workspace, run.directory, run.session, totals,

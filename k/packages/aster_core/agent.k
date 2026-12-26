@@ -399,7 +399,7 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
     if call.name[..] == "patch" { return tools::patch(run, args, result, diff, committed); }
     if call.name[..] == "write" || call.name[..] == "edit" { return tools::change(run, args, call.name[..] == "edit", result, diff, committed); }
     if call.name[..] == "bash" { return tools::shell(run, args, result, exit_status, run.cancel, call.id); }
-    if call.name[..] == "background" { return jobs::handle(active, log, run, args, result); }
+    if call.name[..] == "background" { return jobs::handle(active, log, run, args, result, exit_status); }
     if scopetree::is_scope_tool(call.name) { return scopetree::execute_tool(run, log, call.name, args, call.id, result); }
     if tools::elicitation(call.name) {
         let answered = tools::question(run, call, args, totals, result, timeout_meta);
@@ -440,7 +440,7 @@ fn run_model(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
     var trees: gitops::Tree[>..] = [];
     defer gitops::finish(run.workspace, trees);
     let reason = drive_inner(run, log, history, totals, error, active, trees, receipt, question);
-    if !jobs::finish(active, log) { error.clear(); error.append(effects::UNAVAILABLE); return "error"; }
+    if !jobs::finish(active, log, error) { return "error"; }
     return reason;
 }
 
@@ -634,7 +634,9 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             let identity = effects::identity_json(log, run, call);
             let mutating = tools::action(call.name) > 0 || plugin::tool(run.surfaces, call.name) >= 0;
             if mutating || waiting_question { stage = policy::INACTIVE; }
-            let watch = mutating && call.name[..] != "background" &&
+            // execute_one refuses mutations while a previous effect is
+            // unresolved. A refused command has no new workspace effect.
+            let watch = mutating && !run.unreconciled && call.name[..] != "background" &&
                 (call.name[..] != "task" || policy::worker_files(true, true, run.mode));
             if !effects::prepare(log, identity, call, raw, mutating) { error.append(effects::UNAVAILABLE); return "error"; }
             tool_open(run, call, raw);
@@ -662,13 +664,15 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             totals.tools++;
             if ok { totals.successes++; } else { totals.errors++; }
             var after = effects::Snapshot { .. };
+            let first = if watch && active.len > 0 { clock_ns() } else { 0 };
             if watch {
                 let settled = tools::settled_shell(call.name, exit_status);
                 effects::capture(after, run.workspace, if settled { sync::cancel_token_none() } else { run.cancel });
             }
             let observation = effects::delta(before, after, log.changed);
+            let window = effects::observed(log.run_id, first, if first > 0 { clock_ns() } else { 0 });
             let checked = totals.checks;
-            if watch { verification::observe(run, log, call.name, raw, exit_status, ok, observation, committed, totals); }
+            if watch { verification::observe(run, log, call.name, raw, exit_status, ok, observation, committed, totals, window); }
             let report = if totals.checks > checked { verification::checked_report(run, log, call.name) }
                 else if ok && run.continuation && call.name[..] == "read" { verification::read_report(run, log, raw, result) }
                 else { str("") };
@@ -694,7 +698,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 }
             }
             let cancelled = sync::cancel_token_is_canceled(run.cancel);
-            if !effects::result(log, identity, call, ok, denied, cancelled, result, observation, exit_status, raw, photos.references, report, details) {
+            if !effects::result(log, identity, call, ok, denied, cancelled, result, observation, exit_status, raw, photos.references, report, details, window) {
                 error.append(effects::UNAVAILABLE);
                 return "error";
             }

@@ -1,0 +1,25 @@
+PASS allowed ls
+PASS allowed search
+PASS allowed read
+PASS allowed write
+PASS allowed edit
+PASS allowed patch
+PASS absolute ls
+PASS absolute search
+PASS absolute read
+PASS absolute write
+PASS absolute edit
+PASS absolute patch
+PASS relative ls
+PASS relative search
+PASS relative read
+PASS relative write
+PASS relative edit
+PASS relative patch
+PASS link ls
+PASS link search
+PASS link read
+PASS link write
+PASS link edit
+PASS link patch
+PASS replay and write 969 16219 aster://tool-output/bash/159c747a7786b62ee4a2ebfaed5bda97ebf6402df7bc1079746367a4d5399e94

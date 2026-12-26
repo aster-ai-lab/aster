@@ -256,3 +256,57 @@ fn test_worker_verification_reopens_committed_content_before_completion() {
     assert(log.incomplete && !log.verified);
     assert(verification::checked_report(run, log, "write").len == 0);
 }
+
+fn test_directory_coverage_and_descendant_freshness() {
+    var temp: u8[>..] = [];
+    assert(os::create_temp_dir("aster-directory-", temp));
+    defer { os::remove_dir_all(temp); }
+    var root: u8[>..] = [];
+    assert(realpath(temp, root));
+    var run = agent::Run { owner: 1, session: "sample", workspace: "", client_workspace: "", root: "", directory: "",
+        model: config::Model { .. }, provider: config::Provider { .. }, role: "", mode: 3, cancel: sync::cancel_token_new(),
+        replies: channel::ByteChannel { id: 0 }, .. };
+    defer sync::cancel_token_release(run.cancel);
+    run.workspace.append(root[..]);
+    let folder = config::join_path(root, "output");
+    let child = config::join_path(folder, "kept file");
+    let other = config::join_path(root, "output-other");
+    assert(make_dir(other) && write_file(config::join_path(other, "file"), "same"));
+    var before = effects::Snapshot { .. };
+    effects::capture(before, root);
+    assert(make_dir(folder));
+    var created = effects::Snapshot { .. };
+    effects::capture(created, root);
+    assert(write_file(child, "good"));
+    var both = effects::Snapshot { .. };
+    effects::capture(both, root);
+    let quiet = """{"changes":[],"completeness":"complete"}""";
+    let direct = """{"command":"test -d output"}""";
+    let descendant = """{"command":"test -f 'output/kept file'"}""";
+    for mode in 8 {
+        var log = effects::Journal { .. };
+        var usage = agent::Usage { .. };
+        let changes = if mode >= 6 { effects::delta(before, both, log.changed) }
+            else { effects::delta(before, created, log.changed) };
+        verification::observe(run, log, "bash", "{}", 0, true, changes, "", usage);
+        let original = effects::effect_state(log);
+        assert(!log.verified && original.len == 64);
+        let request = if mode == 0 || mode == 6 { direct }
+            else if mode == 2 { """{"command":"test -f output-other/file"}""" }
+            else if mode == 3 { """{"command":"test -f output/../output-other/file"}""" }
+            else if mode == 4 { """{"command":"true || test -d output"}""" }
+            else { descendant };
+        verification::observe(run, log, "bash", request, if mode == 5 { 1 } else { 0 }, mode != 5, quiet, "", usage);
+        let accepted = mode == 0 || mode == 1 || mode == 7;
+        assert(log.verified == accepted && verification::ready(run, log) == accepted);
+        assert((verification::checked_report(run, log, "bash").len > 0) == accepted);
+        assert(effects::effect_state(log)[..] == original[..]);
+        if mode == 1 || mode == 7 {
+            assert(write_file(child, "evil"));
+            assert(!verification::ready(run, log));
+            assert(verification::checked_report(run, log, "bash").len == 0);
+            assert(verification::decide(run, log, "") != 1);
+            assert(write_file(child, "good"));
+        }
+    }
+}

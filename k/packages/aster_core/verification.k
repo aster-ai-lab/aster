@@ -12,26 +12,33 @@ import .store;
 import .value;
 import .contract;
 
-fn current(run: const agent::Run&, log: const effects::Journal&, index: i64) -> bool {
-    if index < 0 || index >= log.entries.len || sync::cancel_token_is_canceled(run.cancel) { return false; }
-    let entry = log.entries[index];
-    let name = effects::path_of(log, entry);
+fn matches_current(run: const agent::Run&, name: const u8[:], kind: i64, mode: i64, expected: const u8[:], bound: i64 = 33554432) -> bool {
     var path: u8[>..] = [];
     var data: u8[>..] = [];
-    if entry.kind < 0 || !tools::resolve(run.workspace, name, false, path) || stat_kind(path, false) != entry.kind { return false; }
-    if entry.kind == 0 { return true; }
-    if entry.mode < 0 || (stat_mode(path, false) & 511) != (entry.mode & 511) { return false; }
-    if entry.kind == 2 { return true; }
-    if entry.hash.len != 71 || !store::read_bounded(path, 33554432, data) { return false; }
+    if sync::cancel_token_is_canceled(run.cancel) || kind < 0 || !tools::resolve(run.workspace, name, false, path) ||
+        stat_kind(path, false) != kind { return false; }
+    if kind == 0 { return true; }
+    if mode < 0 || (stat_mode(path, false) & 511) != (mode & 511) { return false; }
+    if kind == 2 { return true; }
+    if expected.len != 71 || !store::read_bounded(path, bound, data) { return false; }
     var hash = str("sha256:");
     crypto::sha256_hex(data, hash);
-    return hash[..] == entry.hash[..];
+    return hash[..] == expected;
+}
+
+fn current(run: const agent::Run&, log: const effects::Journal&, index: i64) -> bool {
+    if index < 0 || index >= log.entries.len { return false; }
+    let entry = log.entries[index];
+    return matches_current(run, effects::path_of(log, entry), entry.kind, entry.mode, entry.hash);
 }
 
 fn all_current(run: const agent::Run&, log: const effects::Journal&) -> bool {
     if log.entries.len == 0 || log.incomplete { return false; }
     for entry, i in log.entries {
         if !entry.checked || !current(run, log, i) { return false; }
+    }
+    for proof in log.descendants {
+        if !matches_current(run, proof.name, 1, proof.mode, proof.hash, proof.bytes) { return false; }
     }
     return true;
 }
@@ -50,26 +57,60 @@ fn literal(word: const u8[:]) -> const u8[:], bool {
     return raw, true;
 }
 
-fn target(run: const agent::Run&, log: const effects::Journal&, operand: const u8[:]) -> i64 {
-    let name, ok = literal(operand);
-    var path: u8[>..] = [];
-    if !ok || !tools::resolve_for(run, name, false, path) || path.len <= run.workspace.len { return -1; }
-    return effects::entry_index(log, path[run.workspace.len + 1..]);
-}
-
-fn predicate(run: const agent::Run&, log: const effects::Journal&, input: const u8[:]) -> i64 {
+fn predicate(input: const u8[:]) -> const u8[:], i64 {
     let part = trim(input);
-    if starts_with(part, "test -f ") || starts_with(part, "test -s ") {
-        return target(run, log, part[8..]);
-    }
+    if starts_with(part, "test -f ") || starts_with(part, "test -s ") { return part[8..], 1; }
+    if starts_with(part, "test -d ") { return part[8..], 2; }
     if starts_with(part, "test \"$(cat ") {
         let clause = part[12..];
         let k = find(clause, ")\" = ");
-        if k < 1 { return -1; }
+        if k < 1 { return "", -1; }
         let _, ok = literal(clause[k + 5..]);
-        if ok { return target(run, log, clause[..k]); }
+        if ok { return clause[..k], 1; }
     }
-    return -1;
+    return "", -1;
+}
+
+// Resolve every operand and stage evidence until the whole command has
+// matched. A directory test cannot discharge an unchecked file mutation.
+fn examine(run: const agent::Run&, log: const effects::Journal&, part: const u8[:],
+           examined: bool[>..]&, pending: effects::CheckedDescendant[>..]&) -> bool {
+    let operand, kind = predicate(part);
+    let name, ok = literal(operand);
+    var path: u8[>..] = [];
+    if !ok || kind < 0 || contains(name, '\\') || !tools::resolve_for(run, name, false, path) ||
+        path.len <= run.workspace.len || stat_kind(path, false) != kind { return false; }
+    let relative = path[run.workspace.len + 1..];
+    let index = effects::entry_index(log, relative);
+    if index >= 0 {
+        if log.entries[index].kind != kind || !current(run, log, index) { return false; }
+        examined[index] = true;
+    }
+    if kind == 2 { return index >= 0; }
+    var covered = false;
+    for entry, i in log.entries {
+        if entry.kind != 2 { continue; }
+        let parent = effects::path_of(log, entry);
+        if relative.len > parent.len && starts_with(relative, parent) && relative[parent.len] == '/' {
+            examined[i] = true;
+            covered = true;
+        }
+    }
+    if index >= 0 { return true; }
+    if !covered || !starts_with(trim(part), "test -f ") || log.descendants.len + pending.len >= 256 { return false; }
+    var proof = effects::CheckedDescendant { bytes: stat_size(path, false), mode: stat_mode(path, false), .. };
+    var remaining = 33554432;
+    for item in log.descendants { remaining -= item.bytes; }
+    for item in pending { remaining -= item.bytes; }
+    var data: u8[>..] = [];
+    if relative.len > proof.name.cap || proof.mode < 0 || proof.bytes < 0 || proof.bytes > remaining ||
+        !store::read_bounded(path, proof.bytes, data) || data.len != proof.bytes { return false; }
+    proof.name.append(relative);
+    var hash = str("sha256:");
+    crypto::sha256_hex(data, hash);
+    proof.hash.append(hash[..]);
+    pending.push(proof);
+    return true;
 }
 
 fn suite_check(run: const agent::Run&, log: effects::Journal&, command: const u8[:]) -> bool {
@@ -103,31 +144,40 @@ fn shell_check(run: const agent::Run&, log: effects::Journal&, raw: const u8[:])
     if err.len > 0 { return false; }
     let command = trim(value::text(args, "command"));
     if contract::applies(run.suites, run.workspace) { return suite_check(run, log, command); }
-    var examined: i64[>..] = [];
+    var examined: bool[>..] = [];
+    for _ in log.entries { examined.push(false); }
+    var pending: effects::CheckedDescendant[>..] = [];
+    var count = 0;
     var start = 0;
     loop {
         let delimiter = find(command[start..], "&&");
         let end = if delimiter < 0 { command.len } else { start + delimiter };
-        let index = predicate(run, log, command[start..end]);
-        if index < 0 || log.entries[index].kind != 1 || examined.len >= 256 || !current(run, log, index) { return false; }
-        examined.push(index);
+        if count >= 256 || sync::cancel_token_is_canceled(run.cancel) ||
+            !examine(run, log, command[start..end], examined, pending) { return false; }
+        count++;
         if delimiter < 0 { break; }
         start = end + 2;
     }
-    for index in examined { log.entries[index].checked = true; }
+    for checked, i in examined { if checked { log.entries[i].checked = true; } }
+    for proof in pending { log.descendants.push(proof); }
     return all_current(run, log);
 }
 
 fn observe(run: const agent::Run&, log: effects::Journal&, tool: const u8[:], args: const u8[:], exit_code: i64, ok: bool,
-           observation: const u8[:], committed: const u8[:], totals: agent::Usage&) {
+           observation: const u8[:], committed: const u8[:], totals: agent::Usage&,
+           window: effects::ObservationWindow = effects::ObservationWindow { .. }) {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let data, issue = json::parse(observation, nodes, decoded);
     if issue.len != 0 { log.incomplete = true; log.verified = false; return; }
-    let changes = effects::remember_changes(log, data);
+    let changes = effects::remember_changes(log, data, window);
     totals.evidence += changes;
     if log.incomplete { log.verified = false; return; }
-    if changes > 0 { log.verified = false; log.verified_suite = -1; }
+    if changes > 0 {
+        effects::clear_directory_checks(log);
+        log.verified = false;
+        log.verified_suite = -1;
+    }
     // Check after merging the command's own observed writes. A command
     // outside a trusted contract may establish evidence only when read-only.
     if tool == "bash" && (changes == 0 || contract::applies(run.suites, run.workspace)) {

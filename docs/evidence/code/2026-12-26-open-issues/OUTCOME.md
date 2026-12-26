@@ -101,6 +101,57 @@ cargo test --locked -p aster-core --lib -- --test-threads=1 agent::tool_completi
 cargo test --locked -p aster-core --lib -- --exact tools::builtin::background::tests::background_budget_exceeded_build_writes_aligned_changed_paths_and_settles
 ```
 
+## K ACP and SDK
+
+The [run summary](reports/engines.json) records executable SHA-256 values, build identities and case outcomes. The two snapshots apply the same changes to the published source tree with K 0.9.2 and to the local tree with K 0.9.3. Each snapshot received its own compiler-generated lock. The 0.9.3 tree includes independent work on this machine. Neither candidate is a release. After the full native runs, a separate build of the local snapshot with concurrent changes to the CLI and the core module layout also passed the path, replay, directory and background checks below. Its results do not qualify later changes to the local checkout.
+
+| Check | 0.9.2 on macOS | 0.9.3 on macOS | 0.9.2 on Windows 11 |
+| --- | ---: | ---: | ---: |
+| Complete compiled K tests | 361/361 | 373/373 | Untested |
+| Six file tools in four workspace layouts | 24/24 | 24/24 | 24/24 |
+| Projection replay followed by a write | 1/1 | 1/1 | Untested |
+| Strict completion in 5,000-file non-Git directories | 10/10 | 10/10 | Untested |
+| Background settlement and recovery, including three old journals | 25/25 | 25/25 | Untested |
+| Interleaved writes, delayed results and cold reopen | 12/12 | 12/12 | Untested |
+| Policy obligations, independent Z3 replay and certificate | 250 | 272 | Untested |
+
+### Workspace paths and artifacts
+
+[The tool check](tools.py) runs real ACP operations with synthetic data and verifies the workspace and sibling contents on disk. On Windows, a path with backslashes that crossed a directory link could receive the generic workspace refusal. The diagnostic now handles platform separators in both the relative walk and the resolved target. This preserves the workspace boundary. [The macOS control](reports/mac-tools.txt) also recorded identical URIs for different projections followed by a successful write.
+
+### Directory verification
+
+[The directory test](directory424.py) starts separate processes and checks Bash commands, process status, effects, provider request counts and the final ACP result. K ignores directory mtime alone, so the original temporary-file cleanup left no mutation. The unmodified K build rejected three valid cases involving directory creation, mode changes and checked files below a new directory. The fixes bind successful read-only predicates to typed paths and recheck the current files at completion. A directory predicate cannot verify a changed file by itself. Failed checks, self-reports, combined writes and checks, and an equal-length file substitution after verification all failed closed. The first 0.9.2 run reached the 20-second process-exit timeout during concurrent filesystem tests. All ten cases passed on the same binary with the original timeout on the next run.
+
+### Background settlement
+
+[The recovery test](background_recovery.py) uses a real ACP, real jobs, temporary workspaces and a loopback scripted model. The controls allowed a stale verified turn after a late write and could report exit code zero for a command that exited 17. Killing the ACP between a durable start and the terminal could also erase the outstanding obligation on reload.
+
+The host now records the task and run before starting a process. Cleanup can attempt observation up to three times within one 3,200 ms deadline. It never relaunches the command. Repeated close preserves the original result. Missing terminal evidence, incomplete observation and failed release remain diagnosable. Explicit reconciliation requires a complete new baseline. It cannot verify known writes. Legacy journals with a matching run and task can recover without replaying the operation.
+
+[The ordering test](background_order.py) also covers two writers of the same path, in both tail orders, and a foreground write followed by a delayed background result. The earlier implementation rejected valid content after reverse delivery and accepted an external change back to the older bytes. The corrected ledger compares observation times only within a single run. Ambiguous overlapping reads with conflicting identities cannot prove success. In all three orders, a valid check completed and all nine stale-content or mode-change cases were rejected both live and after reloading.
+
+### Reproduction
+
+Run from the repository root on macOS with the pinned K compiler available and Python 3.12. Set `OUT` to a new absolute scratch directory and `LEGACY_ACP` to a paired build from before these fixes. The legacy SHA-256 is in the summary. Use the corresponding `embedding` directory for the directory test. Windows used a cross-build for `win32-x64` and the `boundary` argument to the tool check in a disposable Windows 11 profile.
+
+```sh
+export PYTHONPATH="$PWD/scripts/kact" PYTHONDONTWRITEBYTECODE=1
+export D="$PWD/docs/evidence/code/2026-12-26-open-issues"
+mkdir -p "$OUT/bin" "$OUT/policy"
+python3 -c 'import candidate, os, pathlib; candidate.build(pathlib.Path(os.environ["OUT"])/"bin", None)'
+cp -R "$(dirname "$LEGACY_ACP")/embedding" "$OUT/bin/"
+agent="$OUT/bin/aster-acp"
+python3 "$D/tools.py" "$agent"
+python3 "$D/directory424.py" "$agent" "$OUT/directory"
+python3 "$D/background_recovery.py" --binary "$agent" --legacy-binary "$LEGACY_ACP" --output "$OUT/recovery"
+python3 "$D/background_order.py" "$agent"
+python3 -c 'import formal, os, pathlib; print(formal.prove(formal.install(), pathlib.Path(os.environ["OUT"])/"policy"))'
+python3 scripts/kact/unit.py --output "$OUT/native"
+```
+
+The formal checks cover existing policy obligations in the ACP, SDK and protocol programs. The compiler separately records 194, 171 and 171 foreign-function assumptions for those entries. These checks do not prove filesystem behavior, process scheduling or the shell parser. No external benchmark or 24-hour run on these patched binaries is claimed.
+
 ## Explicitly not claimed
 
 There is no claim of per-client history or skills isolation, OS sandboxing, real-account access, language guarantees from GPT-6.3, specific third-party services such as Zotero or 12306, import of pre-existing operating system tasks, delivery of OS notifications or an interactive installed WebView2 session. The Windows browser exercised the native services through Edge. No release was published.

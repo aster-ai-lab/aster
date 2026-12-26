@@ -38,6 +38,7 @@ fn begin(log: Journal&, prompt: const u8[:], photos: const u8[:] = "") -> bool {
         log.incomplete = false;
         log.previous.clear();
     }
+    clear_directory_checks(log);
     log.checked_read.clear();
     log.read_digest.clear();
     log.keys.clear();
@@ -134,9 +135,10 @@ fn result_code(name: const u8[:], success: bool, declined: bool, cancelled: bool
 
 fn result(log: Journal&, identity: const u8[:], call: const model::Call&, success: bool, declined: bool, cancelled: bool,
           output: const u8[:], observation: const u8[:], exit_status: i64 = -1, raw: const u8[:] = "", photos: const u8[:] = "",
-          report: const u8[:] = "", details: const u8[:] = "") -> bool {
-    let n = log.pending.len - 1;
-    if n < 0 || !log.pending[n].pending { return false; }
+          report: const u8[:] = "", details: const u8[:] = "", window: ObservationWindow = ObservationWindow { .. }) -> bool {
+    // Background admission adds its own obligation before the start result.
+    let n = find_pending(log, digest("aster.code.tool-invocation.v1", identity));
+    if n < 0 { return false; }
     let pending = log.pending[n];
     let outcome = if success { "succeeded" } else if declined { "denied" } else if cancelled { "cancelled" } else { "failed" };
     let status = result_code(call.name, success, declined, cancelled, exit_status);
@@ -175,7 +177,8 @@ fn result(log: Journal&, identity: const u8[:], call: const model::Call&, succes
     let receipt = str("{\"schema\":\"aster.code.tool-result.v1\",\"identity\":", identity,
         ",\"prepared_digest\":\"", pending.prepared[..], "\",\"outcome\":\"", outcome, "\",\"exit_code\":", code[..], ",\"output\":",
         value::quoted(envelope)[..], ",\"effects\":", observation, "}");
-    let payload = str("{\"toolCallId\":", value::quoted(call.id)[..], ",\"ok\":", success, ",\"output\":\"\",\"receipt\":", receipt[..], "}");
+    let timing = if window.first > 0 { str(",\"observed_from_ns\":", window.first, ",\"observed_to_ns\":", window.last) } else { str("") };
+    let payload = str("{\"toolCallId\":", value::quoted(call.id)[..], ",\"ok\":", success, timing[..], ",\"output\":\"\",\"receipt\":", receipt[..], "}");
     let suffix = str(log.turn, ":", log.cycle, ":", call.id[..]);
     if !append(log, "tool.result", str("tool-result:", suffix[..]), str("tool:", suffix[..]), payload) { return false; }
     if success { log.tool_runs++; }
@@ -218,6 +221,11 @@ fn reconcile(log: Journal&, workspace: const u8[:], recovered: bool) -> u8[>..] 
     if !clear {
         var snapshot = Snapshot { .. };
         capture(snapshot, workspace, sync::CancelToken { .. }, true);
+        if snapshot.partial {
+            for item in log.pending {
+                if item.pending && starts_with(item.key[..], "background:") { return str(""); }
+            }
+        }
         let stamp = workspace_digest(snapshot);
         let payload = reconciliation(log.subject, keys, stamp, time_ns() / 1000000);
         if !append(log, "effect.reconciled", reconcile_key(payload), "", payload) { return str(""); }
