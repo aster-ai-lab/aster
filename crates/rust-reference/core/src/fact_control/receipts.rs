@@ -1886,7 +1886,7 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
                     }
                     // A confirmed exit with an honestly reported read gap is
                     // settled execution. Never let contradictory evidence clear it.
-                    let complete = evidence_valid
+                    let execution_settled = evidence_valid
                         && observation.as_ref().is_some_and(|effects| {
                             let gap = effects.completeness
                                 == ToolObservationCompleteness::Incomplete
@@ -1913,13 +1913,23 @@ fn fold_receipts(facts: &[aster_effect::Fact], include_covered: bool) -> Receipt
                         {
                             debt.invalidate_evidence(format!("background-terminal-conflict:{id}"));
                         }
+                        // A timed-out scan may have returned no paths at all.
+                        // Keep the child open for reconciliation without
+                        // treating a known exit as an uncertain invocation.
+                        let complete = execution_settled
+                            && (kind != "background.output"
+                                || fact.payload["observation_timed_out"] != true);
                         if complete {
                             settled_background_claims.insert(child.clone());
                         } else {
                             debt.add_validated_background_uncertainty(
                                 index,
                                 &fact.key,
-                                format!("background-evidence:{id}"),
+                                if execution_settled {
+                                    child.clone()
+                                } else {
+                                    format!("background-evidence:{id}")
+                                },
                             );
                         }
                         background_proof_requirements.push((
@@ -2093,10 +2103,13 @@ fn background_terminal_fields_valid(payload: &serde_json::Value) -> bool {
             .get(name)
             .and_then(|value| value.as_bool())
             .is_some()
-    }) && payload
-        .get("disposition")
-        .and_then(|value| value.as_str())
-        .is_some_and(|value| BackgroundDisposition::parse(value).is_ok())
+    }) && ["process_released", "observation_timed_out"]
+        .iter()
+        .all(|name| payload.get(name).is_none_or(serde_json::Value::is_boolean))
+        && payload
+            .get("disposition")
+            .and_then(|value| value.as_str())
+            .is_some_and(|value| BackgroundDisposition::parse(value).is_ok())
         && payload
             .get("process_settlement_basis")
             .and_then(|value| value.as_str())
@@ -2131,6 +2144,8 @@ pub(crate) fn background_terminal_settled(payload: &serde_json::Value) -> bool {
         .and_then(|value| ProcessSettlementBasis::parse(value).ok());
     let flag = |name| payload.get(name).and_then(|value| value.as_bool());
     if flag("process_settled") != Some(true)
+        // Legacy terminals predate the independent release evidence.
+        || (payload.get("process_released").is_some() && flag("process_released") != Some(true))
         || flag("execution_future_released") != Some(true)
         || flag("output_facts_retained") != Some(true)
         || (disposition != Some(BackgroundDisposition::Completed)

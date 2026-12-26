@@ -951,18 +951,40 @@ async fn bash_catastrophic_hint_and_in_workspace_symlink_recover_without_refusal
 #[cfg(unix)]
 #[tokio::test]
 async fn background_observation_retry_releases_owner_before_the_next_session_command() {
-    exercise_background_observation_retry(true).await;
+    exercise_background_observation_retry(BackgroundObservationCase::Repaired).await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn background_observation_gap_after_exit_fails_the_run_and_allows_the_next_verifier() {
-    exercise_background_observation_retry(false).await;
+    exercise_background_observation_retry(BackgroundObservationCase::Persistent).await;
 }
 
 #[cfg(unix)]
-async fn exercise_background_observation_retry(repair_during_close: bool) {
+#[tokio::test]
+async fn background_observation_fifo_keeps_late_writes_after_reopening() {
+    exercise_background_observation_retry(BackgroundObservationCase::Mixed).await;
+}
+
+#[cfg(unix)]
+enum BackgroundObservationCase {
+    Repaired,
+    Persistent,
+    Mixed,
+}
+
+#[cfg(unix)]
+async fn exercise_background_observation_retry(case: BackgroundObservationCase) {
     let root = tempfile::tempdir().unwrap();
+    let repair_during_close = matches!(case, BackgroundObservationCase::Repaired);
+    let mixed = matches!(case, BackgroundObservationCase::Mixed);
+    let command = if mixed {
+        std::fs::write(root.path().join("untouched.txt"), "stable").unwrap();
+        std::fs::write(root.path().join("changed.txt"), "before").unwrap();
+        "mkfifo transient.pipe && printf data > late.txt && printf after > changed.txt"
+    } else {
+        "mkfifo transient.pipe && printf 'finished\\n'"
+    };
     let mut config = test_config();
     config.memory = None;
     let agent = crate::Agent::from_config(config).await.unwrap();
@@ -975,7 +997,7 @@ async fn exercise_background_observation_retry(repair_during_close: bool) {
                 json!({
                     "action": "start",
                     "name": "writer",
-                    "command": "mkfifo transient.pipe && printf 'finished\\n'"
+                    "command": command
                 }),
             ),
             tool_response(
@@ -991,27 +1013,28 @@ async fn exercise_background_observation_retry(repair_during_close: bool) {
             text_response("Background command finished."),
         ]),
     });
-    let session = session_for(
-        &agent,
-        root.path(),
-        if repair_during_close {
-            "background-observation-retry"
-        } else {
-            "background-observation-failure"
-        },
-        Arc::clone(&client),
-        &crate::SessionOptions::new()
-            .with_permission_policy(crate::permissions::policy_for_posture("yolo"))
-            .with_permission_checker(Arc::new(
-                crate::permissions::InteractiveToolGuardrail::for_mode("force")
-                    .unwrap()
-                    .with_workspace(root.path()),
-            ))
-            .with_max_tool_rounds(0)
-            .with_auto_compact(false)
-            .with_auto_delegation_enabled(false)
-            .with_continuation(false),
-    );
+    let id = match case {
+        BackgroundObservationCase::Repaired => "background-observation-retry",
+        BackgroundObservationCase::Persistent => "background-observation-failure",
+        BackgroundObservationCase::Mixed => "background-observation-mixed",
+    };
+    let options = crate::SessionOptions::new()
+        .with_permission_policy(crate::permissions::policy_for_posture("yolo"))
+        .with_permission_checker(Arc::new(
+            crate::permissions::InteractiveToolGuardrail::for_mode("force")
+                .unwrap()
+                .with_workspace(root.path()),
+        ))
+        .with_max_tool_rounds(0)
+        .with_auto_compact(false)
+        .with_auto_delegation_enabled(false)
+        .with_continuation(false);
+    let options = if mixed {
+        options.with_completion_policy(crate::harness_loop::CompletionPolicy::ContractEnforced)
+    } else {
+        options
+    };
+    let session = session_for(&agent, root.path(), id, Arc::clone(&client), &options);
     // The real command leaves an unindexable FIFO. Wait for the reaper to
     // observe that failure before repairing it, independent of process speed.
     let repair = async {
@@ -1080,8 +1103,33 @@ async fn exercise_background_observation_retry(repair_during_close: bool) {
         ),
         text_response("Verified."),
     ];
+    let session = if mixed {
+        session.close().await;
+        drop(session);
+        session_for(&agent, root.path(), id, Arc::clone(&client), &options)
+    } else {
+        session
+    };
     let second = session.send("Run the shell verifier.", None).await;
-    assert!(second.is_ok(), "{second:?}");
+    if mixed {
+        assert_eq!(
+            std::fs::read(root.path().join("late.txt")).unwrap(),
+            b"data"
+        );
+        assert_eq!(terminal["observation_timed_out"], false);
+        assert_eq!(
+            terminal["changed_paths"],
+            json!(["changed.txt", "late.txt"]),
+            "reopened gate: {:?}",
+            second.as_ref().map(|result| &result.completion)
+        );
+        assert!(
+            second.is_err(),
+            "unrelated verifier accepted late writes: {second:?}"
+        );
+    } else {
+        assert!(second.is_ok(), "{second:?}");
+    }
     let facts = read_workspace_facts(root.path(), session.session_id()).unwrap();
     assert!(facts.iter().any(|fact| fact.kind == "tool.result"
         && fact.payload["receipt"]["outcome"] == "succeeded"

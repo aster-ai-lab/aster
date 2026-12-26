@@ -73,6 +73,34 @@ python3 scripts/build-desktop-acp.py linux-x64 --verify
 python3 scripts/build-desktop-acp.py linux-arm64 --verify
 ```
 
+## Rust reference harness
+
+The changes below apply to the 9.5.1 Rust harness. The shipping K engine has separate tests.
+
+* [423](https://github.com/aster-ai-lab/aster/issues/423) reproduced an immutable artifact conflict on replay in a real session. The retained identity and bytes now remain stable across different values of `shown_bytes`. Both registry policy orders passed. Byte, ID, original-size and tool-name conflicts still fail. A projected Bash result followed by a full replay, a write and an artifact search passed. The original focused run passed 42 tests and ignored five network or endurance cases. All seven context-mode integration tests passed.
+* [424](https://github.com/aster-ai-lab/aster/issues/424) passed the real Bash cleanup and verification path in a large non-Git directory in one turn. Four other tests cover live descendant bytes, directory mode and type, failed and forged checks, command composition, unrelated writes and host contracts. A host read-only check can cover the relevant directory. All changed files still require coverage.
+* [425](https://github.com/aster-ai-lab/aster/issues/425) reproduced both an unproved process release and failure to retain ordinary writes alongside a FIFO. The latter produced an empty change list and allowed narrative completion after reopening. The regression now preserves `changed.txt` and `late.txt` and rejects the unrelated verifier. The scan remains incomplete. A missing entry in that scan is never assumed deleted. A process that returned a sandbox timeout without proof of release is distinct from an ordinary exit with code 124. A timed-out read retains its run-specific obligation on replay. A stale acknowledgement cannot clear it. The 13 focused cases passed, covering real transient and persistent FIFOs, a socket, read timeouts and budget exhaustion. The larger regression group passed all 270 cases, including operator acknowledgement and the directory checks.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p aster-core --all-targets --no-deps
+cargo test --locked -p aster-core --lib -- tools::artifacts:: tools::builtin::web_fetch:: registry_replays_original_across_projections_in_either_order
+cargo test --locked -p aster-core --test context_mode_e2e
+cargo test --locked -p aster-core --lib -- tools::builtin::background::tests:: fact_control::receipts::tests:: agent_api::conversation_runtime::typed_interruption_tests:: background_observation_ released_background_ directory_verification porcelain:: --test-threads=1
+cargo check --locked -p aster-core --features ci-all,deep-live -j2
+cargo check --locked --workspace --all-targets -j2
+cargo check --locked --workspace --exclude capture --exclude aster-studio --all-targets -j2
+```
+
+The full workspace check stopped at `crates/capture/helper/Onboarding.swift`. The local Command Line Tools installation lacked the SwiftUI macro plug-in required by `@State`. The check excluding capture and Studio passed. Clippy completed with existing warnings. A separate measurement test, `fact_control::tests::token_optimization_measurements_report`, reported 8,612 bytes against a strict limit of 8,150. An isolated build of revision a24ecc6ea produced exactly the same sizes, including 11,941 raw bytes. No threshold was changed.
+
+An additional run using the same test executable and the filters below passed 751 tests, ignored one and failed two. One failure was the size limit above. The other timed out waiting for 4,112 writes under concurrent build and test load. It passed in the 270-test group and separately in 5.84 seconds under the original ten-second limit.
+
+```sh
+cargo test --locked -p aster-core --lib -- --test-threads=1 agent::tool_completion_runtime:: agent::completion_runtime:: agent_api::tests::fact_log::convergence:: agent_api::tests::fact_log::directory_verification:: fact_control:: agent_api::conversation_runtime::typed_interruption_tests:: tools::registry:: tools::artifacts:: tools::builtin::bash:: tools::builtin::background:: harness_loop:: verification::
+cargo test --locked -p aster-core --lib -- --exact tools::builtin::background::tests::background_budget_exceeded_build_writes_aligned_changed_paths_and_settles
+```
+
 ## Explicitly not claimed
 
 There is no claim of per-client history or skills isolation, OS sandboxing, real-account access, language guarantees from GPT-6.3, specific third-party services such as Zotero or 12306, import of pre-existing operating system tasks, delivery of OS notifications or an interactive installed WebView2 session. The Windows browser exercised the native services through Edge. No release was published.

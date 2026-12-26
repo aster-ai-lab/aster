@@ -265,7 +265,8 @@ impl Watch {
         root: &Path,
         attribute_revision: bool,
     ) -> PathDelta {
-        self.observe_delta(root, attribute_revision).await
+        self.observe_delta(root, attribute_revision, PartialWrites::Discard)
+            .await
     }
 
     /// Bind after-images to byte identities already captured by this watch.
@@ -276,7 +277,9 @@ impl Watch {
         root: &Path,
         attribute_revision: bool,
     ) -> aster_effect::ToolEffectObservationV1 {
-        let delta = self.observe_delta(root, attribute_revision).await;
+        let delta = self
+            .finish_observed_with_revision(root, attribute_revision)
+            .await;
         let mut effects = observe_path_effects(root, delta);
         let stamps = self
             .files
@@ -326,13 +329,19 @@ impl Watch {
         effects
     }
 
-    async fn observe_delta(&self, root: &Path, attribute_revision: bool) -> PathDelta {
+    pub(crate) async fn observe_delta(
+        &self,
+        root: &Path,
+        attribute_revision: bool,
+        partial_writes: PartialWrites,
+    ) -> PathDelta {
         let mut observed = command_delta(root, &self.snapshot, attribute_revision).await;
         if let Some(files) = self.files.as_ref() {
-            let files = file_delta_async(root, files).await;
+            let files = file_delta_async(root, files, partial_writes).await;
             if files.incomplete {
                 observed.incomplete = true;
                 observed.budget_exceeded = false;
+                observed.paths.extend(files.paths);
             } else if files.budget_exceeded {
                 observed.budget_exceeded = true;
                 observed.paths.clear();
@@ -344,6 +353,12 @@ impl Watch {
         observed.paths.dedup();
         observed
     }
+}
+
+/// Background receipts can retain observed writes alongside a failed read.
+pub(crate) enum PartialWrites {
+    Discard,
+    Keep,
 }
 
 /// Paths the gate can bind, or an explicit failure to re-read the tree.
@@ -1116,10 +1131,14 @@ pub(crate) fn file_delta(root: &Path, before: &FileIndex) -> PathDelta {
         return short_circuit;
     }
     let after = index_files(root);
-    file_delta_against(before, &after)
+    file_delta_against(before, &after, PartialWrites::Discard)
 }
 
-async fn file_delta_async(root: &Path, before: &FileIndex) -> PathDelta {
+async fn file_delta_async(
+    root: &Path,
+    before: &FileIndex,
+    partial_writes: PartialWrites,
+) -> PathDelta {
     if let Some(short_circuit) = file_delta_before_short_circuit(before) {
         return short_circuit;
     }
@@ -1132,7 +1151,7 @@ async fn file_delta_async(root: &Path, before: &FileIndex) -> PathDelta {
             budget: false,
             content: None,
         });
-    file_delta_against(before, &after)
+    file_delta_against(before, &after, partial_writes)
 }
 
 fn file_delta_before_short_circuit(before: &FileIndex) -> Option<PathDelta> {
@@ -1159,8 +1178,15 @@ fn file_delta_before_short_circuit(before: &FileIndex) -> Option<PathDelta> {
     None
 }
 
-fn file_delta_against(before: &FileIndex, after: &FileIndex) -> PathDelta {
-    if before.incomplete || after.incomplete {
+fn file_delta_against(
+    before: &FileIndex,
+    after: &FileIndex,
+    partial_writes: PartialWrites,
+) -> PathDelta {
+    if before.incomplete
+        || (after.incomplete
+            && (before.budget || after.budget || matches!(partial_writes, PartialWrites::Discard)))
+    {
         return PathDelta {
             paths: Vec::new(),
             incomplete: true,
@@ -1194,16 +1220,19 @@ fn file_delta_against(before: &FileIndex, after: &FileIndex) -> PathDelta {
             paths.push((*path).to_string());
         }
     }
-    for path in before_map.keys() {
-        if !after_map.contains_key(path) {
-            paths.push((*path).to_string());
+    // A missing entry in an incomplete walk may just be unreadable.
+    if !after.incomplete {
+        for path in before_map.keys() {
+            if !after_map.contains_key(path) {
+                paths.push((*path).to_string());
+            }
         }
     }
     paths.sort();
     paths.dedup();
     PathDelta {
         paths,
-        incomplete: false,
+        incomplete: after.incomplete,
         budget_exceeded: false,
         status_budget: false,
     }

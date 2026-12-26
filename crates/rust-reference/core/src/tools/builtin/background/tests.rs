@@ -590,8 +590,45 @@ async fn timeout_after_complete_capture_never_proves_process_settlement() {
         .unwrap();
     assert_eq!(terminal.payload["output_complete"], true);
     assert_eq!(terminal.payload["disposition"], "timed_out");
+    assert_eq!(terminal.payload["timed_out"], true);
+    assert_eq!(terminal.payload["exit_code"], 124);
+    assert_eq!(terminal.payload["process_released"], false);
     assert_eq!(terminal.payload["process_settled"], false);
     assert_eq!(terminal.payload["process_settlement_basis"], "unproven");
+    assert!(!crate::fact_control::background_terminal_settled(
+        &terminal.payload
+    ));
+    assert!(task.failure().unwrap().contains(&task.task_id));
+    assert!(owned.turn.close().await.unwrap().is_clean());
+    let report = owned.run.close().await.unwrap();
+    assert!(!report.is_clean());
+    assert!(!report.resources_released());
+    assert_eq!(owned.run.close().await.unwrap(), report);
+    owned.session.close().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_exit_124_without_a_timeout_settles_as_a_nonzero_exit() {
+    let owned = TestRun::native();
+    let tool = BackgroundTool::default();
+    let output = start(&tool, &owned.ctx, "exit-124", "exit 124").await;
+    assert!(output.success, "{}", output.content);
+    let task = task(&tool, &owned.ctx, "exit-124");
+    wait_settled(&task).await;
+    let terminal = owned
+        .facts()
+        .into_iter()
+        .find(|fact| fact.payload["event"] == "exited")
+        .unwrap();
+    assert_eq!(terminal.payload["exit_code"], 124);
+    assert_eq!(terminal.payload["timed_out"], false);
+    assert_eq!(terminal.payload["disposition"], "completed");
+    assert_eq!(terminal.payload["process_released"], true);
+    assert!(crate::fact_control::background_terminal_settled(
+        &terminal.payload
+    ));
+    assert!(task.failure().is_none());
     owned.close().await;
 }
 
@@ -658,6 +695,27 @@ async fn unavailable_exit_code_never_claims_a_completed_process() {
     assert!(!report.resources_released());
     assert_eq!(owned.run.close().await.unwrap(), report);
     owned.session.close().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_observation_partial_walk_never_infers_deletion_or_changes_foreground() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let ctx = ToolContext::new(root.to_path_buf());
+    let hidden = root.join("original");
+    std::fs::write(&hidden, b"before").unwrap();
+    let background = super::super::bash::CommandSpan::begin_for_context(&ctx).await;
+    let foreground = super::super::bash::CommandSpan::begin_for_context(&ctx).await;
+    std::fs::remove_file(&hidden).unwrap();
+    let _socket = std::os::unix::net::UnixDatagram::bind(&hidden).unwrap();
+    std::fs::write(root.join("late.txt"), b"after").unwrap();
+
+    let delta = background.finish_observed(&ctx).await;
+    assert!(delta.incomplete);
+    assert!(!delta.budget_exceeded);
+    assert_eq!(delta.paths, ["late.txt"]);
+    assert!(foreground.finish(&ctx).await.is_empty());
 }
 
 #[cfg(unix)]
@@ -1531,6 +1589,7 @@ async fn outer_execution_timeout_settles_via_backend_drop_contract_without_sessi
         "backend_drop_contract"
     );
     assert_eq!(terminal.payload["process_settled"], true);
+    assert_eq!(terminal.payload["process_released"], true);
     assert_eq!(terminal.payload["timed_out"], true);
     assert_eq!(terminal.payload["cancelled"], false);
     assert_eq!(terminal.payload["output_complete"], false);

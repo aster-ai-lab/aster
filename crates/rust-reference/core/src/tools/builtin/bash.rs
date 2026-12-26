@@ -537,10 +537,21 @@ impl CommandSpan {
     }
 
     pub(crate) async fn finish(self, ctx: &ToolContext) -> Vec<String> {
-        self.finish_observed(ctx).await.paths
+        self.observe(ctx, crate::porcelain::PartialWrites::Discard)
+            .await
+            .paths
     }
 
     pub(crate) async fn finish_observed(&self, ctx: &ToolContext) -> crate::porcelain::PathDelta {
+        self.observe(ctx, crate::porcelain::PartialWrites::Keep)
+            .await
+    }
+
+    async fn observe(
+        &self,
+        ctx: &ToolContext,
+        partial_writes: crate::porcelain::PartialWrites,
+    ) -> crate::porcelain::PathDelta {
         let attribute_revision = self
             .witness
             .as_ref()
@@ -548,7 +559,7 @@ impl CommandSpan {
             .unwrap_or(true);
         let mut observed = self
             .watch
-            .finish_observed_with_revision(ctx.workspace.as_path(), attribute_revision)
+            .observe_delta(ctx.workspace.as_path(), attribute_revision, partial_writes)
             .await;
         observed
             .paths

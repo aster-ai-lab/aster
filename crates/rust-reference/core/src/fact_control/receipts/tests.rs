@@ -563,6 +563,7 @@ fn background_evidence_does_not_clear_wrong_run_or_incomplete_terminals() {
         ("task_id", json!("other-task")),
         ("output_facts_retained", json!(false)),
         ("observation_incomplete", json!(true)),
+        ("observation_timed_out", json!("false")),
         ("process_settled", json!(false)),
         ("execution_future_released", json!(false)),
         ("timed_out", json!(true)),
@@ -585,6 +586,98 @@ fn background_evidence_does_not_clear_wrong_run_or_incomplete_terminals() {
             .settled_workspace_children
             .contains("workspace-child:one"));
     }
+}
+
+#[test]
+fn background_release_evidence_accepts_legacy_absence_but_rejects_contradictions() {
+    for cancelled in [false, true] {
+        let mut facts = background_debt_fixture(cancelled);
+        assert!(facts[2].payload.get("process_released").is_none());
+        assert!(!fold_debt(&facts).unresolved.contains("workspace-child:one"));
+        facts[2].payload["process_released"] = json!(true);
+        assert!(!fold_debt(&facts).unresolved.contains("workspace-child:one"));
+        for invalid in [json!(false), json!(null), json!("true"), json!(1)] {
+            facts[2].payload["process_released"] = invalid;
+            assert!(!background_terminal_settled(&facts[2].payload));
+            let debt = fold_debt(&facts);
+            if !facts[2].payload["process_released"].is_boolean() {
+                assert!(debt.integrity_invalid);
+            }
+            assert!(debt.unresolved.contains("workspace-child:one"));
+            assert!(!debt
+                .settled_workspace_children
+                .contains("workspace-child:one"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn background_read_timeout_cannot_become_a_narrative_after_reopening() {
+    use crate::fact_control::effect_reconciled::EffectReconciledV1;
+    use crate::fact_control::tool_history_tests::{append, surface, ObservedClient};
+    use crate::harness_loop::{decide_completion, CompletionGate, ToolEffectUnresolved};
+
+    let root = tempfile::tempdir().unwrap();
+    let reconcile = |log: &aster_effect::FileLog, time| {
+        let record = EffectReconciledV1::new(
+            THREAD,
+            THREAD,
+            vec!["workspace-child:one".into()],
+            format!("sha256:{time:064x}"),
+            time,
+        )
+        .unwrap()
+        .into_fact()
+        .unwrap();
+        append(log, &record.key, &record.kind, record.payload);
+    };
+    let mut facts = background_debt_fixture(false);
+    // This run starts only the writer. Its first scan times out before a
+    // path list is available, despite the command having exited normally.
+    facts[1].payload["receipt"]["effects"]["unresolved_external_operations"] =
+        json!(["workspace-child:one"]);
+    let terminal = &mut facts[2].payload;
+    terminal["process_released"] = json!(true);
+    terminal["exit_code"] = json!(0);
+    terminal["observation_attempts"] = json!(1);
+    terminal["observation_timed_out"] = json!(true);
+    terminal["observation_incomplete"] = json!(true);
+    terminal["changed_paths"] = json!([]);
+    terminal["effects"] = json!(ToolEffectObservationV1::incomplete(
+        "background workspace observation timed out"
+    ));
+    {
+        let original = surface(root.path(), Arc::new(ObservedClient::default()));
+        let log = aster_effect::FileLog::open(&original.effect_dir).unwrap();
+        for fact in facts {
+            if fact.kind == "background.output" {
+                // An earlier acknowledgement cannot cover this later write.
+                reconcile(&log, 1);
+                std::fs::write(root.path().join("late.txt"), "unverified").unwrap();
+            }
+            append(&log, &fact.key, &fact.kind, fact.payload);
+        }
+    }
+    let reopened = surface(root.path(), Arc::new(ObservedClient::default()));
+    crate::fact_control::replay_unsettled_mutations(&reopened);
+    {
+        let ledger = reopened.ledger.lock().unwrap();
+        assert!(!ledger.has_uncertain_tool_invocations());
+        let gate = decide_completion(&ledger, &[], &[], false);
+        assert!(
+            matches!(gate, CompletionGate::Incomplete { .. }),
+            "{gate:?}"
+        );
+        assert_eq!(
+            ToolEffectUnresolved::from_ledger(&ledger)
+                .unwrap()
+                .obligation_ids,
+            ["workspace-child:one"]
+        );
+    }
+    reconcile(&surface_fact_log(&reopened).unwrap(), 2);
+    crate::fact_control::replay_unsettled_mutations(&reopened);
+    assert!(!reopened.ledger.lock().unwrap().has_unresolved_effects());
 }
 
 #[test]

@@ -1565,7 +1565,15 @@ async fn execute_background(
                     task.task_id
                 ));
             }
-            let status = if signalled_exit {
+            let status = if output.timed_out {
+                // A sandbox timeout returned normally, so the outer deadline
+                // never exercised the backend's drop contract.
+                task.remember_failure(format!(
+                    "sandbox timed out without proving background process release (task {})",
+                    task.task_id
+                ));
+                "sandbox timed out".to_string()
+            } else if signalled_exit {
                 "terminated by signal".to_string()
             } else {
                 format!("exit status {}", output.exit_code)
