@@ -2,6 +2,7 @@ import std;
 import json;
 import aster_cli;
 import aster_cli.completions;
+import aster_cli.trace_archive;
 import aster_cli.disk_size;
 import aster_cli.memory_key;
 import aster_cli.auth_cache;
@@ -92,4 +93,16 @@ fn test_disk_report_units_and_saturation() {
     assert(diskusage::add(9223372036854775800, 15) == 9223372036854775807);
     assert(diskusage::size_text(1023)[..] == "1023 B" && diskusage::size_text(1024)[..] == "1.0 KB");
     assert(diskusage::size_text(1048575)[..] == "1.0 MB" && diskusage::size_text(-1)[..] == "-");
+}
+
+fn test_trace_collection_excludes_unrelated_files() {
+    var first = tracearchive::Trace { .. };
+    var last = tracearchive::Trace { .. };
+    assert(tracearchive::recognize(first, "180-222.jsonl.1") && !first.dump);
+    assert(tracearchive::recognize(last, "180-222-jemalloc-17.txt") && last.dump && last.seq == 17);
+    assert(tracearchive::earlier(first, last));
+    for name in ["180-222.jsonl.2", "180-x.jsonl", "x.jsonl", "1-2-jemalloc-a.txt", "1-4294967296.jsonl"] {
+        var other = tracearchive::Trace { .. };
+        assert(!tracearchive::recognize(other, name));
+    }
 }

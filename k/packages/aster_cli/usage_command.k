@@ -16,7 +16,7 @@ fn valid_id(id: const u8[:]) -> bool {
     return id.len > 0 && id != "." && id != ".." && !contains(id, '/') && !contains(id, '\\') && unicode::valid_utf8(id);
 }
 
-fn locate(id: const u8[:]) -> u8[>..] {
+fn locate(id: const u8[:], require_summary: bool = true) -> u8[>..] {
     if !valid_id(id) || id[0] == '.' { return []; }
     let home = store::product_home();
     let root = config::join_path(home, "sessions");
@@ -32,7 +32,7 @@ fn locate(id: const u8[:]) -> u8[>..] {
         for entry in entries {
             if entry.kind != 2 || entry.name[..] != id { continue; }
             let directory = config::join_path(parent, entry.name);
-            if stat_kind(config::join_path(directory, "summary.json"), false) != 1 { continue; }
+            if require_summary && stat_kind(config::join_path(directory, "summary.json"), false) != 1 { continue; }
             if found.len != 0 { return []; }
             found.append(directory[..]);
         }

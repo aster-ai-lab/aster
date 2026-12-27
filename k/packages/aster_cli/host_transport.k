@@ -4,6 +4,7 @@ namespace host_transport;
 import std;
 import os;
 import path;
+import toml;
 import http.client;
 import aster_http;
 import aster_core.config_paths;
@@ -11,13 +12,27 @@ import aster_core.store_files;
 
 const DEFAULT_BASE = "https://api.aster/v1";
 
+// Telemetry preferences alone do not override the account service. Unknown
+// configuration layers still require a full endpoint policy resolution.
+fn telemetry_only(file: const u8[:]) -> bool {
+    var doc = toml::Doc { .. };
+    var raw: u8[>..] = [];
+    if !store::read_bounded(file, 1048576, raw) || !toml::parse(raw, doc) || doc.entries.len == 0 { return false; }
+    for item in doc.entries {
+        let key = doc.key_buf[item.key_start..item.key_start + item.key_len];
+        if (key != "features.telemetry" && key != "telemetry.trace_upload") || item.kind != toml::VAL_BOOL { return false; }
+    }
+    return true;
+}
+
 fn endpoint(base: u8[>..]&) -> bool {
     let home = store::product_home();
     var overlay: u8[>..] = [];
     if !path::is_abs(home) || env("GROK_CONFIG", overlay) || env("GROK_CONFIG_PATH", overlay) { return false; }
     for name in ["config.toml", "managed_config.toml", "requirements.toml", "managed_config_cache.json",
                  "managed_config.sig.json", "managed_identity.sig.json"] {
-        if stat_kind(config::join_path(home, name), false) != 0 { return false; }
+        let file = config::join_path(home, name);
+        if stat_kind(file, false) != 0 && (name != "config.toml" || !telemetry_only(file)) { return false; }
     }
     var host: u8[>..] = [];
     if !host_os(host) { return false; }
