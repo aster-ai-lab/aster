@@ -37,7 +37,8 @@ fn match_arg(args: const Args&, cmd: grammar::Command, key: const u8[:], flag: b
         } else if flag {
             if starts_with(key, "--") {
                 if cmd.path == "aster agent" && spec.id == "yolo" && key == "--always-approve" { return i; }
-                if key.len > 2 && (spec.long == key[2..] || grammar::matches(spec.aliases, key[2..])) { return i; }
+                if key.len > 2 && (spec.long == key[2..] || grammar::matches(spec.aliases, key[2..]) ||
+                                  grammar::matches(spec.aliases, key)) { return i; }
             } else if key.len == 2 && (spec.short == key[1..] || grammar::matches(spec.short_aliases, key[1..])) { return i; }
         }
     }

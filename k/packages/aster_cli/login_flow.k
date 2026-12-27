@@ -307,10 +307,14 @@ fn run(index: i32) -> i32 {
     var args = cmdargs::Args { .. };
     let status = cmdargs::parse(args, "login", index);
     if status >= 0 { return status; }
+    return authenticate(cmdargs::has(args, "device_auth"));
+}
+
+fn authenticate(device: bool) -> i32 {
     install_cancel_handlers();
     var flow = Flow { .. };
     defer finish(flow, .Cancelled);
-    start(flow, cmdargs::has(args, "device_auth"));
+    start(flow, device);
     if flow.status == .Pending {
         write_stderr(str("Open ", flow.link[..], "\n"));
         if flow.device { write_stderr(str("Enter code ", flow.user_code[..], "\n")); }

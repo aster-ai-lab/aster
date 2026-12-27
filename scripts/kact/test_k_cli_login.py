@@ -132,6 +132,45 @@ class Login(SignInService, unittest.TestCase):
         self.assertTrue(url.startswith(self.issuer + "/authorize?"), url)
         return proc, url, parse_qs(urlsplit(url).query, strict_parsing=True)
 
+    def test_agent_reauth_precedes_stdio_and_preserves_the_protocol_stream(self):
+        self.replies.extend([(200, self.token), (200, self.user)])
+        process = self.enterContext(subprocess.Popen(
+            [self.binary, "agent", "--reauth", "stdio"], cwd=self.home, env=self.env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+        self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+        watchdog = threading.Timer(30, lambda: process.kill() if process.poll() is None else None)
+        watchdog.start()
+        self.addCleanup(watchdog.cancel)
+        init = dict(jsonrpc="2.0", id="agent", method="initialize",
+                    params=dict(protocolVersion=1, clientCapabilities={}))
+        process.stdin.write(json.dumps(init).encode() + b"\n")
+        process.stdin.close()
+        process.stdin = None
+        link = process.stderr.readline()
+        self.assertTrue(link.startswith(b"Open "), link)
+        self.assertFalse(self.store.exists())
+        self.callback(parse_qs(urlsplit(link[5:].strip().decode()).query))
+        out, err = self.end(process)
+        self.assertIn(b"Signed in to Aster.", err)
+        messages = [json.loads(row) for row in out.splitlines()]
+        [response] = [row for row in messages if row.get("id") == "agent"]
+        self.assertEqual(response["result"]["protocolVersion"], 1)
+        self.assertIn(self.scope, self.read_store())
+
+    def test_agent_reauth_failure_never_launches_a_backend(self):
+        self.env["ASTER_ACP_AGENT_BIN"] = ""
+        self.discovery["issuer"] = self.issuer + "/unexpected"
+        for flag, mode in (("--reauthenticate", "stdio"), ("--reauth", "serve")):
+            with self.subTest(mode=mode):
+                out, err = self.cli("agent", flag, mode, status=1)
+                self.assertIn(b"Sign-in failed", err)
+                self.assertNotIn(b"agent starting", err)
+                self.assertEqual(out, b"")
+        self.assertFalse(self.store.exists())
+        self.assertEqual(len(self.calls), 2)
+        self.cli("agent", "--reauth", "serve", "--bind", "invalid", status=2)
+        self.assertEqual(len(self.calls), 2)
+
     def test_browser_s256_callback_binding_replacement_and_logout(self):
         self.env.update(GROK_OIDC_SCOPES="openid, email,offline_access", GROK_OIDC_AUDIENCE="api-test")
         if os.name == "posix":

@@ -15,6 +15,7 @@ import aster_acp_client;
 import aster_core.capability;
 import .command_args;
 import .permission_mode;
+import .login_flow;
 import .command_help;
 import .command_output;
 
@@ -81,15 +82,19 @@ fn run(start: i32, identity: const u8[:], version: const u8[:]) -> i32 {
     to_lower(effort[..]);
     if config::effort_budget(effort) == 0 || effort[..] == "ultracode" { effort.clear(); }
     let approve = cmdargs::has(args, "yolo") && posture::allowed(posture::resolve(), "yolo");
-    if action == "stdio" { return stdio(identity, model, effort, approve); }
-    if action != "serve" { return cmdout::fail(str("Unsupported agent mode: ", action)); }
+    if action != "serve" && action != "stdio" { return cmdout::fail(str("Unsupported agent mode: ", action)); }
     let bind = cmdargs::get(args, "bind", "127.0.0.1:2419");
     var host: u8[>..] = [];
     var port: i32 = 0;
-    if !address(bind, host, port) {
+    if action == "serve" && !address(bind, host, port) {
         write_stderr(str("error: invalid value '", bind, "' for '--bind <BIND>': invalid socket address syntax\n\nFor more information, try '--help'.\n"));
         return 2;
     }
+    if cmdargs::has(args, "reauthenticate") {
+        let status = signin::authenticate(false);
+        if status != 0 { return status; }
+    }
+    if action == "stdio" { return stdio(identity, model, effort, approve); }
     write_stderr(str("Aster (pager) - v", version, "\n"));
     var secret: u8[>..] = [];
     defer secure_zero(secret[..]);
