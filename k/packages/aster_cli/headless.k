@@ -39,7 +39,7 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         return 1;
     }
     var client = acpclient::Client { disable_web_search: options.disable_web_search,
-        tool_options: options.tool_options, .. };
+        tool_options: options.tool_options, max_turns: options.max_turns, .. };
     defer acpclient::close(client);
     if !acpclient::open(client, identity, turn.directory, options.model, options.effort,
                         false, options.resume, options.continue_last, launch_mode(options), "", options.fork_session,
@@ -83,7 +83,8 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
                 write_stderr("Error: Cannot save local session metadata\n");
                 return 1;
             }
-            return output_code(finish(turn, options.output, client, result));
+            let code = output_code(finish(turn, options.output, client, result));
+            return if value::text(result, "stopReason") == "end_turn" { code } else { 1 };
         }
         if value::text(packet, "method") != "session/update" { continue; }
         let params = json::member(packet, "params");
@@ -250,9 +251,15 @@ fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, r
     let reason = value::text(result, "stopReason");
     let meta = json::member(result, "_meta");
     let usage = read_usage(json::member(meta, "usage"));
+    let limited = reason == "max_turn_requests";
     if reason != "end_turn" {
         write_stderr(str("Error: ", reason, "\n"));
-        return 1;
+        if !limited || output == .Plain { return 0; }
+        if output == .Messages { return message_result(turn, client, usage, true); }
+        if output == .Stream {
+            let sent = duplex::write_stream(str("{\"type\":\"max_turns_reached\",\"num_turns\":", usage.turns, "}\n"));
+            if sent != 0 { return sent; }
+        }
     }
     if output == .Plain { return duplex::write_stream("\n"); }
     if output == .Messages {
@@ -282,8 +289,8 @@ fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, r
     }
     if usage.incomplete { format(out, comma, "\"usage_is_incomplete\"", sep, "true"); }
     if usage.partial { format(out, comma, "\"cost_is_partial\"", sep, "true"); }
-    format(out, comma, "\"outcome\"", sep, "\"completed\"", comma, "\"terminalReason\"", sep,
-        "\"completed\"", if pretty { "\n}" } else { "}" });
+    format(out, comma, "\"outcome\"", sep, if limited { "\"failed\"" } else { "\"completed\"" },
+        comma, "\"terminalReason\"", sep, if limited { "\"max_turn_requests\"" } else { "\"completed\"" }, if pretty { "\n}" } else { "}" });
     out.push('\n');
     return duplex::write_stream(out);
 }
@@ -302,11 +309,22 @@ fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage) -
         "\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}},\"parent_tool_use_id\":null,\"session_id\":",
         session[..], ",\"uuid\":\"", identifier()[..], "\"}\n"));
     if written != 0 { return written; }
-    return duplex::write_stream(str("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"duration_ms\":",
+    return message_result(turn, client, usage, false);
+}
+
+fn message_result(turn: const Turn&, client: const acpclient::Client&, usage: Usage, limited: bool) -> i32 {
+    let session = value::quoted(client.session);
+    let text = value::quoted(turn.text);
+    let subtype = if limited { "\"error_max_turns\",\"is_error\":true,\"errors\":[\"Maximum turns reached\"]" }
+        else { "\"success\",\"is_error\":false" };
+    return duplex::write_stream(str("{\"type\":\"result\",\"subtype\":", subtype, ",\"duration_ms\":",
         (clock_ns() - turn.started) / 1000000, ",\"duration_api_ms\":0,\"num_turns\":", usage.turns,
-        ",\"result\":", text[..], ",\"stop_reason\":\"end_turn\",\"total_cost_usd\":0.0,\"usage\":{\"input_tokens\":",
+        ",\"result\":", text[..], ",\"stop_reason\":", if limited { "\"max_turn_requests\"" } else { "\"end_turn\"" },
+        ",\"total_cost_usd\":0.0,\"usage\":{\"input_tokens\":",
         usage.input, ",\"output_tokens\":", usage.output, ",\"cache_read_input_tokens\":", usage.cached,
         ",\"cache_creation_input_tokens\":", usage.written,
         ",\"server_tool_use\":{\"web_search_requests\":0}},\"modelUsage\":{},\"session_id\":",
-        session[..], ",\"uuid\":\"", identifier()[..], "\",\"outcome\":\"completed\",\"terminalReason\":\"completed\"}\n"));
+        session[..], ",\"uuid\":\"", identifier()[..], "\",\"outcome\":",
+        if limited { "\"failed\",\"terminalReason\":\"max_turn_requests\"" }
+        else { "\"completed\",\"terminalReason\":\"completed\"" }, "}\n"));
 }

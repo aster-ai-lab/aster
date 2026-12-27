@@ -186,6 +186,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         prior_tokens: s.usage.input + s.usage.output,
         sessions_dir: cat.sessions_dir, started_ms: s.start_ms, unattended: server.unattended,
         terminal: s.last_request.len > 0, english_ui: server.client.english_ui, reply_language: s.language,
+        max_turns: server.max_turns,
         max_tool_rounds: if server.unattended { 0 } else { cat.max_tool_rounds },
         continuation: server.unattended && server.continuation, engineering: s.engineering, session_grants: s.grants,
         effort: s.effort,

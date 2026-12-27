@@ -46,6 +46,7 @@ fn required_option(flag: const u8[:]) -> const u8[:] {
     if flag == "--unavailable-provider" { return "missing unavailable provider"; }
     if flag == "--provider-file" { return "missing provider file action"; }
     if flag == "--trust-workspace-mcp" { return "--trust-workspace-mcp requires an id prefix or `all`"; }
+    if flag == "--max-turns" { return "--max-turns requires a positive count"; }
     if flag == "--max-execution-ms" { return "--max-execution-ms requires a value"; }
     if flag == "--reasoning-effort" { return "--reasoning-effort requires a level"; }
     if flag == "--engineering-policy" { return "--engineering-policy requires a policy name"; }
@@ -124,7 +125,12 @@ fn main() {
         var val: u8[>..] = [];
         arg(i, val);
         i++;
-        if flag[..] == "--tools" || flag[..] == "--disallowed-tools" {
+        if flag[..] == "--max-turns" {
+            if server.max_turns != 0 { option_error("duplicate turn limit"); }
+            server.max_turns = agent::turn_limit(val);
+            if server.max_turns == 0 { option_error("invalid turn limit"); }
+        }
+        else if flag[..] == "--tools" || flag[..] == "--disallowed-tools" {
             let deny = flag[..] == "--disallowed-tools";
             if (!deny && server.tool_filter.allowed.len > 0) || !tools::select_tools(server.tool_filter, val, deny) {
                 option_error("invalid tool list");

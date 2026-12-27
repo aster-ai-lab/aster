@@ -167,6 +167,7 @@ root struct Server {
     sessions: Session[>..] = [],
     disable_web_search: bool = false,
     tool_filter: tools::ToolFilter = tools::ToolFilter { .. },
+    max_turns: i64 = 0,
     unattended: bool = false,
     requires_unattended: bool = false,
     continuation: bool = true,

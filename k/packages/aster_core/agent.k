@@ -501,14 +501,16 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
     var duplicate_tool: u8[..64] = "";
     var incomplete_recovery_tool: u8[..64] = "";
     var screen = desktop::State { .. };
-    while policy::remaining_budget(if run.unattended { 256 } else { 64 }, totals.calls) > 0 {
+    let ceiling: i64 = if run.unattended { 256 } else { 64 };
+    let limit = if run.max_turns > 0 { min(ceiling, run.max_turns) } else { ceiling };
+    while policy::remaining_budget(limit, totals.calls) > 0 {
         if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
         let updates = drain_controls(run, log, history);
         if updates < 0 { error.append(effects::UNAVAILABLE); return "error"; }
         if updates > 0 { stage = policy::INACTIVE; }
         if stage == policy::CLASSIFY {
             stage = policy::INACTIVE;
-            if policy::remaining_budget(64, totals.calls) > 1 && policy::tool_capacity(run.max_tool_rounds, log.tool_runs, 1) &&
+            if policy::remaining_budget(min(64, limit), totals.calls) > 1 && policy::tool_capacity(run.max_tool_rounds, log.tool_runs, 1) &&
                 pre_analysis::classify_read_only(run, question, totals) { stage = policy::SYNTHESIZE; }
             // Recheck cancellation, new instructions and the remaining call budget.
             continue;
@@ -557,7 +559,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
         if run.observe { post(Event { kind: MODEL_CLOSED, owner: run.owner, .. }); }
         let cancelled = sync::cancel_token_is_canceled(run.cancel);
         if policy::retry_limited(retried_limit, exhausted, cancelled, reply.terminal, reply.limited, reply.refused,
-            totals.last_status, policy::remaining_budget(if run.unattended { 256 } else { 64 }, totals.calls),
+            totals.last_status, policy::remaining_budget(limit, totals.calls),
             accepted, reply.calls.len, reply.calls.len == 1 && reply.calls[0].name[..] == "write",
             reply.text.len > 0, reply.thought.len > 0) {
             retried_limit = true;

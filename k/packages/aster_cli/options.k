@@ -4,6 +4,7 @@ import os;
 import path;
 import uuid;
 import aster_core.catalog;
+import aster_core.turn;
 import aster_acp_client;
 import .permission_mode;
 import .command_help;
@@ -26,6 +27,7 @@ root struct Options {
     force_login: bool = false,
     disable_web_search: bool = false,
     tool_options: acpclient::ToolOptions = acpclient::ToolOptions { .. },
+    max_turns: i64 = 0,
     fork_session: bool = false,
     session_id: u8[>..] = [],
     yolo: bool = false,
@@ -247,7 +249,7 @@ fn parse(options: Options&) -> i32 {
             flag == "--prompt-json" || flag == "--prompt-file";
         let named = flag == "--session-id" || flag == "-s";
         let selector = flag == "--tools" || flag == "--disallowed-tools";
-        if prompt || named || selector || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        if prompt || named || selector || flag == "--max-turns" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -269,6 +271,13 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if flag == "--max-turns" {
+                if options.max_turns != 0 { return conflict(label(flag), label(flag)); }
+                options.max_turns = agent::turn_limit(input);
+                if options.max_turns == 0 {
+                    write_stderr(str("error: expected a positive turn count for '--max-turns'", MORE));
+                    return 2;
+                }
             } else if selector {
                 let deny = flag == "--disallowed-tools";
                 var checked = tools::ToolFilter { .. };
@@ -327,6 +336,10 @@ fn parse(options: Options&) -> i32 {
         has_prompt = true;
     }
     if !options.single {
+        if options.max_turns != 0 {
+            write_stderr("Warning: --max-turns only applies to headless mode and will be ignored.\n");
+            options.max_turns = 0;
+        }
         if options.tool_options.only.len > 0 {
             write_stderr("Warning: --tools only applies to headless mode and will be ignored.\n");
             options.tool_options.only.clear();
@@ -364,6 +377,7 @@ const MORE = "\n\nFor more information, try '--help'.\n";
 fn label(flag: const u8[:]) -> const u8[:] {
     if flag == "--model" || flag == "-m" { return "--model <MODEL>"; }
     if flag == "--session-id" || flag == "-s" { return "--session-id <SESSION_ID>"; }
+    if flag == "--max-turns" { return "--max-turns <N>"; }
     if flag == "--tools" { return "--tools <TOOLS>"; }
     if flag == "--disallowed-tools" { return "--disallowed-tools <TOOLS>"; }
     if flag == "--permission-mode" { return "--permission-mode <MODE>"; }

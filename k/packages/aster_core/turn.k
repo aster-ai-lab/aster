@@ -123,6 +123,14 @@ struct InlineSkill {
     document: u8[],
 }
 
+fn turn_limit(value: const u8[:]) -> i64 {
+    if value.len == 0 { return 0; }
+    for c in value { if !ascii::is_digit(c) { return 0; } }
+    let count, ok = parse_uint(value);
+    if !ok || count == 0 || count > 4294967295 { return 0; }
+    return count as! i64;
+}
+
 struct Run {
     owner: i64,
     observe: bool = false,
@@ -153,6 +161,7 @@ struct Run {
     english_ui: bool = false,
     reply_language: u8[..32] = "",
     max_tool_rounds: i64 = 0,
+    max_turns: i64 = 0,
     continuation: bool = false,
     deferred_goal: bool = false,
     unreconciled: bool = false,

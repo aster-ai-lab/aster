@@ -45,6 +45,38 @@ class Permissions(unittest.TestCase):
             with self.subTest(options=options):
                 self.headless("bypassPermissions", "BlockedProbe", "BlockedOK", options=options)
 
+    def test_max_turns_stops_before_a_second_model_call_and_reports_the_limit(self):
+        for output in ("plain", "json", "streaming-json", "streaming-messages-json"):
+            with self.subTest(output=output), profile(self.pair, "mode", 1) as (server, env):
+                result = subprocess.run([self.cli, "--max-turns=1", "-p", "ReadProbe", "--output-format", output],
+                                        env=env, cwd=server.work, capture_output=True,
+                                        stdin=subprocess.DEVNULL, timeout=60)
+                self.assertEqual((result.returncode, server.errors), (1, []), result.stderr[:200])
+                self.assertEqual([item["role"] for item in server.requests], ["user"])
+                self.assertIn(b"max_turn_requests", result.stderr)
+                self.assertNotIn(b"Cannot write to stdout", result.stderr)
+                if output == "plain":
+                    self.assertNotIn(b"SignalReady42", result.stdout)
+                    continue
+                if output == "json":
+                    last = json.loads(result.stdout)
+                else:
+                    events = [json.loads(line) for line in result.stdout.splitlines()]
+                    last = events[-1]
+                    if output == "streaming-messages-json":
+                        self.assertTrue(last["is_error"])
+                        self.assertEqual((last["type"], last["subtype"]), ("result", "error_max_turns"))
+                        self.assertTrue(last["errors"])
+                    else:
+                        self.assertEqual(last["type"], "end")
+                        self.assertIn("max_turns_reached", [e["type"] for e in events[:-1]])
+                self.assertEqual(last.get("stopReason", last.get("stop_reason")), "max_turn_requests")
+                self.assertEqual(last["num_turns"], 1)
+                self.assertNotEqual(last["outcome"], "completed")
+
+    def test_second_turn_can_finish_at_the_configured_boundary(self):
+        self.headless("default", "ReadProbe", "SignalReady42", options=("--max-turns", "2"))
+
     def test_mode_and_files_agree(self):
         for mode in ("default", "acceptEdits", "dontAsk", "auto", "bypassPermissions"):
             with self.subTest(mode=mode):

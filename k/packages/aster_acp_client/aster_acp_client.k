@@ -41,6 +41,7 @@ struct ToolOptions {
 
 root struct Client {
     tool_options: ToolOptions = ToolOptions { .. },
+    max_turns: i64 = 0,
     disable_web_search: bool = false,
     startup_fork: bool = false,
     io: duplex::Endpoint = duplex::Endpoint { .. },
@@ -217,6 +218,10 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
     var argv = str(executable[..], "\0--cwd\0", work[..], "\0");
     if interactive && !external && !bind_selection(argv, client.selection) {
         return fail(client, "Invalid launcher plugin store or selection");
+    }
+    if client.max_turns > 0 {
+        if external { return fail(client, "Turn limits require the paired Aster agent"); }
+        format(argv, "--max-turns\0", client.max_turns, "\0");
     }
     let selection = client.tool_options;
     if external && (selection.only.len > 0 || selection.excluded.len > 0 ||

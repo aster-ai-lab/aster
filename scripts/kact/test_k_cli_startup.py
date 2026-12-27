@@ -75,6 +75,16 @@ class Startup(unittest.TestCase):
         self.assertIn(b"--disallowed-tools only applies to headless mode", result.stderr)
         self.assertFalse(self.model.requests)
 
+    def test_max_turns_is_positive_bounded_and_headless_only(self):
+        for value in ("", "0", "-1", "+1", "1s", "1.0", "4294967296"):
+            with self.subTest(value=value):
+                self.cli("--max-turns=" + value, "-p", "not reached", status=2)
+        self.cli("--max-turns", "1", "--max-turns", "2", "-p", "not reached", status=2)
+        self.assertIn(b"--max-turns", self.cli("--max-turns=1").stderr)
+        self.assertFalse(self.model.requests)
+        self.cli("--max-turns", "1", "-p", "one direct response")
+        self.assertEqual(len([req for req in self.model.requests if req.get("stream")]), 1)
+
     def test_bad_tool_selectors_stop_before_the_prompt(self):
         for spec in ("Agent(", "Agent()", "read,,ls", "Agent(explore,)", "write\nread", "Agent(x)tail"):
             with self.subTest(spec=spec):
