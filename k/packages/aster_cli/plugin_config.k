@@ -20,18 +20,24 @@ fn parse(source: const u8[:], doc: toml::Doc&) -> i64 {
     if source.len > LIMIT || !unicode::valid_utf8(source) { return -1; }
     if find(source, "[[") < 0 { return if toml::parse(source, doc) { 0 } else { -1 }; }
     var count = 0;
+    var restrictions = 0;
     var normalized: u8[>..] = [];
     for line in split(source, '\n') {
         let row = trim(line);
         if !starts_with(row, "[[") { format(normalized, line, "\n"); continue; }
         var key: u8[>..] = [];
         var at = 2;
-        if !toml::parse_key_path(row, at, key) || key[..] != "marketplace.sources" ||
+        if !toml::parse_key_path(row, at, key) ||
            !starts_with(row[at..], "]]") { return -1; }
         let tail = trim(row[at+2..]);
         if tail.len > 0 && tail[0] != '#' { return -1; }
-        format(normalized, "[marketplace.sources.", count, "]\n");
-        count++;
+        if key[..] == "marketplace.sources" {
+            format(normalized, "[marketplace.sources.", count, "]\n");
+            count++;
+        } else if key[..] == "strict_known_marketplaces" || key[..] == "strictKnownMarketplaces" {
+            format(normalized, "[", key[..], ".", restrictions, "]\n");
+            restrictions++;
+        } else { return -1; }
     }
     return if toml::parse(normalized, doc) { count } else { -1 };
 }
@@ -193,7 +199,13 @@ fn drop_market(raw: const u8[:], name: const u8[:], location: const u8[:], out: 
         let line = raw[start..end];
         start = end;
         let body = trim(line);
-        if starts_with(body, "[[") { row++; skip = row == index; }
+        if starts_with(body, "[[") {
+            var key: u8[>..] = [];
+            var at = 2;
+            if !toml::parse_key_path(body, at, key) { return false; }
+            if key[..] == "marketplace.sources" { row++; skip = row == index; }
+            else { skip = false; }
+        }
         else if starts_with(body, "[") { skip = false; }
         if !skip || starts_with(body, "#") || body.len == 0 { out.append(line); }
     }

@@ -80,6 +80,10 @@ fn run(start: i32) -> i32 {
     if cmd.path == "aster plugin marketplace add" { return add_source(cmdargs::get(args, "url"), cmdargs::has(args, "force")); }
     if cmd.path == "aster plugin marketplace remove" { return drop_source(cmdargs::get(args, "source")); }
     if cmd.path == "aster plugin marketplace update" { return sync_sources(cmdargs::get(args, "name")); }
+    if cmd.name == "tag" {
+        return plugingit::tag(cmdargs::get(args, "path", "."), cmdargs::has(args, "push"),
+            cmdargs::has(args, "force"), cmdargs::has(args, "dry_run"));
+    }
     if cmd.name == "validate" {
         var summary: u8[>..] = [];
         return manifest(summary, cmdargs::get(args, "path", "."), true);
@@ -110,8 +114,10 @@ fn run(start: i32) -> i32 {
         if error.len > 0 || !registry(index, rows) { return cmdout::fail("Invalid plugin registry"); }
     }
     if cmd.name == "install" {
-        if valid_name(src) || (contains(src, '@') && !contains(src, '/')) { return from_catalog(file, rows, src); }
-        if !pluginmarket::allowed(home, src, false) { return cmdout::fail("Plugin source blocked by marketplace policy"); }
+        let label, _, qualified = split_once(src, '@');
+        if valid_name(src) || (qualified && valid_name(label) && !starts_with(src, "git@")) {
+            return from_catalog(file, rows, src);
+        }
         return install(file, rows, src);
     }
     if cmd.path == "aster plugin update" { return update(file, rows, name); }

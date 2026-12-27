@@ -2,6 +2,7 @@
 // entry and records the canonical source and selected plugin directory.
 namespace plugincmd;
 import std;
+import crypto;
 import os;
 import path;
 import json;
@@ -89,7 +90,10 @@ fn catalog(folder: const u8[:], label: u8[>..]&, entries: u8[>..]&) -> bool {
 fn matches(spec: json::Node?, query: const u8[:]) -> bool {
     let url = pluginmarket::location(spec);
     if query == value::text(spec, "name") || query == url { return true; }
-    if value::text(spec, "kind") == "git" { return false; }
+    if value::text(spec, "kind") == "git" {
+        var git = plugingit::Source { .. };
+        return plugingit::parse(query, git) && pluginmarket::identity(url)[..] == pluginmarket::identity(git.url)[..];
+    }
     var path: u8[>..] = [];
     return realpath(query, path) && path[..] == url;
 }
@@ -104,13 +108,18 @@ fn add_source(source: const u8[:], force: bool) -> i32 {
     var url: u8[>..] = [];
     var name: u8[>..] = [];
     var entries: u8[>..] = [];
-    if source.len == 0 || !realpath(source, url) || stat_kind(url, false) != 2 {
-        return cmdout::fail("Marketplace directory not found");
+    var git = plugingit::Source { .. };
+    let remote = !realpath(source, url) || stat_kind(url, false) != 2;
+    if remote {
+        if !plugingit::parse(source, git) || git.reference.len > 0 || git.subdir.len > 0 {
+            return cmdout::fail("Invalid marketplace URL or missing directory");
+        }
+        url = str(git.url[..]);
     }
-    if !pluginmarket::allowed(home, url, false) { return cmdout::fail("Marketplace source blocked by policy"); }
-    if !catalog(url, name, entries) { return cmdout::fail("Invalid marketplace manifest"); }
+    if !pluginmarket::allowed(home, url, remote) { return cmdout::fail("Marketplace source blocked by policy"); }
+    if !remote && !catalog(url, name, entries) { return cmdout::fail("Invalid marketplace manifest"); }
     name.clear();
-    name.append(path::base(url));
+    name.append(path::base(if remote && ends_with(url, ".git") { url[..url.len-4] } else { url[..] }));
     if !clean_label(name) { return cmdout::fail("Invalid marketplace name"); }
     let lock = pluginprefs::acquire(home);
     if lock == 0 { return cmdout::fail("Cannot lock user configuration"); }
@@ -122,24 +131,86 @@ fn add_source(source: const u8[:], force: bool) -> i32 {
     if error.len > 0 || !value::is_array(items) { return cmdout::fail("Invalid marketplace configuration"); }
     guard items else { return 1; }
     json::each(items) { item =>
-        if value::text(item, "name") == name[..] || pluginmarket::location(item) == url[..] {
+        if value::text(item, "name") == name[..] || matches(item, url) {
             return cmdout::fail("Marketplace source already configured");
         }
     }
     var raw: u8[>..] = [];
     var updated: u8[>..] = [];
-    if !user_config(home, raw) || !pluginprefs::add_market(raw, name, url, false, updated) ||
+    if remote && !force && !plugingit::probe(url) {
+        return cmdout::fail("Cannot reach Git marketplace. Use --force to skip the reachability check.");
+    }
+    if !user_config(home, raw) || !pluginprefs::add_market(raw, name, url, remote, updated) ||
        !pluginprefs::save_market(home, raw, updated) { return cmdout::fail("Failed to write marketplace configuration"); }
     print("Added marketplace: ", name[..]);
     return 0;
 }
 
-fn read_catalog(item: json::Node?, entries: u8[>..]&) -> bool {
+fn cache_path(item: json::Node?) -> u8[>..] {
+    let url = pluginmarket::location(item);
+    if value::text(item, "kind") != "git" { return str(url); }
+    let branch = value::text(json::member(item, "source"), "branch");
+    var hash: u8[>..] = [];
+    crypto::sha256_hex(str(url, "\n", branch), hash);
+    return config::join_path(config::join_path(store::product_home(), "marketplace-cache"), hash);
+}
+
+fn cached_revision(item: json::Node?) -> u8[>..] {
+    var raw: u8[>..] = [];
+    if value::text(item, "kind") != "git" ||
+       !store::read_bounded(config::join_path(cache_path(item), "commit"), 64, raw) || !plugingit::pinned(raw) { return []; }
+    return raw;
+}
+
+fn update_cache(item: json::Node?, cache: const u8[:]) -> bool {
+    let url = pluginmarket::location(item);
+    var src = plugingit::Source { .. };
+    if !plugingit::parse(url, src) || src.url[..] != url { return false; }
+    let branch = value::text(json::member(item, "source"), "branch");
+    if branch.len > 0 && !plugingit::valid_ref(branch) { return false; }
+    src.reference.append(branch);
+    let parent = path::dir(cache);
+    if !store::private_dir(parent) { return false; }
+    let stage = staging(parent);
+    if !make_dir(stage) { return false; }
+    defer { if stat_kind(stage, false) == 2 { os::remove_dir_all(stage); } }
+    let tree = config::join_path(stage, "files");
+    var commit: u8[>..] = [];
+    var name: u8[>..] = [];
+    var entries: u8[>..] = [];
+    if !plugingit::fetch(src, tree, commit) || !catalog(tree, name, entries) ||
+       !store::write_private(config::join_path(stage, "commit"), commit) { return false; }
+    let old = staging(parent);
+    let exists = stat_kind(cache, false) != 0;
+    if exists && (stat_kind(cache, false) != 2 || !rename_file(cache, old)) { return false; }
+    if !rename_file(stage, cache) {
+        if exists { rename_file(old, cache); }
+        return false;
+    }
+    if exists { os::remove_dir_all(old); }
+    return true;
+}
+
+fn catalog_folder(item: json::Node?) -> u8[>..] {
+    let dir = cache_path(item);
+    if value::text(item, "kind") == "git" { return config::join_path(dir, "files"); }
+    return str(dir[..]);
+}
+
+fn read_catalog(item: json::Node?, entries: u8[>..]&, refresh: bool = false, install: bool = false) -> bool {
     let source = pluginmarket::location(item);
-    if value::text(item, "kind") != "local" || !pluginmarket::allowed(store::product_home(), source, false) { return false; }
+    let remote = value::text(item, "kind") == "git";
+    if !pluginmarket::allowed(store::product_home(), source, remote) { return false; }
+    if remote {
+        let cache = cache_path(item);
+        if !refresh && !install && stat_kind(cache, false) == 0 { entries.append("[]"); return true; }
+        if (refresh || stat_kind(cache, false) == 0) && !update_cache(item, cache) { return false; }
+        if cached_revision(item).len == 0 { return false; }
+    }
+    let folder = catalog_folder(item);
     var label: u8[>..] = [];
     var directory: u8[>..] = [];
-    return realpath(source, directory) && directory[..] == source && catalog(directory, label, entries);
+    return realpath(folder, directory) && directory[..] == folder[..] && catalog(directory, label, entries);
 }
 
 fn sync_sources(query: const u8[:]) -> i32 {
@@ -154,7 +225,7 @@ fn sync_sources(query: const u8[:]) -> i32 {
     json::each(items) { item =>
         if query.len == 0 || matches(item, query) {
             var entries: u8[>..] = [];
-            if !read_catalog(item, entries) { failed++; }
+            if !read_catalog(item, entries, true) { failed++; }
             count++;
         }
     }
@@ -211,7 +282,7 @@ fn inventory(out: u8[>..]&, folder: const u8[:], sub: const u8[:], name: const u
 
 fn offers(out: u8[>..]&, rows: const Repo[:], item: json::Node?, query: const u8[:]) -> bool {
     var catalog_data: u8[>..] = [];
-    if !read_catalog(item, catalog_data) { return false; }
+    if !read_catalog(item, catalog_data, false, query.len > 0) { return false; }
     var nodes: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let entries, error = json::parse(catalog_data, nodes, strings);
@@ -231,7 +302,7 @@ fn offers(out: u8[>..]&, rows: const Repo[:], item: json::Node?, query: const u8
             format(out, "{\"name\":", value::quoted(name)[..], ",\"marketplace\":", value::quoted(value::text(item, "name"))[..]);
             if query.len == 0 {
                 out.append(",\"status\":\"available\"");
-                inventory(out, pluginmarket::location(item), value::text(entry, "subdir"), name);
+                inventory(out, catalog_folder(item), value::text(entry, "subdir"), name);
                 for key in ["version", "description"] {
                     format(out, ",\"", key, "\":");
                     let text, found = json::as_string(json::member(entry, key));
@@ -239,7 +310,8 @@ fn offers(out: u8[>..]&, rows: const Repo[:], item: json::Node?, query: const u8
                     else { out.append("null"); }
                 }
             } else {
-                format(out, ",\"source\":", value::quoted(pluginmarket::location(item))[..], ",\"entry\":");
+                format(out, ",\"source\":", value::quoted(pluginmarket::location(item))[..],
+                    ",\"commit\":", value::quoted(cached_revision(item))[..], ",\"entry\":");
                 value::write(out, entry);
             }
             out.push('}');
@@ -285,9 +357,23 @@ fn from_catalog(file: const u8[:], rows: const Repo[:], src: const u8[:]) -> i32
     var refs: json::Node[>..] = [];
     var labels: u8[>..] = [];
     let market, err = json::parse(provenance, refs, labels);
-    if err.len > 0 || sub.len == 0 { return cmdout::fail("Invalid local marketplace source"); }
+    if err.len > 0 { return cmdout::fail("Invalid marketplace source"); }
+    let url = value::text(entry, "url");
+    let sha = value::text(entry, "sha");
+    let revision = value::text(offer, "commit");
+    if sha.len > 0 && !plugingit::pinned(sha) { return cmdout::fail("Invalid marketplace commit SHA"); }
+    if url.len > 0 {
+        return snapshot(file, rows, repo_key(url, ""), null, url, "", market, name, true, sha);
+    }
+    if sub.len == 0 { return cmdout::fail("Invalid local marketplace source"); }
+    if revision.len > 0 {
+        if (sha.len > 0 && sha != revision) || (plugingit::require_sha(store::product_home()) && sha.len == 0) {
+            return cmdout::fail("Marketplace plugin does not match a pinned commit");
+        }
+        return snapshot(file, rows, repo_key(location, sub), null, location, sub, market, name, true, revision);
+    }
     let path = config::join_path(location, sub);
-    return local_snapshot(file, rows, repo_key(location, sub), null, path, "", market, name);
+    return snapshot(file, rows, repo_key(location, sub), null, path, "", market, name);
 }
 
 fn uninstall_source(file: const u8[:], location: const u8[:]) -> bool {

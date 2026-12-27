@@ -11,7 +11,8 @@ import aster_os;
 import aster_json;
 import aster_core.config_paths;
 import aster_core.store_files;
-import .plugin_registry;
+import .plugin_git;
+import .plugin_market;
 import .command_output;
 import .persistence;
 
@@ -239,8 +240,9 @@ fn publish_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], ol
     return true;
 }
 
-fn local_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old: json::Node?,
-                  source_path: const u8[:], subdir: const u8[:], market: json::Node? = null, expected: const u8[:] = "") -> i32 {
+fn snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old: json::Node?,
+                  source_path: const u8[:], subdir: const u8[:], market: json::Node? = null, expected: const u8[:] = "",
+                  remote: bool = false, revision: const u8[:] = "") -> i32 {
     let target = destination(file, key, old);
     if target.len == 0 || !safe_subdir(subdir) || within(target, source_path) || within(source_path, path::dir(target)) {
         return cmdout::fail("Invalid plugin installation path");
@@ -248,9 +250,23 @@ fn local_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old:
     let stage = staging(path::dir(target));
     if stat_kind(stage, false) != 0 { return cmdout::fail("Cannot prepare plugin directory"); }
     defer { if stat_kind(stage, false) == 2 { os::remove_dir_all(stage); } }
-    if !copy_snapshot(source_path, stage) { return cmdout::fail("Failed to copy the local plugin"); }
+    var commit: u8[>..] = [];
+    if remote {
+        var src = plugingit::Source { .. };
+        if !plugingit::parse(source_path, src) || src.url[..] != source_path ||
+           (revision.len > 0 && !plugingit::valid_ref(revision)) ||
+           !pluginmarket::allowed(store::product_home(), source_path, true) {
+            return cmdout::fail("Invalid Git plugin source or source blocked by policy");
+        }
+        if plugingit::require_sha(store::product_home()) && !plugingit::pinned(revision) {
+            return cmdout::fail("Marketplace policy requires a full commit SHA");
+        }
+        src.reference.append(revision);
+        if !plugingit::fetch(src, stage, commit) { return cmdout::fail("Could not fetch or verify plugin revision"); }
+    } else if !copy_snapshot(source_path, stage) { return cmdout::fail("Failed to copy the local plugin"); }
     var plugins: u8[>..] = [];
-    let leaf = if expected.len > 0 { expected } else if subdir.len == 0 { path::base(source_path) } else { path::base(subdir) };
+    let base = if remote && ends_with(source_path, ".git") { source_path[..source_path.len-4] } else { source_path };
+    let leaf = if expected.len > 0 { expected } else if subdir.len == 0 { path::base(base) } else { path::base(subdir) };
     if !discover(stage, subdir, leaf, plugins) { return cmdout::fail("No valid plugins found in source"); }
     if expected.len > 0 {
         var nodes: json::Node[>..] = [];
@@ -267,8 +283,11 @@ fn local_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old:
     }
     let now = projection::stamp();
     let created = if old { value::text(old, "installed_at") } else { now[..] };
-    var wire = str("{\"path\":", value::quoted(target)[..], ",\"kind\":{\"type\":\"Local\",\"source_path\":",
-        value::quoted(source_path)[..]);
+    var wire = str("{\"path\":", value::quoted(target)[..], ",\"kind\":{");
+    if remote {
+        format(wire, "\"type\":\"Git\",\"url\":", value::quoted(source_path)[..], ",\"commit\":", value::quoted(commit)[..]);
+        if revision.len > 0 { format(wire, ",\"git_ref\":", value::quoted(revision)[..]); }
+    } else { format(wire, "\"type\":\"Local\",\"source_path\":", value::quoted(source_path)[..]); }
     if subdir.len > 0 { format(wire, ",\"subdir\":", value::quoted(subdir)[..]); }
     format(wire, "},\"plugins\":", plugins[..], ",\"installed_at\":", value::quoted(created)[..],
         ",\"updated_at\":", value::quoted(now)[..]);
@@ -284,8 +303,14 @@ fn local_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old:
 fn install(file: const u8[:], rows: const Repo[:], src: const u8[:]) -> i32 {
     let base, part, _ = split_once(src, '#');
     var resolved: u8[>..] = [];
-    if base.len == 0 || !safe_subdir(part) || !realpath(base, resolved) || stat_kind(resolved, false) != 2 {
-        return cmdout::fail("Cannot locate plugin source");
+    if base.len == 0 || !safe_subdir(part) { return cmdout::fail("Invalid plugin source"); }
+    var spec = plugingit::Source { .. };
+    let remote = !realpath(base, resolved) || stat_kind(resolved, false) != 2;
+    if remote {
+        if !plugingit::parse(src, spec) { return cmdout::fail("Cannot locate plugin source"); }
+        resolved = str(spec.url[..]);
+    } else if !pluginmarket::allowed(store::product_home(), resolved, false) {
+        return cmdout::fail("Plugin source blocked by marketplace policy");
     }
     for repo in rows {
         let kind = json::member(repo.item, "kind");
@@ -294,17 +319,21 @@ fn install(file: const u8[:], rows: const Repo[:], src: const u8[:]) -> i32 {
         }
     }
     let key = repo_key(resolved, part);
-    return local_snapshot(file, rows, key, null, resolved, part);
+    return snapshot(file, rows, key, null, resolved, part, null, "", remote, spec.reference);
 }
 
 fn refresh(file: const u8[:], rows: const Repo[:], repo: Repo) -> i32 {
     let kind = json::member(repo.item, "kind");
     var path: u8[>..] = [];
     let src = source(repo.item);
-    if value::text(kind, "type") != "Local" || !realpath(src, path) || src != path[..] {
+    if value::text(kind, "type") == "Git" {
+        return snapshot(file, rows, repo.key, repo.item, src, value::text(kind, "subdir"),
+            json::member(repo.item, "marketplace"), "", true, value::text(kind, "git_ref"));
+    }
+    if !pluginmarket::allowed(store::product_home(), src, false) || !realpath(src, path) || src != path[..] {
         return cmdout::fail(str("Plugin source unavailable for ", repo.key));
     }
-    return local_snapshot(file, rows, repo.key, repo.item, path, value::text(kind, "subdir"),
+    return snapshot(file, rows, repo.key, repo.item, path, value::text(kind, "subdir"),
         json::member(repo.item, "marketplace"));
 }
 

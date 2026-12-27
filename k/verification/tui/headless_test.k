@@ -120,3 +120,16 @@ fn test_plugin_sources_remain_in_the_selected_repository() {
     assert(!plugincmd::within("/apps/ab", "/apps/a"));
     assert(plugincmd::within("/apps/a/b", "/apps/a"));
 }
+
+fn test_plugin_git_sources_restrict_protocols_refs_and_selectors() {
+    var source = plugingit::Source { .. };
+    assert(plugingit::parse("org/repo@v1#plugins/one", source));
+    assert(source.url[..] == "https://github.com/org/repo.git" && source.reference[..] == "v1");
+    assert(source.subdir[..] == "plugins/one");
+    assert(plugingit::pinned("0123456789abcdef0123456789abcdef01234567"));
+    for input in ["file:///tmp", "-u/tool", "a/b@-x", "a/b@refs/../main", "a/b#../outside", "user/repo@",
+                  "git@host:repo#../file", "https://user:pass@example.org/one", "a/b#"] {
+        var invalid = plugingit::Source { .. };
+        assert(!plugingit::parse(input, invalid));
+    }
+}

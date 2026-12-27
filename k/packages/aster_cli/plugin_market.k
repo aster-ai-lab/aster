@@ -7,6 +7,7 @@ import aster_json;
 import aster_core.config_paths;
 import aster_core.store_files;
 import .plugin_config;
+import .plugin_git;
 
 root struct Sources {
     wire: u8[>..] = [],
@@ -102,7 +103,43 @@ fn location(source: json::Node?) -> const u8[:] {
     return value::text(json::member(source, "source"), if value::text(source, "kind") == "git" { "url" } else { "path" });
 }
 
-// A binding strict source list never admits arbitrary local directories.
+// Compare only the scheme and host case-insensitively. Path case is significant.
+fn identity(url: const u8[:]) -> u8[>..] {
+    let input = if ends_with(url, ".git") { url[..url.len-4] } else { url };
+    var out = str(input);
+    let protocol = find(input, "://");
+    let start = if protocol < 0 { 0 } else { protocol + 3 };
+    let end = find(input[start..], if protocol < 0 { ":" } else { "/" });
+    if end > 0 { to_lower(out[..start+end]); }
+    return out;
+}
+
+fn listed(doc: toml::Doc&, key: const u8[:], url: const u8[:], remote: bool) -> bool {
+    if toml::has(doc, key) { return false; }
+    let prefix = str(key, ".");
+    var active = false;
+    for item in doc.entries {
+        let name = doc.key_buf[item.key_start..item.key_start + item.key_len];
+        if starts_with(name, prefix) { active = true; break; }
+    }
+    if !active { return true; }
+    if !remote { return false; }
+    let target = identity(url);
+    for i in doc.entries.len {
+        let group = str(prefix[..], i, ".");
+        var kind: u8[>..] = [];
+        var location: u8[>..] = [];
+        if !toml::get_str(doc, str(group[..], "source"), kind) { continue; }
+        if kind[..] == "github" && toml::get_str(doc, str(group[..], "repo"), location) {
+            var src = plugingit::Source { .. };
+            if plugingit::parse(location, src) && starts_with(src.url, "https://github.com/") &&
+               identity(src.url)[..] == target[..] { return true; }
+        } else if kind[..] == "git" && toml::get_str(doc, str(group[..], "url"), location) &&
+                  identity(location)[..] == target[..] { return true; }
+    }
+    return false;
+}
+
 fn allowed(home: const u8[:], url: const u8[:], remote: bool) -> bool {
     if url.len == 0 || contains(url, 0) { return false; }
     for root in [home, "/etc/aster", "/etc/grok"] {
@@ -112,14 +149,9 @@ fn allowed(home: const u8[:], url: const u8[:], remote: bool) -> bool {
             if stat_kind(file, false) == 0 { continue; }
             var raw: u8[>..] = [];
             var doc = toml::Doc { .. };
-            if !store::read_bounded(file, pluginprefs::LIMIT, raw) || pluginprefs::parse(raw, doc) < 0 { return false; }
-            for item in doc.entries {
-                let key = doc.key_buf[item.key_start..item.key_start + item.key_len];
-                if key == "strict_known_marketplaces" || key == "strictKnownMarketplaces" ||
-                   starts_with(key, "strict_known_marketplaces.") || starts_with(key, "strictKnownMarketplaces.") {
-                    return false;
-                }
-            }
+            if !store::read_bounded(file, pluginprefs::LIMIT, raw) || pluginprefs::parse(raw, doc) < 0 ||
+               !listed(doc, "strict_known_marketplaces", url, remote) ||
+               !listed(doc, "strictKnownMarketplaces", url, remote) { return false; }
         }
     }
     return true;
