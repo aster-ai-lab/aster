@@ -13,6 +13,9 @@ import aster_os.winargv;
 import aster_cli.tool_version;
 import aster_cli.tool_record;
 import aster_cli.tool_upgrade;
+import aster_cli.update_command;
+import aster_cli.update_install;
+import aster_core.config_paths;
 import aster_os.active_paths;
 import aster_os;
 import aster_cli.leader_command;
@@ -206,5 +209,37 @@ fn test_upgrade_preserves_precision_and_process_paths_stop_at_the_argument_count
         found.clear();
         activepaths::collect("/aster-tools-check", "/aster-tools-check-other/uv", found);
         assert(found.len == 0);
+    }
+}
+
+fn test_update_rolls_back_all_promoted_files_when_the_last_rename_fails() {
+    var root: u8[>..] = [];
+    assert(os::create_temp_dir("aster-update-", root));
+    defer { os::remove_dir_all(root); }
+    var pkg = pairinstall::Package { .. };
+    pkg.stage = config::join_path(root, "stage");
+    assert(make_dir(config::join_path(root, "embedding")) && make_dir_all(config::join_path(pkg.stage, "embedding")));
+    for i in pairinstall::DEPLOY {
+        let name = pairinstall::member(i, false);
+        assert(write_file(config::join_path(root, name), str("installed-", i)));
+        if i < 4 { assert(write_file(config::join_path(pkg.stage, name), str("new-", i))); }
+    }
+    var keep = false;
+    assert(!pairinstall::promote(pkg, root, keep) && !keep);
+    for i in pairinstall::DEPLOY {
+        var raw: u8[>..] = [];
+        assert(read_file(config::join_path(root, pairinstall::member(i, false)), raw));
+        assert(raw[..] == str("installed-", i)[..]);
+    }
+}
+
+fn test_update_order_and_unsigned_component_bounds() {
+    var current = pairupdate::Version { .. };
+    var candidate = pairupdate::Version { .. };
+    assert(pairupdate::version("1.9.99", current) && pairupdate::version("1.10.0", candidate));
+    assert(pairupdate::newer(candidate, current) && !pairupdate::newer(current, candidate));
+    assert(!pairupdate::newer(current, current));
+    for invalid in ["0", "1.2", "1.2.3.4", "1.2.3.", "a.1.0", "4294967296.0.0", "-1.1.1"] {
+        assert(!pairupdate::version(invalid, candidate));
     }
 }
