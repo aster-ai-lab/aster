@@ -64,7 +64,13 @@ QUERIES = {"history": "Messages:", "mcps": "No MCP servers connected.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
 BRANCHES = ("fork", "rewind", "undo")
-OPERATIONS = (*BRANCHES, "delete", "reconcile", "compact", "btw", "recap", "summarize")
+RESOURCES = {
+    "skills": ("Skill catalog", "self-awareness", "built-in"),
+    "workflows": ("Installed workflows", "self-awareness", "built-in"),
+    **dict.fromkeys(("plugins", "plugin"), ("Managed plugins", "No plugins in this session.")),
+    "hooks": ("Session hooks", "No hooks in this session."),
+}
+OPERATIONS = (*RESOURCES, *BRANCHES, "delete", "reconcile", "compact", "btw", "recap", "summarize")
 MODES = {"auto": "Auto", "yolo": "YOLO", "plan": "Plan"}
 MODEL_TEXT = {"model": "/model mock/alt low", "m": "/m mock/alt low", "effort": "/effort high"}
 SETTINGS = (*MODES, *MODEL_TEXT)
@@ -259,6 +265,11 @@ def exercise(name, io, row):
         command("/tasks", FRAME, visible=(b"No background tasks.", b"Add a follow-up"))
         command("/find No background", FRAME, visible=(b"search: No background", b"1/1", b"No background tasks."))
         io(b"\x1b", FRAME, visible=(b"Ctrl+c:exit",))
+    elif name in RESOURCES:
+        command(agent_text(name), FRAME, visible=(b"Esc close", *(m.encode() for m in RESOURCES[name])))
+        io(b"\x1b", FRAME, visible=(b"Type a message",))
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "resource view did not restore terminal")
     elif name in OPERATIONS:
         if name in SIDE:
             if name != "btw":

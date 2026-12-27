@@ -3,7 +3,7 @@ import std;
 import json;
 import aster_json;
 
-enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix }
+enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix, Skills, Workflows, Plugins, Hooks }
 const OP_RESULT = 8;
 const OP_ERROR = 9;
 
@@ -18,6 +18,7 @@ fn side(kind: Operation) -> bool {
 }
 
 fn accepted(kind: Operation, result: json::Node?, session: const u8[:]) -> bool {
+    if topic(kind).len > 0 { return resource_result(kind, result, session); }
     if kind == .Delete { return value::fields(result, " success ") && value::flag(result, "success"); }
     if kind == .Compact || kind == .Snapshot { return value::fields(result, " "); }
     if side(kind) {
@@ -44,7 +45,10 @@ fn accepted(kind: Operation, result: json::Node?, session: const u8[:]) -> bool 
 
 fn operation_params(kind: Operation, session: const u8[:], arg: const u8[:]) -> u8[>..] {
     var params = str("{\"sessionId\":", value::quoted(session)[..]);
-    if kind == .Compact {
+    if topic(kind).len > 0 {
+        if arg.len > 0 { return str(""); }
+        format(params, ",\"schema\":\"", RESOURCE_SCHEMA, "\",\"topic\":\"", topic(kind), "\"");
+    } else if kind == .Compact {
         if arg.len > 16384 { return str(""); }
         format(params, ",\"mode\":\"llm\",\"userContext\":", value::quoted(arg)[..]);
     } else if kind == .Snapshot { params.append(",\"mode\":\"deterministic_snapshot\""); }
@@ -56,4 +60,39 @@ fn operation_params(kind: Operation, session: const u8[:], arg: const u8[:]) -> 
     } else if kind != .Delete && kind != .Reconcile { return str(""); }
     params.push('}');
     return params;
+}
+
+const RESOURCE_SCHEMA = "aster.acp.session-resources.v1";
+
+fn topic(kind: Operation) -> const u8[:] {
+    if kind == .Skills { return "skills"; }
+    if kind == .Workflows { return "workflows"; }
+    if kind == .Plugins { return "plugins"; }
+    if kind == .Hooks { return "hooks"; }
+    return "";
+}
+
+fn resource_result(kind: Operation, result: json::Node?, session: const u8[:]) -> bool {
+    if !value::fields(result, " schema sessionId topic items truncated ") ||
+       value::text(result, "schema") != RESOURCE_SCHEMA || value::text(result, "sessionId") != session ||
+       value::text(result, "topic") != topic(kind) { return false; }
+    let items = json::member(result, "items");
+    let _, valid = json::as_bool(json::member(result, "truncated"));
+    guard items else { return false; }
+    if !valid || !value::is_array(items) { return false; }
+    var count = 0;
+    var size = 0;
+    json::each(items) { item =>
+        let name = value::text(item, "name");
+        let detail = value::text(item, "detail");
+        if !value::fields(item, " name detail ") || name.len == 0 || name.len > 256 ||
+           detail.len == 0 || detail.len > 1024 { return false; }
+        for s in [name, detail] {
+            for c in s { if c < 32 || c == 127 { return false; } }
+        }
+        count++;
+        size += name.len + detail.len;
+        if count > 512 || size > 131072 { return false; }
+    }
+    return true;
 }

@@ -650,6 +650,10 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.help_scroll = 0;
             return true;
         }
+        if input == "/skills" { return begin_operation(chat, client, .Skills); }
+        if input == "/workflows" { return begin_operation(chat, client, .Workflows); }
+        if input == "/plugins" || input == "/plugin" { return begin_operation(chat, client, .Plugins); }
+        if input == "/hooks" { return begin_operation(chat, client, .Hooks); }
         if input == "/context" {
             if !acpclient::request_context(client) {
                 if client.error.len > 0 { return false; }

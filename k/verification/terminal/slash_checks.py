@@ -187,6 +187,10 @@ def check(client, workspace, env, server, ktui=False):
             ("docs", ("docs", "howto", "guides"), b"How-to guides", b"/docs sessions"),
             ("release-notes", ("release-notes", "changelog"), b"Release notes", b"Interactive K terminal"),
             ("view-plan", ("view-plan", "show-plan", "plan-view"), b"Current plan", b"No plan for this session."),
+            ("skills", ("skills",), b"Skill catalog", b"self-awareness"),
+            ("workflows", ("workflows",), b"Installed workflows", b"self-awareness"),
+            ("plugins", ("plugins", "plugin"), b"Managed plugins", b"No plugins in this session."),
+            ("hooks", ("hooks",), b"Session hooks", b"No hooks in this session."),
             ("context", ("context",), b"Context usage", b"No measured prompt usage yet."),
         ]:
             for name in aliases:

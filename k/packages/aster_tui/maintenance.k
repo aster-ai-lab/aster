@@ -15,10 +15,26 @@ fn operation_title(kind: acpclient::Operation) -> const u8[:] {
     if kind == .Prefix { return "Branch conversation"; }
     if kind == .Question { return "Side question"; }
     if kind == .Recap { return "Session recap"; }
+    if kind == .Skills { return "Skill catalog"; }
+    if kind == .Workflows { return "Installed workflows"; }
+    if kind == .Plugins { return "Managed plugins"; }
+    if kind == .Hooks { return "Session hooks"; }
     return "Compact conversation";
 }
 
 fn operation_result(kind: acpclient::Operation, result: json::Node?, error: json::Node?) -> u8[>..] {
+    if acpclient::topic(kind).len > 0 {
+        if error { return str("Could not verify the session catalog."); }
+        var result_text: u8[>..] = [];
+        let items = json::member(result, "items");
+        guard items else { return str("Invalid catalog."); }
+        json::each(items) { item =>
+            format(result_text, value::text(item, "name"), "  ", value::text(item, "detail"), "\n");
+        }
+        if value::flag(result, "truncated") { result_text.append("Additional entries omitted."); }
+        if result_text.len == 0 { format(result_text, "No ", acpclient::topic(kind), " in this session."); }
+        return result_text;
+    }
     if error {
         if kind == .Delete { return str("Could not verify deletion. Inspect the session before continuing."); }
         if kind == .Page { return str("No verifiable transcript. The current session is unchanged."); }

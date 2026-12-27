@@ -22,6 +22,7 @@ import .suggestions;
 import .btw;
 import .maintenance;
 import .retention;
+import .resources;
 
 fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], params: json::Node?, line: const u8[:], invalidated: bool, queued: bool) {
     let s: Session& = server.sessions[index];
@@ -165,6 +166,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         skill_dirs: cat.skill_dirs[..], local_skills: cat.local_skills[..],
         memory_dir: if server.unattended || s.source_review { "" } else { memory::directory(cat.memory_dir, s.workspace)[..] },
         memory: cat.memory, headless: cat.headless, circuit: s.circuit, denies: s.denies, allows: s.allows,
+        governance: copy(server.governance),
     };
     let title = if !resume && !server.unattended && compact == 0 && (explicit_title || s.last_request.len > 0) {
         start_title(server, run, text, explicit_title)
@@ -485,6 +487,7 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
         return;
     }
     if method == "_aster/session/prompt_status/v1" { prompt_status(server, index, id, params); return; }
+    if method == "_aster/session/resources/v1" { resources(server, cat, index, id, params); return; }
     if method == "_aster/session/info" {
         if sid.len == 0 { invalid(id, "session info request: sessionId"); return; }
         if index < 0 { send_result(id, "{\"result\":null}"); return; }

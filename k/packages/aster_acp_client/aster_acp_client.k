@@ -46,6 +46,7 @@ root struct Client {
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
     context_request: i64 = 0,
+    selection: u8[>..] = [],
     operation: Control = Control { .. },
     suggestion_request: i64 = 0,
     suggestion: u8[>..] = [],
@@ -91,6 +92,7 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
     if !valid_mode(posture) { return fail(client, "Invalid permission mode"); }
     client.mode = posture;
     var meta: u8[>..] = [];
+    if client.selection.len > 0 { format(meta, ",\"asterPluginSelection\":", client.selection[..]); }
     if client.aster && posture != "default" { format(meta, ",\"permissionPosture\":\"", posture, "\""); }
     if continue_last {
         let query = str("{\"cwd\":", workspace[..], ",\"limit\":100,\"headless\":\"",
@@ -145,6 +147,9 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
     }
     client.paired = !external;
     var argv = str(executable[..], "\0--cwd\0", work[..], "\0");
+    if interactive && !external && !bind_selection(argv, client.selection) {
+        return fail(client, "Invalid launcher plugin store or selection");
+    }
     // The default reset belongs to session/load metadata, not the executable flag.
     if effort.len > 0 && effort != "default" { format(argv, "--reasoning-effort\0", effort, "\0"); }
     if model.len > 0 { format(argv, "--model\0", model, "\0"); }
@@ -166,6 +171,7 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
 fn close(client: Client&) {
     duplex::close(client.io);
     client.session.clear();
+    client.selection.clear();
     client.active = false;
     client.paired = false;
     client.aster = false;
@@ -305,6 +311,7 @@ fn operate(client: Client&, kind: Operation, arg: const u8[:] = "") -> bool {
         else if kind == .Reconcile { "_aster/session/reconcile_effects/v1" }
         else if kind == .Page { "_aster/session/transcript/page/v1" }
         else if kind == .Prefix { "_aster/session/fork/prefix/v1" }
+        else if topic(kind).len > 0 { "_aster/session/resources/v1" }
         else if side(kind) { "_aster/btw" } else { "_aster/compact_conversation" };
     let id = max(client.request, client.last_control) + 1;
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params[..], "}");
@@ -871,5 +878,26 @@ fn read_models(result: json::Node?, current: u8[>..]&, ids: u8[>..]&) -> bool {
 
 fn display_id(id: const u8[:]) -> bool {
     for byte in id { if byte < 32 || byte == 127 { return false; } }
+    return true;
+}
+
+// An explicit launcher may bind a managed selection to the paired process.
+// Neither ACP messages nor the workspace can choose the store directory.
+fn bind_selection(argv: u8[>..]&, selection: u8[>..]&) -> bool {
+    var root: u8[>..] = [];
+    var cursor: u8[>..] = [];
+    let has_root = env("ASTER_PLUGIN_STORE", root);
+    let has_cursor = env("ASTER_PLUGIN_SELECTION", cursor);
+    if !has_root && !has_cursor { return true; }
+    if !has_root || !has_cursor || !path::is_abs(root) || root.len > 3600 ||
+        cursor.len > 1024 || !unicode::valid_utf8(cursor) { return false; }
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let item, err = json::parse(cursor, nodes, strings);
+    if err.len != 0 || !value::fields(item, " selectionId generation revision ") ||
+       value::text(item, "selectionId").len == 0 || value::number(item, "generation") < 1 ||
+       value::text(item, "revision").len != 71 { return false; }
+    format(argv, "--plugin-store\0", root[..], "\0");
+    selection.append(value::encode(item)[..]);
     return true;
 }

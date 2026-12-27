@@ -115,6 +115,7 @@ root struct Server {
     side: SideSlot[>..] = [],
     starts: Launch[>..] = [],
     trace: u8[..4096] = "",
+    governance: governance::Rules = governance::Rules { .. },
     plugins: plugin::Scope = plugin::Scope { .. },
     surfaces: plugin::Surface[>..] = [],
     plugin_leases: u64[>..] = [],

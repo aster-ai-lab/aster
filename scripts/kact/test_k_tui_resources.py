@@ -1,0 +1,128 @@
+"""Exercise read-only catalogs through a real paired K terminal and managed store."""
+from contextlib import ExitStack
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+if os.name == "posix":
+    from k_bombadil_slash import LEAVE, Terminal
+    from k_tui_screen import Screen
+
+
+def document(name, description, disabled=False):
+    flag = "disable-model-invocation: true\n" if disabled else ""
+    return f"---\nname: {name}\ndescription: {description}\n{flag}---\nDo not print the private instructions.\n"
+
+
+def publication(home, env):
+    # A single, non-executable skill in a ReconcileStore v2 publication.
+    def digest(data):
+        return "sha256:" + sha256(data).hexdigest()
+
+    def encode(obj):
+        return json.dumps(obj, separators=(",", ":")).encode()
+
+    def number(i):
+        return struct.pack("<q", i)
+
+    def field(s):
+        return number(len(s)) + s.encode()
+
+    store = home / "managed store"
+    package = store / "packages" / "local%2Frecipes"
+    root = package / "g/1/skill/recipe"
+    root.mkdir(parents=True)
+    (store / ".reconcile.lock").touch()
+    (package / "leases").mkdir()
+    (package / "leases/1.lock").touch()
+    data = document("recipe", "Prepare a sample menu").encode()
+    skill = root / "SKILL.md"
+    skill.write_bytes(data)
+    surface = dict(kind="skill", id="recipe", sha256=digest(data),
+                   contentSha256=digest(b"SKILL.md\0" + number(len(data)) + data), entry="SKILL.md")
+    name = "local/recipes"
+    snapshot = encode(dict(schema="aster.use.package-reconcile.v2", packageId=name, generation=1,
+                           published=True, surfaces=[surface]))
+    (package / "snapshot.json").write_bytes(snapshot)
+    schema = "aster.use.selection-snapshot.v1"
+    selection = "studio-installed-plugins"
+    cursor = dict(packageId=name, generation=1, revision=digest(snapshot))
+    target = store / "selections" / selection / "snapshot.json"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(encode(dict(schema=schema, selectionId=selection, generation=7, published=True,
+                                   packages=[cursor])))
+    revision = digest(field(schema) + field(selection) + number(7) + b"\1" + number(1) +
+                      field(name) + number(1) + cursor["revision"].encode())
+    env.update(ASTER_PLUGIN_STORE=str(store), ASTER_PLUGIN_SELECTION=json.dumps(
+        dict(selectionId=selection, generation=7, revision=revision)))
+    return skill, target
+
+
+@unittest.skipUnless(os.name == "posix" and os.environ.get("ASTER_K_PAIR"), "requires ASTER_K_PAIR and PTY")
+class Resources(unittest.TestCase):
+    def setUp(self):
+        stack = self.enterContext(ExitStack())
+        self.home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve() / "home"
+        self.term = Terminal(stack, Path(os.environ["ASTER_K_PAIR"]).resolve(strict=True), self.home)
+
+    def start(self, sid=""):
+        self.view = Screen(self.term.master, 40, 135)
+        self.view.pending = self.term.start(sid)
+        self.view.observe("", "mock/gpt", "Type a message")
+
+    def panel(self, command, *markers):
+        self.view.observe(command, command)
+        page = self.view.observe("\r", *markers, "Esc close")
+        self.assertNotIn("private instructions", page)
+        self.assertNotIn(str(self.home), page)
+        self.view.observe("\x1b", "Type a message")
+        self.assertEqual([], self.term.model.requests)
+        return page
+
+    def test_discovery_respects_precedence_and_disabled_skills(self):
+        for owner, directory, text in [
+            (self.home, "guide", document("guide", "Old home guide")),
+            (self.term.work, "guide", document("guide", "Workspace overview")),
+            (self.term.work, "hidden", document("hidden", "User only recipe", True)),
+            (self.term.work, "bad", "---\nname: invalid\ndescription: Invalid recipe\n"),
+        ]:
+            path = owner / ".aster/skills" / directory / "SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(text)
+        self.start()
+        for command in ("/skills", "/workflows"):
+            screen = self.panel(command, "self-awareness", "Workspace overview")
+            self.assertNotIn("Old home guide", screen)
+            self.assertNotIn("Invalid recipe", screen)
+            self.assertEqual("User only recipe" in screen, command == "/skills")
+            self.assertEqual("disabled" in screen, command == "/skills")
+        path.write_text(document("late", "Discovered after startup"))
+        self.panel("/workflows", "Discovered after startup")
+
+    def test_publication_is_bound_on_load_and_withdrawal_invalidates_catalog(self):
+        skill, target = publication(self.home, self.term.env)
+        self.start()
+        self.panel("/plugins", "local/recipes", "generation 1", "recipe", "skill")
+        self.panel("/skills", "recipe", "plugin", "Prepare a sample menu")
+        self.term.turn(b"/exit\r", LEAVE)
+        self.term.close()
+        self.start(self.term.sid)
+        self.panel("/plugin", "local/recipes", "generation 1", "recipe")
+        self.panel("/workflows", "Prepare a sample menu")
+        original = skill.read_bytes()
+        skill.write_bytes(original + b"changed")
+        self.assertNotIn("local/recipes", self.panel("/plugins", "Could not verify the session catalog."))
+        self.assertNotIn("Prepare a sample menu", self.panel("/skills", "self-awareness"))
+        skill.write_bytes(original)
+        self.panel("/plugins", "local/recipes")
+        target.write_bytes(b"{}")
+        for command in ("/workflows", "/plugin"):
+            self.assertNotIn("recipe", self.panel(command, "Could not verify the session catalog."))
+
+
+if __name__ == "__main__":
+    unittest.main()

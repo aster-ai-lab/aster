@@ -1077,3 +1077,38 @@ fn test_branch_and_review_reject_busy_sessions_and_unsupported_directives() {
     assert(chat.new_session && chat.done && chat.resume_id.len == 0 && !client.active);
     assert(find(chat.next_draft, "Review session s") == 0 && find(chat.next_draft, "first second") > 0);
 }
+
+fn test_session_resources_match_topic_and_session_and_never_append_transcript() {
+    for kind in [acpclient::Operation.Skills, acpclient::Operation.Plugins, acpclient::Operation.Workflows, acpclient::Operation.Hooks] {
+        let key = acpclient::topic(kind);
+        assert(key.len > 0 && acpclient::operation_params(kind, "s", "other").len == 0);
+        let message = str("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"schema\":\"aster.acp.session-resources.v1\",\"sessionId\":\"s\",\"topic\":\"",
+            key, "\",\"items\":[{\"name\":\"planner\",\"detail\":\"verified\"}],\"truncated\":true}}");
+        var c = acpclient::Client { session: "s", last_control: 4, interactive: true, paired: true, aster: true, .. };
+        c.operation = acpclient::Control { kind: kind, id: 4, .. };
+        let status = acpclient::dispatch(c, message);
+        assert(status == acpclient::OP_RESULT);
+        var chat = tui::Chat { help: .Operation, operation: kind, .. };
+        assert(tui::apply_update(chat, c, message, status) && chat.history.len == 0 && !c.active);
+        assert(chat.operation_text[..] == "planner  verified\nAdditional entries omitted.");
+    }
+}
+
+fn test_session_resources_reject_foreign_or_malformed_rows_and_parameters() {
+    for bad in ["""{"sessionId":"other","topic":"skills","items":[]}""",
+                """{"sessionId":"s","topic":"plugins","items":[]}""",
+                """{"sessionId":"s","topic":"skills","items":null}""",
+                """{"sessionId":"s","topic":"skills","items":[{"name":"line\nbreak","detail":"no"}]}""",
+                """{"sessionId":"s","topic":"skills","items":[{"name":"x","detail":"a","extra":"no"}]}"""] {
+        var c = acpclient::Client { session: "s", last_control: 4, interactive: true, paired: true, aster: true, .. };
+        c.operation = acpclient::Control { kind: .Skills, id: 4, .. };
+        let message = str("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"schema\":\"aster.acp.session-resources.v1\",\"truncated\":false,", bad[1..], "}");
+        assert(acpclient::dispatch(c, message) == -1 && c.error[..] == "Invalid session operation response");
+    }
+    for name in ["/plugins", "/hooks", "/workflows", "/skills", "/plugin"] {
+        var chat = tui::Chat { .. };
+        var c = acpclient::Client { session: "s", interactive: true, aster: true, .. };
+        assert(tui::submit(chat, c, name) && !c.active && c.operation.id == 0 && chat.history.len == 0);
+        assert(tui::submit(chat, c, str(name, " ../other")) && !c.active && c.operation.id == 0 && chat.history.len == 0);
+    }
+}
