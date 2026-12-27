@@ -9,6 +9,7 @@ import aster_json;
 import aster_acp_client;
 import aster_acp_client.history;
 import aster_core.memory_record;
+import aster_core.recurring;
 import aster_cli.persistence;
 import aster_cli.doctor;
 import .editor;
@@ -944,6 +945,11 @@ fn session_request(client: const acpclient::Client&, name: const u8[:], arg: con
     action = .None;
     if !client.paired || !client.aster || !client.interactive || client.session.len == 0 { return str(""); }
     let catalog = client.available_commands[..];
+    if name == "loop" && advertised(catalog, name) {
+        if arg.len > 4096 { return str(""); }
+        for c in arg { if c < 32 || c == 127 { return str(""); } }
+        return if arg.len == 0 { str("/loop") } else { str("/loop ", arg) };
+    }
     if name == "dream" || name == "flush" {
         if arg.len == 0 && advertised(catalog, name) { return str("/", name); }
         return str("");
@@ -1255,7 +1261,13 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         }
     } else if value::text(packet, "method") == "_aster/session_notification" {
         let update = json::member(params, "update");
-        if value::text(update, "sessionUpdate") == "model_info" {
+        if value::text(update, "sessionUpdate") == "loop_result" && client.paired && client.aster &&
+           value::text(params, "sessionId") == client.session[..] && value::flag(json::member(params, "_meta"), "subagentBackground") {
+            let at = chat.history.len;
+            format(chat.history, "\n", value::text(update, "id"), " ", value::text(update, "status"),
+                "\n", value::text(update, "text"), "\n\n");
+            message_block(chat.transcript, chat.entries, .Tool, at, chat.history.len);
+        } else if value::text(update, "sessionUpdate") == "model_info" {
             chat.transcript.tokens = max(chat.transcript.tokens, value::number(update, "sessionTotalTokens"));
         }
     } else if value::text(packet, "method") == "_aster/session/transcript/update" {
@@ -1879,6 +1891,18 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 return true;
             }
             chat.picker = PickerState { .. };
+            if client.paired && client.aster && starts_with(trim(draft.text[..]), "/loop ") &&
+               advertised(client.available_commands, "loop") {
+                let arg = str(trim(trim(draft.text[..])[6..]));
+                let verb, _, _ = split_once(arg, ' ');
+                let seconds, _ = recurring::parse(arg);
+                if seconds == 0 && arg[..] != "list" && arg[..] != "status" && verb != "cancel" && verb != "stop" {
+                    chat.note = "How often? Add an interval, e.g. 5m or 1 hour.";
+                    draft.text = str("/loop ", arg[..], " every ");
+                    draft.cursor = draft.text.len;
+                    return true;
+                }
+            }
             if !submit(chat, client, draft.text) { return false; }
             if client.active { chat.queue_paused = false; }
             draft.text.clear();

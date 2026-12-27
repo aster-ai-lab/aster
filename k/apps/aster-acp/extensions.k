@@ -1,6 +1,8 @@
 import std;
 import os;
 import .tasks;
+import .repeats;
+import aster_core.recurring;
 import json;
 import aster_core;
 import .protocol;
@@ -40,6 +42,11 @@ fn delete_session(server: Server&, id: const u8[:], params: json::Node?, sid: co
         }
         for entry, i in server.task_views { if entry.sid[..] == sid { server.task_views[i].sid.clear(); } }
         if server.side_owner == index { clear_side(server, -1); }
+        var slot = server.repeats.len;
+        while slot > 0 {
+            slot--;
+            if server.repeats[slot].owner == index { recurring::erase(server.repeats, slot); }
+        }
         server.sessions[index].id.clear();
         var at = server.receipts.len;
         while at > 0 {
@@ -80,11 +87,20 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
         if memory_command(s, cat, arg, out) { reply_local(s, id, out); }
         else { invalid(id, out); }
     }
+    else if command == "/loop" && s.session_loops {
+        let answer = repeat_request(server, index, arg);
+        reply_local(s, id, answer);
+    }
     else if command == "/tasks" {
         let verb, task = commands::parts(arg);
-        if arg.len == 0 { reply_local(s, id, taskview::listing(server.task_views, s.id)); }
+        if arg.len == 0 {
+            let active = repeat_list(server, index);
+            let tasks = taskview::listing(server.task_views, s.id);
+            if active.len > 0 { reply_local(s, id, str("Scheduled loops\n", active[..], tasks[..])); }
+            else { reply_local(s, id, tasks); }
+        }
         else if verb != "stop" || task.len == 0 || task.len > 4096 { invalid(id, "Usage: /tasks [stop <task-id>]"); }
-        else if stop_job(server, index, task, true) { reply_local(s, id, "Task stopped."); }
+        else if cancel_repeat(server, index, task) || stop_job(server, index, task, true) { reply_local(s, id, "Task stopped."); }
         else { invalid(id, "task is not running, is not cancellable, or does not belong to this session"); }
     } else if command == "/compact" {
         // Clients run _aster/compact_conversation for the actual operation.

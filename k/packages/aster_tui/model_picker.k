@@ -115,6 +115,7 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     if agent_command(catalog, "tools") { command(menu, filter, "tools", "", "List available tools"); }
     if agent_command(catalog, "mcp") { command(menu, filter, "mcps", "mcp", "List connected MCP servers"); }
     if agent_command(catalog, "cost") { command(menu, filter, "usage", "cost", "Show session usage"); }
+    if advertised(catalog, "loop") { command(menu, filter, "loop", "", "Schedule a prompt or list session loops"); }
     if agent_command(catalog, "tasks") { command(menu, filter, "tasks", "", "List background tasks"); }
     if agent_command(catalog, "memory") { command(menu, filter, "memory", "mem", "List memories (list [query])"); }
     if agent_command(catalog, "memory") { command(menu, filter, "remember", "", "Save a workspace note", true); }

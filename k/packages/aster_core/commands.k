@@ -16,7 +16,7 @@ fn global() -> u8[>..] {
     return str("[", GOAL, ",", MEMORY, ",", FLUSH, ",", DREAM, ",", TASKS, "]");
 }
 
-fn session() -> u8[>..] {
+fn session(loops: bool = false) -> u8[>..] {
     return str("[",
         """{"name":"clear","description":"Clear conversation history","input":null},""",
         """{"name":"compact","description":"Manually trigger context compaction","input":null},""",
@@ -25,6 +25,7 @@ fn session() -> u8[>..] {
         """{"name":"help","description":"List available commands","input":null},""",
         """{"name":"history","description":"Show conversation stats","input":null},""",
         """{"name":"mcp","description":"List connected MCP servers and their tools","input":null},""",
+        if loops { """{"name":"loop","description":"Run a recurring prompt in an isolated task","input":{"hint":"[interval] <prompt> | list | cancel <id>"} },""" } else { "" },
         MEMORY, ",",
         """{"name":"model","description":"Show or switch the current model","input":{"hint":"/model [provider/model]"}},""",
         TASKS, ",",

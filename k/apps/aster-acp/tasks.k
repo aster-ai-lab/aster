@@ -4,6 +4,7 @@ import channel;
 import json;
 import aster_core;
 import .protocol;
+import .repeats;
 
 fn stop_job(server: Server&, index: i64, uid: const u8[:], extraction: bool) -> bool {
     let s: Session& = server.sessions[index];
@@ -91,6 +92,7 @@ fn child_event(server: Server&, event: const agent::Event&, configured: const u8
     taskview::observe(server.task_views, s.id, event.data);
     update(s, event.data, "", true, current, event.kind == agent::CHILD_PROGRESS && index >= 0 && s.family.children[index].detached);
     if event.kind == agent::CHILD_PROGRESS { return; }
+    repeat_finished(server, event);
     if taskhost::finish(s.family, index, event) {
         if server.unattended { agent::accumulate(s.usage, event.usage); }
         else { background_usage(s, configured, event.usage); }

@@ -7,6 +7,7 @@ import aster_cli.options;
 import aster_cli.preferences;
 import aster_cli.permission_mode;
 import aster_core.definitions;
+import aster_core.recurring;
 
 fn test_draft_precedes_interrupt_and_escape_is_only_a_reminder() {
     var chat = tui::Chat { .. };
@@ -1227,4 +1228,60 @@ fn test_definition_preview_is_text_and_rejects_terminal_control_sequences() {
         var bad = tui::role_spec();
         assert(!definitions::parse(str(basic, text), "helper", false, bad));
     }
+}
+
+fn test_recurring_interval_syntax_and_limits() {
+    for pair in ["1s hello","60s hello","every 1 minute hello","hello every minute","hello every 60 seconds"] {
+        let time, text = recurring::parse(pair);
+        assert(time == 60 && text == "hello");
+    }
+    let a, msg = recurring::parse("30m check deploy status");
+    assert(a == 1800 && msg == "check deploy status");
+    let b, body = recurring::parse("1 hour check");
+    assert(b == 3600 && body == "check");
+    let c, prompt = recurring::parse("check every hour");
+    assert(c == 3600 && prompt == "check");
+    let d, title = recurring::parse("every 2 days collect status");
+    assert(d == 172800 && title == "collect status");
+    let none, draft = recurring::parse("check the build");
+    assert(none == 0 && draft == "check the build");
+    for bad in ["", "999999999999999999h x", "60s", "every 3 weeks x", "5m \n /exit", "0m x", "8d x", "x every 5m trailing"] {
+        let invalid, _ = recurring::parse(bad);
+        assert(invalid == -1);
+    }
+}
+
+fn test_recurring_coalesces_and_expires_without_overlap() {
+    var job = recurring::Job { owner: 0, number: 1, model: 0, next: 100, period: 60000, expires: 604800100, .. };
+    assert(recurring::due(job, 100) && job.next == 60100);
+    assert(!recurring::due(job, 60099));
+    job.child.append("running");
+    assert(!recurring::due(job, 60100) && job.next == 120100);
+    job.child.clear();
+    assert(recurring::due(job, 210100) && job.next == 240100);
+    assert(!recurring::due(job, 604800100));
+    var jobs: recurring::Job[>..] = [];
+    jobs.push(job);
+    job.owner = 2;
+    jobs.push(job);
+    assert(recurring::count(jobs, 0) == 1 && recurring::count(jobs, 2) == 1);
+    recurring::erase(jobs, 0);
+    assert(jobs.len == 1 && jobs[0].owner == 2 && recurring::count(jobs, 0) == 0);
+}
+
+fn test_loop_requires_a_paired_capability_and_asks_for_the_interval() {
+    var client = acpclient::Client { session: "s", interactive: true, aster: true, .. };
+    var action = acpclient::SessionAction.None;
+    client.available_commands = str("""[{"name":"loop"}]""");
+    assert(tui::session_request(client, "loop", "1h read", action).len == 0);
+    client.paired = true;
+    assert(tui::session_request(client, "loop", "1h read", action)[..] == "/loop 1h read");
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    assert(tui::edit_insert(draft, "/loop check the build"));
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(!client.active && draft.text[..] == "/loop check the build every " && draft.cursor == draft.text.len);
+    client.available_commands.clear();
+    assert(tui::session_request(client, "loop", "1h read", action).len == 0);
 }

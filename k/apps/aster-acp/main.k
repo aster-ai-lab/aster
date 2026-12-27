@@ -19,6 +19,7 @@ import .btw;
 import .retention;
 import .maintenance;
 import .unattended;
+import .repeats;
 
 const BUILD_ID = "unpaired-k-development";
 
@@ -58,7 +59,9 @@ fn serve(server: Server&, cat: config::Catalog&) {
     var collection = avec::Collection { .. };
     phases::finish(server.trace, "stdio_ready", started);
     while !server.reader_done || server.running > 0 || server.searching > 0 || server.catalog_thread != 0 || server.discovering > 0 || server.opening > 0 {
-        let event = qget<agent::Event>();
+        let timeout = if !server.reader_done && server.repeats.len > 0 { repeat_deadline(server, cat) } else { 60000 };
+        let event, available = qget<agent::Event>(timeout);
+        if !available { continue; }
         if event.kind == agent::INPUT { dispatch_with(server, cat, event.data, memory_view, collection); refresh_model(server, cat); }
         else if event.kind == agent::MCP_RESULT { finish_peers(server, cat, event); refresh_model(server, cat); }
         else if event.kind == agent::MODEL_RESULT { discovered_model(server, cat, event); }

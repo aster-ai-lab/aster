@@ -98,7 +98,7 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         return fail(client, "Invalid agent definition for this client");
     }
     if interactive && client.paired && client.aster {
-        format(meta, ",\"asterHost\":{\"role\":", value::quoted(agent_role)[..], ",\"userDefinitions\":true}");
+        format(meta, ",\"asterHost\":{\"role\":", value::quoted(agent_role)[..], ",\"userDefinitions\":true,\"sessionLoops\":true}");
     }
     if client.selection.len > 0 { format(meta, ",\"asterPluginSelection\":", client.selection[..]); }
     if client.aster && posture != "default" { format(meta, ",\"permissionPosture\":\"", posture, "\""); }

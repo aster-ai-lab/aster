@@ -266,6 +266,7 @@ def check(client, workspace, env, server, ktui=False):
             ("usage", "usage", b"0 prompt, 0 completion, 0 total"),
             ("memory", "memory", b"Stored memories: 0"),
             ("cost", "usage", b"0 prompt, 0 completion, 0 total"),
+            ("loop", "loop", b"No scheduled loops."),
             ("tasks", "tasks", b"No background tasks."),
             ("mem", "memory", b"Stored memories: 0"),
             ("history", "history", b"Messages:"),
@@ -275,12 +276,15 @@ def check(client, workspace, env, server, ktui=False):
             ("mcps", "mcps", b"No MCP servers connected."),
         ]:
             command = b"/" + name.encode()
+            if name == "loop":
+                command += b" list"
             if name == "remember":
                 command += b" Always check the changelog before release"
             os.write(master, command)
             wait_for(command, rendered=True)
             os.write(master, b"\r")
-            reply = wait_for(marker, rendered=True, response_to=b"/" + name.encode())
+            response_to = command if name == "loop" else b"/" + name.encode()
+            reply = wait_for(marker, rendered=True, response_to=response_to)
             if name == "history" and (b"Tokens:" not in reply or b"Session:" not in reply):
                 raise AssertionError("Incomplete ACP session statistics")
             observed[name] = action
