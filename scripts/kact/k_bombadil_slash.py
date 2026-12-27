@@ -65,7 +65,10 @@ QUERIES = {"mcps": "No MCP servers connected.",
            "remember": "Saved workspace memory.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
-ACP = {"goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
+OPERATIONS = ("delete", "reconcile", "compact", "btw", "recap", "summarize")
+SIDE = ("btw", "recap", "summarize")
+SIDE_RESULT = "SyntheticIndependentAnswer"
+ACP = {**dict.fromkeys(OPERATIONS), "goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
 ENTER, LEAVE, FRAME = b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?2026l"
 REFUSAL = b"Unsupported command in this TUI. Nothing was sent."
 
@@ -78,8 +81,8 @@ def inventory():
     entries = read(REGISTRY)["slash"]
     names = [name for item in entries for name in [item["name"], *item["aliases"]]]
     require(len(names) == len(set(names)) == 107 and set(LOCAL) <= set(names)
-            and set(names).intersection(ACP) == set(QUERIES) and not set(LOCAL).intersection(ACP), "review changed slash inventory")
-    return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL) - set(QUERIES)))
+            and set(names).intersection(ACP) == set(QUERIES) | set(OPERATIONS) and not set(LOCAL).intersection(ACP), "review changed slash inventory")
+    return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL) - set(ACP)))
 
 
 def manifest(pair):
@@ -98,6 +101,10 @@ def manifest(pair):
 
 
 def agent_text(name):
+    if name == "compact":
+        return "/compact --snapshot"
+    if name == "btw":
+        return "/btw What is the side note?"
     if name == "goal":
         return "/goal status"
     if name == "remember":
@@ -136,7 +143,7 @@ class Terminal:
     def sessions(self):
         return {read(p)["info"]["id"] for p in (self.work.parent / ".aster/sessions").glob("*/*/summary.json")}
 
-    def turn(self, keys, *markers):
+    def turn(self, keys, *markers, history=b"", visible=()):
         if keys:
             os.write(self.master, keys)
         data = bytearray()
@@ -144,7 +151,8 @@ class Terminal:
         while True:
             if all(marker in data for marker in markers):
                 # A split PTY read may contain the end of an older frame.
-                if FRAME not in markers or all(data.find(m) <= data.rfind(FRAME) for m in markers):
+                complete = FRAME not in markers or all(data.find(m) <= data.rfind(FRAME) for m in markers)
+                if complete and (not visible or all(m in viewport(history + data, 40, 135) for m in visible)):
                     return bytes(data)
             if len(data) > 4096 * 1024 or time.monotonic() >= end:
                 raise AssertionError(f"{keys!r} missing {markers!r} from {data[-300:]!r}")
@@ -170,9 +178,9 @@ class Terminal:
 def exercise(name, io, row):
     # The auditor replays each distinct PTY write and checks the bytes received
     # after it. A stale rejection cannot stand in for the next command's draft.
-    def command(text, *markers):
+    def command(text, *markers, visible=()):
         io(text.encode(), text.encode())
-        return io(b"\r", *markers)
+        return io(b"\r", *markers, visible=visible)
 
     def minimal():
         command("/minimal", LEAVE, b"\x1b[6n")
@@ -189,6 +197,26 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in OPERATIONS:
+        if name in SIDE:
+            if name != "btw":
+                command("/tasks", b"No background tasks.", b"Add a", b"follow-up", FRAME)
+            command(agent_text(name), FRAME, visible=(SIDE_RESULT.encode(),))
+        elif name == "compact":
+            command("snapshot-input", replay.CHUNKS[0].encode(), b"Add a", b"follow-up", FRAME)
+            command(agent_text(name), FRAME, visible=(b"Context compacted using a local snapshot.",))
+            require(row["compacted"], "snapshot was not committed")
+        else:
+            command(agent_text(name), FRAME, visible=(b"y confirm", row["session"].encode()))
+            if name == "reconcile":
+                io(b"y", FRAME, visible=(b"No pending workspace effects.",))
+            else:
+                io(b"y", LEAVE, ENTER, b"mock/gpt", FRAME)
+                require(row["removed"] and row["fresh"] != row["session"], "wrong session removed")
+                command("/session-info", row["fresh"].encode(), FRAME)
+        io(b"\x1b", b"mock/gpt", FRAME)
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "session operation terminal not restored")
     elif name in SESSIONS:
         sid = row["session"].encode()
         if name == "resume":
@@ -286,27 +314,46 @@ def exercise(name, io, row):
 
 
 def measure(term, name):
+    if name in SIDE:
+        term.model.nonstream_text = SIDE_RESULT
     if name == "cd":
         (term.work / "next").mkdir()
     opening = term.start() if term.proc is None else None
     row = dict(name=name, session=term.sid, events=[])
-    if name in PANELS or name in SWITCHES:
+    if name in PANELS or name in SWITCHES or name in OPERATIONS:
         row["opening"] = base64.b64encode(opening).decode()
     original = term.sessions()
     require(term.sid in original, "current session missing")
     requests = len(term.model.requests)
 
-    def io(keys, *markers):
+    screen_bytes = opening or b""
+
+    def io(keys, *markers, visible=()):
+        nonlocal screen_bytes
         if not keys:
             data = term.start(term.sid)
             require(all(m in data for m in markers), "missed resumed transcript")
         else:
-            data = term.turn(keys, *markers)
+            data = term.turn(keys, *markers, history=screen_bytes, visible=visible)
+        if name in OPERATIONS:
+            screen_bytes += data
         if LEAVE in markers and ENTER in markers and name in ("new", "clear", "resume", "cd") and "fresh" not in row:
             current = term.sessions()
             row["fresh"], = current - original
             row["preserved"] = original < current
             require(verify_child(term.proc.pid, term.pair / "aster-acp"), "unmatched new session ACP")
+        if name == "delete" and keys == b"y":
+            current = term.sessions()
+            row["fresh"], = current - original
+            row["removed"] = original - current == {term.sid} and not any(
+                (term.work / ".aster/sessions").glob(f"*/{term.sid}"))
+            require(verify_child(term.proc.pid, term.pair / "aster-acp"), "unmatched replacement ACP")
+        if name == "compact" and visible:
+            files = term.work.glob(f".aster/sessions/*/{term.sid}/*.jsonl")
+            records = [json.loads(line) for file in files for line in file.read_text().splitlines()]
+            row["compacted"] = any(r.get("type") == "compaction.done" and
+                r["payload"].get("mode") == "deterministic_snapshot" and
+                "snapshot-input" in r["payload"]["summary"] for r in records)
         if markers == (LEAVE,):
             row["clean_exit"] = term.proc.wait(timeout=10) == 0 and termios.tcgetattr(term.slave) == term.attrs
             term.close()
@@ -316,6 +363,8 @@ def measure(term, name):
     exercise(name, io, row)
     calls = term.model.requests[requests:]
     row["requests"] = len(calls)
+    if name in SIDE:
+        row["questions"] = [c["messages"][-1]["content"] for c in calls if not c.get("stream")]
     row["prompts"] = [c["messages"][-1]["content"] for c in calls if c.get("stream")]
     return row
 
@@ -324,15 +373,30 @@ def verify(row, name):
     require(row["name"] == name and row["session"], "invalid command receipt")
     events = list(row["events"])
 
-    def replay_event(keys, *markers):
+    screen_bytes = base64.b64decode(row.get("opening", ""), validate=True)
+
+    def replay_event(keys, *markers, visible=()):
+        nonlocal screen_bytes
         sent, data = events.pop(0)
         response = base64.b64decode(data, validate=True)
         require(sent.encode() == keys and all(m in response for m in markers), "bad PTY observation: " + name)
+        if name in OPERATIONS:
+            screen_bytes += response
+        if visible:
+            screen = viewport(screen_bytes, 40, 135)
+            require(FRAME in response and all(m in screen for m in visible), "wrong visible result: " + name)
         return response
 
     exercise(name, replay_event, row)
     require(not events, "unexpected PTY events")
-    if name in ("clear", "new"):
+    if name in SIDE:
+        questions = row["questions"]
+        require(row["requests"] == len(questions) == 1 and not row["prompts"], "unexpected side request")
+        require((questions == ["What is the side note?"] if name == "btw" else
+                "Summarize progress" in questions[0] and "No background tasks." in questions[0]), "wrong side input")
+    elif name == "compact":
+        require(row["prompts"] == ["snapshot-input"], "snapshot reached model")
+    elif name in ("clear", "new"):
         require(row["clean_exit"] and row["requests"] >= 1 and row["prompts"] == ["history-" + name],
                 "lost ordinary prompt")
     else:
@@ -362,7 +426,7 @@ def drive(pair, path, actions):
             # Each empty-session query must observe its own reply, regardless of action order.
             if name in PANELS or name in SWITCHES or name in HOME or name in EXCHANGE:
                 group = "panels"
-            elif name in QUERIES or name in SESSIONS:
+            elif name in QUERIES or name in SESSIONS or name in OPERATIONS:
                 group = name
             else:
                 group = "accepted" if name in LOCAL or name in ACP else "rejected"

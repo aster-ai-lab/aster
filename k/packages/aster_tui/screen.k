@@ -21,9 +21,10 @@ import .search;
 import .appearance;
 import .exchange;
 import .dashboard;
+import .maintenance;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -58,6 +59,8 @@ root struct Chat {
     help: HelpPage = .Closed,
     help_scroll: i64 = 0,
     doctor_report: u8[>..] = [],
+    operation: acpclient::Operation = .None,
+    operation_text: u8[>..] = [],
     context_report: u8[>..] = [],
     plan: u8[>..] = [],
     guide_topic: u8[>..] = [],
@@ -158,14 +161,15 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             if chat.overlay == .Log { hud_event(chat.hud, "ACP"); }
             if !apply_update(chat, client, line, status) { return false; }
             redraw = true;
-            if status == 3 { break; }
+            if status == 3 || chat.done { break; }
         }
+        if chat.done { break; }
         if has_initial {
             has_initial = false;
             if !submit(chat, client, initial) { return false; }
             if chat.done { break; }
         }
-        if !client.active && ready_followup(chat) {
+        if !client.active && client.operation.id == 0 && chat.help != .Confirm && ready_followup(chat) {
             let next = str(queue_text(chat, 0));
             if !submit(chat, client, next) { return false; }
             queue_remove(chat, 0);
@@ -348,6 +352,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
 fn flush_keys(chat: Chat&, client: acpclient::Client&, draft: Editor&, keys: ktui::KeyEvent[>..]&) -> bool {
     if keys.len == 0 { return true; }
     // An unframed text burst in a permission prompt is not a digit shortcut.
+    if chat.help == .Confirm && keys.len > 1 { keys.clear(); return true; }
     if chat.request_id.len > 0 && keys.len > 1 {
         for key in keys {
             if permission_number(key, client.options.len) >= 0 {
@@ -453,6 +458,19 @@ fn display_command(chat: Chat&, input: const u8[:]) -> bool {
 
 // TUI actions shadow same-named ACP commands. In particular, ACP /clear
 // overwrites the current history, while the TUI alias starts a fresh session.
+fn begin_operation(chat: Chat&, client: acpclient::Client&, kind: acpclient::Operation, arg: const u8[:] = "") -> bool {
+    if !acpclient::operate(client, kind, arg) {
+        chat.help = .Closed;
+        chat.note = "Command unavailable. Check the session, pending work and input length.";
+        return client.error.len == 0;
+    }
+    chat.operation = kind;
+    chat.help = .Operation;
+    chat.help_scroll = 0;
+    chat.operation_text = str(if acpclient::side(kind) { "Waiting for a response…   Esc cancel" } else { "Waiting for the agent…" });
+    return true;
+}
+
 fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     let input = trim(text);
     var request: u8[>..] = [];
@@ -540,6 +558,36 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if input == "/delete" || input == "/reconcile" {
+            if client.active || client.operation.id > 0 || chat.queued.len > 0 ||
+               !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
+                chat.note = "This command requires an idle paired session";
+                return true;
+            }
+            chat.operation = if name == "delete" { acpclient::Operation.Delete } else { acpclient::Operation.Reconcile };
+            chat.operation_text = str("Session ", client.session[..], "\n\n", if name == "delete" {
+                "Permanently delete this session and its local history. Other sessions will be kept."
+            } else { "Review your workspace changes first. This records the current workspace state and clears unresolved effects." });
+            chat.help = .Confirm;
+            chat.help_scroll = 0;
+            return true;
+        }
+        if aligned && name == "compact" {
+            let focus = trim(input[end..]);
+            if !advertised(client.available_commands, "compact") { chat.note = "Compaction unavailable"; return true; }
+            if focus == "--snapshot" { return begin_operation(chat, client, .Snapshot); }
+            return begin_operation(chat, client, .Compact, focus);
+        }
+        if aligned && name == "btw" {
+            let question = trim(input[end..]);
+            if question.len == 0 { chat.note = "Usage: /btw <question>"; return true; }
+            return begin_operation(chat, client, .Question, question);
+        }
+        if input == "/recap" || input == "/summarize" {
+            let question = recap_question(chat.entries, chat.history);
+            if question.len == 0 { chat.note = "No conversation to summarize"; return true; }
+            return begin_operation(chat, client, .Recap, question);
+        }
         if aligned && (name == "cd" || name == "dashboard" || name == "agents-dashboard" || name == "sessions" ||
                        name == "resume" || name == "rename" || name == "title") {
             let arg = trim(input[end..]);
@@ -774,6 +822,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Confirm || chat.help == .Operation { operation_title(chat.operation) }
         else if chat.help == .Transcript { "Conversation transcript" }
         else if chat.help == .Announcements { "Announcements" }
         else if chat.help == .Match { "Selected message" }
@@ -833,6 +882,13 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         text.append("\n/resume [session-id]    Select an earlier session");
         text.append("\n/rename, /title         Set a session title or --auto");
         text.append("\n/cd [path]              Choose the directory for /new");
+        text.append("\n/btw <question>         Ask a separate question");
+        text.append("\n/recap, /summarize      Summarize recent conversation");
+        text.append("\n/compact [focus]        Compact context. Use --snapshot to stay local");
+        text.append("\n/reconcile              Confirm reviewed workspace changes");
+        text.append("\n/delete                 Confirm deletion of this session");
+    } else if chat.help == .Operation || chat.help == .Confirm {
+        text.append(chat.operation_text[..]);
     } else if chat.help == .Transcript {
         if chat.history.len > 0 { text.append(chat.history[..]); }
         else { text.append("No messages in this session."); }
@@ -875,7 +931,9 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     let y = area.y as i64;
     frame.buffer.set_stringn(0, y, title, w, gray(245).bold());
     frame.render_widget(pane.with_scroll(0, chat.help_scroll), ktui::rect(0, y + 1, w, h - 2));
-    let hint = if commands { "Esc close   Tab shortcuts   ↑↓ scroll" } else { "Esc close   Tab commands   ↑↓ scroll" };
+    let hint = if chat.help == .Confirm { "y confirm   Esc cancel" }
+        else if chat.help == .Operation { "Esc close   ↑↓ scroll" }
+        else if commands { "Esc close   Tab shortcuts   ↑↓ scroll" } else { "Esc close   Tab commands   ↑↓ scroll" };
     frame.buffer.set_stringn(0, y + h - 1, hint, w, gray(200));
 }
 
@@ -885,6 +943,25 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
     let packet, err = json::parse(line, nodes, decoded);
     if err.len > 0 { return false; }
     let params = json::member(packet, "params");
+    if status == acpclient::OP_RESULT || status == acpclient::OP_ERROR {
+        let kind = client.operation.kind;
+        client.operation.kind = .None;
+        if status == acpclient::OP_RESULT && kind == .Delete {
+            // Never attempt to load the deleted ID if the next launch fails.
+            client.session.clear();
+            chat.next_workspace.clear();
+            chat.new_session = true;
+            chat.done = true;
+            return true;
+        }
+        chat.operation_text = operation_result(kind, json::member(packet, "result"), json::member(packet, "error"));
+        if chat.help != .Operation && !acpclient::side(kind) {
+            chat.operation = kind;
+            chat.help = .Operation;
+        }
+        chat.help_scroll = 0;
+        return true;
+    }
     if status == 7 {
         chat.context_report = context_text(packet);
         return true;
@@ -956,6 +1033,18 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         let update = json::member(params, "update");
         if value::text(update, "sessionUpdate") == "model_info" {
             chat.transcript.tokens = max(chat.transcript.tokens, value::number(update, "sessionTotalTokens"));
+        }
+    } else if value::text(packet, "method") == "_aster/session/transcript/update" {
+        let update = json::member(params, "update");
+        if value::text(params, "schema") == "aster.acp.session-transcript-update.v1" &&
+           value::text(params, "sessionId") == client.session[..] && value::flag(json::member(params, "_meta"), "isReplay") &&
+           value::text(update, "sessionUpdate") == "compaction" {
+            let summary = value::text(update, "summary");
+            if summary.len > 0 {
+                let at = chat.history.len;
+                format(chat.history, "Compacted context\n", summary, "\n");
+                message_block(chat.transcript, chat.entries, .Tool, at, chat.history.len);
+            }
         }
     } else if value::text(packet, "method") == "session/update" {
         let update = json::member(params, "update");
@@ -1314,6 +1403,27 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
             return true;
         }
+        if chat.help == .Confirm && pressed {
+            if key.modifiers == 0 && code.is_char('y') { return begin_operation(chat, client, chat.operation); }
+            if code == ktui::KeyCode.Esc || code.is_char('n') || (ctrl && code.is_char('c')) {
+                chat.help = .Closed;
+                chat.operation = .None;
+                chat.note = "Operation cancelled";
+            }
+            if code != ktui::KeyCode.PageDown && code != ktui::KeyCode.PageUp &&
+               code != ktui::KeyCode.Up && code != ktui::KeyCode.Down { return true; }
+        }
+        if chat.help == .Operation && pressed {
+            if code == ktui::KeyCode.Tab { return true; }
+            if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) {
+                if client.operation.id != 0 && !acpclient::side(client.operation.kind) {
+                    if ctrl { chat.done = true; }
+                    return true;
+                }
+                chat.help = .Closed;
+                return acpclient::cancel_question(client);
+            }
+        }
         if chat.help == .Settings || chat.help == .Theme { settings_key(chat, key); return true; }
         if chat.help != .Closed {
             if pressed && (code == ktui::KeyCode.Esc || (ctrl && code.is_char('c'))) { chat.help = .Closed; }
@@ -1395,7 +1505,8 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 draft.cursor = 0;
             }
         } else if client.active && !ctrl && chat.queue_mode == .Composer &&
-            (trim(draft.text[..]) == "/queue" || trim(draft.text[..]) == "/context") {
+            (trim(draft.text[..]) == "/queue" || trim(draft.text[..]) == "/context" ||
+             starts_with(trim(draft.text[..]), "/btw ")) {
             if !submit(chat, client, draft.text) { return false; }
             draft.text.clear();
             draft.cursor = 0;

@@ -11,6 +11,7 @@ import aster_json;
 import aster_os;
 import aster_core.frame_chunk;
 import .policy;
+import .operation;
 
 struct Option {
     id: u8[..256] = "",
@@ -36,6 +37,7 @@ root struct Client {
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
     context_request: i64 = 0,
+    operation: Control = Control { .. },
     suggestion_request: i64 = 0,
     suggestion: u8[>..] = [],
     kind: Request = .Initialize,
@@ -140,6 +142,7 @@ fn close(client: Client&) {
     client.request = 0;
     client.last_control = 0;
     client.context_request = 0;
+    client.operation = Control { .. };
     client.memory_list_request = 0;
     client.action_request = 0;
     client.action = .None;
@@ -242,6 +245,36 @@ fn suggest(client: Client&) -> bool {
         ",\"generation\":", id, "}}")) { return false; }
     client.request = id;
     client.suggestion_request = id;
+    return true;
+}
+
+// Only a side question can run alongside a prompt. Keep both request IDs
+// separate so a late response cannot settle or replace the foreground turn.
+fn operate(client: Client&, kind: Operation, arg: const u8[:] = "") -> bool {
+    if !client.paired || !client.interactive || !client.aster || client.session.len == 0 ||
+       client.operation.id != 0 || client.operation.cancel_id != 0 || client.permission_id.len > 0 ||
+       (client.active && kind != .Question) { return false; }
+    let params = operation_params(kind, client.session, arg);
+    if params.len == 0 { return false; }
+    let method = if kind == .Delete { "_aster/session/delete" }
+        else if kind == .Reconcile { "_aster/session/reconcile_effects/v1" }
+        else if side(kind) { "_aster/btw" } else { "_aster/compact_conversation" };
+    let id = max(client.request, client.last_control) + 1;
+    let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params[..], "}");
+    if !send(client, message) { return false; }
+    client.last_control = id;
+    client.operation = Control { id: id, kind: kind, .. };
+    return true;
+}
+
+fn cancel_question(client: Client&) -> bool {
+    if client.operation.id == 0 || !side(client.operation.kind) || client.operation.cancel_id != 0 { return true; }
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"_aster/btw/cancel\",\"params\":{\"sessionId\":", value::quoted(client.session)[..],
+        ",\"threadId\":\"", if client.operation.kind == .Recap { "recap" } else { "default" }, "\"}}")) { return false; }
+    client.last_control = id;
+    client.operation.cancel_id = id;
     return true;
 }
 
@@ -550,6 +583,19 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             return -1;
         }
         return if !error && value::flag(result, "ok") { 4 } else { 5 };
+    }
+    if id > 0 && (id == client.operation.id || id == client.operation.cancel_id) {
+        let cancelling = id == client.operation.cancel_id;
+        if !client.paired || !client.aster || !client.interactive || client.session.len == 0 || (error && result) ||
+           (error && (!value::fields(error, " code message data ") || value::number(error, "code") == 0 ||
+                      value::text(error, "message").len == 0)) ||
+           (!error && !(if cancelling { value::fields(result, " ") } else { accepted(client.operation.kind, result, client.session) })) {
+            fail(client, "Invalid session operation response");
+            return -1;
+        }
+        if cancelling { client.operation.cancel_id = 0; return 1; }
+        client.operation.id = 0;
+        return if error { OP_ERROR } else { OP_RESULT };
     }
     if client.context_request != 0 && id == client.context_request {
         client.context_request = 0;

@@ -56,7 +56,7 @@ class Model(BaseHTTPRequestHandler):
         if not streaming:
             body = json.dumps({"id": "replay", "object": "chat.completion",
                                "choices": [{"index": 0, "finish_reason": "stop",
-                                            "message": {"role": "assistant", "content": "[]"}}],
+                                            "message": {"role": "assistant", "content": getattr(self.server, "nonstream_text", "[]")}}],
                                "usage": {"prompt_tokens": 1, "completion_tokens": 1,
                                          "total_tokens": 2}}).encode()
         self.send_response(200)

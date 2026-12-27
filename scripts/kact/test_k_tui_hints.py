@@ -105,6 +105,19 @@ class HintTests(unittest.TestCase):
         self.check_hints("follow-up", after, keys=regular, exact=narrow)
         self.assertNotIn("AfterDraft", view.observe(CANCEL, READY))
 
+    def test_side_question_during_a_live_main_turn(self):
+        def question(view, server, home, cols):
+            view.observe("HoldProbe\r", "LiveChunk", ACTIVE)
+            view.observe("/btw side probe", "/btw side probe")
+            view.observe("\r", "Side question", "{}")
+            self.assertIsNone(server.released)
+            view.observe("\x1b", "LiveChunk")
+            final = view.observe("", "TailDone", READY)
+            self.assertNotIn("side probe", final)
+            self.assertEqual(len(server.requests), 1)
+            self.assertEqual(server.requests[0]["users"], ["HoldProbe"])
+        self.exercise(24, 108, question, [["HoldProbe"]])
+
     def test_normal(self):
         self.exercise(24, 108, self.check_composer, [["HoldProbe"]])
 

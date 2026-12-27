@@ -239,6 +239,32 @@ def check(client, workspace, env, server, ktui=False):
             if sessions() != {sid}:
                 raise AssertionError("Lost session on /" + name)
             observed[name] = "home"
+        for name in ("delete", "reconcile"):
+            os.write(master, b"/" + name.encode() + b"\r")
+            page = wait_for(b"y confirm", rendered=True)
+            if sid.encode() not in page:
+                raise AssertionError("Confirmation not scoped to current session")
+            os.write(master, b"\x1b")
+            wait_for(b"Operation cancelled", rendered=True)
+            if sessions() != {sid}:
+                raise AssertionError("Cancelled command changed session membership")
+            observed[name] = name
+        os.write(master, b"/compact --snapshot\r")
+        wait_for(b"Nothing to compact yet.", rendered=True)
+        os.write(master, b"\x1b")
+        wait_for(b"Add a follow-up", rendered=True)
+        observed["compact"] = "compact"
+        if server.requests:
+            raise AssertionError("Local commands reached the model")
+        server.nonstream_text = "SyntheticIndependentAnswer"
+        for name in ("btw", "recap", "summarize"):
+            text = "/btw What is the side note?" if name == "btw" else "/" + name
+            os.write(master, text.encode() + b"\r")
+            wait_for(b"SyntheticIndependentAnswer", rendered=True)
+            os.write(master, b"\x1b")
+            wait_for(b"Add a follow-up", rendered=True)
+            observed[name] = "btw" if name == "btw" else "recap"
+        del server.nonstream_text
         for name in sorted(names - observed.keys() - {"new", "clear", "quit", "exit"}):
             command = b"/" + name.encode()
             # A second rejected command can leave exactly the same cells.
@@ -251,8 +277,10 @@ def check(client, workspace, env, server, ktui=False):
         os.write(master, b"/tools\r")
         wait_for(b"update_plan")
         wait_for(b"Add a follow-up", rendered=True)
-        if server.requests:
-            raise AssertionError("Slash commands reached the model")
+        questions = [r["messages"][-1]["content"] for r in server.requests if not r.get("stream")]
+        if (len(server.requests) != 3 or len(questions) != 3 or questions[0] != "What is the side note?" or
+                not all("Summarize progress" in q and "No background tasks." in q for q in questions[1:])):
+            raise AssertionError("Unexpected model traffic from slash commands")
         os.write(master, b"\x1b[200~" + QUESTION.encode() + b"\x1b[201~\r")
         wait_for(CHUNKS[0].encode())
         wait_for(b"Add a follow-up", rendered=True)

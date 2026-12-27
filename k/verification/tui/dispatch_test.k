@@ -798,3 +798,52 @@ fn test_dashboard_filters_rows_and_enter_only_loads_the_selected_id() {
     assert(tui::handle_key(chat, client, draft, enter));
     assert(chat.done && chat.new_session && chat.resume_id[..] == "earlier" && !client.active);
 }
+
+fn test_session_delete_requires_explicit_confirmation_and_correlated_success() {
+    var client = acpclient::Client { paired: true, aster: true, interactive: true, request: 3, .. };
+    client.session.append("s");
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    assert(tui::submit(chat, client, "/delete") && chat.help == .Confirm);
+    tui::handle_paste(chat, draft, "y\n");
+    var keys: ktui::KeyEvent[>..] = [];
+    for i in 2 { keys.push(ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'y' }, .. }); }
+    assert(tui::flush_keys(chat, client, draft, keys) && chat.help == .Confirm && client.operation.id == 0);
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::handle_key(chat, client, draft, esc) && chat.help == .Closed && !chat.done);
+    assert(tui::submit(chat, client, "/reconcile") && chat.help == .Confirm);
+    assert(tui::handle_key(chat, client, draft, esc) && !chat.done);
+    client.operation = acpclient::Control { kind: .Delete, id: 4, .. };
+    let packet = """{"jsonrpc":"2.0","id":4,"result":{"success":true}}""";
+    let status = acpclient::dispatch(client, packet);
+    assert(status == acpclient::OP_RESULT && tui::apply_update(chat, client, packet, status));
+    assert(client.session.len == 0 && chat.new_session && chat.done);
+}
+
+fn test_foreground_turn_and_side_question_keep_independent_identities() {
+    var c = acpclient::Client { paired: true, aster: true, interactive: true, kind: .Prompt,
+        request: 7, active: true, last_control: 9, .. };
+    c.session.append("s");
+    c.operation = acpclient::Control { kind: .Question, id: 8, cancel_id: 9 };
+    assert(!acpclient::operate(c, .Delete));
+    let reply = """{"jsonrpc":"2.0","id":8,"result":{"result":{"answer":"separate"}}}""";
+    let status = acpclient::dispatch(c, reply);
+    assert(status == acpclient::OP_RESULT && c.active && c.request == 7 && c.operation.id == 0);
+    var chat = tui::Chat { help: .Operation, operation: .Question, .. };
+    assert(tui::apply_update(chat, c, reply, status) && chat.operation_text[..] == "separate" && chat.history.len == 0);
+    assert(acpclient::dispatch(c, """{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"Invalid params"}}""") == 1);
+    assert(c.operation.cancel_id == 0 && c.active && c.request == 7);
+    assert(acpclient::dispatch(c, reply) == -1);
+}
+
+fn test_malformed_or_cross_session_control_responses_cannot_commit_an_operation() {
+    for kind in [acpclient::Operation.Delete, acpclient::Operation.Snapshot, acpclient::Operation.Question,
+                 acpclient::Operation.Reconcile] {
+        var c = acpclient::Client { paired: true, aster: true, interactive: true, request: 3, .. };
+        c.operation = acpclient::Control { kind: kind, id: 4, .. };
+        c.session.append("s");
+        let bad = """{"jsonrpc":"2.0","id":4,"result":{"schema":"aster.acp.session-reconcile-effects.v1","sessionId":"other","alreadyClear":true,"reconciledObligations":[]}}""";
+        assert(acpclient::dispatch(c, bad) == -1 && c.error[..] == "Invalid session operation response");
+        assert(!c.paired && c.session.len == 0 && c.operation.id == 0);
+    }
+}

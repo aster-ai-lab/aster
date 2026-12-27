@@ -99,6 +99,48 @@ class Sessions(unittest.TestCase):
         self.view.observe("\x1b", "Type a message")
         self.close()
 
+    def test_delete_needs_a_key_and_preserves_other_session(self):
+        older = self.term.sid
+        self.switch("/new", "Type a message")
+        target, = self.term.sessions() - {older}
+        self.command("/delete", "y confirm", target)
+        self.view.observe("\x1b[200~y\n\x1b[201~\x1b", "Operation cancelled")
+        self.assertEqual(self.term.sessions(), {older, target})
+        self.command("/delete", "y confirm", target)
+        data = self.term.turn(b"y", LEAVE, ENTER, FRAME, b"mock/gpt")
+        self.opened(data, "Type a message")
+        remaining = self.term.sessions()
+        self.assertIn(older, remaining)
+        self.assertNotIn(target, remaining)
+        self.assertEqual(len(remaining), 2)
+        self.assertFalse(list((self.term.work / ".aster/sessions").glob(f"*/{target}")))
+        self.assertTrue(self.summary(older).is_file())
+        self.close()
+
+    def test_compaction_modes_and_restore(self):
+        sid = self.term.sid
+        prompt = "preserve snapshot content"
+        self.command("/compact", "Nothing to compact yet.")
+        self.view.observe("\x1b", "Type a message")
+        self.command(prompt, CHUNKS[0], "Add a follow-up")
+        self.command("/compact --snapshot", "Context compacted using a local snapshot.")
+        self.view.observe("\x1b", "Add a follow-up")
+        self.command("/compact focus on the agent", "Context compacted using the selected model.")
+        self.view.observe("\x1b", "Add a follow-up")
+        logs = self.term.work.glob(f".aster/sessions/*/{sid}/*.jsonl")
+        records = [json.loads(line) for file in logs for line in file.read_text().splitlines()]
+        summaries = [r["payload"] for r in records if r.get("type") == "compaction.done"]
+        self.assertEqual([r["mode"] for r in summaries], ["deterministic_snapshot", "llm"])
+        self.assertIn(prompt, summaries[0]["summary"])
+        self.assertIn(CHUNKS[0], summaries[1]["summary"])
+        streams = [c["messages"][-1]["content"] for c in self.term.model.requests if c.get("stream")]
+        self.assertEqual(len(streams), 2)
+        self.assertIn("focus on the agent", streams[-1])
+        self.assertIn(prompt, streams[-1])
+        self.switch("/new", "Type a message")
+        self.switch("/resume " + sid, "Compacted context", CHUNKS[0])
+        self.close(*streams)
+
     def test_stale_summary_falls_back_to_current_session(self):
         original = self.term.sid
         stale = "01234567-89ab-4cde-a123-456789abcdef"
