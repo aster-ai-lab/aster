@@ -72,6 +72,32 @@ with the original click checks, prompts, timeouts and assertions.
   stale change after a manual edit. Card workflows preserved external changes.
 - `just desktop-shared-check` verified 87 shared files and both product identities.
 
+## Request and failure transitions
+
+Desktop cdb8f5a and ToWork 492a8988 also use K for request resolution,
+pending-input status display and failure notification identity decisions.
+The Rust adapter still supplies the previous state and generates fresh IDs.
+The same session verification and table comparison commands passed in each
+checkout with 16 session obligations, including seven new ones. A temporary
+Rust comparison harness extracted the previous methods from 80a66d9 and
+21fecdbd and the new adapter from each checkout. All 160 cases per product
+agreed across four statuses, five previous-state inputs (including history),
+pending, existing failure ID and resolution. The generator of new IDs returned
+a deterministic marker for that comparison.
+
+Repeated the format, focused aster-core and full workspace Clippy checks
+above, then the workspace tests. Desktop passed 544 and ToWork passed 554
+with 15 ignored in each. The first ToWork run failed an exit-code assertion
+in the detached process-tree fixture at transport.rs:392. Both
+`cargo test --locked -p aster-agent-api --test transport` and the complete
+rerun passed unchanged. The intermittent exit code remains unexplained.
+
+Rebuilt both hosts with
+`cargo build --locked -p aster-cli --features claude,codex,acp,antigravity-store`.
+The ten browser scenarios above passed again with the macOS arm64 K pair
+built for the interjection replay (pair digest a7929a1deca5925b376d406d08c8f457fb6edeeb).
+`just desktop-shared-check` passed with 87 shared files and both identities.
+
 ## Explicitly not claimed
 
 No complete Rust-core replacement, proof of the entire host or FFI, live
