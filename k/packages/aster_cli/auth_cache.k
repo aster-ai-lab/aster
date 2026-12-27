@@ -96,8 +96,92 @@ fn lock_file(file: const u8[:]) -> u64 {
     return filelock::acquire(lock, true);
 }
 
+fn setting(name: const u8[:]) -> u8[>..] {
+    var text: u8[>..] = [];
+    if !env(name, text) { text.append("(unset)"); }
+    return text;
+}
+
+fn log(home: const u8[:], message: const u8[:], ctx: const u8[:], level: const u8[:] = "info") {
+    let dir = config::join_path(home, "logs");
+    if !os::make_dir_all(dir) || stat_kind(dir, false) != 2 { return; }
+    let file = config::join_path(dir, "unified.jsonl");
+    let kind = stat_kind(file, false);
+    if kind != 0 && kind != 1 { return; }
+    let now = time::wall_ns();
+    var utc: u8[>..] = [];
+    if !time::format_rfc3339(now / 1000000000, utc) { return; }
+    let fraction = str(1000 + (now % 1000000000) / 1000000);
+    let line = str("{\"ts\":\"", utc[..utc.len-1], ".", fraction[1..], "Z\",\"src\":\"shell\",\"pid\":", getpid(),
+        ",\"lvl\":\"", level, "\",\"msg\":", value::quoted(message)[..], ",\"ctx\":", ctx, "}\n");
+    if line.len <= 65536 { append_file(file, line); }
+}
+
 fn startup(guides: bool = true) {
-    if guides { guide::extract(store::product_home()); }
+    let home = store::product_home();
+    if guides { guide::extract(home); }
+    var auth = Authority { .. };
+    if !authority(auth) || contains(auth.issuer, '@') || contains(auth.issuer, '?') ||
+       contains(auth.issuer, '#') { return; }
+    let target = scope(auth);
+    let file = location();
+    if file.len == 0 { return; }
+    var inline_text: u8[>..] = [];
+    let supplied = env("GROK_AUTH", inline_text);
+    let context = str("{\"scope\":", value::quoted(target)[..], ",\"grok_home\":", value::quoted(home)[..],
+        ",\"HOME\":", value::quoted(setting("HOME"))[..], ",\"GROK_HOME\":", value::quoted(setting("GROK_HOME"))[..],
+        ",\"GROK_AUTH_PATH\":", value::quoted(setting("GROK_AUTH_PATH"))[..], ",\"GROK_AUTH\":\"",
+        if supplied { "(set)" } else { "(unset)" }, "\"}");
+    log(home, "AuthManager::new", context);
+    defer secure_zero(inline_text[..]);
+    if supplied && inline_text.len > 0 { return; }
+    var raw: u8[>..] = [];
+    defer secure_zero(raw[..]);
+    let present = stat_kind(file, false) != 0;
+    let opened = present && store::read_bounded(file, LIMIT, raw);
+    if opened { chmod(file, 384); }
+    var detail: u8[>..] = [];
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    defer secure_zero(strings[..]);
+    if opened && trim(raw).len == 0 { raw.append("{}"); }
+    let doc, error = json::parse(raw, nodes, strings);
+    if opened && error.len == 0 && valid_map(doc) {
+        let row = json::member(doc, target);
+        let signed_in = mode(row).len > 0 && mode(row) != "WebLogin";
+        format(detail, "{\"read\":\"ok\",\"resolved_path\":", value::quoted(file)[..], ",\"scopes_on_disk\":[");
+        if doc {
+            var first = true;
+            json::each(doc) { item =>
+                if item.key == target[..] {
+                    if !first { detail.push(','); }
+                    first = false;
+                    json::format_string(detail, item.key);
+                }
+            }
+        }
+        format(detail, "],\"target_scope\":", value::quoted(target)[..], ",\"found\":", signed_in,
+            ",\"auth_mode\":");
+        if signed_in {
+            json::format_string(detail, mode(row));
+            var expires = 0;
+            if !time::parse_rfc3339(value::text(row, "expires_at"), expires) {
+                time::parse_rfc3339(value::text(row, "create_time"), expires);
+                expires += 2592000;
+            }
+            format(detail, ",\"is_expired\":", time::now_unix() >= expires - 300);
+        } else { detail.append("null,\"is_expired\":null"); }
+        detail.append(",\"key_prefix\":null}");
+    } else {
+        var platform: u8[>..] = [];
+        let missing = if host_os(platform) && platform[..] == "windows" {
+            "The system cannot find the file specified. (os error 2)"
+        } else { "No such file or directory (os error 2)" };
+        let reason = if !present { missing } else if !opened { "Cannot read auth.json" } else { "Invalid auth.json" };
+        format(detail, "{\"read\":\"error\",\"error\":", value::quoted(reason)[..],
+            ",\"path\":", value::quoted(file)[..], ",\"path_exists\":", present, "}");
+    }
+    log(home, "AuthManager::new auth.json load result", detail);
 }
 
 // Login and logout operate only on the current issuer/client entry.

@@ -99,3 +99,61 @@ fn setting_reply(pending: i64, issued: i64, received: i64) -> bool
 {
     return pending > 0 && pending <= issued && received == pending;
 }
+
+fn form_reply(active: bool, pending: bool, has_id: bool, matches: bool) -> bool
+    ensures open_form: !result || (active && pending)
+    ensures same_request: !result || (has_id && matches)
+    ensures deliver: !active || !pending || !has_id || !matches || result
+{
+    return active && pending && has_id && matches;
+}
+
+// Fields in document order followed by Accept and Decline.
+fn form_step(count: i64, position: i64, forward: bool, wrap: bool) -> i64
+    ensures bounds: result == -1 || (count >= 1 && count <= 64 && result >= 0 && result <= count + 1)
+    ensures valid: count < 1 || count > 64 || position < 0 || position > count + 1 || result >= 0
+    ensures advance: result < 0 || !forward || position >= count + 1 || result == position + 1
+    ensures retreat: result < 0 || forward || position == 0 || result == position - 1
+    ensures at_end: result < 0 || !forward || position != count + 1 ||
+        ((wrap && result == 0) || (!wrap && result == position))
+    ensures at_start: result < 0 || forward || position != 0 ||
+        ((wrap && result == count + 1) || (!wrap && result == 0))
+{
+    if count < 1 || count > 64 || position < 0 || position > count + 1 { return -1; }
+    if forward {
+        if position < count + 1 { return position + 1; }
+        return if wrap { 0 } else { position };
+    }
+    if position > 0 { return position - 1; }
+    return if wrap { count + 1 } else { 0 };
+}
+
+fn confirmation_remaining(timeout: i64, elapsed: i64) -> i64
+    ensures nonnegative: result >= 0
+    ensures inactive: timeout > 0 || result == 0
+    ensures expired: elapsed < timeout || result == 0
+    ensures before_start: timeout <= 0 || elapsed > 0 || result == timeout
+    ensures running: elapsed <= 0 || elapsed >= timeout || result == timeout - elapsed
+{
+    if timeout <= 0 || elapsed >= timeout { return 0; }
+    if elapsed <= 0 { return timeout; }
+    return timeout - elapsed;
+}
+
+// A local countdown alone can never evict a pending question.
+fn confirmation_expiry(active: bool, session_matches: bool, request_matches: bool, has_tool: bool, tool_matches: bool) -> bool
+    ensures owner: !result || (active && session_matches && request_matches)
+    ensures correlated_tool: !result || (has_tool && tool_matches)
+    ensures authoritative: !active || !session_matches || !request_matches || !has_tool || !tool_matches || result
+{
+    return active && session_matches && request_matches && has_tool && tool_matches;
+}
+
+fn resume_work(connected: bool, requested: bool, running: bool, unresolved: bool, stopping: bool, attempts: i64) -> bool
+    ensures requested_by_server: !result || (connected && requested)
+    ensures no_active_or_uncertain_work: !result || (!running && !unresolved && !stopping)
+    ensures retry_budget: !result || (attempts >= 0 && attempts < 3)
+    ensures recover_interruption: !connected || !requested || running || unresolved || stopping || attempts < 0 || attempts >= 3 || result
+{
+    return connected && requested && !running && !unresolved && !stopping && attempts >= 0 && attempts < 3;
+}

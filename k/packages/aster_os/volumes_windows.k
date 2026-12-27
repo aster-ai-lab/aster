@@ -3,9 +3,9 @@ import std;
 import os;
 import ffi;
 import .duplex_windows;
-
-import .active_paths;
 import binary;
+import .active_paths;
+
 extern "kernel32" {
     fn GetDriveTypeW(name: u64) -> u32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> u64;

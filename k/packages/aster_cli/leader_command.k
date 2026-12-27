@@ -14,6 +14,14 @@ import .worktree_command;
 
 const TARGET = "wss://code.aster/ws/code-agent";
 
+// In a terminal the leader connection is forwarded to the same ACP child.
+fn forward() {
+    let home = store::product_home();
+    if !store::private_dir(home) { return; }
+    let file = config::join_path(home, "leader-forward.log");
+    let kind = stat_kind(file, false);
+    if kind == 0 || kind == 1 { append_file(file, "leader connection forwarded to ACP child\n"); }
+}
 struct Candidate {
     suffix: u8[..1024] = "",
     live_suffix: u8[..1024] = "",

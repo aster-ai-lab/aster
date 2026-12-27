@@ -121,7 +121,9 @@ fn signal_term(pid: i64) -> bool {
 }
 
 extern fn executable_path(pid: i32, data: u8&, size: u32) -> i32 = "proc_pidpath";
-extern fn process_info(mib: i32&, count: u32, out: u64, size: u64&, data: u64, bytes: u64) -> i32 = "sysctl";
+// Pass all three MIB words together. K passes a scalar i32& via a temporary.
+struct KernelQuery { words: i32[3] }
+extern fn process_info(mib: const KernelQuery&, count: u32, out: u64, size: u64&, data: u64, bytes: u64) -> i32 = "sysctl";
 
 fn running_paths(root: const u8[:], out: u8[>..]&) -> bool {
     let count = processes(0, 0);
@@ -143,9 +145,16 @@ fn running_paths(root: const u8[:], out: u8[>..]&) -> bool {
             activepaths::collect(root, image, out);
         }
         // KERN_PROCARGS2 returns argc, the executable, padding, argv and env.
-        var mib: i32[3] = [1, 49, pid];
-        var size = bytes.len as! u64;
-        if process_info(mib[0], 3, ffi::slice_ptr(bytes), size, 0, 0) != 0 {
+        let mib = KernelQuery { words: [1, 49, pid] };
+        // Darwin rejects a capacity above kern.argmax with EINVAL, even for
+        // a short argv. Ask for this process's exact length before reading.
+        var size: u64 = 0;
+        var result = process_info(mib, 3, 0, size, 0, 0);
+        if result == 0 && size > 0 {
+            if size > bytes.len as! u64 { return false; }
+            result = process_info(mib, 3, ffi::slice_ptr(bytes), size, 0, 0);
+        }
+        if result != 0 {
             let raw = ffi::bytes(errno_ptr(), 4);
             if raw.len != 4 { return false; }
             let code = binary::u32le(raw, 0);

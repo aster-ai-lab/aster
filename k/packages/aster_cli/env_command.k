@@ -2,6 +2,7 @@
 // Values in env.acl are data, never expressions to evaluate against this process.
 namespace envcommand;
 import std;
+import .auth_cache;
 import .command_help;
 import aster_os;
 import os;
@@ -100,6 +101,7 @@ fn run(start: i32, help_only: bool) -> i32 {
     if set && split == 0 { return problem("empty environment variable name"); }
     var project: u8[>..] = [];
     if !cwd(project) { return problem("current directory"); }
+    account::startup(false);
     let home = store::product_home();
     let tools = config::join_path(home, "tools");
     if !os::make_dir_all(tools) || stat_kind(tools, false) != 2 { return problem("cannot open tool store"); }

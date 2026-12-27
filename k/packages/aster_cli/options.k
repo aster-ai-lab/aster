@@ -15,7 +15,7 @@ import .command_help;
 
 enum PromptSource { Text, Json, File }
 enum Output { Plain, Json, Stream, Messages }
-enum Command { Run, Agent, Login, Logout, Memory, Trace, Use, Update, Tool, Exec, Activate, Leader, Plugin, Du, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
+enum Command { Run, Agent, Use, Tool, Exec, Activate, Trace, Leader, Du, Login, Logout, Plugin, Worktree, Memory, Share, Update, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
 enum Topic { Root, Version, Usage, Export, Sessions, List, Search, Models, Doctor, Inspect, Setup }
 
 root struct Options {
@@ -27,17 +27,19 @@ root struct Options {
     resume: u8[>..] = [],
     continue_last: bool = false,
     plan: bool = false,
-    trust: bool = false,
     force_login: bool = false,
-    disable_web_search: bool = false,
     tool_options: acpclient::ToolOptions = acpclient::ToolOptions { .. },
     max_turns: i64 = 0,
     output_schema: u8[>..] = [],
-    fork_session: bool = false,
     session_id: u8[>..] = [],
     yolo: bool = false,
+    trust: bool = false,
     permission_mode: u8[..32] = "",
     no_alt_screen: bool = false,
+    disable_web_search: bool = false,
+    fork_session: bool = false,
+    leader: bool = false,
+    sandbox: u8[>..] = [],
     minimal: bool = false,
     fullscreen: bool = false,
     single: bool = false,
@@ -63,6 +65,7 @@ fn parse(options: Options&) -> i32 {
     var no_leader = false;
     var oauth = false;
     var no_plan = false;
+    var sandbox_given = false;
 
     var selected: const u8[:] = "";
     while i < arg_count() {
@@ -74,21 +77,21 @@ fn parse(options: Options&) -> i32 {
         if !options.version_command && !has_prompt && (i == 2 || global.labels.len != 0 || no_update || no_leader) {
             let index = grammar::child_index(grammar::COMMANDS[0], token);
             let name = if index >= 0 { grammar::COMMANDS[index].name } else { token[..] };
-            if name == "agent" { options.command = .Agent; }
-            if name == "login" { options.command = .Login; }
             if name == "memory" { options.command = .Memory; }
+            if name == "worktree" { options.command = .Worktree; }
+            if name == "plugin" { options.command = .Plugin; }
+            if name == "login" { options.command = .Login; }
+            if name == "logout" { options.command = .Logout; }
+            if name == "du" { options.command = .Du; }
+            if name == "leader" { options.command = .Leader; }
             if name == "trace" { options.command = .Trace; }
-            if name == "use" { options.command = .Use; }
-            if name == "update" { options.command = .Update; }
-            if name == "tool" { options.command = .Tool; }
             if name == "exec" { options.command = .Exec; }
             if name == "activate" { options.command = .Activate; }
-            if name == "leader" { options.command = .Leader; }
-            if name == "plugin" { options.command = .Plugin; }
-            if name == "du" { options.command = .Du; }
-            if name == "worktree" { options.command = .Worktree; }
+            if name == "tool" { options.command = .Tool; }
+            if name == "use" { options.command = .Use; }
+            if name == "agent" { options.command = .Agent; }
             if name == "share" { options.command = .Share; }
-            if name == "logout" { options.command = .Logout; }
+            if name == "update" { options.command = .Update; }
             if name == "completions" { options.command = .Completions; }
             if name == "sessions" { options.command = .Sessions; }
             if name == "usage" { options.command = .Usage; }
@@ -101,7 +104,7 @@ fn parse(options: Options&) -> i32 {
             if name == "setup" { options.command = .Setup; }
             if options.command != .Run {
                 if (global.debug || global.file) && options.command != .Usage && options.command != .Mcp &&
-                   options.command != .Completions {
+                   options.command != .Completions && options.command != .Update && options.command != .Share {
                     return invalid(if global.file { "--debug-file" } else { "--debug" });
                 }
                 if global.socket && options.command == .Env { return invalid("--leader-socket"); }
@@ -161,9 +164,15 @@ fn parse(options: Options&) -> i32 {
             no_update = true;
             continue;
         }
-        if token[..] == "--no-leader" {
-            if no_leader { return conflict(token, token); }
-            no_leader = true;
+        if token[..] == "--no-leader" || token[..] == "--leader" {
+            if no_leader || options.leader { return conflict(if no_leader { "--no-leader" } else { "--leader" }, token); }
+            no_leader = token[..] == "--no-leader";
+            options.leader = !no_leader;
+            continue;
+        }
+        if token[..] == "--yolo" {
+            if options.yolo { return conflict("--yolo", "--yolo"); }
+            options.yolo = true;
             continue;
         }
         if token[..] == "--force-login" {
@@ -180,6 +189,12 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--trust" || token[..] == "--trust-folder" {
             if options.trust { return conflict("--trust", "--trust"); }
             options.trust = true;
+            continue;
+        }
+        if token[..] == "--no-plan" || token[..] == "--plan" {
+            if no_plan || options.plan { return conflict(if options.plan { "--plan" } else { "--no-plan" }, token); }
+            no_plan = token[..] == "--no-plan";
+            options.plan = !no_plan;
             continue;
         }
         if token[..] == "--fork-session" {
@@ -200,17 +215,6 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--disable-web-search" {
             if options.disable_web_search { return conflict(token, token); }
             options.disable_web_search = true;
-            continue;
-        }
-        if token[..] == "--yolo" {
-            if options.yolo { return conflict("--yolo", "--yolo"); }
-            options.yolo = true;
-            continue;
-        }
-        if token[..] == "--no-plan" || token[..] == "--plan" {
-            if no_plan || options.plan { return conflict(if options.plan { "--plan" } else { "--no-plan" }, token); }
-            no_plan = token[..] == "--no-plan";
-            options.plan = !no_plan;
             continue;
         }
         if token[..] == "--no-alt-screen" {
@@ -255,7 +259,7 @@ fn parse(options: Options&) -> i32 {
         let named = flag == "--session-id" || flag == "-s";
         let selector = flag == "--tools" || flag == "--disallowed-tools";
         let rule = flag == "--allow" || flag == "--deny";
-        if prompt || named || selector || rule || flag == "--json-schema" || flag == "--max-turns" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        if prompt || named || selector || rule || flag == "--json-schema" || flag == "--max-turns" || flag == "--sandbox" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -277,6 +281,10 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if flag == "--sandbox" {
+                if sandbox_given { return conflict(label(flag), label(flag)); }
+                sandbox_given = true;
+                options.sandbox.append(input[..]);
             } else if flag == "--json-schema" {
                 if options.output_schema.len > 0 { return conflict(label(flag), label(flag)); }
                 if input.len > schema::MAX_SCHEMA { return invalid(flag); }
@@ -358,6 +366,7 @@ fn parse(options: Options&) -> i32 {
         options.prompt.append(token[..]);
         has_prompt = true;
     }
+    if !sandbox_given { env("GROK_SANDBOX", options.sandbox); }
     if options.output_schema.len > 0 {
         if !options.single { return invalid("--json-schema requires a headless prompt"); }
         if options.output == .Plain { options.output = .Json; }
@@ -409,6 +418,7 @@ fn append_permission(rules: u8[..4096]&, rule: const u8[:]) -> bool {
 }
 
 fn label(flag: const u8[:]) -> const u8[:] {
+    if flag == "--sandbox" { return "--sandbox <PROFILE>"; }
     if flag == "--model" || flag == "-m" { return "--model <MODEL>"; }
     if flag == "--session-id" || flag == "-s" { return "--session-id <SESSION_ID>"; }
     if flag == "--allow" { return "--allow <RULE>"; }

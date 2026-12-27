@@ -8,6 +8,7 @@ import text.unicode;
 import aster_os;
 import aster_core.config_paths;
 import aster_core.store_files;
+import .auth_cache;
 import .env_command;
 import .env_sources;
 import .tool_store;
@@ -41,6 +42,7 @@ root struct Context {
 }
 
 fn open(ctx: Context&, doc: envcommand::Declarations&, declarations: bool = true, home: const u8[:] = "") -> bool {
+    account::startup(false);
     ctx.home = if home.len > 0 { str(home) } else { store::product_home() };
     let location = config::join_path(ctx.home, "tools");
     var host: u8[>..] = [];
@@ -273,10 +275,12 @@ fn execute(start: i32, identity: const u8[:]) -> i32 {
         let raw = data[item.first..item.end];
         let split = find(raw, "@");
         if split == 0 || (split >= 0 && split + 1 == raw.len) {
+            account::startup(false);
             return cmdout::fail(str("invalid tool pin: ", raw));
         }
         let end = if split < 0 { item.end } else { item.first + split };
         if toolstore::catalog(data[item.first..end]).len == 0 {
+            account::startup(false);
             return cmdout::fail(str("unknown tool: ", data[item.first..end]));
         }
         pins.push(Pin { first: item.first, end: end, version: if split < 0 { item.end } else { end + 1 }, last: item.end });

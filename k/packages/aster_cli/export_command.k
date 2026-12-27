@@ -2,6 +2,7 @@
 // export would silently discard tool summaries or expose a rewound prompt.
 namespace transcript_export;
 import std;
+import .auth_cache;
 import os;
 import .options;
 import path;
@@ -57,6 +58,7 @@ fn run(start: i32) -> i32 {
         write_stderr("Error: Clipboard export is not supported. Specify an output path or use stdout.\n");
         return 1;
     }
+    account::startup();
     var replay = Document { .. };
     let error = read(replay, id);
     if error.len != 0 {
@@ -175,14 +177,17 @@ fn read(doc: Document&, id: const u8[:], workspace: const u8[:] = "") -> const u
     let summary, err = json::parse(raw, nodes, decoded);
     let info = json::member(summary, "info");
     let work = value::text(info, "cwd");
-    if err.len > 0 || value::text(info, "id") != id || !path::is_abs(work) ||
-       (workspace.len != 0 && workspace != work) { return "Session and workspace do not match."; }
+    // Legacy exports may have only an empty summary. Never use it to
+    // authorize a workspace read. Each updates.jsonl record still binds id.
+    let legacy = workspace.len == 0 && value::fields(summary, " ");
+    if err.len > 0 || (!legacy && (value::text(info, "id") != id || !path::is_abs(work) ||
+       (workspace.len != 0 && workspace != work))) { return "Session and workspace do not match."; }
     doc.workspace.append(work);
     let title = trim(value::text(summary, "generated_title"));
     doc.title.append(if title.len > 0 { title } else { value::text(summary, "session_summary") });
     let root = config::join_path(work, ".aster");
     var folder: u8[>..] = [];
-    if store::locate(root, work, id, folder) && stat_kind(config::join_path(folder, "history.k.json"), false) != 0 {
+    if !legacy && store::locate(root, work, id, folder) && stat_kind(config::join_path(folder, "history.k.json"), false) != 0 {
         if !interactive(doc, id, folder) { return "Cannot verify a complete text conversation for this session."; }
         return "";
     }
@@ -210,6 +215,9 @@ fn append(line: const u8[:], id: const u8[:], doc: Document&) -> bool {
        value::text(params, "sessionId") != id { return false; }
     let update = json::member(params, "update");
     let kind = value::text(update, "sessionUpdate");
+    if kind == "usage_update" {
+        return value::number(update, "used", -1) >= 0 && value::number(update, "size", -1) >= 0;
+    }
     if kind == "agent_thought_chunk" || kind == "available_commands_update" ||
        kind == "current_mode_update" || kind == "plan" { return true; }
     if kind != "user_message_chunk" && kind != "agent_message_chunk" { return false; }

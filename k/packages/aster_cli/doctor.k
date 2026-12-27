@@ -2,6 +2,7 @@
 // exercise the clipboard, open a microphone, or push terminal modes here.
 namespace diagnostics;
 import std;
+import .auth_cache;
 import os;
 import json;
 import aster_json;
@@ -35,6 +36,7 @@ fn run(topic: cli::Topic, start: i32, version: const u8[:]) -> i32 {
         return cli::argument_error(str("unexpected argument '", token[..], "' found"), usage);
     }
     if topic == .Inspect { return inspection::run(machine, version); }
+    if topic == .Setup { account::startup(); }
     if topic == .Setup { return inspection::setup(machine); }
     let facts = terminal_probe::collect();
     var report = Report { output: if machine { ReportOutput.Json } else { ReportOutput.Human }, .. };

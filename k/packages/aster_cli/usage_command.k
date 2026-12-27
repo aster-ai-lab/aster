@@ -2,6 +2,7 @@
 // catalog has a different scope and cannot disambiguate duplicate IDs.
 namespace usagecommand;
 import std;
+import .auth_cache;
 import os;
 import .options;
 import path;
@@ -96,6 +97,7 @@ fn run(start: i32) -> i32 {
         write_stderr(str(failed[..], ": invalid relocation session id: ", value::quoted(id)[..], "\n"));
         return 1;
     }
+    account::startup();
     let directory = locate(id);
     if directory.len == 0 { write_stderr(str("Error: Session '", id[..], "' not found.\n")); return 1; }
     let file = config::join_path(directory, "usage.json");

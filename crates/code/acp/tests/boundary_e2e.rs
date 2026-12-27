@@ -295,6 +295,18 @@ fn reply_tool(name: &str, args: &str, state: &mut MockState, streaming: bool) ->
 
 fn decide(raw: &str, state: &mut MockState) -> String {
     let streaming = streaming_of(raw);
+    // A title request also carries the first user message. It has its own
+    // forced tool and must never consume the session's one-shot action.
+    if serde_json::from_str::<serde_json::Value>(raw)
+        .is_ok_and(|request| request["tool_choice"]["function"]["name"] == "session_title")
+    {
+        return reply_tool(
+            "session_title",
+            r#"{"session_title":"Check the fixture task"}"#,
+            state,
+            streaming,
+        );
+    }
     if raw.contains("context-compaction engine") {
         return reply_text("The task is finished.", streaming);
     }

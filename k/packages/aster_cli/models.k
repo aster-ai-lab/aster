@@ -1,5 +1,6 @@
 namespace modelcommand;
 import std;
+import .auth_cache;
 import os;
 import aster_acp_client;
 import .options;
@@ -31,6 +32,7 @@ fn run(start: i32, identity: const u8[:], version: const u8[:]) -> i32 {
         }
         if status > 0 { return status; }
     }
+    account::startup();
     var dir: u8[>..] = [];
     if !cwd(dir) { write_stderr("Error: Cannot determine working directory\n"); return 1; }
     var key: u8[>..] = [];

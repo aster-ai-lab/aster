@@ -1,6 +1,11 @@
 name: Local ACP transport comparison
 on: workflow_dispatch
 jobs:
+  local-dist:
+    runs-on: self-hosted
+    steps:
+      - name: Package standalone K Core/ACP and paired CLI locally
+        run: python3 scripts/kact/local_dist.py "$ASTER_K_TARGET" "$ASTER_K_PRODUCT"
   cli-pair:
     runs-on: self-hosted
     steps:
@@ -34,6 +39,35 @@ jobs:
     steps:
       - name: Compile and run the complete K unit suite
         run: python3 scripts/kact/unit.py
+  quality:
+    runs-on: self-hosted
+    steps:
+      - name: Check the selected offline client and K runtime lane
+        run: python3 scripts/kact/quality_runner.py "$ASTER_K_ACTION" --out "$ASTER_K_EVIDENCE" --app "$ASTER_K_APP"
+  quality-soak:
+    runs-on: self-hosted
+    timeout-minutes: 1470
+    steps:
+      - name: Exercise one offline K ACP session for 24 hours
+        run: |
+          set -- soak --out "$ASTER_K_EVIDENCE"
+          if [ -n "$ASTER_K_PAIR" ]; then set -- "$@" --pair "$ASTER_K_PAIR"; fi
+          python3 scripts/kact/quality_runner.py "$@"
+  formal-native:
+    runs-on: self-hosted
+    steps:
+      - name: Produce a stable native proof for the paired audit
+        run: python3 scripts/kact/formal.py --output target/k-quality/stable
+  formal-differential:
+    runs-on: self-hosted
+    steps:
+      - name: Prove identical contracts using an isolated release candidate
+        run: python3 scripts/kact/formal.py --rc --output target/k-quality/rc
+  formal-state:
+    runs-on: self-hosted
+    steps:
+      - name: Check native recovery transitions against the state model
+        run: python3 scripts/kact/formal_state.py
   formal:
     runs-on: self-hosted
     steps:

@@ -19,6 +19,9 @@ import .host_transport;
 import .host_service;
 import .privacy;
 
+// The paired pager currently disables both the command and the review UI.
+const SHARING_ENABLED = false;
+const SHARING_DISABLED = "Session sharing is temporarily disabled";
 const EMPTY = "No messages to share yet.";
 const POLICY = "Session sharing is disabled by your team's data retention policy.";
 const LOGIN = "Sign in to share a session.";
@@ -138,6 +141,7 @@ fn share(start: i32) -> i32 {
     var args = cmdargs::Args { .. };
     let status = cmdargs::parse(args, "share", start);
     if status >= 0 { return status; }
+    if !SHARING_ENABLED { return cmdout::fail(SHARING_DISABLED); }
     var link: u8[>..] = [];
     let problem = publish(cmdargs::get(args, "session_id"), "", "", link);
     if problem.len != 0 { return cmdout::fail(problem); }

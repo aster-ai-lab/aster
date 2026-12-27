@@ -43,7 +43,7 @@ fn available(work: const u8[:], sid: const u8[:]) -> bool {
 
 // A persisted effort belongs to the exact saved model. An explicit model
 // override must not inherit another provider's effort on --resume.
-fn selection(directory: const u8[:], sid: const u8[:], model: u8[>..]&, effort: u8[>..]&) {
+fn selection(directory: const u8[:], sid: const u8[:], model: u8[>..]&, effort: u8[>..]&, profile: u8[>..]&) {
     let _, valid = uuid::parse(sid);
     var work: u8[>..] = [];
     if !valid || !realpath(directory, work) { return; }
@@ -57,6 +57,7 @@ fn selection(directory: const u8[:], sid: const u8[:], model: u8[>..]&, effort: 
     let summary, err = json::parse(data, nodes, strings);
     let info = json::member(summary, "info");
     if err.len > 0 || value::text(info, "id") != sid || value::text(info, "cwd") != work[..] { return; }
+    profile.append(value::text(summary, "sandbox_profile"));
     let saved = value::text(summary, "current_model_id");
     for c in saved { if c < 32 || c == 127 { return; } }
     if !contains(saved, '/') || (model.len > 0 && model[..] != saved) { return; }

@@ -5,6 +5,9 @@ import std;
 import os;
 import json;
 import http.client;
+import sync;
+import time;
+import .update_progress;
 import aster_http;
 import aster_core.config_paths;
 import aster_core.store_files;
@@ -42,8 +45,7 @@ root struct Release {
 }
 
 fn problem(message: const u8[:]) -> i32 {
-    write_stderr(str("Error: ", message, "\n"));
-    return 1;
+    return updatebar::fail(message);
 }
 
 fn version(text: const u8[:], result: Version&) -> bool {
@@ -149,23 +151,39 @@ fn allowed_host(url: const http::ParsedUrl&) -> bool {
         http::eq_ci(name, "objects.githubusercontent.com") || http::eq_ci(name, "github-releases.githubusercontent.com");
 }
 
-fn fetch(url: const u8[:], current: Version, limit: i64, timeout: i32, out: u8[>..]&) -> bool {
+fn fetch(url: const u8[:], current: Version, limit: i64, timeout: i32, out: u8[>..]&, progress: bool = false) -> bool {
     var query = http::Request { timeout_ms: timeout, connect_timeout_ms: timeout, max_response_bytes: limit, .. };
     if url.len > query.url.cap { return false; }
     query.url.append(url);
     format(query.headers, "User-Agent: aster-cli/", display(current)[..], "\r\n");
+    let deadline = time::monotonic_ns() + (timeout as i64) * 1000000;
     for _ in 5 {
         var parsed = http::ParsedUrl { .. };
         if !http::parse_url(query.url, parsed) || !allowed_host(parsed) { return false; }
-        var response = http::Response { .. };
-        var error: u8[>..] = [];
-        if !agent_http::request(query, response, error) { return false; }
-        if response.status >= 200 && response.status < 300 {
-            out.append(response.body[..]);
-            return true;
+        var stream = agent_http::Stream { .. };
+        defer agent_http::stream_close(stream);
+        var raw: u8[>..] = [];
+        query.timeout_ms = http::remaining_ms(deadline, timeout);
+        if query.timeout_ms < 1 { return false; }
+        let status = agent_http::open_request(query, sync::cancel_token_none(), stream, raw);
+        if status >= 200 && status < 300 {
+            let total = stream.content_length;
+            if total > limit { return false; }
+            if progress { updatebar::push(0, total); }
+            var chunk: u8[4096] = [0; 4096];
+            loop {
+                let left = http::remaining_ms(deadline, timeout);
+                if left < 1 { return false; }
+                let n = agent_http::stream_read(stream, chunk[..], left);
+                if n == 0 { return total < 0 || out.len == total; }
+                if n < 0 || n > limit - out.len { return false; }
+                out.append(chunk[..n]);
+                if progress { updatebar::push(out.len, total); }
+            }
         }
-        if response.status != 301 && response.status != 302 && response.status != 303 &&
-           response.status != 307 && response.status != 308 { return false; }
+        if status != 301 && status != 302 && status != 303 && status != 307 && status != 308 { return false; }
+        var response = http::ParsedHeaders { .. };
+        if !http::parse_response_headers(raw, response) { return false; }
         var next: u8[>..] = [];
         if response.location.len == 0 || !http::resolve_redirect_url(parsed, response.location, next) ||
            next.len > query.url.cap { return false; }
@@ -173,6 +191,23 @@ fn fetch(url: const u8[:], current: Version, limit: i64, timeout: i32, out: u8[>
         query.url.append(next[..]);
     }
     return false;
+}
+
+fn local_archive(file: const u8[:], out: u8[>..]&) -> i32 {
+    let info, valid = os::lstat(file);
+    if !valid || info.kind != 1 || info.size < 0 { return problem("release archive is missing"); }
+    if info.size > pairinstall::MAX_ARCHIVE { return problem("release archive is too large"); }
+    let fd = os_reader::open(file);
+    if fd == 0 { return problem("release archive is missing"); }
+    defer os_reader::close(fd);
+    updatebar::push(0, info.size);
+    loop {
+        let n = os_reader::read(fd, out, min(4096, pairinstall::MAX_ARCHIVE + 1 - out.len));
+        if n < 0 { return problem("cannot read the local release archive"); }
+        if n == 0 { return 0; }
+        if out.len > pairinstall::MAX_ARCHIVE { return problem("release archive is too large"); }
+        updatebar::push(out.len, info.size);
+    }
 }
 
 fn resolve(channel: Release&, current: Version, target: const u8[:], requested: const u8[:]) -> i32 {
@@ -265,7 +300,7 @@ fn run(start: i32, identity: const u8[:], build: const u8[:]) -> i32 {
     }
     var base: u8[>..] = [];
     if env("ASTER_INSTALL_URL", base) || env("GROK_INSTALL_URL", base) { return problem(REFUSE); }
-    if !request.check && !request.machine { write_stderr("Checking for updates...\n"); }
+    if !request.check && !request.machine { updatebar::begin(); }
     var channel = Release { .. };
     let status = resolve(channel, current, platform(identity), requested);
     if status != 0 { return status; }
@@ -277,17 +312,20 @@ fn run(start: i32, identity: const u8[:], build: const u8[:]) -> i32 {
     } else if request.check {
         print("release=", channel.tag[..], "\nlatest=", latest[..], "\nupdateAvailable=", available, "\nautoUpdate=false");
     } else if requested.len == 0 && !request.force && !available {
+        updatebar::finish();
         print("Aster CLI pair is current\nrelease=", channel.tag[..], "\nlatest=", latest[..]);
     } else {
+        updatebar::finish();
+        write_stderr(str("Updating Aster ", display(current)[..], " -> ", latest[..], "\n"));
+        updatebar::show("Downloading...");
         var archive: u8[>..] = [];
         if channel.local {
-            if !store::read_bounded(channel.source, pairinstall::MAX_ARCHIVE, archive) {
-                return problem("cannot read the local release archive");
-            }
-        } else if !fetch(channel.source, current, pairinstall::MAX_ARCHIVE, 180000, archive) {
-            return problem("cannot download the release archive");
+            let result = local_archive(channel.source, archive);
+            if result != 0 { return result; }
+        } else if !fetch(channel.source, current, pairinstall::MAX_ARCHIVE, 300000, archive, true) {
+            return problem("cannot download the Aster CLI release");
         }
-        return pairinstall::install(archive, channel.digest, identity, latest, platform(identity) == "windows");
+        return pairinstall::install(archive, channel.digest, identity, latest, platform(identity) == "windows", request.force);
     }
     return 0;
 }

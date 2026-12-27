@@ -1,7 +1,11 @@
-// Read-only inventory. A pager summary owns its ID, including hidden rows.
+// A pager summary owns its ID, including hidden rows.
 // Consult the ACP catalog only for sessions with no pager record.
 namespace sessions;
 import std;
+import .auth_cache;
+import .command_args;
+import .usage_command;
+import aster_acp_client;
 import os;
 import .options;
 import .session_remote;
@@ -46,7 +50,7 @@ const LIST = "aster sessions list [OPTIONS]";
 const SEARCH = "aster sessions search [OPTIONS] <QUERY>";
 const COMMAND = "aster sessions [OPTIONS] <COMMAND>";
 
-fn run(start: i32) -> i32 {
+fn run(start: i32, identity: const u8[:]) -> i32 {
     var index = start as i64;
     var action: u8[>..] = [];
     var global = cli::Global { .. };
@@ -64,11 +68,17 @@ fn run(start: i32) -> i32 {
         return help(action);
     }
     if action[..] == "help" || action[..] == "-h" || action[..] == "--help" { return help(""); }
+    if action[..] == "delete" {
+        var args = cmdargs::Args { .. };
+        let parsed = cmdargs::parse(args, "sessions", start);
+        if parsed >= 0 { return parsed; }
+        return retire(identity, cmdargs::get(args, "id"));
+    }
     let searching = action[..] == "search";
     if !searching && action[..] != "list" {
         if starts_with(action, "-") { return unexpected(action, COMMAND); }
-        if action.len == 0 { return error("a read-only command is required", COMMAND); }
-        return error(str("unsupported read-only command '", action[..], "'"), COMMAND);
+        if action.len == 0 { return clihelp::path("sessions", false, true); }
+        return error(str("unrecognized subcommand '", action[..], "'"), COMMAND);
     }
     let usage = if searching { SEARCH } else { LIST };
     var requested = false;
@@ -120,6 +130,7 @@ fn run(start: i32) -> i32 {
     if searching && !entered {
         return error("the following required arguments were not provided:\n  <QUERY>", "aster sessions search <QUERY>");
     }
+    account::startup();
     var history = History { .. };
     if !load(history, "", searching) {
         write_stderr("Error: Failed to read the local session inventory within its limits.\n");
@@ -130,7 +141,49 @@ fn run(start: i32) -> i32 {
     return 0;
 }
 
+// The companion verifies both the effect log and the pager record under
+// their write fences. Never remove a directory based on a CLI argument.
+fn retire(identity: const u8[:], id: const u8[:]) -> i32 {
+    account::startup();
+    var project: u8[>..] = [];
+    if !cwd(project) { write_stderr("Error: Cannot determine working directory\n"); return 1; }
+    let dir = usagecommand::locate(id);
+    var workspace: u8[>..] = [];
+    if dir.len > 0 {
+        var raw: u8[>..] = [];
+        var nodes: json::Node[>..] = [];
+        var strings: u8[>..] = [];
+        if !store::read_bounded(config::join_path(dir, "summary.json"), 4194304, raw) {
+            write_stderr("Error: Cannot read local session summary\n");
+            return 1;
+        }
+        let summary, err = json::parse(raw, nodes, strings);
+        let info = json::member(summary, "info");
+        if err.len == 0 && value::text(info, "id") == id { workspace.append(value::text(info, "cwd")); }
+    }
+    var client = acpclient::Client { .. };
+    defer acpclient::close(client);
+    var work: u8[>..] = [];
+    if !acpclient::connect(client, identity, project, work, "", "", false) {
+        acpclient::startup_error(client, "Error: ");
+        return 1;
+    }
+    if !client.paired || !client.aster {
+        write_stderr("Error: A paired Aster companion is required to delete a session\n");
+        return 1;
+    }
+    let recorded = if workspace.len == 0 { str("null") } else { value::quoted(workspace) };
+    let params = str("{\"sessionId\":", value::quoted(id)[..], ",\"cwd\":", recorded[..], "}");
+    if !acpclient::handshake(client, .Retire, "_aster/session/delete", params) {
+        acpclient::startup_error(client, "Error: ");
+        return 1;
+    }
+    write_stdout(str("Deleted session ", id, "\n"));
+    return 0;
+}
+
 fn help(action: const u8[:]) -> i32 {
+    if action == "delete" { return clihelp::path("sessions delete"); }
     if action == "search" { return cli::command_help(.Search); }
     if action == "list" { return cli::command_help(.List); }
     if action.len == 0 { return cli::command_help(.Sessions); }

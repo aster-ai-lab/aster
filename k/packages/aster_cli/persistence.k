@@ -40,25 +40,33 @@ fn interactive(client: const acpclient::Client&, directory: const u8[:], selecti
     return !selection_changed || patch(journal, "", false, client.current_model, client.effort);
 }
 
-fn begin(journal: Journal&, client: const acpclient::Client&, work: const u8[:], blocks: json::Node?) -> bool {
-    if !client.paired || !client.aster { return true; }
-    let sid = client.session[..];
+fn session_directory(work: const u8[:], sid: const u8[:], directory: u8[>..]&, create: bool) -> bool {
     let _, valid = uuid::parse(sid);
     if !valid { return false; }
     let home = store::product_home();
     let root = config::join_path(home, "sessions");
     let name, hashed = folder(work);
     let workspace = config::join_path(root, name);
-    journal.directory.append(config::join_path(workspace, sid));
-    if !store::private_dir(home) || !store::private_dir(root) || !chmod(root, 448) ||
-        !store::private_dir(workspace) || !chmod(workspace, 448) ||
-        !store::private_dir(journal.directory) || !chmod(journal.directory, 448) { return false; }
+    directory.append(config::join_path(workspace, sid));
+    if create {
+        if !store::private_dir(home) || !store::private_dir(root) || !chmod(root, 448) ||
+            !store::private_dir(workspace) || !chmod(workspace, 448) ||
+            !store::private_dir(directory) || !chmod(directory, 448) { return false; }
+    } else if stat_kind(home, false) != 2 || stat_kind(root, false) != 2 ||
+              stat_kind(workspace, false) != 2 || stat_kind(directory, false) != 2 { return false; }
     if hashed {
         let marker = config::join_path(workspace, ".cwd");
         var data: u8[>..] = [];
-        if stat_kind(marker, false) == 0 && !store::write_private(marker, work) { return false; }
+        if create && stat_kind(marker, false) == 0 && !store::write_private(marker, work) { return false; }
         if !store::read_bounded(marker, 4096, data) || data[..] != work { return false; }
     }
+    return true;
+}
+
+fn begin(journal: Journal&, client: const acpclient::Client&, work: const u8[:], blocks: json::Node?) -> bool {
+    if !client.paired || !client.aster { return true; }
+    let sid = client.session[..];
+    if !session_directory(work, sid, journal.directory, true) { return false; }
     let lock = config::join_path(journal.directory, "summary.json.lock");
     if stat_kind(lock, false) == 0 && !append_file(lock, "") { return false; }
     journal.lock = filelock::acquire(lock, true);
@@ -79,7 +87,8 @@ fn begin(journal: Journal&, client: const acpclient::Client&, work: const u8[:],
             "\",\"updated_at\":\"", created[..], "\",\"num_messages\":0,\"num_chat_messages\":0,\"current_model_id\":",
             model[..], initial_effort[..], ",\"next_trace_turn\":0,\"chat_format_version\":1,",
             if client.interactive { "" } else { "\"session_kind\":\"headless\"," }, "\"grok_home\":",
-            value::quoted(home)[..], ",\"generated_title\":", model[..], ",\"sandbox_profile\":\"off\"}");
+            value::quoted(store::product_home())[..], ",\"generated_title\":", model[..], ",\"sandbox_profile\":",
+            value::quoted(client.sandbox_profile)[..], "}");
         if !store::write_private(journal.summary, data) { return false; }
     }
     var data: u8[>..] = [];

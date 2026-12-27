@@ -42,9 +42,9 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         tool_options: options.tool_options, max_turns: options.max_turns, .. };
     defer acpclient::close(client);
     if !acpclient::open(client, identity, turn.directory, options.model, options.effort,
-                        false, options.resume, options.continue_last, launch_mode(options), "", options.fork_session,
-                        options.session_id) {
-        write_stderr(str("Error: ", client.error[..], "\n"));
+                        false, options.resume, options.continue_last, launch_mode(options), "",
+                        options.fork_session, options.sandbox, options.session_id) {
+        acpclient::startup_error(client, "Error: ");
         return 1;
     }
     if !duplex::prepare_output() { return 1; }

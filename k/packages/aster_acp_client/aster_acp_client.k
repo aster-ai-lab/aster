@@ -22,13 +22,15 @@ struct Option {
     kind: u8[..16] = "",
 }
 
-enum Request { Initialize, Catalog, Models, Create, Load, Prompt, Extension }
+enum Request { Initialize, Catalog, Models, Create, Load, Retire, Prompt, Extension }
 
 const MODE_CHANGED = 20;
 const MODE_REJECTED = 21;
 const MODEL_CHANGED = 22;
 const MODEL_REJECTED = 23;
 const PROMPT_FAILED = 24;
+const SESSION_LIST = 25;
+const FORM_REQUEST = 26;
 
 enum SessionAction { None, Remember, Read, Next, Delete, Stop }
 
@@ -45,11 +47,21 @@ root struct Client {
     tool_options: ToolOptions = ToolOptions { .. },
     max_turns: i64 = 0,
     disable_web_search: bool = false,
+    sandbox_profile: u8[>..] = [],
+    profile_error: u8[>..] = [],
     startup_fork: bool = false,
     io: duplex::Endpoint = duplex::Endpoint { .. },
     session: u8[..256] = "",
     error: u8[..256] = "",
     error_code: i64 = 0,
+    connect_start: i64 = 0,
+    connect_budget: i64 = 0,
+    timed_out: bool = false,
+    disconnected: bool = false,
+    interrupted: bool = false,
+    unresolved: bool = false,
+    active_goal: bool = false,
+    running: bool = false,
     extension: u8[>..] = [],
     request: i64 = 0,
     last_control: i64 = 0,
@@ -60,6 +72,7 @@ root struct Client {
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
     context_request: i64 = 0,
+    sessions_request: i64 = 0,
     workflow_request: i64 = 0,
     workflow_names: u8[>..] = [],
     workflow_rows: WorkflowRow[>..] = [],
@@ -76,6 +89,8 @@ root struct Client {
     available_commands: u8[>..] = [],
     current_model: u8[>..] = [],
     model_name: u8[>..] = [],
+    label_bytes: i64 = 0,
+    switched: bool = false,
     model_ids: u8[>..] = [],
     catalog: u8[>..] = [],
     effort: u8[..16] = "",
@@ -87,6 +102,7 @@ root struct Client {
     next_model: u8[>..] = [],
     next_effort: u8[..16] = "",
     permission_id: u8[>..] = [],
+    form_pending: bool = false,
     permission_title: u8[>..] = [],
     options: Option[>..] = [],
     chunk: u8[>..] = [],
@@ -100,12 +116,23 @@ root struct Client {
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
         resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default",
-        agent_role: const u8[:] = "", fork_session: bool = false, target: const u8[:] = "") -> bool {
+        agent_role: const u8[:] = "", fork_session: bool = false, sandbox: const u8[:] = "",
+        target: const u8[:] = "", reconnecting: bool = false) -> bool {
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
         return fail(client, "Invalid session selection");
     }
     var work: u8[>..] = [];
+    client.timed_out = false;
+    if interactive {
+        var setting: u8[>..] = [];
+        if !env("ASTER_CONNECT_TIMEOUT_SECS", setting) { env("GROK_CONNECT_UI_TIMEOUT_SECS", setting); }
+        client.connect_budget = connect_timeout(setting);
+        client.connect_start = clock_ns();
+    }
+    defer { client.connect_budget = 0; }
     if !connect(client, expected_build_id, directory, work, model, effort, interactive) { return false; }
+    client.sandbox_profile = profile_name(sandbox);
+    client.profile_error.clear();
     if target.len > 0 {
         if !client.paired || !client.aster { return fail(client, "A named session requires the paired Aster agent"); }
         if !projection::available(work, target) { return fail(client, "Session already exists. Use --resume to continue it."); }
@@ -133,7 +160,20 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         if client.aster {
             var selected = str(model);
             var level = str(effort);
-            if client.paired { projection::selection(work, client.session, selected, level); }
+            if client.paired {
+                var saved: u8[>..] = [];
+                projection::selection(work, client.session, selected, level, saved);
+                if saved.len > 0 {
+                    let original = profile_name(saved);
+                    if sandbox.len > 0 && original[..] != client.sandbox_profile[..] {
+                        format(client.profile_error, "error: cannot resume this session under sandbox profile '", sandbox,
+                            "' — it was created with '", saved[..], "'. Omit --sandbox to resume with '", saved[..],
+                            "', or start a new session to use '", sandbox, "'.\n");
+                        return fail(client, "Conflicting sandbox profile");
+                    }
+                    if sandbox.len == 0 { client.sandbox_profile = copy(original); }
+                }
+            }
             if selected.len > 0 { format(meta, ",\"aster/sessionModelId\":", value::quoted(selected)[..]); }
             if level.len > 0 { format(meta, ",\"reasoningEffort\":", value::quoted(level)[..]); }
         }
@@ -144,7 +184,7 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
             if !handshake(client, .Load, "session/load", parent) || !fork_latest(client, work, target) { return false; }
         }
         let load = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
-            ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive, meta[..], "}}");
+            ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive || reconnecting, meta[..], "}}");
         return handshake(client, .Load, "session/load", load);
     }
     if fork_session { return fail(client, "Cannot fork: session has no completed transcript boundary"); }
@@ -154,6 +194,20 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
     if !handshake(client, .Create, "session/new", create) { return false; }
     if target.len > 0 && client.session[..] != target { return fail(client, "Unexpected session id"); }
     return true;
+}
+
+// Match the host's profile identity rules. This field records session metadata.
+fn profile_name(raw: const u8[:]) -> u8[>..] {
+    var profile = str(trim(raw));
+    to_lower(profile[..]);
+    if profile.len == 0 || profile[..] == "none" { return str("off"); }
+    if profile[..] == "readonly" { return str("read-only"); }
+    return profile;
+}
+
+fn startup_error(client: const Client&, prefix: const u8[:]) {
+    if client.profile_error.len > 0 { write_stderr(client.profile_error); }
+    else { write_stderr(str(prefix, client.error[..], "\n")); }
 }
 
 fn fork_latest(client: Client&, directory: const u8[:], target: const u8[:]) -> bool {
@@ -207,12 +261,17 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
     if !env_all(environment) { return fail(client, "Cannot read the ACP environment"); }
     environment.push(0);
     var binary: u8[>..] = [];
-    let external = env("ASTER_ACP_AGENT_BIN", binary);
-    if !external && !sibling(binary) { return fail(client, "Cannot locate the paired aster-acp"); }
+    let explicit = env("ASTER_ACP_AGENT_BIN", binary);
+    if !explicit && !sibling(binary) { return fail(client, "Cannot locate the paired aster-acp"); }
     var executable: u8[>..] = [];
     if !realpath(binary, executable) || stat_kind(executable, true) != 1 {
         return fail(client, "Missing aster-acp executable");
     }
+    // A launcher may pass the path of the installed companion explicitly.
+    // A wrapper or another copy remains external, even with an identical name.
+    var paired_path: u8[>..] = [];
+    var canonical: u8[>..] = [];
+    let external = explicit && !(sibling(paired_path) && realpath(paired_path, canonical) && canonical[..] == executable[..]);
     if !external && !matches(executable, work, environment, expected_build_id) {
         return fail(client, "ACP build identity check failed. Rebuild or reinstall aster and aster-acp together.");
     }
@@ -282,6 +341,11 @@ fn append_rules(data: u8[>..]&, rules: const u8[:]) {
 fn close(client: Client&) {
     duplex::close(client.io);
     client.session.clear();
+    client.disconnected = false;
+    client.interrupted = false;
+    client.unresolved = false;
+    client.active_goal = false;
+    client.running = false;
     client.selection.clear();
     client.active = false;
     client.paired = false;
@@ -290,6 +354,7 @@ fn close(client: Client&) {
     client.request = 0;
     client.last_control = 0;
     client.context_request = 0;
+    client.sessions_request = 0;
     client.workflow_request = 0;
     client.workflow_names.clear();
     client.workflow_rows.clear();
@@ -306,6 +371,8 @@ fn close(client: Client&) {
     client.available_commands.clear();
     client.current_model.clear();
     client.model_name.clear();
+    client.label_bytes = 0;
+    client.switched = false;
     client.model_ids.clear();
     client.catalog.clear();
     client.effort.clear();
@@ -334,7 +401,7 @@ fn prompt_blocks(client: Client&, blocks: const u8[:], output_schema: const u8[:
     if output_schema.len > 0 && (!client.paired || !client.aster || client.interactive) {
         return fail(client, "Structured output requires a headless prompt on the paired Aster agent");
     }
-    return send_prompt(client, blocks, false, output_schema);
+    return send_prompt(client, blocks, false, false, output_schema);
 }
 
 // Direct Ctrl+Enter replaces the active prompt. A queued-row edit instead
@@ -351,7 +418,7 @@ fn can_interrupt(client: const Client&) -> bool {
             client.permission_id.len > 0);
 }
 
-fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool, output_schema: const u8[:] = "") -> bool {
+fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool, resume_turn: bool = false, output_schema: const u8[:] = "") -> bool {
     client.suggestion.clear();
     let id = max(client.request, client.last_control) + 1;
     var key: u8[>..] = [];
@@ -366,6 +433,7 @@ fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool, outpu
         if client.interactive { "fullscreen" } else { "headless" }, "\"",
         posture[..],
         if replace_active { ",\"sendNow\":true" } else { "" },
+        if resume_turn { ",\"aster/resumeInterruptedTurn\":true" } else { "" },
         if title { ",\"generateTitle\":true" } else { "" }, "}}}");
     if !send(client, message) { return false; }
     if replace_active {
@@ -378,6 +446,30 @@ fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool, outpu
     client.kind = .Prompt;
     client.active = true;
     return true;
+}
+
+// Reinitialize only after a transport loss. Protocol and frame errors must
+// still fail closed. The loaded session owns all decisions about interrupted work.
+fn reconnect(client: Client&, build_id: const u8[:], directory: const u8[:], instructions: const u8[:],
+             stopping: bool, attempts: i64) -> bool {
+    if !client.disconnected || !client.interactive || !client.aster || client.session.len == 0 { return false; }
+    let session = str(client.session[..]);
+    let posture = str(client.mode[..]);
+    let model = str(client.current_model[..]);
+    let effort = str(client.effort[..]);
+    let profile = str(client.sandbox_profile[..]);
+    if !open(client, build_id, directory, model, effort, true, session, false, posture, instructions, false, profile, "", true) {
+        return false;
+    }
+    if !client.aster || client.session[..] != session[..] { return fail(client, "Cannot restore the previous session"); }
+    // Some older servers ignore noReplay. The terminal still owns its visible
+    // transcript and must not append it to itself on each reconnection.
+    client.replay.clear();
+    client.replay_cursor = 0;
+    if !tuipolicy::resume_work(!client.active, client.interrupted || client.active_goal,
+        client.running, client.unresolved, stopping, attempts) { return true; }
+    if client.active_goal { return prompt(client, "/goal resume"); }
+    return send_prompt(client, """[{"type":"text","text":""}]""", false, true);
 }
 
 // Keep the prompt id live while ACP acknowledges a concurrent interjection.
@@ -415,13 +507,13 @@ fn suggest(client: Client&) -> bool {
     return true;
 }
 
+// Only a side question can run alongside a prompt. Keep both request IDs
+// separate so a late response cannot settle or replace the foreground turn.
 fn can_operate(client: const Client&, kind: Operation) -> bool {
     return client.paired && client.aster && client.session.len > 0 &&
         (client.interactive || (client.startup_fork && (kind == .Page || kind == .Prefix)));
 }
 
-// Only a side question can run alongside a prompt. Keep both request IDs
-// separate so a late response cannot settle or replace the foreground turn.
 fn operate(client: Client&, kind: Operation, arg: const u8[:] = "") -> bool {
     if !can_operate(client, kind) ||
        client.operation.id != 0 || client.operation.cancel_id != 0 || client.permission_id.len > 0 ||
@@ -456,6 +548,17 @@ fn cancel_question(client: Client&) -> bool {
 }
 
 // A read-only snapshot must not take ownership of a running prompt.
+fn request_sessions(client: Client&, work: const u8[:], query: const u8[:]) -> bool {
+    if !client.aster || !client.interactive || client.session.len == 0 || client.sessions_request != 0 { return false; }
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"_aster/session/list\",\"params\":{\"cwd\":", value::quoted(work)[..],
+        ",\"query\":", value::quoted(query)[..], ",\"limit\":100,\"headless\":\"exclude\"}}")) { return false; }
+    client.last_control = id;
+    client.sessions_request = id;
+    return true;
+}
+
 fn request_context(client: Client&) -> bool {
     if !client.paired || !client.interactive || !client.aster || client.session.len == 0 { return false; }
     if client.context_request != 0 { return true; }
@@ -482,8 +585,48 @@ fn select_option(client: Client&, request_id: const u8[:], index: i64) -> bool {
     return send(client, response);
 }
 
+fn form_identity(text: const u8[:]) -> bool {
+    if text.len > 128 || trim(text).len == 0 { return false; }
+    each_utf8(text) { cp => if cp < 32 || (cp >= 127 && cp < 160) { return false; } }
+    return true;
+}
+
+fn request_form(client: Client&, key: json::Node?, params: json::Node?) -> i32 {
+    let session = value::text(params, "sessionId");
+    let meta = json::member(params, "_meta");
+    let _, prompt = json::as_string(json::member(params, "prompt"));
+    let spec = value::text(params, "spec");
+    if !value::fields(params, " sessionId formId prompt spec format _meta ") || !prompt || spec.len == 0 ||
+       (meta && !value::is_object(meta) && value::encode(meta)[..] != "null") ||
+       !form_identity(session) || !form_identity(value::text(params, "formId")) ||
+       value::text(params, "format") != "json-render" ||
+       !tuipolicy::permission_owner(client.active, client.session.len > 0, session == client.session[..]) {
+        return if invalid_form(client, value::encode(key)) { 1 } else { -1 };
+    }
+    clear_permission(client);
+    client.form_pending = true;
+    value::write(client.permission_id, key);
+    if !client.interactive {
+        return if reply_form(client, client.permission_id, """{"outcome":"cancel"}""") { 1 } else { -1 };
+    }
+    return FORM_REQUEST;
+}
+
+fn invalid_form(client: Client&, id: const u8[:]) -> bool {
+    return send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"error\":{\"code\":-32602,\"message\":\"invalid form request\"}}"));
+}
+
+fn reply_form(client: Client&, id: const u8[:], result: const u8[:]) -> bool {
+    if !tuipolicy::form_reply(client.active, client.form_pending, id.len > 0, id == client.permission_id[..]) { return false; }
+    let sent = if result.len == 0 { invalid_form(client, id) }
+        else { send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"result\":", result, "}")) };
+    clear_permission(client);
+    return sent;
+}
+
 fn dismiss(client: Client&, request_id: const u8[:]) -> bool {
-    if request_id.len == 0 || request_id != client.permission_id[..] { return false; }
+    if client.form_pending || request_id.len == 0 || request_id != client.permission_id[..] { return false; }
     let response = str("{\"jsonrpc\":\"2.0\",\"id\":", request_id,
         ",\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}");
     clear_permission(client);
@@ -491,6 +634,7 @@ fn dismiss(client: Client&, request_id: const u8[:]) -> bool {
 }
 
 fn clear_permission(client: Client&) {
+    client.form_pending = false;
     client.permission_id.clear();
     client.permission_title.clear();
     client.options.clear();
@@ -526,7 +670,14 @@ fn receive(client: Client&, line: u8[>..]&, timeout_ms: i32) -> i32 {
         client.cursor = 0;
         let remaining = max(0, (deadline - clock_ns()) / 1000000);
         let n = duplex::pull(client.io, client.chunk, min(remaining, 10) as i32);
-        if n < 0 { fail(client, "ACP connection closed"); return -1; }
+        if n < 0 {
+            if client.interactive && client.aster && client.session.len > 0 {
+                duplex::close(client.io);
+                client.disconnected = true;
+                client.error = "ACP connection closed";
+            } else { fail(client, "ACP connection closed"); }
+            return -1;
+        }
         if n == 0 && clock_ns() >= deadline { return 0; }
         if n > 0 && clock_ns() > deadline && timeout_ms > 0 { return 0; }
     }
@@ -581,6 +732,16 @@ fn send(client: Client&, message: const u8[:]) -> bool {
     return true;
 }
 
+// The personal startup budget covers all steps, including session selection.
+// Its 12.5s floor allows settings, eager auth and the same slack as the pager.
+fn connect_timeout(setting: const u8[:]) -> i64 {
+    let seconds, valid = parse_uint(trim(setting));
+    if !valid || seconds == 0 { return 30000000000; }
+    if seconds < 13 { return 12500000000; }
+    if seconds > 9223372036 { return 9223372036854775807; }
+    return (seconds as i64) * 1000000000;
+}
+
 fn handshake(client: Client&, kind: Request, method: const u8[:], params: const u8[:]) -> bool {
     if kind == .Extension {
         client.extension.clear();
@@ -593,25 +754,34 @@ fn handshake(client: Client&, kind: Request, method: const u8[:], params: const 
     client.request = id;
     client.kind = kind;
     client.active = true;
-    let deadline = clock_ns() + (if kind == .Extension { 120000000000 } else { 30000000000 });
+    let startup = client.connect_budget > 0;
+    let start = if startup { client.connect_start } else { clock_ns() };
+    let budget = if startup { client.connect_budget } else if kind == .Extension { 120000000000 } else { 30000000000 };
     var line: u8[>..] = [];
-    while clock_ns() < deadline {
+    while clock_ns() - start < budget {
         let status = receive(client, line, 100);
         if status < 0 { return false; }
         if status == 2 { return true; }
     }
+    client.timed_out = startup;
     return fail(client, "ACP startup timed out");
 }
 
-fn recent(result: json::Node?, interactive: bool) -> const u8[:] {
+fn scoped_catalog(result: json::Node?) -> bool {
     let sessions = json::member(result, "sessions");
     let meta = json::member(result, "_meta");
     let catalog = json::member(meta, "asterCode/sessionCatalog");
-    if value::text(meta, "aster/listScope") != "cwd" ||
-        value::text(catalog, "schema") != "aster.code.session-catalog.v1" || !value::is_array(sessions) { return ""; }
+    return value::text(meta, "aster/listScope") == "cwd" &&
+        value::text(catalog, "schema") == "aster.code.session-catalog.v1" && value::is_array(sessions);
+}
+
+fn recent(result: json::Node?, interactive: bool) -> const u8[:] {
+    if !scoped_catalog(result) { return ""; }
+    let sessions = json::member(result, "sessions");
     guard sessions else { return ""; }
     json::each(sessions) { entry =>
-        if value::number(entry, "numMessages") > 0 && value::text(entry, "source") == "local" &&
+        let messages = value::number(entry, "numMessages", -1);
+        if messages >= 0 && (interactive || messages > 0) && value::text(entry, "source") == "local" &&
             (!interactive || value::text(entry, "sessionKind") == "interactive") {
             return value::text(entry, "id");
         }
@@ -729,7 +899,8 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         let method = value::text(packet, "method");
         let params = json::member(packet, "params");
         let sid = value::text(params, "sessionId");
-        if method.len == 0 || result || error || (client.session.len > 0 && sid.len > 0 && sid != client.session[..]) ||
+        if method.len == 0 || result || error || (client.session.len > 0 && sid.len > 0 && sid != client.session[..] &&
+            !(method == "_aster/form/request" && json::member(packet, "id"))) ||
             (method == "session/update" && sid.len == 0) {
             fail(client, "Unexpected ACP event");
             return -1;
@@ -739,7 +910,9 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             let _, numeric = json::as_i64(key);
             let _, string_id = json::as_string(key);
             if !numeric && !string_id { fail(client, "Invalid ACP request id"); return -1; }
+            let form = method == "_aster/form/request";
             if method == "session/request_permission" { return permission(client, key, params); }
+            if form { return request_form(client, key, params); }
             let reply = ",\"error\":{\"code\":-32601,\"message\":\"Method unavailable\"}}";
             if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", value::encode(key)[..], reply)) { return -1; }
         } else if method == "session/update" || (method == "_aster/session/transcript/update" &&
@@ -785,6 +958,7 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
                 fail(client, "Invalid ACP reasoning effort");
                 return -1;
             }
+            client.switched = client.current_model[..] != client.next_model[..] || client.effort[..] != client.next_effort[..];
             client.effort = client.next_effort;
             client.current_model = str(client.next_model[..]);
             refresh_label(client);
@@ -824,6 +998,14 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             return -1;
         }
         return if !error && value::flag(result, "ok") { 4 } else { 5 };
+    }
+    if client.sessions_request != 0 && id == client.sessions_request {
+        client.sessions_request = 0;
+        if (error && result) || (!error && !scoped_catalog(result)) {
+            fail(client, "Invalid session catalog");
+            return -1;
+        }
+        return SESSION_LIST;
     }
     if id > 0 && (id == client.operation.id || id == client.operation.cancel_id) {
         let cancelling = id == client.operation.cancel_id;
@@ -900,8 +1082,9 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             return -1;
         }
         let inner = json::member(result, "result");
-        if !value::fields(result, " result error ") || !inner || !json::member(result, "error") ||
-           value::encode(json::member(result, "error"))[..] != "null" {
+        let fault = json::member(result, "error");
+        if !value::fields(result, " result error ") || !inner || value::encode(inner)[..] == "null" ||
+           (fault && value::encode(fault)[..] != "null") {
             fail(client, "ACP response missing result field");
             return -1;
         }
@@ -922,6 +1105,14 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             return 6;
         }
         client.error_code = value::number(error, "code");
+        if client.kind == .Retire && client.paired && client.aster && client.error_code == -32602 {
+            let reason = value::text(error, "data");
+            if reason == "Invalid workspace" || reason == "Session busy or outside requested workspace" ||
+                reason == "Unknown session or snapshot did not match" {
+                fail(client, str("Invalid params: ", value::quoted(reason)[..]));
+                return -1;
+            }
+        }
         // A valid, correlated turn failure ends that turn, not the process.
         // Do not forward an arbitrary server message or an untrusted diagnostic.
         if !listing && client.kind == .Prompt && client.interactive && client.aster && client.session.len > 0 &&
@@ -952,6 +1143,11 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         client.model_name.clear();
         client.current_model.append(current[..]);
         client.model_ids.append(ids[..]);
+    } else if client.kind == .Retire {
+        if !client.paired || !client.aster || !accepted(.Delete, result, "") {
+            fail(client, "companion did not confirm session deletion");
+            return -1;
+        }
     } else if client.kind == .Catalog {
         let sid = recent(result, client.interactive);
         if sid.len == 0 || sid.len > client.session.cap {
@@ -965,6 +1161,15 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             if sid.len == 0 || sid.len > client.session.cap { fail(client, "Invalid ACP session id"); return -1; }
             client.session = sid;
         } else if sid.len > 0 && sid != client.session[..] { fail(client, "Wrong ACP session id"); return -1; }
+        else if client.interactive && client.aster {
+            let meta = json::member(result, "_meta");
+            let ids = json::member(meta, "unresolvedObligationIds");
+            client.running = value::text(meta, "aster/runningPromptId").len > 0;
+            client.interrupted = value::flag(meta, "interruptedTurnResumable");
+            client.active_goal = value::flag(meta, "activeGoalResumable");
+            client.unresolved = value::flag(meta, "interruptedTurnUnresolvedTool") || value::text(meta, "recoveryError").len > 0;
+            if ids && (!value::is_array(ids) || ids.first) { client.unresolved = true; }
+        }
         let mode = value::text(json::member(result, "modes"), "currentModeId");
         if mode.len > 0 && mode != wire_mode(client.mode) {
             if mode != "default" && mode != "plan" { fail(client, "Unexpected ACP permission mode"); return -1; }
@@ -1028,6 +1233,7 @@ fn set_session_model(client: Client&, state: json::Node?) {
 
 fn refresh_label(client: Client&, read_effort: bool = false) {
     client.model_name.clear();
+    client.label_bytes = 0;
     client.preferred.clear();
     client.detecting = false;
     var nodes: json::Node[>..] = [];
@@ -1040,6 +1246,7 @@ fn refresh_label(client: Client&, read_effort: bool = false) {
             let name = value::text(item, "name");
             if name.len > 0 && display_id(name) { client.model_name.append(name); }
             else { client.model_name.append(client.current_model[..]); }
+            client.label_bytes = client.model_name.len;
             let meta = json::member(item, "_meta");
             if read_effort { config::set_effort(client.effort, value::text(meta, "reasoningEffort")); }
             config::set_effort(client.preferred, value::text(meta, "defaultReasoningEffort"));

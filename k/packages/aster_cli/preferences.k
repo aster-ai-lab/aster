@@ -1,6 +1,7 @@
 namespace preferences;
 import std;
 import os;
+import toml;
 import path;
 import text.unicode;
 import aster_json;
@@ -99,5 +100,86 @@ fn rewrite(source: const u8[:], model: const u8[:], effort: const u8[:], out: u8
     }
     while ends_with(out, "\n\n\n") { out.pop(); }
     if !ends_with(out, "\n") { out.push('\n'); }
+    return out.len <= LIMIT;
+}
+
+// The pager's display preferences live beside the permission pins. They are
+// separate from the model and provider configuration in ASTER_CONFIG.
+fn minimal_screen() -> bool {
+    let file = config::join_path(store::product_home(), "config.toml");
+    var source: u8[>..] = [];
+    var doc = toml::Doc { .. };
+    var mode: u8[>..] = [];
+    if !store::read_bounded(file, LIMIT, source) || !unicode::valid_utf8(source) ||
+        !toml::parse(source, doc) || !toml::get_str(doc, "ui.screen_mode", mode) { return false; }
+    to_lower(mode[..]);
+    return trim(mode) == "minimal";
+}
+
+fn save_screen(minimal: bool) -> bool {
+    let file = config::join_path(store::product_home(), "config.toml");
+    var source: u8[>..] = [];
+    var target: u8[>..] = [];
+    let exists = stat_kind(file, false) != 0;
+    if exists {
+        if !realpath(file, target) || !store::read_bounded(target, LIMIT, source) { return false; }
+    } else { target.append(file); }
+    var updated: u8[>..] = [];
+    return rewrite_screen(source, minimal, updated) && publish(target, source, updated, exists);
+}
+
+fn rewrite_screen(source: const u8[:], minimal: bool, out: u8[>..]&) -> bool {
+    var doc = toml::Doc { .. };
+    if source.len > LIMIT || !unicode::valid_utf8(source) || !toml::parse(source, doc) { return false; }
+    let value = if minimal { "minimal" } else { "fullscreen" };
+    let nl = if find(source, "\r\n") >= 0 { "\r\n" } else { "\n" };
+    var section: u8[>..] = [];
+    var key: u8[>..] = [];
+    var insert = -1;
+    var dotted = false;
+    var pos = 0;
+    while pos < source.len {
+        let offset = find(source[pos..], "\n");
+        let end = if offset >= 0 { pos + offset + 1 } else { source.len };
+        let row = source[pos..end];
+        var at = 0;
+        toml::skip_ws_and_comment(row, at);
+        if at < row.len && row[at] == '[' {
+            at++;
+            section.clear();
+            if !toml::parse_key_path(row, at, section) { return false; }
+            if section[..] == "ui" { insert = end; }
+        } else if at < row.len && row[at] != '\r' && row[at] != '\n' {
+            key.clear();
+            if !toml::parse_key_path(row, at, key) { return false; }
+            if section.len == 0 && starts_with(key, "ui.") { dotted = true; }
+            if (section[..] == "ui" && key[..] == "screen_mode") ||
+                (section.len == 0 && key[..] == "ui.screen_mode") {
+                toml::skip_ws(row, at);
+                if at >= row.len || row[at] != '=' { return false; }
+                at++;
+                toml::skip_ws(row, at);
+                let from = pos + at;
+                var prior: u8[>..] = [];
+                if !toml::parse_basic_str(row, at, prior) && !toml::parse_literal_str(row, at, prior) { return false; }
+                out.append(source[..from]);
+                format(out, "\"", value, "\"");
+                out.append(source[pos + at..]);
+                return out.len <= LIMIT;
+            }
+        }
+        pos = end;
+    }
+    if insert >= 0 {
+        out.append(source[..insert]);
+        if out.len > 0 && out[out.len-1] != '\n' { out.append(nl); }
+        format(out, "screen_mode = \"", value, "\"", nl, source[insert..]);
+    } else if dotted {
+        format(out, "ui.screen_mode = \"", value, "\"", nl, source);
+    } else {
+        out.append(source);
+        if out.len > 0 && out[out.len-1] != '\n' { out.append(nl); }
+        format(out, "[ui]", nl, "screen_mode = \"", value, "\"", nl);
+    }
     return out.len <= LIMIT;
 }

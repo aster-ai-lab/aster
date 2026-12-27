@@ -2,6 +2,7 @@
 // subprocesses, initializing a profile, or serializing credential values.
 namespace inspection;
 import std;
+import .user_guide;
 import os;
 import path;
 import json;
@@ -74,6 +75,7 @@ fn layer(out: u8[>..]&, file: const u8[:], trusted: bool, machine: bool) {
 }
 
 fn run(machine: bool, version: const u8[:]) -> i32 {
+    guide::extract(store::product_home());
     var work: u8[>..] = [];
     if !cwd(work) || !unicode::valid_utf8(work) {
         write_stderr("Error: Cannot determine working directory\n");

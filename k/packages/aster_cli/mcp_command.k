@@ -1,5 +1,6 @@
 namespace mcp_cli;
 import std;
+import .auth_cache;
 import os;
 import path;
 import json;
@@ -109,6 +110,7 @@ fn run(start: i32, help: bool) -> i32 {
         let result = build_section(args, section);
         if result != 0 { return result; }
     }
+    account::startup();
     return execute(args, section);
 }
 
