@@ -192,6 +192,7 @@ def check(client, workspace, env, server, ktui=False):
             ("skills", ("skills",), b"Skill catalog", b"self-awareness"),
             ("workflows", ("workflows",), b"Installed workflows", b"self-awareness"),
             ("plugins", ("plugins", "plugin"), b"Managed plugins", b"No plugins in this session."),
+            ("marketplace", ("marketplace",), b"Plugin marketplace", b"No marketplace sources configured."),
             ("hooks", ("hooks",), b"Session hooks", b"No hooks in this session."),
             ("context", ("context",), b"Context usage", b"No measured prompt usage yet."),
         ]:

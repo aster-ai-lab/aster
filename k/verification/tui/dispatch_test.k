@@ -1165,3 +1165,18 @@ fn test_project_overview_filters_hidden_escaped_and_untrusted_names() {
     assert(tui::submit(chat, c, "/init ../other") && chat.help == .Closed && !c.active);
     assert(chat.history.len == 0);
 }
+
+fn test_extension_catalog_navigation_wraps_and_preserves_request_identity() {
+    var kind = acpclient::Operation.Hooks;
+    for next in [acpclient::Operation.Plugins, acpclient::Operation.Marketplace, acpclient::Operation.Skills,
+                 acpclient::Operation.Workflows, acpclient::Operation.Hooks] {
+        assert(tui::catalog_tab(kind, false) == next && tui::catalog_tab(next, true) == kind);
+        kind = next;
+    }
+    assert(tui::catalog_tab(.Delete, true) == .None);
+    assert(acpclient::topic(.Marketplace) == "marketplace");
+    var c = acpclient::Client { session: "s", last_control: 4, interactive: true, paired: true, aster: true, .. };
+    c.operation = acpclient::Control { kind: .Marketplace, id: 4, .. };
+    let reply = """{"jsonrpc":"2.0","id":4,"result":{"schema":"aster.acp.session-resources.v1","sessionId":"s","topic":"plugins","items":[],"truncated":false}}""";
+    assert(acpclient::dispatch(c, reply) == -1 && c.session.len == 0);
+}

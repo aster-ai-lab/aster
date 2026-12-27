@@ -19,6 +19,7 @@ fn operation_title(kind: acpclient::Operation) -> const u8[:] {
     if kind == .Workflows { return "Installed workflows"; }
     if kind == .Plugins { return "Managed plugins"; }
     if kind == .Hooks { return "Session hooks"; }
+    if kind == .Marketplace { return "Plugin marketplace"; }
     return "Compact conversation";
 }
 
@@ -32,6 +33,7 @@ fn operation_result(kind: acpclient::Operation, result: json::Node?, error: json
             format(result_text, value::text(item, "name"), "  ", value::text(item, "detail"), "\n");
         }
         if value::flag(result, "truncated") { result_text.append("Additional entries omitted."); }
+        if result_text.len == 0 && kind == .Marketplace { return str("No marketplace sources configured."); }
         if result_text.len == 0 { format(result_text, "No ", acpclient::topic(kind), " in this session."); }
         return result_text;
     }
@@ -102,4 +104,14 @@ fn minimal_block(data: const u8[:], collapsed: u8[>..]&) -> u8[>..] {
     if lines <= 12 { return str(data); }
     collapsed = str(data);
     return str(data[..first], "… ", lines - 8, " more lines. /expand to show all\n");
+}
+
+fn catalog_tab(kind: acpclient::Operation, reverse: bool) -> acpclient::Operation {
+    let tabs = [acpclient::Operation.Hooks, acpclient::Operation.Plugins, acpclient::Operation.Marketplace,
+                acpclient::Operation.Skills, acpclient::Operation.Workflows];
+    let delta = if reverse { tabs.len - 1 } else { 1 };
+    for tab, i in tabs {
+        if tab == kind { return tabs[(i + delta) % tabs.len]; }
+    }
+    return .None;
 }

@@ -3,7 +3,7 @@ import std;
 import json;
 import aster_json;
 
-enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix, Skills, Workflows, Plugins, Hooks }
+enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix, Skills, Workflows, Plugins, Hooks, Marketplace }
 const OP_RESULT = 8;
 const OP_ERROR = 9;
 
@@ -68,6 +68,7 @@ fn topic(kind: Operation) -> const u8[:] {
     if kind == .Skills { return "skills"; }
     if kind == .Workflows { return "workflows"; }
     if kind == .Plugins { return "plugins"; }
+    if kind == .Marketplace { return "marketplace"; }
     if kind == .Hooks { return "hooks"; }
     return "";
 }

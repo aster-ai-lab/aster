@@ -2,30 +2,13 @@
 // a filesystem root, grant a capability or select a different publication.
 import std;
 import json;
-import text.unicode;
 import aster_core;
 import .protocol;
+import .resource_list;
+import .saved_workflows;
+import .extensions_catalog;
 
 const RESOURCE_SCHEMA = "aster.acp.session-resources.v1";
-
-struct ResourceList {
-    count: i64 = 0,
-    truncated: bool = false,
-    data: u8[>..] = [],
-}
-
-fn resource_row(rows: ResourceList&, name: const u8[:], detail: const u8[:]) {
-    if rows.truncated { return; }
-    var text: u8[>..] = [];
-    for c in unicode::truncate_utf8(detail, 1024) {
-        text.push(if c < 32 || c == 127 { ' ' } else { c });
-    }
-    let item = str("{\"name\":", value::quoted(name)[..], ",\"detail\":", value::quoted(text)[..], "}");
-    if rows.count >= 512 || rows.data.len + item.len + 1 > 131072 { rows.truncated = true; return; }
-    if rows.count > 0 { rows.data.push(','); }
-    rows.data.append(item[..]);
-    rows.count++;
-}
 
 fn installed_plugins(run: const agent::Run&, rows: ResourceList&) -> bool {
     let scope = run.plugins;
@@ -67,7 +50,7 @@ fn resources(server: Server&, cat: const config::Catalog&, index: i64, id: const
     let topic = value::text(params, "topic");
     if index < 0 || !value::fields(params, " schema sessionId topic ") ||
        value::text(params, "schema") != RESOURCE_SCHEMA ||
-       (topic != "plugins" && topic != "skills" && topic != "workflows" && topic != "hooks") {
+       (topic != "marketplace" && topic != "plugins" && topic != "skills" && topic != "workflows" && topic != "hooks") {
         invalid(id, "Invalid session resource query"); return;
     }
     let s: Session& = server.sessions[index];
@@ -87,15 +70,21 @@ fn resources(server: Server&, cat: const config::Catalog&, index: i64, id: const
     var rows = ResourceList { .. };
     if topic == "plugins" {
         if !installed_plugins(run, rows) { invalid(id, "Publication unavailable"); return; }
+    } else if topic == "marketplace" {
+        configured_marketplaces(run, rows);
     } else if topic == "hooks" {
         for hook in run.governance.hooks {
             resource_row(rows, hook.id, str(hook_phase(hook.phase), "  ", hook.tool[..], "  priority ", hook.priority));
         }
+        configured_hooks(run, rows);
     } else {
+        var seen = str("\n", skills::SELF_AWARENESS, "\n");
+        if topic == "workflows" { saved_workflows(run, rows, seen); }
         var registry = skills::Registry { .. };
         skills::discover(run, registry);
         for item in registry.entries {
-            if item.disabled && topic == "workflows" { continue; }
+            if topic == "workflows" && (item.disabled ||
+               (item.name[..] != skills::SELF_AWARENESS && find(seen, str("\n", item.name[..], "\n")) >= 0)) { continue; }
             let label = if item.disabled { "disabled" } else if item.published >= 0 { "plugin" }
                 else if item.name[..] == skills::SELF_AWARENESS { "built-in" } else { "installed" };
             resource_row(rows, item.name, str(label, "  ", skills::get(registry, item.description)));

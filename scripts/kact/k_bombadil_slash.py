@@ -70,6 +70,7 @@ RESOURCES = {
     "skills": ("Skill catalog", "self-awareness", "built-in"),
     "workflows": ("Installed workflows", "self-awareness", "built-in"),
     **dict.fromkeys(("plugins", "plugin"), ("Managed plugins", "No plugins in this session.")),
+    "marketplace": ("Plugin marketplace", "No marketplace sources configured.", "Tab next", "r reload"),
     "hooks": ("Session hooks", "No hooks in this session."),
 }
 OPERATIONS = (*RESOURCES, *BRANCHES, "delete", "reconcile", "compact", "btw", "recap", "summarize")

@@ -129,8 +129,9 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     command(menu, filter, "config", "", "Configure providers and models");
     command(menu, filter, "import-claude", "", "Preview Claude model settings");
     command(menu, filter, "skills", "", "Inspect installed and disabled skills");
-    command(menu, filter, "workflows", "", "Browse enabled skill workflows");
+    command(menu, filter, "workflows", "", "Browse project and user workflows");
     command(menu, filter, "plugins", "plugin", "View managed packages and capabilities");
+    command(menu, filter, "marketplace", "", "Browse configured plugin sources");
     command(menu, filter, "hooks", "", "Inspect session hooks");
     command(menu, filter, "expand", "", "Reprint collapsed output in minimal mode");
     command(menu, filter, "rename", "title", "Set a session title or --auto", true);

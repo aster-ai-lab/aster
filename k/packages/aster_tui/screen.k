@@ -691,6 +691,7 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         if input == "/skills" { return begin_operation(chat, client, .Skills); }
         if input == "/workflows" { return begin_operation(chat, client, .Workflows); }
         if input == "/plugins" || input == "/plugin" { return begin_operation(chat, client, .Plugins); }
+        if input == "/marketplace" { return begin_operation(chat, client, .Marketplace); }
         if input == "/hooks" { return begin_operation(chat, client, .Hooks); }
         if input == "/context" {
             if !acpclient::request_context(client) {
@@ -1069,6 +1070,9 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     let hint = if chat.help == .Confirm { "y confirm   Esc cancel" }
         else if chat.help == .Init { "y create AGENTS.md   Esc cancel   ↑↓ scroll" }
         else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
+        else if chat.help == .Operation && acpclient::topic(chat.operation).len > 0 {
+            "Esc close   Tab next   ←→ tabs   r reload   ↑↓ scroll"
+        }
         else if chat.help == .Operation || chat.help == .Providers || chat.help == .ImportClaude { "Esc close   ↑↓ scroll" }
         else if commands { "Esc close   Tab shortcuts   ↑↓ scroll" } else { "Esc close   Tab commands   ↑↓ scroll" };
     frame.buffer.set_stringn(0, y + h - 1, hint, w, gray(200));
@@ -1666,6 +1670,18 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                code != ktui::KeyCode.Up && code != ktui::KeyCode.Down { return true; }
         }
         if chat.help == .Operation && pressed {
+            if acpclient::topic(chat.operation).len > 0 && client.operation.id == 0 {
+                let backward = code == ktui::KeyCode.Left || code == ktui::KeyCode.BackTab ||
+                    (code == ktui::KeyCode.Tab && key.modifiers == ktui::SHIFT);
+                if backward || code == ktui::KeyCode.Tab || code == ktui::KeyCode.Right {
+                    let tab = catalog_tab(chat.operation, backward);
+                    return begin_operation(chat, client, tab);
+                }
+                if key.modifiers == 0 && code.is_char('r') {
+                    let tab = chat.operation;
+                    return begin_operation(chat, client, tab);
+                }
+            }
             if code == ktui::KeyCode.Tab { return true; }
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) {
                 if client.operation.id != 0 && !acpclient::side(client.operation.kind) {
