@@ -2,6 +2,7 @@ import std;
 import json;
 import aster_cli;
 import aster_cli.completions;
+import aster_cli.memory_key;
 import aster_cli.auth_cache;
 import aster_cli.login_flow;
 import aster_cli.command_args;
@@ -77,4 +78,11 @@ fn test_system_browser_is_selected_by_the_runtime_platform_and_receives_one_url_
     assert(signin::browser_argv("windows", false, "", link)[..] ==
         str("rundll32.exe\x00url.dll,FileProtocolHandler\x00", link, "\x00\x00")[..]);
     assert(signin::browser_argv("darwin", true, "disabled", link).len == 0);
+}
+
+fn test_memory_origin_selects_the_same_workspace_across_clones() {
+    let ssh = memorycmd::workspace_key("/first/repo", "git@github.com:kense-labs/ktui.git");
+    let https = memorycmd::workspace_key("/second/repo", "https://github.com/kense-labs/ktui.git");
+    assert(ssh[..] == "ktui-f55016cd" && https[..] == ssh[..]);
+    assert(memorycmd::workspace_key("/first/repo", "")[..] != memorycmd::workspace_key("/second/repo", "")[..]);
 }
