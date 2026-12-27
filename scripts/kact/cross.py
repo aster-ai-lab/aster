@@ -22,6 +22,7 @@ TRIPLES = {
     "win32-arm64": "aarch64-windows-gnu",
 }
 LINUX = tuple(t for t in TRIPLES if t.startswith("linux-"))
+KTUI_TARGETS = (*LINUX, "win32-x64")
 
 
 def sqlite_source(tree, target):
@@ -54,8 +55,8 @@ def sqlite_source(tree, target):
 
 def compile_for(compiler, tree, target, binary, *, ktui=False):
     if ktui:
-        if target not in LINUX:
-            raise ValueError("Expected a Linux client target")
+        if target not in KTUI_TARGETS:
+            raise ValueError("Unsupported KTUI cross target")
         # k build emits klang.h for package C sources. k -o does not, so
         # take this header from the same pinned source used for the runtime.
         with tempfile.TemporaryDirectory(dir=tree) as temp:
@@ -96,6 +97,8 @@ def compile_for(compiler, tree, target, binary, *, ktui=False):
         flags.extend(macros)
         libs = [*archives, *libs]
     if target.startswith("win32"):
+        # Zig otherwise leaves .pdb files alongside the two distribution binaries.
+        flags.append("-s")
         libs.extend(["-lws2_32", "-lwinhttp", "-lsecur32", "-lbcrypt", "-lcrypt32", "-ladvapi32", "-liphlpapi"])
     subprocess.run(["zig", "cc", "-target", TRIPLES[target], "-O2", "-fno-sanitize=undefined",
                     "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_THREADSAFE=1", "-DSQLITE_DQS=0",

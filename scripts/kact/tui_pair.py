@@ -1,4 +1,4 @@
-"""Build a K/KTUI pair for the host or a pinned Linux ABI. Never install it."""
+"""Build a K/KTUI pair for the host, Linux ABIs or Windows x64. Never install it."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,7 @@ import tempfile
 from candidate import build, dump, output, select_modules, source_identity
 from cli_archive import TARGETS, binaries, metadata
 from cli_pair import PairInputs
-from cross import LINUX, compile_for
+from cross import KTUI_TARGETS, LINUX, compile_for
 from ktui_source import SHA256, stage_ktui
 from pair_runtime import VERSION, runtime
 from static_tls import compiler_for
@@ -75,11 +75,11 @@ def compile_client(project, compiler, binary, stamp, version, cross=None):
 
 
 def candidate(directory, target=None):
-    if target not in (None, TARGET, *LINUX):
-        raise ValueError("Expected the host target or a supported Linux ABI")
+    if target not in (None, TARGET, *KTUI_TARGETS):
+        raise ValueError("Expected the host target or a supported cross target")
     # Explicit Linux builds pin the libc baseline even on a matching host.
     # Keep the no-argument developer build on the host K toolchain.
-    cross = target if target in LINUX else None
+    cross = target if target in LINUX or (target == "win32-x64" and target != TARGET) else None
     target = target or TARGET
     directory.mkdir(parents=True)
     compiler = compiler_for(install(), target)
@@ -124,7 +124,7 @@ def candidate(directory, target=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--target", choices=sorted({TARGET, *LINUX}),
-                        help="Pin the Linux libc baseline or select the host OS (default: host compiler)")
+    parser.add_argument("--target", choices=sorted({TARGET, *KTUI_TARGETS}),
+                        help="Pin a Linux ABI, cross-compile for Windows x64 or build for the host")
     args = parser.parse_args()
     print(candidate(args.directory.resolve(), args.target))

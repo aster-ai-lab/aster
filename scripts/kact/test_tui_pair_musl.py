@@ -4,12 +4,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import cross
 import pair_runtime
 import tui_matrix
 import tui_pair as pair
 
 
-class LinuxPair(unittest.TestCase):
+class CrossPair(unittest.TestCase):
     def test_unknown_target_rejected_before_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "invalid"
@@ -50,7 +51,7 @@ class LinuxPair(unittest.TestCase):
         def agent(folder, cross, *, bundled, pair_inputs):
             self.assertEqual((cross, pair_inputs.platform), (target, target))
             self.assertFalse(bundled or pair_inputs.bundled)
-            binary = folder / "aster-acp"
+            binary = folder / pair.binaries(target)[1]
             binary.write_bytes(pair_inputs.stamp().encode())
             return binary, dict(build_id=pair_inputs.stamp())
 
@@ -61,15 +62,16 @@ class LinuxPair(unittest.TestCase):
               patch.object(pair, "prepare", prepare),
               patch.object(pair, "compile_for", compile_for),
               patch.object(pair, "build", agent),
+              patch.object(pair, "TARGET", host),
               patch.object(pair_runtime, "TARGET", host)):
             bundle = pair.candidate(directory, target)
             static.assert_called_once_with("base", target)
             return bundle
 
-    def test_foreign_linux_pairs_have_distinct_stamps_and_no_native_evidence(self):
+    def test_foreign_pairs_have_distinct_stamps_and_no_native_evidence(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pair_runtime, "probe") as probe:
             stamps = set()
-            for target in ("linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl"):
+            for target in ("linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "win32-x64"):
                 directory = Path(tmp) / target
                 bundle = self.build(directory, target, "darwin-arm64")
                 receipt = json.loads((directory / "pair.json").read_bytes())
@@ -77,15 +79,45 @@ class LinuxPair(unittest.TestCase):
                 self.assertTrue(stamp.endswith(":" + pair.TARGETS[target]))
                 stamps.add(stamp)
                 version = pair.VERSION + " (aaaaaaaaaaaa)"
-                self.assertEqual((bundle / "aster").read_text("utf-8"), f'"{stamp}" "{version}"')
-                self.assertEqual((bundle / "aster-acp").read_text("utf-8"), stamp)
+                client, agent = pair.binaries(target)
+                self.assertEqual((bundle / client).read_text("utf-8"), f'"{stamp}" "{version}"')
+                self.assertEqual((bundle / agent).read_text("utf-8"), stamp)
                 self.assertFalse(receipt["release_eligible"])
                 self.assertEqual(receipt["runtime"]["runner"]["mode"], "native-required")
                 self.assertEqual(receipt["runtime"]["probes"], {})
                 with self.assertRaisesRegex(ValueError, "native probe"):
                     tui_matrix.validate_runtime(target, receipt, version)
-            self.assertEqual(len(stamps), 4)
+            self.assertEqual(len(stamps), 5)
             probe.assert_not_called()
+
+    def test_windows_distribution_link_omits_debug_sidecars(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(cross.subprocess, "run") as run,
+              patch.object(cross.subprocess, "check_output", return_value=cross.SPEC["zig"]),
+              patch.object(cross.static_tls, "sources", return_value=Path(tmp)),
+              patch.object(cross, "sqlite_source", return_value="sqlite.c")):
+            root = Path(tmp)
+            header = root / "src/runtime/klang.h"
+            header.parent.mkdir(parents=True)
+            header.touch()
+            tree = root / "apps/aster"
+            tree.mkdir(parents=True)
+            binary = root / "aster.exe"
+            binary.write_bytes(b"MZ".ljust(60, b"\0") + b"\x40\0\0\0PE\0\0\x64\x86")
+            cross.compile_for("k", tree, "win32-x64", binary, ktui=True)
+            args = run.call_args.args[0]
+            self.assertEqual(args[:4], ["zig", "cc", "-target", "x86_64-windows-gnu"])
+            self.assertIn("-s", args)
+            self.assertIn(root / "packages/ktui/src/infrastructure/native.c", args)
+
+    def test_explicit_windows_target_preserves_native_compiler_on_windows(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(pair, "TARGET", "win32-x64"),
+              patch.object(pair, "install", return_value="k"), patch.object(pair, "compiler_for", return_value="k"),
+              patch.object(pair, "source_identity", return_value=({}, "digest")),
+              patch.dict(pair.os.environ, GROK_COMMIT="b" * 40),
+              patch.object(pair, "prepare", side_effect=RuntimeError("native build")) as prepare):
+            with self.assertRaisesRegex(RuntimeError, "native build"):
+                pair.candidate(Path(tmp) / "win", "win32-x64")
+            self.assertIsNone(prepare.call_args.args[-1])
 
     def test_matching_linux_host_must_pass_real_probe(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pair_runtime, "probe", return_value={}):
