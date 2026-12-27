@@ -307,6 +307,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
     var redraw = true;
     let start = clock_ns();
     var rendered = -1;
+    var interjection_drawn = false;
     var title: u8[..96] = "aster";
     while !chat.done || chat.resume_id.len > 0 {
         if chat.resume_id.len > 0 {
@@ -333,6 +334,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
         }
         // Bound the amount of ACP work between input polls, including during streaming.
         for _ in 32 {
+            // A fast acknowledgment can clear a new interjection before its first frame.
+            if !interjection_drawn && chat.interjection.len > 0 { redraw = true; break; }
             let status = acpclient::receive(client, line, 0);
             if status < 0 {
                 if !restore_session(chat, client, build_id, directory) { return false; }
@@ -563,6 +566,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
             };
             if chat.mode == .Fullscreen && !term::write("\x1b[?2026l") { return false; }
             if !drawn { return false; }
+            interjection_drawn = chat.interjection.len > 0;
             rendered = tick;
             redraw = false;
         }
