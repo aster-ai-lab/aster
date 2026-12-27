@@ -80,8 +80,9 @@ class Accounts(unittest.TestCase):
 
     def test_guide_files_match_packaged_inputs_and_preserve_notes(self):
         guide = self.store.parent / "docs/user-guide"
-        self.cli("--version")
-        self.assertFalse(guide.exists())
+        for flags in (("--version",), ("version", "--"), ("v", "--")):
+            self.cli(*flags)
+            self.assertFalse(guide.exists(), flags)
         self.cli("version")
         src = ROOT / "crates/terminal/crates/codegen/aster-pager/docs/user-guide"
         files = [p for p in src.glob("*.md") if p.name != "README.md"]

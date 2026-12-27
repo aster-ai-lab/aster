@@ -109,7 +109,11 @@ fn parse(options: Options&) -> i32 {
         }
         if token[..] == "--" {
             if global.labels.len != 0 && !options.version { return invalid("global options for this command"); }
-            if i == arg_count() { return 0; }
+            if i == arg_count() {
+                // An empty end-of-options query prints the version without initializing the user guide.
+                options.version_command = false;
+                return 0;
+            }
             if options.version_command {
                 var extra: u8[>..] = [];
                 arg(i, extra);
