@@ -35,6 +35,12 @@ fn folder(work: const u8[:]) -> u8[>..], bool {
     return name, true;
 }
 
+fn available(work: const u8[:], sid: const u8[:]) -> bool {
+    let name, _ = folder(work);
+    let root = config::join_path(store::product_home(), "sessions");
+    return stat_kind(config::join_path(config::join_path(root, name), sid), false) == 0;
+}
+
 // A persisted effort belongs to the exact saved model. An explicit model
 // override must not inherit another provider's effort on --resume.
 fn selection(directory: const u8[:], sid: const u8[:], model: u8[>..]&, effort: u8[>..]&) {

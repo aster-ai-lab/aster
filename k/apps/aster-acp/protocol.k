@@ -1,4 +1,5 @@
 import std;
+import uuid;
 import .transport;
 import .agent_profile;
 import aster_web.circuit;
@@ -416,6 +417,16 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     }
     let meta = json::member(params, "_meta");
     if harness(meta) < 0 { invalid(id, "asterHarness.components is not an admitted assemble"); return; }
+    let target = value::text(meta, "aster/newSessionId");
+    if json::member(meta, "aster/newSessionId") {
+        let requested, valid = uuid::parse(target);
+        var canonical: u8[>..] = [];
+        uuid::format(requested, canonical);
+        if load || !valid || canonical[..] != target {
+            invalid(id, "A new session id must be a canonical UUID on session/new");
+            return;
+        }
+    }
     let session_kind = value::text(meta, "sessionKind");
     if !load && json::member(meta, "sessionKind") && session_kind != "interactive" && session_kind != "headless" {
         invalid(id, "unsupported session kind");
@@ -567,7 +578,15 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         let issue = config::window_error(cat.models[s.model]);
         if issue.len > 0 { invalid(id, issue); return; }
         if !configure_peers(server, cat, s, params, id, false, ready) { return; }
-        s.id.append(store::unique());
+        if target.len > 0 {
+            if find_session(server, target) >= 0 || history_booking(server, target) ||
+               !store::unused_target(s.state, target) ||
+               stat_kind(store::snapshot_path(store::snapshot_root(cat.sessions_dir), target), false) != 0 {
+                invalid(id, "Session id already exists or is unavailable");
+                return;
+            }
+            s.id.append(target);
+        } else { s.id.append(store::unique()); }
         if !store::create(s.state, s.workspace, s.id, config::model_id(cat, s.model), dir, session_kind) ||
             (!server.unattended && !standing::bootstrap(dir, s.id, s.workspace, s.denies, s.mode, s.host, s.engineering)) ||
             (!server.unattended && !snapshot::create(cat.sessions_dir, s.workspace, s.id, config::model_id(cat, s.model), config::window(cat.models[s.model]))) {

@@ -70,14 +70,19 @@ fn verify_source(dir: const u8[:], id: const u8[:], raw: const u8[:]) -> bool {
 }
 
 fn unused_target(root: const u8[:], id: const u8[:]) -> bool {
-    if !valid_id(id) || stat_kind(root, false) != 2 { return false; }
+    if !valid_id(id) { return false; }
+    let kind = stat_kind(root, false);
+    if kind == 0 { return true; }
+    if kind != 2 { return false; }
     var key = str("session-store/v1/sessions/id_");
     base64::encode_url(key, id);
     key.append(".json");
     if stat_kind(config::join_path(root, key), false) != 0 { return false; }
     let sessions = config::join_path(root, "sessions");
     var dates: dirscan::Entry[>..] = [];
-    if stat_kind(sessions, false) != 2 || !dirscan::read(sessions, dates) { return false; }
+    let folders = stat_kind(sessions, false);
+    if folders == 0 { return true; }
+    if folders != 2 || !dirscan::read(sessions, dates) { return false; }
     for day in dates {
         if day.name.len != 10 || day.name[4] != '-' || day.name[7] != '-' { continue; }
         if day.kind != 2 || stat_kind(config::join_path(config::join_path(sessions, day.name), id), false) != 0 { return false; }

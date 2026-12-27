@@ -61,11 +61,10 @@ fn request(history: History&, session: const u8[:], directory: const u8[:], fork
     if fork {
         let index = history.selected;
         if history.cursor.len > 0 || index < 0 || index >= history.turns.len || history.seq <= 0 { return str(""); }
-        let target = identifier();
-        history.child = target[..];
+        if history.child.len == 0 { history.child = identifier()[..]; }
         return str("{\"schema\":\"", PREFIX, "\",\"sessionId\":", sid[..], ",\"operationId\":\"", op[..],
                    "\",\"request\":{\"boundary_entry_id\":", value::quoted(history.turns[index].entry)[..],
-                   ",\"expected_cut\":", cut(history)[..], ",\"target_session_id\":\"", target[..],
+                   ",\"expected_cut\":", cut(history)[..], ",\"target_session_id\":\"", history.child[..],
                    "\",\"expected_workspace\":", workspace[..], "}}");
     }
     var out = str("{\"schema\":\"", PAGE, "\",\"sessionId\":", sid[..], ",\"operationId\":\"", op[..],

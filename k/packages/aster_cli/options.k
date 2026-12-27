@@ -2,6 +2,7 @@ namespace cli;
 import std;
 import os;
 import path;
+import uuid;
 import .permission_mode;
 import .command_help;
 
@@ -22,6 +23,7 @@ root struct Options {
     trust: bool = false,
     disable_web_search: bool = false,
     fork_session: bool = false,
+    session_id: u8[>..] = [],
     yolo: bool = false,
     permission_mode: u8[..32] = "",
     no_alt_screen: bool = false,
@@ -213,7 +215,8 @@ fn parse(options: Options&) -> i32 {
         }
         let prompt = flag == "-p" || flag == "--single" || flag == "--print" ||
             flag == "--prompt-json" || flag == "--prompt-file";
-        if prompt || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        let named = flag == "--session-id" || flag == "-s";
+        if prompt || named || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -235,6 +238,14 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if named {
+                if options.session_id.len != 0 { return conflict(label(flag), label(flag)); }
+                let id, valid = uuid::parse(input);
+                if !valid {
+                    write_stderr(str("error: expected a UUID for '", label(flag), "'", MORE));
+                    return 2;
+                }
+                uuid::format(id, options.session_id);
             } else if flag == "--permission-mode" {
                 if options.permission_mode.len != 0 { return conflict(label(flag), label(flag)); }
                 for name in ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"] {
@@ -300,6 +311,7 @@ const MORE = "\n\nFor more information, try '--help'.\n";
 
 fn label(flag: const u8[:]) -> const u8[:] {
     if flag == "--model" || flag == "-m" { return "--model <MODEL>"; }
+    if flag == "--session-id" || flag == "-s" { return "--session-id <SESSION_ID>"; }
     if flag == "--permission-mode" { return "--permission-mode <MODE>"; }
     if flag == "--cwd" { return "--cwd <CWD>"; }
     if flag == "--output-format" { return "--output-format <OUTPUT_FORMAT>"; }

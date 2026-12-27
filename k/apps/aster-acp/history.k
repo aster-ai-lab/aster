@@ -55,6 +55,7 @@ fn history_request(server: Server&, cat: const config::Catalog&, index: i64, id:
     let s: Session& = server.sessions[index];
     let child = value::text(json::member(params, "request"), "target_session_id");
     if fork && (s.active || s.family.children.len > 0 || !store::valid_id(child) || find_session(server, child) >= 0 || history_booking(server, child) ||
+       stat_kind(store::snapshot_path(store::snapshot_root(cat.sessions_dir), child), false) != 0 ||
        (server.plugins.handle != 0 && !plugin::workspace_ok(server.plugins, s.workspace))) {
         invalid(id, "Source busy or target unavailable");
         return;

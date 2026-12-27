@@ -89,12 +89,16 @@ root struct Client {
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
         resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default",
-        agent_role: const u8[:] = "", fork_session: bool = false) -> bool {
+        agent_role: const u8[:] = "", fork_session: bool = false, target: const u8[:] = "") -> bool {
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
         return fail(client, "Invalid session selection");
     }
     var work: u8[>..] = [];
     if !connect(client, expected_build_id, directory, work, model, effort, interactive) { return false; }
+    if target.len > 0 {
+        if !client.paired || !client.aster { return fail(client, "A named session requires the paired Aster agent"); }
+        if !projection::available(work, target) { return fail(client, "Session already exists. Use --resume to continue it."); }
+    }
     let workspace = value::quoted(work);
     let wire = wire_mode(posture);
     if !valid_mode(wire) { return fail(client, "Invalid permission mode"); }
@@ -126,19 +130,22 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
             if !client.paired || !client.aster { return fail(client, "Cannot fork without a paired Aster agent"); }
             let parent = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
                 ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true", meta[..], "}}");
-            if !handshake(client, .Load, "session/load", parent) || !fork_latest(client, work) { return false; }
+            if !handshake(client, .Load, "session/load", parent) || !fork_latest(client, work, target) { return false; }
         }
         let load = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
             ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive, meta[..], "}}");
         return handshake(client, .Load, "session/load", load);
     }
     if fork_session { return fail(client, "Cannot fork: session has no completed transcript boundary"); }
+    if target.len > 0 { format(meta, ",\"aster/newSessionId\":", value::quoted(target)[..]); }
     let create = str("{\"cwd\":", workspace[..], ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"",
         if interactive { "interactive" } else { "headless" }, "\"", meta[..], "}}");
-    return handshake(client, .Create, "session/new", create);
+    if !handshake(client, .Create, "session/new", create) { return false; }
+    if target.len > 0 && client.session[..] != target { return fail(client, "Unexpected session id"); }
+    return true;
 }
 
-fn fork_latest(client: Client&, directory: const u8[:]) -> bool {
+fn fork_latest(client: Client&, directory: const u8[:], target: const u8[:]) -> bool {
     client.startup_fork = true;
     defer { client.startup_fork = false; }
     loop {
@@ -149,6 +156,7 @@ fn fork_latest(client: Client&, directory: const u8[:]) -> bool {
         return fail(client, "Cannot fork: session has no completed transcript boundary");
     }
     client.lineage.selected = client.lineage.turns.len - 1;
+    client.lineage.child = target;
     if !fork_step(client, .Prefix, directory) { return false; }
     client.session = client.lineage.child[..];
     client.lineage = branch::History { .. };

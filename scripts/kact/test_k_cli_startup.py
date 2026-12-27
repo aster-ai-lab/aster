@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import uuid
 
 import replay
 from toolchain import EXE
@@ -81,3 +82,46 @@ class Startup(unittest.TestCase):
         self.assertIn("原始标记 wx12", fourth)
         for word in ("q64", "q89", "q90"):
             self.assertNotIn(word, fourth)
+
+    def test_session_id_creates_once_and_can_name_a_fork(self):
+        sid = str(uuid.uuid4())
+        parent, _ = self.turn("初始 d19", "--session-id=" + sid.upper())
+        self.assertEqual(parent, sid)
+        transcript, = self.cwd.rglob(parent + ".jsonl")
+        original = transcript.read_bytes()
+        child = str(uuid.uuid4())
+        for args in [("-s", sid), ("--session-id", child, "--continue"),
+                     ("-s", child, "-r", parent), ("--fork-session", "-r", parent, "-s", parent)]:
+            with self.subTest(args=args):
+                self.model.requests.clear()
+                self.cli(*args, "-p", "ignored", status=1)
+                self.assertFalse(self.model.requests)
+                self.assertEqual(transcript.read_bytes(), original)
+        chosen, history = self.turn("子会话 d20", "-s", child, "-c", "--fork-session")
+        self.assertEqual(chosen, child)
+        self.assertIn("初始 d19", history)
+        self.assertEqual(transcript.read_bytes(), original)
+        resumed, history = self.turn("继续 d21", "-r", child)
+        self.assertEqual(resumed, child)
+        self.assertIn("子会话 d20", history)
+
+    def test_session_id_validates_before_opening_or_writing(self):
+        sid = str(uuid.uuid4())
+        for args in [("--session-id", "invalid"), ("-s", sid, "--session-id", sid), ("--session-id=",)]:
+            with self.subTest(args=args):
+                self.cli(*args, "-p", "ignored", status=2)
+                self.assertFalse(self.model.requests)
+        self.assertEqual(list(self.cwd.iterdir()), [])
+
+    def test_existing_local_projection_is_never_reused_for_creation(self):
+        sid, _ = self.turn("已有记录 e19")
+        summary, = (self.home / ".aster/sessions").glob("*/" + sid + "/summary.json")
+        chosen = str(uuid.uuid4())
+        folder = summary.parent.with_name(chosen)
+        folder.mkdir()
+        (folder / "updates.jsonl").write_bytes(b"previous\n")
+        self.model.requests.clear()
+        self.cli("--session-id", chosen, "-p", "ignored", status=1)
+        self.assertFalse(self.model.requests)
+        self.assertFalse(list(self.cwd.rglob(chosen + ".jsonl")))
+        self.assertEqual((folder / "updates.jsonl").read_bytes(), b"previous\n")

@@ -105,6 +105,10 @@ fn main() {
         write_stderr("Error: --fork-session requires --resume or --continue.\n");
         exit(1);
     }
+    if options.session_id.len > 0 && !options.fork_session && (options.resume.len > 0 || options.continue_last) {
+        write_stderr("Error: --session-id with --resume or --continue requires --fork-session.\n");
+        exit(1);
+    }
     if options.trust && !foldertrust::grant(options.directory) {
         write_stderr("Error: --trust: cannot persist trust for this folder\n");
         exit(1);
@@ -118,5 +122,5 @@ fn main() {
     if options.single { exit(cli::headless(options, BUILD_ID)); }
     exit(tui::run(options.directory, options.model, options.effort, options.prompt, BUILD_ID,
         options.resume, options.continue_last, options.no_alt_screen, options.minimal, VERSION, cli::launch_mode(options),
-        options.disable_web_search, options.fork_session));
+        options.disable_web_search, options.fork_session, options.session_id));
 }
