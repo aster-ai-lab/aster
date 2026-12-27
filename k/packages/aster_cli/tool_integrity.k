@@ -115,6 +115,8 @@ fn inspect(root: const u8[:], row: const toolstore::Receipt&, files: Contents&, 
         files.record = digest[..];
     } else if value::text(doc, "schema") != "aster.use.tool-acquire.files.v1" ||
               value::text(entries, row.executable) != row.sha[..] { return false; }
+    var host: u8[>..] = [];
+    if archived && !host_os(host) { return false; }
     var expected = 0;
     guard entries else { return false; }
     json::each(entries) { item =>
@@ -152,8 +154,15 @@ fn inspect(root: const u8[:], row: const toolstore::Receipt&, files: Contents&, 
             } else if child.kind == 1 {
                 let sha = if archived { value::text(info, "sha256") } else { value::text(entries, relative) };
                 if archived {
-                    let mode = stat_mode(file, false);
-                    if kind != "file" || mode < 0 || (mode & 511) != value::number(info, "mode", -1) { return false; }
+                    if kind != "file" { return false; }
+                    if host[..] == "windows" {
+                        let mode = json::member(info, "mode");
+                        guard mode else { return false; }
+                        match mode.val { Null => {}, _ => { return false; } }
+                    } else {
+                        let mode = stat_mode(file, false);
+                        if mode < 0 || (mode & 511) != value::number(info, "mode", -1) { return false; }
+                    }
                 } else if !add(files, relative, sha) { return false; }
                 if !file_matches(file, sha, remaining) { return false; }
             } else if child.kind == 3 && archived && kind == "symlink" {

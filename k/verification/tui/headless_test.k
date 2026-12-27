@@ -20,6 +20,8 @@ import aster_cli.use_catalog;
 import aster_cli.tool_metadata;
 import aster_cli.tool_payload;
 import aster_cli.tool_release;
+import aster_cli.node_signature;
+import aster_cli.node_archive;
 import archive.tar;
 import archive.zip;
 import compress.gzip;
@@ -366,4 +368,64 @@ fn test_tool_release_npm_requires_matching_registry_name_version_and_integrity()
     assert(!toolrelease::sri("abc", "Aster"));
     assert(!toolrelease::npm(asset, body, "ntn", "1.0.0"));
     assert(!toolrelease::npm(asset, body, "@scope/ntn", "2.0.0"));
+}
+
+fn test_node_signed_checksums_use_embedded_release_keys() {
+    let text = embed_file("../../../crates/use/tool-acquire/src/http/node/testdata/node_v20.11.0_SHASUMS256.txt");
+    let sig = embed_file("../../../crates/use/tool-acquire/src/http/node/testdata/node_v20.11.0_SHASUMS256.txt.sig");
+    assert(nodesig::verify(text, sig));
+    assert(!nodesig::verify(str(text, " extra"), sig));
+    assert(!nodesig::verify(text, sig[..sig.len-1]));
+    var changed = str(sig);
+    changed[changed.len-1] ^= 1;
+    assert(!nodesig::verify(text, changed));
+    assert(!nodesig::verify(text, "\x89\xff\xff"));
+}
+
+fn test_node_archive_requires_both_commands_and_never_links_outside_the_distribution() {
+    let sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert(nodearchive::stem("20.11.0", "linux", "amd64", "x86_64-unknown-linux-musl").len == 0);
+    assert(nodearchive::stem("20.11.0", "windows", "amd64", "")[..] == "node-v20.11.0-win-x64");
+    var name: u8[>..] = [];
+    assert(nodearchive::checksum(str(sha, "  node.zip\n"), "node.zip", name) && name[..] == sha);
+    var twice: u8[>..] = [];
+    assert(!nodearchive::checksum(str(sha, "  a\n", sha, "  a\n"), "a", twice));
+    var unsafe = toolpayload::Files { .. };
+    assert(!nodearchive::append(unsafe, "node", "../bin/npm", "data", true, .File));
+    assert(!nodearchive::append(unsafe, "node", "node/bin/npm", "../../outside", false, .Link));
+    assert(!nodearchive::append(unsafe, "node", "node/bin/npm", "/outside", false, .Link));
+    var z = zip::Writer { .. };
+    assert(zip::writer_add_stored(z, "node/node.exe", "node"));
+    var win: u8[>..] = [];
+    zip::writer_finish(z, win);
+    var missing = toolpayload::Files { .. };
+    assert(!nodearchive::unpack(missing, "node", win, sha, true));
+    var tarball: u8[>..] = [];
+    assert(tar::add_dir(tarball, "node/bin"));
+    assert(tar::add_dir(tarball, "node/lib"));
+    assert(tar::add_file(tarball, "node/bin/node", "node", 493));
+    assert(tar::add_file(tarball, "node/bin/npm", "npm", 493));
+    assert(tar::add_file(tarball, "node/lib/npx.js", "npx", 493));
+    tar::finish(tarball);
+    var packed: u8[>..] = [];
+    assert(gzip::compress(tarball, 1, packed));
+    var pkg = toolpayload::Files { .. };
+    assert(nodearchive::unpack(pkg, "node", packed, sha, false));
+    assert(pkg.primary[..] == "bin/node");
+    assert(nodearchive::append(pkg, "node", "node/bin/npx", "../lib/npx.js", false, .Link));
+    var host: u8[>..] = [];
+    assert(host_os(host));
+    if host[..] == "windows" { return; }
+    var root: u8[>..] = [];
+    assert(os::create_temp_dir("aster-node-", root));
+    defer { os::remove_dir_all(root); }
+    assert(toolpayload::publish(root, "node", "20.11.0", pkg, false));
+    var row = toolstore::Receipt { .. };
+    var disk = toolstore::Layout { .. };
+    assert(toolstore::load(row, root, "node", "20.11.0"));
+    assert(toolstore::layout(root, row, disk));
+    assert(ends_with(disk.program, "/bin/node"));
+    var target: u8[>..] = [];
+    assert(readlink(config::join_path(toolstore::installation(root, row), "bin/npx"), target));
+    assert(target[..] == "../lib/npx.js");
 }

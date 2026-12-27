@@ -52,6 +52,8 @@ def verify(directory, out=None, *, ktui_screen=False):
         project = Path(tmp) / "k"
         if prepare(project, compiler, sources) != inputs["client_lock_sha256"]:
             raise ValueError("Client dependency lock changed")
+        node = Path("crates/use/tool-acquire/src/http/node/testdata")
+        shutil.copytree(ROOT / node, project.parent / node)
         checks = ROOT / "k/verification"
         for test in ("tui/editor_test.k", "tui/input_test.k", "tui/queue_test.k",
                      "tui/headless_test.k", "tui/usage_test.k", "tui/dispatch_test.k",

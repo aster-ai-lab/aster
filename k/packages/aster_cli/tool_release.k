@@ -13,6 +13,8 @@ import .tool_store;
 import .tool_version;
 import .tool_metadata;
 import .tool_payload;
+import .node_archive;
+import .node_signature;
 import .tool_activate;
 import .update_command;
 
@@ -140,8 +142,8 @@ fn sri(expected: const u8[:], raw: const u8[:]) -> bool {
     return base64::decode_strict(digest, expected) && digest[..] == actual[..];
 }
 
-fn get(url: const u8[:], limit: i64, data: u8[>..]&) -> i32 {
-    var req = http::Request { timeout_ms: 180000, connect_timeout_ms: 10000, max_response_bytes: limit, .. };
+fn get(url: const u8[:], limit: i64, data: u8[>..]&, timeout: i32 = 180000) -> i32 {
+    var req = http::Request { timeout_ms: timeout, connect_timeout_ms: 10000, max_response_bytes: limit, .. };
     if url.len > req.url.cap { return 0; }
     req.url.append(url);
     req.headers.append("User-Agent: aster-cli\r\n");
@@ -157,6 +159,31 @@ fn fetch(files: toolpayload::Files&, tool: const u8[:], version: const u8[:], id
     var asset = Asset { .. };
     var meta: u8[>..] = [];
     var raw: u8[>..] = [];
+    if kind == "core" && name == "node" {
+        var os_name: u8[>..] = [];
+        var cpu: u8[>..] = [];
+        if !host_os(os_name) || !host_arch(cpu) { return toolmeta::error("cannot identify Node target"); }
+        let stem = nodearchive::stem(version, os_name, cpu, identity);
+        if stem.len == 0 { return toolmeta::error("unsupported Node target"); }
+        let windows = os_name[..] == "windows";
+        let file = str(stem[..], if windows { ".zip" } else { ".tar.gz" });
+        let origin = str("https://nodejs.org/dist/v", version, "/");
+        var signature: u8[>..] = [];
+        var expected: u8[>..] = [];
+        if get(str(origin[..], "SHASUMS256.txt"), nodesig::LIMIT, meta) != 200 ||
+           get(str(origin[..], "SHASUMS256.txt.sig"), nodesig::SIGNATURE_LIMIT, signature) != 200 ||
+           !nodesig::verify(meta, signature) || !nodearchive::checksum(meta, file, expected) {
+            return toolmeta::error("cannot verify Node release checksums");
+        }
+        // Full Node distributions can take several minutes on low-bandwidth links.
+        if get(str(origin[..], file[..]), toolpayload::DOWNLOAD, raw, 600000) != 200 {
+            return toolmeta::error("cannot download Node distribution");
+        }
+        var actual: u8[>..] = [];
+        crypto::sha256_hex(raw, actual);
+        if actual[..] != expected[..] { return toolmeta::error("Node distribution checksum mismatch"); }
+        return nodearchive::unpack(files, stem, raw, expected, windows) || toolmeta::error("invalid Node distribution");
+    }
     if kind == "npm" {
         if get(toolmeta::endpoint(kind, name, 1), 33554432, meta) != 200 || !npm(asset, meta, name, version) {
             return toolmeta::error("invalid npm package metadata");
@@ -203,13 +230,16 @@ fn fetch(files: toolpayload::Files&, tool: const u8[:], version: const u8[:], id
     return toolpayload::add(files, tool, raw, true);
 }
 
-fn ensure(root: const u8[:], name: const u8[:], version: const u8[:], identity: const u8[:], windows: bool) -> bool {
+fn ensure(root: const u8[:], name: const u8[:], version: const u8[:], identity: const u8[:], windows: bool,
+          activate: bool = false) -> bool {
     if !toolstore::valid_version(version) { return toolmeta::error("invalid tool installation version"); }
     var row = toolstore::Receipt { .. };
-    if toolstore::load(row, root, name, version) { return true; }
+    if toolstore::load(row, root, name, version) {
+        return !activate || toolactivate::activate(root, name, version, windows);
+    }
     var files = toolpayload::Files { .. };
     if !fetch(files, name, version, identity) { return false; }
-    return toolpayload::publish(root, name, version, files, windows) ||
+    return toolpayload::publish(root, name, version, files, windows, activate) ||
         toolmeta::error(str("cannot publish tool: ", name, "@", version));
 }
 
@@ -226,7 +256,7 @@ fn acquire(root: const u8[:], name: const u8[:], request: const u8[:], identity:
     let index = toolversion::select_version(listing.releases, effective);
     if index < 0 { return toolmeta::error(str("no version matches request: ", request)); }
     let version = listing.releases[index].id[..];
-    if !ensure(root, name, version, identity, windows) || !toolactivate::activate(root, name, version, windows) { return false; }
+    if !ensure(root, name, version, identity, windows, true) { return false; }
     if !toolstore::load(row, root, name, version) || !toolstore::layout(root, row, layout) {
         return toolmeta::error(str("invalid tool installation: ", name));
     }

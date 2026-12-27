@@ -22,7 +22,8 @@ LOGOS = tuple(f"crates/terminal/crates/codegen/aster-pager/assets/logo/{name}.tx
               for name in ("aster", "aster-small"))
 GUIDE_DIR = ROOT / "crates/terminal/crates/codegen/aster-pager/docs/user-guide"
 GUIDES = tuple(p.relative_to(ROOT).as_posix() for p in sorted(GUIDE_DIR.glob("*.md")) if p.name != "README.md")
-PAGER_ASSETS = (*LOGOS, *GUIDES)
+NODE_KEYS = "crates/use/tool-acquire/src/http/node/node.asc"
+PAGER_ASSETS = (*LOGOS, *GUIDES, NODE_KEYS)
 
 
 def prepare(project, compiler, sources, cross=None):
