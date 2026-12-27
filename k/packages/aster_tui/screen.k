@@ -29,9 +29,10 @@ import .appearance;
 import .exchange;
 import .dashboard;
 import .maintenance;
+import .configuration;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -80,6 +81,8 @@ root struct Chat {
     model_set: bool = false,
     operation: acpclient::Operation = .None,
     operation_text: u8[>..] = [],
+    config_revision: u8[>..] = [],
+    config_addition: u8[>..] = [],
     context_report: u8[>..] = [],
     plan: u8[>..] = [],
     guide_topic: u8[>..] = [],
@@ -217,7 +220,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.external = .Closed;
             let program = program_name(kind);
             if !terminal_close(screen, output) { return false; }
-            chat.note = run_program(kind, program, chat.history, draft);
+            chat.note = if kind == .Configuration { edit_configuration(chat.workspace, program) }
+                else { run_program(kind, program, chat.history, draft) };
             if !terminal_open(screen, output, chat.mode) { return false; }
             redraw = true;
         }
@@ -650,6 +654,22 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.help_scroll = 0;
             return true;
         }
+        if input == "/config" || input == "/import-claude" {
+            if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
+               !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
+                chat.note = "Configuration requires an idle paired session";
+                return true;
+            }
+            chat.help_scroll = 0;
+            if input == "/config" {
+                chat.help = .Providers;
+                chat.operation_text = configuration_text(client.current_model, client.catalog);
+            } else {
+                chat.help = .ImportClaude;
+                chat.operation_text = import_preview(chat.workspace, chat.config_revision, chat.config_addition);
+            }
+            return true;
+        }
         if input == "/skills" { return begin_operation(chat, client, .Skills); }
         if input == "/workflows" { return begin_operation(chat, client, .Workflows); }
         if input == "/plugins" || input == "/plugin" { return begin_operation(chat, client, .Plugins); }
@@ -955,6 +975,8 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Providers { "Providers and models" }
+        else if chat.help == .ImportClaude { "Import Claude settings" }
         else if chat.help == .Rewind { "Rewind conversation" }
         else if chat.help == .Confirm || chat.help == .Operation { operation_title(chat.operation) }
         else if chat.help == .Transcript { "Conversation transcript" }
@@ -978,7 +1000,8 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             for _ in max(1, 25 - ktui::string_width(label)) { text.push(' '); }
             text.append(menu.data[action.description..action.end]);
         }
-    } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .Rewind {
+    } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .Rewind ||
+              chat.help == .Providers || chat.help == .ImportClaude {
         text.append(chat.operation_text[..]);
     } else if chat.help == .Transcript {
         if chat.history.len > 0 { text.append(chat.history[..]); }
@@ -1026,7 +1049,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     frame.render_widget(pane.with_scroll(0, chat.help_scroll), ktui::rect(0, y + 1, w, h - 2));
     let hint = if chat.help == .Confirm { "y confirm   Esc cancel" }
         else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
-        else if chat.help == .Operation { "Esc close   ↑↓ scroll" }
+        else if chat.help == .Operation || chat.help == .Providers || chat.help == .ImportClaude { "Esc close   ↑↓ scroll" }
         else if commands { "Esc close   Tab shortcuts   ↑↓ scroll" } else { "Esc close   Tab commands   ↑↓ scroll" };
     frame.buffer.set_stringn(0, y + h - 1, hint, w, gray(200));
 }
@@ -1587,6 +1610,21 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             }
             chat.operation_text = rewind_choice(client.lineage);
             return true;
+        }
+        if (chat.help == .Providers || chat.help == .ImportClaude) && pressed {
+            if code == ktui::KeyCode.Tab { return true; }
+            if chat.help == .Providers && key.modifiers == 0 && code.is_char('e') {
+                chat.help = .Closed;
+                chat.external = .Configuration;
+                return true;
+            }
+            if chat.help == .ImportClaude && key.modifiers == 0 && code.is_char('y') && chat.config_addition.len > 0 {
+                chat.note = confirm_import(chat.workspace, chat.config_revision, chat.config_addition);
+                chat.config_addition.clear();
+                chat.config_revision.clear();
+                chat.help = .Closed;
+                return true;
+            }
         }
         if chat.help == .Confirm && pressed {
             if key.modifiers == 0 && code.is_char('y') { return begin_operation(chat, client, chat.operation); }

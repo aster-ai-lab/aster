@@ -43,6 +43,8 @@ PAGES = {
     **dict.fromkeys(("docs", "howto", "guides"), ("How-to guides", "/docs sessions", "/docs terminal", "/docs queue")),
     **dict.fromkeys(("release-notes", "changelog"), ("Release notes", "Aster CLI ", "Interactive K terminal")),
     **dict.fromkeys(("view-plan", "show-plan", "plan-view"), ("Current plan", "No plan for this session.")),
+    "config": ("Providers and models", "Current model", "mock/gpt", "Press e to edit providers"),
+    "import-claude": ("Import Claude settings", "No readable Claude settings in ~/.claude/settings.json."),
     "context": ("Context usage", "Context window", "No measured prompt usage yet."),
 }
 HOME = ("home", "welcome")

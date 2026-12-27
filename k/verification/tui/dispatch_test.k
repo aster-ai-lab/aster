@@ -1112,3 +1112,40 @@ fn test_session_resources_reject_foreign_or_malformed_rows_and_parameters() {
         assert(tui::submit(chat, c, str(name, " ../other")) && !c.active && c.operation.id == 0 && chat.history.len == 0);
     }
 }
+
+fn test_config_rejects_unknown_defaults_bad_endpoints_and_invalid_models() {
+    assert(tui::valid_acl("""default_model="sample/small" providers "sample" { api_key=env("TEST_SYNTHETIC_API_KEY") models "small" {} }"""));
+    for bad in ["", "providers", "providers \"p\" {",
+        """default_model="p/other" providers "p" { models "small" {} }""",
+        """providers "p" { protocol="unsupported" models "m" {} }""",
+        """providers "p" { base_url="https://user@sample.invalid" models "m" {} }""",
+        """providers "p" { models "m" { max_tokens=0 } }"""] {
+        assert(!tui::valid_acl(bad));
+    }
+}
+
+fn test_import_reads_only_unique_official_model_ids_and_ignores_credentials() {
+    let source = """{"model":"claude-test","env":{"ANTHROPIC_API_KEY":"never-export","ANTHROPIC_MODEL":"claude-test","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-test"},"hooks":{"model":"fake"}}""";
+    assert(tui::claude_models(source)[..] == "\nclaude-test\nclaude-opus-test\n");
+    for bad in ["[]", "{}", """{"model":"a\nbad"}""", """{"model":"opus"}""", """{"model":"m","env":[]}""",
+                """{"env":{"ANTHROPIC_MODEL":"model","ANTHROPIC_BASE_URL":"https://example.invalid"}}"""] {
+        assert(tui::claude_models(bad).len == 0);
+    }
+}
+
+fn test_provider_editor_requires_idle_pair_and_intentional_key() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { session: "s", interactive: true, aster: true, .. };
+    assert(tui::submit(chat, client, "/config") && chat.help == .Closed);
+    client.paired = true;
+    client.active = true;
+    assert(tui::submit(chat, client, "/import-claude") && chat.help == .Closed);
+    client.active = false;
+    assert(tui::submit(chat, client, "/config") && chat.help == .Providers && chat.external == .Closed);
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::handle_key(chat, client, draft, esc) && chat.help == .Closed && chat.external == .Closed);
+    let edit = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'e' }, .. };
+    assert(tui::submit(chat, client, "/config") && tui::handle_key(chat, client, draft, edit));
+    assert(chat.external == .Configuration && chat.history.len == 0 && !client.active);
+}

@@ -11,7 +11,7 @@ import aster_core.store_files;
 import .editor;
 import .turn;
 
-enum ExternalProgram { Closed, Editor, Pager }
+enum ExternalProgram { Closed, Editor, Pager, Configuration }
 
 fn reply_text(entries: const TurnBlock[:], history: const u8[:], number: i64) -> const u8[:] {
     var remaining = number;

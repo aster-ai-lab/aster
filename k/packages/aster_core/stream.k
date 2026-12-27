@@ -5,6 +5,8 @@ import std;
 import json;
 import .turn;
 import .value;
+import .gemini;
+import .anthropic;
 
 struct Call {
     id: u8[..512] = "",

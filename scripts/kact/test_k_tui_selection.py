@@ -61,6 +61,80 @@ class Selection(unittest.TestCase):
         if not prompts:
             self.assertFalse(term.model.requests)
 
+    def edit_acl(self, body, marker):
+        editor = Path(self.term.env["EDITOR"])
+        editor.write_text('#!/bin/sh\nset -eu\nprintf "%s" "$1" > "$HOME/scratch-name"\n' + body + "\n")
+        self.change("config", "Providers and models", "Press e to edit providers")
+        data = self.term.turn(b"e", LEAVE, ENTER, FRAME)
+        self.assertNotIn(b"synthetic-private", data)
+        self.opened(data, marker)
+        self.assertFalse(Path((self.home / "scratch-name").read_text()).exists())
+
+    def test_editor_validates_acl_cleans_up_and_detects_simultaneous_save(self):
+        original = self.config.read_bytes().replace(b'api_key = "test"', b'api_key = "synthetic-private"')
+        self.config.write_bytes(original)
+        self.term.env["EXAMPLE_TEST_KEY"] = "synthetic-private"
+        self.opened(self.term.start(), "mock/gpt")
+        sid = self.term.sid
+        self.edit_acl('printf "\\nproviders \\"broken\\" {\\n" >> "$1"', "Invalid provider or model")
+        self.assertEqual(self.config.read_bytes(), original)
+        self.edit_acl('exit 3', "Editor failed")
+        self.assertEqual(self.config.read_bytes(), original)
+        self.edit_acl('printf "\\n# concurrent\\n" >> "$ASTER_CONFIG"\nprintf "\\n# editor\\n" >> "$1"',
+                      "Configuration changed or locked")
+        concurrent = original + b"\n# concurrent\n"
+        self.assertEqual(self.config.read_bytes(), concurrent)
+        extra = '\nproviders "test-new" { base_url="http://127.0.0.1:9/v1" api_key=env("EXAMPLE_TEST_KEY") models "small" {} }\n'
+        self.edit_acl(f"""printf '%s' '{extra}' >> "$1" """, "Configuration saved")
+        self.assertEqual(self.config.read_bytes(), concurrent + extra.encode())
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.saved(sid)["num_messages"], 0)
+        self.close()
+        self.opened(self.term.start(), "mock/gpt")
+        self.assertNotIn("synthetic-private", self.change("config", "test-new/small", "mock/gpt"))
+        self.view.observe("\x1b", "Type a message")
+        self.change("model test-new/small", "Default model: test-new/small")
+        self.assertEqual(self.saved(self.term.sid)["current_model_id"], "test-new/small")
+        self.close()
+
+    def test_import_claude_preview_cancel_revision_and_reload(self):
+        cfg = self.home / ".claude/settings.json"
+        cfg.parent.mkdir()
+        source = json.dumps({"model": "claude-synthetic", "env": {"ANTHROPIC_API_KEY": "synthetic-private",
+                            "ANTHROPIC_MODEL": "claude-synthetic"}, "hooks": {"PostToolUse": "never-copy"}})
+        cfg.write_text(source)
+        original = self.config.read_bytes()
+        self.opened(self.term.start(), "mock/gpt")
+        for mode in ("cancel", "race", "apply"):
+            screen = self.change("import-claude", "claude/claude-synthetic", "Press y to add")
+            self.assertNotIn("synthetic-private", screen)
+            self.assertNotIn("never-copy", screen)
+            self.assertEqual(self.config.read_bytes(), original)
+            if mode == "cancel":
+                self.view.observe("\x1b", "Type a message")
+            elif mode == "race":
+                original += b"\n# another setting\n"
+                self.config.write_bytes(original)
+                self.view.observe("y", "Configuration changed")
+                self.assertEqual(self.config.read_bytes(), original)
+            else:
+                self.view.observe("y", "Claude models imported")
+        updated = self.config.read_bytes()
+        self.assertTrue(updated.startswith(original))
+        self.assertEqual(updated.count(b'models "claude-synthetic"'), 1)
+        self.assertIn(b'api_key = env("ANTHROPIC_API_KEY")', updated)
+        self.assertNotIn(b"synthetic-private", updated)
+        self.assertNotIn(b"never-copy", updated)
+        self.assertEqual(cfg.read_text(), source)
+        self.change("import-claude", "Provider claude already exists")
+        self.view.observe("\x1b", "Type a message")
+        self.assertEqual(self.config.read_bytes(), updated)
+        self.close()
+        self.opened(self.term.start(), "mock/gpt")
+        self.change("config", "claude/claude-synthetic", "mock/gpt")
+        self.view.observe("\x1b", "Type a message")
+        self.close()
+
     def test_restore_selection_without_overwriting_another_session(self):
         self.opened(self.term.start(), "mock/gpt")
         first = self.term.sid
