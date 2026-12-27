@@ -1,21 +1,25 @@
 import std;
 import os;
+import aster_cli.tool_upgrade;
+import aster_os.active_paths;
 import json;
-import aster_cli;
 import aster_acp_client;
+import aster_cli;
 import aster_core.catalog;
 import aster_cli.completions;
-import aster_cli.trace_archive;
 import aster_cli.disk_size;
+import aster_cli.leader_command;
 import aster_cli.memory_key;
+import aster_cli.trace_archive;
+import aster_cli.update_command;
+import aster_cli.tool_version;
+import aster_cli.tool_record;
+import aster_os.leader_pipe;
 import aster_cli.auth_cache;
 import aster_cli.login_flow;
 import aster_cli.command_args;
+import aster_cli.plugin_install;
 import aster_os.winargv;
-import aster_cli.tool_version;
-import aster_cli.tool_record;
-import aster_cli.tool_upgrade;
-import aster_cli.update_command;
 import aster_cli.update_install;
 import aster_core.config_paths;
 import aster_cli.use_catalog;
@@ -28,11 +32,7 @@ import archive.tar;
 import archive.zip;
 import compress.gzip;
 import aster_cli.tool_store;
-import aster_os.active_paths;
 import aster_os;
-import aster_cli.leader_command;
-import aster_os.leader_pipe;
-import aster_cli.plugin_install;
 
 fn test_web_tools_are_filtered_from_both_catalogs_and_dispatch() {
     var host = tools::HostFeatures { .. };
@@ -69,7 +69,11 @@ fn test_launch_tool_filter_limits_both_catalogs_and_child_calls() {
     assert(!tools::permitted(host, "read") && !tools::permitted(host, "write"));
 }
 
-fn test_startup_fork_operation_scope() {
+fn test_profile_aliases_and_fork_operation_scope() {
+    assert(acpclient::profile_name(" READONLY ")[..] == "read-only");
+    assert(acpclient::profile_name("none")[..] == "off" && acpclient::profile_name("")[..] == "off");
+    assert(acpclient::profile_name("DevBox")[..] == "devbox");
+    assert(acpclient::profile_name("Custom-1")[..] == "custom-1");
     var client = acpclient::Client { session: "parent", paired: true, aster: true, .. };
     assert(!acpclient::can_operate(client, .Page) && !acpclient::can_operate(client, .Prefix));
     client.startup_fork = true;
@@ -77,6 +81,16 @@ fn test_startup_fork_operation_scope() {
     assert(!acpclient::can_operate(client, .Delete) && !acpclient::can_operate(client, .Question));
     client.paired = false;
     assert(!acpclient::can_operate(client, .Page));
+}
+
+fn test_exec_native_path_and_argument_roundtrip() {
+    let raw = "C:\\program files\\tool.exe\0\0中文\0a\\\"b\0trail\\\0\0";
+    assert(winargv::line(raw, false, 5)[..] == "\"C:\\program files\\tool.exe\" \"\" \"中文\" \"a\\\\\\\"b\" \"trail\\\\\"");
+    assert(winargv::line(raw, false, 4).len == 0 && winargv::line(raw, false).len == 0);
+    let path = "project with spaces/工具/🌏";
+    let bytes = duplex::path_bytes(path);
+    var decoded: u8[>..] = [];
+    assert(duplex::decode_path(bytes, decoded) && decoded[..] == path);
 }
 
 fn test_headless_cache_is_counted_once() {
@@ -130,28 +144,6 @@ fn test_stream_status_preserves_interrupt_and_downstream_close() {
     assert(cli::output_code(0) == 0);
 }
 
-fn test_account_store_requires_a_complete_unique_scope_and_auth_options_conflict() {
-    var nodes: json::Node[>..] = [];
-    var strings: u8[>..] = [];
-    let doc, error = json::parse("""{"one":{"auth_mode":"oidc","create_time":"2026-01-01T00:00:00Z","key":"sample","user_id":"u"}}""", nodes, strings);
-    assert(error.len == 0 && account::valid_map(doc));
-    let login = grammar::COMMANDS[grammar::child_index(grammar::COMMANDS[0], "login")];
-    let args = cmdargs::Args { .. };
-    let browser = cmdargs::match_arg(args, login, "--oauth", true);
-    let device = cmdargs::match_arg(args, login, "--device-code", true);
-    assert(browser > 0 && device > 0 && cmdargs::match_arg(args, login, "--device-auth", true) == device);
-    assert(cmdargs::conflicts(grammar::option(browser), grammar::option(device)));
-}
-
-fn test_system_browser_is_selected_by_the_runtime_platform_and_receives_one_url_argument() {
-    let link = "https://login.example.invalid/authorize?scope=a%20b&state=test";
-    assert(signin::browser_argv("darwin", false, "", link)[..] == str("/usr/bin/open\x00", link, "\x00\x00")[..]);
-    assert(signin::browser_argv("linux", false, "", link)[..] == str("xdg-open\x00", link, "\x00\x00")[..]);
-    assert(signin::browser_argv("windows", false, "", link)[..] ==
-        str("rundll32.exe\x00url.dll,FileProtocolHandler\x00", link, "\x00\x00")[..]);
-    assert(signin::browser_argv("darwin", true, "disabled", link).len == 0);
-}
-
 fn test_memory_origin_selects_the_same_workspace_across_clones() {
     let ssh = memorycmd::workspace_key("/first/repo", "git@github.com:kense-labs/ktui.git");
     let https = memorycmd::workspace_key("/second/repo", "https://github.com/kense-labs/ktui.git");
@@ -159,10 +151,30 @@ fn test_memory_origin_selects_the_same_workspace_across_clones() {
     assert(memorycmd::workspace_key("/first/repo", "")[..] != memorycmd::workspace_key("/second/repo", "")[..]);
 }
 
+fn test_update_order_and_unsigned_component_bounds() {
+    var current = pairupdate::Version { .. };
+    var candidate = pairupdate::Version { .. };
+    assert(pairupdate::version("1.9.99", current) && pairupdate::version("1.10.0", candidate));
+    assert(pairupdate::newer(candidate, current) && !pairupdate::newer(current, candidate));
+    assert(!pairupdate::newer(current, current));
+    for invalid in ["0", "1.2", "1.2.3.4", "1.2.3.", "a.1.0", "4294967296.0.0", "-1.1.1"] {
+        assert(!pairupdate::version(invalid, candidate));
+    }
+}
+
 fn test_disk_report_units_and_saturation() {
     assert(diskusage::add(9223372036854775800, 15) == 9223372036854775807);
     assert(diskusage::size_text(1023)[..] == "1023 B" && diskusage::size_text(1024)[..] == "1.0 KB");
     assert(diskusage::size_text(1048575)[..] == "1.0 MB" && diskusage::size_text(-1)[..] == "-");
+}
+
+fn test_leader_pid_and_native_pipe_name() {
+    assert(leadercmd::parse_pid("+0") == 0 && leadercmd::parse_pid("4294967295") == 4294967295);
+    for invalid in ["4294967296", "1a", "-1", "+", ""] { assert(leadercmd::parse_pid(invalid) == -1); }
+    assert(leaderpipe::name("C:\\repo\\h\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd5ca50ce6a0cd22");
+    assert(leaderpipe::name("c:\\中文 路径\\.aster\\leader-7a.sock")[..] == "\\\\.\\pipe\\grok-leader-3f1d5bdfb54ebfc8");
+    assert(leaderpipe::name("\\\\hub\\share\\root\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-368d43b92988d894");
+    assert(leaderpipe::name("\\\\?\\D:\\x\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd9ef30d6e689319");
 }
 
 fn test_trace_collection_excludes_unrelated_files() {
@@ -177,49 +189,17 @@ fn test_trace_collection_excludes_unrelated_files() {
     }
 }
 
-fn test_plugin_sources_remain_in_the_selected_repository() {
-    assert(plugincmd::valid_name("tools-1"));
-    assert(!plugincmd::valid_name("../tools"));
-    assert(plugincmd::safe_subdir("plugins/content"));
-    assert(!plugincmd::safe_subdir("plugins/../other"));
-    assert(!plugincmd::safe_subdir("C:\\plugins"));
-    assert(!plugincmd::safe_subdir("/external"));
-    assert(!plugincmd::safe_leaf(".."));
-    assert(plugincmd::repo_key("/tools", "alpha")[..] != plugincmd::repo_key("/tools", "beta")[..]);
-    assert(!plugincmd::within("/apps/ab", "/apps/a"));
-    assert(plugincmd::within("/apps/a/b", "/apps/a"));
-}
-
-fn test_plugin_git_sources_restrict_protocols_refs_and_selectors() {
-    var source = plugingit::Source { .. };
-    assert(plugingit::parse("org/repo@v1#plugins/one", source));
-    assert(source.url[..] == "https://github.com/org/repo.git" && source.reference[..] == "v1");
-    assert(source.subdir[..] == "plugins/one");
-    assert(plugingit::pinned("0123456789abcdef0123456789abcdef01234567"));
-    for input in ["file:///tmp", "-u/tool", "a/b@-x", "a/b@refs/../main", "a/b#../outside", "user/repo@",
-                  "git@host:repo#../file", "https://user:pass@example.org/one", "a/b#"] {
-        var invalid = plugingit::Source { .. };
-        assert(!plugingit::parse(input, invalid));
-    }
-}
-
-fn test_leader_pid_and_native_pipe_name() {
-    assert(leadercmd::parse_pid("+0") == 0 && leadercmd::parse_pid("4294967295") == 4294967295);
-    for invalid in ["4294967296", "1a", "-1", "+", ""] { assert(leadercmd::parse_pid(invalid) == -1); }
-    assert(leaderpipe::name("C:\\repo\\h\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd5ca50ce6a0cd22");
-    assert(leaderpipe::name("c:\\中文 路径\\.aster\\leader-7a.sock")[..] == "\\\\.\\pipe\\grok-leader-3f1d5bdfb54ebfc8");
-    assert(leaderpipe::name("\\\\hub\\share\\root\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-368d43b92988d894");
-    assert(leaderpipe::name("\\\\?\\D:\\x\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd9ef30d6e689319");
-}
-
-fn test_exec_native_path_and_argument_roundtrip() {
-    let raw = "C:\\program files\\tool.exe\0\0中文\0a\\\"b\0trail\\\0\0";
-    assert(winargv::line(raw, false, 5)[..] == "\"C:\\program files\\tool.exe\" \"\" \"中文\" \"a\\\\\\\"b\" \"trail\\\\\"");
-    assert(winargv::line(raw, false, 4).len == 0 && winargv::line(raw, false).len == 0);
-    let path = "project with spaces/工具/🌏";
-    let bytes = duplex::path_bytes(path);
-    var decoded: u8[>..] = [];
-    assert(duplex::decode_path(bytes, decoded) && decoded[..] == path);
+fn test_account_store_requires_a_complete_unique_scope_and_auth_options_conflict() {
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let doc, error = json::parse("""{"one":{"auth_mode":"oidc","create_time":"2026-01-01T00:00:00Z","key":"sample","user_id":"u"}}""", nodes, strings);
+    assert(error.len == 0 && account::valid_map(doc));
+    let login = grammar::COMMANDS[grammar::child_index(grammar::COMMANDS[0], "login")];
+    let args = cmdargs::Args { .. };
+    let browser = cmdargs::match_arg(args, login, "--oauth", true);
+    let device = cmdargs::match_arg(args, login, "--device-code", true);
+    assert(browser > 0 && device > 0 && cmdargs::match_arg(args, login, "--device-auth", true) == device);
+    assert(cmdargs::conflicts(grammar::option(browser), grammar::option(device)));
 }
 
 fn test_tool_subtraction_resolves_a_fresh_prefix_without_inheriting_bytes_from_its_base() {
@@ -236,19 +216,6 @@ fn test_tool_subtraction_resolves_a_fresh_prefix_without_inheriting_bytes_from_i
     var patch: u8[>..] = [];
     assert(toolversion::effective(versions, aliases, "sub-0.0.1:2.79.0", patch));
     assert(patch[..] == "2.78" && toolversion::select_version(versions, patch) == 0);
-}
-
-fn test_tool_records_reject_unknown_duplicate_and_missing_fields_before_pruning() {
-    for text in ["{\"paths\":[]}", "{\"schema\":\"v1\",\"paths\":[],\"extra\":true}",
-                 "{\"schema\":\"v1\",\"paths\":[],\"paths\":[]}"] {
-        var nodes: json::Node[>..] = [];
-        var pool: u8[>..] = [];
-        let doc, issue = json::parse(text, nodes, pool);
-        assert(issue.len == 0);
-        var reason: u8[>..] = [];
-        assert(!toolrecord::fields(doc, text, "env-sources-v1.json", ["schema", "paths"], reason));
-        assert(starts_with(reason, "parse tool record failed at env-sources-v1.json: "));
-    }
 }
 
 fn test_upgrade_preserves_precision_and_process_paths_stop_at_the_argument_count() {
@@ -290,14 +257,51 @@ fn test_update_rolls_back_all_promoted_files_when_the_last_rename_fails() {
     }
 }
 
-fn test_update_order_and_unsigned_component_bounds() {
-    var current = pairupdate::Version { .. };
-    var candidate = pairupdate::Version { .. };
-    assert(pairupdate::version("1.9.99", current) && pairupdate::version("1.10.0", candidate));
-    assert(pairupdate::newer(candidate, current) && !pairupdate::newer(current, candidate));
-    assert(!pairupdate::newer(current, current));
-    for invalid in ["0", "1.2", "1.2.3.4", "1.2.3.", "a.1.0", "4294967296.0.0", "-1.1.1"] {
-        assert(!pairupdate::version(invalid, candidate));
+fn test_tool_records_reject_unknown_duplicate_and_missing_fields_before_pruning() {
+    for text in ["{\"paths\":[]}", "{\"schema\":\"v1\",\"paths\":[],\"extra\":true}",
+                 "{\"schema\":\"v1\",\"paths\":[],\"paths\":[]}"] {
+        var nodes: json::Node[>..] = [];
+        var pool: u8[>..] = [];
+        let doc, issue = json::parse(text, nodes, pool);
+        assert(issue.len == 0);
+        var reason: u8[>..] = [];
+        assert(!toolrecord::fields(doc, text, "env-sources-v1.json", ["schema", "paths"], reason));
+        assert(starts_with(reason, "parse tool record failed at env-sources-v1.json: "));
+    }
+}
+
+fn test_system_browser_is_selected_by_the_runtime_platform_and_receives_one_url_argument() {
+    let link = "https://login.example.invalid/authorize?scope=a%20b&state=test";
+    assert(signin::browser_argv("darwin", false, "", link)[..] == str("/usr/bin/open\x00", link, "\x00\x00")[..]);
+    assert(signin::browser_argv("linux", false, "", link)[..] == str("xdg-open\x00", link, "\x00\x00")[..]);
+    assert(signin::browser_argv("windows", false, "", link)[..] ==
+        str("rundll32.exe\x00url.dll,FileProtocolHandler\x00", link, "\x00\x00")[..]);
+    assert(signin::browser_argv("darwin", true, "disabled", link).len == 0);
+}
+
+fn test_plugin_sources_remain_in_the_selected_repository() {
+    assert(plugincmd::valid_name("tools-1"));
+    assert(!plugincmd::valid_name("../tools"));
+    assert(plugincmd::safe_subdir("plugins/content"));
+    assert(!plugincmd::safe_subdir("plugins/../other"));
+    assert(!plugincmd::safe_subdir("C:\\plugins"));
+    assert(!plugincmd::safe_subdir("/external"));
+    assert(!plugincmd::safe_leaf(".."));
+    assert(plugincmd::repo_key("/tools", "alpha")[..] != plugincmd::repo_key("/tools", "beta")[..]);
+    assert(!plugincmd::within("/apps/ab", "/apps/a"));
+    assert(plugincmd::within("/apps/a/b", "/apps/a"));
+}
+
+fn test_plugin_git_sources_restrict_protocols_refs_and_selectors() {
+    var source = plugingit::Source { .. };
+    assert(plugingit::parse("org/repo@v1#plugins/one", source));
+    assert(source.url[..] == "https://github.com/org/repo.git" && source.reference[..] == "v1");
+    assert(source.subdir[..] == "plugins/one");
+    assert(plugingit::pinned("0123456789abcdef0123456789abcdef01234567"));
+    for input in ["file:///tmp", "-u/tool", "a/b@-x", "a/b@refs/../main", "a/b#../outside", "user/repo@",
+                  "git@host:repo#../file", "https://user:pass@example.org/one", "a/b#"] {
+        var invalid = plugingit::Source { .. };
+        assert(!plugingit::parse(input, invalid));
     }
 }
 

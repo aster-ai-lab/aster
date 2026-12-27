@@ -2,6 +2,34 @@
 //!
 //! Reads modifier state straight from the OS rather than from the PTY's key events.
 
+use std::sync::LazyLock;
+use std::sync::mpsc::{self, SyncSender};
+use std::time::Duration;
+
+type FlagRequest = SyncSender<u64>;
+
+// CoreGraphics can block indefinitely without a WindowServer session. Bound
+// both the worker count and its queue. A slow probe must never stall input.
+static PROBE: LazyLock<Option<SyncSender<FlagRequest>>> = LazyLock::new(|| {
+    let (sender, requests) = mpsc::sync_channel::<FlagRequest>(1);
+    std::thread::Builder::new()
+        .name("aster-modifier-probe".into())
+        .spawn(move || {
+            for reply in requests {
+                let _ = reply.send(flags());
+            }
+        })
+        .ok()?;
+    Some(sender)
+});
+
+fn read_flags(probe: &SyncSender<FlagRequest>, budget: Duration) -> Option<u64> {
+    // A late snapshot belongs only to the event that requested it.
+    let (reply, flags) = mpsc::sync_channel(1);
+    probe.try_send(reply).ok()?;
+    flags.recv_timeout(budget).ok()
+}
+
 // CoreGraphics CGEventSourceFlagsState returns the current global modifier flags without requiring any special permissions
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -23,9 +51,15 @@ fn flags() -> u64 {
     unsafe { CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE) }
 }
 
-/// One CG syscall, all modifier bits decoded.
+/// Returns the currently held modifiers. If the native probe is unavailable
+/// within one 120 Hz frame, keep the modifiers delivered by the terminal.
 pub fn snapshot() -> super::ModifierState {
-    let f = flags();
+    let Some(f) = PROBE
+        .as_ref()
+        .and_then(|probe| read_flags(probe, Duration::from_millis(8)))
+    else {
+        return super::ModifierState::default();
+    };
     super::ModifierState {
         command: f & K_CG_EVENT_FLAG_MASK_COMMAND != 0,
         option: f & K_CG_EVENT_FLAG_MASK_ALTERNATE != 0,
@@ -34,16 +68,5 @@ pub fn snapshot() -> super::ModifierState {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn smoke_test_modifier_detection() {
-        let s = snapshot();
-        let _ = s.command;
-        let _ = s.option;
-        let _ = s.shift;
-        let _ = s.control;
-    }
-}
+#[cfg(test)]
+mod tests;

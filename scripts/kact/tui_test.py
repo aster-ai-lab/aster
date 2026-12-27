@@ -67,7 +67,9 @@ def verify(directory, out=None, *, ktui_screen=False):
             if (project / "packages/ktui" / notice).read_bytes() not in notices:
                 raise ValueError(f"Missing KTUI notice {notice}")
         for name in ("editor", "input", "queue", "headless", "usage", "prompt", "dispatch"):
-            extra = ["--build", "-O0", "--debug"] if name in ("dispatch", "queue") else ["--debug"]
+            # libtcc cannot assemble the AudioToolbox .linker_option on Darwin.
+            native = TARGET.startswith("darwin") or name in ("dispatch", "queue")
+            extra = ["--build", "-O0", "--debug"] if native else ["--debug"]
             test = subprocess.run([compiler, "test", f"verification/tui/{name}_test.k", *extra,
                                    "--require-tests", "--timeout", "240", "--json"], cwd=project,
                                   stdout=subprocess.PIPE)

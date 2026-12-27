@@ -15,11 +15,11 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts/kact"))
 from live_cli import stop_client
-from k_tui_screen import viewport
-from live_tui import build_observer
+from k_tui_screen import END, START, viewport
+from tui_frames import build_observer
 from replay import CHUNKS, Model, QUESTION, test_environment
 from tool_contracts import Playback, Spec
-from tui_visual import SteppedModel
+from tui_visual import SteppedModel, observe as observe_frame
 
 
 def screen_reader(folder, ktui):
@@ -27,7 +27,27 @@ def screen_reader(folder, ktui):
         return lambda stream: viewport(stream, 28, 100)
     observer = folder / "viewport"
     build_observer(Path(os.environ["TUI_ANCHOR"]), observer)
-    return lambda stream: subprocess.check_output([observer, "28", "100"], input=stream, timeout=5)
+
+    def observe(stream):
+        # The VT parser applies bytes immediately, even in the middle of a synchronized paint.
+        if stream.rfind(START) > stream.rfind(END):
+            return b""
+        # The live answer extractor drops the rightmost 12 columns. Permission
+        # mode and model identity are right-aligned, so read the entire frame.
+        frame = observe_frame(observer, stream, 28, 100)
+        return "\n".join(
+            "".join(cell["text"] or " " for cell in row["cells"] if not cell["continuation"])
+            for row in frame["rows"]
+        ).encode("utf-8")
+
+    return observe
+
+
+def synchronized_frames(observer, consumed, pending, start=0):
+    """A PTY read can end mid-paint or contain several complete presentations."""
+    while (end := pending.find(END, start)) >= 0:
+        start = end + len(END)
+        yield start, observer(consumed + pending[:start])
 
 
 class InterruptedModel(SteppedModel):
@@ -57,12 +77,17 @@ def interact(client, cwd, env, mode, action, observed=None, observer=None, reque
 
         def wait_for(token, *, rendered=False, timeout=20):
             end = time.monotonic() + timeout
+            inspected = 0
             while True:
                 if rendered and pending:
                     # KTUI emits only changed cells, including within a word.
-                    screen = observer(consumed + pending)
-                    if token in screen:
-                        stop = len(pending)
+                    for inspected, screen in synchronized_frames(observer, consumed, pending, inspected):
+                        if token in screen:
+                            break
+                    else:
+                        screen = None
+                    if screen is not None:
+                        stop = inspected
                         break
                 elif not rendered and token in pending:
                     stop = pending.index(token) + len(token)

@@ -92,13 +92,15 @@ def link(options, name, directory, binary):
     return target
 
 
-def measure(target, binary, timeout, selector=None, client=None):
+def measure(target, binary, timeout, selector=None, client=None, *, cwd=ACP, ignored=False):
     env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR", "TMP", "TEMP", "LC_ALL") if k in os.environ}
     env.update(ASTER_ACP_BIN=str(binary), ASTER_DISABLE_CURSOR_ACCOUNT="1", ASTER_DISABLE_GROK_ACCOUNT="1",
                ASTER_DISABLE_CODEX_ACCOUNT="1", ASTER_ACP_CONFORMANCE_REPORT=str(target.with_suffix(".md")))
     if client:
         env["ASTER_TUI_BIN"] = str(client.resolve(strict=True))
     cmd = [target, "--test-threads=1", "--color=never"]
+    if ignored:
+        cmd.append("--ignored")
     if selector:
         cmd.extend(["--exact", selector])
     path = target.with_suffix(".log")
@@ -107,23 +109,29 @@ def measure(target, binary, timeout, selector=None, client=None):
         scratch = Path(temp) / "tmp"
         scratch.mkdir()
         env.update(HOME=temp, USERPROFILE=temp, ASTER_STATE_HOME=temp, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
-        proc = subprocess.Popen(cmd, env=env, cwd=ACP, stdout=output, stderr=errors, start_new_session=True)
+        proc = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=output, stderr=errors, start_new_session=True)
         try:
             rc = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
             rc = 124
-    body = path.read_text(errors="replace")
-    cases = dict(re.findall(r"^test (.+?) \.\.\. (ok|FAILED|ignored)", body, re.M))
-    result = {"seconds": round(time.monotonic() - start, 4), "returncode": rc, "cases": cases,
+    return observation(path, rc, round(time.monotonic() - start, 4))
+
+
+def observation(path, rc, seconds):
+    """Decode the same libtest evidence during both execution and audit."""
+    body = path.read_text(encoding="utf-8", errors="replace")
+    lines = re.findall(r"^test (.+?) \.\.\. (ok|FAILED|ignored)", body, re.M)
+    cases = dict(lines)
+    result = {"seconds": seconds, "returncode": rc, "cases": cases,
               "passed": sum(x == "ok" for x in cases.values()), "failed": sum(x == "FAILED" for x in cases.values()),
               "ignored": sum(x == "ignored" for x in cases.values()), "log_sha256": sha(path)}
-    if target.with_suffix(".md").exists():
+    if path.with_suffix(".md").exists():
         result["acp_cases"] = dict(re.findall(r"^\| .([a-z0-9-]+). \| .*? \| (pass|FAIL.*?) \|$",
-                                              target.with_suffix(".md").read_text(), re.M))
+                                              path.with_suffix(".md").read_text(encoding="utf-8"), re.M))
     summary = re.search(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;", body)
-    result["accounted"] = bool(summary) and tuple(map(int, summary.groups())) == (
+    result["accounted"] = len(lines) == len(cases) and bool(summary) and tuple(map(int, summary.groups())) == (
         result["passed"], result["failed"], result["ignored"])
     result["ok"] = rc == 0 and result["accounted"] and result["passed"] > 0 and not result["failed"]
     return result

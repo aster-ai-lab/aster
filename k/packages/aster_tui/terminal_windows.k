@@ -1,4 +1,12 @@
 namespace tui;
+import os;
+
+fn foreground_exit(argv: const u8[:]) -> i64 {
+    let child = spawn(argv, "", "", 0);
+    if child < 0 { return -1; }
+    defer child_close(child as u64);
+    return wait(child as u64);
+}
 
 struct TerminalOutput { saved: u64 = 0 }
 
@@ -26,5 +34,7 @@ fn terminal_selection(capture: bool) -> bool {
     if capture { return SetConsoleMode(input, (mode | 0x90) & 0xffffffbf) != 0; }
     return SetConsoleMode(input, (mode | 0xc0) & 0xffffffef) != 0;
 }
+
+fn terminal_continued(output: const TerminalOutput&) -> bool { return false; }
 
 fn terminal_altgr() -> bool { return true; }

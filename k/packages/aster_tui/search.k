@@ -18,6 +18,9 @@ struct SearchHit {
 struct Search {
     kind: SearchKind = .Off,
     query: u8[..4096] = "",
+    remote: bool = false,
+    refresh: bool = false,
+    unavailable: bool = false,
     killed: u8[..4096] = "",
     cursor: i64 = 0,
     browsing: bool = false,
@@ -170,17 +173,19 @@ fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:
     let query = search.query[..];
     var start = 0;
     var cells = ktui::string_width(query[..search.cursor]);
-    while start < query.len && cells >= width - 2 {
+    let prefix = if search.remote && width > 10 { "search: " } else { "› " };
+    let left = ktui::string_width(prefix);
+    while start < query.len && cells >= width - left {
         let next, advance = ktui::next_grapheme(query, start);
         start = next;
         cells -= advance;
     }
-    frame.buffer.set_stringn(0, top + 1, str("› ", query[start..]), width, gray(245));
-    frame.set_cursor_position(ktui::Position { x: (2 + cells) as u16, y: (top + 1) as u16 });
+    frame.buffer.set_stringn(0, top + 1, str(prefix, query[start..]), width, gray(245));
+    frame.set_cursor_position(ktui::Position { x: (left + cells) as u16, y: (top + 1) as u16 });
     let rows = height - 3;
     let first = max(0, min(search.selected - rows / 2, total - rows));
     if total == 0 {
-        let message = if sessions { "No matching sessions." } else { "No matching messages." };
+        let message = if search.unavailable { "Couldn't list sessions" } else if sessions { "No matching sessions." } else { "No matching messages." };
         frame.buffer.set_stringn(0, top + 2, message, width, gray(127));
     }
     for i in first..min(first + rows, total) {

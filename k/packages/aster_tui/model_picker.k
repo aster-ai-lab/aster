@@ -29,6 +29,9 @@ root struct PickerMenu {
 }
 
 struct PickerState {
+    y: i64 = -1,
+    first: i64 = 0,
+    count: i64 = 0,
     tab: i64 = -1,
     row: i64 = 0,
     dismissed: bool = false,
@@ -91,6 +94,7 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     menu.commands = true;
     command(menu, filter, "help", "", "Browse commands and keyboard shortcuts");
     command(menu, filter, "new", "clear", "Start a new session");
+    command(menu, filter, "resume", "", "Resume a previous session");
     command(menu, filter, "session-info", "", "Show session info");
     command(menu, filter, "doctor", "terminal-setup terminal-check terminal-info", "Check terminal and clipboard support");
     command(menu, filter, "model", "m", "Switch the active model", true);
@@ -126,7 +130,6 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     if advertised(catalog, "flush") { command(menu, filter, "flush", "", "Check pending memory writes"); }
     if advertised(catalog, "dream") { command(menu, filter, "dream", "", "Check pending consolidation"); }
     command(menu, filter, "dashboard", "sessions agents-dashboard", "Browse local sessions");
-    command(menu, filter, "resume", "", "Select an earlier session");
     command(menu, filter, "fork", "", "Branch after the last completed turn");
     command(menu, filter, "rewind", "undo", "Branch at a previous turn");
     command(menu, filter, "recover", "", "Draft a review in a fresh session");
@@ -270,7 +273,7 @@ fn model_choices(menu: PickerMenu&, client: const acpclient::Client&, text: cons
     }
 }
 
-fn render_picker(frame: ktui::Frame&, menu: const PickerMenu&, state: const PickerState&) {
+fn render_picker(frame: ktui::Frame&, menu: const PickerMenu&, state: PickerState&) {
     let area = frame.area();
     let width = area.width as i64;
     let height = area.height as i64;
@@ -291,6 +294,9 @@ fn render_picker(frame: ktui::Frame&, menu: const PickerMenu&, state: const Pick
     frame.buffer.set_stringn(2, top - 1, tabs, width - 4, gray(235).bold());
     let active = min(state.row, menu.rows.len - 1);
     let first = max(0, active - visible + 1);
+    state.y = top;
+    state.first = first;
+    state.count = min(visible, menu.rows.len);
     if menu.rows.len == 0 {
         frame.buffer.set_stringn(3, top, if menu.effort { "No matching effort" } else { "No matching models" }, width - 5, gray(150));
     }

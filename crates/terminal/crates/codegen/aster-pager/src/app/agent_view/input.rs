@@ -1184,7 +1184,7 @@ impl AgentView {
             }
         }
         if let Event::Key(key) = ev
-            && self.update_hovered_link(is_link_modifier_for_key(key))
+            && self.update_hovered_link(|| is_link_modifier_for_key(key))
         {
             return InputOutcome::Changed;
         }

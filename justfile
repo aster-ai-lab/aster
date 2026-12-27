@@ -259,11 +259,74 @@ k-doctor:
 k-build:
     python3 scripts/kact/candidate.py build
 
+k-tui-build out:
+    python3 scripts/kact/local.py tui-build {{quote(out)}}
+
+k-tui-test pair out="":
+    python3 scripts/kact/local.py tui-test {{quote(pair)}} {{quote(out)}}
+
+[unix]
+[positional-arguments]
+k-tui-inventory *args:
+    @python3 scripts/kact/local.py tui-inventory "$@"
+
+[windows]
+[positional-arguments]
+k-tui-inventory *args:
+    #!powershell.exe -File
+    python scripts/kact/local.py tui-inventory @args
+    exit $LASTEXITCODE
+
+[unix]
+[positional-arguments]
+k-tui-diff *args:
+    @python3 scripts/kact/local.py tui-diff "$@"
+
+[unix]
+[positional-arguments]
+k-tui-formal *args:
+    @python3 scripts/kact/local.py tui-formal "$@"
+
+[unix]
+[positional-arguments]
+k-tui-e2e *args:
+    @python3 scripts/kact/local.py tui-e2e "$@"
+
+[unix]
+[positional-arguments]
+k-tui-perf *args:
+    @python3 scripts/kact/local.py tui-perf "$@"
+
+[unix]
+[positional-arguments]
+k-tui-matrix *args:
+    @python3 scripts/kact/local.py tui-matrix "$@"
+
+[windows]
+[positional-arguments]
+k-tui-matrix *args:
+    #!powershell.exe -File
+    python scripts/kact/local.py tui-matrix @args
+    exit $LASTEXITCODE
+
+[unix]
+[positional-arguments]
+k-tui-qualify *args:
+    @python3 scripts/kact/local.py tui-qualify "$@"
+
+[unix]
+[positional-arguments]
+k-tui-live *args:
+    @python3 scripts/kact/local.py tui-live "$@"
+
 k-cli-pair pair="" cargo_target="target/k-cli-cargo":
     kact workflow_dispatch -W .kact/compare.yml -j cli-pair -P self-hosted=-self-hosted --action-offline-mode --env ASTER_K_PAIR={{quote(pair)}} --env ASTER_K_CARGO_TARGET={{quote(cargo_target)}}
 
 k-cli-matrix evidence previous="" rg_linux_x64="":
     kact workflow_dispatch -W .kact/compare.yml -j cli-matrix --env ASTER_K_RG_LINUX_X64={{quote(rg_linux_x64)}} -P self-hosted=-self-hosted --action-offline-mode --env ASTER_K_EVIDENCE={{quote(evidence)}} --env ASTER_K_PREVIOUS={{quote(previous)}}
+
+k-dist target="standard" product="both":
+    kact workflow_dispatch -W .kact/compare.yml -j local-dist -P self-hosted=-self-hosted --action-offline-mode --env ASTER_K_TARGET={{quote(target)}} --env ASTER_K_PRODUCT={{quote(product)}}
 
 k-cli-dist target pair:
     kact workflow_dispatch -W .kact/compare.yml -j cli-dist -P self-hosted=-self-hosted --action-offline-mode --env ASTER_K_TARGET={{quote(target)}} --env ASTER_K_PAIR={{quote(pair)}}
@@ -276,6 +339,50 @@ k-unit:
 
 k-formal:
     kact workflow_dispatch -W .kact/compare.yml -j formal -P self-hosted=-self-hosted --action-offline-mode
+
+k-quality-doctor: k-doctor k-bombadil-doctor
+
+k-bombadil-doctor:
+    python3 scripts/kact/bombadil.py --doctor
+
+k-formal-native:
+    kact workflow_dispatch -W .kact/compare.yml -j formal-native -P self-hosted=-self-hosted --action-offline-mode
+
+k-formal-differential:
+    kact workflow_dispatch -W .kact/compare.yml -j formal-differential -P self-hosted=-self-hosted --action-offline-mode
+
+k-formal-state:
+    kact workflow_dispatch -W .kact/compare.yml -j formal-state -P self-hosted=-self-hosted --action-offline-mode
+
+k-formal-audit stable="target/k-quality/stable" rc="target/k-quality/rc":
+    python3 scripts/kact/formal_audit.py {{quote(stable)}} {{quote(rc)}}
+
+[private]
+_k-quality action out app="desktop":
+    kact workflow_dispatch -W .kact/compare.yml -j quality -P self-hosted=-self-hosted --action-offline-mode --env ASTER_K_ACTION={{quote(action)}} --env ASTER_K_APP={{quote(app)}} --env ASTER_K_EVIDENCE={{quote(out)}} --env ASTER_K_ANCHOR="${ASTER_K_ANCHOR:-}"
+
+k-feature-inventory out="target/k-quality": (_k-quality "inventory" out)
+
+k-quality-baseline out="target/k-quality": (_k-quality "baseline" out)
+
+k-quality-report out="target/k-quality": (_k-quality "report" out)
+
+k-bombadil-browser app out="target/k-quality": (_k-quality "browser" out app)
+
+k-bombadil-terminal out="target/k-quality": (_k-quality "terminal" out)
+
+k-bombadil-acp out="target/k-quality": (_k-quality "acp" out)
+
+k-bombadil-sdk out="target/k-quality": (_k-quality "sdk" out)
+
+k-bombadil-native out="target/k-quality": (_k-quality "native" out)
+
+k-bombadil-all out="target/k-quality": (_k-quality "all" out)
+
+k-quality-soak out="target/k-quality" pair="":
+    kact workflow_dispatch -W .kact/compare.yml -j quality-soak -P self-hosted=-self-hosted --action-offline-mode --env ASTER_K_EVIDENCE={{quote(out)}} --env ASTER_K_PAIR={{quote(pair)}}
+
+k-bombadil-audit out="target/k-quality": (_k-quality "audit" out)
 
 k-windows-test:
     kact workflow_dispatch -W .kact/compare.yml -j windows-contracts -P self-hosted=-self-hosted --action-offline-mode

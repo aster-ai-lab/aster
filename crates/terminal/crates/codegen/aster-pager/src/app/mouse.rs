@@ -504,9 +504,9 @@ impl AgentView {
                 {
                     self.set_active_pane(AgentPane::Prompt, false);
                     self.btw_focused = true;
-                    if is_link_modifier_held(mouse.modifiers)
-                        && self.try_arm_link_click(mouse.column, mouse.row)
-                    {
+                    if self.try_arm_link_click(mouse.column, mouse.row, || {
+                        is_link_modifier_held(mouse.modifiers)
+                    }) {
                         self.pending_scrollback_click = None;
                         return InputOutcome::Changed;
                     }
@@ -810,9 +810,9 @@ impl AgentView {
                         self.persistent_text_selection = None;
                         self.table_selection_geometry = None;
                         self.selection_created_at = None;
-                        if is_link_modifier_held(mouse.modifiers)
-                            && self.try_arm_link_click(mouse.column, mouse.row)
-                        {
+                        if self.try_arm_link_click(mouse.column, mouse.row, || {
+                            is_link_modifier_held(mouse.modifiers)
+                        }) {
                             self.pending_scrollback_click = None;
                             return InputOutcome::Changed;
                         }
@@ -1302,7 +1302,7 @@ impl AgentView {
                 } else {
                     changed |= self.prompt.set_completion_hovered(None);
                 }
-                changed |= self.update_hovered_link(is_link_modifier_held(mouse.modifiers));
+                changed |= self.update_hovered_link(|| is_link_modifier_held(mouse.modifiers));
                 if changed {
                     InputOutcome::Changed
                 } else {

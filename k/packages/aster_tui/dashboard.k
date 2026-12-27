@@ -1,6 +1,9 @@
 namespace tui;
 import std;
 import os;
+import json;
+import aster_json;
+import aster_acp_client;
 import path;
 import ktui;
 import text.unicode;
@@ -54,6 +57,20 @@ fn valid_title(title: const u8[:]) -> bool {
     return true;
 }
 
+fn stored_title(directory: const u8[:], current: const u8[:]) -> u8[>..] {
+    var inventory = sessions::History { .. };
+    if sessions::load(inventory, directory, true) {
+        for item in inventory.rows {
+            if item.id[..] == current {
+                let text = inventory.titles[item.title..item.end];
+                if valid_title(text) { return str(text); }
+                break;
+            }
+        }
+    }
+    return str("");
+}
+
 fn automatic_title(entries: const TurnBlock[:], history: const u8[:], fallback: const u8[:]) -> u8[>..] {
     for item in entries {
         if item.role != .User { continue; }
@@ -86,4 +103,35 @@ fn set_directory(current: const u8[:], raw: const u8[:], next: u8[>..]&) -> bool
     if !realpath(input, canonical) || !is_dir(canonical) || canonical.len > 3800 || !unicode::valid_utf8(canonical) { return false; }
     next = str(canonical[..]);
     return true;
+}
+
+// A standalone ACP process owns its catalog. Only the latest filter may
+// replace the visible rows, even when the user edits during a request.
+fn catalog_rows(search: Search&, rows: SessionRow[>..]&, labels: u8[>..]&, packet: json::Node?, active: const u8[:]) {
+    if !search.remote || search.refresh { return; }
+    search.hits.clear();
+    search.selected = 0;
+    rows.clear();
+    labels.clear();
+    let result = json::member(packet, "result");
+    search.unavailable = !result;
+    let items = json::member(result, "sessions");
+    guard items else { return; }
+    json::each(items) { item =>
+        let id = value::text(item, "id");
+        if id.len > 0 && id != active && id.len <= 128 && acpclient::display_id(id) &&
+           value::text(item, "source") == "local" && value::number(item, "numMessages") > 0 &&
+           value::text(item, "sessionKind") != "headless" {
+            var row = SessionRow { start: labels.len, end: 0, .. };
+            row.id.append(id);
+            let title = value::text(item, "summary");
+            labels.append(if valid_title(title) { title } else { id });
+            let updated = value::text(item, "updatedAt");
+            if updated.len >= 10 && acpclient::display_id(updated) { format(labels, "   ", updated[..10]); }
+            format(labels, "   ", id);
+            row.end = labels.len;
+            search.hits.push(SearchHit { start: row.start, end: row.end, entry: rows.len, offset: 0 });
+            rows.push(row);
+        }
+    }
 }

@@ -19,6 +19,7 @@ import kimi
 from live_cli import identity
 from paired_report import units, cost_bound
 from toolchain import ROOT, sha
+from tui_e2e_inventory import KIMI
 
 
 def run_test(test, helper, client, name, arm, lsp, timeout):
@@ -90,6 +91,8 @@ def main():
     lsp = args.lsp.resolve(strict=True) if args.lsp else None
     listing = subprocess.check_output([test, "--ignored", "--list"], text=True).splitlines()
     names = [line.removesuffix(": test") for line in listing if line.endswith(": test")]
+    if len(names) != len(KIMI) or set(names) != KIMI:
+        parser.error("Live test inventory differs from the pinned Kimi cases")
     if args.case:
         if any(not any(pattern in name for name in names) for pattern in args.case):
             parser.error("Unknown test selector")

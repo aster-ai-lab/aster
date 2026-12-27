@@ -18,6 +18,22 @@
 
 `just build-rust`、`just code-rust` 保留 Rust 终端对照。Studio 使用 `just build-studio`。本地构建不会替换系统安装或修改发布渠道。
 
+## 纯 K 终端候选
+
+候选使用 [K 入口](apps/aster/main.k)、[KTUI 终端](packages/aster_tui/screen.k) 和同目录的 K ACP。构建器从已校验的 KTUI v1.0.0 发布包提取源码和许可证。在隔离副本中保留原始 CR 与 LF 的区别，生成依赖锁后用宿主工具链编译。首次构建需要访问 GitHub Release，离线复用 `target/k-toolchain/ktui-v1.0.0-linux-x64.tar.gz` 时也会重新核验摘要。包名中的平台对应源码所在的上游归档。
+
+从仓库根目录运行，输出目录须为新目录。候选会正常读取工作区和用户配置，并把会话写入本机。自动检查使用临时目录和回环模型。运行测试前按[验收步骤](../specs/033-pure-k-aster-tui/e2e-plan.md)设置 `anchor`，用于编译测试专用的 VT 观察器。
+
+```sh
+just k-tui-build target/k-tui-local
+TUI_ANCHOR="$anchor" just k-tui-test target/k-tui-local
+target/k-tui-local/bin/aster --version
+target/k-tui-local/bin/aster --third-party-notices
+target/k-tui-local/bin/aster
+```
+
+候选只供本机验证，管理命令、交互、存储和性能尚未全部对齐。默认入口和发行配对保持原状。详见[实施范围](../specs/033-pure-k-aster-tui/plan.md)、[差分与形式化验证命令](../specs/033-pure-k-aster-tui/e2e-plan.md)、[冻结基线](../docs/evidence/code/2026-12-26-pure-k-aster-tui/OUTCOME.md)和[前轮验收](../docs/evidence/code/2026-12-26-k-tui-qualification/OUTCOME.md)和[最新实测结果](../docs/evidence/code/2026-12-27-k-tui-pair/OUTCOME.md)。
+
 ## 发布入口与兼容边界
 
 K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。CLI 和桌面宿主仍由 Rust 构建。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端，独立桌面应用使用 `scripts/build-desktop-acp.py` 构建内含嵌入资源的 K 后端。旧版 Studio 有独立入口 `just build-studio`。
@@ -41,9 +57,9 @@ Rust 对照实现已迁入 [crates/rust-reference](../crates/rust-reference)。�
 | `aster_browser` | 浏览器调试协议、回环地址校验、临时标签页与账号会话 |
 | `tests`、`verification` | K 单测、独立验证程序、形式化模型、仅供测试的 Rust 对照工具 |
 
-自研后端代码使用 K。允许的原生部分包含固定版本的 K 编译器及标准运行时、其生成的 C 代码、操作系统 API、系统 C 库、系统线程和数学库、SQLite、QuickJS-NG 和 OpenSSL。Windows 使用系统 WinHTTP 和相应系统库。原生依赖、许可证及固定摘要见 [产品清单](../.kact/products.json)、[K 工具链校验文件](../.kact/klang-v0.9.2.sha256) 与 [交叉编译脚本](../scripts/kact/cross.py)。模型权重、配置和分词器由 [构建脚本](../scripts/kact/candidate.py) 核对。命令行、Git、语言服务器、外部 MCP 服务、用户指定的命令和 Desktop 自身的采集助手按功能独立运行。测试所用 Python、Playwright、参考数据写入器和 Rust 断言程序均不装入 K 后端。
+自研后端代码使用 K。允许的原生部分包含固定版本的 K 编译器及标准运行时、其生成的 C 代码、操作系统 API、系统 C 库、系统线程和数学库、SQLite、QuickJS-NG 和 OpenSSL。Windows 使用系统 WinHTTP 和相应系统库。原生依赖、许可证及固定摘要见 [产品清单](../.kact/products.json)、[K 工具链校验文件](../.kact/klang-v0.9.3.sha256) 与 [交叉编译脚本](../scripts/kact/cross.py)。模型权重、配置和分词器由 [构建脚本](../scripts/kact/candidate.py) 核对。命令行、Git、语言服务器、外部 MCP 服务、用户指定的命令和 Desktop 自身的采集助手按功能独立运行。测试所用 Python、Playwright、参考数据写入器和 Rust 断言程序均不装入 K 后端。
 
-Linux musl 的静态 ELF 不能依赖运行时动态加载。仅对 `linux-x64-musl` 和 `linux-arm64-musl`，[构建脚本](../scripts/kact/static_tls.py) 用已校验的编译器引导构建带[本地运行时补丁](../scripts/kact/klang/0001-static-openssl.patch)的 [K 0.9.2](https://github.com/kense-labs/klang/blob/v0.9.2/src/runtime/runtime_os.h)，核验生成的运行时，然后链接 [OpenSSL 3.5.10](https://openssl-library.org/source/) 的目标架构静态库。补丁位于工具链层，尚未合入上游。构建还需 CMake、Perl、make 和 patch。缓存按源文件摘要、架构和编译选项区分，每次复用时核对文件清单。Linux GNU 与 macOS 走动态 TLS 路径。
+Linux musl 的静态 ELF 不能依赖运行时动态加载。仅对 `linux-x64-musl` 和 `linux-arm64-musl`，[构建脚本](../scripts/kact/static_tls.py) 用已校验的编译器引导构建带[本地运行时补丁](../scripts/kact/klang/0001-static-openssl.patch)的 [K 0.9.3](https://github.com/kense-labs/klang/blob/v0.9.3/src/runtime/runtime_os.h)，核验生成的运行时，然后链接 [OpenSSL 3.5.10](https://openssl-library.org/source/) 的目标架构静态库。补丁位于工具链层，尚未合入上游。构建还需 CMake、Perl、make 和 patch。缓存按源文件摘要、架构和编译选项区分，每次复用时核对文件清单。Linux GNU 与 macOS 走动态 TLS 路径。
 
 Windows 的普通请求走 WinHTTP。需要双向流的连接使用 Winsock 和系统 Schannel。[握手](https://learn.microsoft.com/en-us/windows/win32/secauthn/initializesecuritycontext--schannel)及[凭据结构](https://learn.microsoft.com/en-us/windows/win32/api/schannel/ns-schannel-sch_credentials)见 `packages/aster_http/schannel.k`。代码保留[同一缓冲区中未消费的后续数据](https://learn.microsoft.com/en-us/windows/win32/secauthn/extra-buffers-returned-by-schannel)，并在写入应用数据前调用系统 API [构建证书链](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certgetcertificatechain)和[校验证书策略与目标主机](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechain)。Wine 下的协议结果单列，不作为 Windows 真机的证书库、代理或休眠恢复证据。
 
@@ -51,7 +67,7 @@ Windows 的普通请求走 WinHTTP。需要双向流的连接使用 Winsock 和�
 
 ## 本机开发
 
-在仓库根目录运行。需要 Python 3.11 以上、Just、kact 0.6.0 和宿主原生编译工具。首次构建下载 K 0.9.2 和 QuickJS-NG 0.18.0，校验后使用本地缓存。修改 K 依赖后用该版本的 `k lock --offline` 在本目录更新锁。构建时要求锁已生效。构建 TUI 或 Rust 对照工具另需仓库指定的 Cargo 工具链和工作区清单。Cargo 仍装载已废弃 Studio 的清单，Studio 不参与功能验收。
+在仓库根目录运行。需要 Python 3.11 以上、Just、kact 0.7.2 和宿主原生编译工具。首次构建下载 K 0.9.3 和 QuickJS-NG 0.18.0，校验后使用本地缓存。修改 K 依赖后用该版本的 `k lock --offline` 在本目录更新锁。构建时要求锁已生效。构建 TUI 或 Rust 对照工具另需仓库指定的 Cargo 工具链和工作区清单。Cargo 仍装载已废弃 Studio 的清单，Studio 不参与功能验收。
 
 ```sh
 just k-doctor
@@ -65,6 +81,10 @@ just k-cli-pair
 
 - `k-build` 生成独立 ACP。配对包的 `bin/` 包含 `aster` 和 `aster-acp`，两者 `--build-id` 必须完全相同。输入清单、编译器、依赖图和产物摘要见配对目录下的 `cli-input.json`、`agent.json`、`pair.json`。
 - `k-test` 使用回环回放。`k-unit` 在冻结的源树上逐项编译并核对测试清单。`k-formal` 需要 Z3、Java 和固定版本的 TLC。可通过 `ASTER_JAVA` 和 `ASTER_TLA_JAR` 指定。它核验策略与搜索截止时间两个模块的证明证书，使用 Z3 独立重放导出的 SMT 查询，并核对 ACP、SDK 和 Agent 协议入口引用的契约。每个入口依赖的外部函数假设单列。十四个有界模型分别检查队列、优先级、子任务结算、崩溃恢复、控制回执、运行事件的分页与保留窗口、包上下文调度、协议重放、Moli 缓存发布、搜索回退、熔断、用量回执、缓存诊断投递和 Scope Tree 折叠与恢复。DiagnosticDelivery 检查单文档版本 1 的版本过滤、取消、截止时间与缓存投递前活性校验。UsageReceipts 检查两个会话阶段，每阶段最多四次回执，区分缺失、显式零值、缓存读取与写入。SearchCircuit 以两个并发请求槽和四次准入检查旧回执隔离、半开探测互斥和请求最终排空。SearchCascade 使用 0 到 7 个时间单位和抽象的结果充分性，检查执行顺序、预算、终止与取消。该模型不推断搜索相关性，也不证明网络调用能在指定时间内完成。修改契约后需审查并重新冻结 `verification/policy.lock`。
+- 正式版先用 K 内建证明器在无缓存模式下核验冻结契约，再交叉验证内建证明器与 Z3 的结论，按函数、条款和表达式核对两轮结果。每个 SMT 导出还需独立验证见证可满足、变异可被发现、原命题不存在反例。
+- `just k-formal-state` 用 K 探针对照生产恢复策略和日志序号，枚举 0 至 8 字节的所有记录分割及保存边界，同时运行五个补充模型、变异测试和 Memory Top 证明复审。
+- 要复核两版结果，在未使用的输出目录依次运行 `just k-formal-native`、`just k-formal-differential` 和 `just k-formal-audit`。前两项分别写入 `target/k-quality/stable` 和 `target/k-quality/rc`。若使用自选目录，可分别调用 `python3 scripts/kact/formal.py --output <稳定版目录>` 和带 `--rc` 的命令，再执行 `just k-formal-audit <稳定版目录> <RC目录>`。审计核对源码、编译器、锁、证书、各入口的证明结果及 TLC 完整日志，重新导出 SMT 逐字节比较并用 Z3 复算。
+- 执行 `python3 scripts/kact/formal.py --rc --output target/k-proof-rc` 可独立对照 [K 1.0.1-rc.1](../.kact/klang-v1.0.1-rc.1.sha256)。输出目录须未使用。RC 只在输出目录的副本生成依赖锁，沿用正式版的冻结契约，拒绝依赖图差异。由于 [K 的工程加载器](https://github.com/kense-labs/klang/blob/v1.0.1-rc.1/src/k/project_graph.k) 只比较数字版本，副本声明 `1.0.1`，运行前另行校验下载包的 SHA-256 和编译器的完整版本。检查 `report.json` 的 `lane`、`compiler_version`、`k_sources` 与 `project_lock_sha256` 可区分两者。RC 结果仅供对照。
 - `just ab-protocol` 使用已有调试版 Rust 配对程序，对照 stdio、非交互 CLI 和 PTY。macOS 的 `just ab-desktop-companions <Rust-ACP路径> <已冻结的SHA256>` 在应用副本中回放 Desktop 参数，原始应用不变。该检查不驱动窗口。
 
 ## 进程内 SDK
@@ -311,6 +331,19 @@ just k-replay-audit target/evidence/agent
 每个目录保留 manifest.json、report.json 和 trials.jsonl。原始记录也可用 gzip 无损压缩为 trials.jsonl.gz。复算只接受完整样本，验证未压缩内容的摘要并核对配对、回包和汇总。报文检查从固定语料重建每条输入并校验回复，单列畸形输入的差异。会话和调度检查复核已记录的状态断言、两端轨迹、请求数和耗时。离线复算不能证明原始测试在哪台机器上执行过。
 
 ## kact 构建与发布演练
+
+在 Apple Silicon 上用 kact 自托管执行本地打包，无需 Docker。K Core 作为库编入独立 ACP 和 CLI 随附的 ACP。两种包的构建标识和嵌入资源布局不同。
+
+```sh
+just k-dist                      # macOS、Windows、Linux GNU 各 x64 和 arm64，两种包
+just k-dist standard acp         # 六个独立 K ACP 包
+just k-dist native cli           # 本机 CLI 配对包
+just k-dist win32-arm64 both     # 单个目标
+just k-dist all both             # 另含 Linux musl 双架构
+just k-dist kylin-x64 cli        # 沿用 Linux x64 CLI 归档别名
+```
+
+每次输出到新的 `target/k-dist-*`，全部回读校验后才写 `SHA256SUMS` 和 `manifest.json`。清单中的 `native: false` 需要目标机验收。所有本地包保留 `release_eligible: false`，不会更新线上渠道。交叉编译 CLI 还需要 cargo-zigbuild 和 cargo-xwin。
 
 `.kact/products.json` 保留当前 CLI 六包、独立 ACP 五包及 Desktop 的 macOS ARM64 发行目标。Windows x64 Desktop 处于内部验证阶段。可另外构建 macOS Intel 与 Windows ARM64 的独立 ACP。交叉编译需 Zig 0.17.1、目标 Rust 标准库、对应平台 SDK 以及 Linux 的 llvm-readelf。K 版 Windows 使用 GNU ABI，配对的 TUI 使用 MSVC。Linux GNU 目标上限为 glibc 2.31，musl 另查静态 ELF。交叉编译成功本身不计原生平台通过。
 

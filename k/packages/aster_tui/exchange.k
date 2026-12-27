@@ -10,6 +10,7 @@ import text.shell;
 import aster_core.config_paths;
 import aster_core.store_files;
 import .editor;
+import .terminal;
 import .turn;
 
 enum ExternalProgram { Closed, Editor, Pager, Configuration, Definition }
@@ -69,16 +70,31 @@ fn save_text(text: const u8[:], file: const u8[:], work: const u8[:]) -> const u
         return "Clipboard request sent (OSC 52)";
     }
     for byte in file { if byte < 32 || byte == 127 { return "Invalid output file name"; } }
-    var destination: u8[>..] = [];
-    if starts_with(file, "~/") {
-        let home = config::home();
-        if home.len == 0 { return "No home directory for export"; }
-        path::join(home, file[2..], destination);
-    } else if path::is_abs(file) || work.len == 0 { destination.append(file); }
-    else { path::join(work, file, destination); }
+    let destination = output_path(file, work);
+    if destination.len == 0 { return "No home directory for export"; }
     if stat_kind(destination, false) != 0 { return "Output path already exists. Choose a new file."; }
     if !publish_new(destination, text) { return "Cannot write output file"; }
     return "Saved to file";
+}
+
+fn output_path(file: const u8[:], work: const u8[:]) -> u8[>..] {
+    var destination: u8[>..] = [];
+    if starts_with(file, "~/") {
+        let home = config::home();
+        if home.len > 0 { path::join(home, file[2..], destination); }
+    } else if path::is_abs(file) || work.len == 0 { destination.append(file); }
+    else { path::join(work, file, destination); }
+    return destination;
+}
+
+// /export replaces a regular file. /copy preserves its create-only contract.
+fn export_text(text: const u8[:], file: const u8[:], work: const u8[:]) -> u8[>..] {
+    for byte in file { if byte < 32 || byte == 127 { return str("Invalid output file name"); } }
+    let destination = output_path(file, work);
+    if destination.len == 0 { return str("No home directory for export"); }
+    let last = if text.len > 0 && text[text.len - 1] == '\n' { text.len - 1 } else { text.len };
+    if !store::write_private(destination, text[..last]) { return str("Failed to write transcript: ", file); }
+    return str("Conversation exported to ", file);
 }
 
 fn program_arguments(program: const u8[:], file: const u8[:]) -> u8[>..] {
@@ -115,20 +131,17 @@ fn program_name(kind: ExternalProgram) -> u8[>..] {
 
 // Suspend the UI before calling this function. The program receives one
 // filename and inherits the terminal. The prompt never appears in argv.
-fn run_program(kind: ExternalProgram, program: const u8[:], history: const u8[:], draft: Editor&) -> const u8[:] {
-    var directory: u8[>..] = [];
+fn run_program(kind: ExternalProgram, program: const u8[:], history: const u8[:], draft: Editor&, directory: u8[>..]&) -> const u8[:] {
     if !os::create_temp_dir("aster-tui-", directory) { return "Cannot create temporary directory"; }
-    defer os::remove_dir_all(directory);
     let file = config::join_path(directory, if kind == .Editor { "prompt.txt" } else { "transcript.txt" });
     if !store::write_private(file, if kind == .Editor { draft.text[..] } else { history }) {
         return "Cannot write temporary file";
     }
     let argv = program_arguments(program, file);
     if argv.len == 0 { return "Invalid editor or pager command"; }
-    let child = spawn(argv, "", "", 0);
-    if child < 0 { return "Cannot start editor or pager"; }
-    defer child_close(child as u64);
-    if wait(child as u64) != 0 { return "Editor or pager exited with an error"; }
+    let result = foreground_exit(argv);
+    if result < 0 { return if kind == .Pager { "Could not open transcript" } else { "Cannot start editor or pager" }; }
+    if result != 0 { return if kind == .Pager { "Could not open transcript" } else { "Editor or pager exited with an error" }; }
     if kind == .Pager { return "Transcript closed"; }
     var raw: u8[>..] = [];
     if !store::read_bounded(file, 4194304, raw) { return "Cannot load draft or file exceeds 4 MiB"; }

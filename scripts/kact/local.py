@@ -107,6 +107,23 @@ def desktop(app, agent, build_only):
 def main():
     action, *args = sys.argv[1:]
     os.chdir(ROOT)
+    if action in ("tui-inventory", "tui-formal", "tui-e2e", "tui-diff", "tui-perf", "tui-matrix",
+                  "tui-qualify", "tui-live"):
+        script = "tui_qualify" if action == "tui-live" else action.replace("-", "_")
+        if action == "tui-live":
+            args.insert(0, "--live")
+        sys.exit(subprocess.call([sys.executable, "-B", Path(__file__).with_name(script + ".py"), *args]))
+    if action in ("tui-build", "tui-test"):
+        if len(args) != 1 and not (action == "tui-test" and len(args) == 2):
+            sys.exit(f"{action} requires a candidate directory")
+        directory = Path(args[0]).resolve()
+        if action == "tui-build":
+            from tui_pair import candidate
+            print(candidate(directory))
+        else:
+            from tui_test import verify
+            verify(directory, Path(args[1]).resolve() if len(args) == 2 and args[1] else None)
+        return
     # Compiler subprocesses inherit the file descriptor. Keep their diagnostics
     # out of the CLI's JSON and --build-id output.
     saved = os.dup(1)

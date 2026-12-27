@@ -164,39 +164,49 @@ impl AgentView {
         }
     }
     /// Hit-test `(col, row)` and arm [`Self::pending_link_click`] when the app opens links itself.
-    /// Returns `true` when a link was hit so the caller can skip text-drag even when the terminal opens links (pending stays unset).
-    pub(in crate::app) fn try_arm_link_click(&mut self, col: u16, row: u16) -> bool {
+    /// A modified click on a terminal-owned link also suppresses text drag, leaving pending unset.
+    pub(in crate::app) fn try_arm_link_click(
+        &mut self,
+        col: u16,
+        row: u16,
+        modifier_held: impl FnOnce() -> bool,
+    ) -> bool {
         if has_native_link_hover() || self.pos_occluded(col, row) {
             return false;
         }
         let Some(link) = self.visible_link_map.link_at(col, row) else {
             return false;
         };
+        if !modifier_held() {
+            return false;
+        }
         self.pending_link_click =
             app_should_open_link_on_click(link).then(|| (col, row, link.target.clone()));
         true
     }
     /// Re-evaluate which link (if any) is under the cursor for the given modifier state.
     /// Returns `true` when `hovered_link_idx` changed.
-    pub(in crate::app) fn update_hovered_link(&mut self, modifier_held: bool) -> bool {
-        if !modifier_held && self.hovered_link_idx.is_none() {
-            return false;
-        }
-        let new = if modifier_held
-            && !has_native_link_hover()
-            && !self.pos_occluded(self.last_mouse_pos.0, self.last_mouse_pos.1)
+    pub(in crate::app) fn update_hovered_link(
+        &mut self,
+        modifier_held: impl FnOnce() -> bool,
+    ) -> bool {
+        let (col, row) = self.last_mouse_pos;
+        let new = if self.visible_link_map.is_empty()
+            || has_native_link_hover()
+            || self.pos_occluded(col, row)
         {
+            None
+        } else {
             self.visible_link_map
-                .link_at(self.last_mouse_pos.0, self.last_mouse_pos.1)
-                .filter(|hit| app_should_open_link_on_click(hit))
+                .link_at(col, row)
+                // The macOS modifier probe can block on CoreGraphics even in a PTY.
+                .filter(|hit| app_should_open_link_on_click(hit) && modifier_held())
                 .and_then(|hit| {
                     self.visible_link_map
                         .links()
                         .iter()
                         .position(|l| std::ptr::eq(l, hit))
                 })
-        } else {
-            None
         };
         if new != self.hovered_link_idx {
             self.hovered_link_idx = new;
@@ -243,7 +253,7 @@ impl AgentView {
     pub fn poll_link_modifier(&mut self) -> bool {
         #[cfg(target_os = "macos")]
         if self.needs_link_modifier_poll() {
-            return self.update_hovered_link(is_link_modifier_held(KeyModifiers::empty()));
+            return self.update_hovered_link(|| is_link_modifier_held(KeyModifiers::empty()));
         }
         false
     }
@@ -276,6 +286,9 @@ impl AgentView {
         }
     }
 }
+#[cfg(test)]
+#[path = "links_hover_tests.rs"]
+mod links_hover_tests;
 #[cfg(test)]
 mod link_click_tests {
     use super::test_fixtures::make_agent;
@@ -1857,7 +1870,7 @@ mod link_click_tests {
         );
         agent.last_mouse_pos = (5, 4);
         if !has_native_link_hover() {
-            assert!(agent.update_hovered_link(true));
+            assert!(agent.update_hovered_link(|| true));
             assert_eq!(agent.hovered_link_idx, Some(1));
         } else {
             agent.hovered_link_idx = Some(1);
@@ -1897,7 +1910,7 @@ mod link_click_tests {
         }
         #[cfg(target_os = "macos")]
         {
-            assert!(agent.try_arm_link_click(5, 5));
+            assert!(agent.try_arm_link_click(5, 5, || true));
             agent.left_mouse_down = true;
         }
         match agent.handle_mouse(&mouse_up(5, 5)) {

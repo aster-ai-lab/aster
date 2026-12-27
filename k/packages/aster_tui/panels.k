@@ -93,3 +93,39 @@ fn release_text(version: const u8[:]) -> u8[>..] {
         "  Review context usage with /context and the active checklist with /view-plan.\n",
         "  List tasks and memory with /tasks and /memory.");
 }
+
+// Only typed turn metadata may add a verification or forced-stop line.
+// The ordinary narrative case is silent.
+fn turn_outcome(data: json::Node?) -> u8[>..] {
+    let terminal = value::text(data, "terminal");
+    let status = value::text(data, "status");
+    if terminal != "narrative" && terminal != "verified" && terminal != "unverified" &&
+       terminal != "waived" && terminal != "distinct" { return []; }
+    if status != "passed" && status != "failed" && status != "skipped" && status != "needsreview" { return []; }
+    let required = if json::member(data, "requiredChecks") { value::number(data, "requiredChecks", -1) } else { 0 };
+    let failed = if json::member(data, "failedChecks") { value::number(data, "failedChecks", -1) } else { 0 };
+    if required < 0 || required > 4294967295 || failed < 0 || failed > 4294967295 { return []; }
+    let forced = json::member(data, "forced");
+    if forced {
+        match forced.val {
+            Null => {},
+            Str text => {
+                if text.s == "tool_budget" { return str("stopped: tool budget reached"); }
+                if text.s == "read_only_evidence" { return str("stopped: read-only evidence limit"); }
+                if text.s == "response_truncated" { return str("stopped: answer truncated (length limit)"); }
+                return [];
+            },
+            _ => { return []; },
+        }
+    }
+    if terminal == "narrative" { return []; }
+    var line: u8[>..] = [];
+    if terminal == "verified" {
+        line.append("verified ✓");
+        if required > 0 { format(line, " (", required, if required == 1 { " check)" } else { " checks)" }); }
+    } else if terminal == "distinct" { line.append("closed on split digests"); }
+    else { line.append(terminal); }
+    if failed > 0 { format(line, " · ", failed, " failed"); }
+    else if status == "needsreview" { line.append(" · needs review"); }
+    return line;
+}

@@ -9,6 +9,36 @@ import aster_core.config;
 import aster_core.store_files;
 import aster_json;
 import .exchange;
+import .terminal;
+import aster_acp_client;
+
+fn report_startup(client: const acpclient::Client&, workspace: const u8[:], version: const u8[:]) {
+    if client.timed_out {
+        let ms = (clock_ns() - client.connect_start) / 1000000;
+        let tenths = (ms + 50) / 100;
+        let step = if client.kind == .Initialize { "acp_initialize" } else if client.kind == .Load { "session_load" } else { "session_new" };
+        write_stderr(str("Couldn't start Aster: startup timed out after ", (ms + 500) / 1000, "s.\n\n",
+            "  The longest step was waiting for the agent to respond. Start Aster again.\n",
+            "  On a slow machine or network filesystem, a larger startup budget can help.\n",
+            "  Set it with the command below.\n\n  Mode:    local agent\n  Version: ", version,
+            "\n  Steps:   ", step, "=", tenths / 10, ".", tenths % 10, "s+\n  Try:     ASTER_CONNECT_TIMEOUT_SECS=60 aster\n"));
+        return;
+    }
+    // An external agent can supply arbitrary text. Reproduce the configuration
+    // diagnostic only from the trusted, bounded host ACL on this machine.
+    if client.kind == .Initialize && client.error_code == -32603 {
+        var cat = config::Catalog { .. };
+        let file = host_acl(workspace);
+        if file.len > 0 && config::load_file(cat, file, true) && cat.models.len == 0 &&
+           !cat.configured_only && cat.preferred.len > 0 && config::clean(cat.preferred) {
+            let reason = str("Cannot load trusted ACL configuration. Default model ", cat.preferred[..],
+                " is not declared. Check ~/.aster/config.acl or ASTER_CONFIG.");
+            write_stderr(str("Error: ", reason[..], ": ", reason[..], "\n"));
+            return;
+        }
+    }
+    acpclient::startup_error(client, "Aster: ");
+}
 
 fn host_acl(workspace: const u8[:]) -> u8[>..] {
     let file = provider_file::configured_path("");
@@ -154,10 +184,9 @@ fn private_editor(program: const u8[:], leaf: const u8[:], source: const u8[:], 
     if !chmod(dir, 448) || !store::write_private(scratch, source) { return "Cannot prepare private editor file"; }
     let argv = program_arguments(program, scratch);
     if argv.len == 0 { return "Invalid editor command"; }
-    let child = spawn(argv, "", "", 0);
-    if child < 0 { return "Cannot start editor"; }
-    defer child_close(child as u64);
-    if wait(child as u64) != 0 { return "Editor failed. Configuration unchanged."; }
+    let status = foreground_exit(argv);
+    if status < 0 { return "Cannot start editor"; }
+    if status != 0 { return "Editor failed. Configuration unchanged."; }
     if !store::read_bounded(scratch, 1048576, updated) { return "Cannot load edited file"; }
     return "";
 }

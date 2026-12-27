@@ -3,6 +3,7 @@ import ktui;
 import aster_tui;
 import aster_acp_client;
 import aster_cli.mcp_config;
+import aster_cli.export_command;
 import aster_cli.feedback;
 import aster_cli.privacy;
 import aster_cli.options;
@@ -984,6 +985,69 @@ fn test_dashboard_filters_rows_and_enter_only_loads_the_selected_id() {
     assert(chat.done && chat.new_session && chat.resume_id[..] == "earlier" && !client.active);
 }
 
+fn test_session_list_requires_scoped_reply_and_only_accepts_the_latest_filter() {
+    var client = acpclient::Client { aster: true, interactive: true, .. };
+    client.session.append("active");
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    assert(tui::submit(chat, client, "/resume") && chat.search.kind == .Resume && chat.search.remote);
+    chat.search.refresh = false;
+    client.sessions_request = 7;
+    client.last_control = 7;
+    let scope = """"_meta":{"aster/listScope":"cwd","asterCode/sessionCatalog":{"schema":"aster.code.session-catalog.v1"}}""";
+    let result = str("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{", scope,
+        ""","sessions":[{"id":"active","numMessages":1,"source":"local"},{"id":"h","numMessages":3,"sessionKind":"headless","source":"local"},{"id":"ok","summary":"报告","numMessages":2,"source":"local"}]}}""");
+    tui::handle_paste(chat, draft, "报告");
+    assert(chat.search.refresh && acpclient::dispatch(client, result) == acpclient::SESSION_LIST);
+    assert(tui::apply_update(chat, client, result, acpclient::SESSION_LIST));
+    assert(chat.search.hits.len == 0 && client.sessions_request == 0);
+    chat.search.refresh = false;
+    client.sessions_request = 8;
+    client.last_control = 8;
+    let latest = str("{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{", scope,
+        ""","sessions":[{"id":"active","numMessages":1,"source":"local"},{"id":"h","numMessages":3,"sessionKind":"headless","source":"local"},{"id":"ok","summary":"报告","numMessages":2,"source":"local"}]}}""");
+    assert(acpclient::dispatch(client, latest) == acpclient::SESSION_LIST);
+    assert(tui::apply_update(chat, client, latest, acpclient::SESSION_LIST));
+    assert(chat.session_rows.len == 1 && chat.search.hits.len == 1 && chat.session_rows[0].id[..] == "ok");
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    assert(tui::handle_key(chat, client, draft, enter) && chat.resume_id[..] == "ok" && chat.done);
+    client.sessions_request = 9;
+    client.last_control = 9;
+    assert(acpclient::dispatch(client, """{"jsonrpc":"2.0","id":9,"result":{"sessions":[]}}""") < 0);
+}
+
+fn test_busy_catalog_query_requires_advertisement_and_cannot_be_interjected() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { active: true, .. };
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    assert(tui::edit_insert(draft, "/history"));
+    assert(tui::handle_key(chat, client, draft, enter) && chat.queued.len == 0 && draft.text[..] == "/history");
+    client.available_commands.append("""[{"name":"history"}]""");
+    let force = ktui::KeyEvent { code: ktui::KeyCode.Enter, modifiers: ktui::CONTROL, .. };
+    assert(tui::handle_key(chat, client, draft, force) && chat.queued.len == 0 && chat.interjection.len == 0);
+    assert(tui::handle_key(chat, client, draft, enter) && tui::queue_count(chat) == 1 && draft.text.len == 0);
+    assert(tui::queue_text(chat, 0) == "/history" && chat.interjection.len == 0 && client.active);
+    assert(tui::handle_key(chat, client, draft, force) && tui::queue_count(chat) == 1 && chat.interjection.len == 0);
+}
+
+fn test_replayed_tool_output_exposes_only_text_content_without_terminal_controls() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    let update = """{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call_update","status":"completed","rawOutput":"private","content":[{"type":"content","content":{"type":"text","text":"ok\u001b\u0007\t报告"}},{"type":"content","content":{"type":"image","text":"payload"}}]}}}""";
+    assert(tui::apply_update(chat, client, update, 1));
+    assert(chat.entries.len == 1 && chat.entries[0].role == .Tool);
+    assert(chat.history[..] == "[completed]\nok  报告\n");
+}
+
+fn test_click_regions_are_half_open_and_meter_rounding_is_stable() {
+    let target = tui::ClickArea { x: 3, y: 7, width: 5 };
+    assert(tui::hit(target, 3, 7) && tui::hit(target, 7, 7) && !tui::hit(target, 8, 7));
+    assert(!tui::hit(target, 2, 7) && !tui::hit(target, 4, 8));
+    assert(tui::token_count(999)[..] == "999" && tui::token_count(1234)[..] == "1.2K");
+    assert(tui::token_count(128000)[..] == "128K");
+}
+
 fn test_session_delete_requires_explicit_confirmation_and_correlated_success() {
     var client = acpclient::Client { paired: true, aster: true, interactive: true, request: 3, .. };
     client.session.append("s");
@@ -1033,6 +1097,63 @@ fn test_malformed_or_cross_session_control_responses_cannot_commit_an_operation(
     }
 }
 
+fn test_wrapped_scrollback_preserves_the_top_cluster_on_resize() {
+    let text = "一二三四\n\nxyz\n0123456789";
+    assert(tui::reflow_row(text, 0, 8, 4) == 0);
+    assert(tui::reflow_row(text, 1, 8, 4) == 2);
+    assert(tui::reflow_row(text, 3, 8, 4) == 4);
+    assert(tui::reflow_row(text, 4, 8, 4) == 6);
+    assert(tui::reflow_row(text, 6, 4, 8) == 4);
+    assert(tui::reflow_row("é界界", 1, 3, 5) == 0);
+}
+
+fn test_session_tabs_compact_scroll_and_keyboard_share_one_selection() {
+    var panel = tui::UsagePanel { rows: 1, count: 3, .. };
+    var note: u8[..128] = "";
+    assert(tui::usage_mouse(panel, ktui::MouseEventKind.ScrollDown, 5, 3, note) && panel.scroll == 1);
+    assert(tui::usage_mouse(panel, ktui::MouseEventKind.ScrollUp, 5, 3, note) && panel.scroll == 0);
+    panel.advance = tui::ClickArea { x: 1, y: 7, width: 3 };
+    panel.header = tui::ClickArea { x: 1, y: 1, width: 17 };
+    assert(tui::usage_mouse(panel, ktui::MouseEventKind.Down, 2, 7, note) && panel.tab == 0);
+    assert(tui::usage_mouse(panel, ktui::MouseEventKind.Down, 5, 1, note) && panel.tab == 1);
+    assert(tui::usage_key(panel, ktui::KeyEvent { code: ktui::KeyCode.Tab, .. }, "sid", note) && panel.tab == 2);
+    panel.text.append("界a\né");
+    panel.rows = 2;
+    assert(tui::usage_offset(panel, 1, 0) == 0 && tui::usage_offset(panel, 2, 0) == 3);
+    assert(tui::usage_offset(panel, 0, 1) == 5 && tui::usage_offset(panel, 1, 1) == 8);
+    assert(!tui::usage_key(panel, ktui::KeyEvent { code: ktui::KeyCode.Esc, .. }, "sid", note));
+}
+
+fn test_screen_preference_only_changes_the_pager_ui_setting() {
+    var output: u8[>..] = [];
+    let config = "# local\r\n[ui]\r\nscreen_mode = 'minimal' # display\r\n[other]\r\nscreen_mode = 'keep'\r\n";
+    assert(preferences::rewrite_screen(config, false, output));
+    assert(output[..] == "# local\r\n[ui]\r\nscreen_mode = \"fullscreen\" # display\r\n[other]\r\nscreen_mode = 'keep'\r\n");
+    output.clear();
+    assert(preferences::rewrite_screen("[ui]\nother = true\n", true, output));
+    assert(output[..] == "[ui]\nscreen_mode = \"minimal\"\nother = true\n");
+    output.clear();
+    assert(preferences::rewrite_screen("", true, output) && output[..] == "[ui]\nscreen_mode = \"minimal\"\n");
+    output.clear();
+    assert(!preferences::rewrite_screen("[ui]\nscreen_mode = [", true, output));
+    assert(output.len == 0);
+}
+
+fn test_compaction_replay_requires_the_active_session_schema_and_replay_marker() {
+    var client = acpclient::Client { session: "s", aster: true, interactive: true, active: true, request: 3, kind: .Load, .. };
+    var chat = tui::Chat { .. };
+    let live = """{"jsonrpc":"2.0","method":"_aster/session/transcript/update","params":{"schema":"aster.acp.session-transcript-update.v1","sessionId":"s","update":{"sessionUpdate":"compaction","summary":"live"}}}""";
+    let wrong = """{"jsonrpc":"2.0","method":"_aster/session/transcript/update","params":{"sessionId":"s","_meta":{"isReplay":true},"update":{"sessionUpdate":"compaction","summary":"wrong"}}}""";
+    let entry = """{"jsonrpc":"2.0","method":"_aster/session/transcript/update","params":{"schema":"aster.acp.session-transcript-update.v1","sessionId":"s","_meta":{"isReplay":true},"update":{"sessionUpdate":"compaction","summary":"saved"}}}""";
+    assert(acpclient::dispatch(client, live) == 1 && acpclient::dispatch(client, wrong) == 1 && client.replay.len == 0);
+    assert(acpclient::dispatch(client, entry) == 1 && client.replay.len == entry.len + 1);
+    let loaded = """{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s"}}""";
+    assert(acpclient::dispatch(client, loaded) == 2 && !client.active);
+    var line: u8[>..] = [];
+    assert(acpclient::receive(client, line, 0) == 1 && tui::apply_update(chat, client, line, 1));
+    assert(chat.entries.len == 1 && chat.history[..] == "Compacted context\nsaved\n" && client.replay.len == 0);
+}
+
 fn test_page_rejects_mixed_cuts_and_non_monotonic_cursors() {
     let hash = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
     let packet = """{"jsonrpc":"2.0","id":6,"result":{"schema":"aster.acp.session-transcript-page.v1","operationId":"paging","sessionId":"src","page":{"session_id":"src","source_cut":{"seq":7,"digest":"1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"},"entries":[{"entry_id":"fact:5:sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef","kind":"turn_complete","fact_seq":5,"source_span":{"first_seq":5,"last_seq":6},"digest":"sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef","payload":{"kind":"turn_complete"}}],"next_cursor":null}}}""";
@@ -1050,6 +1171,7 @@ fn test_page_rejects_mixed_cuts_and_non_monotonic_cursors() {
         } else {
             assert(acpclient::dispatch(client, packet) == acpclient::OP_RESULT);
             assert(client.lineage.turns.len == 1 && client.lineage.last == 6 && client.lineage.seq == 7);
+            assert(client.lineage.last_complete);
             assert(client.lineage.cursor.len == 0 && client.lineage.operation.len == 0);
         }
     }
@@ -1383,6 +1505,22 @@ fn test_feedback_draft_schema_text_revision_and_selection() {
     assert(feedback::valid("多行\ntext") && !feedback::valid("  ") && !feedback::valid("bad\x1b"));
 }
 
+fn test_management_extensions_match_request_and_result_envelope() {
+    var client = acpclient::Client { kind: .Extension, request: 42, active: true, .. };
+    let good = """{"jsonrpc":"2.0","id":42,"result":{"result":[{"name":"one"}]}}""";
+    assert(acpclient::dispatch(client, good) == 2 && !client.active);
+    assert(client.extension[..] == """[{"name":"one"}]""");
+    for reply in [
+        """{"jsonrpc":"2.0","id":41,"result":{"result":1}}""",
+        """{"jsonrpc":"2.0","id":42,"result":[]}""",
+        """{"jsonrpc":"2.0","id":42,"result":{"result":0,"error":{}}}""",
+        """{"jsonrpc":"2.0","id":42,"error":{"code":1}}"""
+    ] {
+        var next = acpclient::Client { kind: .Extension, request: 42, active: true, .. };
+        assert(acpclient::dispatch(next, reply) == -1 && next.extension.len == 0);
+    }
+}
+
 fn test_privacy_team_policy_zdr_and_retention_defaults() {
     for reason in ["BLOCKED_REASON_NO_LOGS", "BLOCKED_REASON_NO_LOGS_MODERATED"] {
         let pref = privacy::profile(str("{\"userId\":\"u\",\"teamBlockedReasons\":[\"", reason,
@@ -1400,4 +1538,230 @@ fn test_privacy_team_policy_zdr_and_retention_defaults() {
         let invalid = privacy::profile(data);
         assert(invalid.access == .Unavailable);
     }
+}
+
+fn test_usage_does_not_split_an_exported_assistant_message() {
+    var document = transcript_export::Document { .. };
+    assert(transcript_export::add(document, "s", true, "Initial "));
+    assert(transcript_export::append("""{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":3,"size":20}}}""", "s", document));
+    assert(!transcript_export::append("""{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":-1,"size":20}}}""", "s", document));
+    assert(transcript_export::append("""{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}""", "s", document));
+    assert(document.assistant && document.markdown[..] == "## Assistant\n\nInitial answer");
+}
+
+fn test_turn_outcome_is_scoped_to_the_active_prompt_and_validated() {
+    var client = acpclient::Client { kind: .Prompt, active: true, interactive: true, .. };
+    client.session = "s";
+    client.prompt_id = str("mine");
+    var chat = tui::Chat { .. };
+    let head = """{"jsonrpc":"2.0","method":"_aster/turn/outcome","params":{"sessionId":"s","promptId":"mine","outcome":""";
+    let invalid: const u8[:][5] = [
+        """{"terminal":"narrative","status":"skipped"}""",
+        """{"terminal":"verified","status":"new"}""",
+        """{"terminal":"verified","status":"passed","failedChecks":-1}""",
+        """{"terminal":"verified","status":"passed","requiredChecks":4294967296}""",
+        """{"terminal":"verified","status":"passed","forced":"bogus"}"""
+    ];
+    var invalid_index: i64 = 0;
+    while invalid_index < invalid.len {
+        let packet = str(head, invalid[invalid_index], "}}");
+        let status = acpclient::dispatch(client, packet);
+        assert(tui::apply_update(chat, client, packet, status));
+        invalid_index += 1;
+    }
+    let old = """{"jsonrpc":"2.0","method":"_aster/turn/outcome","params":{"sessionId":"s","promptId":"old","outcome":{"terminal":"verified","status":"passed"}}}""";
+    assert(tui::apply_update(chat, client, old, acpclient::dispatch(client, old)));
+    assert(chat.entries.len == 0 && chat.history.len == 0);
+    let valid: const u8[:][4] = [
+        """{"terminal":"verified","status":"passed","requiredChecks":2}""",
+        """{"terminal":"waived","status":"needsreview"}""",
+        """{"terminal":"unverified","status":"failed","failedChecks":1}""",
+        """{"terminal":"narrative","status":"skipped","forced":"tool_budget"}"""
+    ];
+    var valid_index: i64 = 0;
+    while valid_index < valid.len {
+        let packet = str(head, valid[valid_index], "}}");
+        let status = acpclient::dispatch(client, packet);
+        assert(tui::apply_update(chat, client, packet, status));
+        valid_index += 1;
+    }
+    assert(chat.entries.len == 4 && client.active);
+    assert(chat.history[..] == "\nverified ✓ (2 checks)\nwaived · needs review\nunverified · 1 failed\nstopped: tool budget reached");
+}
+
+fn test_turn_outcome_gate_reason_and_pending_status() {
+    var client = acpclient::Client { kind: .Prompt, request: 4, active: true, aster: true, interactive: true, .. };
+    client.session = "s";
+    var chat = tui::Chat { .. };
+    let failure = """{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Internal error","data":{"error_kind":"completion_gate","code":"completion_gate","message":"completion gate: \u001b[0mchange needs a check","private":"hidden"}}}""";
+    let status = acpclient::dispatch(client, failure);
+    assert(status == acpclient::PROMPT_FAILED && tui::apply_update(chat, client, failure, status));
+    assert(find(chat.history, "Turn failed: completion gate:") >= 0 && find(chat.history, "change needs a check") >= 0);
+    assert(!contains(chat.history, 27) && find(chat.history, "hidden") < 0);
+    client.active = true;
+    client.request = 5;
+    let pending = """{"jsonrpc":"2.0","id":5,"error":{"code":-32041,"message":"pending","data":{"error_kind":"prior_verification_pending","message":"private"}}}""";
+    let next = acpclient::dispatch(client, pending);
+    assert(tui::apply_update(chat, client, pending, next));
+    let item = chat.entries[chat.entries.len - 1];
+    assert(chat.history[item.start..item.end] == "Previous workspace changes still await verification");
+}
+
+fn test_form_card_preserves_input_type_defaults_and_opaque_request_ownership() {
+    var client = acpclient::Client { active: true, interactive: true, kind: .Prompt, .. };
+    client.session = "s";
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    assert(tui::edit_insert(draft, "unsubmitted"));
+    let packet = """{"jsonrpc":"2.0","id":"form-2","method":"_aster/form/request","params":{"sessionId":"s","formId":"f","prompt":"Confirm","format":"json-render","spec":"{\"root\":\"Review\",\"state\":{\"form\":{\"age\":3,\"send\":true,\"title\":\"blue\"}}}"}}""";
+    let status = acpclient::dispatch(client, packet);
+    assert(status == acpclient::FORM_REQUEST && tui::apply_update(chat, client, packet, status));
+    assert(client.form_pending && chat.request_id[..] == "\"form-2\"");
+    assert(!acpclient::reply_form(client, "\"form-1\"", """{"outcome":"cancel"}"""));
+    assert(!acpclient::select_option(client, chat.request_id, 0) && !acpclient::dismiss(client, chat.request_id));
+    assert(chat.form.fields.len == 3 && chat.permission[chat.form.message_at..] == "Confirm · Review");
+    let tab = ktui::KeyEvent { code: ktui::KeyCode.Tab, .. };
+    let left = ktui::KeyEvent { code: ktui::KeyCode.Left, .. };
+    assert(tui::handle_key(chat, client, draft, tab) && chat.form.focus == 1);
+    assert(tui::handle_key(chat, client, draft, left) && !chat.form.fields[1].checked);
+    assert(tui::handle_key(chat, client, draft, tab));
+    tui::handle_paste(chat, draft, " 色\x1b\n");
+    assert(chat.form.editing && draft.text[..] == "unsubmitted");
+    assert(tui::handle_key(chat, client, draft, tab) && !chat.form.editing && chat.form.focus == 2);
+    var answer: u8[>..] = [];
+    assert(tui::form_submission(chat.form, chat.permission, answer));
+    assert(answer[..] == """{"values":{"age":3.0,"send":false,"title":"blue 色"}}""");
+    assert(tui::handle_key(chat, client, draft, tab));
+    let decline = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'd' }, .. };
+    let cancel = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'c' }, modifiers: ktui::CONTROL, .. };
+    assert(tui::form_key(chat.form, decline) == .Decline);
+    assert(tui::form_key(chat.form, cancel) == .Cancel && client.active);
+}
+
+fn test_form_card_walks_nested_controls_rechecks_submission_and_clears_errors() {
+    let line = """{"spec":"{\"root\":\"r\",\"elements\":{\"r\":{\"type\":\"Stack\",\"props\":{},\"children\":[\"inner\",\"late\"]},\"inner\":{\"type\":\"Card\",\"props\":{\"title\":\"选择\"},\"children\":[\"first\"]},\"first\":{\"type\":\"Select\",\"props\":{\"label\":\"Target\",\"value\":{\"$bindState\":\"/form/tag\"},\"options\":[\"a\",\"b\"],\"required\":true}},\"late\":{\"type\":\"Input\",\"props\":{\"type\":\"number\",\"label\":\"Seconds\",\"value\":{\"$bindState\":\"/form/sec\"},\"min\":1,\"max\":7}}},\"state\":{\"form\":{\"tag\":\"a\",\"sec\":3}}}","prompt":"Check"}""";
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let params, err = json::parse(line, nodes, decoded);
+    var data: u8[>..] = [];
+    var card = tui::FormCard { .. };
+    assert(err.len == 0 && tui::open_form(card, data, params));
+    assert(card.fields.len == 2 && data[card.message_at..] == "Check · 选择");
+    assert(card.fields[0].name[..] == "tag" && card.fields[1].name[..] == "sec");
+    let right = ktui::KeyEvent { code: ktui::KeyCode.Right, .. };
+    assert(tui::form_key(card, right) == .Keep && card.fields[0].selected == 1);
+    var reply: u8[>..] = [];
+    card.fields[1].draft = "9";
+    assert(!tui::form_submission(card, data, reply) && starts_with(card.fields[1].error, "max 7"));
+    card.fields[1].draft = "NaN";
+    assert(!tui::form_submission(card, data, reply) && reply.len == 0);
+    card.fields[1].draft = "6";
+    assert(tui::form_submission(card, data, reply) && card.fields[1].error.len == 0);
+    assert(reply[..] == """{"values":{"tag":"b","sec":6}}""");
+}
+
+fn test_terminal_confirmation_tracks_clock_but_only_its_own_timeout_can_evict() {
+    var client = acpclient::Client { active: true, interactive: true, kind: .Prompt, .. };
+    client.session = "sid";
+    var chat = tui::Chat { .. };
+    let ask = """{"jsonrpc":"2.0","id":41,"method":"session/request_permission","params":{"sessionId":"sid","toolCall":{"toolCallId":"a","kind":"edit","title":"write"},"options":[{"optionId":"once","name":"Yes, proceed","kind":"allow_once"}],"_meta":{"aster/confirmationTimeout":{"timeoutSecs":3600,"neverExpires":false}}}}""";
+    let status = acpclient::dispatch(client, ask);
+    assert(status == 3 && tui::apply_update(chat, client, ask, status));
+    assert(tui::confirmation_badge(chat.confirmation)[..] == "[1h left]");
+    let start = chat.confirmation.received;
+    assert(tui::confirmation_tick(chat.confirmation, start + 3537000000000));
+    assert(tui::confirmation_badge(chat.confirmation)[..] == "[1m 03s left]");
+    assert(!tui::confirmation_tick(chat.confirmation, start + 3537500000000));
+    assert(tui::confirmation_tick(chat.confirmation, start + 3600000000000));
+    assert(tui::confirmation_badge(chat.confirmation)[..] == "[timed out]");
+    let stale = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sid","update":{"sessionUpdate":"tool_call_update","toolCallId":"old","status":"failed"},"_meta":{"aster/confirmationTimedOut":{"toolCallId":"old","message":"wrong tool"}}}}""";
+    assert(tui::apply_update(chat, client, stale, 1));
+    assert(chat.request_id[..] == "41" && client.options.len == 1 && find(chat.history, "wrong tool") < 0);
+    let expire = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sid","update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"failed"},"_meta":{"aster/confirmationTimedOut":{"toolCallId":"a","message":"Permission request timed out after 3600 seconds"}}}}""";
+    let timeout_status = acpclient::dispatch(client, expire);
+    assert(timeout_status == 1 && tui::apply_update(chat, client, expire, timeout_status));
+    assert(chat.request_id.len == 0 && client.permission_id.len == 0 && client.options.len == 0);
+    assert(find(chat.history, "timed out after 3600 seconds") >= 0);
+    assert(!acpclient::select_option(client, "41", 0) && client.active);
+}
+
+fn test_terminal_unsent_utf8_queue_boundaries_and_atomic_validation() {
+    var chat = tui::Chat { .. };
+    tui::queue_splice(chat, 0, false, "甲\n乙");
+    tui::queue_splice(chat, 1, false, "second");
+    let raw = tui::encode_unsent("草稿!", 6, chat.queued, chat.queue_breaks);
+    var restored = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    assert(tui::decode_unsent(raw, draft, restored.queued, restored.queue_breaks));
+    assert(draft.text[..] == "草稿!" && draft.cursor == 6);
+    assert(tui::queue_count(restored) == 2 && tui::queue_text(restored, 0) == "甲\n乙" && tui::queue_text(restored, 1) == "second");
+    var invalid = tui::Chat { .. };
+    var empty = tui::Editor { .. };
+    let split = tui::encode_unsent("草稿!", 2, chat.queued, chat.queue_breaks);
+    assert(!tui::decode_unsent(split, empty, invalid.queued, invalid.queue_breaks));
+    assert(!tui::decode_unsent("""{"schema":2,"contexts":[]}""", empty, invalid.queued, invalid.queue_breaks));
+    assert(empty.text.len == 0 && invalid.queued.len == 0 && invalid.queue_breaks.len == 0);
+}
+
+fn test_terminal_render_keeps_one_command_preview_and_the_final_output() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { active: true, interactive: true, kind: .Prompt, .. };
+    client.session = "sid";
+    let start = """{"method":"session/update","params":{"sessionId":"sid","update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"bash","kind":"execute","rawInput":{"command":"cat build.log"}}}}""";
+    let live = """{"method":"session/update","params":{"sessionId":"sid","update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"incomplete"}}]}}}""";
+    let done = """{"method":"session/update","params":{"sessionId":"sid","update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed","content":[{"type":"content","content":{"type":"text","text":"checking workspace\nsecond\nthird"}}],"rawOutput":"private"}}}""";
+    assert(tui::apply_update(chat, client, start, 1));
+    assert(tui::apply_update(chat, client, live, 1));
+    assert(chat.executions.len == 1 && find(chat.history, "incomplete") >= 0);
+    assert(tui::apply_update(chat, client, done, 1));
+    assert(chat.entries.len == 1 && chat.executions.len == 0);
+    let preview = tui::command_preview(chat.entries[0], chat.history, 120, false);
+    assert(preview[..] == "◆ Run cat build.log\n  ╰ checking workspace  ·  2 more lines");
+    assert(find(chat.history, "second\nthird") >= 0 && find(chat.history, "incomplete") < 0 && find(chat.history, "private") < 0);
+    let narrow = tui::command_preview(chat.entries[0], chat.history, 26, false);
+    assert(narrow[..] == "◆ Run cat build.log");
+    let long_line = str(chat.history[..], "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十");
+    chat.entries[0].output_start = chat.history.len;
+    chat.entries[0].output_end = long_line.len;
+    let clipped = tui::command_preview(chat.entries[0], long_line, 72, false);
+    assert(find(clipped, "…") >= 0 && ktui::string_width(clipped[find(clipped, "\n") + 1..]) <= 72);
+}
+
+fn test_terminal_personal_connect_timeout_floor_overrides_and_invalid_values() {
+    assert(acpclient::connect_timeout("") == 30000000000 && acpclient::connect_timeout("0") == 30000000000);
+    assert(acpclient::connect_timeout(" 1 ") == 12500000000 && acpclient::connect_timeout("12") == 12500000000);
+    assert(acpclient::connect_timeout("13") == 13000000000 && acpclient::connect_timeout("60") == 60000000000);
+    assert(acpclient::connect_timeout("2m") == 30000000000 && acpclient::connect_timeout("-17") == 30000000000);
+}
+
+fn test_terminal_recovered_prompt_is_an_offer_and_preserves_queued_work() {
+    var client = acpclient::Client { active: true, interactive: true, aster: true, kind: .Prompt, .. };
+    client.session = "s";
+    let duplicate = """{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"Internal error","data":"run.tool_refusal_cycle: duplicate_tool_call"}}""";
+    var chat = tui::Chat { .. };
+    assert(tui::apply_update(chat, client, duplicate, acpclient::PROMPT_FAILED, true));
+    assert(starts_with(chat.next_draft, "继续原任务") && find(chat.history, "按回车") >= 0);
+    assert(find(chat.history, "run.tool_refusal_cycle") < 0);
+    var queued = tui::Chat { .. };
+    tui::queue_splice(queued, 0, false, "do not send");
+    assert(tui::apply_update(queued, client, duplicate, acpclient::PROMPT_FAILED, true));
+    assert(queued.next_draft.len == 0 && queued.queue_paused && find(queued.history, "按回车") < 0);
+    var editing = tui::Chat { .. };
+    assert(tui::apply_update(editing, client, duplicate, acpclient::PROMPT_FAILED, false));
+    assert(editing.next_draft.len == 0 && find(editing.history, "按回车") < 0);
+}
+
+fn test_terminal_load_records_typed_recovery_without_sending_a_prompt() {
+    var client = acpclient::Client { request: 5, active: true, interactive: true, aster: true, kind: .Load, .. };
+    client.session = "s";
+    let load = """{"jsonrpc":"2.0","id":5,"result":{"sessionId":"s","_meta":{"interruptedTurnResumable":true,"interruptedTurnUnresolvedTool":false,"unresolvedObligationIds":["write-1"]}}}""";
+    assert(acpclient::dispatch(client, load) == 2 && !client.active);
+    assert(client.interrupted && client.unresolved && !client.active_goal && !client.running);
+    assert(!acpclient::reconnect(client, "", "", "", false, 0));
+    assert(client.request == 5 && client.session[..] == "s");
+    let rows = """{"_meta":{"aster/listScope":"cwd","asterCode/sessionCatalog":{"schema":"aster.code.session-catalog.v1"}},"sessions":[{"source":"local","sessionKind":"interactive","id":"empty","numMessages":0},{"source":"local","sessionKind":"headless","id":"headless","numMessages":2}]}""";
+    var doc: json::Node[>..] = [];
+    var data: u8[>..] = [];
+    let catalog, error = json::parse(rows, doc, data);
+    assert(error.len == 0 && acpclient::recent(catalog, true) == "empty" && acpclient::recent(catalog, false) == "headless");
 }

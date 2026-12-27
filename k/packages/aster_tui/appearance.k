@@ -2,6 +2,23 @@ namespace tui;
 import std;
 import ktui;
 import .welcome;
+import .turn;
+
+struct SettingsLayout {
+    minimal: bool = false,
+    compact: bool = false,
+    top: i64 = 0,
+    count: i64 = 0,
+    prev: ClickArea = ClickArea { .. },
+    next: ClickArea = ClickArea { .. },
+    close: ClickArea = ClickArea { .. },
+}
+
+fn setting_at(layout: SettingsLayout, index: i64) -> i64 {
+    if !layout.compact { return index; }
+    let order: i64[9] = [2, 8, 0, 1, 3, 4, 5, 6, 7];
+    return order[index];
+}
 
 enum Theme { Dark, Light, Contrast }
 

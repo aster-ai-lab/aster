@@ -2,7 +2,8 @@
 
 The legacy models have no refinement link to the executable. TuiFollowup
 observes only draft UTF-8 bytes, cursor byte offset, queue focus and ordered queued messages
-while a turn remains active. AgentRouting covers
+while a turn remains active. An optional Cargo test anchor adds a comparison
+with the pager's TextArea for editing operations only. AgentRouting covers
 authorization and delivery for one reused socket slot and one deferred RPC.
 It does not check the network, framing, concurrent readers or scheduling. No PTY,
 rendering, time, multiline, history, dialog or unbounded equivalence claim.
@@ -18,6 +19,7 @@ import subprocess
 import tempfile
 
 from candidate import dump, source_identity
+from contracts import rust_options
 from formal import TLC_SHA, TOOLS, tlc_counts
 from ktui_source import SHA256
 from toolchain import EXE, ROOT, TARGET, install, sha
@@ -146,6 +148,30 @@ def build_k(directory):
                                              "k/packages/aster_core/policy.k"}})
 
 
+def build_rust(directory, anchor):
+    # TextArea is a transitive Cargo dependency. Follow the pager's recorded
+    # fingerprint instead of picking a similarly named rlib in target/deps.
+    anchor = anchor.resolve(strict=True)
+    opts = rust_options(anchor, "aster", dependencies={"aster_pager"})
+    opts.remove("--test")
+    pager, = [Path(arg.split("=", 1)[1]) for arg in opts if arg.startswith("aster_pager=")]
+    folder = anchor.parent.parent / ".fingerprint"
+    suffix = pager.stem.rsplit("-", 1)[1]
+    fp = folder / ("aster-pager-" + suffix) / "lib-aster_pager.json"
+    name = "aster_ratatui_textarea"
+    checksum, = [s for _, dep, _, s in json.loads(fp.read_bytes())["deps"] if dep == name]
+    recorded = checksum.to_bytes(8, "little").hex()
+    library, = [anchor.parent / ("lib" + name + "-" + file.parent.name.rsplit("-", 1)[1] + ".rlib")
+                for file in folder.glob("aster-ratatui-textarea-*/lib-" + name)
+                if file.read_text("utf-8").strip() == recorded]
+    source = VERIFY / "state_probe.rs"
+    binary = directory / ("state-rust" + EXE)
+    subprocess.run([*opts, "--extern", f"{name}={library}", source, "-o", binary],
+                   cwd=ROOT, timeout=180, check=True)
+    return binary, dict(anchor_sha256=sha(anchor), pager_fingerprint_sha256=sha(fp),
+                        textarea_sha256=sha(library), source_sha256=sha(source), binary_sha256=sha(binary))
+
+
 def compare(table, keys, output):
     rows = output.decode("utf-8").splitlines()
     correct = 0
@@ -180,7 +206,7 @@ def replay(binary, table, keys):
                 **compare(table, keys, rows))
 
 
-def verify(directory, report):
+def verify(directory, report, anchor):
     default = TOOLS / "temurin/Contents/Home/bin/java"
     java = os.environ.get("ASTER_JAVA", str(default) if default.is_file() else "java")
     jar = Path(os.environ.get("ASTER_TLA_JAR", TOOLS / "tla2tools-1.7.4.jar")).resolve(strict=True)
@@ -208,7 +234,11 @@ def verify(directory, report):
     report["k"] = dict(**info, **replay(binary, table, KEYS))
     report["routing"] = dict(model=ROUTING, bound=BOUND, keys=ROUTE_KEYS, fields=ROUTE_FIELDS,
                              binary_sha256=info["binary_sha256"], **replay(binary, routing, ROUTE_KEYS))
-    if report["k"]["mismatch_count"] or report["routing"]["mismatch_count"]:
+    if anchor:
+        binary, info = build_rust(directory, anchor)
+        report["rust_editor"] = dict(**info, **replay(binary, table, EDITOR))
+    if (report["k"]["mismatch_count"] or report["routing"]["mismatch_count"]
+            or (anchor and report["rust_editor"]["mismatch_count"])):
         raise ValueError("Probe diverged from TLC. Inspect the shortest counterexample.")
     if source_identity()[1] != report["k"]["k_digest"]:
         raise ValueError("K inputs changed during replay")
@@ -217,13 +247,14 @@ def verify(directory, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--anchor", type=Path, help="Cargo tui_913_real_llm test executable")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     report = dict(schema="aster.k.tui-state.v1", scope=__doc__, target=TARGET, driver_sha256=sha(Path(__file__)),
-                  models={}, release_eligible=False, passed=False)
+                  models={}, rust_editor=None, release_eligible=False, passed=False)
     try:
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
-            verify(Path(tmp), report)
+            verify(Path(tmp), report, args.anchor)
         report["passed"] = True
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         report["error"] = str(error)

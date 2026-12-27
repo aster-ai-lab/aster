@@ -13,6 +13,9 @@ import aster_core.recurring;
 import aster_cli.persistence;
 import aster_cli.doctor;
 import .editor;
+import .recovery;
+import .confirmation;
+import aster_acp_client.policy;
 import .input;
 import .terminal;
 import .welcome;
@@ -25,6 +28,7 @@ import aster_core.capability;
 import aster_cli.permission_mode;
 import aster_cli.preferences;
 import .panels;
+import .usage;
 import .search;
 import .appearance;
 import .exchange;
@@ -34,6 +38,9 @@ import .configuration;
 import .project;
 import .roles;
 import .feedback_form;
+import .form;
+import .form_view;
+import .minimal;
 import .privacy_panel;
 import .login_panel;
 import aster_cli.dictation;
@@ -51,6 +58,7 @@ enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Re
 root struct Chat {
     transcript: Transcript = Transcript { .. },
     entries: TurnBlock[>..] = [],
+    executions: PendingCommand[>..] = [],
     queued: u8[>..] = [],
     queue_breaks: i64[>..] = [],
     queue_index: i64 = 0,
@@ -68,14 +76,19 @@ root struct Chat {
     branch_draft: u8[>..] = [],
     mode: ScreenMode = .Fullscreen,
     mouse_reporting: bool = true,
+    dragging: bool = false,
+    pointer: bool = false,
     overlay: Overlay = .Off,
     hud: Hud = Hud { .. },
     scroll: i64 = 0,
+    form: FormCard = FormCard { .. },
     permission: u8[>..] = [],
     request_id: u8[>..] = [],
+    confirmation: Confirmation = Confirmation { .. },
     choice: i64 = -1,
     note: u8[..128] = "",
     stopping: bool = false,
+    reconnects: i64 = 0,
     done: bool = false,
     new_session: bool = false,
     resume_id: u8[>..] = [],
@@ -83,6 +96,9 @@ root struct Chat {
     session_labels: u8[>..] = [],
     next_workspace: u8[>..] = [],
     session_info: bool = false,
+    usage: UsagePanel = UsagePanel { .. },
+    info_title: u8[>..] = [],
+    turns: i64 = 0,
     help: HelpPage = .Closed,
     help_scroll: i64 = 0,
     doctor_report: u8[>..] = [],
@@ -117,6 +133,7 @@ root struct Chat {
     workspace: u8[>..] = [],
     theme: Theme = .Dark,
     settings_index: i64 = 0,
+    settings: SettingsLayout = SettingsLayout { .. },
     announcements: bool = false,
     vim: bool = false,
     normal: bool = false,
@@ -128,15 +145,17 @@ root struct Chat {
 fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
        initial: const u8[:], build_id: const u8[:], resume: const u8[:] = "",
        continue_last: bool = false, no_alt_screen: bool = false, minimal: bool = false,
-       version: const u8[:] = "", posture: const u8[:] = "default", disable_web_search: bool = false,
-       fork_session: bool = false, session_id: const u8[:] = "", force_login: bool = false,
+       version: const u8[:] = "", posture: const u8[:] = "default", fullscreen: bool = false,
+       disable_web_search: bool = false, fork_session: bool = false, sandbox: const u8[:] = "",
+       session_id: const u8[:] = "", force_login: bool = false,
        tool_options: acpclient::ToolOptions = acpclient::ToolOptions { .. }) -> i32 {
     var terminal: u8[>..] = [];
     if env("TERM", terminal) && terminal[..] == "dumb" {
         write_stderr("Error: The interactive TUI requires a terminal with cursor controls. Use a supported terminal or run aster -p with a prompt.\n");
         return 1;
     }
-    var mode = if minimal { ScreenMode.Minimal } else if no_alt_screen { ScreenMode.Inline }
+    var mode = if minimal || (!fullscreen && preferences::minimal_screen()) { ScreenMode.Minimal }
+        else if no_alt_screen { ScreenMode.Inline }
         else { ScreenMode.Fullscreen };
     var current = str(directory);
     var target = str(resume);
@@ -151,7 +170,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         var client = acpclient::Client { disable_web_search: disable_web_search, tool_options: tool_options, .. };
         defer acpclient::close(client);
         let opened = acpclient::open(client, build_id, current, model, effort, true, target, first && continue_last, posture,
-            active_agent.instructions, first && fork_session, if first { session_id } else { "" });
+            active_agent.instructions, first && fork_session, sandbox, if first { session_id } else { "" });
         if !opened || !projection::interactive(client, current) {
             if previous.len > 0 && !failed {
                 target = str(previous[..]);
@@ -160,7 +179,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
                 failed = true;
                 continue;
             }
-            if !opened { write_stderr(str("Aster: ", client.error[..], "\n")); }
+            if !opened { report_startup(client, current, version); }
             else { write_stderr("Aster: Cannot open local session history\n"); }
             return 1;
         }
@@ -172,8 +191,41 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
             return 1;
         }
         defer terminal_close(screen, output);
+        var next_workspace: u8[>..] = [];
+        let ok, fresh, next_mode = visit(client, screen, output, mode, if first { initial } else { "" },
+            location, version, current, build_id, failed, next_workspace, previous, pending, active_agent, first && force_login);
+        let closed = terminal_close(screen, output);
+        if !ok || !closed {
+            if client.error.len > 0 { write_stderr(str("Aster: ", client.error[..], "\n")); }
+            else { write_stderr("Aster: terminal or session input/output failed.\n"); }
+            return 1;
+        }
+        if !fresh { return 0; }
+        previous_workspace = str(current[..]);
+        previous_agent = active_agent;
+        active_agent = default_agent();
+        target.clear();
+        if next_workspace.len > 0 { current = str(next_workspace[..]); }
+        failed = false;
+        mode = next_mode;
+        first = false;
+    }
+}
+
+// A refused session/load must leave the current transcript, draft and live
+// connection intact. Promote the new client only after the handshake succeeds.
+fn visit(first: acpclient::Client&, screen: ktui::Terminal&, output: TerminalOutput&, initial_mode: ScreenMode,
+         initial: const u8[:], location: const u8[:], version: const u8[:], directory: const u8[:],
+         build_id: const u8[:], failed: bool, next_workspace: u8[>..]&, previous: u8[>..]&, pending: u8[>..]&, active_agent: DefinitionChoice&, force_login: bool) -> bool, bool, ScreenMode {
+    var second = acpclient::Client { disable_web_search: first.disable_web_search, tool_options: first.tool_options, .. };
+    defer acpclient::close(second);
+    var alternate = false;
+    var mode = initial_mode;
+    var fresh = true;
+    var fork_notice: u8[>..] = [];
+    loop {
         var chat = Chat { mode: mode, mouse_reporting: mode != .Minimal, .. };
-        if first && force_login {
+        if fresh && force_login {
             chat.require_login = true;
             login_open(chat.login, false);
             chat.help = .Login;
@@ -181,31 +233,43 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         if active_agent.project { chat.active_agent.append("project:"); }
         chat.active_agent.append(active_agent.name[..]);
         if active_agent.action == .Use { chat.note = "Active agent changed."; }
-        if failed { chat.note = "Cannot open the selected session. Returned to your previous session."; }
-        if !failed { chat.next_draft = str(pending[..]); }
-        let ok = chat_loop(chat, client, screen, output, if first { initial } else { "" }, location, version, current);
-        let closed = terminal_close(screen, output);
-        if !ok || !closed {
-            if client.error.len > 0 { write_stderr(str("Aster: ", client.error[..], "\n")); }
-            else { write_stderr("Aster: terminal or session input/output failed.\n"); }
-            return 1;
+        if fork_notice.len > 0 {
+            chat.banner = str(fork_notice[..]);
+            chat.banner_until = clock_ns() + 3000000000;
+            fork_notice.clear();
         }
-        if !chat.new_session { return 0; }
-        previous = str(client.session[..]);
-        previous_workspace = str(current[..]);
-        previous_agent = active_agent;
-        active_agent = if chat.switch_agent { chat.definition } else { default_agent() };
-        target = str(chat.resume_id[..]);
-        pending = str(chat.next_draft[..]);
-        if target.len == 0 && chat.next_workspace.len > 0 { current = str(chat.next_workspace[..]); }
-        failed = false;
+        if fresh && failed { chat.note = "Cannot open the selected session. Returned to your previous session."; }
+        if !fresh || !failed { chat.next_draft = str(pending[..]); }
+        pending.clear();
+        let seed = if fresh { initial } else { "" };
+        let ok = if alternate {
+            chat_loop(chat, second, first, screen, output, seed, location, version, directory, build_id)
+        } else {
+            chat_loop(chat, first, second, screen, output, seed, location, version, directory, build_id)
+        };
+        if ok && chat.new_session { pending = str(chat.next_draft[..]); }
+        if !ok || chat.resume_id.len == 0 {
+            if chat.new_session {
+                previous = if alternate { str(second.session[..]) } else { str(first.session[..]) };
+                next_workspace.append(chat.next_workspace[..]);
+            }
+            return ok, chat.new_session, chat.mode;
+        }
+        active_agent = chat.definition;
+        if !chat.rewinding && chat.resume_id[..] == (if alternate { second.lineage.child[..] } else { first.lineage.child[..] }) {
+            format(fork_notice, "Session ", chat.resume_id[..], " (forked from ",
+                if alternate { second.session[..] } else { first.session[..] }, ")");
+        }
+        if alternate { acpclient::close(second); } else { acpclient::close(first); }
+        alternate = !alternate;
         mode = chat.mode;
-        first = false;
+        fresh = false;
     }
 }
 
-fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, output: TerminalOutput&,
-             initial: const u8[:], location: const u8[:], version: const u8[:], directory: const u8[:]) -> bool {
+fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
+             screen: ktui::Terminal&, output: TerminalOutput&, initial: const u8[:],
+             location: const u8[:], version: const u8[:], directory: const u8[:], build_id: const u8[:]) -> bool {
     defer signin::finish(chat.login.flow, .Cancelled);
     var speech = agent_http::Flow { .. };
     var voice_frame: u8[>..] = [];
@@ -219,32 +283,85 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
         if !edit_insert(draft, chat.next_draft) { chat.note = "Could not restore the draft"; }
         chat.next_draft.clear();
     }
+    let owner = str(client.session[..]);
+    let local = client.interactive && client.aster && owner.len > 0;
+    let recovered = local && load_unsent(directory, owner, draft, chat.queued, chat.queue_breaks);
+    if local && !recovered { chat.note = "Could not recover unsent input"; }
+    if chat.queued.len > 0 {
+        chat.queue_paused = true;
+        chat.note = "Queued messages restored. Review before sending";
+    } else if recovered && draft.text.len > 0 { chat.note = "Draft restored"; }
+    defer {
+        if recovered && chat.help != .Feedback &&
+           !save_unsent(directory, owner, draft.text, draft.cursor, chat.queued, chat.queue_breaks) {
+            write_stderr("Aster: Could not save unsent input\n");
+        }
+    }
     var line: u8[>..] = [];
     while client.replay.len > 0 {
         if acpclient::receive(client, line, 0) != 1 || !apply_update(chat, client, line, 1) { return false; }
     }
     if chat.history.len > 0 { chat.history.append("\n\n"); }
+    var show_welcome = mode == .Minimal && chat.history.len == 0 && initial.len == 0;
     var has_initial = initial.len > 0;
     var redraw = true;
     let start = clock_ns();
     var rendered = -1;
     var title: u8[..96] = "aster";
-    while !chat.done {
+    while !chat.done || chat.resume_id.len > 0 {
+        if chat.resume_id.len > 0 {
+            if !terminal_close(screen, output) { return false; }
+            if !chat.switch_agent { chat.definition = default_agent(); }
+            let ready = acpclient::open(other, build_id, directory, "", "", true, chat.resume_id, false, client.mode, chat.definition.instructions) &&
+                projection::interactive(other, directory);
+            if !terminal_open(screen, output, chat.mode) { return false; }
+            if ready { return true; }
+            acpclient::close(other);
+            chat.done = false;
+            chat.new_session = false;
+            chat.resume_id.clear();
+            chat.switch_agent = false;
+            chat.next_draft.clear();
+            chat.search = Search { .. };
+            chat.banner = str("Couldn't load session. Returned to your previous session.");
+            chat.banner_until = clock_ns() + 3000000000;
+            redraw = true;
+        }
+        if terminal_continued(output) {
+            if !terminal_repaint(screen, mode, chat.mouse_reporting, true) { return false; }
+            redraw = true;
+        }
         // Bound the amount of ACP work between input polls, including during streaming.
         for _ in 32 {
             let status = acpclient::receive(client, line, 0);
-            if status < 0 { return false; }
+            if status < 0 {
+                if !restore_session(chat, client, build_id, directory) { return false; }
+                redraw = true;
+                break;
+            }
             if status == 0 { break; }
             if chat.overlay == .Log { hud_event(chat.hud, "ACP"); }
-            if !apply_update(chat, client, line, status) { return false; }
+            let composer = draft.text.len == 0 && chat.next_draft.len == 0 && chat.help != .Feedback;
+            if !apply_update(chat, client, line, status, composer) { return false; }
+            if status == acpclient::PROMPT_FAILED && composer && chat.next_draft.len > 0 {
+                if !edit_insert(draft, chat.next_draft) { return false; }
+                chat.next_draft.clear();
+            }
             redraw = true;
-            if status == 3 || chat.done { break; }
+            if status == 3 || status == acpclient::FORM_REQUEST || chat.done { break; }
+        }
+        // A completed fork still has a session to load. Only the switch at
+        // the start of this loop can hand an open client back to visit().
+        if chat.done { continue; }
+        if chat.search.refresh && client.sessions_request == 0 {
+            if !acpclient::request_sessions(client, directory, chat.search.query) { return false; }
+            chat.search.refresh = false;
         }
         if chat.done { break; }
         if has_initial && !chat.require_login {
             has_initial = false;
             if !submit(chat, client, initial) { return false; }
-            if chat.done { break; }
+            if chat.done { continue; }
         }
         if chat.selection_changed {
             chat.selection_changed = false;
@@ -259,7 +376,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             let next = str(queue_text(chat, 0));
             if !submit(chat, client, next) { return false; }
             queue_remove(chat, 0);
-            if chat.done { break; }
+            if chat.done { continue; }
         }
         let completing = !client.active && client.interactive && client.aster && client.paired &&
             chat.help == .Closed && starts_with(draft.text, "/workflow ") &&
@@ -271,9 +388,15 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.external = .Closed;
             let program = program_name(kind);
             if !terminal_close(screen, output) { return false; }
+            var scratch: u8[>..] = [];
+            defer { if scratch.len > 0 { os::remove_dir_all(scratch); } }
             chat.note = if kind == .Definition { edit_definition(chat.definition, program) }
                 else if kind == .Configuration { edit_configuration(chat.workspace, program) }
-                else { run_program(kind, program, chat.history, draft) };
+                else { run_program(kind, program, chat.history, draft, scratch) };
+            if is_cancelled() {
+                if last_signal() != 2 { return true; }
+                reset_cancel();
+            }
             if !terminal_open(screen, output, chat.mode) { return false; }
             redraw = true;
         }
@@ -310,6 +433,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.banner.clear();
             redraw = true;
         }
+        if chat.request_id.len > 0 && confirmation_tick(chat.confirmation, now) { redraw = true; }
         if chat.help == .Login && login_progress(chat.login) { redraw = true; }
         if chat.help == .Voice && voice::advance(chat.dictation, speech, voice_frame) {
             if chat.dictation.phase == .Insert {
@@ -326,12 +450,25 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
         let tick = (now - start) * 12 / 1000000000;
         let animation = (now - start) * 30 / 1000000000;
         if redraw || (animate && tick != rendered) {
+            if mode == .Minimal {
+                let active_rows = if chat.form.fields.len > 0 { min(20, chat.form.fields.len + 11) }
+                    else if chat.request_id.len > 0 { min(16, client.options.len + 6) }
+                    else if chat.help != .Closed || chat.search.kind != .Off { 12 }
+                    else if draft.recall >= 0 { 8 }
+                    else if client.active { 7 } else { 3 };
+                if !screen.set_viewport_height(active_rows) { return false; }
+                if show_welcome && screen.last_known_size.width >= 8 {
+                    if !minimal_welcome(screen, version, directory, model_caption(client)) { return false; }
+                    show_welcome = false;
+                }
+            }
             if chat.mode == .Minimal && chat.expand {
                 if !commit_history(screen, chat.collapsed) { return false; }
                 chat.expand = false;
             }
             if chat.mode == .Minimal && !client.active && chat.committed < chat.history.len {
-                let minimal_text = minimal_block(chat.history[chat.committed..], chat.collapsed);
+                let rows = minimal_commit(chat.entries, chat.history, chat.committed, screen.last_known_size.width);
+                let minimal_text = minimal_block(rows, chat.collapsed);
                 if !commit_history(screen, minimal_text) { return false; }
                 chat.committed = chat.history.len;
             }
@@ -343,6 +480,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 title = next_title[..];
             }
             chat.transcript.stop_y = -1;
+            chat.transcript.targets = TurnTargets { .. };
+            chat.picker.count = 0;
             if chat.mode == .Fullscreen && !term::write("\x1b[?2026h") { return false; }
             let finding = chat.search.kind == .Find || chat.search.browsing;
             chat.transcript.match_start = -1;
@@ -356,9 +495,19 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 }
             }
             let caption = model_caption(client);
-            let drawn = screen.draw() { frame =>
+            let drawn = terminal_draw(screen) { frame =>
                 if chat.mode != .Minimal { frame.buffer.set_style(frame.area(), ktui::style().bg(base_color())); }
-                if !finding && chat.search.kind != .Off && chat.request_id.len == 0 {
+                if chat.form.fields.len > 0 {
+                    let start_y = render_form(frame, chat.form, chat.permission);
+                    let top = frame.area().y as i64;
+                    let width = frame.area().width as i64;
+                    if start_y >= top + 6 && width >= 20 && chat.mode == .Fullscreen {
+                        frame.buffer.set_stringn(1, top, location, width - 2, gray(200));
+                        render_turn_status(frame.buffer, chat.transcript, width, start_y - 2, now, animation, chat.stopping);
+                        render_transcript(frame.buffer, chat.transcript, chat.entries, chat.history, chat.scroll, width,
+                            frame.area().height as i64, top + 2, start_y - 2);
+                    }
+                } else if !finding && chat.search.kind != .Off && chat.request_id.len == 0 {
                     let browse = chat.search.kind == .Resume || chat.search.kind == .Dashboard;
                     render_search(frame, chat.search, if browse { chat.session_labels[..] } else { chat.history[..] });
                 } else if chat.help == .Feedback && chat.request_id.len == 0 {
@@ -368,8 +517,14 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 } else if chat.help != .Closed && chat.request_id.len == 0 {
                     render_help(frame, chat, client.available_commands, version);
                 } else if chat.session_info && chat.request_id.len == 0 {
-                    let info = str("Session Info\n\n", session_details(client, directory, version)[..], "\n\nEsc close");
-                    frame.render_widget(ktui::paragraph(info).with_wrap(), frame.area());
+                    var info: u8[>..] = [];
+                    if chat.info_title.len > 0 { format(info, "  Title: ", chat.info_title[..], "\n"); }
+                    info.append(session_details(client, directory, version));
+                    format(info, "\n  Mode: ", posture::label(client.mode), "\n  Turn: ", chat.turns);
+                    if chat.transcript.capacity > 0 {
+                        format(info, "\n  Context: ", chat.transcript.used, " / ", chat.transcript.capacity, " tokens");
+                    }
+                    render_usage(frame, chat.usage, info, chat.context_report, chat.transcript.tokens);
                 } else if welcome && frame.area().height >= 12 && frame.area().width >= 12 {
                     render_welcome(frame, location, version, caption, draft, tick,
                         chat.transcript.compact, chat.transcript.multiline);
@@ -383,6 +538,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                     let y = render_turn(frame, chat.transcript, chat.entries, chat.history, chat.scroll, location,
                         caption, draft, suggestion, client.active, chat.stopping, note, animation, rows);
                     render_queue(frame, chat, y, rows);
+                } else if mode == .Minimal && chat.request_id.len == 0 && draft.recall < 0 {
+                    minimal_input(frame, caption, draft, chat.note, client.active, chat.stopping, chat.history[chat.committed..]);
                 } else { render_chat(frame, chat, client, draft); }
                 if (finding || chat.search.kind == .Off) && chat.help == .Closed && !chat.session_info && chat.request_id.len == 0 {
                     if finding { render_find(frame, chat.search); }
@@ -454,7 +611,19 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                     if k.key.kind == ktui::KeyEventKind.Release { continue; }
                     if !handle_key(chat, client, draft, k.key) { return false; }
                 },
+                FocusLost => {
+                    chat.usage.anchor = -1;
+                    chat.usage.drag = -1;
+                    chat.dragging = false;
+                    if chat.pointer && !term::write("\x1b]22;default\x07") { return false; }
+                    chat.pointer = false;
+                    continue;
+                },
                 Resize changed => {
+                    chat.usage.anchor = -1;
+                    chat.usage.drag = -1;
+                    chat.dragging = false;
+                    if !terminal_repaint(screen, mode, chat.mouse_reporting, false) { return false; }
                     if !redraw || window.resize > 0 { window.resize = clock_ns() + 16000000; }
                     height = changed.height;
                     redraw = true;
@@ -466,6 +635,49 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 },
                 Mouse m => {
                     if !chat.mouse_reporting { continue; }
+                    let x = m.x as i64;
+                    let y = m.y as i64;
+                    if chat.form.fields.len > 0 {
+                        if m.kind == ktui::MouseEventKind.Down && m.button != ktui::MouseButton.Left { continue; }
+                        let action = form_mouse(chat.form, m.kind, x, y);
+                        if !finish_form(chat, client, action) { return false; }
+                        redraw = true;
+                        continue;
+                    }
+                    if chat.session_info && chat.request_id.len == 0 {
+                        if m.kind != ktui::MouseEventKind.Moved {
+                            chat.session_info = usage_mouse(chat.usage, m.kind, x, y, chat.note);
+                            redraw = true;
+                        }
+                        continue;
+                    }
+                    if chat.help == .Settings && chat.request_id.len == 0 {
+                        if m.kind != ktui::MouseEventKind.Moved {
+                            settings_mouse(chat, m.kind, x, y);
+                            redraw = true;
+                        }
+                        continue;
+                    }
+                    let targets = chat.transcript.targets;
+                    let stop = client.active && !chat.stopping && y == chat.transcript.stop_y &&
+                        x >= chat.transcript.stop_x && x < chat.transcript.stop_x + 6;
+                    let choice = y >= chat.picker.y && y < chat.picker.y + chat.picker.count;
+                    let mode = hit(targets.mode, x, y);
+                    let commands = hit(targets.commands, x, y);
+                    let shortcuts = hit(targets.shortcuts, x, y);
+                    let context = hit(targets.context, x, y);
+                    let follow = hit(targets.follow, x, y);
+                    let track = targets.gutter >= 0 && x >= targets.gutter && y >= targets.track_top && y < targets.track_end;
+                    let down = m.kind == ktui::MouseEventKind.Down && m.button == ktui::MouseButton.Left;
+                    if m.kind == ktui::MouseEventKind.Up { chat.dragging = false; continue; }
+                    if m.kind == ktui::MouseEventKind.Moved || down {
+                        let pointer = stop || choice || mode || commands || shortcuts || context || follow || track;
+                        if chat.pointer != pointer {
+                            if !term::write(if pointer { "\x1b]22;pointer\x07" } else { "\x1b]22;default\x07" }) { return false; }
+                            chat.pointer = pointer;
+                        }
+                        if m.kind == ktui::MouseEventKind.Moved { continue; }
+                    }
                     if chat.search.kind != .Off {
                         if m.kind == ktui::MouseEventKind.ScrollUp { chat.search.selected = max(0, chat.search.selected - 1); }
                         else if m.kind == ktui::MouseEventKind.ScrollDown {
@@ -474,11 +686,25 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                     } else if chat.help != .Closed {
                         if m.kind == ktui::MouseEventKind.ScrollUp { chat.help_scroll = max(0, chat.help_scroll - 3); }
                         else if m.kind == ktui::MouseEventKind.ScrollDown { chat.help_scroll += 3; }
+                    } else if down && choice {
+                        chat.picker.row = chat.picker.first + y - chat.picker.y;
+                        picker_key(chat.picker, client, draft, ktui::KeyEvent { code: ktui::KeyCode.Tab, .. });
+                    } else if down && mode {
+                        if !mode_switch(chat, client, posture::cycle(posture::resolve(), client.mode)) { return false; }
+                    } else if down && (commands || shortcuts) {
+                        chat.help = if commands { HelpPage.Commands } else { HelpPage.Shortcuts };
+                        chat.help_scroll = 0;
+                    } else if down && context {
+                        if !submit(chat, client, "/context") { return false; }
+                    } else if down && follow {
+                        chat.scroll = 0;
+                        chat.transcript.drag_to = -1;
+                    } else if (down && track) || (chat.dragging && m.kind == ktui::MouseEventKind.Drag) {
+                        chat.dragging = true;
+                        chat.transcript.drag_to = if y >= targets.track_end - 2 { targets.track_end } else { y };
                     } else if m.kind == ktui::MouseEventKind.ScrollUp { chat.scroll += 3; }
                     else if m.kind == ktui::MouseEventKind.ScrollDown { chat.scroll = max(0, chat.scroll - 3); }
-                    else if m.kind == ktui::MouseEventKind.Down && m.button == ktui::MouseButton.Left &&
-                        client.active && !chat.stopping && m.y == chat.transcript.stop_y &&
-                        m.x >= chat.transcript.stop_x && m.x < chat.transcript.stop_x + 6 {
+                    else if down && stop {
                         if !acpclient::cancel(client) { return false; }
                         chat.stopping = true;
                     }
@@ -499,7 +725,7 @@ fn flush_keys(chat: Chat&, client: acpclient::Client&, draft: Editor&, keys: ktu
     if keys.len == 0 { return true; }
     // An unframed text burst in a permission prompt is not a digit shortcut.
     if chat.help == .Confirm && keys.len > 1 { keys.clear(); return true; }
-    if chat.request_id.len > 0 && keys.len > 1 {
+    if chat.request_id.len > 0 && !client.form_pending && keys.len > 1 {
         for key in keys {
             if permission_number(key, client.options.len) >= 0 {
                 keys.clear();
@@ -548,6 +774,14 @@ fn commit_history(screen: ktui::Terminal&, history: const u8[:]) -> bool {
     return true;
 }
 
+fn open_usage(chat: Chat&, client: const acpclient::Client&, tab: i64) {
+    chat.session_info = true;
+    chat.usage = UsagePanel { tab: tab, .. };
+    chat.info_title.clear();
+    if client.paired { chat.info_title = stored_title(chat.workspace, client.session); }
+    if chat.info_title.len == 0 { chat.info_title = automatic_title(chat.entries, chat.history, ""); }
+}
+
 fn session_details(client: const acpclient::Client&, directory: const u8[:], version: const u8[:]) -> u8[>..] {
     return str("  Shell version: ", version, "\n  Session ID: ", client.session[..],
                "\n  Working directory: ", directory, "\n  Model: ", acpclient::display_model(client));
@@ -588,6 +822,15 @@ fn model_switch(chat: Chat&, client: acpclient::Client&, name: const u8[:], args
     return acpclient::change_model(client, model, level);
 }
 
+// Setting requests have independent ACP IDs. They apply to the next turn
+// even if the final text arrived before the current turn's response.
+fn active_control(input: const u8[:]) -> bool {
+    return input == "/queue" || input == "/context" || input == "/yolo" || input == "/auto" ||
+        input == "/plan" || input == "/export" || starts_with(input, "/export ") ||
+        starts_with(input, "/model ") || starts_with(input, "/m ") || starts_with(input, "/effort ") ||
+        starts_with(input, "/btw ");
+}
+
 fn exit_command(input: const u8[:]) -> bool {
     return input == "/exit" || input == "/quit";
 }
@@ -601,6 +844,7 @@ fn display_command(chat: Chat&, input: const u8[:]) -> bool {
     if input == "/prefs" || input == "/settings" || input == "/preferences" {
         chat.help = .Settings;
         chat.settings_index = 0;
+        chat.settings = SettingsLayout { minimal: preferences::minimal_screen(), .. };
     } else if input == "/login" || input == "/logout" {
         login_open(chat.login, input == "/logout");
         chat.help = .Login;
@@ -742,6 +986,7 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             return true;
         }
         if input == "/share" {
+            if !localcmd::SHARING_ENABLED { chat.note = localcmd::SHARING_DISABLED; return true; }
             if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
                !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
                 chat.note = "Sharing requires an idle paired session";
@@ -796,8 +1041,10 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
                 return true;
             }
             chat.context_report = str("Loading context usage…");
-            chat.help = .Context;
-            chat.help_scroll = 0;
+            if chat.mode == .Minimal {
+                chat.help = .Context;
+                chat.help_scroll = 0;
+            } else { open_usage(chat, client, 0); }
             return true;
         }
         if input == "/help" { chat.help = .Commands; chat.help_scroll = 0; return true; }
@@ -809,7 +1056,13 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             return true;
         }
         if input == "/minimal" { chat.mode = .Minimal; return true; }
-        if input == "/session-info" { chat.session_info = true; return true; }
+        if input == "/session-info" {
+            open_usage(chat, client, 2);
+            if client.paired && client.aster && client.interactive && chat.mode != .Minimal {
+                return acpclient::request_context(client);
+            }
+            return true;
+        }
         if input == "/fullscreen" || input == "/full" { chat.mode = .Fullscreen; return true; }
         var end = first + 1;
         while end < input.len && !is_space(input[end]) {
@@ -883,7 +1136,8 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
                 let arg = trim(input[end..]);
                 let flag, tail, _ = split_once(arg, ' ');
                 if starts_with(flag, "--") && flag != "--no-worktree" {
-                    chat.note = "Use /fork [--no-worktree] [directive] in the current workspace";
+                    chat.note = if flag == "--worktree" { "Current backend supports /fork in the same workspace; use --no-worktree" }
+                        else { "Use /fork [--no-worktree] [directive] in the current workspace" };
                     return true;
                 }
                 let directive = if flag == "--no-worktree" { trim(tail) } else { arg };
@@ -927,7 +1181,13 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         if aligned && (name == "cd" || name == "dashboard" || name == "agents-dashboard" || name == "sessions" ||
                        name == "resume" || name == "rename" || name == "title") {
             let arg = trim(input[end..]);
-            if !client.aster || !client.paired || !client.interactive || client.session.len == 0 {
+            if name == "resume" && !client.paired && client.aster && client.interactive && client.session.len > 0 {
+                chat.search = Search { kind: .Resume, remote: true, refresh: true, .. };
+                if arg.len > 0 && !search_insert(chat.search, arg) {
+                    chat.search = Search { .. };
+                    chat.note = "Invalid session filter";
+                }
+            } else if !client.aster || !client.paired || !client.interactive || client.session.len == 0 {
                 chat.note = "This command requires a paired interactive session";
             } else if name == "cd" {
                 if arg.len == 0 {
@@ -970,7 +1230,11 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             } else {
                 let text = conversation(chat.entries, chat.history);
                 if text.len == 0 { chat.note = "No conversation to export"; }
-                else { chat.note = save_text(text, arg, chat.workspace); }
+                else if arg.len == 0 { chat.note = save_text(text, arg, chat.workspace); }
+                else {
+                    chat.banner = export_text(text, arg, chat.workspace);
+                    chat.banner_until = clock_ns() + 3000000000;
+                }
             }
             return true;
         }
@@ -1023,6 +1287,7 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         client.action_request = client.request;
         client.action = action;
     }
+    chat.reconnects = 0;
     start_turn(chat.transcript);
     if action == .Remember { append_prompt(chat, "/remember", false); }
     else { append_prompt(chat, text, true); }
@@ -1079,7 +1344,7 @@ fn on_off(enabled: bool) -> const u8[:] {
     return if enabled { "On" } else { "Off" };
 }
 
-fn render_settings(frame: ktui::Frame&, chat: const Chat&) {
+fn render_settings(frame: ktui::Frame&, chat: Chat&) {
     if chat.help == .Theme {
         let themes: const u8[:][3] = ["Dark", "Light", "High contrast"];
         render_options(frame, "Color theme", themes, chat.settings_index);
@@ -1093,16 +1358,62 @@ fn render_settings(frame: ktui::Frame&, chat: const Chat&) {
     let mouse = str("Mouse reporting   ", on_off(chat.mouse_reporting));
     let vim = str("Vim mode          ", on_off(chat.vim));
     let news = str("Announcements     ", on_off(chat.announcements));
-    let rows: const u8[:][9] = [theme[..], multiline[..], compact[..], stamp[..], timeline[..], mouse[..],
-        vim[..], news[..], PRIVACY_TITLE];
-    render_options(frame, "Session settings", rows, chat.settings_index);
+    let screen = if chat.settings.minimal { "Minimal" } else { "Fullscreen" };
+    let area = frame.area();
+    let top = area.y as i64;
+    let h = area.height as i64;
+    let w = area.width as i64;
+    chat.settings = SettingsLayout { minimal: chat.settings.minimal, compact: w < 36 || h < 12, .. };
+    if h < 5 || w < 10 { frame.render_widget("F2/Esc", area); return; }
+    if chat.settings.compact {
+        let names: const u8[:][10] = ["Color theme", "Multiline", "Compact mode", "Timestamps", "Timeline",
+            "Mouse reporting", "Vim mode", "Announcements", "Default screen mode", PRIVACY_TITLE];
+        let values: const u8[:][10] = [theme_name(theme_index(chat.theme)), on_off(chat.transcript.multiline),
+            on_off(chat.transcript.compact), on_off(chat.transcript.timestamps), on_off(chat.transcript.timeline),
+            on_off(chat.mouse_reporting), on_off(chat.vim), on_off(chat.announcements), screen, "Enter to manage"];
+        let index = if chat.settings_index == 9 { 9 } else { setting_at(chat.settings, chat.settings_index) };
+        frame.buffer.set_stringn(1, top, "Settings", w - 2, gray(245).bold());
+        let nav = top + 1;
+        chat.settings.prev = usage_button(frame.buffer, 1, nav, w, "↑", chat.settings_index > 0);
+        chat.settings.next = usage_button(frame.buffer, w - 3, nav, w, "↓", chat.settings_index < 9);
+        frame.buffer.set_stringn(4, nav, str(chat.settings_index + 1, " of 10"), w - 7, gray(170));
+        frame.buffer.set_stringn(1, top + 2, names[index], w - 2, gray(245).bold());
+        frame.buffer.set_stringn(1, top + 3, values[index], w - 2, gray(210));
+        chat.settings.top = top + 2;
+        chat.settings.count = 2;
+    } else {
+        let startup = str("Default screen mode  ", screen);
+        let rows: const u8[:][10] = [theme[..], multiline[..], compact[..], stamp[..], timeline[..], mouse[..],
+            vim[..], news[..], startup[..], PRIVACY_TITLE];
+        render_options(frame, "Session settings", rows, chat.settings_index);
+        chat.settings.top = top + 1;
+        chat.settings.count = rows.len;
+    }
+    let foot = top + h - 1;
+    chat.settings.close = usage_button(frame.buffer, 0, foot, w, "F2/Esc close", false);
+    frame.buffer.set_stringn(12, foot, "  Enter apply   ↑↓ select", w - 12, gray(172));
+}
+
+fn settings_mouse(chat: Chat&, kind: ktui::MouseEventKind, x: i64, y: i64) {
+    let down = kind == ktui::MouseEventKind.Down;
+    if down && hit(chat.settings.close, x, y) { chat.help = .Closed; }
+    else if kind == ktui::MouseEventKind.ScrollUp || (down && hit(chat.settings.prev, x, y)) {
+        chat.settings_index = max(0, chat.settings_index - 1);
+    } else if kind == ktui::MouseEventKind.ScrollDown || (down && hit(chat.settings.next, x, y)) {
+        chat.settings_index = min(9, chat.settings_index + 1);
+    } else if down && y >= chat.settings.top && y < chat.settings.top + chat.settings.count {
+        if !chat.settings.compact { chat.settings_index = y - chat.settings.top; }
+        settings_key(chat, ktui::KeyEvent { code: ktui::KeyCode.Enter, .. });
+    }
 }
 
 fn settings_key(chat: Chat&, key: ktui::KeyEvent) {
     let code = key.code;
     let theme = chat.help == .Theme;
-    let last: i64 = if theme { 2 } else { 8 };
-    if code == ktui::KeyCode.Esc || (key.modifiers == ktui::CONTROL && code.is_char('c')) {
+    let last: i64 = if theme { 2 } else { 9 };
+    let action = if chat.settings_index == 9 { 9 } else { setting_at(chat.settings, chat.settings_index) };
+    let close = ktui::KeyCode.F { number: 2 };
+    if code == close || code == ktui::KeyCode.Esc || (key.modifiers == ktui::CONTROL && code.is_char('c')) {
         chat.help = .Closed;
     } else if code == ktui::KeyCode.Up { chat.settings_index = max(0, chat.settings_index - 1); }
     else if code == ktui::KeyCode.Down { chat.settings_index = min(last, chat.settings_index + 1); }
@@ -1112,12 +1423,17 @@ fn settings_key(chat: Chat&, key: ktui::KeyEvent) {
         if theme {
             apply_theme(chat, chat.settings_index);
             chat.help = .Closed;
-        } else if chat.settings_index == 0 { apply_theme(chat, (theme_index(chat.theme) + 1) % 3); }
-        else if chat.settings_index == 8 { display_command(chat, "/privacy"); }
-        else if chat.settings_index == 7 { chat.announcements = !chat.announcements; }
-        else {
+        } else if action == 0 { apply_theme(chat, (theme_index(chat.theme) + 1) % 3); }
+        else if action == 7 { chat.announcements = !chat.announcements; }
+        else if action == 9 { display_command(chat, "/privacy"); }
+        else if action == 8 {
+            if preferences::save_screen(!chat.settings.minimal) {
+                chat.settings.minimal = !chat.settings.minimal;
+                chat.note = "✓ Restart to apply";
+            } else { chat.note = "Couldn't save default screen mode"; }
+        } else {
             let keys: const u8[:][6] = ["/multiline", "/compact-mode", "/timestamps", "/timeline", "/toggle-mouse-reporting", "/vim-mode"];
-            display_command(chat, keys[chat.settings_index - 1]);
+            display_command(chat, keys[action - 1]);
         }
     }
 }
@@ -1231,12 +1547,52 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     frame.buffer.set_stringn(0, y + h - 1, hint, w, gray(200));
 }
 
-fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], status: i32) -> bool {
+fn restore_session(chat: Chat&, client: acpclient::Client&, build_id: const u8[:], directory: const u8[:]) -> bool {
+    if chat.reconnects >= 3 ||
+       !acpclient::reconnect(client, build_id, directory, chat.definition.instructions, chat.stopping, chat.reconnects) { return false; }
+    chat.reconnects++;
+    chat.stopping = false;
+    chat.executions.clear();
+    close_form(chat.form);
+    chat.permission.clear();
+    chat.request_id.clear();
+    chat.choice = -1;
+    if chat.interjection.len > 0 {
+        chat.queue_index = min(chat.interjection_index, queue_count(chat));
+        let text = str(chat.interjection[..]);
+        queue_splice(chat, chat.queue_index, false, text);
+        chat.interjection.clear();
+        chat.queue_paused = true;
+    }
+    if client.unresolved {
+        chat.queue_paused = chat.queued.len > 0;
+        let at = chat.history.len;
+        chat.history.append("\nInterrupted turn stopped before an unresolved tool boundary. Use /recover to draft a workspace review in a new session, or /reconcile after verifying the workspace to unlock and continue in this session. This session keeps the unconfirmed effects.");
+        message_block(chat.transcript, chat.entries, .Outcome, at + 1, chat.history.len);
+        chat.history.append("\n\n");
+    }
+    if client.active { start_turn(chat.transcript); }
+    else { chat.transcript.started = 0; }
+    let message = if client.active { "Connection restored. Resuming interrupted work..." }
+        else { "Session restored. In-progress tools and terminals were lost." };
+    if chat.mode == .Minimal { chat.note = message; }
+    else {
+        chat.banner = str(message);
+        chat.banner_until = clock_ns() + 3000000000;
+    }
+    return true;
+}
+
+fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], status: i32, composer_empty: bool = false) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let packet, err = json::parse(line, nodes, decoded);
     if err.len > 0 { return false; }
     let params = json::member(packet, "params");
+    if status == acpclient::SESSION_LIST {
+        catalog_rows(chat.search, chat.session_rows, chat.session_labels, packet, client.session);
+        return true;
+    }
     if status >= acpclient::MODE_CHANGED && status <= acpclient::MODEL_REJECTED {
         chat.banner_until = clock_ns() + 2300000000;
         if status == acpclient::MODE_CHANGED || status == acpclient::MODE_REJECTED {
@@ -1250,7 +1606,15 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
                 append_prompt(chat, plan, true);
             }
         } else {
-            chat.selection_changed = status == acpclient::MODEL_CHANGED;
+            chat.selection_changed = status == acpclient::MODEL_CHANGED && client.switched;
+            if chat.selection_changed {
+                let at = chat.history.len;
+                let label = if client.label_bytes > 0 { client.model_name[..client.label_bytes] } else { client.current_model[..] };
+                format(chat.history, "Switched to ", label);
+                if client.effort.len > 0 { format(chat.history, " (", client.effort[..], " effort)"); }
+                message_block(chat.transcript, chat.entries, .Outcome, at, chat.history.len);
+                chat.history.append("\n\n");
+            }
             chat.banner = if status == acpclient::MODEL_CHANGED { str("✓ Default model: ", acpclient::display_model(client)) }
                 else { str("Couldn't switch model") };
         }
@@ -1300,6 +1664,14 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         return true;
     }
     if status == 7 {
+        let info = json::member(json::member(json::member(packet, "result"), "result"), "context");
+        let used = value::number(info, "used", -1);
+        let total = value::number(info, "total", -1);
+        if used >= 0 && total > 0 && total <= 1000000000 && used <= 1000000000 {
+            chat.transcript.used = used;
+            chat.transcript.capacity = total;
+            chat.turns = max(0, value::number(info, "turnCount"));
+        }
         chat.context_report = context_text(packet);
         return true;
     }
@@ -1317,22 +1689,39 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
             chat.note = "Send failed   ↑ edit follow-up";
         }
         chat.interjection.clear();
+    } else if status == acpclient::FORM_REQUEST {
+        chat.permission.clear();
+        chat.request_id.clear();
+        if !open_form(chat.form, chat.permission, params) {
+            close_form(chat.form);
+            chat.permission.clear();
+            return acpclient::reply_form(client, client.permission_id, "");
+        }
+        chat.request_id = str(client.permission_id[..]);
+        chat.confirmation = begin_confirmation(params, true, clock_ns());
     } else if status == 3 {
+        close_form(chat.form);
+        chat.confirmation = begin_confirmation(params, false, clock_ns());
         chat.request_id = str(client.permission_id[..]);
         chat.choice = -1;
         chat.scroll = 0;
         chat.permission = str("Permission requested: ", client.permission_title[..], "\n\n");
         value::write(chat.permission, json::member(json::member(params, "toolCall"), "rawInput"));
     } else if status == 2 || status == 6 || status == acpclient::PROMPT_FAILED {
+        close_form(chat.form);
         chat.request_id.clear();
         chat.permission.clear();
+        let may_offer = composer_empty && !chat.stopping && chat.queued.len == 0 && chat.interjection.len == 0;
         chat.stopping = false;
+        chat.executions.clear();
         let detail = value::text(json::member(packet, "error"), "data");
         let reason = if status == 6 && acpclient::memory_list_failure(json::member(packet, "error")) { "Memory list failed. Check the memory store and try again." }
             else if status == 6 { detail }
             else if status == acpclient::PROMPT_FAILED { turn_failure(json::member(packet, "error")) }
             else { value::text(json::member(packet, "result"), "stopReason") };
-        if reason != "end_turn" {
+        let completed = reason == "end_turn";
+        if completed { chat.reconnects = 0; }
+        if !completed {
             if chat.queued.len > 0 && !chat.queue_paused {
                 chat.queue_paused = true;
                 if chat.queue_mode != .Editing {
@@ -1341,19 +1730,43 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
                 }
             }
             let at = chat.history.len;
-            format(chat.history, "\n[", reason, "]");
+            let data = json::member(json::member(packet, "error"), "data");
+            let gate = value::text(data, "message");
+            if status == acpclient::PROMPT_FAILED && value::text(data, "error_kind") == "completion_gate" &&
+               value::text(data, "code") == "completion_gate" && starts_with(gate, "completion gate: ") {
+                chat.history.append("\nTurn failed: ");
+                append_display_text(chat.history, gate);
+            } else if status == acpclient::PROMPT_FAILED {
+                format(chat.history, "\n", reason);
+                if may_offer && detail == "run.tool_refusal_cycle: duplicate_tool_call" {
+                    chat.history.append(" 按回车换个方法继续，也可以编辑下方指令。");
+                    chat.next_draft = str("继续原任务，沿用已确认的结果，换一种方法推进。跳过已读到末尾的内容，不要重复已完成的操作。");
+                }
+            }
+            else { format(chat.history, "\n[", reason, "]"); }
             message_block(chat.transcript, chat.entries, .Outcome, at + 1, chat.history.len);
         }
         let meta = json::member(json::member(packet, "result"), "_meta");
         let usage = json::member(meta, "usage");
-        if reason == "end_turn" && chat.transcript.started > 0 && value::number(usage, "modelCalls", 1) > 0 {
+        if completed && chat.transcript.started > 0 && value::number(usage, "modelCalls", 1) > 0 {
             chat.entries.push(TurnBlock { role: .Outcome, start: 0, end: 0,
                 elapsed: clock_ns() - chat.transcript.started, .. });
+            if client.paired && client.aster && client.interactive && !acpclient::request_context(client) { return false; }
         }
         chat.transcript.started = 0;
         if chat.transcript.phase == .Planning { chat.transcript.phase = .Thinking; }
-        if reason == "end_turn" && chat.queued.len == 0 && !acpclient::suggest(client) { return false; }
+        if completed && chat.queued.len == 0 && !acpclient::suggest(client) { return false; }
         chat.history.append("\n\n");
+    } else if value::text(packet, "method") == "_aster/turn/outcome" {
+        if !client.active || client.kind != .Prompt || client.session.len == 0 || json::member(packet, "id") ||
+           value::text(params, "sessionId") != client.session[..] { return true; }
+        if json::member(params, "promptId") && value::text(params, "promptId") != client.prompt_id[..] { return true; }
+        let line = turn_outcome(json::member(params, "outcome"));
+        if line.len > 0 {
+            let at = chat.history.len;
+            format(chat.history, "\n", line[..]);
+            message_block(chat.transcript, chat.entries, .Outcome, at + 1, chat.history.len);
+        }
     } else if value::text(packet, "method") == "_aster/goal/setup_activity" {
         if !client.active || client.kind != .Prompt || client.session.len == 0 ||
             value::text(params, "sessionId") != client.session[..] || json::member(packet, "id") { return true; }
@@ -1397,6 +1810,33 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         }
     } else if value::text(packet, "method") == "session/update" {
         let update = json::member(params, "update");
+        let expired = json::member(json::member(params, "_meta"), "aster/confirmationTimedOut");
+        let call_id = value::text(expired, "toolCallId");
+        if expired && tuipolicy::confirmation_expiry(client.active && client.kind == .Prompt,
+            client.session.len > 0 && value::text(params, "sessionId") == client.session[..],
+            chat.request_id.len > 0 && chat.request_id[..] == client.permission_id[..], call_id.len > 0,
+            call_id == chat.confirmation.call[..]) {
+            let at = chat.history.len;
+            let notice = trim(value::text(expired, "message"));
+            chat.history.push('\n');
+            if notice.len > 0 { append_display_text(chat.history, notice); }
+            else {
+                let name = value::text(expired, "toolName");
+                let seconds = value::number(expired, "timeoutSecs", -1);
+                chat.history.append("Confirmation for \x60");
+                append_display_text(chat.history, if name.len > 0 { name } else { call_id });
+                chat.history.append("\x60 timed out");
+                if seconds >= 0 { format(chat.history, " after ", seconds, "s"); }
+                chat.history.append(" without a response. Send a message to continue or retry.");
+            }
+            message_block(chat.transcript, chat.entries, .Outcome, at + 1, chat.history.len);
+            chat.history.push('\n');
+            acpclient::clear_permission(client);
+            close_form(chat.form);
+            chat.permission.clear();
+            chat.request_id.clear();
+            chat.choice = -1;
+        }
         let kind = value::text(update, "sessionUpdate");
         if kind == "plan" {
             chat.plan = plan_text(update);
@@ -1409,13 +1849,17 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
             chat.history.append(value::text(json::member(update, "content"), "text"));
             message_block(chat.transcript, chat.entries, .Assistant, at, chat.history.len);
         } else if kind == "tool_call" {
+            if open_command(chat, update) { return true; }
             let at = chat.history.len;
             format(chat.history, "\n", value::text(update, "title"), "\n");
             message_block(chat.transcript, chat.entries, .Tool, at + 1, chat.history.len - 1);
         } else if kind == "tool_call_update" && value::text(update, "status").len > 0 {
+            if update_command(chat, update) { return true; }
             let at = chat.history.len;
-            format(chat.history, "[", value::text(update, "status"), "]\n");
-            message_block(chat.transcript, chat.entries, .Tool, at, chat.history.len - 1);
+            format(chat.history, "[", value::text(update, "status"), "]");
+            append_tool_content(chat.history, json::member(update, "content"));
+            message_block(chat.transcript, chat.entries, .Tool, at, chat.history.len);
+            chat.history.push('\n');
         } else if kind == "usage_update" {
             let meta = json::member(update, "_meta");
             chat.transcript.tokens = max(chat.transcript.tokens, value::number(meta, "sessionTotalTokens"));
@@ -1424,11 +1868,95 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
     return true;
 }
 
+fn open_command(chat: Chat&, update: json::Node?) -> bool {
+    if value::text(update, "kind") != "execute" { return false; }
+    let id = value::text(update, "toolCallId");
+    let command = value::text(json::member(update, "rawInput"), "command");
+    var pending = PendingCommand { index: chat.entries.len, .. };
+    if command.len == 0 || id.len == 0 || id.len > pending.id.cap { return false; }
+    for item in chat.executions { if item.id[..] == id { return false; } }
+    pending.id.append(id);
+    let start = chat.history.len + 1;
+    chat.history.append("\n◆ Run ");
+    append_display_text(chat.history, command);
+    message_block(chat.transcript, chat.entries, .Tool, start, chat.history.len);
+    chat.entries[pending.index].command = .Running;
+    chat.executions.push(pending);
+    chat.history.push('\n');
+    return true;
+}
+
+fn update_command(chat: Chat&, update: json::Node?) -> bool {
+    let id = value::text(update, "toolCallId");
+    var at = 0;
+    while at < chat.executions.len && chat.executions[at].id[..] != id { at++; }
+    if at == chat.executions.len { return false; }
+    let status = value::text(update, "status");
+    let done = status == "completed" || status == "failed";
+    let index = chat.executions[at].index;
+    var item = chat.entries[index];
+    var content: u8[>..] = [];
+    append_tool_content(content, json::member(update, "content"));
+    if content.len > 0 {
+        // Stream updates carry deltas. A terminal update supplies the entire
+        // projection and supersedes the live tail for this call only.
+        let contiguous = item.output_end > 0 && item.output_end == chat.history.len;
+        if done && contiguous && item.output_start >= chat.committed {
+            while chat.history.len > item.output_start { chat.history.pop(); }
+        }
+        if done || !contiguous { item.output_start = chat.history.len; }
+        chat.history.append(content[1..]);
+        item.output_end = chat.history.len;
+    }
+    if done {
+        item.command = if status == "completed" { CommandState.Done } else { CommandState.Failed };
+        chat.executions[at] = chat.executions[chat.executions.len - 1];
+        chat.executions.pop();
+        chat.history.push('\n');
+    }
+    chat.entries[index] = item;
+    return true;
+}
+
+// ACP content is the user-facing projection. Never render rawOutput or
+// interpret terminal control strings embedded in a returned file or tool log.
+fn append_tool_content(history: u8[>..]&, parts: json::Node?) {
+    guard parts else { return; }
+    json::each(parts) { part =>
+        let content = json::member(part, "content");
+        if value::text(part, "type") == "content" && value::text(content, "type") == "text" {
+            let text = value::text(content, "text");
+            if text.len > 0 { history.push('\n'); }
+            append_display_text(history, text);
+        }
+    }
+}
+
+fn append_display_text(history: u8[>..]&, text: const u8[:]) {
+    var i = 0;
+    var width = 0;
+    var cp: u32 = 0;
+    while i < text.len {
+        if !unicode::decode_rune(text, i, cp, width) { break; }
+        if cp == 9 { history.append("  "); }
+        else if cp == 10 || !ktui::is_control(cp) { history.append(text[i..i + width]); }
+        i += width;
+    }
+}
+
 fn turn_failure(error: json::Node?) -> const u8[:] {
     let detail = json::member(error, "data");
     let kind = value::text(detail, "error_kind");
+    let code, _ = json::as_string(detail);
+    if code == "run.tool_refusal_cycle: duplicate_tool_call" { return "重复操作没有带来新进展，任务已暂停。已保留当前会话。"; }
+    if starts_with(code, "run.tool_state_cycle:") || kind == "run.tool_state_cycle" {
+        return "任务暂时无法继续\n操作后没有新的进展。请补充新的信息，或换一种方法继续。";
+    }
+    if starts_with(code, "run.tool_refusal_cycle:") || kind == "run.tool_refusal_cycle" {
+        return "任务暂时无法继续\n工具未能执行。请检查访问权限或补充所需信息，再换一种方法继续。";
+    }
     if kind == "completion_gate" { return "Turn failed: workspace changes remain unverified."; }
-    if kind == "prior_verification_pending" { return "Previous workspace changes await verification."; }
+    if kind == "prior_verification_pending" { return "Previous workspace changes still await verification"; }
     if kind == "provider_request_rejected" { return "Request failed: the model provider rejected the request."; }
     if kind == "provider_unavailable" { return "Request failed: the model provider is unavailable."; }
     return "Request failed. Check the model configuration and connection, then try again.";
@@ -1591,7 +2119,11 @@ fn ready_followup(chat: const Chat&) -> bool {
 }
 
 fn filter_rows(chat: Chat&) {
-    if chat.search.kind == .Dashboard || chat.search.kind == .Resume {
+    if chat.search.remote {
+        chat.search.refresh = true;
+        chat.search.hits.clear();
+        chat.search.selected = 0;
+    } else if chat.search.kind == .Dashboard || chat.search.kind == .Resume {
         refresh_sessions(chat.search, chat.session_rows, chat.session_labels);
     } else { refresh_search(chat.search, chat.prompts, chat.entries, chat.history); }
 }
@@ -1600,6 +2132,8 @@ fn handle_paste(chat: Chat&, draft: Editor&, text: const u8[:]) {
     chat.picker = PickerState { .. };
     chat.banner.clear();
     chat.note.clear();
+    if chat.form.fields.len > 0 { form_paste(chat.form, text); return; }
+    if text.len > 4194304 { chat.note = "Paste discarded. Limit: 4 MiB per paste."; return; }
     if chat.request_id.len == 0 && chat.help == .Feedback && !chat.report.browsing {
         if text.len > feedback::MAX_TEXT - draft.text.len || !edit_insert(draft, text) { chat.note = "Paste rejected"; }
         return;
@@ -1724,12 +2258,32 @@ fn vim_key(chat: Chat&, draft: Editor&, key: ktui::KeyEvent) -> bool {
     return true;
 }
 
+fn finish_form(chat: Chat&, client: acpclient::Client&, action: FormAction) -> bool {
+    if action == .Keep { return true; }
+    var reply: u8[>..] = [];
+    if action == .Accept {
+        if !form_submission(chat.form, chat.permission, reply) { return true; }
+    } else if action == .Decline { reply.append("""{"outcome":"decline"}"""); }
+    else { reply.append("""{"outcome":"cancel"}"""); }
+    if !acpclient::reply_form(client, chat.request_id, reply) { return false; }
+    chat.request_id.clear();
+    close_form(chat.form);
+    chat.permission.clear();
+    return true;
+}
+
 fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui::KeyEvent) -> bool {
     let code = key.code;
     let ctrl = (key.modifiers & ktui::CONTROL) != 0;
     let pressed = key.kind == ktui::KeyEventKind.Press;
     chat.note.clear();
     chat.banner.clear();
+    if chat.form.fields.len > 0 {
+        if chat.form.parked && code == ktui::KeyCode.Up { chat.scroll++; return true; }
+        if chat.form.parked && code == ktui::KeyCode.Down { chat.scroll = max(0, chat.scroll - 1); return true; }
+        let action = form_key(chat.form, key);
+        return finish_form(chat, client, action);
+    }
     if chat.request_id.len == 0 {
         if chat.search.kind != .Off || chat.search.browsing {
             if pressed && (code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) ||
@@ -1783,7 +2337,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             return true;
         }
         if chat.session_info {
-            if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
+            chat.session_info = usage_key(chat.usage, key, client.session, chat.note);
             return true;
         }
         if chat.help == .Feedback {
@@ -1919,6 +2473,10 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             }
         }
         if chat.help == .Voice { voice_key(chat.dictation, key); return true; }
+        if pressed && ctrl && chat.help == .Closed && !chat.session_info && chat.queue_mode == .Composer {
+            if code.is_char('o') { return submit(chat, client, "/transcript"); }
+            if code.is_char('g') { return submit(chat, client, "/edit-prompt"); }
+        }
         if chat.help == .Closed && !chat.session_info && voice_shortcut(key) {
             return submit(chat, client, "/voice");
         }
@@ -1947,7 +2505,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             else if code == ktui::KeyCode.PageDown { chat.help_scroll += 5; }
             return true;
         }
-        if pressed && key.modifiers == ktui::CONTROL && !client.active &&
+        if pressed && key.modifiers == ktui::CONTROL &&
             draft.recall < 0 && chat.queue_mode == .Composer && (code.is_char('p') || code.is_char('x')) {
             chat.help = if code.is_char('p') { HelpPage.Commands } else { HelpPage.Shortcuts };
             chat.help_scroll = 0;
@@ -2021,21 +2579,25 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 draft.text.clear();
                 draft.cursor = 0;
             }
-        } else if client.active && !ctrl && chat.queue_mode == .Composer &&
-            (trim(draft.text[..]) == "/queue" || trim(draft.text[..]) == "/context" ||
-             starts_with(trim(draft.text[..]), "/btw ")) {
+        } else if client.active && !ctrl && chat.queue_mode == .Composer && active_control(trim(draft.text[..])) {
             if !submit(chat, client, draft.text) { return false; }
             draft.text.clear();
             draft.cursor = 0;
         } else if client.active && !ctrl && chat.queue_mode == .Composer && exit_command(trim(draft.text[..])) {
             // The last text can reach the screen before ACP finishes the turn.
+            draft.text.clear();
+            draft.cursor = 0;
             chat.done = true;
         } else if client.active {
             let editing = chat.queue_mode == .Editing;
             let force = !editing && trim(draft.text[..]).len == 0 && ready_followup(chat);
             let index = if chat.queue_mode == .Composer { 0 } else { chat.queue_index };
             let message = if force { queue_text(chat, index) } else { draft.text[..] };
-            if chat.stopping || chat.mode != .Fullscreen || starts_with(trim(message), "/") {
+            let cmd = trim(message);
+            let slash = starts_with(cmd, "/");
+            let query = slash && !ctrl && !force && !editing && chat.queue_mode == .Composer &&
+                message == cmd && agent_request(client.available_commands, cmd[1..], "").len > 0;
+            if chat.stopping || chat.mode != .Fullscreen || (slash && !query) {
                 chat.note = "Wait for the current turn or press Ctrl+c to cancel";
             } else if chat.interjection.len > 0 { chat.note = "Waiting for delivery"; }
             else if trim(message).len > 0 {
@@ -2101,6 +2663,11 @@ fn render_chat(frame: ktui::Frame&, chat: Chat&, client: const acpclient::Client
     let pending = chat.request_id.len > 0;
     var options: u8[>..] = [];
     if pending {
+        let badge = confirmation_badge(chat.confirmation);
+        if badge.len > 0 {
+            let urgent = chat.confirmation.seconds > 0 && chat.confirmation.displayed <= 60;
+            frame.buffer.set_stringn(max(0, w - badge.len), top, badge, w, if urgent { gray(245).bold() } else { gray(156) });
+        }
         for option, i in client.options {
             format(options, if chat.choice == i { "› " } else { "  " }, i + 1, ". ", option.name[..], "\n");
         }
