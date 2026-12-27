@@ -94,6 +94,7 @@ import .retirement;
 import .worktree_db;
 import .reclaimed;
 import .worktree_gc;
+import .worktree_admin;
 import .structured;
 import .pre_analysis;
 import .session_title;

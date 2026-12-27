@@ -18,6 +18,7 @@ thread_fn worktree_command(slot: i64, id: u8[], operation: u8[], raw: u8[]) {
             status = 0;
         } else if operation == "list" { status = registry::list(params, result); }
         else if operation == "gc" { status = worktree_gc::collect(params, result); }
+        else { status = worktree_admin::run(operation, params, result); }
     }
     agent::post(agent::Event { kind: agent::WORKTREE_RESULT, owner: slot, key: id[..],
         data: if status == registry::FAILED { "" } else { result[..] }, turns: status, .. });
@@ -30,7 +31,7 @@ fn worktrees(server: Server&, id: const u8[:], operation: const u8[:], params: j
             "; create the worktree with system Git, then start Aster with \x60aster --cwd <path>\x60"));
         return;
     }
-    if operation != "list" && operation != "gc" && operation != "db/path" {
+    if operation != "list" && operation != "gc" && operation != "db/path" && !worktree_admin::handles(operation) {
         failure(id, -32601, "Method not found", str("aster/git/worktree/", operation));
         return;
     }

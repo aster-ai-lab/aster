@@ -140,6 +140,24 @@ fn parameters(params: json::Node?, options: Options&) -> bool {
     return true;
 }
 
+fn linked_source(name: const u8[:], source: u8[>..]&, registration: u8[>..]&) -> bool {
+    let marker = config::join_path(name, ".git");
+    if stat_kind(marker, false) != 1 { return false; }
+    var common: u8[>..] = [];
+    var actual: u8[>..] = [];
+    if !reclaimed::git(name, "rev-parse\0--path-format=absolute\0--git-common-dir", common) ||
+        !realpath(trim_end(common[..]), actual) || path::base(actual) != ".git" || path::dir(actual) == name { return false; }
+    var location: u8[>..] = [];
+    if !reclaimed::git(name, "rev-parse\0--absolute-git-dir", location) || !realpath(trim_end(location[..]), registration) ||
+        !starts_with(registration[..], str(actual[..], "/worktrees/")[..]) { return false; }
+    var target: u8[>..] = [];
+    var owner: u8[>..] = [];
+    if !store::read_bounded(config::join_path(registration, "gitdir"), 4096, target) ||
+        !realpath(trim_end(target[..]), owner) || owner[..] != marker[..] { return false; }
+    source.append(path::dir(actual));
+    return true;
+}
+
 // A clean linked worktree can be removed only by the source repository
 // that registered it. Never recursively unlink the path from a DB row.
 fn judge(name: const u8[:], source: const u8[:], mounts: const u8[:], detail: u8[>..]&, registration: u8[>..]&) -> const u8[:] {
@@ -159,20 +177,11 @@ fn judge(name: const u8[:], source: const u8[:], mounts: const u8[:], detail: u8
         return if reclaimed::duplicated(name, source, mounts) { "copy" } else { "only-copy" };
     }
     if stat_kind(marker, false) != 1 { return "check-failed"; }
-    var common: u8[>..] = [];
-    var actual: u8[>..] = [];
+    var verified: u8[>..] = [];
+    if !linked_source(name, verified, registration) || verified[..] != source { return "check-failed"; }
     var status: u8[>..] = [];
     var files: u8[>..] = [];
     var unique: u8[>..] = [];
-    if !reclaimed::git(name, "rev-parse\0--path-format=absolute\0--git-common-dir", common) ||
-        !realpath(trim_end(common[..]), actual) || actual[..] != config::join_path(source, ".git")[..] { return "check-failed"; }
-    var location: u8[>..] = [];
-    if !reclaimed::git(name, "rev-parse\0--absolute-git-dir", location) || !realpath(trim_end(location[..]), registration) ||
-        !starts_with(registration[..], str(actual[..], "/worktrees/")[..]) { return "check-failed"; }
-    var target: u8[>..] = [];
-    var owner: u8[>..] = [];
-    if !store::read_bounded(config::join_path(registration, "gitdir"), 4096, target) ||
-        !realpath(trim_end(target[..]), owner) || owner[..] != marker[..] { return "check-failed"; }
     if !reclaimed::git(name, "--no-optional-locks\0status\0--porcelain=v1\0-z\0--ignored\0--untracked-files=all\0--ignore-submodules=none", status) { return "check-failed"; }
     if status.len > 0 { return reclaimed::content(name, status, detail); }
     if !reclaimed::git(name, "ls-files\0-v\0-z", files) { return "check-failed"; }

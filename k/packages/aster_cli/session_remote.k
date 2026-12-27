@@ -1,6 +1,6 @@
 // SessionRegistryClient search. Only host-side shell settings may select the
 // registry and its credentials. Never reuse a model endpoint or model API key.
-namespace registry;
+namespace session_registry;
 import std;
 import os;
 import .host_service;

@@ -22,7 +22,7 @@ struct Option {
     kind: u8[..16] = "",
 }
 
-enum Request { Initialize, Catalog, Models, Create, Load, Prompt }
+enum Request { Initialize, Catalog, Models, Create, Load, Prompt, Extension }
 
 const MODE_CHANGED = 20;
 const MODE_REJECTED = 21;
@@ -37,6 +37,7 @@ root struct Client {
     session: u8[..256] = "",
     error: u8[..256] = "",
     error_code: i64 = 0,
+    extension: u8[>..] = [],
     request: i64 = 0,
     last_control: i64 = 0,
     memory_list_request: i64 = 0,
@@ -473,13 +474,18 @@ fn send(client: Client&, message: const u8[:]) -> bool {
 }
 
 fn handshake(client: Client&, kind: Request, method: const u8[:], params: const u8[:]) -> bool {
+    if kind == .Extension {
+        client.extension.clear();
+        client.error.clear();
+        client.error_code = 0;
+    }
     let id = max(client.request, client.last_control) + 1;
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params, "}");
     if !send(client, message) { return false; }
     client.request = id;
     client.kind = kind;
     client.active = true;
-    let deadline = clock_ns() + 30000000000;
+    let deadline = clock_ns() + (if kind == .Extension { 120000000000 } else { 30000000000 });
     var line: u8[>..] = [];
     while clock_ns() < deadline {
         let status = receive(client, line, 100);
@@ -739,6 +745,32 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
     if !tuipolicy::current_reply(client.active, client.request, id) || (error && result) {
         fail(client, "Unexpected ACP response");
         return -1;
+    }
+    // One-shot extension replies carry an inner result/error envelope.
+    // Consume it only after the normal id and JSON-RPC checks above.
+    if client.kind == .Extension {
+        client.active = false;
+        client.extension.clear();
+        if error {
+            client.error_code = value::number(error, "code");
+            if !value::fields(error, " code message data ") || client.error_code == 0 || value::text(error, "message").len == 0 {
+                fail(client, "Invalid ACP error response");
+                return -1;
+            }
+            let detail, present = json::as_string(json::member(error, "data"));
+            if present && detail.len <= 16384 && client.paired { json::format_string(client.extension, detail); }
+            // A correlated request failure leaves the stream usable for a batch.
+            client.error = "ACP request failed";
+            return -1;
+        }
+        let inner = json::member(result, "result");
+        if !value::fields(result, " result error ") || !inner || !json::member(result, "error") ||
+           value::encode(json::member(result, "error"))[..] != "null" {
+            fail(client, "ACP response missing result field");
+            return -1;
+        }
+        value::write(client.extension, inner);
+        return 2;
     }
     let listing = id > 0 && id == client.memory_list_request;
     let action = if id > 0 && id == client.action_request { client.action } else { SessionAction.None };

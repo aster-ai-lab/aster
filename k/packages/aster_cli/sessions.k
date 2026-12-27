@@ -408,7 +408,7 @@ fn find_hits(db: u64, raw: const u8[:], limit: i64, out: u8[>..]&) -> bool {
             if hits.len == 0 && any[..] != all[..] && !select_rows(db, any, limit, false, out, hits) { return false; }
         }
     }
-    let remote = registry::search(db, raw, limit, hits, out);
+    let remote = session_registry::search(db, raw, limit, hits, out);
     format(out, "\nTotal: ", hits.len + remote, "\n");
     return true;
 }
@@ -477,7 +477,7 @@ fn select_rows(db: u64, query: const u8[:], limit: i64, by_id: bool, out: u8[>..
         key.append(id[..]);
         hits.push(key);
         format(out, id[..], " (score: ", score[..], ")  ");
-        if !registry::stamp(out, stamp) { return false; }
+        if !session_registry::stamp(out, stamp) { return false; }
         format(out, "\n  ", if trim(title[..]).len == 0 { "(untitled)" } else { title[..] }, "\n  ", snippet[..], "\n");
         if out.len > 16777216 { return false; }
     }

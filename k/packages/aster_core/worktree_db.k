@@ -189,6 +189,10 @@ fn list(params: json::Node?, out: u8[>..]&) -> i64 {
             if !valid_kind(filter) { format(out, "unknown worktree type: ", literal); return INVALID; }
         }
     }
+    return read_rows(value::flag(params, "includeAll"), filter, repo, out);
+}
+
+fn read_rows(include_all: bool, filter: const u8[:], repo: json::Node?, out: u8[>..]&) -> i64 {
     let home = store::product_home();
     let network = shared(home);
     let file = path(home, network);
@@ -198,7 +202,7 @@ fn list(params: json::Node?, out: u8[>..]&) -> i64 {
         let reader = sqlite::connect(file, false);
         if reader == 0 { return FAILED; }
         defer sqlite::close_v2(reader);
-        if rows(reader, value::flag(params, "includeAll"), filter, repo, out) { return 0; }
+        if rows(reader, include_all, filter, repo, out) { return 0; }
         // The Darwin SQLite VFS can return CANTOPEN on the first read
         // after a peer checkpoints WAL and unlinks the -shm and -wal files.
         // Retry only that case with normal locks and SQL writes disabled.
@@ -208,6 +212,6 @@ fn list(params: json::Node?, out: u8[>..]&) -> i64 {
     if db == 0 { return FAILED; }
     defer sqlite::close_v2(db);
     if (network && !truncate_journal(db)) || !sqlite::execute(db, "PRAGMA query_only=ON") { return FAILED; }
-    if !rows(db, value::flag(params, "includeAll"), filter, repo, out) { return FAILED; }
+    if !rows(db, include_all, filter, repo, out) { return FAILED; }
     return 0;
 }
