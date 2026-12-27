@@ -132,6 +132,16 @@ class Login(SignInService, unittest.TestCase):
         self.assertTrue(url.startswith(self.issuer + "/authorize?"), url)
         return proc, url, parse_qs(urlsplit(url).query, strict_parsing=True)
 
+    def test_force_login_needs_an_interactive_terminal(self):
+        for options in ([], ["-p", "never send"]):
+            out, err = self.cli("--force-login", *options, status=1)
+            self.assertIn(b"--force-login", err)
+            self.assertEqual(out, b"")
+        for flag in ("--force-login", "--oauth"):
+            self.cli(flag, flag, status=2)
+        self.assertFalse(self.store.exists())
+        self.assertEqual(self.calls, [])
+
     def test_agent_reauth_precedes_stdio_and_preserves_the_protocol_stream(self):
         self.replies.extend([(200, self.token), (200, self.user)])
         process = self.enterContext(subprocess.Popen(

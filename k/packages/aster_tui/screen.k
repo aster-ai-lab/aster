@@ -100,6 +100,7 @@ root struct Chat {
     report: Report = Report { .. },
     dictation: voice::State = voice::State { .. },
     login: LoginPanel = LoginPanel { .. },
+    require_login: bool = false,
     retention: privacy::Preference = privacy::Preference { .. },
     operation_text: u8[>..] = [],
     share_revision: u8[>..] = [],
@@ -128,7 +129,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
        initial: const u8[:], build_id: const u8[:], resume: const u8[:] = "",
        continue_last: bool = false, no_alt_screen: bool = false, minimal: bool = false,
        version: const u8[:] = "", posture: const u8[:] = "default", disable_web_search: bool = false,
-       fork_session: bool = false, session_id: const u8[:] = "") -> i32 {
+       fork_session: bool = false, session_id: const u8[:] = "", force_login: bool = false) -> i32 {
     var terminal: u8[>..] = [];
     if env("TERM", terminal) && terminal[..] == "dumb" {
         write_stderr("Error: The interactive TUI requires a terminal with cursor controls. Use a supported terminal or run aster -p with a prompt.\n");
@@ -171,6 +172,11 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         }
         defer terminal_close(screen, output);
         var chat = Chat { mode: mode, mouse_reporting: mode != .Minimal, .. };
+        if first && force_login {
+            chat.require_login = true;
+            login_open(chat.login, false);
+            chat.help = .Login;
+        }
         if active_agent.project { chat.active_agent.append("project:"); }
         chat.active_agent.append(active_agent.name[..]);
         if active_agent.action == .Use { chat.note = "Active agent changed."; }
@@ -234,7 +240,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             if status == 3 || chat.done { break; }
         }
         if chat.done { break; }
-        if has_initial {
+        if has_initial && !chat.require_login {
             has_initial = false;
             if !submit(chat, client, initial) { return false; }
             if chat.done { break; }
@@ -1916,7 +1922,12 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             return submit(chat, client, "/voice");
         }
         if chat.help == .Login {
-            if login_key(chat.login, key) { chat.help = .Closed; }
+            let signed_in = chat.login.flow.status == .SignedIn;
+            if login_key(chat.login, key) {
+                if chat.require_login && !signed_in { chat.done = true; }
+                chat.require_login = false;
+                chat.help = .Closed;
+            }
             return true;
         }
         if chat.help == .Privacy {

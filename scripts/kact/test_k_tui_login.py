@@ -8,6 +8,10 @@ from urllib.parse import parse_qs, urlsplit
 from test_k_cli_login import SignInService
 from test_k_tui_host import HostPanel
 
+if os.name == "posix":
+    from k_bombadil_slash import LEAVE
+    from k_tui_screen import Screen
+
 
 @unittest.skipUnless(os.name == "posix" and os.environ.get("ASTER_K_PAIR"), "requires paired K terminal")
 class Login(SignInService, HostPanel):
@@ -17,6 +21,38 @@ class Login(SignInService, HostPanel):
 
     def close_panel(self):
         self.view.observe("\x1b", "Type a message")
+
+    def forced_login(self, *options):
+        self.view = Screen(self.term.master, 40, 135)
+        self.view.pending = self.term.start(model="Aster sign-in", options=("--force-login", *options))
+        self.view.observe("", "Aster sign-in", "Open a browser", "Use a device code")
+
+    def test_force_login_even_with_an_account_and_cancel_without_submitting(self):
+        self.replies.extend([(200, self.device), (200, self.token), (200, self.user)])
+        self.forced_login("--oauth")
+        self.view.observe("d", "Enter code TEST-1234")
+        self.view.observe("", "Signed in to Aster.")
+        self.view.observe("\r", "Type a message")
+        self.stop()
+        prior = self.read_store()
+        self.assertIn(self.scope, prior)
+        self.forced_login("do not send this when cancelled")
+        self.term.turn(b"\x1b", LEAVE)
+        self.assertEqual(self.term.proc.wait(timeout=10), 0)
+        self.term.close()
+        self.assertEqual(self.read_store(), prior)
+        self.assertEqual([call[:2] for call in self.calls], [
+            ("GET", "/id/.well-known/openid-configuration"), ("POST", "/id/device"),
+            ("POST", "/id/token"), ("GET", "/api/user")])
+
+    def test_initial_command_waits_for_authorization(self):
+        self.replies.extend([(200, self.device), (200, self.token), (200, self.user)])
+        self.forced_login("/help")
+        self.view.observe("d", "Enter code TEST-1234")
+        self.view.observe("", "Signed in to Aster.")
+        self.view.observe("\r", "Commands", "/session-info")
+        self.close_panel()
+        self.stop()
 
     def test_device_login_privacy_after_restart_and_confirmed_scoped_logout(self):
         self.replies.extend([(200, self.device), (200, self.token), (200, self.user), (200, self.user)])

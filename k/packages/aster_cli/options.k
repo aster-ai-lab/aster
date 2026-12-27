@@ -21,6 +21,7 @@ root struct Options {
     continue_last: bool = false,
     plan: bool = false,
     trust: bool = false,
+    force_login: bool = false,
     disable_web_search: bool = false,
     fork_session: bool = false,
     session_id: u8[>..] = [],
@@ -50,6 +51,7 @@ fn parse(options: Options&) -> i32 {
     var global = Global { .. };
     var no_update = false;
     var no_leader = false;
+    var oauth = false;
     var no_plan = false;
 
     var selected: const u8[:] = "";
@@ -148,6 +150,17 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--no-leader" {
             if no_leader { return conflict(token, token); }
             no_leader = true;
+            continue;
+        }
+        if token[..] == "--force-login" {
+            if options.force_login { return conflict(token, token); }
+            options.force_login = true;
+            continue;
+        }
+        // Browser OAuth is the welcome screen's default login method.
+        if token[..] == "--oauth" {
+            if oauth { return conflict(token, token); }
+            oauth = true;
             continue;
         }
         if token[..] == "--trust" || token[..] == "--trust-folder" {

@@ -243,9 +243,9 @@ class Terminal:
             elif self.proc.poll() is not None:
                 raise AssertionError(f"unexpected terminal exit {self.proc.returncode}: {data[-300:]!r}")
 
-    def start(self, resume="", *, model="mock/gpt"):
+    def start(self, resume="", *, model="mock/gpt", options=()):
         before = self.sessions()
-        argv = [self.pair / "aster", "--fullscreen"]
+        argv = [self.pair / "aster", "--fullscreen", *options]
         if resume:
             argv.extend(["--resume", resume])
         self.proc = subprocess.Popen(argv, cwd=self.work, env=self.env, start_new_session=True,
