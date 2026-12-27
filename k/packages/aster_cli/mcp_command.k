@@ -45,7 +45,7 @@ fn run(start: i32, help: bool) -> i32 {
         index++;
         if !literal {
             if word[..] == "--" { literal = true; continue; }
-            if word[..] == "--help" || word[..] == "-h" { return show_help(args.action[..]); }
+            if word[..] == "--help" || word[..] == "-h" { return show_help(args.action[..], word[..] == "--help"); }
             if word[..] == "help" && args.action.len == 0 { usage = true; continue; }
             let status = cli::global_option(global, word, index, "aster mcp [OPTIONS] <COMMAND>", true);
             if status >= 0 {
@@ -101,7 +101,7 @@ fn run(start: i32, help: bool) -> i32 {
         else { return cli::invalid(word); }
     }
     if usage { return show_help(args.action[..]); }
-    if args.action.len == 0 { show_help(""); return 2; }
+    if args.action.len == 0 { return show_help("", false, true); }
     if args.name.len == 0 && args.action[..] != "list" && args.action[..] != "doctor" { return cli::missing("<NAME>"); }
     if legacy_args && args.legacy[..] != "--command" { return cli::missing("--command"); }
     var section: u8[>..] = [];

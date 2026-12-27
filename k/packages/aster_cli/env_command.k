@@ -2,6 +2,7 @@
 // Values in env.acl are data, never expressions to evaluate against this process.
 namespace envcommand;
 import std;
+import .command_help;
 import os;
 import path;
 import json;
@@ -147,25 +148,8 @@ fn reject(message: const u8[:]) -> bool {
 }
 
 fn help(action: const u8[:], missing: bool = false) -> i32 {
-    var text: u8[>..] = [];
-    if action.len == 0 {
-        text.append("Show or edit environment variables in \x60.aster/env.acl\x60\n\nUsage: aster env [OPTIONS] <COMMAND>\n\nCommands:\n");
-        text.append("  show   Show merged tools and vars from env.acl layers\n  set    Set a project env var in \x60.aster/env.acl\x60\n");
-        text.append("  unset  Remove a project env var from env.acl\n  help   Print this message or the help of the given subcommand(s)\n");
-    } else if action == "show" {
-        text.append("Show merged tools and vars from env.acl layers\n\nUsage: aster env show [OPTIONS]\n");
-    } else if action == "set" {
-        text.append("Set a project env var in \x60.aster/env.acl\x60\n\nUsage: aster env set [OPTIONS] <ASSIGNMENT>\n\nArguments:\n  <ASSIGNMENT>  \x60NAME=value\x60\n");
-    } else if action == "unset" {
-        text.append("Remove a project env var from env.acl\n\nUsage: aster env unset [OPTIONS] <NAME>\n\nArguments:\n  <NAME>  \n");
-    } else { return invalid(str("unrecognized subcommand '", action, "'"), "aster env [OPTIONS] <COMMAND>"); }
-    text.append("\nOptions:\n");
-    if action == "set" || action == "unset" { text.append("      --global\n"); }
-    if action.len > 0 { text.append("      --json\n"); }
-    text.append("  -h, --help  Print help\n");
-    if missing { write_stderr(text); return 2; }
-    write_stdout(text);
-    return 0;
+    if action.len == 0 { return clihelp::path("env", false, missing); }
+    return clihelp::path(str("env ", action));
 }
 
 fn ancestors(doc: Declarations&, project: const u8[:]) -> bool {

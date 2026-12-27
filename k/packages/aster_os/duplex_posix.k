@@ -143,3 +143,43 @@ fn stdin_chunk(dst: u8[:]) -> i64 {
         if got >= 0 || err == 0 || ffi::load_i32(err) != 4 { return got; }
     }
 }
+
+extern fn write_descriptor(fd: i32, bytes: const u8&, size: i64) -> i64 = "write";
+extern fn signals_empty(mask: u64&) -> i32 = "sigemptyset";
+extern fn signals_add(mask: u64&, number: i32) -> i32 = "sigaddset";
+extern fn signals_set(how: i32, mask: const u64&, old: u64&) -> i32 = "pthread_sigmask";
+
+// Only noninteractive commands use this, after spawning the ACP child.
+// Mask SIGPIPE in the writer so EPIPE can cancel the turn and reap the child.
+fn prepare_output() -> bool {
+    install_cancel_handlers();
+    var system: u8[>..] = [];
+    var mask: u64[16] = [0; 16];
+    var previous: u64[16] = [0; 16];
+    return host_os(system) && signals_empty(mask[0]) == 0 && signals_add(mask[0], 13) == 0 &&
+        signals_set(if system[..] == "darwin" { 1 } else { 0 }, mask[0], previous[0]) == 0;
+}
+
+// A closed downstream reader (-1) ends a turn successfully. Poll between
+// writes of at most POSIX's minimum PIPE_BUF to keep SIGINT observable even
+// when the reader is open and has stopped draining its pipe.
+fn write_stream(bytes: const u8[:]) -> i32 {
+    let err = volume::errno_ptr();
+    var pos = 0;
+    while pos < bytes.len {
+        if is_cancelled() { return 130; }
+        var item = WaitFd { fd: 1, events: 4, .. };
+        let ready = wait_ready(item, 1, 40);
+        if ready == 0 { continue; }
+        if ready > 0 {
+            let n = write_descriptor(1, bytes[pos], min(512, bytes.len - pos));
+            if n > 0 { pos += n; continue; }
+            if n == 0 { return 1; }
+        }
+        if err == 0 { return 1; }
+        let code = ffi::load_i32(err);
+        if code == 32 { return -1; }
+        if code != 4 && code != 11 && code != 35 { return 1; }
+    }
+    return 0;
+}

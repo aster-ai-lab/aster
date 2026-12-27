@@ -45,6 +45,7 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         write_stderr(str("Error: ", client.error[..], "\n"));
         return 1;
     }
+    if !duplex::prepare_output() { return 1; }
     var journal = projection::Journal { .. };
     defer { if journal.lock != 0 { filelock::release(journal.lock); } }
     if !projection::begin(journal, client, turn.directory, blocks) {
@@ -57,6 +58,10 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
     }
     var line: u8[>..] = [];
     loop {
+        if is_cancelled() {
+            acpclient::cancel(client);
+            return 130;
+        }
         let status = acpclient::receive(client, line, 100);
         if status == 0 { continue; }
         if status < 0 {
@@ -76,7 +81,7 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
                 write_stderr("Error: Cannot save local session metadata\n");
                 return 1;
             }
-            return finish(turn, options.output, client, result);
+            return output_code(finish(turn, options.output, client, result));
         }
         if value::text(packet, "method") != "session/update" { continue; }
         let params = json::member(packet, "params");
@@ -87,18 +92,18 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         }
         let update = json::member(params, "update");
         let kind = value::text(update, "sessionUpdate");
+        var written: i32 = 0;
         if kind == "available_commands_update" {
-            announce(turn, options.output, client, json::member(update, "availableCommands"));
+            written = announce(turn, options.output, client, json::member(update, "availableCommands"));
         } else if kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
             let text = value::text(json::member(update, "content"), "text");
             let thought = kind == "agent_thought_chunk";
             if text.len == 0 { continue; }
             if options.output == .Plain {
-                if !thought { write_stdout(text); flush_stdout(); }
+                if !thought { written = duplex::write_stream(text); }
             } else if options.output == .Stream {
                 let label = if thought { "thinking" } else { "text" };
-                print("{\"type\":\"", label, "\",\"data\":", value::quoted(text)[..], "}");
-                flush_stdout();
+                written = duplex::write_stream(str("{\"type\":\"", label, "\",\"data\":", value::quoted(text)[..], "}\n"));
             } else {
                 if text.len > 67108864 - turn.text.len - turn.thinking.len {
                     acpclient::cancel(client);
@@ -109,7 +114,16 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
                 else { turn.text.append(text); }
             }
         }
+        if written != 0 {
+            acpclient::cancel(client);
+            return output_code(written);
+        }
     }
+}
+
+fn output_code(status: i32) -> i32 {
+    if status == 1 { write_stderr("Error: Cannot write to stdout\n"); }
+    return max(0, status);
 }
 
 fn read_prompt(options: const Options&, raw: u8[>..]&, nodes: json::Node[>..]&,
@@ -182,8 +196,8 @@ fn identifier() -> u8[>..] {
     return id;
 }
 
-fn announce(turn: const Turn&, output: Output, client: const acpclient::Client&, commands: json::Node?) {
-    if output != .Messages && output != .Stream { return; }
+fn announce(turn: const Turn&, output: Output, client: const acpclient::Client&, commands: json::Node?) -> i32 {
+    if output != .Messages && output != .Stream { return 0; }
     var names = str("[");
     if commands {
         json::each(commands) { entry =>
@@ -193,15 +207,14 @@ fn announce(turn: const Turn&, output: Output, client: const acpclient::Client&,
     }
     names.push(']');
     if output == .Stream {
-        print("{\"type\":\"available_commands\",\"tools\":[],\"commands\":", names[..], "}");
+        return duplex::write_stream(str("{\"type\":\"available_commands\",\"tools\":[],\"commands\":", names[..], "}\n"));
     } else {
-        print("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":", value::quoted(client.session)[..],
+        return duplex::write_stream(str("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":", value::quoted(client.session)[..],
             ",\"apiKeySource\":\"oauth\",\"model\":", value::quoted(client.current_model)[..],
             ",\"cwd\":", value::quoted(turn.directory)[..],
             ",\"permissionMode\":\"default\",\"tools\":[],\"slash_commands\":", names[..],
-            ",\"mcp_servers\":[],\"skills\":[],\"uuid\":\"", identifier()[..], "\"}");
+            ",\"mcp_servers\":[],\"skills\":[],\"uuid\":\"", identifier()[..], "\"}\n"));
     }
-    flush_stdout();
 }
 
 struct Usage {
@@ -238,10 +251,9 @@ fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, r
         write_stderr(str("Error: ", reason, "\n"));
         return 1;
     }
-    if output == .Plain { print(""); return 0; }
+    if output == .Plain { return duplex::write_stream("\n"); }
     if output == .Messages {
-        messages(turn, client, usage);
-        return 0;
+        return messages(turn, client, usage);
     }
     let pretty = output == .Json;
     let comma = if pretty { ",\n  " } else { "," };
@@ -269,11 +281,11 @@ fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, r
     if usage.partial { format(out, comma, "\"cost_is_partial\"", sep, "true"); }
     format(out, comma, "\"outcome\"", sep, "\"completed\"", comma, "\"terminalReason\"", sep,
         "\"completed\"", if pretty { "\n}" } else { "}" });
-    print(out);
-    return 0;
+    out.push('\n');
+    return duplex::write_stream(out);
 }
 
-fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage) {
+fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage) -> i32 {
     let session = value::quoted(client.session);
     let text = value::quoted(turn.text);
     var content = str("[");
@@ -281,16 +293,17 @@ fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage) {
         format(content, "{\"type\":\"thinking\",\"thinking\":", value::quoted(turn.thinking)[..], "},");
     }
     format(content, "{\"type\":\"text\",\"text\":", text[..], "}]");
-    print("{\"type\":\"assistant\",\"message\":{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"model\":",
+    let written = duplex::write_stream(str("{\"type\":\"assistant\",\"message\":{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"model\":",
         value::quoted(client.current_model)[..], ",\"content\":", content[..],
         ",\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,",
         "\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}},\"parent_tool_use_id\":null,\"session_id\":",
-        session[..], ",\"uuid\":\"", identifier()[..], "\"}");
-    print("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"duration_ms\":",
+        session[..], ",\"uuid\":\"", identifier()[..], "\"}\n"));
+    if written != 0 { return written; }
+    return duplex::write_stream(str("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"duration_ms\":",
         (clock_ns() - turn.started) / 1000000, ",\"duration_api_ms\":0,\"num_turns\":", usage.turns,
         ",\"result\":", text[..], ",\"stop_reason\":\"end_turn\",\"total_cost_usd\":0.0,\"usage\":{\"input_tokens\":",
         usage.input, ",\"output_tokens\":", usage.output, ",\"cache_read_input_tokens\":", usage.cached,
         ",\"cache_creation_input_tokens\":", usage.written,
         ",\"server_tool_use\":{\"web_search_requests\":0}},\"modelUsage\":{},\"session_id\":",
-        session[..], ",\"uuid\":\"", identifier()[..], "\",\"outcome\":\"completed\",\"terminalReason\":\"completed\"}");
+        session[..], ",\"uuid\":\"", identifier()[..], "\",\"outcome\":\"completed\",\"terminalReason\":\"completed\"}\n"));
 }

@@ -196,3 +196,27 @@ fn stdin_chunk(dst: u8[:]) -> i64 {
     }
     return got as i64;
 }
+
+fn prepare_output() -> bool {
+    install_cancel_handlers();
+    return true;
+}
+
+fn write_stream(bytes: const u8[:]) -> i32 {
+    let handle = GetStdHandle(-11);
+    if handle == INVALID || handle == 0 { return 1; }
+    var pos = 0;
+    while pos < bytes.len {
+        if is_cancelled() { return 130; }
+        var n: u32 = 0;
+        if WriteFile(handle, bytes[pos], min(4096, bytes.len - pos) as u32, n, 0) == 0 {
+            let error = GetLastError();
+            if error == 109 || error == 232 || error == 233 { return -1; }
+            if error == 995 && is_cancelled() { return 130; }
+            return 1;
+        }
+        if n == 0 { return 1; }
+        pos += n;
+    }
+    return 0;
+}

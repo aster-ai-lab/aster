@@ -2,6 +2,8 @@
 import std;
 import os;
 import aster_cli;
+import aster_cli.command_help;
+import aster_cli.completions;
 import aster_cli.sessions;
 import aster_cli.resume;
 import aster_cli.usage_command;
@@ -16,11 +18,14 @@ const BUILD_ID = "unpaired-k-development";
 const VERSION = "unversioned-k-development";
 
 fn main() {
+    let help = clihelp::request();
+    if help >= 0 { exit(help); }
     var options = cli::Options { .. };
     let code = cli::parse(options);
     if code != 0 { exit(code); }
     if options.build_id { print(BUILD_ID); return; }
     match options.command {
+        Completions => { exit(completion::run(options.start)); },
         Sessions => { exit(sessions::run(options.start)); },
         Usage => { exit(usagecommand::run(options.start)); },
         Export => { exit(transcript_export::run(options.start)); },
@@ -33,6 +38,7 @@ fn main() {
         Run => {},
     }
     if options.notices {
+        print("clap_complete\n", completion::LICENSE, "\n");
         print("KTUI\n", embed_file("../../packages/ktui/LICENSE"));
         print(embed_file("../../packages/ktui/PALETTE-LICENSE.txt"));
         print(embed_file("../../packages/ktui/RATATUI-LICENSE.txt"));
@@ -42,7 +48,7 @@ fn main() {
         print(embed_file("../../third_party/klang-LICENSE-APACHE"));
         return;
     }
-    if options.help { cli::usage(options); return; }
+    if options.help { exit(cli::command_help(options.topic, options.verbose)); }
     if options.version {
         if options.json_version {
             print("{\"product\":\"Aster\",\"currentVersion\":\"", VERSION, "\",\"channel\":\"unknown\"}");

@@ -3,10 +3,11 @@ import std;
 import os;
 import path;
 import .permission_mode;
+import .command_help;
 
 enum PromptSource { Text, Json, File }
 enum Output { Plain, Json, Stream, Messages }
-enum Command { Run, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
+enum Command { Run, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
 enum Topic { Root, Version, Usage, Export, Sessions, List, Search, Models, Doctor, Inspect, Setup }
 
 root struct Options {
@@ -25,6 +26,7 @@ root struct Options {
     fullscreen: bool = false,
     single: bool = false,
     version: bool = false,
+    version_command: bool = false,
     json_version: bool = false,
     build_id: bool = false,
     notices: bool = false,
@@ -32,60 +34,14 @@ root struct Options {
     start: i32 = 2,
     topic: Topic = .Root,
     help: bool = false,
+    verbose: bool = false,
     output: Output = .Plain,
-}
-
-fn usage(options: const Options&) {
-    if options.topic != .Root { command_help(options.topic); return; }
-    print("""
-Aster terminal coding agent
-
-Usage: aster [OPTIONS] [PROMPT] [COMMAND]
-
-Options:
-  -c, --continue
-      --cwd <CWD>
-      --fullscreen
-  -h, --help
-      --minimal
-  -m, --model <MODEL>
-      --no-alt-screen
-      --no-auto-update
-      --no-leader
-      --no-plan
-      --permission-mode <MODE>
-          [possible values: default, auto, bypassPermissions, plan]
-      --plan
-      --output-format <FORMAT>
-          [possible values: plain, json, streaming-json, streaming-messages-json]
-      --prompt-file <PATH>
-      --prompt-json <JSON>
-      --reasoning-effort <EFFORT>
-  -r, --resume [<SESSION_ID_OR_TITLE>]
-  -p, --single <PROMPT>
-  -v, --version
-      --yolo
-
-Commands:
-  doctor       Check terminal, clipboard, color, and input support
-  env          Show or edit environment variables in .aster/env.acl
-  export       Export a session transcript as Markdown
-  help         Print help for a command or subcommand
-  inspect      Show the configuration Aster discovers for this directory
-  mcp          Manage MCP server configurations
-  models       List available models and exit
-  sessions     List or search local sessions
-  setup        Check for a managed configuration source (offline)
-  usage        Print persisted token and cost usage for a session
-  version      Print version information [alias: v]
-""");
 }
 
 fn parse(options: Options&) -> i32 {
     var i = 1;
     var has_prompt = false;
     var has_format = false;
-    var version_command = false;
     var global = Global { .. };
     var no_update = false;
     var no_leader = false;
@@ -98,18 +54,22 @@ fn parse(options: Options&) -> i32 {
         i++;
         if i == 2 && token[..] == "--build-id" { options.build_id = true; return 0; }
         if i == 2 && token[..] == "--third-party-notices" { options.notices = true; return 0; }
-        if !version_command && !has_prompt && (i == 2 || global.labels.len != 0) {
-            if token[..] == "sessions" { options.command = .Sessions; }
-            if token[..] == "usage" { options.command = .Usage; }
-            if token[..] == "export" { options.command = .Export; }
-            if token[..] == "env" { options.command = .Env; }
-            if token[..] == "mcp" { options.command = .Mcp; }
-            if token[..] == "models" { options.command = .Models; }
-            if token[..] == "doctor" { options.command = .Doctor; }
-            if token[..] == "inspect" { options.command = .Inspect; }
-            if token[..] == "setup" { options.command = .Setup; }
+        if !options.version_command && !has_prompt && (i == 2 || global.labels.len != 0 || no_update || no_leader) {
+            let index = grammar::child_index(grammar::COMMANDS[0], token);
+            let name = if index >= 0 { grammar::COMMANDS[index].name } else { token[..] };
+            if name == "completions" { options.command = .Completions; }
+            if name == "sessions" { options.command = .Sessions; }
+            if name == "usage" { options.command = .Usage; }
+            if name == "export" { options.command = .Export; }
+            if name == "env" { options.command = .Env; }
+            if name == "mcp" { options.command = .Mcp; }
+            if name == "models" { options.command = .Models; }
+            if name == "doctor" { options.command = .Doctor; }
+            if name == "inspect" { options.command = .Inspect; }
+            if name == "setup" { options.command = .Setup; }
             if options.command != .Run {
-                if (global.debug || global.file) && options.command != .Usage && options.command != .Mcp {
+                if (global.debug || global.file) && options.command != .Usage && options.command != .Mcp &&
+                   options.command != .Completions {
                     return invalid(if global.file { "--debug-file" } else { "--debug" });
                 }
                 if global.socket && options.command == .Env { return invalid("--leader-socket"); }
@@ -117,8 +77,7 @@ fn parse(options: Options&) -> i32 {
                 return 0;
             }
         }
-        if i == 2 && token[..] == "help" { return help_command(options); }
-        let status = global_option(global, token, i, if version_command { VERSION_USAGE } else { ROOT_USAGE }, true);
+        let status = global_option(global, token, i, if options.version_command { VERSION_USAGE } else { ROOT_USAGE }, true);
         if status >= 0 {
             if status != 0 { return status; }
             continue;
@@ -126,7 +85,7 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--" {
             if global.labels.len != 0 && !options.version { return invalid("global options for this command"); }
             if i == arg_count() { return 0; }
-            if version_command {
+            if options.version_command {
                 var extra: u8[>..] = [];
                 arg(i, extra);
                 return argument_error(str("unexpected argument '", extra[..], "' found"), VERSION_USAGE);
@@ -137,10 +96,11 @@ fn parse(options: Options&) -> i32 {
         }
         if token[..] == "-h" || token[..] == "--help" {
             options.help = true;
-            if version_command { options.topic = .Version; }
+            options.verbose = token[..] == "--help";
+            if options.version_command { options.topic = .Version; }
             return 0;
         }
-        if version_command {
+        if options.version_command {
             if starts_with(token, "--json=") {
                 return argument_error(str("unexpected value '", token[7..], "' for '--json' found; no more were expected"), "aster version --json");
             }
@@ -151,7 +111,7 @@ fn parse(options: Options&) -> i32 {
         }
         if token[..] == "version" || token[..] == "v" {
             options.version = true;
-            version_command = true;
+            options.version_command = true;
             continue;
         }
         if token[..] == "--version" || token[..] == "-v" || token[..] == "-V" {
@@ -333,13 +293,7 @@ fn conflict(first: const u8[:], second: const u8[:]) -> i32 {
 
 // Never dispatch an unported command name to a model as a positional prompt.
 fn reserved(token: const u8[:]) -> bool {
-    for name in ["agent", "inspect", "doctor", "leader", "logout", "login", "mcp", "plugin",
-                 "tool", "env", "exec", "activate", "use", "memory", "models", "sessions",
-                 "usage", "setup", "share", "wrap", "export", "trace", "update", "completions",
-                 "worktree", "du", "disk-usage", "workspace", "dashboard", "help"] {
-        if token == name { return true; }
-    }
-    return false;
+    return grammar::child_index(grammar::COMMANDS[0], token) >= 0;
 }
 
 fn invalid(flag: const u8[:]) -> i32 {
@@ -359,79 +313,20 @@ const SESSIONS_USAGE = "aster sessions [OPTIONS] <COMMAND>";
 const USAGE_USAGE = "aster usage [OPTIONS] <SESSION_ID> [TURN]";
 const EXPORT_USAGE = "aster export [OPTIONS] <SESSION_ID> [OUTPUT]";
 
-fn help_command(options: Options&) -> i32 {
-    options.help = true;
-    if arg_count() == 2 { return 0; }
-    var name: u8[>..] = [];
-    arg(2, name);
-    if name[..] == "version" || name[..] == "v" { options.topic = .Version; }
-    else if name[..] == "env" { options.command = .Env; options.start = 3; return 0; }
-    else if name[..] == "mcp" { options.command = .Mcp; options.start = 3; return 0; }
-    else if name[..] == "models" { options.topic = .Models; }
-    else if name[..] == "doctor" { options.topic = .Doctor; }
-    else if name[..] == "inspect" { options.topic = .Inspect; }
-    else if name[..] == "setup" { options.topic = .Setup; }
-    else if name[..] == "usage" { options.topic = .Usage; }
-    else if name[..] == "export" { options.topic = .Export; }
-    else if name[..] == "sessions" {
-        options.topic = .Sessions;
-        if arg_count() == 4 {
-            var action: u8[>..] = [];
-            arg(3, action);
-            if action[..] == "list" { options.topic = .List; }
-            else if action[..] == "search" { options.topic = .Search; }
-            else { return invalid(action); }
-            return 0;
-        }
-    } else { return invalid(name); }
-    if arg_count() != 3 { return invalid(name); }
-    return 0;
-}
-
-fn command_help(topic: Topic) -> i32 {
+fn command_help(topic: Topic, verbose: bool = true) -> i32 {
     match topic {
-        Version => { print("Print version information\n\nUsage: ", VERSION_USAGE); },
-        Models => { print("List available models and exit\n\nUsage: ", MODELS_USAGE); },
-        Doctor => { print("Check terminal, clipboard, color, and input support without starting Aster\n\nUsage: ", DOCTOR_USAGE); },
-        Inspect => { print("Show the configuration Aster discovers for this directory\n\nUsage: ", INSPECT_USAGE); },
-        Setup => { print("Check for a managed configuration source (offline)\n\nUsage: ", SETUP_USAGE); },
-        Sessions => {
-            print("List or search local sessions\n\nUsage: ", SESSIONS_USAGE,
-                "\n\nCommands:\n  list    List recent sessions (same as search with no query)\n  search  Search sessions by keyword",
-                "\n  help    Print this message or the help of the given subcommand(s)");
-        },
-        List => { print("List recent sessions (same as search with no query)\n\nUsage: ", LIST_USAGE); },
-        Search => {
-            print("Search sessions by keyword\n\nUsage: ", SEARCH_USAGE,
-                "\n\nArguments:\n  <QUERY>  Search query (searches summaries and first prompts)");
-        },
-        Usage => {
-            print("Print persisted token and cost usage for a session\n\nUsage: ", USAGE_USAGE,
-                "\n\nArguments:\n  <SESSION_ID>  Session ID\n  [TURN]        Turn number. Omit for session totals and every recorded turn");
-        },
-        Export => {
-            print("Export a session transcript as Markdown\n\nUsage: ", EXPORT_USAGE,
-                "\n\nArguments:\n  <SESSION_ID>  Session ID to export\n  [OUTPUT]      Output file path (default: stdout)");
-        },
-        Root => { return 2; },
+        Root => { return clihelp::show(0, verbose); },
+        Version => { return clihelp::path("version", verbose); },
+        Usage => { return clihelp::path("usage", verbose); },
+        Export => { return clihelp::path("export", verbose); },
+        Sessions => { return clihelp::path("sessions", verbose); },
+        List => { return clihelp::path("sessions list", verbose); },
+        Search => { return clihelp::path("sessions search", verbose); },
+        Models => { return clihelp::path("models", verbose); },
+        Doctor => { return clihelp::path("doctor", verbose); },
+        Inspect => { return clihelp::path("inspect", verbose); },
+        Setup => { return clihelp::path("setup", verbose); },
     }
-    print("\nOptions:");
-    if topic == .Search || topic == .List {
-        print("  -n, --limit <LIMIT>         Maximum number of sessions to show [default: 20]");
-    }
-    if topic == .Doctor { print("      --json                  Print the diagnostic report as JSON"); }
-    if topic == .Version || topic == .Inspect || topic == .Setup {
-        print("      --json                  Emit machine-readable JSON output");
-    }
-    if topic == .Version || topic == .Usage {
-        print("      --debug                 Enable debug logging");
-        print("      --debug-file <FILE>     Write debug logs to FILE");
-    }
-    print("  -h, --help                  Print help");
-    print("      --leader-socket <PATH>  Use a custom leader socket path instead of the default `~/.aster/leader.sock`. ",
-        "A local/branch build can thus run an isolated leader without colliding with the default one already running on the machine ",
-        "Name it `~/.aster/leader-*.sock` to keep `aster leader list/kill` able to find it; any other location works but won't be auto-discovered");
-    return 0;
 }
 
 fn argument_error(reason: const u8[:], synopsis: const u8[:]) -> i32 {

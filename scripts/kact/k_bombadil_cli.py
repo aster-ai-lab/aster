@@ -216,10 +216,13 @@ def identity(client, inputs, invoke):
         require(invoke("--build-id", binary=binary).strip() == inputs["build_id"] and
                 invoke("--version", binary=binary).strip() == probes[binary.name]["version"],
                 "wrong binary identity")
+    # Short help condenses possible values. Long help and the help verb use
+    # the same full text as the independent --help runtime probe.
+    short = "8b9b1c9eced98f1d3a811d055ecc71bee21f5b6dafb9b3bdde27928593796563"
     for args in (["-h"], ["--help"], ["help"]):
         text = invoke(*args)
         require("Usage: aster " in text and hashlib.sha256(text.encode()).hexdigest() ==
-                probes["aster"]["help"], "root help changed")
+                (short if args == ["-h"] else probes["aster"]["help"]), "root help changed")
     notices = invoke("--third-party-notices")
     require("KTUI" in notices and "K runtime" in notices, "missing pure K notices")
     return dict(build=inputs["build_id"], notices=cli.digest(notices))
