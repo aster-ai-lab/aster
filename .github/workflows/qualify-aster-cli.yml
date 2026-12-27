@@ -128,8 +128,10 @@ jobs:
           RUST_MIN_STACK: "8388608"
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s scripts/kact
           qualification="$(mktemp -d "$RUNNER_TEMP/aster-qualification.XXXXXXXX")"
+          # The Cargo cache can restore toolchain directories without their executables.
+          export KACT_TOOLCHAIN_STORE="$qualification/k-toolchain"
+          python3 -m unittest discover -s scripts/kact
           python3 scripts/kact/cli_pair.py --profile dev --output "$qualification/pair" --cargo-target "${CARGO_TARGET_DIR:-target}"
           export ASTER_TUI_BIN="$qualification/pair/bin/aster"
           export ASTER_ACP_BIN="$qualification/pair/bin/aster-acp"

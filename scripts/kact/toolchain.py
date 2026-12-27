@@ -1,6 +1,7 @@
-"""Install the locked K release below target/ without changing the host PATH."""
+"""Install the locked K release in the selected cache (default target/k-toolchain)."""
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -17,7 +18,7 @@ SYSTEM = {"Darwin": "darwin", "Windows": "win32", "Linux": "linux"}[platform.sys
 ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
 TARGET = f"{SYSTEM}-{ARCH}"
 EXE = ".exe" if SYSTEM == "win32" else ""
-STORE = ROOT / "target" / "k-toolchain"
+STORE = Path(os.environ.get("KACT_TOOLCHAIN_STORE", ROOT / "target" / "k-toolchain"))
 
 
 def engine_version(lock=ROOT / "k/k.lock"):
