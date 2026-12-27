@@ -11,7 +11,7 @@ from test_k_cli_exec import ToolHome, digest
 @unittest.skipUnless(os.environ.get("ASTER_K_PUBLIC_TOOLS") == "1", "requires public registry access")
 class PublicTools(ToolHome):
     def tool(self, *args, status=0):
-        result = subprocess.run([self.binary, "tool", *args], env=self.env, cwd=self.cwd, timeout=600,
+        result = subprocess.run([self.binary, "tool", *args], env=self.env, cwd=self.cwd, timeout=900,
                                 capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, status, (args, result.stderr))
         return result.stdout

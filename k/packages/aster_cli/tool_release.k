@@ -18,6 +18,9 @@ import .node_signature;
 import .tool_activate;
 import .update_command;
 
+// Large distribution archives can take several minutes on low-bandwidth links.
+const ARCHIVE_TIMEOUT_MS = 600000;
+
 root struct Asset {
     name: u8[>..] = [],
     url: u8[>..] = [],
@@ -175,8 +178,7 @@ fn fetch(files: toolpayload::Files&, tool: const u8[:], version: const u8[:], id
            !nodesig::verify(meta, signature) || !nodearchive::checksum(meta, file, expected) {
             return toolmeta::error("cannot verify Node release checksums");
         }
-        // Full Node distributions can take several minutes on low-bandwidth links.
-        if get(str(origin[..], file[..]), toolpayload::DOWNLOAD, raw, 600000) != 200 {
+        if get(str(origin[..], file[..]), toolpayload::DOWNLOAD, raw, ARCHIVE_TIMEOUT_MS) != 200 {
             return toolmeta::error("cannot download Node distribution");
         }
         var actual: u8[>..] = [];
@@ -188,7 +190,7 @@ fn fetch(files: toolpayload::Files&, tool: const u8[:], version: const u8[:], id
         if get(toolmeta::endpoint(kind, name, 1), 33554432, meta) != 200 || !npm(asset, meta, name, version) {
             return toolmeta::error("invalid npm package metadata");
         }
-        if get(asset.url, toolpayload::DOWNLOAD, raw) != 200 { return toolmeta::error("cannot download npm package"); }
+        if get(asset.url, toolpayload::DOWNLOAD, raw, ARCHIVE_TIMEOUT_MS) != 200 { return toolmeta::error("cannot download npm package"); }
         if !sri(asset.integrity, raw) { return toolmeta::error("npm integrity mismatch"); }
         return toolpayload::npm(files, tool, raw) || toolmeta::error("cannot extract npm executable");
     }
@@ -215,7 +217,7 @@ fn fetch(files: toolpayload::Files&, tool: const u8[:], version: const u8[:], id
         if !pairupdate::hex_digest(asset.integrity) { return toolmeta::error("invalid SHA-256 checksum"); }
         to_lower(asset.integrity[..]);
     }
-    if !pairupdate::fetch(asset.url, current, toolpayload::DOWNLOAD, 180000, raw) {
+    if !pairupdate::fetch(asset.url, current, toolpayload::DOWNLOAD, ARCHIVE_TIMEOUT_MS, raw) {
         return toolmeta::error(str("cannot download ", asset.name[..]));
     }
     var sha: u8[>..] = [];
