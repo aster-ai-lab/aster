@@ -10,8 +10,8 @@ import tempfile
 
 import cli_archive
 import release_acp
+import release_cli
 import tui_matrix
-import tui_pair
 from acp_readback import member
 from candidate import checked_notice, dump, output, source_identity
 from pair_runtime import ENGINE, VERSION, checked
@@ -59,7 +59,8 @@ def build(target, out):
     checked(TARGET == target.removesuffix("-musl"), "Require native OS and CPU")
     commit = revision()
     pair = out / "pair"
-    folder = tui_pair.candidate(pair, target)
+    release_cli.build_native(target, pair, "release-dist")
+    folder = pair / "bin"
     sources, digest = source_identity()
     qa = out / "checks"
     qa.mkdir()

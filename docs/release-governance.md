@@ -55,7 +55,7 @@ GitHub Latest 上的 `latest.json` 是旧版 CLI 安装器和更新器的兼容�
 ### Aster CLI
 
 1. 用 `release-aster-cli.yml` 构建平台归档。Aster CLI 包含 `aster`、`aster-acp`，以及离线 Model2Vec 资产目录 `embedding/`（`aster-acp` 发行构建关闭 `bundled-embedding`，运行时从该目录加载）。命令执行由 Core 内置的本地宿主执行器（进程组回收与有界输出捕获）提供，不再依赖 ksandbox、sandbox companions 或 kbox MicroVM。
-   CLI 的 TUI 仍由 Rust 编译，正式构建通过 `scripts/kact/release_cli.py` 配对 K Core 和 K ACP。每个平台必须原生运行配对探针，再解包校验摘要、K 许可声明及 ACP 新建会话。交叉构建产生的 `native-required` 记录不能作为发布依据。旧版 Studio 和 Rust 对照保留独立构建入口。
+   CLI 正式构建通过 `scripts/kact/release_cli.py` 使用 K 与 KTUI 编译终端，并配对 K Core 和 K ACP。打包和回读时核对构建提交、源码清单、客户端锁文件与原生回执。每个平台必须原生运行配对探针，再解包校验摘要、K 许可声明及 ACP 新建会话。交叉构建产生的 `native-required` 记录不能作为发布依据。旧版 Studio 和 Rust 对照保留独立构建入口。
    在发布机上下载同一构建 run 的归档到 `dist/`，设置 `GH_REPO`、`BUILD_SHA`、`ARTIFACT_RUN_ID`，从干净的对应提交运行 `bash scripts/publish-aster-cli.sh`。
    发布脚本先核对归档来源提交的分支资格与归档成员，再生成草稿。当前版本要求六个标准归档（四个原有平台加 musl 双架构），带 `kylin-x86_64` 具名别名时为七个；musl 归档缺失或只缺一种架构均禁止发布。任一失败均禁止创建或上传 Release。
 2. 检查草稿的提交、归档成员、版本和 SHA-256 后，发布 `aster-cli-vX.Y.Z`。

@@ -217,10 +217,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: aster-cli-macos-bins
-          path: |
-            target/k-release/bin/aster
-            target/k-release/bin/aster-acp
-            target/k-release/pair.json
+          path: target/k-release/
           if-no-files-found: error
 
   build-macos:
@@ -291,7 +288,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential ca-certificates cmake curl git pkg-config \
-            python3 python3-pip libssl-dev libsqlite3-dev unzip
+            python3 python3-pip libssl-dev libsqlite3-dev unzip xz-utils patch perl
           # The glibc 2.31 container ships Python 3.8. Use the locked uv wheel for Python 3.12.
           echo 'uv==0.13.8 --hash=sha256:e18a57b8b352eb7c8feb317b9f6f533c8f0ad9673fd6cf34bbe3cf1a9f6a8984 --hash=sha256:0b3e8b1a4f5e405e31e2ff33de8af4744831e9f7338539671efbd8c3c94e791d' | python3 -m pip install --require-hashes --no-deps -r /dev/stdin
           uv python install 3.12
@@ -307,6 +304,20 @@ jobs:
             2.31) ;;
             *) echo "error: this job must build on glibc 2.31, found ${version}" >&2; exit 1 ;;
           esac
+      - name: Install pinned Zig for K Linux builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;;
+            aarch64) zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 "https://ziglang.org/download/0.17.1/zig-$(uname -m)-linux-0.17.1.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "$zig_sha  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       - name: Install pinned protoc
         shell: bash
         run: |

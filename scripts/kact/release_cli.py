@@ -1,18 +1,18 @@
 """Build or read back a native K CLI release. This entry point never publishes."""
 import argparse
-import os
 from pathlib import Path
 import tarfile
 import tempfile
 import zipfile
 
 import cli_archive
-from candidate import checked_notice
-from cli_pair import build_pair
-from pair_runtime import PROBE, checked, runtime
+import tui_matrix
+import tui_pair
+from candidate import checked_notice, output, source_identity
+from pair_runtime import PROBE, VERSION, checked, runtime
 from release import SUFFIX
 from session_contracts import Peer
-from stage_cli import SPECIFICATION, read, validate_pair
+from stage_cli import SPECIFICATION, read
 from toolchain import ROOT, TARGET, sha
 
 
@@ -31,18 +31,24 @@ def native_target(platform, host=TARGET):
 
 def build_native(target, pair, profile):
     checked(profile == "release-dist", "Expected release-dist")
-    pair.mkdir(parents=True)
-    cargo = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    build_pair(pair, cargo, profile, target, distribution=True)
-    receipt, _, _ = validate_pair(pair)
-    checked(receipt["runtime"]["runner"]["native"], "Missing native probe")
-    checked(read(pair / "cli-input.json")["bundled_embedding"] is False,
-            "The CLI must ship its external embedding assets")
+    tui_pair.candidate(pair, target)
+    pure_receipt(target, pair)
+
+
+def pure_receipt(target, pair):
+    checked(read(pair / "pair.json").get("schema") == "aster.k.tui-pair.v1",
+            "Missing native K release receipt")
+    receipt, version = tui_matrix.validate_pair(target, pair, *source_identity())
+    checked(version == f"{VERSION} ({output('git', 'rev-parse', 'HEAD')[:12]})", "Wrong CLI revision")
+    tui_matrix.validate_runtime(target, receipt, version)
+    return receipt["build_id"], receipt["binaries"]
 
 
 def release_receipt(target, pair):
-    # The macOS packaging job downloads the build receipt and executables together.
+    # Older local packaging fixtures still use the mixed client receipt.
     receipt = read(pair / "pair.json")
+    if receipt.get("schema") == "aster.k.tui-pair.v1":
+        return pure_receipt(target, pair)
     checked(receipt.get("schema") == "aster.k.cli-pair.v1" and receipt.get("release_eligible") is False
             and receipt["target"] == target and receipt["profile"] == "release-dist"
             and receipt["agent"] == "K" and receipt["runtime"]["runner"]["native"] is True,
@@ -73,7 +79,7 @@ def check_stage(target, pair, folder):
 
 
 def check_archive(target, pair, archive):
-    stamp, hashes = release_receipt(target, pair)
+    stamp, hashes = pure_receipt(target, pair)
     names = cli_archive.binaries(target)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "installed"

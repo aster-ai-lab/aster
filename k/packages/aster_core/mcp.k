@@ -127,7 +127,7 @@ fn admission(workspace: const u8[:], cat: const config::Catalog&) -> u8[>..] {
         "],\"trustCommand\":\"aster-acp --trust-workspace-mcp <id|all>\"}");
 }
 
-fn initialize_frame() -> const u8[:] { return """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"aster","version":"9.5.1"}}}"""; }
+fn initialize_frame() -> const u8[:] { return """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"aster","version":"9.5.2"}}}"""; }
 fn initialized_frame() -> const u8[:] { return """{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"""; }
 fn list_frame() -> const u8[:] { return """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""; }
 

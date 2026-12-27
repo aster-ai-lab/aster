@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import pair_runtime
+import release_cli
 from release_cli import check_archive, native_target, release_receipt
 from toolchain import sha
 
@@ -26,6 +27,20 @@ class ReleaseCli(unittest.TestCase):
         with self.assertRaises(ValueError):
             native_target("unknown")
 
+    def test_release_build_uses_the_pure_pair_and_checks_its_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pair = Path(tmp)
+            (pair / "pair.json").write_text(json.dumps({"schema": "aster.k.tui-pair.v1"}), encoding="utf-8")
+            with patch.object(release_cli.tui_pair, "candidate") as build, \
+                    patch.object(release_cli, "source_identity", return_value=({}, "digest")), \
+                    patch.object(release_cli.tui_matrix, "validate_pair", return_value=({}, "stale")):
+                with self.assertRaisesRegex(ValueError, "Expected release-dist"):
+                    release_cli.build_native("linux-x64", pair, "dev")
+                build.assert_not_called()
+                with self.assertRaisesRegex(ValueError, "Wrong CLI revision"):
+                    release_cli.build_native("linux-x64", pair, "release-dist")
+                build.assert_called_once_with(pair, "linux-x64")
+
     def test_foreign_archive_cannot_supply_native_evidence(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pair_runtime, "TARGET", "darwin-arm64"):
             folder = Path(tmp)
@@ -42,7 +57,7 @@ class ReleaseCli(unittest.TestCase):
     def test_refuse_unqualified_receipts_before_opening_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             pair = Path(tmp)
-            for agent, native in (("Rust", True), ("K", False), ("K", "true")):
+            for agent, native in (("K", True), ("Rust", True), ("K", False), ("K", "true")):
                 record = dict(schema="aster.k.cli-pair.v1", release_eligible=False,
                               agent=agent, target="linux-x64", profile="release-dist",
                               runtime=dict(runner=dict(native=native)))
