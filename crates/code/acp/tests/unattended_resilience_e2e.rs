@@ -214,6 +214,12 @@ impl AcpAgent {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        // Winsock resolves providers under SystemRoot even for loopback connections.
+        #[cfg(windows)]
+        cmd.env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").expect("Windows SystemRoot"),
+        );
         let mut child = cmd.spawn().unwrap();
         Self {
             input: child.stdin.take().unwrap(),

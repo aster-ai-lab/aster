@@ -141,7 +141,17 @@ fn decide(raw: &str, marker: &str, state: &mut MockState) -> String {
     if raw.contains("emit_pre_analysis") || raw.contains("You are a pre-analysis assistant") {
         return reply_text(&pre_analysis(), streaming);
     }
-    if raw.contains("generating the session title") {
+    let json_title = parsed["messages"].as_array().is_some_and(|messages| {
+        messages.iter().any(|message| {
+            message["role"] == "system"
+                && message["content"].as_str().is_some_and(|content| {
+                    content.starts_with(
+                        r#"Return only a JSON object of the form {"session_title":"..."}"#,
+                    )
+                })
+        })
+    });
+    if json_title || raw.contains("generating the session title") {
         let title = if raw.contains("TITLE-SHARED") {
             SHARED_TITLE.to_string()
         } else if raw.contains("SHELL-ORACLE") {
@@ -154,6 +164,9 @@ fn decide(raw: &str, marker: &str, state: &mut MockState) -> String {
             "fixture session".to_string()
         };
         let args = serde_json::json!({ "session_title": title }).to_string();
+        if json_title {
+            return reply_text(&args, streaming);
+        }
         return reply_tool("session_title", &args, state, streaming);
     }
     if raw.contains("SHELL-ORACLE") && has_tools(&parsed) {
