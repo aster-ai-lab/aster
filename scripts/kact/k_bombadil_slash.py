@@ -76,7 +76,8 @@ RESOURCES = {
     "marketplace": ("Plugin marketplace", "No marketplace sources configured.", "Tab next", "r reload"),
     "hooks": ("Session hooks", "No hooks in this session."),
 }
-OPERATIONS = (*RESOURCES, *BRANCHES, "delete", "reconcile", "compact", "btw", "recap", "summarize")
+MEDIA = ("imagine", "imagine-video")
+OPERATIONS = (*MEDIA, *RESOURCES, *BRANCHES, "delete", "reconcile", "compact", "btw", "recap", "summarize")
 MODES = {"auto": "Auto", "yolo": "YOLO", "plan": "Plan"}
 MODEL_TEXT = {"model": "/model mock/alt low", "m": "/m mock/alt low", "effort": "/effort high"}
 SETTINGS = (*MODES, *MODEL_TEXT)
@@ -115,7 +116,57 @@ def manifest(pair):
                 release_eligible=False)
 
 
+MEDIA_PEER = r'''import json
+import sys
+from pathlib import Path
+log = Path(__file__).with_suffix(".jsonl")
+for line in sys.stdin:
+    packet = json.loads(line)
+    method = packet["method"]
+    if "id" not in packet:
+        continue
+    if method == "initialize":
+        result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "fixture", "version": "1"}}
+    elif method == "tools/list":
+        tools = []
+        for name in ("image_gen", "image_to_video"):
+            properties = {"prompt": {"type": "string"}}
+            if name == "image_to_video":
+                properties["image_url"] = {"type": "string"}
+            tools.append({"name": name, "description": "Local media fixture",
+                          "inputSchema": {"type": "object", "properties": properties, "required": list(properties)}})
+        result = {"tools": tools}
+    elif method == "tools/call":
+        params = packet["params"]
+        with log.open("a", encoding="utf-8") as file:
+            print(json.dumps(params), file=file)
+        prompt = params["arguments"]["prompt"]
+        url = "https://media.invalid/" + ("still.png" if params["name"] == "image_gen" else "clip.mp4")
+        result = {"structuredContent": {"url": url}, "content": []}
+        if prompt == "fixture error":
+            result["isError"] = True
+        if prompt == "invalid link":
+            result = {"structuredContent": {"url": "file:///not-a-result"}}
+    else:
+        raise RuntimeError(method)
+    print(json.dumps(dict(jsonrpc="2.0", id=packet["id"], result=result)), flush=True)
+'''
+
+
+def enable_media(term):
+    peer = term.work.parent / "fixture_media.py"
+    peer.write_text(MEDIA_PEER, encoding="utf-8")
+    config = Path(term.env["ASTER_CONFIG"])
+    with config.open("a", encoding="utf-8") as file:
+        file.write('mcp_servers "fixture" {\n transport = "stdio"\n command = ' + json.dumps(sys.executable)
+                   + '\n args = [' + json.dumps(str(peer)) + ']\n}\n')
+    return peer.with_suffix(".jsonl")
+
+
 def agent_text(name):
+    if name in MEDIA:
+        return "/" + name + " quiet harbor"
     if name in MODEL_TEXT:
         return MODEL_TEXT[name]
     if name == "compact":
@@ -284,6 +335,14 @@ def exercise(name, io, row):
         io(b"\x1b", FRAME, visible=(b"Type a message",))
         io(b"/exit\r", LEAVE)
         require(row["clean_exit"], "resource view did not restore terminal")
+    elif name in MEDIA:
+        command(agent_text(name), FRAME, visible=(b"Permission requested:", b"mcp__fixture__image_gen", b"quiet harbor"))
+        if name == "imagine-video":
+            io(b"1", FRAME, visible=(b"Permission requested:", b"mcp__fixture__image_to_video",
+                                   b"https://media.invalid/still.png"))
+            io(b"1", FRAME, visible=(b"Video ready", b"https://media.invalid/clip.mp4", b"Add a follow-up"))
+        else:
+            io(b"1", FRAME, visible=(b"Image ready", b"https://media.invalid/still.png", b"Add a follow-up"))
     elif name in OPERATIONS:
         if name in SIDE:
             if name != "btw":
@@ -400,6 +459,8 @@ def exercise(name, io, row):
 
 
 def measure(term, name):
+    if name in MEDIA:
+        media_log = enable_media(term)
     if name == "expand":
         term.model.extra_chunks = ["\n".join(f"line-{n:02}" for n in range(1, 21)) + "\n"]
     if name in MODEL_TEXT:
@@ -473,6 +534,8 @@ def measure(term, name):
         return data
 
     exercise(name, io, row)
+    if name in MEDIA:
+        row["media_calls"] = [json.loads(line) for line in media_log.read_text().splitlines()]
     calls = term.model.requests[requests:]
     row["requests"] = len(calls)
     if name in SIDE:
@@ -501,6 +564,12 @@ def verify(row, name):
 
     exercise(name, replay_event, row)
     require(not events, "unexpected PTY events")
+    if name in MEDIA:
+        expected = [dict(name="image_gen", arguments={"prompt": "quiet harbor"})]
+        if name == "imagine-video":
+            expected.append(dict(name="image_to_video", arguments={"prompt": "quiet harbor",
+                                                                   "image_url": "https://media.invalid/still.png"}))
+        require(row["media_calls"] == expected, "wrong media tool call sequence")
     if name in SIDE:
         questions = row["questions"]
         require(row["requests"] == len(questions) == 1 and not row["prompts"], "unexpected side request")

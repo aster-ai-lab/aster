@@ -20,6 +20,7 @@ import .retention;
 import .maintenance;
 import .unattended;
 import .repeats;
+import .media;
 
 const BUILD_ID = "unpaired-k-development";
 
@@ -101,7 +102,9 @@ fn serve(server: Server&, cat: config::Catalog&) {
         // All prompt paths (including queued work) transfer ownership at
         // this event boundary before the next frame can be consumed.
         for start in server.starts {
-            server.sessions[start.run.owner].thread = thread_spawn(agent::worker, copy(start.run), copy(start.job));
+            server.sessions[start.run.owner].thread = if start.media {
+                thread_spawn(media_worker, copy(start.run), copy(start.job.text))
+            } else { thread_spawn(agent::worker, copy(start.run), copy(start.job)) };
         }
         server.starts.clear();
     }

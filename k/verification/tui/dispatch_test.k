@@ -9,6 +9,7 @@ import aster_cli.permission_mode;
 import aster_core.definitions;
 import aster_core.recurring;
 import aster_core.workflow;
+import aster_core.media_tools;
 import aster_core.capability;
 import json;
 
@@ -1342,4 +1343,25 @@ fn test_workflow_runs_and_completion_cannot_select_unavailable_actions() {
     for invalid in ["", "a b", "../../secret", "a\nb", "a\tb", "_workflow"] {
         assert(!acpclient::workflow_id(invalid));
     }
+}
+
+fn test_media_requires_unambiguous_advertised_tools_and_typed_results() {
+    let image = """{"name":"mcp__art__image_gen","parameters":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}}""";
+    let video = """{"name":"mcp__art__image_to_video","parameters":{"type":"object","properties":{"description":{"type":"string"},"image_url":{"type":"string"}},"required":["description","image_url"]}}""";
+    var still = media_tools::Binding { .. };
+    var motion = media_tools::Binding { .. };
+    assert(media_tools::resolve(image, false, still));
+    assert(media_tools::resolve(str(image, ",", video), true, motion));
+    assert(media_tools::arguments(motion, "clip", "https://example.invalid/a")[..] ==
+           """{"description":"clip","image_url":"https://example.invalid/a"}""");
+    var ambiguous = media_tools::Binding { .. };
+    assert(!media_tools::resolve(str(image, ",", image), false, ambiguous));
+    var missing = media_tools::Binding { .. };
+    assert(!media_tools::resolve(image, true, missing));
+    let text = """{"content":[{"type":"text","text":"https://example.invalid/fixture"}]}""";
+    assert(media_tools::result(text, false)[..] == "https://example.invalid/fixture");
+    for invalid in ["http://example.invalid", "file:///foo", "https://user@example.invalid/a", "https://host/\x1b[2J"] {
+        assert(!media_tools::web_link(invalid));
+    }
+    assert(media_tools::result("""{"isError":true,"structuredContent":{"url":"https://example.invalid/"}}""", false).len == 0);
 }

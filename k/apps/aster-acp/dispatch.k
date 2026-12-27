@@ -99,6 +99,17 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
     s.local_success = false;
     s.prompt_id.clear();
     s.prompt_id.append(prompt_id);
+    if s.generation && !resume && (cmd == "/imagine" || cmd == "/imagine-video") {
+        let _, arg = commands::parts(text);
+        if arg.len == 0 || arg.len > 4096 {
+            reply_local(s, id, str("Usage: ", cmd, " <description>"));
+            remember(server, index, prompt_id, "end_turn");
+            s.prompt_id.clear();
+            return;
+        }
+        launch_job(server, cat, index, id, prompt_id, text, user, timeout, 0, 0, false, false, "", false, true);
+        return;
+    }
     if local_command(server, index, cat, id, text, remote) {
         if s.local_success { remember(server, index, prompt_id, "end_turn"); }
         else { remember(server, index, prompt_id, "error", "Invalid params"); }
@@ -112,7 +123,7 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
         observation_requested(meta, prompt_id));
 }
 
-fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], prompt_id: const u8[:], text: const u8[:], user: const u8[:], timeout: i64, compact: i64, snapshot: i64, resume: bool = false, explicit_title: bool = false, schema_json: const u8[:] = "", observe: bool = false) {
+fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], prompt_id: const u8[:], text: const u8[:], user: const u8[:], timeout: i64, compact: i64, snapshot: i64, resume: bool = false, explicit_title: bool = false, schema_json: const u8[:] = "", observe: bool = false, media: bool = false) {
     let s: Session& = server.sessions[index];
     // Freeze profiles for the entire turn. The child must use the definition
     // the model was offered, even if its file changes while the model runs.
@@ -187,7 +198,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         start_title(server, run, text, explicit_title)
     } else { sync::cancel_token_none() };
     let job = agent::Submission { prompt_id: prompt_id, text: text, user: user, compact: compact, snapshot: snapshot, resume: resume, output_schema: schema_json, title_done: title };
-    server.starts.push(Launch { run: copy(run), job: copy(job) });
+    server.starts.push(Launch { run: copy(run), job: copy(job), media: media });
 }
 
 fn client_response(server: Server&, root: json::Node?, line: const u8[:]) {

@@ -37,6 +37,7 @@ struct Session {
     role: u8[..4096] = "",
     session_loops: bool = false,
     session_workflows: bool = false,
+    generation: bool = false,
     use_definitions: bool = false,
     source_review: bool = false,
     model: i64 = -1,
@@ -107,7 +108,7 @@ struct Receipt {
     kind: u8[..256] = "",
 }
 
-struct Launch { run: agent::Run, job: agent::Submission }
+struct Launch { run: agent::Run, job: agent::Submission, media: bool = false }
 
 struct SideSlot {
     lane: btw::Lane = btw::Lane { .. },
@@ -415,7 +416,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     let role = value::text(host, "role");
     if role.len > s.role.cap { invalid(id, "Host role is too long"); return; }
     s.role.append(role);
-    for field in ["sessionLoops", "sessionWorkflows", "userDefinitions", "workspaceMemorySearch", "workspaceWikiSearch", "sourceReview", "officeTools", "userBrowserPane", "scheduledTaskDraft"] {
+    for field in ["sessionLoops", "sessionWorkflows", "mediaTools", "userDefinitions", "workspaceMemorySearch", "workspaceWikiSearch", "sourceReview", "officeTools", "userBrowserPane", "scheduledTaskDraft"] {
         let _, ok = json::as_bool(json::member(host, field));
         if json::member(host, field) && !ok { invalid(id, "Host capability flags must be boolean"); return; }
     }
@@ -430,6 +431,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     s.source_review = value::flag(host, "sourceReview");
     let interactive = !s.source_review && !server.unattended && server.terminal_markdown && session_kind != "headless";
     s.use_definitions = interactive && value::flag(host, "userDefinitions");
+    s.generation = interactive && value::flag(host, "mediaTools");
     s.session_workflows = interactive && value::flag(host, "sessionWorkflows");
     s.session_loops = interactive && value::flag(host, "sessionLoops");
     s.host.computer = policy::desktop_capability(server.computer, server.per_turn, false, !server.unattended, s.source_review);
@@ -612,7 +614,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         notify("_aster/session/scope_tree/update", str("{\"sessionId\":", value::quoted(s.id)[..], ",\"scopeTree\":", initial_scopes[..], "}"));
     }
     if load && server.terminal_markdown { title_update(s, titles::read(s.directory)); }
-    update(s, str("{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":", commands::session(s.session_loops, s.session_workflows)[..], "}"));
+    update(s, str("{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":", commands::session(s.session_loops, s.session_workflows, s.generation)[..], "}"));
     notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
     notify("_aster/session_notification", str("{\"sessionId\":\"", s.id[..], "\",\"update\":{\"sessionUpdate\":\"model_info\",\"sessionTotalTokens\":", s.usage.input + s.usage.output, "},\"_meta\":{}}"));
 }

@@ -266,6 +266,8 @@ def check(client, workspace, env, server, ktui=False):
             ("usage", "usage", b"0 prompt, 0 completion, 0 total"),
             ("memory", "memory", b"Stored memories: 0"),
             ("cost", "usage", b"0 prompt, 0 completion, 0 total"),
+            ("imagine", "imagine", b"Connect one compatible image_gen"),
+            ("imagine-video", "imagine-video", b"Connect one compatible image_to_video"),
             ("workflow", "workflow", b"Manage a run with pause"),
             ("loop", "loop", b"No scheduled loops."),
             ("tasks", "tasks", b"No background tasks."),
@@ -279,12 +281,14 @@ def check(client, workspace, env, server, ktui=False):
             command = b"/" + name.encode()
             if name == "loop":
                 command += b" list"
+            if name in ("imagine", "imagine-video"):
+                command += b" no configured fixture"
             if name == "remember":
                 command += b" Always check the changelog before release"
             os.write(master, command)
             wait_for(command, rendered=True)
             os.write(master, b"\r")
-            response_to = command if name == "loop" else b"/" + name.encode()
+            response_to = command if name in ("loop", "imagine", "imagine-video") else b"/" + name.encode()
             reply = wait_for(marker, rendered=True, response_to=response_to)
             if name == "workflow" and b"No workflow runs in this session." not in reply:
                 raise AssertionError("Unexpected workflow state")

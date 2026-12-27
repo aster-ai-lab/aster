@@ -960,7 +960,8 @@ fn session_request(client: const acpclient::Client&, name: const u8[:], arg: con
     action = .None;
     if !client.paired || !client.aster || !client.interactive || client.session.len == 0 { return str(""); }
     let catalog = client.available_commands[..];
-    if (name == "loop" || name == "workflow") && advertised(catalog, name) {
+    if (name == "loop" || name == "workflow" || name == "imagine" || name == "imagine-video") &&
+       advertised(catalog, name) {
         if arg.len > 4096 { return str(""); }
         for c in arg { if c < 32 || c == 127 { return str(""); } }
         return if arg.len == 0 { str("/", name) } else { str("/", name, " ", arg) };
