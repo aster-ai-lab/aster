@@ -130,7 +130,9 @@ jobs:
           set -euo pipefail
           qualification="$(mktemp -d "$RUNNER_TEMP/aster-qualification.XXXXXXXX")"
           # The Cargo cache can restore toolchain directories without their executables.
-          export KACT_TOOLCHAIN_STORE="$qualification/k-toolchain"
+          if [[ -d target/k-toolchain ]]; then
+            mv target/k-toolchain "$qualification/restored-toolchain"
+          fi
           python3 -m unittest discover -s scripts/kact
           python3 scripts/kact/cli_pair.py --profile dev --output "$qualification/pair" --cargo-target "${CARGO_TARGET_DIR:-target}"
           export ASTER_TUI_BIN="$qualification/pair/bin/aster"
