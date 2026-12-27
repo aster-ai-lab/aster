@@ -80,7 +80,7 @@ fn parse(args: Args&, name: const u8[:], start: i32) -> i32 {
         clihelp::synopsis(usage, cmd);
         // exec owns a trailing OsString vector. Everything after the program
         // belongs to the child, including help flags and additional "--".
-        if name == "exec" && has(args, "command") { literal = true; }
+        if (name == "exec" || cmd.name == "shim-exec") && has(args, "command") { literal = true; }
         if !literal {
             if word[..] == "--" { literal = true; continue; }
             if word[..] == "--help" || word[..] == "-h" { return clihelp::show(args.command, word[..] == "--help"); }
@@ -144,6 +144,7 @@ fn parse(args: Args&, name: const u8[:], start: i32) -> i32 {
         }
         for prev in args.entries {
             let other = grammar::option(prev.index);
+            if name == "tool" && (cmd.name == "uninstall" || cmd.name == "install") { continue; }
             if conflicts(spec, other) || conflicts(other, spec) {
                 let syntax: u8[>..] = if name == "exec" { selected(args, cmd) } else { str(cmd.path, " ", other.display) };
                 return cli::argument_error(str("the argument '", other.display, "' cannot be used with '", spec.display, "'"), syntax);

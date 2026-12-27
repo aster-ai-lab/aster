@@ -11,6 +11,7 @@ import aster_core.store_files;
 import .env_command;
 import .env_sources;
 import .tool_store;
+import .tool_shims;
 import .tool_lock;
 import .command_args;
 import .command_output;
@@ -323,6 +324,14 @@ fn launch(ctx: Context&, doc: const envcommand::Declarations&, args: const cmdar
     if cmdargs::has(args, "locked") {
         if !locked(ctx, doc) { return 1; }
     } else if !select(ctx, doc, !no_install) { return 1; }
+    if !no_install && !offline && !ctx.windows {
+        for row in ctx.records {
+            if row.origin == .Managed {
+                if toolshims::rebuild(ctx.home, ctx.store) < 0 { return cmdout::fail("refresh command shims"); }
+                break;
+            }
+        }
+    }
     let program = cmdargs::get(args, "command");
     let executable = locate(ctx, program);
     if executable.len == 0 {

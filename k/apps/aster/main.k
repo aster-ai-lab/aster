@@ -13,6 +13,7 @@ import aster_cli.disk_usage;
 import aster_cli.plugin_command;
 import aster_cli.leader_command;
 import aster_cli.env_runtime;
+import aster_cli.tool_command;
 import aster_cli.memory_command;
 import aster_cli.login_flow;
 import aster_cli.user_guide;
@@ -43,6 +44,7 @@ fn main() {
         Login => { exit(signin::run(options.start)); },
         Memory => { exit(memorycmd::run(options.start)); },
         Trace => { exit(tracecmd::run(options.start, VERSION)); },
+        Tool => { exit(toolcmd::run(options.start, BUILD_ID)); },
         Exec => { exit(envrun::execute(options.start, BUILD_ID)); },
         Activate => { exit(envrun::activate(options.start)); },
         Leader => { exit(leadercmd::run(options.start)); },

@@ -1,4 +1,5 @@
 import std;
+import os;
 import json;
 import aster_cli;
 import aster_cli.completions;
@@ -11,6 +12,8 @@ import aster_cli.command_args;
 import aster_os.winargv;
 import aster_cli.tool_version;
 import aster_cli.tool_record;
+import aster_cli.tool_upgrade;
+import aster_os.active_paths;
 import aster_os;
 import aster_cli.leader_command;
 import aster_os.leader_pipe;
@@ -185,5 +188,23 @@ fn test_tool_records_reject_unknown_duplicate_and_missing_fields_before_pruning(
         var reason: u8[>..] = [];
         assert(!toolrecord::fields(doc, text, "env-sources-v1.json", ["schema", "paths"], reason));
         assert(starts_with(reason, "parse tool record failed at env-sources-v1.json: "));
+    }
+}
+
+fn test_upgrade_preserves_precision_and_process_paths_stop_at_the_argument_count() {
+    var major: u8[>..] = [];
+    var minor: u8[>..] = [];
+    assert(toolupgrade::bump("1", "v2.3.4", major) && major[..] == "2");
+    assert(toolupgrade::bump("1.2", "v2.3.4", minor) && minor[..] == "2.3");
+    var found: u8[>..] = [];
+    var platform: u8[>..] = [];
+    assert(host_os(platform));
+    if platform[..] != "windows" {
+        let records = "sh\0/aster-tools-check/uv\0/aster-tools-check/following\0";
+        activepaths::unix_argv("/aster-tools-check", records, 2, found);
+        assert(found[..] == "/aster-tools-check/uv\0");
+        found.clear();
+        activepaths::collect("/aster-tools-check", "/aster-tools-check-other/uv", found);
+        assert(found.len == 0);
     }
 }

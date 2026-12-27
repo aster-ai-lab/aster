@@ -7,6 +7,7 @@ import ffi;
 import binary;
 import .duplex_posix;
 
+import .active_paths;
 extern fn fs_info(name: const u8&, out: u8&) -> i32 = "statfs";
 extern fn filesystems(out: u64, bytes: i32, flags: i32) -> i32 = "getfsstat";
 extern fn processes(out: u64, bytes: i32) -> i32 = "proc_listallpids";
@@ -118,4 +119,50 @@ fn signal_target(pid: i64, image: u8[>..]&) -> bool {
 
 fn signal_term(pid: i64) -> bool {
     return pid > 0 && pid <= 2147483647 && (duplex::terminate(pid as! i32, 15) == 0 || !live(pid));
+}
+
+extern fn executable_path(pid: i32, data: u8&, size: u32) -> i32 = "proc_pidpath";
+extern fn process_info(mib: i32&, count: u32, out: u64, size: u64&, data: u64, bytes: u64) -> i32 = "sysctl";
+
+fn running_paths(root: const u8[:], out: u8[>..]&) -> bool {
+    let count = processes(0, 0);
+    if count < 1 || count > 1048576 { return false; }
+    var pids: u8[>..] = [];
+    pids.resize((count + 512) * 4, 0);
+    let found = processes(ffi::slice_ptr(pids), pids.len as! i32);
+    if found < 1 || found >= count + 512 { return false; }
+    var bytes: u8[>..] = [];
+    bytes.resize(activepaths::MAX_ARGS, 0);
+    defer secure_zero(bytes[..]);
+    for i in found {
+        let pid = binary::u32le(pids, i * 4) as! i32;
+        if pid <= 0 { continue; }
+        var path: u8[4096] = [0; 4096];
+        let n = executable_path(pid, path[0], 4096);
+        if n > 0 && n <= path.len {
+            let image, _, _ = split_once(path[..n], 0);
+            activepaths::collect(root, image, out);
+        }
+        // KERN_PROCARGS2 returns argc, the executable, padding, argv and env.
+        var mib: i32[3] = [1, 49, pid];
+        var size = bytes.len as! u64;
+        if process_info(mib[0], 3, ffi::slice_ptr(bytes), size, 0, 0) != 0 {
+            let raw = ffi::bytes(errno_ptr(), 4);
+            if raw.len != 4 { return false; }
+            let code = binary::u32le(raw, 0);
+            if code == 1 || code == 2 || code == 3 || code == 5 || code == 13 || code == 22 { continue; }
+            return false;
+        }
+        if size == 0 { continue; }
+        if size < 4 || size > bytes.len as! u64 { return false; }
+        let used = size as! i64;
+        let argc = binary::u32le(bytes, 0) as i64;
+        if argc > 2147483647 { return false; }
+        var first = 4;
+        while first < used && bytes[first] != 0 { first++; }
+        while first < used && bytes[first] == 0 { first++; }
+        activepaths::unix_argv(root, bytes[first..used], argc, out);
+        secure_zero(bytes[..used]);
+    }
+    return true;
 }

@@ -7,7 +7,7 @@ import .command_help;
 
 enum PromptSource { Text, Json, File }
 enum Output { Plain, Json, Stream, Messages }
-enum Command { Run, Login, Logout, Memory, Trace, Exec, Activate, Leader, Plugin, Du, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
+enum Command { Run, Login, Logout, Memory, Trace, Tool, Exec, Activate, Leader, Plugin, Du, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
 enum Topic { Root, Version, Usage, Export, Sessions, List, Search, Models, Doctor, Inspect, Setup }
 
 root struct Options {
@@ -60,6 +60,7 @@ fn parse(options: Options&) -> i32 {
             if name == "login" { options.command = .Login; }
             if name == "memory" { options.command = .Memory; }
             if name == "trace" { options.command = .Trace; }
+            if name == "tool" { options.command = .Tool; }
             if name == "exec" { options.command = .Exec; }
             if name == "activate" { options.command = .Activate; }
             if name == "leader" { options.command = .Leader; }

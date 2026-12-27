@@ -4,6 +4,8 @@ import os;
 import binary;
 import .duplex_posix;
 
+import .active_paths;
+import ffi;
 extern fn errno_ptr() -> u64 = "__errno_location";
 
 extern fn fs_info(name: const u8&, out: u8&) -> i32 = "statfs";
@@ -104,4 +106,32 @@ fn signal_target(pid: i64, image: u8[>..]&) -> bool {
 
 fn signal_term(pid: i64) -> bool {
     return pid > 0 && pid <= 2147483647 && (duplex::terminate(pid as! i32, 15) == 0 || !live(pid));
+}
+
+fn running_paths(root: const u8[:], out: u8[>..]&) -> bool {
+    var entries: u8[>..] = [];
+    if !list_dir("/proc", entries) { return false; }
+    for pid in split(entries[..], '\n') {
+        if pid.len == 0 || !ascii::is_digit(pid[0]) { continue; }
+        var exe: u8[>..] = [];
+        if readlink(str("/proc/", pid, "/exe"), exe) { activepaths::collect(root, exe, out); }
+        let id = os_reader::open(str("/proc/", pid, "/cmdline"));
+        if id == 0 {
+            let err = ffi::bytes(errno_ptr(), 4);
+            if err.len != 4 { return false; }
+            let n = binary::u32le(err, 0);
+            if n == 1 || n == 2 || n == 3 || n == 13 || n == 22 { continue; }
+            return false;
+        }
+        defer os_reader::close(id);
+        var buf: u8[>..] = [];
+        defer secure_zero(buf[..]);
+        loop {
+            let n = os_reader::read(id, buf, min(65536, activepaths::MAX_ARGS + 1 - buf.len));
+            if n < 0 || buf.len > activepaths::MAX_ARGS { return false; }
+            if n == 0 { break; }
+        }
+        activepaths::unix_argv(root, buf, buf.len, out);
+    }
+    return true;
 }
