@@ -32,6 +32,9 @@ REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
 BASE = ROOT / "target/k-bombadil-pure"
 DIAGNOSTICS = ("doctor", "terminal-check", "terminal-info", "terminal-setup")
 PAGES = {
+    "history": ("Prompt history", "No matching messages.", "Enter restore draft"),
+    "find": ("Find in conversation", "No matching messages.", "Enter jump"),
+    "jump": ("Jump to turn", "No matching messages.", "Enter jump"),
     **dict.fromkeys(("tutorial", "tour", "onboarding"), ("Quick start", "Start a task", "Review changes", "/session-info")),
     **dict.fromkeys(("docs", "howto", "guides"), ("How-to guides", "/docs sessions", "/docs terminal", "/docs queue")),
     **dict.fromkeys(("release-notes", "changelog"), ("Release notes", "Aster CLI ", "Interactive K terminal")),

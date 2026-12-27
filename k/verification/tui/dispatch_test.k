@@ -602,3 +602,45 @@ fn test_plan_replay_preserves_extended_status_and_can_clear() {
     assert(tui::apply_update(chat, client, clear, 1));
     assert(chat.plan.len == 0 && chat.entries.len == 0 && chat.history.len == 0 && !client.active);
 }
+
+fn test_search_matches_history_and_restores_text_without_sending() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { .. };
+    tui::append_prompt(chat, "first\n第二行", true);
+    tui::append_prompt(chat, "other", true);
+    tui::append_prompt(chat, "other", true);
+    assert(tui::submit(chat, client, "/history"));
+    assert(chat.search.kind == .History && chat.search.hits.len == 2);
+    tui::handle_paste(chat, draft, "第二");
+    assert(chat.search.hits.len == 1 && draft.text.len == 0);
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.search.kind == .Off && draft.text[..] == "first\n第二行" && draft.cursor == draft.text.len);
+    assert(!client.active && chat.prompts.len == 2);
+}
+
+fn test_find_matches_replies_and_jump_selects_only_user_turns() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { .. };
+    let reply = """{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"answer two"}}}}""";
+    tui::append_prompt(chat, "turn one", true);
+    assert(tui::apply_update(chat, client, reply, 1));
+    tui::append_prompt(chat, "turn two", true);
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    let down = ktui::KeyEvent { code: ktui::KeyCode.Down, .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::submit(chat, client, "/find two") && chat.search.hits.len == 2);
+    assert(tui::handle_key(chat, client, draft, down));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.transcript.jump_to == 1 && chat.search.kind == .Off);
+    assert(tui::submit(chat, client, "/jump") && chat.search.hits.len == 2);
+    assert(tui::handle_key(chat, client, draft, down));
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.transcript.jump_to == 0);
+    assert(tui::submit(chat, client, "/find absent") && chat.search.hits.len == 0);
+    assert(tui::handle_key(chat, client, draft, enter) && chat.search.kind == .Find);
+    assert(tui::handle_key(chat, client, draft, esc) && chat.search.kind == .Off);
+    assert(draft.text.len == 0 && !client.active && chat.prompts.len == 2);
+}

@@ -22,6 +22,8 @@ struct Transcript {
     timestamps: bool = true,
     multiline: bool = false,
     timeline: bool = false,
+    jump_to: i64 = -1,
+    jump_offset: i64 = 0,
     started: i64 = 0,
     phase: Phase = .Thinking,
     phase_start: i64 = 0,
@@ -232,7 +234,7 @@ fn render_timeline(buf: ktui::Buffer&, entries: const TurnBlock[:], history: con
     }
 }
 
-fn render_transcript(buf: ktui::Buffer&, view: const Transcript&, entries: const TurnBlock[:], history: const u8[:],
+fn render_transcript(buf: ktui::Buffer&, view: Transcript&, entries: const TurnBlock[:], history: const u8[:],
                      scroll: i64&, w: i64, h: i64, top: i64, end: i64) {
     let compact = view.compact || h <= 20;
     let right = w - (if compact { 3 } else { 4 });
@@ -242,7 +244,9 @@ fn render_transcript(buf: ktui::Buffer&, view: const Transcript&, entries: const
     var total = 0;
     // Measure from the newest item back, stopping once the viewport is full.
     var first = entries.len;
-    while first > 0 && total < height + scroll {
+    let target = view.jump_to;
+    view.jump_to = -1;
+    while first > 0 && (total < height + scroll || (target >= 0 && first > target)) {
         first--;
         let item = entries[first];
         let user = item.role == .User;
@@ -254,6 +258,12 @@ fn render_transcript(buf: ktui::Buffer&, view: const Transcript&, entries: const
         if !view.compact && offsets.len > 0 { total++; }
         total += rows + 2 * inset;
         offsets.push(total);
+        if first == target {
+            let before = history[item.start..item.start + min(view.jump_offset, item.end - item.start)];
+            let skipped = if before.len == 0 { 0 }
+                else { max(0, ktui::paragraph(before).with_wrap().line_count(right - left - gutter) - 1) };
+            scroll = max(0, total - height - skipped);
+        }
     }
     scroll = min(scroll, max(0, total - height));
     let origin = top + min(0, height - total + scroll);

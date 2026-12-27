@@ -78,6 +78,29 @@ class Display(unittest.TestCase):
         self.finish(prompt)
         self.assertEqual(checklist.read_bytes(), original)
 
+    def test_search_draft_and_jump_preserve_turns(self):
+        prompts = [f"question-{n:02d}" for n in range(9)]
+        for prompt in prompts:
+            self.view.observe(prompt, prompt)
+            last = self.view.observe("\r", prompt, "Add a follow-up")
+        self.assertNotIn(prompts[0], last)
+        self.command("history", "Prompt history", prompts[0], prompts[-1])
+        self.view.observe("question-00", "1 matches", prompts[0])
+        restored = self.view.observe("\r", "Enter:send", prompts[0])
+        self.assertNotIn("Prompt history", restored)
+        self.view.observe("\x03", "Add a follow-up")
+        self.command("find question-00", "Find in conversation", "1 matches", prompts[0])
+        first = self.view.observe("\r", prompts[0], "Selected message")
+        self.assertNotIn(prompts[-1], first)
+        self.command("jump", "Jump to turn", prompts[0], prompts[-1])
+        self.view.observe("\r", prompts[-1], "Selected message")
+        self.command("find", "Find in conversation")
+        self.view.observe("\x1b[200~你好\x1b[201~", "9 matches", CHUNKS[0])
+        self.view.observe("\x15", "Find in conversation", prompts[-1])
+        self.view.observe("absent", "No matching messages.")
+        self.view.observe("\x1b", prompts[-1], "Add a follow-up")
+        self.finish(*prompts)
+
     def test_layout_changes_preserve_turn(self):
         text = "time-stamped message"
         self.view.observe(text, text)

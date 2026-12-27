@@ -16,10 +16,10 @@ import .welcome;
 import .turn;
 import .overlay;
 import .panels;
+import .search;
 
-struct PromptRange { start: i64, end: i64 }
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -54,6 +54,8 @@ root struct Chat {
     plan: u8[>..] = [],
     guide_topic: u8[>..] = [],
     home: bool = false,
+    search: Search = Search { .. },
+    match_text: u8[>..] = [],
 }
 
 fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
@@ -166,7 +168,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.transcript.tip_until = -1;
             redraw = true;
         }
-        let animate = chat.overlay == .Fps || (welcome && draft.text.len == 0 && chat.help == .Closed) || (fullscreen && client.active);
+        let animate = chat.overlay == .Fps || (welcome && draft.text.len == 0 && chat.help == .Closed && chat.search.kind == .Off) || (fullscreen && client.active);
         let tick = (now - start) * 12 / 1000000000;
         let animation = (now - start) * 30 / 1000000000;
         if redraw || (animate && tick != rendered) {
@@ -185,7 +187,9 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             if chat.mode == .Fullscreen && !term::write("\x1b[?2026h") { return false; }
             let drawn = screen.draw() { frame =>
                 if chat.mode != .Minimal { frame.buffer.set_style(frame.area(), ktui::style().bg(base_color())); }
-                if chat.help != .Closed && chat.request_id.len == 0 {
+                if chat.search.kind != .Off && chat.request_id.len == 0 {
+                    render_search(frame, chat.search, chat.history);
+                } else if chat.help != .Closed && chat.request_id.len == 0 {
                     render_help(frame, chat, client.available_commands, version);
                 } else if chat.session_info && chat.request_id.len == 0 {
                     let info = str("Session Info\n\n", session_details(client, directory, version)[..], "\n\nEsc close");
@@ -201,7 +205,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                         acpclient::display_model(client), draft, suggestion, client.active, chat.stopping, note, animation, rows);
                     render_queue(frame, chat, y, rows);
                 } else { render_chat(frame, chat, client, draft); }
-                if chat.overlay != .Off && chat.help == .Closed && !chat.session_info && chat.request_id.len == 0 {
+                if chat.overlay != .Off && chat.search.kind == .Off && chat.help == .Closed && !chat.session_info && chat.request_id.len == 0 {
                     render_hud(frame, chat.hud, chat.overlay, now, chat.scroll, chat.entries.len);
                 }
             };
@@ -265,7 +269,12 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 },
                 Mouse m => {
                     if !chat.mouse_reporting { continue; }
-                    if chat.help != .Closed {
+                    if chat.search.kind != .Off {
+                        if m.kind == ktui::MouseEventKind.ScrollUp { chat.search.selected = max(0, chat.search.selected - 1); }
+                        else if m.kind == ktui::MouseEventKind.ScrollDown {
+                            chat.search.selected = min(max(0, chat.search.hits.len - 1), chat.search.selected + 1);
+                        }
+                    } else if chat.help != .Closed {
                         if m.kind == ktui::MouseEventKind.ScrollUp { chat.help_scroll = max(0, chat.help_scroll - 3); }
                         else if m.kind == ktui::MouseEventKind.ScrollDown { chat.help_scroll += 3; }
                     } else if m.kind == ktui::MouseEventKind.ScrollUp { chat.scroll += 3; }
@@ -447,6 +456,18 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if input == "/history" || input == "/jump" || (aligned && name == "find") {
+            let kind = if name == "history" { SearchKind.History } else if name == "jump" { SearchKind.Jump }
+                else { SearchKind.Find };
+            chat.search = Search { kind: kind, .. };
+            if !search_insert(chat.search, trim(input[end..])) {
+                chat.search.kind = .Off;
+                chat.note = "Search needs one line up to 4096 bytes";
+                return true;
+            }
+            refresh_search(chat.search, chat.prompts, chat.entries, chat.history);
+            return true;
+        }
         if aligned && (name == "docs" || name == "howto" || name == "guides") {
             chat.guide_topic = str(trim(input[end..]));
             chat.help = .Guides;
@@ -512,6 +533,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if h < 3 || w < 5 { frame.render_widget("Esc"); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Match { "Selected message" }
         else if chat.help == .Tutorial { "Quick start" }
         else if chat.help == .Guides { "How-to guides" }
         else if chat.help == .Release { "Release notes" }
@@ -548,7 +570,11 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         text.append("\n/home, /welcome               Return to the welcome screen");
         text.append("\n/context                      Inspect the context window");
         text.append("\n/view-plan, /show-plan, /plan-view  Review plan steps");
-    } else if chat.help == .Tutorial { text = tutorial_text(); }
+        text.append("\n/history                Search and restore a prompt");
+        text.append("\n/find [text]            Find a message in this chat");
+        text.append("\n/jump                   Jump to a user turn");
+    } else if chat.help == .Match { text.append(chat.match_text[..]); }
+    else if chat.help == .Tutorial { text = tutorial_text(); }
     else if chat.help == .Guides { text = guide_text(chat.guide_topic); }
     else if chat.help == .Release { text = release_text(version); }
     else if chat.help == .Plan {
@@ -850,6 +876,10 @@ fn ready_followup(chat: const Chat&) -> bool {
 fn handle_paste(chat: Chat&, draft: Editor&, text: const u8[:]) {
     chat.note.clear();
     if chat.request_id.len > 0 || chat.session_info || chat.help != .Closed { return; }
+    if chat.search.kind != .Off {
+        if search_insert(chat.search, text) { refresh_search(chat.search, chat.prompts, chat.entries, chat.history); }
+        return;
+    }
     if chat.queue_mode == .Selected { chat.queue_mode = .Composer; }
     if !edit_insert(draft, text) { chat.note = "Paste rejected"; }
 }
@@ -927,6 +957,31 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
     let pressed = key.kind == ktui::KeyEventKind.Press;
     chat.note.clear();
     if chat.request_id.len == 0 {
+        if chat.search.kind != .Off {
+            if pressed && (code == ktui::KeyCode.Esc || (ctrl && code.is_char('c'))) {
+                chat.search = Search { .. };
+            } else if pressed && code == ktui::KeyCode.Enter {
+                if chat.search.hits.len == 0 { return true; }
+                let hit = chat.search.hits[chat.search.selected];
+                if chat.search.kind == .History {
+                    recall_prompt(chat, draft, hit.entry);
+                    draft.recall = -1;
+                } else if chat.mode == .Fullscreen {
+                    chat.transcript.jump_to = hit.entry;
+                    chat.transcript.jump_offset = hit.offset;
+                    chat.scroll = 0;
+                    chat.note = "Selected message   PgDn for newer messages";
+                } else {
+                    chat.match_text = str(chat.history[hit.start..hit.end]);
+                    chat.help = .Match;
+                    chat.help_scroll = 0;
+                }
+                chat.search = Search { .. };
+            } else if search_edit(chat.search, key) {
+                refresh_search(chat.search, chat.prompts, chat.entries, chat.history);
+            }
+            return true;
+        }
         if chat.session_info {
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
             return true;

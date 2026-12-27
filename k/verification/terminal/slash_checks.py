@@ -121,6 +121,9 @@ def check(client, workspace, env, server, ktui=False):
         wait_for(b"Type a message", rendered=True)
         observed["queue"] = "queue"
         for action, aliases, title, marker in [
+            ("history", ("history",), b"Prompt history", b"Enter restore draft"),
+            ("jump", ("jump",), b"Jump to turn", b"Enter jump"),
+            ("find", ("find",), b"Find in conversation", b"Enter jump"),
             ("tutorial", ("tutorial", "tour", "onboarding"), b"Quick start", b"Review changes"),
             ("docs", ("docs", "howto", "guides"), b"How-to guides", b"/docs sessions"),
             ("release-notes", ("release-notes", "changelog"), b"Release notes", b"Interactive K terminal"),
