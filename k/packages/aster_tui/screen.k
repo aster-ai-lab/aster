@@ -34,11 +34,13 @@ import .configuration;
 import .project;
 import .roles;
 import .feedback_form;
+import .privacy_panel;
+import aster_cli.privacy;
 import aster_cli.feedback;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -90,6 +92,7 @@ root struct Chat {
     selected_run: i64 = 0,
     save_run: bool = false,
     report: Report = Report { .. },
+    retention: privacy::Preference = privacy::Preference { .. },
     operation_text: u8[>..] = [],
     config_revision: u8[>..] = [],
     config_addition: u8[>..] = [],
@@ -565,6 +568,9 @@ fn display_command(chat: Chat&, input: const u8[:]) -> bool {
     if input == "/prefs" || input == "/settings" || input == "/preferences" {
         chat.help = .Settings;
         chat.settings_index = 0;
+    } else if input == "/privacy" {
+        chat.retention = privacy::fetch();
+        chat.help = .Privacy;
     } else if input == "/theme" || input == "/t" {
         chat.help = .Theme;
         chat.settings_index = theme_index(chat.theme);
@@ -1031,14 +1037,15 @@ fn render_settings(frame: ktui::Frame&, chat: const Chat&) {
     let mouse = str("Mouse reporting   ", on_off(chat.mouse_reporting));
     let vim = str("Vim mode          ", on_off(chat.vim));
     let news = str("Announcements     ", on_off(chat.announcements));
-    let rows: const u8[:][8] = [theme[..], multiline[..], compact[..], stamp[..], timeline[..], mouse[..], vim[..], news[..]];
+    let rows: const u8[:][9] = [theme[..], multiline[..], compact[..], stamp[..], timeline[..], mouse[..],
+        vim[..], news[..], PRIVACY_TITLE];
     render_options(frame, "Session settings", rows, chat.settings_index);
 }
 
 fn settings_key(chat: Chat&, key: ktui::KeyEvent) {
     let code = key.code;
     let theme = chat.help == .Theme;
-    let last: i64 = if theme { 2 } else { 7 };
+    let last: i64 = if theme { 2 } else { 8 };
     if code == ktui::KeyCode.Esc || (key.modifiers == ktui::CONTROL && code.is_char('c')) {
         chat.help = .Closed;
     } else if code == ktui::KeyCode.Up { chat.settings_index = max(0, chat.settings_index - 1); }
@@ -1050,6 +1057,7 @@ fn settings_key(chat: Chat&, key: ktui::KeyEvent) {
             apply_theme(chat, chat.settings_index);
             chat.help = .Closed;
         } else if chat.settings_index == 0 { apply_theme(chat, (theme_index(chat.theme) + 1) % 3); }
+        else if chat.settings_index == 8 { display_command(chat, "/privacy"); }
         else if chat.settings_index == 7 { chat.announcements = !chat.announcements; }
         else {
             let keys: const u8[:][6] = ["/multiline", "/compact-mode", "/timestamps", "/timeline", "/toggle-mouse-reporting", "/vim-mode"];
@@ -1063,6 +1071,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     let w = area.width as i64;
     let h = area.height as i64;
     if h < 3 || w < 5 { frame.render_widget("Esc"); return; }
+    if chat.help == .Privacy { render_privacy(frame, chat.retention); return; }
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
@@ -1834,6 +1843,10 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 chat.help = .Closed;
                 return acpclient::cancel_question(client);
             }
+        }
+        if chat.help == .Privacy {
+            if privacy_key(chat.retention, key) { chat.help = .Closed; }
+            return true;
         }
         if chat.help == .Settings || chat.help == .Theme { settings_key(chat, key); return true; }
         if chat.help != .Closed {

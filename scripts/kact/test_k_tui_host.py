@@ -187,3 +187,75 @@ class Feedback(HostPanel):
                 self.assertEqual(termios.tcgetattr(term.slave), term.attrs)
                 term.close()
         self.assertEqual(len(self.calls), 2)
+
+
+@unittest.skipUnless(os.name == "posix" and os.environ.get("ASTER_K_PAIR"), "requires paired K terminal")
+class Privacy(HostPanel):
+    get_user = ("GET", "/v1/user", "Bearer synthetic-deployment", None)
+
+    def write(self, opt_out):
+        return ("PUT", "/v1/privacy/coding-data-retention", "Bearer synthetic-deployment",
+                {"codingDataRetentionOptOut": opt_out})
+
+    def test_settings_opt_in_and_direct_opt_out_send_only_the_preference(self):
+        self.replies.extend([(200, {"userId": "user", "email": "hidden@host.invalid"}),
+                             (200, {"codingDataRetentionOptOut": False}),
+                             (200, {"userId": "user", "codingDataRetentionOptOut": False}),
+                             (200, {"codingDataRetentionOptOut": True})])
+        config = Path(self.term.env["ASTER_CONFIG"])
+        before = config.read_bytes()
+        self.start()
+        self.command("/settings", "Coding data, retention, and training")
+        self.assertFalse(self.calls)
+        self.view.observe("\x1b[F", "› Coding data")
+        screen = self.view.observe("\r", "Settings   Privacy", "Opt out", "Enter choose")
+        self.assertNotIn("hidden@host.invalid", screen)
+        self.view.observe("\r", "› Opt out", "Enter apply")
+        self.view.observe("\x1b[A", "› Opt in")
+        self.view.observe("\x1b", "Enter choose", "Opt out")
+        self.assertEqual(self.calls, [self.get_user])
+        self.view.observe("\r", "› Opt out")
+        self.view.observe("\x1b[A", "› Opt in")
+        self.view.observe("\r", "Saved", "Opt in", "Enter choose")
+        self.view.observe("\x1b", "Type a message")
+        self.command("/privacy", "Settings   Privacy", "Opt in")
+        self.view.observe("\r", "› Opt in")
+        self.view.observe("\x1b[B", "› Opt out")
+        self.view.observe("\r", "Saved", "Opt out")
+        self.assertEqual(self.calls, [self.get_user, self.write(False), self.get_user, self.write(True)])
+        self.assertEqual(config.read_bytes(), before)
+        self.view.observe("\x1b", "Type a message")
+        self.stop()
+
+    def test_team_member_and_zdr_are_locked_then_reload_admin_and_reject_denied_put(self):
+        team = dict(userId="team-user", teamId="team", principalType="Team", canAdministerTeam=False)
+        admin = dict(team, canAdministerTeam=True)
+        self.replies.extend([(200, team), (200, dict(admin, teamBlockedReasons=["BLOCKED_REASON_NO_LOGS"])),
+                             (200, admin), (403, {"error": "private detail"})])
+        self.start()
+        screen = self.command("/privacy", "Admin Managed", "Opt out")
+        self.assertNotIn("Enter choose", screen)
+        self.view.observe("\rr", "ZDR", "r reload")
+        screen = self.view.observe("\rr", "Enter choose", "Opt out")
+        self.assertNotIn("ZDR", screen)
+        self.assertEqual(self.calls, [self.get_user] * 3)
+        self.view.observe("\r", "› Opt out")
+        self.view.observe("\x1b[A", "› Opt in")
+        screen = self.view.observe("\r", "denied this change", "Opt out")
+        self.assertNotIn("private detail", screen)
+        self.assertNotIn("Saved", screen)
+        self.assertEqual(self.calls, [self.get_user] * 3 + [self.write(False)])
+
+    def test_no_arguments_or_silent_acceptance_of_mismatched_response(self):
+        self.replies.extend([(200, {"userId": "a"}), (200, {"codingDataRetentionOptOut": True}),
+                             (401, {"error": "access denied"})])
+        self.start()
+        self.command("/privacy opt-in", "Unsupported command")
+        self.assertFalse(self.calls)
+        self.command("/privacy", "Opt out", "Enter choose")
+        self.view.observe("\r", "› Opt out")
+        self.view.observe("\x1b[A", "› Opt in")
+        screen = self.view.observe("\r", "Change unconfirmed", "Unavailable")
+        self.assertNotIn("Saved", screen)
+        self.view.observe("r", "Sign in to manage this setting")
+        self.assertEqual(self.calls, [self.get_user, self.write(False), self.get_user])

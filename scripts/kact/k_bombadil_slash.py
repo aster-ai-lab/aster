@@ -45,6 +45,7 @@ PAGES = {
     **dict.fromkeys(("view-plan", "show-plan", "plan-view"), ("Current plan", "No plan for this session.")),
     **dict.fromkeys(("agents", "config-agents"), ("Agent definitions", "Active  general", "/agents create", "Tab agents/personas")),
     "personas": ("Task personas", "No custom personas.", "/personas create", "Tab agents/personas"),
+    "privacy": ("Settings   Privacy", "Coding data, retention, and training", "Sign in to manage this setting"),
     "feedback": ("Feedback", "[Write]", "Enter send", "Ctrl+Tab Drafts", "No transcript or files."),
     "config": ("Providers and models", "Current model", "mock/gpt", "Press e to edit providers"),
     "import-claude": ("Import Claude settings", "No readable Claude settings in ~/.claude/settings.json."),

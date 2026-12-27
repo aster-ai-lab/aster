@@ -4,6 +4,7 @@ import aster_tui;
 import aster_acp_client;
 import aster_cli.mcp_config;
 import aster_cli.feedback;
+import aster_cli.privacy;
 import aster_cli.options;
 import aster_cli.preferences;
 import aster_cli.permission_mode;
@@ -1380,4 +1381,23 @@ fn test_feedback_draft_schema_text_revision_and_selection() {
     assert(!feedback::load(data, 2, item, kind, text));
     assert(!feedback::load("""{"schema_version":2,"drafts":[]}""", 0, item, kind, text));
     assert(feedback::valid("多行\ntext") && !feedback::valid("  ") && !feedback::valid("bad\x1b"));
+}
+
+fn test_privacy_team_policy_zdr_and_retention_defaults() {
+    for reason in ["BLOCKED_REASON_NO_LOGS", "BLOCKED_REASON_NO_LOGS_MODERATED"] {
+        let pref = privacy::profile(str("{\"userId\":\"u\",\"teamBlockedReasons\":[\"", reason,
+                "\"],\"codingDataRetentionOptOut\":false,\"canAdministerTeam\":true}"));
+        assert(pref.access == .Zdr && pref.opt_out);
+    }
+    let locked = privacy::profile("""{"userId":"a","principalType":"Team","teamId":"t","canAdministerTeam":false,"codingDataRetentionOptOut":false}""");
+    assert(locked.access == .Admin && !locked.opt_out);
+    let person = privacy::profile("""{"userId":"b","teamId":"personal","canAdministerTeam":false}""");
+    assert(person.access == .Editable && person.opt_out);
+    let unknown = privacy::profile("""{"userId":"a","principalType":"Team","teamId":"t","canAdministerTeam":null}""");
+    assert(unknown.access == .Editable && unknown.opt_out);
+    for data in ["{}", "null", """{"userId":"a","teamBlockedReasons":3}""",
+                 """{"userId":"u","codingDataRetentionOptOut":"false"}"""] {
+        let invalid = privacy::profile(data);
+        assert(invalid.access == .Unavailable);
+    }
 }
