@@ -1,0 +1,66 @@
+[
+  {
+    "commit": "575fcd6bfe004e5ce11c4c7f4747ca832247a200",
+    "target": "linux-x64",
+    "sha256": "64a2062445f47940d20b971884e63663315c690a25b6a14ff3ca691e253d9e71",
+    "archive": "aster-cli-v0.6.3-linux.tar.gz",
+    "bytes": 54171320,
+    "cli": "0.6.3 (575fcd6bfe00)",
+    "k_digest": "ca5da4051d84e51e2073fbc559c55a5f59bd5720df062ea75e2c3dce114f086d",
+    "build_id": "aster-cli-pair-v1:5865a7ab717cc421c0f721c92a54a02c7959d985:x86_64-unknown-linux-gnu",
+    "glibc_max": {
+      "aster": "2.29",
+      "aster-acp": "2.29"
+    },
+    "offline_container": true,
+    "native": false
+  },
+  {
+    "commit": "575fcd6bfe004e5ce11c4c7f4747ca832247a200",
+    "target": "linux-arm64",
+    "sha256": "dfde48836c96c16af80ffe57b0867c9ce9e53cfd7694842cd9dbaeca92387739",
+    "archive": "aster-cli-v0.6.3-linux-arm64.tar.gz",
+    "bytes": 53296494,
+    "cli": "0.6.3 (575fcd6bfe00)",
+    "k_digest": "ca5da4051d84e51e2073fbc559c55a5f59bd5720df062ea75e2c3dce114f086d",
+    "build_id": "aster-cli-pair-v1:5b72e2532a6a8f1c8dd79d9b50858a784e9107ea:aarch64-unknown-linux-gnu",
+    "glibc_max": {
+      "aster": "2.29",
+      "aster-acp": "2.29"
+    },
+    "offline_container": true,
+    "native": false
+  },
+  {
+    "commit": "575fcd6bfe004e5ce11c4c7f4747ca832247a200",
+    "target": "linux-x64-musl",
+    "sha256": "1de98af657d3d810c50d86da7a16363232266f5f70c5174594a94bc1c15b2156",
+    "archive": "aster-cli-v0.6.3-linux-musl.tar.gz",
+    "bytes": 68863355,
+    "cli": "0.6.3 (575fcd6bfe00)",
+    "k_digest": "ca5da4051d84e51e2073fbc559c55a5f59bd5720df062ea75e2c3dce114f086d",
+    "build_id": "aster-cli-pair-v1:d76dfbff3f0bae3d394b5d31f6a7b285a659bb3a:x86_64-unknown-linux-musl",
+    "glibc_max": {
+      "aster": "static",
+      "aster-acp": "static"
+    },
+    "offline_container": true,
+    "native": false
+  },
+  {
+    "commit": "575fcd6bfe004e5ce11c4c7f4747ca832247a200",
+    "target": "linux-arm64-musl",
+    "sha256": "9b600d9361954caebe5faa1d13b8b9617b9273bde878271dad94c8d6e15fda44",
+    "archive": "aster-cli-v0.6.3-linux-musl-arm64.tar.gz",
+    "bytes": 67340269,
+    "cli": "0.6.3 (575fcd6bfe00)",
+    "k_digest": "ca5da4051d84e51e2073fbc559c55a5f59bd5720df062ea75e2c3dce114f086d",
+    "build_id": "aster-cli-pair-v1:d51995c6f5a2fe240d130b690ca79797ae194ae0:aarch64-unknown-linux-musl",
+    "glibc_max": {
+      "aster": "static",
+      "aster-acp": "static"
+    },
+    "offline_container": true,
+    "native": false
+  }
+]
