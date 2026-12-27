@@ -24,7 +24,7 @@ fn product_help_and_version_use_aster() {
 }
 
 #[test]
-fn workspace_contains_local_rust_harness_and_both_product_binaries() {
+fn cargo_builds_the_client_by_default_and_keeps_the_rust_backend_explicit() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO"))
         .args([
@@ -45,15 +45,28 @@ fn workspace_contains_local_rust_harness_and_both_product_binaries() {
     let defaults = metadata["workspace_default_members"]
         .as_array()
         .expect("default members");
-    for name in ["aster", "aster-acp"] {
+    for name in ["aster", "aster-acp", "aster-core"] {
         let package = packages
             .iter()
             .find(|p| p["name"] == name)
             .expect("product member");
-        assert!(
+        // The paired K backend is built by `just build`, outside Cargo.
+        assert_eq!(
             defaults.contains(&package["id"]),
-            "{name} must build by default"
+            name == "aster",
+            "unexpected default membership for {name}"
         );
+        if name != "aster-core" {
+            assert!(
+                package["targets"]
+                    .as_array()
+                    .expect("targets")
+                    .iter()
+                    .any(|target| target["name"] == name
+                        && target["kind"] == serde_json::json!(["bin"])),
+                "{name} must provide its binary target"
+            );
+        }
     }
     for package in packages {
         let name = package["name"].as_str().expect("package name");
@@ -61,7 +74,7 @@ fn workspace_contains_local_rust_harness_and_both_product_binaries() {
         for dependency in package["dependencies"].as_array().expect("dependencies") {
             if dependency["name"]
                 .as_str()
-                .is_some_and(|name| name.starts_with("aster-") || name.starts_with("aster-"))
+                .is_some_and(|name| name.starts_with("aster-"))
             {
                 let path = dependency["path"]
                     .as_str()
