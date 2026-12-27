@@ -39,3 +39,14 @@ fn working_dirs(out: u8[>..]&) -> bool {
     out.push(0);
     return true;
 }
+
+// The native Windows report uses logical lengths and omits volume totals.
+fn storage(path: const u8[:]) -> i64, u64, i64, i32 {
+    let info, ok = os::lstat(path);
+    if !ok { return -1, 0, 0, 0; }
+    return info.size, 0, info.mtime, info.kind;
+}
+
+fn capacity(path: const u8[:]) -> i64, i64 {
+    return -1, -1;
+}

@@ -7,7 +7,7 @@ import .command_help;
 
 enum PromptSource { Text, Json, File }
 enum Output { Plain, Json, Stream, Messages }
-enum Command { Run, Login, Logout, Memory, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
+enum Command { Run, Login, Logout, Memory, Du, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
 enum Topic { Root, Version, Usage, Export, Sessions, List, Search, Models, Doctor, Inspect, Setup }
 
 root struct Options {
@@ -59,6 +59,7 @@ fn parse(options: Options&) -> i32 {
             let name = if index >= 0 { grammar::COMMANDS[index].name } else { token[..] };
             if name == "login" { options.command = .Login; }
             if name == "memory" { options.command = .Memory; }
+            if name == "du" { options.command = .Du; }
             if name == "worktree" { options.command = .Worktree; }
             if name == "share" { options.command = .Share; }
             if name == "logout" { options.command = .Logout; }

@@ -72,3 +72,35 @@ fn working_dirs(out: u8[>..]&) -> bool {
     }
     return own;
 }
+
+// The unsuffixed libc symbols use Darwin's original inode layout on Intel,
+// and the 64-bit inode layout on arm64. Sizes and offsets are from
+// sys/stat.h and sys/mount.h, including the legacy statfs long fields.
+extern fn link_stat(name: const u8&, out: u8&) -> i32 = "lstat";
+
+fn storage(path: const u8[:]) -> i64, u64, i64, i32 {
+    var arch: u8[>..] = [];
+    var data: u8[144] = [0; 144];
+    let name = str(path, "\0");
+    if !host_arch(arch) || link_stat(name[0], data[0]) != 0 { return -1, 0, 0, 0; }
+    let legacy = arch[..] == "amd64";
+    let mode = binary::u16le(data, if legacy { 8 } else { 4 }) & 0xf000;
+    let blocks = binary::u64le(data, if legacy { 80 } else { 104 });
+    if blocks > 18014398509481983 { return -1, 0, 0, 0; }
+    return (blocks as! i64) * 512, binary::u32le(data, 0) as u64,
+        binary::u64le(data, if legacy { 40 } else { 48 }) as! i64,
+        if mode == 0x4000 { 2 } else if mode == 0xa000 { 3 } else { 1 };
+}
+
+fn capacity(path: const u8[:]) -> i64, i64 {
+    var arch: u8[>..] = [];
+    var data: u8[2168] = [0; 2168];
+    let name = str(path, "\0");
+    if !host_arch(arch) || fs_info(name[0], data[0]) != 0 { return -1, -1; }
+    let legacy = arch[..] == "amd64";
+    let unit_size = if legacy { binary::u64le(data, 8) } else { binary::u32le(data, 0) as u64 };
+    let total = binary::u64le(data, if legacy { 24 } else { 8 });
+    let free = binary::u64le(data, if legacy { 40 } else { 24 });
+    if unit_size == 0 || max(total, free) > 9223372036854775807 / unit_size { return -1, -1; }
+    return (total * unit_size) as! i64, (free * unit_size) as! i64;
+}

@@ -8,6 +8,7 @@ import aster_cli.completions;
 import aster_cli.auth_cache;
 import aster_cli.local_commands;
 import aster_cli.worktree_command;
+import aster_cli.disk_usage;
 import aster_cli.memory_command;
 import aster_cli.login_flow;
 import aster_cli.user_guide;
@@ -37,6 +38,7 @@ fn main() {
     match options.command {
         Login => { exit(signin::run(options.start)); },
         Memory => { exit(memorycmd::run(options.start)); },
+        Du => { exit(diskusage::run(options.start)); },
         Worktree => { exit(worktreecmd::run(options.start, BUILD_ID, VERSION)); },
         Share => { exit(localcmd::share(options.start)); },
         Logout => { exit(account::logout(options.start)); },

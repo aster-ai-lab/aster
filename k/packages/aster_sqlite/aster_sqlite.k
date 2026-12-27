@@ -22,6 +22,12 @@ extern "sqlite3" {
     fn integer(statement: u64, column: i32) -> i64 = "sqlite3_column_int64";
     fn changes(connection: u64) -> i32 = "sqlite3_changes";
     fn error_code(connection: u64) -> i32 = "sqlite3_errcode";
+    fn error_message_ptr(connection: u64) -> u64 = "sqlite3_errmsg";
+}
+
+// SQLite owns this buffer until the next operation on the connection.
+fn error_message(connection: u64) -> u8[>..] {
+    return ffi::cstr(error_message_ptr(connection));
 }
 
 const ROW: i32 = 100;

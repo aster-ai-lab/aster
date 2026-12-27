@@ -2,6 +2,7 @@ import std;
 import json;
 import aster_cli;
 import aster_cli.completions;
+import aster_cli.disk_size;
 import aster_cli.memory_key;
 import aster_cli.auth_cache;
 import aster_cli.login_flow;
@@ -85,4 +86,10 @@ fn test_memory_origin_selects_the_same_workspace_across_clones() {
     let https = memorycmd::workspace_key("/second/repo", "https://github.com/kense-labs/ktui.git");
     assert(ssh[..] == "ktui-f55016cd" && https[..] == ssh[..]);
     assert(memorycmd::workspace_key("/first/repo", "")[..] != memorycmd::workspace_key("/second/repo", "")[..]);
+}
+
+fn test_disk_report_units_and_saturation() {
+    assert(diskusage::add(9223372036854775800, 15) == 9223372036854775807);
+    assert(diskusage::size_text(1023)[..] == "1023 B" && diskusage::size_text(1024)[..] == "1.0 KB");
+    assert(diskusage::size_text(1048575)[..] == "1.0 MB" && diskusage::size_text(-1)[..] == "-");
 }

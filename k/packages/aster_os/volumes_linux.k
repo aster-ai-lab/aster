@@ -65,3 +65,31 @@ fn working_dirs(out: u8[>..]&) -> bool {
     }
     return own;
 }
+
+// Linux LP64 sys/stat.h and sys/vfs.h. st_blocks counts 512-byte units
+// including sparse files. statfs uses f_frsize for filesystem block counts.
+extern fn link_stat(name: const u8&, out: u8&) -> i32 = "lstat";
+
+fn storage(path: const u8[:]) -> i64, u64, i64, i32 {
+    var arch: u8[>..] = [];
+    var data: u8[256] = [0; 256];
+    let name = str(path, "\0");
+    if !host_arch(arch) || link_stat(name[0], data[0]) != 0 { return -1, 0, 0, 0; }
+    let mode = binary::u32le(data, if arch[..] == "amd64" { 24 } else { 16 }) & 0xf000;
+    let blocks = binary::u64le(data, 64);
+    if blocks > 18014398509481983 { return -1, 0, 0, 0; }
+    return (blocks as! i64) * 512, binary::u64le(data, 0), binary::u64le(data, 88) as! i64,
+        if mode == 0x4000 { 2 } else if mode == 0xa000 { 3 } else { 1 };
+}
+
+fn capacity(path: const u8[:]) -> i64, i64 {
+    var data: u8[256] = [0; 256];
+    let name = str(path, "\0");
+    if fs_info(name[0], data[0]) != 0 { return -1, -1; }
+    let unit = binary::u64le(data, 72);
+    let unit_size = if unit == 0 { binary::u64le(data, 8) } else { unit };
+    let total = binary::u64le(data, 16);
+    let free = binary::u64le(data, 32);
+    if unit_size == 0 || max(total, free) > 9223372036854775807 / unit_size { return -1, -1; }
+    return (total * unit_size) as! i64, (free * unit_size) as! i64;
+}
