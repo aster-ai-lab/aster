@@ -62,9 +62,12 @@ fn required_option(flag: const u8[:]) -> const u8[:] {
 }
 
 fn main() {
-    if arg_count() == 2 {
-        var mode: u8[>..] = [];
-        arg(1, mode);
+    var values: u8[][>..] = [];
+    if !product::arguments(values) { option_error("invalid command line"); }
+    var argv: u8[:][>..] = [];
+    for value in values { argv.push(value); }
+    if argv.len == 2 {
+        let mode = argv[1];
         if mode[..] == "--internal-program-worker" { programs::worker(); return; }
     }
     var server = Server { .. };
@@ -81,9 +84,8 @@ fn main() {
     var overlays: u8[][>..] = [];
     var unavailable: u8[][>..] = [];
     var i = 1;
-    while i < arg_count() {
-        var flag: u8[>..] = [];
-        arg(i, flag);
+    while i < argv.len {
+        let flag = argv[i];
         i++;
         if flag[..] == "--version" || flag[..] == "-V" { print(ACP_VERSION); return; }
         if flag[..] == "--help" || flag[..] == "-h" { usage(); return; }
@@ -121,9 +123,8 @@ fn main() {
             option_error("unknown argument");
         }
         if flag[..] == "--provider-file" && provider_action.len != 0 { option_error("duplicate provider file command"); }
-        if i >= arg_count() { option_error(missing); }
-        var val: u8[>..] = [];
-        arg(i, val);
+        if i >= argv.len { option_error(missing); }
+        let val = argv[i];
         i++;
         if flag[..] == "--max-turns" {
             if server.max_turns != 0 { option_error("duplicate turn limit"); }

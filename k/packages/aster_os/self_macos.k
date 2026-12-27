@@ -12,3 +12,8 @@ fn executable(out: u8[>..]&) -> bool {
     let n = find(path[..], "\0");
     return n > 0 && realpath(path[..n], out) && out.len > 0 && out[0] == '/';
 }
+
+fn arguments(out: u8[][>..]&) -> bool {
+    for value in args() { out.push(value); }
+    return true;
+}
