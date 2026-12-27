@@ -8,6 +8,7 @@ import aster_cli.memory_key;
 import aster_cli.auth_cache;
 import aster_cli.login_flow;
 import aster_cli.command_args;
+import aster_cli.plugin_install;
 
 fn test_headless_cache_is_counted_once() {
     var nodes: json::Node[>..] = [];
@@ -105,4 +106,17 @@ fn test_trace_collection_excludes_unrelated_files() {
         var other = tracearchive::Trace { .. };
         assert(!tracearchive::recognize(other, name));
     }
+}
+
+fn test_plugin_sources_remain_in_the_selected_repository() {
+    assert(plugincmd::valid_name("tools-1"));
+    assert(!plugincmd::valid_name("../tools"));
+    assert(plugincmd::safe_subdir("plugins/content"));
+    assert(!plugincmd::safe_subdir("plugins/../other"));
+    assert(!plugincmd::safe_subdir("C:\\plugins"));
+    assert(!plugincmd::safe_subdir("/external"));
+    assert(!plugincmd::safe_leaf(".."));
+    assert(plugincmd::repo_key("/tools", "alpha")[..] != plugincmd::repo_key("/tools", "beta")[..]);
+    assert(!plugincmd::within("/apps/ab", "/apps/a"));
+    assert(plugincmd::within("/apps/a/b", "/apps/a"));
 }

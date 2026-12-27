@@ -10,6 +10,7 @@ import aster_cli.local_commands;
 import aster_cli.trace_command;
 import aster_cli.worktree_command;
 import aster_cli.disk_usage;
+import aster_cli.plugin_command;
 import aster_cli.memory_command;
 import aster_cli.login_flow;
 import aster_cli.user_guide;
@@ -40,6 +41,7 @@ fn main() {
         Login => { exit(signin::run(options.start)); },
         Memory => { exit(memorycmd::run(options.start)); },
         Trace => { exit(tracecmd::run(options.start, VERSION)); },
+        Plugin => { exit(plugincmd::run(options.start)); },
         Du => { exit(diskusage::run(options.start)); },
         Worktree => { exit(worktreecmd::run(options.start, BUILD_ID, VERSION)); },
         Share => { exit(localcmd::share(options.start)); },

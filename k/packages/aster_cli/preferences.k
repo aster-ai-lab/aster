@@ -34,7 +34,11 @@ fn save(file: const u8[:], model: const u8[:], effort: const u8[:]) -> bool {
     } else { target.append(file); }
     var updated: u8[>..] = [];
     if !rewrite(source, model, effort, updated) { return false; }
-    if updated[..] == source[..] { return true; }
+    return publish(target, source, updated, exists);
+}
+
+fn publish(target: const u8[:], source: const u8[:], updated: const u8[:], exists: bool) -> bool {
+    if updated == source { return true; }
     let mode = stat_mode(target, false);
     let parent = path::dir(target);
     if parent.len > 0 && !os::make_dir_all(parent) { return false; }
