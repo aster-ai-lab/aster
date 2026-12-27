@@ -8,6 +8,8 @@ import aster_cli.memory_key;
 import aster_cli.auth_cache;
 import aster_cli.login_flow;
 import aster_cli.command_args;
+import aster_cli.leader_command;
+import aster_os.leader_pipe;
 import aster_cli.plugin_install;
 
 fn test_headless_cache_is_counted_once() {
@@ -132,4 +134,13 @@ fn test_plugin_git_sources_restrict_protocols_refs_and_selectors() {
         var invalid = plugingit::Source { .. };
         assert(!plugingit::parse(input, invalid));
     }
+}
+
+fn test_leader_pid_and_native_pipe_name() {
+    assert(leadercmd::parse_pid("+0") == 0 && leadercmd::parse_pid("4294967295") == 4294967295);
+    for invalid in ["4294967296", "1a", "-1", "+", ""] { assert(leadercmd::parse_pid(invalid) == -1); }
+    assert(leaderpipe::name("C:\\repo\\h\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd5ca50ce6a0cd22");
+    assert(leaderpipe::name("c:\\中文 路径\\.aster\\leader-7a.sock")[..] == "\\\\.\\pipe\\grok-leader-3f1d5bdfb54ebfc8");
+    assert(leaderpipe::name("\\\\hub\\share\\root\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-368d43b92988d894");
+    assert(leaderpipe::name("\\\\?\\D:\\x\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd9ef30d6e689319");
 }

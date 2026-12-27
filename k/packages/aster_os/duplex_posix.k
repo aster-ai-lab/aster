@@ -91,6 +91,37 @@ fn create(endpoint: Endpoint&, argv: const u8[:], directory: const u8[:], envp: 
     return true;
 }
 
+extern fn socket_fd(domain: i32, kind: i32, protocol: i32) -> i32 = "socket";
+extern fn connect_fd(fd: i32, address: const u8&, size: u32) -> i32 = "connect";
+
+// sockaddr_un starts with sun_len + sun_family on Darwin and sa_family_t on Linux.
+fn connect_local(endpoint: Endpoint&, path: const u8[:]) -> bool {
+    var platform: u8[>..] = [];
+    if !host_os(platform) || path.len == 0 || contains(path, 0) { return false; }
+    let darwin = platform[..] == "darwin";
+    if path.len > (if darwin { 103 } else { 107 }) { return false; }
+    var address: u8[110] = [0; 110];
+    let size = path.len + 3;
+    if darwin { address[0] = size as! u8; address[1] = 1; } else { address[0] = 1; }
+    for i in path.len { address[2+i] = path[i]; }
+    let fd = socket_fd(1, if darwin { 1 } else { 0x80801 }, 0);
+    if fd < 0 { return false; }
+    if connect_fd(fd, address[0], size as! u32) != 0 { filelock::fd_close(fd); return false; }
+    endpoint.fd = fd;
+    endpoint.darwin = darwin;
+    return true;
+}
+
+extern fn get_peer(fd: i32, level: i32, option: i32, info: i32&, length: u32&) -> i32 = "getsockopt";
+
+fn peer_pid(endpoint: const Endpoint&) -> i64 {
+    var info: i32[3] = [0; 3];
+    var length: u32 = if endpoint.darwin { 4 } else { 12 };
+    let status = get_peer(endpoint.fd, if endpoint.darwin { 0 } else { 1 },
+        if endpoint.darwin { 2 } else { 17 }, info[0], length);
+    return if status == 0 && length >= 4 { info[0] } else { -1 };
+}
+
 fn ready(endpoint: const Endpoint&, write: bool, timeout: i32) -> i32 {
     var p = WaitFd { fd: endpoint.fd, events: if write { 4 } else { 1 }, .. };
     let count = wait_ready(p, 1, timeout);
@@ -121,6 +152,7 @@ fn close(endpoint: Endpoint&) {
     shutdown(endpoint.fd, 1);
     filelock::fd_close(endpoint.fd);
     endpoint.fd = -1;
+    if endpoint.pid < 0 { return; }
     var status: i32 = 0;
     for _ in 10 {
         if reap(endpoint.pid, status, 1) == endpoint.pid { endpoint.pid = -1; return; }

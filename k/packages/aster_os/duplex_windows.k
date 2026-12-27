@@ -6,6 +6,7 @@ import os;
 import ffi;
 import uuid;
 import .winargv;
+import .leader_pipe;
 import text.unicode;
 
 const INVALID = 18446744073709551615;
@@ -155,11 +156,29 @@ fn create(endpoint: Endpoint&, argv: const u8[:], directory: const u8[:], envp: 
     return true;
 }
 
+extern "kernel32" {
+    fn GetNamedPipeServerProcessId(handle: u64, pid: u32&) -> i32;
+}
+
+fn peer_pid(endpoint: const Endpoint&) -> i64 {
+    var pid: u32 = 0;
+    return if GetNamedPipeServerProcessId(endpoint.input, pid) != 0 { pid } else { -1 };
+}
+
+fn connect_local(endpoint: Endpoint&, path: const u8[:]) -> bool {
+    let pipe_name = wide(leaderpipe::name(path));
+    let handle = filelock::CreateFileW(ffi::slice_ptr(pipe_name), 0xc0000000, 0, 0, 3, 0, 0);
+    if handle == INVALID { return false; }
+    endpoint.input = handle;
+    endpoint.output = handle;
+    return true;
+}
+
 fn close(endpoint: Endpoint&) {
     if endpoint.input != 0 { filelock::CloseHandle(endpoint.input); }
     if endpoint.process != 0 { WaitForSingleObject(endpoint.process, 50); }
     if endpoint.group != 0 { filelock::CloseHandle(endpoint.group); }
-    if endpoint.output != 0 { filelock::CloseHandle(endpoint.output); }
+    if endpoint.output != 0 && endpoint.output != endpoint.input { filelock::CloseHandle(endpoint.output); }
     if endpoint.errors != 0 { filelock::CloseHandle(endpoint.errors); }
     if endpoint.process != 0 { filelock::CloseHandle(endpoint.process); }
     endpoint = Endpoint { .. };

@@ -104,3 +104,18 @@ fn capacity(path: const u8[:]) -> i64, i64 {
     if unit_size == 0 || max(total, free) > 9223372036854775807 / unit_size { return -1, -1; }
     return (total * unit_size) as! i64, (free * unit_size) as! i64;
 }
+
+extern fn process_name(pid: i32, out: u8&, size: u32) -> i32 = "proc_name";
+
+fn signal_target(pid: i64, image: u8[>..]&) -> bool {
+    if !live(pid) { return false; }
+    var name: u8[1024] = [0; 1024];
+    let count = process_name(pid as! i32, name[0], 1024);
+    if count <= 0 || count >= 1024 { return false; }
+    image.append(name[..count]);
+    return true;
+}
+
+fn signal_term(pid: i64) -> bool {
+    return pid > 0 && pid <= 2147483647 && (duplex::terminate(pid as! i32, 15) == 0 || !live(pid));
+}

@@ -50,3 +50,31 @@ fn storage(path: const u8[:]) -> i64, u64, i64, i32 {
 fn capacity(path: const u8[:]) -> i64, i64 {
     return -1, -1;
 }
+
+extern "kernel32" {
+    fn QueryFullProcessImageNameW(handle: u64, flags: u32, text: u16&, len: u32&) -> i32;
+}
+
+fn signal_target(pid: i64, image: u8[>..]&) -> bool {
+    if pid <= 0 || pid > 4294967295 { return false; }
+    let handle = OpenProcess(0x1000, 0, pid as! u32);
+    if handle == 0 { return false; }
+    defer CloseHandle(handle);
+    var path: u16[1024] = [0; 1024];
+    var length: u32 = 1024;
+    if QueryFullProcessImageNameW(handle, 0, path[0], length) == 0 { return false; }
+    for i in length as i64 {
+        let unit = path[i];
+        if unit == 92 || unit == 47 { image.clear(); }
+        else { image.push(if unit < 128 { unit as! u8 } else { 255 }); }
+    }
+    return image.len > 0;
+}
+
+fn signal_term(pid: i64) -> bool {
+    if pid <= 0 || pid > 4294967295 { return false; }
+    let handle = OpenProcess(1, 0, pid as! u32);
+    if handle == 0 { return false; }
+    defer CloseHandle(handle);
+    return duplex::TerminateProcess(handle, 1) != 0;
+}

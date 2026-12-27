@@ -2,6 +2,7 @@ namespace volume;
 import std;
 import os;
 import binary;
+import .duplex_posix;
 
 extern fn errno_ptr() -> u64 = "__errno_location";
 
@@ -92,4 +93,15 @@ fn capacity(path: const u8[:]) -> i64, i64 {
     let free = binary::u64le(data, 32);
     if unit_size == 0 || max(total, free) > 9223372036854775807 / unit_size { return -1, -1; }
     return (total * unit_size) as! i64, (free * unit_size) as! i64;
+}
+
+fn signal_target(pid: i64, image: u8[>..]&) -> bool {
+    var executable: u8[>..] = [];
+    if !live(pid) || !realpath(str("/proc/", pid, "/exe"), executable) { return false; }
+    for part in split(executable, '/') { image.clear(); image.append(part); }
+    return image.len > 0;
+}
+
+fn signal_term(pid: i64) -> bool {
+    return pid > 0 && pid <= 2147483647 && (duplex::terminate(pid as! i32, 15) == 0 || !live(pid));
 }

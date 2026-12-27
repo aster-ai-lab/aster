@@ -8,7 +8,7 @@ path	aster_skills	packages/aster_skills			351dd573ad73bf88ec4e94bba580a699654e7f
 path	aster_form	packages/aster_form			5f7bd646d6d11d84b6c7f0ce05551c244416eb82de3a3fbccb93a2dd8439edbe	
 path	aster_http	packages/aster_http			6cc537fe7f7f4ba518355a91feb8c694542595c05b3edfeb17df8157a0ec50db	
 path	aster_browser	packages/aster_browser			f8bbcd0ff08d3d039d1c114cf0a95d26c357ee0ca4a17a730024bc8635092c52	
-path	aster_os	packages/aster_os			d2304b2a846dfe27211253a08241c33e6fade6c60cbcd19142332128cec28b4c	
+path	aster_os	packages/aster_os			8a43eee0ad6a3af7112c5d9cd37c78776880c23ed7271592f9f8923945e341dd	
 path	aster_sqlite	packages/aster_sqlite			5bc517980842a32a9bb2dc6dd0dfe8102b7f07245eaa0961a34fabbe7a0e0545	
 path	aster_web	packages/aster_web			c9db94246bdabc0595e15129dfa5942e5360c428104bbbe10f4fbcf4e626cbd0	
 path	aster_office	packages/aster_office			df464c906e9bb901d9742d538b253cc5abc7b21919ca4a6a0807710feb8bd51f	
@@ -38,4 +38,4 @@ edge	0	16	run
 edge	0	17	run	
 edge	0	18	run	
 edge	0	19	run	
-checksum	5619218af8c35830fd2d276721eddda8da1e96f357ac4f70ab60f8d60a614e23
+checksum	9cf488dcfa3d937ad5e8bd19f025882f0be212944b6d6166350ef8d014e47eb0
