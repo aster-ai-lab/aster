@@ -5,6 +5,7 @@ import path;
 import uuid;
 import aster_core.catalog;
 import aster_core.turn;
+import aster_core.permission_rules;
 import aster_acp_client;
 import .permission_mode;
 import .command_help;
@@ -249,7 +250,8 @@ fn parse(options: Options&) -> i32 {
             flag == "--prompt-json" || flag == "--prompt-file";
         let named = flag == "--session-id" || flag == "-s";
         let selector = flag == "--tools" || flag == "--disallowed-tools";
-        if prompt || named || selector || flag == "--max-turns" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        let rule = flag == "--allow" || flag == "--deny";
+        if prompt || named || selector || rule || flag == "--max-turns" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -271,6 +273,12 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if rule {
+                let text = trim(input[..]);
+                if !permissions::valid_rule(text) { return invalid(flag); }
+                if flag == "--allow" {
+                    if !append_permission(options.tool_options.allow, text) { return invalid(flag); }
+                } else if !append_permission(options.tool_options.deny, text) { return invalid(flag); }
             } else if flag == "--max-turns" {
                 if options.max_turns != 0 { return conflict(label(flag), label(flag)); }
                 options.max_turns = agent::turn_limit(input);
@@ -374,9 +382,18 @@ const MODES = "\n  [possible values: default, acceptEdits, auto, dontAsk, bypass
 const FORMATS = "\n  [possible values: plain, json, streaming-json, streaming-messages-json]";
 const MORE = "\n\nFor more information, try '--help'.\n";
 
+fn append_permission(rules: u8[..4096]&, rule: const u8[:]) -> bool {
+    if rules.len + rule.len + 1 > rules.cap { return false; }
+    rules.append(rule);
+    rules.push('\n');
+    return true;
+}
+
 fn label(flag: const u8[:]) -> const u8[:] {
     if flag == "--model" || flag == "-m" { return "--model <MODEL>"; }
     if flag == "--session-id" || flag == "-s" { return "--session-id <SESSION_ID>"; }
+    if flag == "--allow" { return "--allow <RULE>"; }
+    if flag == "--deny" { return "--deny <RULE>"; }
     if flag == "--max-turns" { return "--max-turns <N>"; }
     if flag == "--tools" { return "--tools <TOOLS>"; }
     if flag == "--disallowed-tools" { return "--disallowed-tools <TOOLS>"; }

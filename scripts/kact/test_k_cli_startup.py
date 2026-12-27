@@ -85,6 +85,14 @@ class Startup(unittest.TestCase):
         self.cli("--max-turns", "1", "-p", "one direct response")
         self.assertEqual(len([req for req in self.model.requests if req.get("stream")]), 1)
 
+    def test_invalid_rules_stop_before_the_prompt(self):
+        for flag in ("--allow", "--deny"):
+            for value in ("", " ", "Write(", "(x)", "Write)", "Write\nRead", "x" * 2049):
+                with self.subTest(flag=flag, value=value[:32]):
+                    self.cli(flag, value, "-p", "not reached", status=2)
+            self.cli(flag, "a" * 2048, flag, "b" * 2047, "-p", "not reached", status=2)
+        self.assertFalse(self.model.requests)
+
     def test_bad_tool_selectors_stop_before_the_prompt(self):
         for spec in ("Agent(", "Agent()", "read,,ls", "Agent(explore,)", "write\nread", "Agent(x)tail"):
             with self.subTest(spec=spec):

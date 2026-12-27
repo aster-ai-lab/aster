@@ -35,6 +35,8 @@ enum SessionAction { None, Remember, Read, Next, Delete, Stop }
 struct ToolOptions {
     only: u8[..2048] = "",
     excluded: u8[..2048] = "",
+    allow: u8[..4096] = "",
+    deny: u8[..4096] = "",
     no_agents: bool = false,
     no_questions: bool = false,
 }
@@ -224,6 +226,8 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
         format(argv, "--max-turns\0", client.max_turns, "\0");
     }
     let selection = client.tool_options;
+    let rules = selection.allow.len > 0 || selection.deny.len > 0;
+    if external && rules { return fail(client, "Permission rules require the paired Aster agent"); }
     if external && (selection.only.len > 0 || selection.excluded.len > 0 ||
                     selection.no_agents || selection.no_questions || client.disable_web_search) {
         return fail(client, "Tool filters require the paired Aster agent");
@@ -245,10 +249,34 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
             "\"_meta\":{\"clientType\":\"grok-pager\",\"clientVersion\":", value::quoted(pager_version)[..], "}}");
         return handshake(client, .Initialize, "initialize", init);
     }
-    let capabilities = if interactive {
-        """{"protocolVersion":1,"clientCapabilities":{},"_meta":{"aster/terminalMarkdown":true,"aster/englishUi":true,"aster/modelDiscovery":true}}"""
-    } else { """{"protocolVersion":1,"clientCapabilities":{}}""" };
+    var capabilities = str("""{"protocolVersion":1,"clientCapabilities":{}""");
+    if interactive || rules {
+        capabilities.append(",\"_meta\":{");
+        if interactive {
+            capabilities.append(""""aster/terminalMarkdown":true,"aster/englishUi":true,"aster/modelDiscovery":true""");
+        }
+        if rules {
+            if interactive { capabilities.push(','); }
+            capabilities.append("\"permissionRules\":{\"allow\":[");
+            append_rules(capabilities, selection.allow);
+            capabilities.append("],\"deny\":[");
+            append_rules(capabilities, selection.deny);
+            capabilities.append("]}");
+        }
+        capabilities.push('}');
+    }
+    capabilities.push('}');
     return handshake(client, .Initialize, "initialize", capabilities);
+}
+
+fn append_rules(data: u8[>..]&, rules: const u8[:]) {
+    var first = true;
+    for rule in split(rules, '\n') {
+        if rule.len == 0 { continue; }
+        if !first { data.push(','); }
+        data.append(value::quoted(rule));
+        first = false;
+    }
 }
 
 fn close(client: Client&) {

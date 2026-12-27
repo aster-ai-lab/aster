@@ -77,6 +77,15 @@ class Permissions(unittest.TestCase):
     def test_second_turn_can_finish_at_the_configured_boundary(self):
         self.headless("default", "ReadProbe", "SignalReady42", options=("--max-turns", "2"))
 
+    def test_permission_rules_repeat_and_denials_take_precedence(self):
+        allows = ("--allow", "Edit", "--allow=Write(*.txt)")
+        self.headless("default", "PermitProbe", "WriteOK", options=(*allows, "--deny", "Write(other.txt)"))
+        for mode in ("default", "bypassPermissions"):
+            with self.subTest(mode=mode):
+                self.headless(mode, "BlockedProbe", "BlockedOK",
+                              options=("--deny", "Edit", "--deny=Write(report.*)", *allows))
+        self.headless("default", "DenyProbe", "DeniedOK", options=("--allow", "Write(other.txt)"))
+
     def test_mode_and_files_agree(self):
         for mode in ("default", "acceptEdits", "dontAsk", "auto", "bypassPermissions"):
             with self.subTest(mode=mode):
@@ -93,15 +102,19 @@ class Permissions(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "requires a PTY")
     def test_interactive_edit_and_dont_ask(self):
-        for mode, label, prompt, answer in (("acceptEdits", "Accept edits", "PermitProbe", "WriteOK"),
-                                             ("dontAsk", "Don't ask", "DenyProbe", "DeniedOK")):
+        for mode, label, prompt, answer, options in (
+            ("acceptEdits", "Accept edits", "PermitProbe", "WriteOK", ()),
+            ("dontAsk", "Don't ask", "DenyProbe", "DeniedOK", ()),
+            ("acceptEdits", "Accept edits", "BlockedProbe", "BlockedOK", ("--deny", "Write(*.txt)")),
+            ("dontAsk", "Don't ask", "PermitProbe", "WriteOK", ("--allow", "Write(report.txt)")),
+        ):
             with self.subTest(mode=mode), profile(self.pair, mode, 1) as (server, env), ExitStack() as stack:
                 master, slave = os.openpty()
                 stack.callback(os.close, master)
                 stack.callback(os.close, slave)
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 135, 0, 0))
                 original = termios.tcgetattr(slave)
-                proc = subprocess.Popen([self.cli, "--fullscreen", "--permission-mode", mode],
+                proc = subprocess.Popen([self.cli, "--fullscreen", "--permission-mode", mode, *options],
                                         cwd=server.work, env=env, stdin=slave, stdout=slave,
                                         stderr=slave, start_new_session=True)
                 try:
@@ -109,7 +122,7 @@ class Permissions(unittest.TestCase):
                     view.observe("", "Type a message", label)
                     view.observe(prompt, prompt)
                     view.observe("\r", answer, "Add a follow-up")
-                    self.assertEqual((server.work / "report.txt").exists(), mode == "acceptEdits")
+                    self.assertEqual((server.work / "report.txt").exists(), answer == "WriteOK")
                     self.assertEqual(server.errors, [])
                     view.observe("/exit", "/exit")
                     os.write(master, b"\r")

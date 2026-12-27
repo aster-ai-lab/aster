@@ -5,6 +5,12 @@ import regex;
 import .config;
 import .value;
 
+fn valid_rule(rule: const u8[:]) -> bool {
+    if rule.len == 0 || rule.len > 2048 || !config::clean(rule) { return false; }
+    if contains(rule, '(') { return ends_with(rule, ")") && rule[0] != '('; }
+    return !contains(rule, ')');
+}
+
 fn decode(meta: json::Node?, allow: u8[>..]&, deny: u8[>..]&) -> bool {
     let rules = json::member(meta, "permissionRules");
     guard rules else { return true; }
@@ -21,8 +27,7 @@ fn decode(meta: json::Node?, allow: u8[>..]&, deny: u8[>..]&) -> bool {
         json::each(field) { raw =>
             let text, ok = json::as_string(raw);
             let rule = trim(text);
-            if !ok || rule.len == 0 || rule.len > 2048 || !config::clean(rule) { return false; }
-            if contains(rule, '(') && (!ends_with(rule, ")") || rule[0] == '(') { return false; }
+            if !ok || !valid_rule(rule) { return false; }
             if positive { allow.append(rule); allow.push('\n'); }
             else { deny.append(rule); deny.push('\n'); }
             if allow.len > 4096 || deny.len > 4096 { return false; }
