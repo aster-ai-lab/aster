@@ -9,6 +9,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 import replay
@@ -104,6 +105,14 @@ class Commands(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "POSIX signals")
     def test_interrupt_waiting_for_model_reaps_paired_process(self):
+        self.check_interrupt(0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signals")
+    def test_interrupt_during_acp_read_reaps_paired_process(self):
+        # Let the CLI drain the initial events and block on the next ACP read.
+        self.check_interrupt(0.015)
+
+    def check_interrupt(self, delay):
         seen = threading.Event()
         done = threading.Event()
 
@@ -122,6 +131,8 @@ class Commands(unittest.TestCase):
                                       stdin=-3, stdout=-1, stderr=-1, start_new_session=True) as proc:
                     try:
                         self.assertTrue(seen.wait(20))
+                        if delay:
+                            time.sleep(delay)
                         proc.send_signal(signal.SIGINT)
                         out, err = proc.communicate(timeout=10)
                         self.assertEqual((proc.returncode, out, err), (130, b"", b""))

@@ -67,6 +67,8 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         let status = acpclient::receive(client, line, 100);
         if status == 0 { continue; }
         if status < 0 {
+            // SIGINT can interrupt the blocking read after the loop's cancellation check.
+            if is_cancelled() { return 130; }
             write_stderr(str("Error: ", client.error[..], "\n"));
             return 1;
         }
