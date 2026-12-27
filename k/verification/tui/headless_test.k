@@ -2,6 +2,8 @@ import std;
 import json;
 import aster_cli;
 import aster_cli.completions;
+import aster_cli.auth_cache;
+import aster_cli.command_args;
 
 fn test_headless_cache_is_counted_once() {
     var nodes: json::Node[>..] = [];
@@ -52,4 +54,17 @@ fn test_stream_status_preserves_interrupt_and_downstream_close() {
     assert(cli::output_code(-1) == 0);
     assert(cli::output_code(130) == 130);
     assert(cli::output_code(0) == 0);
+}
+
+fn test_account_store_requires_a_complete_unique_scope_and_auth_options_conflict() {
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let doc, error = json::parse("""{"one":{"auth_mode":"oidc","create_time":"2026-01-01T00:00:00Z","key":"sample","user_id":"u"}}""", nodes, strings);
+    assert(error.len == 0 && account::valid_map(doc));
+    let login = grammar::COMMANDS[grammar::child_index(grammar::COMMANDS[0], "login")];
+    let args = cmdargs::Args { .. };
+    let browser = cmdargs::match_arg(args, login, "--oauth", true);
+    let device = cmdargs::match_arg(args, login, "--device-code", true);
+    assert(browser > 0 && device > 0 && cmdargs::match_arg(args, login, "--device-auth", true) == device);
+    assert(cmdargs::conflicts(grammar::option(browser), grammar::option(device)));
 }

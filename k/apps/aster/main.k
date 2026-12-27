@@ -4,6 +4,9 @@ import os;
 import aster_cli;
 import aster_cli.command_help;
 import aster_cli.completions;
+import aster_cli.auth_cache;
+import aster_cli.user_guide;
+import aster_core.store_files;
 import aster_cli.sessions;
 import aster_cli.resume;
 import aster_cli.usage_command;
@@ -25,6 +28,7 @@ fn main() {
     if code != 0 { exit(code); }
     if options.build_id { print(BUILD_ID); return; }
     match options.command {
+        Logout => { exit(account::logout(options.start)); },
         Completions => { exit(completion::run(options.start)); },
         Sessions => { exit(sessions::run(options.start)); },
         Usage => { exit(usagecommand::run(options.start)); },
@@ -50,6 +54,7 @@ fn main() {
     }
     if options.help { exit(cli::command_help(options.topic, options.verbose)); }
     if options.version {
+        if options.version_command { guide::extract(store::product_home()); }
         if options.json_version {
             print("{\"product\":\"Aster\",\"currentVersion\":\"", VERSION, "\",\"channel\":\"unknown\"}");
         } else { print("aster ", VERSION); }

@@ -20,12 +20,15 @@ from toolchain import ROOT, TARGET, install, sha
 
 LOGOS = tuple(f"crates/terminal/crates/codegen/aster-pager/assets/logo/{name}.txt"
               for name in ("aster", "aster-small"))
+GUIDE_DIR = ROOT / "crates/terminal/crates/codegen/aster-pager/docs/user-guide"
+GUIDES = tuple(p.relative_to(ROOT).as_posix() for p in sorted(GUIDE_DIR.glob("*.md")) if p.name != "README.md")
+PAGER_ASSETS = (*LOGOS, *GUIDES)
 
 
 def prepare(project, compiler, sources, cross=None):
     target = cross or TARGET
     for source, pin in sources.items():
-        if source.startswith("k/") or source in LOGOS:
+        if source.startswith("k/") or source in PAGER_ASSETS:
             dest = project.parent / source
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(ROOT / source, dest)
@@ -86,7 +89,7 @@ def candidate(directory, target=None):
     bundle = directory / "bin"
     bundle.mkdir()
     sources, digest = source_identity()
-    for path in (*LOGOS, "k/packages/aster_js/.gitignore", "apps/aster/Cargo.toml", "scripts/kact/tui_pair.py",
+    for path in (*PAGER_ASSETS, "k/packages/aster_js/.gitignore", "apps/aster/Cargo.toml", "scripts/kact/tui_pair.py",
                  "scripts/kact/ktui_source.py", "scripts/kact/candidate.py", "scripts/kact/toolchain.py",
                  "scripts/kact/cli_archive.py", "scripts/kact/cli_pair.py", "scripts/kact/quickjs_source.py",
                  "scripts/kact/pair_runtime.py", "scripts/kact/static_tls.py", "scripts/kact/cross.py"):
