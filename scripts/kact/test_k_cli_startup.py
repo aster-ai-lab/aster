@@ -85,6 +85,58 @@ class Startup(unittest.TestCase):
         self.cli("--max-turns", "1", "-p", "one direct response")
         self.assertEqual(len([req for req in self.model.requests if req.get("stream")]), 1)
 
+    def test_structured_result_from_the_paired_agent(self):
+        schema = {"type": "object", "properties": {"report_id": {"type": "integer"}},
+                  "required": ["report_id"], "additionalProperties": False}
+        wanted = {"report_id": 27}
+        self.model.extra_chunks = ["\n", json.dumps(wanted), "\n"]
+        for output in ("", "json", "streaming-json", "streaming-messages-json"):
+            with self.subTest(output=output):
+                self.model.requests.clear()
+                flags = ["--output-format", output] if output else []
+                run = self.cli(*flags, "--json-schema", json.dumps(schema, indent=2), "-p", "Get the record")
+                [req] = [r for r in self.model.requests if r.get("stream")]
+                self.assertIn("report_id", str([m for m in req["messages"] if m["role"] == "user"]))
+                if output.startswith("streaming"):
+                    result = json.loads(run.stdout.splitlines()[-1])
+                else:
+                    result = json.loads(run.stdout)
+                    self.assertIn(json.dumps(wanted), result["text"])
+                if output == "streaming-messages-json":
+                    self.assertFalse(result["is_error"])
+                    self.assertEqual(result["structured_output"], wanted)
+                else:
+                    self.assertNotIn("structuredOutputError", result)
+                    self.assertEqual(result["structuredOutput"], wanted)
+                self.assertEqual(result["outcome"], "completed")
+
+    def test_schema_mismatch_fails_even_if_the_model_completed(self):
+        self.model.extra_chunks = ['{"code":"not an integer"}']
+        doc = '{"type":"object","properties":{"code":{"type":"integer"}},"required":["code"]}'
+        for output in ("json", "streaming-json", "streaming-messages-json"):
+            with self.subTest(output=output):
+                run = self.cli("--json-schema=" + doc, "-p", "Return a code", "--output-format", output, status=1)
+                result = json.loads(run.stdout if output == "json" else run.stdout.splitlines()[-1])
+                self.assertNotIn("structuredOutput", result)
+                self.assertNotIn("structured_output", result)
+                self.assertEqual(result["outcome"], "failed")
+                self.assertEqual(result["terminalReason"], "structured_output_error")
+                self.assertIn(b"schema", run.stderr)
+                if output == "streaming-messages-json":
+                    self.assertTrue(result["is_error"])
+                    self.assertTrue(result["errors"])
+                    self.assertEqual(result["subtype"], "error_max_structured_output_retries")
+                else:
+                    self.assertTrue(result["structuredOutputError"])
+
+    def test_reject_schema_before_starting_a_model_turn(self):
+        for doc in ("", "[]", "null", "{}", '{"type":"unknown"}', '{"type":"object"}\n{}'):
+            with self.subTest(doc=doc):
+                extra = ["--json-schema", "{}"] if doc == "{}" else []
+                self.cli("--json-schema", doc, *extra, "-p", "not reached", status=2)
+        self.cli("--json-schema", "{}", status=2)
+        self.assertFalse(self.model.requests)
+
     def test_invalid_rules_stop_before_the_prompt(self):
         for flag in ("--allow", "--deny"):
             for value in ("", " ", "Write(", "(x)", "Write)", "Write\nRead", "x" * 2049):

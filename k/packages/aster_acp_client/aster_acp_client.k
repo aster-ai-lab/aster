@@ -329,9 +329,12 @@ fn prompt(client: Client&, text: const u8[:]) -> bool {
     return prompt_blocks(client, str("[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]"));
 }
 
-fn prompt_blocks(client: Client&, blocks: const u8[:]) -> bool {
+fn prompt_blocks(client: Client&, blocks: const u8[:], output_schema: const u8[:] = "") -> bool {
     if !tuipolicy::can_prompt(client.session.len > 0, client.active) { return false; }
-    return send_prompt(client, blocks, false);
+    if output_schema.len > 0 && (!client.paired || !client.aster || client.interactive) {
+        return fail(client, "Structured output requires a headless prompt on the paired Aster agent");
+    }
+    return send_prompt(client, blocks, false, output_schema);
 }
 
 // Direct Ctrl+Enter replaces the active prompt. A queued-row edit instead
@@ -348,7 +351,7 @@ fn can_interrupt(client: const Client&) -> bool {
             client.permission_id.len > 0);
 }
 
-fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool) -> bool {
+fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool, output_schema: const u8[:] = "") -> bool {
     client.suggestion.clear();
     let id = max(client.request, client.last_control) + 1;
     var key: u8[>..] = [];
@@ -356,6 +359,7 @@ fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool) -> bo
     let title = client.aster && client.paired && !client.interactive;
     var posture: u8[>..] = [];
     if client.aster { format(posture, ",\"permissionPosture\":\"", wire_mode(client.mode), "\""); }
+    if output_schema.len > 0 { format(posture, ",\"outputSchema\":", output_schema); }
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
         value::quoted(client.session)[..], ",\"prompt\":", blocks,
         ",\"_meta\":{\"promptId\":\"", key[..], "\",\"screenMode\":\"",

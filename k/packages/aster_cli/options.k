@@ -3,6 +3,9 @@ import std;
 import os;
 import path;
 import uuid;
+import json;
+import aster_json;
+import aster_schema;
 import aster_core.catalog;
 import aster_core.turn;
 import aster_core.permission_rules;
@@ -29,6 +32,7 @@ root struct Options {
     disable_web_search: bool = false,
     tool_options: acpclient::ToolOptions = acpclient::ToolOptions { .. },
     max_turns: i64 = 0,
+    output_schema: u8[>..] = [],
     fork_session: bool = false,
     session_id: u8[>..] = [],
     yolo: bool = false,
@@ -251,7 +255,7 @@ fn parse(options: Options&) -> i32 {
         let named = flag == "--session-id" || flag == "-s";
         let selector = flag == "--tools" || flag == "--disallowed-tools";
         let rule = flag == "--allow" || flag == "--deny";
-        if prompt || named || selector || rule || flag == "--max-turns" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        if prompt || named || selector || rule || flag == "--json-schema" || flag == "--max-turns" || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -273,6 +277,17 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if flag == "--json-schema" {
+                if options.output_schema.len > 0 { return conflict(label(flag), label(flag)); }
+                if input.len > schema::MAX_SCHEMA { return invalid(flag); }
+                var nodes: json::Node[>..] = [];
+                var decoded: u8[>..] = [];
+                let doc, problem = json::parse(input, nodes, decoded);
+                if problem.len != 0 || !value::is_object(doc) || !schema::valid_schema(doc) {
+                    write_stderr(str("error: invalid or unsupported JSON Schema for '--json-schema'", MORE));
+                    return 2;
+                }
+                value::write(options.output_schema, doc);
             } else if rule {
                 let text = trim(input[..]);
                 if !permissions::valid_rule(text) { return invalid(flag); }
@@ -343,6 +358,10 @@ fn parse(options: Options&) -> i32 {
         options.prompt.append(token[..]);
         has_prompt = true;
     }
+    if options.output_schema.len > 0 {
+        if !options.single { return invalid("--json-schema requires a headless prompt"); }
+        if options.output == .Plain { options.output = .Json; }
+    }
     if !options.single {
         if options.max_turns != 0 {
             write_stderr("Warning: --max-turns only applies to headless mode and will be ignored.\n");
@@ -394,6 +413,7 @@ fn label(flag: const u8[:]) -> const u8[:] {
     if flag == "--session-id" || flag == "-s" { return "--session-id <SESSION_ID>"; }
     if flag == "--allow" { return "--allow <RULE>"; }
     if flag == "--deny" { return "--deny <RULE>"; }
+    if flag == "--json-schema" { return "--json-schema <SCHEMA>"; }
     if flag == "--max-turns" { return "--max-turns <N>"; }
     if flag == "--tools" { return "--tools <TOOLS>"; }
     if flag == "--disallowed-tools" { return "--disallowed-tools <TOOLS>"; }

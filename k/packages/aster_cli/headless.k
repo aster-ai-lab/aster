@@ -54,7 +54,7 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         write_stderr("Error: Cannot open local session history\n");
         return 1;
     }
-    if !acpclient::prompt_blocks(client, value::encode(blocks)) {
+    if !acpclient::prompt_blocks(client, value::encode(blocks), options.output_schema) {
         write_stderr(str("Error: ", client.error[..], "\n"));
         return 1;
     }
@@ -83,8 +83,15 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
                 write_stderr("Error: Cannot save local session metadata\n");
                 return 1;
             }
-            let code = output_code(finish(turn, options.output, client, result));
-            return if value::text(result, "stopReason") == "end_turn" { code } else { 1 };
+            let completed = value::text(result, "stopReason") == "end_turn";
+            let meta = json::member(result, "_meta");
+            var problem = value::text(meta, "structuredOutputError");
+            if completed && options.output_schema.len > 0 && !json::member(meta, "structuredOutput") && problem.len == 0 {
+                problem = "Missing structured output";
+            }
+            if completed && problem.len > 0 { write_stderr(str("Error: ", problem, "\n")); }
+            let code = output_code(finish(turn, options.output, client, result, problem));
+            return if completed && problem.len == 0 { code } else { 1 };
         }
         if value::text(packet, "method") != "session/update" { continue; }
         let params = json::member(packet, "params");
@@ -247,7 +254,8 @@ fn read_usage(data: json::Node?) -> Usage {
     };
 }
 
-fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, result: json::Node?) -> i32 {
+fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, result: json::Node?,
+          problem: const u8[:]) -> i32 {
     let reason = value::text(result, "stopReason");
     let meta = json::member(result, "_meta");
     let usage = read_usage(json::member(meta, "usage"));
@@ -263,7 +271,7 @@ fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, r
     }
     if output == .Plain { return duplex::write_stream("\n"); }
     if output == .Messages {
-        return messages(turn, client, usage);
+        return messages(turn, client, usage, json::member(meta, "structuredOutput"), problem);
     }
     let pretty = output == .Json;
     let comma = if pretty { ",\n  " } else { "," };
@@ -289,13 +297,20 @@ fn finish(turn: const Turn&, output: Output, client: const acpclient::Client&, r
     }
     if usage.incomplete { format(out, comma, "\"usage_is_incomplete\"", sep, "true"); }
     if usage.partial { format(out, comma, "\"cost_is_partial\"", sep, "true"); }
-    format(out, comma, "\"outcome\"", sep, if limited { "\"failed\"" } else { "\"completed\"" },
-        comma, "\"terminalReason\"", sep, if limited { "\"max_turn_requests\"" } else { "\"completed\"" }, if pretty { "\n}" } else { "}" });
+    let item = json::member(meta, "structuredOutput");
+    if problem.len > 0 { format(out, comma, "\"structuredOutputError\"", sep, value::quoted(problem)[..]); }
+    else if item && !limited {
+        format(out, comma, "\"structuredOutput\"", sep);
+        value::write(out, item);
+    }
+    let terminal = if limited { "max_turn_requests" } else if problem.len > 0 { "structured_output_error" } else { "completed" };
+    format(out, comma, "\"outcome\"", sep, if limited || problem.len > 0 { "\"failed\"" } else { "\"completed\"" },
+        comma, "\"terminalReason\"", sep, value::quoted(terminal)[..], if pretty { "\n}" } else { "}" });
     out.push('\n');
     return duplex::write_stream(out);
 }
 
-fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage) -> i32 {
+fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage, item: json::Node?, problem: const u8[:]) -> i32 {
     let session = value::quoted(client.session);
     let text = value::quoted(turn.text);
     var content = str("[");
@@ -309,15 +324,25 @@ fn messages(turn: const Turn&, client: const acpclient::Client&, usage: Usage) -
         "\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}},\"parent_tool_use_id\":null,\"session_id\":",
         session[..], ",\"uuid\":\"", identifier()[..], "\"}\n"));
     if written != 0 { return written; }
-    return message_result(turn, client, usage, false);
+    return message_result(turn, client, usage, false, item, problem);
 }
 
-fn message_result(turn: const Turn&, client: const acpclient::Client&, usage: Usage, limited: bool) -> i32 {
+fn message_result(turn: const Turn&, client: const acpclient::Client&, usage: Usage, limited: bool,
+                  item: json::Node? = null, problem: const u8[:] = "") -> i32 {
     let session = value::quoted(client.session);
     let text = value::quoted(turn.text);
-    let subtype = if limited { "\"error_max_turns\",\"is_error\":true,\"errors\":[\"Maximum turns reached\"]" }
-        else { "\"success\",\"is_error\":false" };
-    return duplex::write_stream(str("{\"type\":\"result\",\"subtype\":", subtype, ",\"duration_ms\":",
+    var subtype: u8[>..] = [];
+    if limited { subtype.append("\"error_max_turns\",\"is_error\":true,\"errors\":[\"Maximum turns reached\"]"); }
+    else if problem.len > 0 {
+        format(subtype, "\"error_max_structured_output_retries\",\"is_error\":true,\"errors\":[", value::quoted(problem)[..], "]");
+    } else {
+        subtype.append("\"success\",\"is_error\":false");
+        if item {
+            subtype.append(",\"structured_output\":");
+            value::write(subtype, item);
+        }
+    }
+    return duplex::write_stream(str("{\"type\":\"result\",\"subtype\":", subtype[..], ",\"duration_ms\":",
         (clock_ns() - turn.started) / 1000000, ",\"duration_api_ms\":0,\"num_turns\":", usage.turns,
         ",\"result\":", text[..], ",\"stop_reason\":", if limited { "\"max_turn_requests\"" } else { "\"end_turn\"" },
         ",\"total_cost_usd\":0.0,\"usage\":{\"input_tokens\":",
@@ -326,5 +351,6 @@ fn message_result(turn: const Turn&, client: const acpclient::Client&, usage: Us
         ",\"server_tool_use\":{\"web_search_requests\":0}},\"modelUsage\":{},\"session_id\":",
         session[..], ",\"uuid\":\"", identifier()[..], "\",\"outcome\":",
         if limited { "\"failed\",\"terminalReason\":\"max_turn_requests\"" }
+        else if problem.len > 0 { "\"failed\",\"terminalReason\":\"structured_output_error\"" }
         else { "\"completed\",\"terminalReason\":\"completed\"" }, "}\n"));
 }
