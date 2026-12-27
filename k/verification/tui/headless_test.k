@@ -3,6 +3,7 @@ import json;
 import aster_cli;
 import aster_cli.completions;
 import aster_cli.auth_cache;
+import aster_cli.login_flow;
 import aster_cli.command_args;
 
 fn test_headless_cache_is_counted_once() {
@@ -67,4 +68,13 @@ fn test_account_store_requires_a_complete_unique_scope_and_auth_options_conflict
     let device = cmdargs::match_arg(args, login, "--device-code", true);
     assert(browser > 0 && device > 0 && cmdargs::match_arg(args, login, "--device-auth", true) == device);
     assert(cmdargs::conflicts(grammar::option(browser), grammar::option(device)));
+}
+
+fn test_system_browser_is_selected_by_the_runtime_platform_and_receives_one_url_argument() {
+    let link = "https://login.example.invalid/authorize?scope=a%20b&state=test";
+    assert(signin::browser_argv("darwin", false, "", link)[..] == str("/usr/bin/open\x00", link, "\x00\x00")[..]);
+    assert(signin::browser_argv("linux", false, "", link)[..] == str("xdg-open\x00", link, "\x00\x00")[..]);
+    assert(signin::browser_argv("windows", false, "", link)[..] ==
+        str("rundll32.exe\x00url.dll,FileProtocolHandler\x00", link, "\x00\x00")[..]);
+    assert(signin::browser_argv("darwin", true, "disabled", link).len == 0);
 }

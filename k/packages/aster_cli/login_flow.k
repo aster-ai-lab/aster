@@ -132,18 +132,22 @@ fn browser_start(flow: Flow&) -> bool {
     return true;
 }
 
+fn browser_argv(platform: const u8[:], configured: bool, browser: const u8[:], link: const u8[:]) -> u8[>..] {
+    if configured && !path::is_abs(browser) { return []; }
+    let name = if configured { browser } else if platform == "darwin" { "/usr/bin/open" }
+        else if platform == "windows" { "rundll32.exe\x00url.dll,FileProtocolHandler" } else { "xdg-open" };
+    return str(name, "\x00", link, "\x00\x00");
+}
+
 fn launch(link: const u8[:]) {
     var platform: u8[>..] = [];
     if !host_os(platform) { return; }
-    let windows = platform[..] == "windows";
     var name: u8[>..] = [];
-    if env("BROWSER", name) {
-        if !path::is_abs(name) { return; }
-    } else if platform[..] == "macos" { name.append("/usr/bin/open"); }
-    else if windows { name.append("rundll32.exe\x00url.dll,FileProtocolHandler"); }
-    else { name.append("xdg-open"); }
-    let sink = if windows { "NUL" } else { "/dev/null" };
-    let child = spawn(str(name[..], "\x00", link, "\x00\x00"), sink, sink, 2500);
+    let configured = env("BROWSER", name);
+    let argv = browser_argv(platform, configured, name, link);
+    if argv.len == 0 { return; }
+    let sink = if platform[..] == "windows" { "NUL" } else { "/dev/null" };
+    let child = spawn(argv, sink, sink, 2500);
     if child < 0 { return; }
     defer child_close(child as u64);
     wait(child as u64);
