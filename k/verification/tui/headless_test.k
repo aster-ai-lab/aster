@@ -50,6 +50,16 @@ fn test_web_tools_are_filtered_from_both_catalogs_and_dispatch() {
     assert(tools::permitted(host, "download") && !tools::permitted(host, "shell"));
 }
 
+fn test_startup_fork_operation_scope() {
+    var client = acpclient::Client { session: "parent", paired: true, aster: true, .. };
+    assert(!acpclient::can_operate(client, .Page) && !acpclient::can_operate(client, .Prefix));
+    client.startup_fork = true;
+    assert(acpclient::can_operate(client, .Page) && acpclient::can_operate(client, .Prefix));
+    assert(!acpclient::can_operate(client, .Delete) && !acpclient::can_operate(client, .Question));
+    client.paired = false;
+    assert(!acpclient::can_operate(client, .Page));
+}
+
 fn test_headless_cache_is_counted_once() {
     var nodes: json::Node[>..] = [];
     var strings: u8[>..] = [];

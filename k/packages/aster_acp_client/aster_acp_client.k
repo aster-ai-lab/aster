@@ -34,6 +34,7 @@ enum SessionAction { None, Remember, Read, Next, Delete, Stop }
 
 root struct Client {
     disable_web_search: bool = false,
+    startup_fork: bool = false,
     io: duplex::Endpoint = duplex::Endpoint { .. },
     session: u8[..256] = "",
     error: u8[..256] = "",
@@ -88,7 +89,7 @@ root struct Client {
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
         resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default",
-        agent_role: const u8[:] = "") -> bool {
+        agent_role: const u8[:] = "", fork_session: bool = false) -> bool {
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
         return fail(client, "Invalid session selection");
     }
@@ -121,13 +122,50 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
             if selected.len > 0 { format(meta, ",\"aster/sessionModelId\":", value::quoted(selected)[..]); }
             if level.len > 0 { format(meta, ",\"reasoningEffort\":", value::quoted(level)[..]); }
         }
+        if fork_session {
+            if !client.paired || !client.aster { return fail(client, "Cannot fork without a paired Aster agent"); }
+            let parent = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
+                ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true", meta[..], "}}");
+            if !handshake(client, .Load, "session/load", parent) || !fork_latest(client, work) { return false; }
+        }
         let load = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
             ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive, meta[..], "}}");
         return handshake(client, .Load, "session/load", load);
     }
+    if fork_session { return fail(client, "Cannot fork: session has no completed transcript boundary"); }
     let create = str("{\"cwd\":", workspace[..], ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"",
         if interactive { "interactive" } else { "headless" }, "\"", meta[..], "}}");
     return handshake(client, .Create, "session/new", create);
+}
+
+fn fork_latest(client: Client&, directory: const u8[:]) -> bool {
+    client.startup_fork = true;
+    defer { client.startup_fork = false; }
+    loop {
+        if !fork_step(client, .Page, directory) { return false; }
+        if client.lineage.cursor.len == 0 { break; }
+    }
+    if !client.lineage.last_complete || client.lineage.turns.len == 0 {
+        return fail(client, "Cannot fork: session has no completed transcript boundary");
+    }
+    client.lineage.selected = client.lineage.turns.len - 1;
+    if !fork_step(client, .Prefix, directory) { return false; }
+    client.session = client.lineage.child[..];
+    client.lineage = branch::History { .. };
+    return true;
+}
+
+fn fork_step(client: Client&, kind: Operation, directory: const u8[:]) -> bool {
+    if !operate(client, kind, directory) { return fail(client, "Cannot request session fork"); }
+    let deadline = clock_ns() + 30000000000;
+    var line: u8[>..] = [];
+    while clock_ns() < deadline {
+        let status = receive(client, line, 100);
+        if status < 0 { return false; }
+        if status == OP_RESULT { return true; }
+        if status == OP_ERROR { return fail(client, "Session fork failed"); }
+    }
+    return fail(client, "ACP startup timed out");
 }
 
 fn models(client: Client&, identity: const u8[:], directory: const u8[:], version: const u8[:]) -> bool {
@@ -315,10 +353,15 @@ fn suggest(client: Client&) -> bool {
     return true;
 }
 
+fn can_operate(client: const Client&, kind: Operation) -> bool {
+    return client.paired && client.aster && client.session.len > 0 &&
+        (client.interactive || (client.startup_fork && (kind == .Page || kind == .Prefix)));
+}
+
 // Only a side question can run alongside a prompt. Keep both request IDs
 // separate so a late response cannot settle or replace the foreground turn.
 fn operate(client: Client&, kind: Operation, arg: const u8[:] = "") -> bool {
-    if !client.paired || !client.interactive || !client.aster || client.session.len == 0 ||
+    if !can_operate(client, kind) ||
        client.operation.id != 0 || client.operation.cancel_id != 0 || client.permission_id.len > 0 ||
        (client.active && kind != .Question) { return false; }
     let params = if kind == .Page || kind == .Prefix {
@@ -722,7 +765,7 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
     }
     if id > 0 && (id == client.operation.id || id == client.operation.cancel_id) {
         let cancelling = id == client.operation.cancel_id;
-        if !client.paired || !client.aster || !client.interactive || client.session.len == 0 || (error && result) ||
+        if !can_operate(client, client.operation.kind) || (error && result) ||
            (error && (!value::fields(error, " code message data ") || value::number(error, "code") == 0 ||
                       value::text(error, "message").len == 0)) ||
            (!error && !(if cancelling { value::fields(result, " ") }

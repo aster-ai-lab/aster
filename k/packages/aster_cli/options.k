@@ -21,6 +21,7 @@ root struct Options {
     plan: bool = false,
     trust: bool = false,
     disable_web_search: bool = false,
+    fork_session: bool = false,
     yolo: bool = false,
     permission_mode: u8[..32] = "",
     no_alt_screen: bool = false,
@@ -150,6 +151,11 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--trust" || token[..] == "--trust-folder" {
             if options.trust { return conflict("--trust", "--trust"); }
             options.trust = true;
+            continue;
+        }
+        if token[..] == "--fork-session" {
+            if options.fork_session { return conflict(token, token); }
+            options.fork_session = true;
             continue;
         }
         if token[..] == "--disable-web-search" {

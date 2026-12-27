@@ -22,6 +22,7 @@ struct History {
     digest: u8[..64] = "",
     seq: i64 = -1,
     last: i64 = 0,
+    last_complete: bool = false,
     cursor: u8[..112] = "",
     pending: u8[..240] = "",
     selected: i64 = -1,
@@ -126,6 +127,7 @@ fn collect(history: History&, session: const u8[:], result: json::Node?) -> bool
            key != str("fact:", first, ":", digest)[..] || kind.len == 0 || value::text(item, "kind") != kind { return false; }
         last_id = key;
         history.last = last;
+        history.last_complete = kind == "turn_complete";
         if kind == "user" { preview(history.pending, value::text(item, "text")); }
         if kind == "turn_complete" {
             if history.turns.len >= 100000 { return false; }
