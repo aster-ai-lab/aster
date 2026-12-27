@@ -36,6 +36,9 @@ import .roles;
 import .feedback_form;
 import .privacy_panel;
 import .login_panel;
+import aster_cli.dictation;
+import aster_http;
+import .voice_panel;
 import aster_cli.local_commands;
 import aster_cli.login_flow;
 import aster_cli.privacy;
@@ -43,7 +46,7 @@ import aster_cli.feedback;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy, Login, Share }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy, Login, Share, Voice }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -95,6 +98,7 @@ root struct Chat {
     selected_run: i64 = 0,
     save_run: bool = false,
     report: Report = Report { .. },
+    dictation: voice::State = voice::State { .. },
     login: LoginPanel = LoginPanel { .. },
     retention: privacy::Preference = privacy::Preference { .. },
     operation_text: u8[>..] = [],
@@ -194,6 +198,9 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
 fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, output: TerminalOutput&,
              initial: const u8[:], location: const u8[:], version: const u8[:], directory: const u8[:]) -> bool {
     defer signin::finish(chat.login.flow, .Cancelled);
+    var speech = agent_http::Flow { .. };
+    var voice_frame: u8[>..] = [];
+    defer voice::stop(chat.dictation, speech);
     var mode = chat.mode;
     var files = FileIndex { .. };
     var walker = retrieval::Scanner { paths: [], rules: [], dirs: [], .. };
@@ -295,6 +302,14 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             redraw = true;
         }
         if chat.help == .Login && login_progress(chat.login) { redraw = true; }
+        if chat.help == .Voice && voice::advance(chat.dictation, speech, voice_frame) {
+            if chat.dictation.phase == .Insert {
+                if !edit_insert(draft, chat.dictation.transcript) { chat.note = "Could not insert dictated text"; }
+                chat.dictation = voice::State { .. };
+            }
+            if chat.dictation.phase == .Idle { chat.help = .Closed; }
+            redraw = true;
+        }
         let lookup = chat.help == .Closed && !chat.session_info && chat.request_id.len == 0 &&
             chat.search.kind == .Off && !chat.search.browsing && chat.queue_mode == .Composer && draft.recall < 0;
         if lookup && (redraw || files.scanning) && update_files(chat.files, files, walker, draft, directory) { redraw = true; }
@@ -387,7 +402,9 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
         }
         var window = InputWindow { .. };
         var keys: ktui::KeyEvent[>..] = [];
-        var wait: i64 = if lookup && files.scanning { 1 } else if client.active { 16 } else if animate { 84 } else { 100 };
+        var wait: i64 = if lookup && files.scanning { 1 }
+            else if chat.help == .Voice && chat.dictation.phase != .Notice { 16 }
+            else if client.active { 16 } else if animate { 84 } else { 100 };
         var height: u16 = 0;
         while !chat.done && chat.external == .Closed && chat.mode == mode && window.used < 5000 {
             let event, status = ktui::poll_event_checked(wait);
@@ -704,6 +721,15 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         if input == "/view-plan" || input == "/plan-view" || input == "/show-plan" {
             chat.help = .Plan;
             chat.help_scroll = 0;
+            return true;
+        }
+        if input == "/voice" {
+            if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 {
+                chat.note = "Finish the current turn before starting dictation";
+                return true;
+            }
+            chat.dictation = voice::State { phase: voice::Phase.Start, .. };
+            chat.help = .Voice;
             return true;
         }
         if input == "/share" {
@@ -1092,6 +1118,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     let w = area.width as i64;
     let h = area.height as i64;
     if h < 3 || w < 5 { frame.render_widget("Esc"); return; }
+    if chat.help == .Voice { voice_render(frame, chat.dictation); return; }
     if chat.help == .Login { login_render(frame, chat.login); return; }
     if chat.help == .Privacy { render_privacy(frame, chat.retention); return; }
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
@@ -1881,6 +1908,10 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 chat.help = .Closed;
                 return acpclient::cancel_question(client);
             }
+        }
+        if chat.help == .Voice { voice_key(chat.dictation, key); return true; }
+        if chat.help == .Closed && !chat.session_info && voice_shortcut(key) {
+            return submit(chat, client, "/voice");
         }
         if chat.help == .Login {
             if login_key(chat.login, key) { chat.help = .Closed; }

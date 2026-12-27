@@ -189,6 +189,7 @@ def check(client, workspace, env, server, ktui=False):
             ("view-plan", ("view-plan", "show-plan", "plan-view"), b"Current plan", b"No plan for this session."),
             ("config-agents", ("config-agents", "agents"), b"Agent definitions", b"/agents create"),
             ("personas", ("personas",), b"Task personas", b"No custom personas."),
+            ("voice", ("voice",), b"Voice dictation", b"Sign in to use dictation."),
             ("share", ("share",), b"Share conversation", b"No messages to share yet."),
             ("login", ("login",), b"Aster sign-in", b"Use a device code"),
             ("logout", ("logout",), b"Sign out of Aster", b"y sign out"),

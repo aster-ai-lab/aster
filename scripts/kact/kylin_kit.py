@@ -12,7 +12,7 @@ import ktui_source
 from candidate import checked_assets, notice_inputs, output
 from static_tls import pinned
 from toolchain import CONFIG, ROOT, SPEC, VERSION, sha
-from tui_pair import LOGOS
+from tui_pair import PAGER_ASSETS
 
 GUEST = {
     # CPython 3.12.16+20261110 x86_64 GNU and Debian libc6 2.36-9+deb12u15 amd64.
@@ -39,7 +39,7 @@ def source_archive(project, deps, path):
 
     # Run the native builder's input checks in a private tree. On a fresh
     # checkout source_identity() extracts the pinned QuickJS C source here.
-    paths = [*LOGOS, "LICENSE", "apps/aster/Cargo.toml", "scripts/check-glibc-symbols.py",
+    paths = [*PAGER_ASSETS, "LICENSE", "apps/aster/Cargo.toml", "scripts/check-glibc-symbols.py",
              "k/k.kcl", "k/k.lock", "k/packages/aster_js/.gitignore", *notice_inputs(),
              SPEC["klang-runtime"]["patch"], ".kact/products.json", lock.relative_to(ROOT)]
     paths.extend(f"scripts/kact/{name}.py" for name in MODULES)

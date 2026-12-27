@@ -2,6 +2,7 @@
 import std;
 import os;
 import aster_cli;
+import aster_cli.capture;
 import aster_cli.command_help;
 import aster_cli.completions;
 import aster_cli.auth_cache;
@@ -23,6 +24,8 @@ const BUILD_ID = "unpaired-k-development";
 const VERSION = "unversioned-k-development";
 
 fn main() {
+    let capture = mic::helper();
+    if capture >= 0 { exit(capture); }
     let help = clihelp::request();
     if help >= 0 { exit(help); }
     var options = cli::Options { .. };

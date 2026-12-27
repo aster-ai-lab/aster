@@ -45,6 +45,7 @@ PAGES = {
     **dict.fromkeys(("view-plan", "show-plan", "plan-view"), ("Current plan", "No plan for this session.")),
     **dict.fromkeys(("agents", "config-agents"), ("Agent definitions", "Active  general", "/agents create", "Tab agents/personas")),
     "personas": ("Task personas", "No custom personas.", "/personas create", "Tab agents/personas"),
+    "voice": ("Voice dictation", "Sign in to use dictation."),
     "share": ("Share conversation", "No messages to share yet."),
     "login": ("Aster sign-in", "Open a browser", "Use a device code"),
     "logout": ("Sign out of Aster", "Remove the cached session", "y sign out"),
@@ -638,7 +639,8 @@ def drive(pair, path, actions):
                         require(term.proc.wait(timeout=10) == 0 and termios.tcgetattr(term.slave) == term.attrs,
                                 "final exit failed")
                 require(all(not terminals[n].model.requests for n in QUERIES), "query reached model")
-                require(not terminals["rejected"].model.requests, "rejected command reached model")
+                require(all(not term.model.requests for key, term in terminals.items()
+                            if key in ("panels", "rejected")), "panel or rejected command reached model")
                 stack.close()
 
 

@@ -51,6 +51,20 @@ def prepare(project, compiler, sources, cross=None):
     deps = "".join(f'\n    {p} = {{ path = "packages/{p}" }}'
                    for p in ("aster_cli", "aster_acp_client", "aster_tui", "ktui"))
     manifest.write_text(text.replace("dependencies {", "dependencies {" + deps), encoding="utf-8", newline="\n")
+    cli = project / "packages/aster_cli"
+    if target.startswith("darwin"):
+        # K's dynamic library resolver adds lib*.dylib to unextended names.
+        # Use a Mach-O linker directive for the system framework instead.
+        (cli / "aster_cli.build").write_text('c_headers_macos = ["audio_link.h"];\n', encoding="utf-8")
+        (cli / "audio_link.h").write_text('__asm__(".linker_option \\"-framework\\", \\"AudioToolbox\\"");\n',
+                                          encoding="utf-8")
+    else:
+        capture = cli / "capture.k"
+        source = capture.read_text("utf-8")
+        if source.count("import .capture_macos;") != 1:
+            raise ValueError("Missing audio platform binding")
+        platform = "windows" if target.startswith("win32") else "linux"
+        capture.write_text(source.replace(".capture_macos;", f".capture_{platform};"), encoding="utf-8", newline="\n")
     if target.startswith("win32"):
         terminal = project / "packages/aster_tui/terminal.k"
         src = terminal.read_text("utf-8")

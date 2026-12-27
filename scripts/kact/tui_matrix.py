@@ -22,7 +22,7 @@ from pair_runtime import ENGINE, PROBE, VERSION, checked, runtime
 from session_contracts import Peer
 from stage_cli import SPECIFICATION, name_for, read
 from toolchain import ROOT, TARGET, sha
-from tui_pair import LOGOS
+from tui_pair import PAGER_ASSETS
 
 REQUIRED = tuple(SPECIFICATION["targets"])
 
@@ -50,7 +50,7 @@ def validate_pair(target, pair, sources, digest):
             and agent["bundled_embedding"] is False and manifest["bundled_embedding"] is False,
             "Stale K sources, KTUI or embedding mode")
     expected = dict(sources)
-    for path in (*LOGOS, "k/packages/aster_js/.gitignore", "apps/aster/Cargo.toml", "scripts/kact/tui_pair.py",
+    for path in (*PAGER_ASSETS, "k/packages/aster_js/.gitignore", "apps/aster/Cargo.toml", "scripts/kact/tui_pair.py",
                  "scripts/kact/ktui_source.py", "scripts/kact/candidate.py", "scripts/kact/toolchain.py",
                  "scripts/kact/cli_archive.py", "scripts/kact/cli_pair.py", "scripts/kact/quickjs_source.py",
                  "scripts/kact/pair_runtime.py", "scripts/kact/static_tls.py", "scripts/kact/cross.py"):
