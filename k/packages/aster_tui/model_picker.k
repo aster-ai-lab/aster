@@ -1,5 +1,6 @@
 namespace tui;
 import std;
+import text.unicode;
 import json;
 import ktui;
 import aster_json;
@@ -163,13 +164,14 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
 
 fn picker_choices(menu: PickerMenu&, client: const acpclient::Client&, text: const u8[:], tab: i64) {
     if !contains(text, ' ') { command_choices(menu, client.available_commands, text[1..]); }
+    else if starts_with(text, "/workflow ") { workflow_choices(menu, client, text[10..]); }
     else { model_choices(menu, client, text, tab); }
 }
 
 fn picker_input(text: const u8[:]) -> bool {
     if text.len == 0 || text[0] != '/' || contains(text, '\n') { return false; }
     if !contains(text, ' ') { return !contains(text[1..], '/'); }
-    return starts_with(text, "/model ") || starts_with(text, "/m ") || starts_with(text, "/effort ");
+    return starts_with(text, "/workflow ") || starts_with(text, "/model ") || starts_with(text, "/m ") || starts_with(text, "/effort ");
 }
 
 fn provider_id(model: const u8[:]) -> const u8[:] {
@@ -365,4 +367,36 @@ fn picker_key(state: PickerState&, client: const acpclient::Client&, draft: Edit
     edit_insert(draft, command);
     state = PickerState { dismissed: !choice.levels, .. };
     return true;
+}
+
+fn workflow_choices(menu: PickerMenu&, client: const acpclient::Client&, args: const u8[:]) {
+    menu.commands = true;
+    if !client.paired || !client.aster || !advertised(client.available_commands, "workflow") { return; }
+    let verb, tail, spaced = split_once(args, ' ');
+    if !spaced {
+        for action in ["runs", "pause", "resume", "stop", "save"] {
+            if starts_with(action, verb) {
+                row(menu, str("workflow ", action), action, "Manage workflow runs", "", action != "runs");
+            }
+        }
+        for name in split(client.workflow_names[..], '\n') {
+            if name.len > 0 && starts_with(name, verb) {
+                row(menu, str("workflow ", name), name, "Saved workflow", "", true);
+            }
+        }
+    } else if verb == "pause" || verb == "resume" || verb == "stop" || verb == "save" {
+        for item in client.workflow_rows {
+            if (verb != "save" || item.can_save) && starts_with(item.handle[..], tail) {
+                row(menu, str("workflow ", verb, " ", item.handle[..]), item.handle,
+                    unicode::truncate_utf8(item.summary, 96), "", false);
+            }
+        }
+    } else if acpclient::workflow_id(verb) && (tail.len == 0 || starts_with(tail, "-")) {
+        for flag in ["--agent-budget", "--effort"] {
+            if starts_with(flag, tail) {
+                row(menu, str("workflow ", verb, " ", flag), flag,
+                    if flag == "--effort" { "Reasoning effort" } else { "Maximum agent calls" }, "", true);
+            }
+        }
+    }
 }

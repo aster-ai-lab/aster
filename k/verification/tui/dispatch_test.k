@@ -1315,3 +1315,31 @@ fn test_workflow_validates_all_actions_before_first_call_and_binds_results_as_da
         assert(!workflow::options(invalid, args, flag, config::Control { .. }));
     }
 }
+
+fn test_workflow_runs_and_completion_cannot_select_unavailable_actions() {
+    var client = acpclient::Client { session: "s", interactive: true, paired: true, aster: true, .. };
+    client.available_commands = str("""[{"name":"workflow"}]""");
+    let raw = """[{"handle":"review","summary":"running  Plan","canSave":true},{"handle":"review-2","summary":"paused","canSave":false}]""";
+    var nodes: json::Node[>..] = [];
+    var text: u8[>..] = [];
+    let list, err = json::parse(raw, nodes, text);
+    assert(err.len == 0 && acpclient::read_runs(list, client.workflow_rows));
+    var chat = tui::Chat { .. };
+    assert(tui::submit(chat, client, "/workflow runs") && chat.help == .WorkflowRuns && !client.active);
+    assert(chat.save_run && chat.selected_run == 0);
+    var draft = tui::Editor { .. };
+    assert(tui::handle_key(chat, client, draft, ktui::KeyEvent { code: ktui::KeyCode.Down, .. }));
+    assert(!chat.save_run && chat.selected_run == 1);
+    var picker = tui::PickerMenu { .. };
+    tui::picker_choices(picker, client, "/workflow save ", -1);
+    assert(picker.rows.len == 1);
+    var menu = tui::PickerMenu { .. };
+    tui::picker_choices(menu, client, "/workflow stop ", -1);
+    assert(menu.rows.len == 2);
+    var flags = tui::PickerMenu { .. };
+    tui::picker_choices(flags, client, "/workflow review --e", -1);
+    assert(flags.rows.len == 1);
+    for invalid in ["", "a b", "../../secret", "a\nb", "a\tb", "_workflow"] {
+        assert(!acpclient::workflow_id(invalid));
+    }
+}

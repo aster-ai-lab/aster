@@ -46,6 +46,9 @@ root struct Client {
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
     context_request: i64 = 0,
+    workflow_request: i64 = 0,
+    workflow_names: u8[>..] = [],
+    workflow_rows: WorkflowRow[>..] = [],
     selection: u8[>..] = [],
     operation: Control = Control { .. },
     suggestion_request: i64 = 0,
@@ -187,6 +190,9 @@ fn close(client: Client&) {
     client.request = 0;
     client.last_control = 0;
     client.context_request = 0;
+    client.workflow_request = 0;
+    client.workflow_names.clear();
+    client.workflow_rows.clear();
     client.operation = Control { .. };
     client.lineage = branch::History { .. };
     client.memory_list_request = 0;
@@ -693,6 +699,22 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         client.operation.id = 0;
         return if error { OP_ERROR } else { OP_RESULT };
     }
+    if client.workflow_request != 0 && id == client.workflow_request {
+        client.workflow_request = 0;
+        if error && !result { return 1; }
+        if error || !resource_result(.Workflows, result, client.session) {
+            fail(client, "Invalid workflow catalog");
+            return -1;
+        }
+        let items = json::member(result, "items");
+        if items {
+            json::each(items) { item =>
+                let name = value::text(item, "name");
+                if workflow_id(name) { format(client.workflow_names, name, "\n"); }
+            }
+        }
+        return 1;
+    }
     if client.context_request != 0 && id == client.context_request {
         client.context_request = 0;
         let info = json::member(result, "result");
@@ -907,5 +929,20 @@ fn bind_selection(argv: u8[>..]&, selection: u8[>..]&) -> bool {
        value::text(item, "revision").len != 71 { return false; }
     format(argv, "--plugin-store\0", root[..], "\0");
     selection.append(value::encode(item)[..]);
+    return true;
+}
+
+// Fetch names when the user starts completing a workflow, without taking
+// ownership of a foreground prompt or displaying the catalog modal.
+fn request_workflow_names(client: Client&) -> bool {
+    if !client.aster || !client.paired || !client.interactive || client.session.len == 0 { return false; }
+    if client.workflow_request != 0 { return true; }
+    let params = operation_params(.Workflows, client.session, "");
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"_aster/session/resources/v1\",\"params\":", params[..], "}")) { return false; }
+    client.last_control = id;
+    client.workflow_request = id;
+    client.workflow_names.clear();
     return true;
 }

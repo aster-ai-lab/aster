@@ -36,7 +36,7 @@ import .roles;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -84,6 +84,9 @@ root struct Chat {
     selection_changed: bool = false,
     model_set: bool = false,
     operation: acpclient::Operation = .None,
+    completing_workflow: bool = false,
+    selected_run: i64 = 0,
+    save_run: bool = false,
     operation_text: u8[>..] = [],
     config_revision: u8[>..] = [],
     config_addition: u8[>..] = [],
@@ -230,6 +233,11 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             queue_remove(chat, 0);
             if chat.done { break; }
         }
+        let completing = !client.active && client.interactive && client.aster && client.paired &&
+            chat.help == .Closed && starts_with(draft.text, "/workflow ") &&
+            advertised(client.available_commands, "workflow");
+        if completing && !chat.completing_workflow && !acpclient::request_workflow_names(client) { return false; }
+        chat.completing_workflow = completing;
         if chat.external != .Closed {
             let kind = chat.external;
             chat.external = .Closed;
@@ -627,6 +635,13 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     if first < input.len && input[first] == '/' {
         if display_command(chat, input) { return true; }
         if exit_command(input) { chat.done = true; return true; }
+        if input == "/workflow runs" && chat.mode == .Fullscreen && client.paired && client.aster &&
+           client.interactive && advertised(client.available_commands, "workflow") {
+            chat.help = .WorkflowRuns;
+            chat.help_scroll = 0;
+            workflow_panel(chat, client);
+            return true;
+        }
         if input == "/expand" {
             if chat.mode != .Minimal { chat.note = "Use /expand in minimal mode"; }
             else if chat.collapsed.len == 0 { chat.note = "No collapsed output"; }
@@ -1037,6 +1052,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         else if chat.help == .Roles || chat.help == .RoleConfirm {
             if chat.definition.persona { "Task personas" } else { "Agent definitions" }
         }
+        else if chat.help == .WorkflowRuns { "Workflow Runs" }
         else if chat.help == .Init { "Preview AGENTS.md" }
         else if chat.help == .Providers { "Providers and models" }
         else if chat.help == .ImportClaude { "Import Claude settings" }
@@ -1063,7 +1079,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             for _ in max(1, 25 - ktui::string_width(label)) { text.push(' '); }
             text.append(menu.data[action.description..action.end]);
         }
-    } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .Rewind ||
+    } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .WorkflowRuns || chat.help == .Rewind ||
               chat.help == .Providers || chat.help == .ImportClaude || chat.help == .Init ||
               chat.help == .Roles || chat.help == .RoleConfirm {
         text.append(chat.operation_text[..]);
@@ -1112,6 +1128,10 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     frame.buffer.set_stringn(0, y, title, w, gray(245).bold());
     frame.render_widget(pane.with_scroll(0, chat.help_scroll), ktui::rect(0, y + 1, w, h - 2));
     let hint = if chat.help == .Confirm || chat.help == .RoleConfirm { "y confirm   Esc cancel" }
+        else if chat.help == .WorkflowRuns {
+            if chat.save_run { "↑↓ choose   p pause   r resume   x stop   s save   Esc close" }
+            else { "↑↓ choose   p pause   r resume   x stop   Esc close" }
+        }
         else if chat.help == .Roles { "Esc close   Tab agents/personas   r reload   ↑↓ scroll" }
         else if chat.help == .Init { "y create AGENTS.md   Esc cancel   ↑↓ scroll" }
         else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
@@ -1262,7 +1282,11 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
     } else if value::text(packet, "method") == "_aster/session_notification" {
         let update = json::member(params, "update");
         let topic = value::text(update, "sessionUpdate");
-        if (topic == "loop_result" || topic == "workflow_result") && client.paired && client.aster &&
+        if topic == "workflow_state" && client.paired && client.aster && client.interactive &&
+           value::text(params, "sessionId") == client.session[..] && value::flag(json::member(params, "_meta"), "subagentBackground") {
+            if !acpclient::read_runs(json::member(update, "runs"), client.workflow_rows) { return false; }
+            if chat.help == .WorkflowRuns { workflow_panel(chat, client); }
+        } else if (topic == "loop_result" || topic == "workflow_result") && client.paired && client.aster &&
            value::text(params, "sessionId") == client.session[..] && value::flag(json::member(params, "_meta"), "subagentBackground") {
             let at = chat.history.len;
             format(chat.history, "\n", value::text(update, "id"), " ", value::text(update, "status"),
@@ -1670,6 +1694,23 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
             return true;
         }
+        if chat.help == .WorkflowRuns && pressed && key.modifiers == 0 {
+            let count = client.workflow_rows.len;
+            if code == ktui::KeyCode.Tab { return true; }
+            if count > 0 && (code == ktui::KeyCode.Up || code == ktui::KeyCode.Down) {
+                chat.selected_run = (chat.selected_run + count + (if code == ktui::KeyCode.Down { 1 } else { -1 })) % count;
+                chat.help_scroll = 0;
+                workflow_panel(chat, client);
+                return true;
+            }
+            let action = if code.is_char('p') { "pause" } else if code.is_char('r') { "resume" }
+                else if code.is_char('x') { "stop" } else if code.is_char('s') && chat.save_run { "save" } else { "" };
+            if action.len > 0 && count > 0 && !client.active && client.operation.id == 0 {
+                let request = str("/workflow ", action, " ", client.workflow_rows[chat.selected_run].handle[..]);
+                chat.help = .Closed;
+                return submit(chat, client, request);
+            }
+        }
         if chat.help == .Rewind {
             if !pressed { return true; }
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) {
@@ -1974,4 +2015,23 @@ fn render_chat(frame: ktui::Frame&, chat: Chat&, client: const acpclient::Client
         frame.buffer.set_stringn(2 + cells, bottom - 2, client.suggestion[draft.cursor..], w - 2 - cells, gray(108));
     }
     frame.set_cursor_position(ktui::Position { x: (cells + 2) as u16, y: (bottom - 2) as u16 });
+}
+
+fn workflow_panel(chat: Chat&, client: const acpclient::Client&) {
+    let rows = client.workflow_rows[..];
+    chat.save_run = false;
+    chat.operation_text.clear();
+    if rows.len == 0 {
+        chat.operation_text.append("No workflow runs in this session.\nLaunch a saved workflow with /workflow <name>.");
+        return;
+    }
+    let at = min(chat.selected_run, rows.len - 1);
+    chat.selected_run = at;
+    chat.save_run = rows[at].can_save;
+    format(chat.operation_text, at + 1, " of ", rows.len, "   ", rows[at].handle[..], "\n",
+        rows[at].summary[..], "\n\nSession runs\n");
+    for row, i in rows {
+        let status, _, _ = split_once(row.summary[..], ' ');
+        format(chat.operation_text, if i == at { "> " } else { "  " }, row.handle[..], "  ", status, "\n");
+    }
 }

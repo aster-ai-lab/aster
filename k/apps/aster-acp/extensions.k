@@ -97,6 +97,7 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
     }
     else if command == "/workflow" && s.session_workflows {
         let answer = workflow_request(server, cat, index, arg);
+        publish_workflows(server, index);
         reply_local(s, id, answer);
     }
     else if command == "/loop" && s.session_loops {

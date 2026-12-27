@@ -99,6 +99,7 @@ fn workflow_finished(server: Server&, cat: const config::Catalog&, event: const 
     for i in server.workflows.len {
         let run: workflow::Run& = server.workflows[i];
         if run.owner != event.owner || run.child.len == 0 || run.child[..] != event.key { continue; }
+        defer publish_workflows(server, event.owner);
         run.child.clear();
         if run.status == .Stopped { return; }
         if event.turns != 1 || !workflow::commit(run, event.metadata) {
@@ -215,4 +216,24 @@ fn workflow_request(server: Server&, cat: const config::Catalog&, owner: i64, ar
     server.workflows.push(run);
     advance_workflow(server, cat, index);
     return str("Workflow ", handle[..], "  ", workflow_summary(server.workflows[index])[..]);
+}
+
+fn publish_workflows(server: const Server&, owner: i64) {
+    let s: const Session& = server.sessions[owner];
+    if !s.session_workflows { return; }
+    var rows: u8[>..] = [];
+    for run in server.workflows {
+        if run.owner != owner { continue; }
+        if rows.len > 0 { rows.push(','); }
+        let summary = workflow_summary(run);
+        var single: u8[>..] = [];
+        each_utf8(summary) { cp =>
+            if cp < 32 || (cp >= 127 && cp <= 159) { single.push(' '); }
+            else { unicode::encode_rune(cp as u32, single); }
+        }
+        format(rows, "{\"handle\":", value::quoted(run.handle)[..], ",\"summary\":",
+            value::quoted(unicode::truncate_utf8(single, 1024))[..],
+            ",\"canSave\":", !run.skill && run.name[..] == run.handle[..], "}");
+    }
+    update(s, str("{\"sessionUpdate\":\"workflow_state\",\"runs\":[", rows[..], "]}"), "", true, false, true);
 }

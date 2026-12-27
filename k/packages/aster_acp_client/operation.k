@@ -97,3 +97,36 @@ fn resource_result(kind: Operation, result: json::Node?, session: const u8[:]) -
     }
     return true;
 }
+
+struct WorkflowRow {
+    handle: u8[..144] = "",
+    summary: u8[..1024] = "",
+    can_save: bool = false,
+}
+
+fn workflow_id(name: const u8[:]) -> bool {
+    if name.len == 0 || name.len > 144 || !ascii::is_alnum(name[0]) { return false; }
+    for c in name { if !ascii::is_alnum(c) && !contains("-._", c) { return false; } }
+    return true;
+}
+
+fn read_runs(list: json::Node?, rows: WorkflowRow[>..]&) -> bool {
+    guard list else { return false; }
+    if !value::is_array(list) { return false; }
+    var next: WorkflowRow[>..] = [];
+    json::each(list) { entry =>
+        let handle = value::text(entry, "handle");
+        let summary = value::text(entry, "summary");
+        let save, ok = json::as_bool(json::member(entry, "canSave"));
+        if next.len >= 64 || !value::fields(entry, " handle summary canSave ") || !ok ||
+           !workflow_id(handle) || summary.len == 0 || summary.len > 1024 { return false; }
+        for c in summary { if c < 32 || c == 127 { return false; } }
+        for prior in next { if prior.handle[..] == handle { return false; } }
+        var item = WorkflowRow { can_save: save, .. };
+        item.handle.append(handle);
+        item.summary.append(summary);
+        next.push(item);
+    }
+    rows = copy(next);
+    return true;
+}
