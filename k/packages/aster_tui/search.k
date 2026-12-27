@@ -7,7 +7,11 @@ import .welcome;
 import .turn;
 
 struct PromptRange { start: i64, end: i64 }
-enum SearchKind { Off, History, Jump, Find }
+enum SearchKind { Off, History, Jump, Find, Dashboard, Resume }
+struct SessionRow {
+    id: u8[..128] = "",
+    start: i64, end: i64,
+}
 struct SearchHit {
     start: i64, end: i64, entry: i64, offset: i64,
 }
@@ -90,7 +94,9 @@ fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:
     let height = area.height as i64;
     let top = area.y as i64;
     if height < 4 || width < 6 { frame.render_widget("Esc"); return; }
-    let title = if search.kind == .History { "Prompt history" }
+    let sessions = search.kind == .Dashboard || search.kind == .Resume;
+    let title = if search.kind == .Dashboard { "Agent Dashboard" } else if search.kind == .Resume { "Resume session" }
+        else if search.kind == .History { "Prompt history" }
         else if search.kind == .Jump { "Jump to turn" } else { "Find in conversation" };
     let total = search.hits.len;
     frame.buffer.set_stringn(0, top, str(title, "   ", total, " matches"), width, gray(245).bold());
@@ -107,7 +113,8 @@ fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:
     let rows = height - 3;
     let first = max(0, min(search.selected - rows / 2, total - rows));
     if total == 0 {
-        frame.buffer.set_stringn(0, top + 2, "No matching messages.", width, gray(127));
+        let message = if sessions { "No matching sessions." } else { "No matching messages." };
+        frame.buffer.set_stringn(0, top + 2, message, width, gray(127));
     }
     for i in first..min(first + rows, total) {
         let row = search.hits[i];
@@ -121,7 +128,8 @@ fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:
         frame.buffer.set_stringn(0, y, if active { "› " } else { "  " }, 2, color);
         frame.buffer.set_stringn(2, y, text[cut..end], width - 2, color);
     }
-    let hint = if search.kind == .History { "Esc close   Enter restore draft   ↑↓ select   Ctrl+u clear" }
+    let hint = if sessions { "Esc close   Enter resume   ↑↓ select   Type to filter" }
+        else if search.kind == .History { "Esc close   Enter restore draft   ↑↓ select   Ctrl+u clear" }
         else { "Esc close   Enter jump   ↑↓ select   Ctrl+u clear" };
     frame.buffer.set_stringn(0, top + height - 1, hint, width, gray(200));
 }

@@ -132,7 +132,17 @@ fn append(journal: const Journal&, params: const u8[:]) -> bool {
     return append_file(journal.updates, entry) && patch(journal, "", true);
 }
 
-fn patch(journal: const Journal&, title: const u8[:], increment: bool) -> bool {
+enum TitleEdit { Hint, Manual, Automatic }
+
+fn rename(client: const acpclient::Client&, directory: const u8[:], title: const u8[:], automatic: bool) -> bool {
+    var work: u8[>..] = [];
+    if !client.paired || !client.aster || !client.interactive || !realpath(directory, work) { return false; }
+    var journal = Journal { .. };
+    defer { if journal.lock != 0 { filelock::release(journal.lock); } }
+    return begin(journal, client, work, null) && patch(journal, title, false, if automatic { TitleEdit.Automatic } else { TitleEdit.Manual });
+}
+
+fn patch(journal: const Journal&, title: const u8[:], increment: bool, edit: TitleEdit = .Hint) -> bool {
     var data: u8[>..] = [];
     if !store::read_bounded(journal.summary, 4194304, data) { return false; }
     var nodes: json::Node[>..] = [];
@@ -141,16 +151,17 @@ fn patch(journal: const Journal&, title: const u8[:], increment: bool) -> bool {
     guard summary else { return false; }
     let count = value::number(summary, "num_messages", -1);
     if error.len != 0 || count < 0 || count == 9223372036854775807 { return false; }
-    let replace_title = title.len > 0 && !value::flag(summary, "title_is_manual");
+    let replace_title = title.len > 0 && (edit != .Hint || !value::flag(summary, "title_is_manual"));
     if !replace_title && !increment { return true; }
     let now = stamp();
     if now.len == 0 { return false; }
     var out = str("{\"updated_at\":\"", now[..], "\",\"last_active_at\":\"", now[..],
         "\",\"num_messages\":", count + (if increment { 1 } else { 0 }));
     if replace_title { format(out, ",\"generated_title\":", value::quoted(title)[..]); }
+    if edit != .Hint { format(out, ",\"title_is_manual\":", if edit == .Manual { "true" } else { "false" }); }
     json::each(summary) { field =>
         if field.key != "updated_at" && field.key != "last_active_at" && field.key != "num_messages" &&
-           (!replace_title || field.key != "generated_title") {
+           (!replace_title || field.key != "generated_title") && (edit == .Hint || field.key != "title_is_manual") {
             out.push(',');
             json::format_key(out, field.key);
             value::write(out, field);

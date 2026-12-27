@@ -20,6 +20,7 @@ import .panels;
 import .search;
 import .appearance;
 import .exchange;
+import .dashboard;
 
 enum QueueMode { Composer, Selected, Editing }
 enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript }
@@ -49,6 +50,10 @@ root struct Chat {
     stopping: bool = false,
     done: bool = false,
     new_session: bool = false,
+    resume_id: u8[>..] = [],
+    session_rows: SessionRow[>..] = [],
+    session_labels: u8[>..] = [],
+    next_workspace: u8[>..] = [],
     session_info: bool = false,
     help: HelpPage = .Closed,
     help_scroll: i64 = 0,
@@ -80,20 +85,28 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
     }
     var mode = if minimal { ScreenMode.Minimal } else if no_alt_screen { ScreenMode.Inline }
         else { ScreenMode.Fullscreen };
-    let location = welcome_location(directory);
+    var current = str(directory);
+    var target = str(resume);
+    var previous: u8[>..] = [];
+    var previous_workspace: u8[>..] = [];
+    var failed = false;
     var first = true;
     loop {
         var client = acpclient::Client { .. };
         defer acpclient::close(client);
-        if !acpclient::open(client, build_id, directory, model, effort, true,
-                            if first { resume } else { "" }, first && continue_last) {
-            write_stderr(str("Aster: ", client.error[..], "\n"));
+        let opened = acpclient::open(client, build_id, current, model, effort, true, target, first && continue_last);
+        if !opened || !projection::interactive(client, current) {
+            if previous.len > 0 && !failed {
+                target = str(previous[..]);
+                current = str(previous_workspace[..]);
+                failed = true;
+                continue;
+            }
+            if !opened { write_stderr(str("Aster: ", client.error[..], "\n")); }
+            else { write_stderr("Aster: Cannot open local session history\n"); }
             return 1;
         }
-        if !projection::interactive(client, directory) {
-            write_stderr("Aster: Cannot open local session history\n");
-            return 1;
-        }
+        let location = welcome_location(current);
         var screen = ktui::Terminal { .. };
         var output = TerminalOutput { .. };
         if !terminal_open(screen, output, mode) {
@@ -102,7 +115,8 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         }
         defer terminal_close(screen, output);
         var chat = Chat { mode: mode, mouse_reporting: mode != .Minimal, .. };
-        let ok = chat_loop(chat, client, screen, output, if first { initial } else { "" }, location, version, directory);
+        if failed { chat.note = "Cannot open the selected session. Returned to your previous session."; }
+        let ok = chat_loop(chat, client, screen, output, if first { initial } else { "" }, location, version, current);
         let closed = terminal_close(screen, output);
         if !ok || !closed {
             if client.error.len > 0 { write_stderr(str("Aster: ", client.error[..], "\n")); }
@@ -110,6 +124,11 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
             return 1;
         }
         if !chat.new_session { return 0; }
+        previous = str(client.session[..]);
+        previous_workspace = str(current[..]);
+        target = str(chat.resume_id[..]);
+        if target.len == 0 && chat.next_workspace.len > 0 { current = str(chat.next_workspace[..]); }
+        failed = false;
         mode = chat.mode;
         first = false;
     }
@@ -209,7 +228,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             let drawn = screen.draw() { frame =>
                 if chat.mode != .Minimal { frame.buffer.set_style(frame.area(), ktui::style().bg(base_color())); }
                 if chat.search.kind != .Off && chat.request_id.len == 0 {
-                    render_search(frame, chat.search, chat.history);
+                    let browse = chat.search.kind == .Resume || chat.search.kind == .Dashboard;
+                    render_search(frame, chat.search, if browse { chat.session_labels[..] } else { chat.history[..] });
                 } else if chat.help == .Burst && chat.request_id.len == 0 {
                     render_burst(frame, tick);
                 } else if chat.help != .Closed && chat.request_id.len == 0 {
@@ -520,6 +540,41 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if aligned && (name == "cd" || name == "dashboard" || name == "agents-dashboard" || name == "sessions" ||
+                       name == "resume" || name == "rename" || name == "title") {
+            let arg = trim(input[end..]);
+            if !client.aster || !client.paired || !client.interactive || client.session.len == 0 {
+                chat.note = "This command requires a paired interactive session";
+            } else if name == "cd" {
+                if arg.len == 0 {
+                    chat.match_text = str("Current directory\n", chat.workspace[..], "\n\nDirectory for new sessions\n",
+                        if chat.next_workspace.len > 0 { chat.next_workspace[..] } else { chat.workspace[..] });
+                    chat.help = .Match;
+                    chat.help_scroll = 0;
+                } else if set_directory(chat.workspace, arg, chat.next_workspace) {
+                    chat.note = "Directory set for /new. Current session unchanged.";
+                } else { chat.note = "Cannot open that directory"; }
+            } else if name == "title" || name == "rename" {
+                let automatic = arg == "--auto";
+                let title = if automatic { automatic_title(chat.entries, chat.history, client.current_model) } else { str(arg) };
+                if !valid_title(title) { chat.note = "Use /rename with a single-line title up to 256 bytes or --auto"; }
+                else if projection::rename(client, chat.workspace, title, automatic) { chat.note = "Session renamed"; }
+                else { chat.note = "Could not update the session title"; }
+            } else if name != "resume" && arg.len > 0 {
+                chat.note = "Use /dashboard and type to filter sessions";
+            } else if !open_dashboard(chat.search, chat.session_rows, chat.session_labels, chat.workspace, client.session, name == "resume", arg) {
+                chat.note = "Could not read the session list for this workspace";
+            } else if arg.len > 0 && chat.search.hits.len == 1 {
+                let hit = chat.search.hits[0];
+                let id = chat.session_rows[hit.entry].id[..];
+                if arg == id {
+                    chat.resume_id = str(id);
+                    chat.new_session = true;
+                    chat.done = true;
+                }
+            }
+            return true;
+        }
         if aligned && (name == "copy" || name == "export") {
             let arg = trim(input[end..]);
             if name == "copy" {
@@ -552,7 +607,7 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
                 chat.note = "Search needs one line up to 4096 bytes";
                 return true;
             }
-            refresh_search(chat.search, chat.prompts, chat.entries, chat.history);
+            filter_rows(chat);
             return true;
         }
         if aligned && (name == "docs" || name == "howto" || name == "guides") {
@@ -774,6 +829,10 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         text.append("\n/export [file]          Export the chat as Markdown");
         text.append("\n/transcript, /log       View this chat in a pager");
         text.append("\n/edit-prompt            Draft a message in your editor");
+        text.append("\n/dashboard, /sessions, /agents-dashboard  Browse local sessions");
+        text.append("\n/resume [session-id]    Select an earlier session");
+        text.append("\n/rename, /title         Set a session title or --auto");
+        text.append("\n/cd [path]              Choose the directory for /new");
     } else if chat.help == .Transcript {
         if chat.history.len > 0 { text.append(chat.history[..]); }
         else { text.append("No messages in this session."); }
@@ -1083,11 +1142,17 @@ fn ready_followup(chat: const Chat&) -> bool {
     return !chat.queue_paused && chat.queue_mode != .Editing && chat.queued.len > 0 && chat.interjection.len == 0;
 }
 
+fn filter_rows(chat: Chat&) {
+    if chat.search.kind == .Dashboard || chat.search.kind == .Resume {
+        refresh_sessions(chat.search, chat.session_rows, chat.session_labels);
+    } else { refresh_search(chat.search, chat.prompts, chat.entries, chat.history); }
+}
+
 fn handle_paste(chat: Chat&, draft: Editor&, text: const u8[:]) {
     chat.note.clear();
     if chat.request_id.len > 0 || chat.session_info || chat.help != .Closed { return; }
     if chat.search.kind != .Off {
-        if search_insert(chat.search, text) { refresh_search(chat.search, chat.prompts, chat.entries, chat.history); }
+        if search_insert(chat.search, text) { filter_rows(chat); }
         return;
     }
     if chat.queue_mode == .Selected { chat.queue_mode = .Composer; }
@@ -1217,7 +1282,16 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             } else if pressed && code == ktui::KeyCode.Enter {
                 if chat.search.hits.len == 0 { return true; }
                 let hit = chat.search.hits[chat.search.selected];
-                if chat.search.kind == .History {
+                if chat.search.kind == .Dashboard || chat.search.kind == .Resume {
+                    let id = chat.session_rows[hit.entry].id[..];
+                    if id == client.session[..] { chat.note = "Already in this session"; }
+                    else if client.active || chat.queued.len > 0 { chat.note = "Finish queued work before switching sessions"; }
+                    else {
+                        chat.resume_id = str(id);
+                        chat.new_session = true;
+                        chat.done = true;
+                    }
+                } else if chat.search.kind == .History {
                     recall_prompt(chat, draft, hit.entry);
                     draft.recall = -1;
                 } else if chat.mode == .Fullscreen {
@@ -1232,7 +1306,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 }
                 chat.search = Search { .. };
             } else if search_edit(chat.search, key) {
-                refresh_search(chat.search, chat.prompts, chat.entries, chat.history);
+                filter_rows(chat);
             }
             return true;
         }

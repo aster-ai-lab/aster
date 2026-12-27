@@ -134,7 +134,30 @@ def check(client, workspace, env, server, ktui=False):
         if sessions() != {sid}:
             raise AssertionError("Editor lost the active session")
         observed["edit-prompt"] = "edit-prompt"
+        for name in ("rename", "title"):
+            title = "retained-" + name
+            command = f"/{name} {title}".encode()
+            os.write(master, command)
+            wait_for(command, rendered=True)
+            os.write(master, b"\r")
+            wait_for(b"Session renamed", rendered=True)
+            os.write(master, b"/dashboard\r")
+            page = wait_for(title.encode(), rendered=True)
+            if sid.encode() not in page or b"[current]" not in page:
+                raise AssertionError("Session title changed on the wrong record")
+            os.write(master, b"\x1b")
+            wait_for(b"Type a message", rendered=True)
+            observed[name] = "rename"
+        os.write(master, b"/cd .\r")
+        wait_for(b"Directory set for /new", rendered=True)
+        os.write(master, b"/cd\r")
+        wait_for(b"Directory for new sessions", rendered=True)
+        os.write(master, b"\x1b")
+        wait_for(b"Type a message", rendered=True)
+        observed["cd"] = "cd"
         for action, aliases, title, marker in [
+            ("dashboard", ("dashboard", "agents-dashboard", "sessions"), b"Agent Dashboard", b"[current]"),
+            ("resume", ("resume",), b"Resume session", b"Enter resume"),
             ("transcript", ("transcript", "log"), b"Conversation transcript", b"No messages in this session."),
             ("settings", ("settings", "preferences", "prefs"), b"Session settings", b"Mouse reporting"),
             ("theme", ("theme", "t"), b"Color theme", b"High contrast"),

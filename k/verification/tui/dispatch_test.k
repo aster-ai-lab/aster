@@ -759,3 +759,42 @@ fn test_recoverable_command_error_requires_exact_request_and_action() {
         } else { assert(status == -1); }
     }
 }
+
+fn test_session_title_uses_first_message_and_complete_clusters() {
+    var chat = tui::Chat { .. };
+    tui::append_prompt(chat, "/cost", true);
+    assert(tui::automatic_title(chat.entries, chat.history, "default")[..] == "default");
+    var long = str("确认");
+    for i in 50 { long.append("好"); }
+    tui::append_prompt(chat, long, true);
+    tui::append_prompt(chat, "second", true);
+    let title = tui::automatic_title(chat.entries, chat.history, "default");
+    assert(title.len == 120 && tui::valid_title(title) && starts_with(title, "确认"));
+    assert(!tui::valid_title(" ") && !tui::valid_title("two\nlines") && !tui::valid_title("bad\x1b"));
+}
+
+fn test_dashboard_filters_rows_and_enter_only_loads_the_selected_id() {
+    var chat = tui::Chat { .. };
+    var draft = tui::Editor { .. };
+    var client = acpclient::Client { .. };
+    client.session.append("current");
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    chat.session_labels = str("onefirst");
+    var row = tui::SessionRow { start: 0, end: 3, .. };
+    row.id.append("current");
+    chat.session_rows.push(row);
+    row.id.clear();
+    row.id.append("earlier");
+    row.start = 3;
+    row.end = 8;
+    chat.session_rows.push(row);
+    chat.search.kind = .Dashboard;
+    tui::filter_rows(chat);
+    assert(chat.search.hits.len == 2 && tui::handle_key(chat, client, draft, enter));
+    assert(!chat.done && chat.resume_id.len == 0 && chat.search.kind == .Off);
+    chat.search.kind = .Resume;
+    tui::handle_paste(chat, draft, "first");
+    assert(chat.search.hits.len == 1 && chat.search.hits[0].entry == 1);
+    assert(tui::handle_key(chat, client, draft, enter));
+    assert(chat.done && chat.new_session && chat.resume_id[..] == "earlier" && !client.active);
+}

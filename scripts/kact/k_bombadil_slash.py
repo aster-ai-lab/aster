@@ -32,6 +32,7 @@ REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
 BASE = ROOT / "target/k-bombadil-pure"
 DIAGNOSTICS = ("doctor", "terminal-check", "terminal-info", "terminal-setup")
 PAGES = {
+    **dict.fromkeys(("dashboard", "sessions", "agents-dashboard"), ("Agent Dashboard", "[current]", "Enter resume")),
     **dict.fromkeys(("transcript", "log"), ("Conversation transcript", "No messages in this session.")),
     **dict.fromkeys(("settings", "preferences", "prefs"), ("Session settings", "Mouse reporting", "Enter apply")),
     **dict.fromkeys(("theme", "t"), ("Color theme", "Dark", "Light", "High contrast", "Enter apply")),
@@ -48,6 +49,7 @@ PAGES = {
 }
 HOME = ("home", "welcome")
 EXCHANGE = ("copy", "export", "edit-prompt")
+SESSIONS = ("cd", "rename", "title", "resume")
 PANELS = (*DIAGNOSTICS, "queue", *PAGES)
 SWITCHES = {
     "vim-mode": ("Vim mode on", "Vim mode off"),
@@ -57,7 +59,7 @@ SWITCHES = {
     "toggle-mouse-reporting": ("Mouse reporting off", "Mouse reporting on"),
     "debug": ("Debug overlay on", "Debug overlay off"), "scroll-debug": ("Debug overlay on", "Debug overlay off"),
 }
-LOCAL = [*PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+LOCAL = [*SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
 QUERIES = {"mcps": "No MCP servers connected.",
            "flush": "No pending memory writes.", "dream": "No pending memory observations to consolidate.",
            "remember": "Saved workspace memory.",
@@ -187,6 +189,26 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in SESSIONS:
+        sid = row["session"].encode()
+        if name == "resume":
+            command("/new", LEAVE, ENTER, b"mock/gpt", FRAME)
+            require(row["fresh"] != row["session"] and row["preserved"], "missing new session")
+            command("/resume", b"Resume session", sid, FRAME)
+            io(b"\r", LEAVE, ENTER, b"mock/gpt", FRAME)
+            command("/session-info", b"Session Info", sid, b"close", FRAME)
+        elif name == "cd":
+            command("/cd next", b"Directory set for /new", FRAME)
+            command("/new", LEAVE, ENTER, b"mock/gpt", FRAME)
+            require(row["fresh"] != row["session"] and row["preserved"], "lost original workspace")
+            command("/session-info", b"Session Info", row["fresh"].encode(), b"worktree/next", FRAME)
+        else:
+            title = "dashboard-" + name
+            command("/" + name + " " + title, b"Session renamed", FRAME)
+            command("/dashboard", b"Agent Dashboard", title.encode(), sid, FRAME)
+        io(b"\x1b", b"mock/gpt", FRAME)
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "session terminal not restored")
     elif name in EXCHANGE:
         if name == "edit-prompt":
             command("/edit-prompt", LEAVE, ENTER, b"draft-from-editor", FRAME)
@@ -264,6 +286,8 @@ def exercise(name, io, row):
 
 
 def measure(term, name):
+    if name == "cd":
+        (term.work / "next").mkdir()
     opening = term.start() if term.proc is None else None
     row = dict(name=name, session=term.sid, events=[])
     if name in PANELS or name in SWITCHES:
@@ -278,7 +302,7 @@ def measure(term, name):
             require(all(m in data for m in markers), "missed resumed transcript")
         else:
             data = term.turn(keys, *markers)
-        if LEAVE in markers and ENTER in markers and name in ("new", "clear"):
+        if LEAVE in markers and ENTER in markers and name in ("new", "clear", "resume", "cd") and "fresh" not in row:
             current = term.sessions()
             row["fresh"], = current - original
             row["preserved"] = original < current
@@ -338,7 +362,7 @@ def drive(pair, path, actions):
             # Each empty-session query must observe its own reply, regardless of action order.
             if name in PANELS or name in SWITCHES or name in HOME or name in EXCHANGE:
                 group = "panels"
-            elif name in QUERIES:
+            elif name in QUERIES or name in SESSIONS:
                 group = name
             else:
                 group = "accepted" if name in LOCAL or name in ACP else "rejected"
