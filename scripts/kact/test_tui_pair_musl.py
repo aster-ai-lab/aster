@@ -101,12 +101,19 @@ class CrossPair(unittest.TestCase):
             header.touch()
             tree = root / "apps/aster"
             tree.mkdir(parents=True)
+            quickjs = root / "packages/aster_js/quickjs-amalgam.c"
+            quickjs.parent.mkdir(parents=True)
+            quickjs.write_bytes(b"fixture")
             binary = root / "aster.exe"
             binary.write_bytes(b"MZ".ljust(60, b"\0") + b"\x40\0\0\0PE\0\0\x64\x86")
-            cross.compile_for("k", tree, "win32-x64", binary, ktui=True)
+            with self.assertRaisesRegex(ValueError, "Unverified QuickJS"):
+                cross.compile_for("k", tree, "win32-x64", binary, ktui=True)
+            with patch.dict(cross.SPEC["quickjs-ng"], source_sha256=pair.sha(quickjs)):
+                cross.compile_for("k", tree, "win32-x64", binary, ktui=True)
             args = run.call_args.args[0]
             self.assertEqual(args[:4], ["zig", "cc", "-target", "x86_64-windows-gnu"])
             self.assertIn("-s", args)
+            self.assertEqual(args.count(quickjs), 1)
             self.assertIn(root / "packages/ktui/src/infrastructure/native.c", args)
 
     def test_explicit_windows_target_preserves_native_compiler_on_windows(self):

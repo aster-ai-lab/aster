@@ -99,8 +99,8 @@ fn emit_model_catalog(server: const Server&, cat: const config::Catalog&) {
 }
 
 fn refresh_model(server: Server&, cat: config::Catalog&) {
-    if !server.model_discovery || !server.refresh || server.reader_done { return; }
-    server.refresh = false;
+    if !server.client.model_discovery || !server.client.refresh || server.reader_done { return; }
+    server.client.refresh = false;
     let i = server.catalog_owner;
     let index = if i < 0 { cat.current } else { server.sessions[i].model };
     if index < 0 { return; }

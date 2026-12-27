@@ -1,4 +1,5 @@
 import std;
+import .transport;
 import os;
 import path;
 import json;
@@ -118,6 +119,5 @@ fn write_terminal(server: const Server&, session: const Session&, event: const a
 
 fn lost_store(s: const Session&) {
     notify("_aster/turn/outcome", str("{\"sessionId\":\"", s.id[..], "\",\"outcome\":{\"terminal\":\"fact_store_unavailable\",\"status\":\"failed\"}}"));
-    print("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32042,\"message\":\"Durable fact store unavailable\",\"data\":{\"code\":\"fact_store_unavailable\",\"retryable\":false,\"message\":\"Durable fact store unavailable\"}}}");
-    flush_stdout();
+    wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32042,\"message\":\"Durable fact store unavailable\",\"data\":{\"code\":\"fact_store_unavailable\",\"retryable\":false,\"message\":\"Durable fact store unavailable\"}}}"), s.request_id);
 }

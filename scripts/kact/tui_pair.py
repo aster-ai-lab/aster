@@ -51,6 +51,7 @@ def prepare(project, compiler, sources, cross=None):
         raise ValueError("Missing or ambiguous K dependencies")
     deps = "".join(f'\n    {p} = {{ path = "packages/{p}" }}'
                    for p in ("aster_cli", "aster_acp_client", "aster_tui", "ktui"))
+    deps += '\n    aster_server = { path = "apps/aster-acp" }'
     manifest.write_text(text.replace("dependencies {", "dependencies {" + deps), encoding="utf-8", newline="\n")
     cli = project / "packages/aster_cli"
     if target.startswith("darwin"):

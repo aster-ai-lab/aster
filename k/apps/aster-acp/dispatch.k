@@ -1,4 +1,6 @@
 import std;
+import .transport;
+import .agent_profile;
 import aster_web.circuit;
 import os;
 import json;
@@ -85,14 +87,14 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
         return;
     }
     s.mode = if s.source_review { 1 } else { requested };
-    s.host.computer = policy::desktop_capability(server.computer, server.per_turn, value::flag(meta, "aster/computerUse"),
+    s.host.computer = policy::desktop_capability(server.client.computer, server.client.per_turn, value::flag(meta, "aster/computerUse"),
         !server.unattended && !resume, s.source_review);
-    s.host.local_approval = server.local_approval && s.host.computer;
+    s.host.local_approval = server.client.local_approval && s.host.computer;
     s.epoch++;
     s.reply_title.clear();
     s.last_request.clear();
     s.last_answer.clear();
-    if server.terminal_markdown && !server.unattended && !resume && !json::member(meta, "outputSchema") && !starts_with(cmd, "/") {
+    if server.client.terminal_markdown && !server.unattended && !resume && !json::member(meta, "outputSchema") && !starts_with(cmd, "/") {
         s.last_request.append(followup::prefix(text, 4000));
     }
     let remote = offers(server, s);
@@ -179,10 +181,10 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         owner: index, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace, root: s.state,
         directory: s.directory, model: selected, provider: cat.providers[selected.provider],
         role: s.role, mode: s.mode, cancel: s.cancel, replies: s.replies, controls: s.controls, confirmation_sec: timeout, track_approvals: true,
-        client_read: server.client_read && s.documents, client_write: server.client_write && s.documents,
+        client_read: server.client.read_files && s.documents, client_write: server.client.write_files && s.documents,
         prior_tokens: s.usage.input + s.usage.output,
         sessions_dir: cat.sessions_dir, started_ms: s.start_ms, unattended: server.unattended,
-        terminal: s.last_request.len > 0, english_ui: server.english_ui, reply_language: s.language,
+        terminal: s.last_request.len > 0, english_ui: server.client.english_ui, reply_language: s.language,
         max_tool_rounds: if server.unattended { 0 } else { cat.max_tool_rounds },
         continuation: server.unattended && server.continuation, engineering: s.engineering, session_grants: s.grants,
         effort: s.effort,
@@ -220,6 +222,7 @@ fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: 
         let name = if extension && !json::member(params, "posture") { "default" }
             else { value::text(params, if extension { "posture" } else { "modeId" }) };
         let mode = mode_code(name);
+        if wire::enabled && !extension && mode < 0 { send_result(id, "{}"); return; }
         if mode < 0 { invalid(id, str("unknown permission posture ", value::quoted(name)[..], "; expected one of: default, plan, auto, yolo")); return; }
         // A worker keeps the copy admitted at launch. Changes here affect
         // only subsequent turns, including a prompt waiting in the FIFO.
@@ -259,9 +262,9 @@ fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: 
         server.switched_model = selected;
         server.effort = s.effort;
         server.catalog_owner = index;
-        server.refresh = true;
+        server.client.refresh = true;
         notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
-        if !server.model_discovery { notify("_aster/models/update", config::state(cat, selected, s.effort)); }
+        if !server.client.model_discovery { notify("_aster/models/update", config::state(cat, selected, s.effort)); }
         if option { send_result(id, str("{\"configOptions\":", config_options(cat, selected)[..], "}")); }
         else {
             let token = if s.effort.len == 0 { "default" } else { s.effort[..] };
@@ -349,11 +352,22 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
     let _, numeric = json::as_i64(key);
     let _, string_id = json::as_string(key);
     if !numeric && !string_id { failure("null", -32600, "Invalid Request"); return; }
-    let id = value::encode(key);
+    let id = wire::request_id(value::encode(key));
     if method == "initialize" { initialize(server, cat, id, params); return; }
-    if !server.initialized { failure(id, -32002, "Not initialized"); return; }
+    if !server.client.initialized { failure(id, -32002, "Not initialized"); return; }
     var invalid_field: u8[>..] = [];
     if !request::validate(root, line, method, params, invalid_field) { invalid(id, invalid_field); return; }
+    if wire::enabled && method == "authenticate" {
+        let name = value::text(params, "methodId");
+        if name == "aster.api_key" {
+            if shellrpc::profile.api { send_result(id, "{}"); }
+            else { failure(id, -32000, "Authentication required", "Set ASTER_API_KEY or add api_key/env_key to config.toml."); }
+        } else if name == "aster" {
+            if shellrpc::profile.login { send_result(id, "{}"); }
+            else { failure(id, -32000, "Authentication required"); }
+        } else { invalid(id, str("unsupported auth method: ", name)); }
+        return;
+    }
     if method == "authenticate" {
         // Aster advertises no interactive authentication methods. Like
         // the Rust agent, acknowledge the request without altering the ACL.
@@ -362,7 +376,7 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
         else { send_result(id, "{}"); }
         return;
     }
-    if method == "session/fork" || method == "session/resume" {
+    if method == "session/fork" || (!wire::enabled && method == "session/resume") {
         let mcp = json::member(params, "mcpServers");
         if mcp && !value::is_array(mcp) { invalid(id, "Invalid session request"); }
         else { failure(id, -32601, "Method not found"); }
@@ -410,8 +424,8 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
     }
     if reviewing { maintenance(server, cat, index, id, method, params); return; }
     if method == "_aster/session/fork/prefix/v1" { history_request(server, cat, index, id, params, true); return; }
-    if method == "session/new" || method == "session/load" {
-        open_session(server, cat, id, params, method == "session/load");
+    if method == "session/new" || method == "session/load" || (wire::enabled && method == "session/resume") {
+        open_session(server, cat, id, params, method != "session/new");
         return;
     }
     if starts_with(method, "_aster/compact_conversation") {
@@ -489,9 +503,9 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
         server.searching++;
         return;
     }
-    if method == "_aster/session/list" {
-        var request = inventory::Query { .. };
-        if value::encode(params).len > 1048576 || !inventory::parse(params, request) {
+    if method == "_aster/session/list" || (wire::enabled && method == "session/list") {
+        var request = inventory::Query { shell: method == "session/list", .. };
+        if value::encode(params).len > 1048576 || (!request.shell && !inventory::parse(params, request)) {
             invalid(id, "invalid session list request");
             return;
         }
@@ -537,6 +551,11 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
     if method == "_aster/models/list" {
         let model = if server.switched_model >= 0 { server.switched_model } else { cat.current };
         send_result(id, str("{\"error\":null,\"result\":", config::state(cat, model, server.effort)[..], "}"));
+        return;
+    }
+    if wire::enabled && method == "session/close" {
+        if sid.len == 0 { invalid(id, "sessionId"); return; }
+        close_session(server, id, index);
         return;
     }
     if method != "session/prompt" && method != "session/set_mode" && method != "session/set_model" && method != "session/set_config_option" && method != "_aster/permission_posture" && method != "_aster/session/confirmation_timeout" {
@@ -630,8 +649,7 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
             }
             s.pending.clear();
             s.pending.append(event.key);
-            print(event.data);
-            flush_stdout();
+            wire::emit(event.data);
         }
         return;
     }
@@ -698,14 +716,12 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
         let detail = if prior { """{"error_kind":"prior_verification_pending","message":""" }
             else { """{"error_kind":"completion_gate","kind":"completion_gate","code":"completion_gate","retryable":false,"message":""" };
         let title = if prior { "Previous workspace changes await verification" } else { "Internal error" };
-        print("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":", if prior { -32041 } else { -32603 },
-            ",\"message\":\"", title, "\",\"data\":", detail, value::quoted(event.data)[..], "}}}");
-        flush_stdout();
+        wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":", if prior { -32041 } else { -32603 },
+            ",\"message\":\"", title, "\",\"data\":", detail, value::quoted(event.data)[..], "}}}"), s.request_id);
     } else if event.kind == agent::ERROR && !s.prompt_active {
         if event.key.len == 0 { failure(s.request_id, -32603, "Internal error", event.data); }
         else {
-            print("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":", event.key, "}}");
-            flush_stdout();
+            wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":", event.key, "}}"), s.request_id);
         }
     } else if event.kind == agent::ERROR {
         if starts_with(event.data, "run.tool_") && event.key.len == 0 { failure(s.request_id, -32603, "Internal error", event.data); }
@@ -715,15 +731,13 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
         else if event.key.len == 0 && event.usage.last_status >= 400 {
             let kind = if event.usage.provider_rejected { "provider_request_rejected" } else { "provider_unavailable" };
             let msg = str("Model request failed (HTTP ", event.usage.last_status, ").");
-            print("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"code\":\"",
+            wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"code\":\"",
                 kind, "\",\"error_kind\":\"", kind, "\",\"http_status\":", event.usage.last_status,
-                ",\"phase\":\"model_request\",\"retryable\":false,\"message\":", value::quoted(msg)[..], "}}}");
-            flush_stdout();
+                ",\"phase\":\"model_request\",\"retryable\":false,\"message\":", value::quoted(msg)[..], "}}}"), s.request_id);
         }
         else if event.key.len == 0 { failure(s.request_id, -32603, event.data); }
         else {
-            print("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":", event.key, "}}");
-            flush_stdout();
+            wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", s.request_id[..], ",\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":", event.key, "}}"), s.request_id);
         }
     } else if event.key == "compacted" {
         token_usage(s, event.data, event.key, event.usage);
@@ -765,9 +779,21 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
 fn promote(server: Server&, cat: const config::Catalog&, index: i64) {
     while !server.reader_done && !server.sessions[index].active && server.sessions[index].maintenance == 0 {
         var next: u8[>..] = [];
-        var cancelled = false;
-        if !take_next(server, index, next, cancelled) { break; }
-        dispatch(server, cat, next, cancelled);
+        var entry = Queued { owner: -1, start: 0, id_size: 0, text_size: 0, frame_size: 0, .. };
+        if !take_next(server, index, next, entry) { break; }
+        if entry.connection == 0 {
+            dispatch(server, cat, next, entry.invalidated);
+            continue;
+        }
+        // A new connection can initialize while the previous turn is active.
+        // Its permissions and RPC ids do not apply to an older queued turn.
+        let previous = server.client;
+        let origin = wire::incoming;
+        wire::incoming = entry.connection;
+        server.client = entry.client;
+        dispatch(server, cat, next, entry.invalidated);
+        wire::incoming = origin;
+        server.client = previous;
     }
 }
 

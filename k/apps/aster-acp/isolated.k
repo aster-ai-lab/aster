@@ -15,7 +15,7 @@ fn isolated_task(server: Server&, cat: const config::Catalog&, owner: i64, model
     defer sync::cancel_token_release(token);
     var run = agent::Run { owner: owner, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace,
         root: s.state, directory: s.directory, model: selected, provider: cat.providers[selected.provider],
-        role: "", mode: 1, cancel: token, replies: channel::ByteChannel { id: 0 }, english_ui: server.english_ui,
+        role: "", mode: 1, cancel: token, replies: channel::ByteChannel { id: 0 }, english_ui: server.client.english_ui,
         effort: effort, denies: s.denies, allows: s.allows, governance: copy(server.governance), .. };
     let task = str("{\"agent\":\"explore\",\"background\":true,\"description\":", value::quoted(label)[..],
         ",\"prompt\":", value::quoted(prompt)[..], "}");

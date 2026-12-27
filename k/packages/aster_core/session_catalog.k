@@ -16,6 +16,7 @@ const SCHEMA = "aster.code.session-catalog.v1";
 const MAX_LOG = 16777216;
 
 struct Query {
+    shell: bool = false,
     limit: i64 = 30,
     headless: u8[..8] = "include",
     needle: u8[..4096] = "",
@@ -243,6 +244,7 @@ fn inspect(scan: Scan&, dir: const u8[:], query: const Query&, legacy: bool, row
         if end > 0 { label.append(summary.prompt[..end]); } else { label.append(id[..]); }
     }
     row.valid = true;
+    if query.shell && summary.messages == 0 { return true; }
     if query.needle.len > 0 && find(id, query.needle) < 0 && find(label, query.needle) < 0 &&
        find(summary.prompt, query.needle) < 0 { return true; }
     var stamp: u8[>..] = [];
@@ -250,6 +252,12 @@ fn inspect(scan: Scan&, dir: const u8[:], query: const Query&, legacy: bool, row
     let created_json = if legacy { str("null") } else { value::quoted(created) };
     let prompt_json = if summary.first { value::quoted(summary.prompt) } else { str("null") };
     row.offset = scan.payload.len;
+    if query.shell {
+        format(scan.payload, "{\"sessionId\":", value::quoted(id)[..], ",\"title\":", value::quoted(label)[..],
+            ",\"updatedAt\":", value::quoted(stamp)[..]);
+        row.length = scan.payload.len - row.offset;
+        return true;
+    }
     format(scan.payload, "{\"id\":", value::quoted(id)[..], ",\"createdAt\":",
         created_json[..], ",\"updatedAt\":", value::quoted(stamp)[..],
         ",\"firstPrompt\":", prompt_json[..],
@@ -330,11 +338,21 @@ fn list(root: const u8[:], workspace: const u8[:], query: const Query&, result: 
         }
         if returned != 0 { result.push(','); }
         result.append(scan.payload[row.offset..row.offset+row.length]);
+        if query.shell {
+            format(result, ",\"cwd\":", value::quoted(workspace)[..], "}");
+            returned++;
+            continue;
+        }
         format(result, ",\"cwd\":", value::quoted(workspace)[..],
             ",\"source\":\"local\",\"_meta\":{\"asterCode/sessionCatalog\":\"", SCHEMA, "\"}}");
         returned++;
     }
     let truncated = page > query.limit;
+    if query.shell {
+        format(result, "],\"_meta\":{\"aster/facets\":{\"scope\":\"window\",\"keys\":[]},\"aster/partial\":{\"conversations\":",
+            scan.incomplete || truncated, "}}}");
+        return true;
+    }
     format(result, "],\"_meta\":{\"aster/listScope\":\"cwd\",\"asterCode/sessionCatalog\":{\"schema\":\"", SCHEMA,
         "\",\"incomplete\":", scan.incomplete || (filtered && (truncated || unclassified > 0)),
         ",\"truncated\":", truncated, ",\"skippedEntries\":", scan.skipped,

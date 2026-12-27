@@ -37,32 +37,47 @@ fn delete_session(server: Server&, id: const u8[:], params: json::Node?, sid: co
         return;
     }
     if !retirement::remove(workspace, sid, configured) { invalid(id, "Unknown session or snapshot did not match"); return; }
-    if index >= 0 {
-        for ticket in server.extraction {
-            if ticket.thread >= 0 && ticket.session[..] == sid { retention::cancel(ticket.gate, ticket.cancel); }
-        }
-        for entry, i in server.task_views { if entry.sid[..] == sid { server.task_views[i].sid.clear(); } }
-        if server.side_owner == index { clear_side(server, -1); }
-        var slot = server.repeats.len;
-        while slot > 0 {
-            slot--;
-            if server.repeats[slot].owner == index { recurring::erase(server.repeats, slot); }
-        }
-        var pos = server.workflows.len;
-        while pos > 0 {
-            pos--;
-            if server.workflows[pos].owner != index { continue; }
-            if pos + 1 < server.workflows.len { server.workflows[pos] = server.workflows[server.workflows.len-1]; }
-            server.workflows.pop();
-        }
-        server.sessions[index].id.clear();
-        var at = server.receipts.len;
-        while at > 0 {
-            at--;
-            if server.receipts[at].owner == index { server.receipts[at].owner = -1; }
-        }
-    }
+    if index >= 0 { release_session(server, index); }
     send_result(id, """{"success":true}""");
+}
+
+fn close_session(server: Server&, id: const u8[:], index: i64) {
+    if index < 0 {
+        send_result(id, """{"_meta":{"aster/closeOutcome":"notResident"}}""");
+    } else if server.sessions[index].active || server.sessions[index].maintenance != 0 ||
+              server.sessions[index].family.children.len > 0 {
+        invalid(id, "Session is busy");
+    } else {
+        release_session(server, index);
+        send_result(id, """{"_meta":{"aster/closeOutcome":"closed"}}""");
+    }
+}
+
+fn release_session(server: Server&, index: i64) {
+    let sid = str(server.sessions[index].id[..]);
+    for ticket in server.extraction {
+        if ticket.thread >= 0 && ticket.session[..] == sid { retention::cancel(ticket.gate, ticket.cancel); }
+    }
+    for entry, i in server.task_views { if entry.sid[..] == sid { server.task_views[i].sid.clear(); } }
+    if server.side_owner == index { clear_side(server, -1); }
+    var slot = server.repeats.len;
+    while slot > 0 {
+        slot--;
+        if server.repeats[slot].owner == index { recurring::erase(server.repeats, slot); }
+    }
+    var pos = server.workflows.len;
+    while pos > 0 {
+        pos--;
+        if server.workflows[pos].owner != index { continue; }
+        if pos + 1 < server.workflows.len { server.workflows[pos] = server.workflows[server.workflows.len-1]; }
+        server.workflows.pop();
+    }
+    server.sessions[index].id.clear();
+    var at = server.receipts.len;
+    while at > 0 {
+        at--;
+        if server.receipts[at].owner == index { server.receipts[at].owner = -1; }
+    }
 }
 
 fn reply_local(s: Session&, id: const u8[:], text: const u8[:]) {

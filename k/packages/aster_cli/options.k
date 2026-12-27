@@ -7,7 +7,7 @@ import .command_help;
 
 enum PromptSource { Text, Json, File }
 enum Output { Plain, Json, Stream, Messages }
-enum Command { Run, Login, Logout, Memory, Trace, Use, Update, Tool, Exec, Activate, Leader, Plugin, Du, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
+enum Command { Run, Agent, Login, Logout, Memory, Trace, Use, Update, Tool, Exec, Activate, Leader, Plugin, Du, Worktree, Share, Completions, Mcp, Sessions, Usage, Export, Env, Models, Doctor, Inspect, Setup }
 enum Topic { Root, Version, Usage, Export, Sessions, List, Search, Models, Doctor, Inspect, Setup }
 
 root struct Options {
@@ -58,6 +58,7 @@ fn parse(options: Options&) -> i32 {
         if !options.version_command && !has_prompt && (i == 2 || global.labels.len != 0 || no_update || no_leader) {
             let index = grammar::child_index(grammar::COMMANDS[0], token);
             let name = if index >= 0 { grammar::COMMANDS[index].name } else { token[..] };
+            if name == "agent" { options.command = .Agent; }
             if name == "login" { options.command = .Login; }
             if name == "memory" { options.command = .Memory; }
             if name == "trace" { options.command = .Trace; }

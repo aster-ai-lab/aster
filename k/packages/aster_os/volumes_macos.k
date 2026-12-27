@@ -6,8 +6,9 @@ import os;
 import ffi;
 import binary;
 import .duplex_posix;
-
+import .posix;
 import .active_paths;
+
 extern fn fs_info(name: const u8&, out: u8&) -> i32 = "statfs";
 extern fn filesystems(out: u64, bytes: i32, flags: i32) -> i32 = "getfsstat";
 extern fn processes(out: u64, bytes: i32) -> i32 = "proc_listallpids";
@@ -77,19 +78,17 @@ fn working_dirs(out: u8[>..]&) -> bool {
 // The unsuffixed libc symbols use Darwin's original inode layout on Intel,
 // and the 64-bit inode layout on arm64. Sizes and offsets are from
 // sys/stat.h and sys/mount.h, including the legacy statfs long fields.
-extern fn link_stat(name: const u8&, out: u8&) -> i32 = "lstat";
-
 fn storage(path: const u8[:]) -> i64, u64, i64, i32 {
     var arch: u8[>..] = [];
-    var data: u8[144] = [0; 144];
+    var data = filelock::DirectoryMetadata { words: [0; 64] };
     let name = str(path, "\0");
-    if !host_arch(arch) || link_stat(name[0], data[0]) != 0 { return -1, 0, 0, 0; }
+    if !host_arch(arch) || filelock::inspect_path(name[0], data) != 0 { return -1, 0, 0, 0; }
     let legacy = arch[..] == "amd64";
-    let mode = binary::u16le(data, if legacy { 8 } else { 4 }) & 0xf000;
-    let blocks = binary::u64le(data, if legacy { 80 } else { 104 });
+    let mode = (if legacy { data.words[1] } else { data.words[0] >> 32 }) & 0xf000;
+    let blocks = data.words[if legacy { 10 } else { 13 }];
     if blocks > 18014398509481983 { return -1, 0, 0, 0; }
-    return (blocks as! i64) * 512, binary::u32le(data, 0) as u64,
-        binary::u64le(data, if legacy { 40 } else { 48 }) as! i64,
+    return (blocks as! i64) * 512, data.words[0] & 0xffffffff,
+        data.words[if legacy { 5 } else { 6 }] as! i64,
         if mode == 0x4000 { 2 } else if mode == 0xa000 { 3 } else { 1 };
 }
 

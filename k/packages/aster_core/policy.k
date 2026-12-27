@@ -827,3 +827,35 @@ fn scope_pressure_tier(node_tokens: i64, window_tokens: i64) -> i64
     if node_tokens * 4 >= window_tokens { return 1; }
     return 0;
 }
+
+// A socket handle can be reused while a worker is still computing a reply.
+fn agent_recipient(ready: bool, owner: i64, active: i64) -> bool
+    ensures active_connection: !result || (ready && active > 0)
+    ensures same_connection: !result || owner == active
+    ensures deliver: !ready || owner <= 0 || owner != active || result
+{
+    return ready && owner > 0 && owner == active;
+}
+
+// An explicit bearer credential takes precedence over a URL credential.
+fn agent_credential(bearer: bool, header_matches: bool, query: bool, query_matches: bool) -> bool
+    ensures explicit: !bearer || result == header_matches
+    ensures fallback: bearer || result == (query && query_matches)
+    ensures required: !result || bearer || query
+{
+    if bearer { return header_matches; }
+    return query && query_matches;
+}
+
+// Control frames are handled separately and leave the partial message intact.
+// For a data frame return its original kind, or -1 for an invalid transition.
+fn agent_fragment(open: i64, opcode: i64) -> i64
+    ensures fresh: open != 0 || (opcode != 1 && opcode != 2) || result == opcode
+    ensures continuation: opcode != 0 || (open != 1 && open != 2) || result == open
+    ensures range: result == -1 || result == 1 || result == 2
+    ensures valid: result == -1 || ((open == 0 && opcode == result) || (open == result && opcode == 0))
+{
+    if open == 0 && (opcode == 1 || opcode == 2) { return opcode; }
+    if opcode == 0 && (open == 1 || open == 2) { return open; }
+    return -1;
+}

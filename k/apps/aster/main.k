@@ -2,6 +2,8 @@
 import std;
 import os;
 import aster_cli;
+import aster_server;
+import aster_cli.agent_command;
 import aster_cli.capture;
 import aster_cli.command_help;
 import aster_cli.completions;
@@ -35,6 +37,11 @@ const BUILD_ID = "unpaired-k-development";
 const VERSION = "unversioned-k-development";
 
 fn main() {
+    if arg_count() == 2 {
+        var mode: u8[>..] = [];
+        arg(1, mode);
+        if mode[..] == "--internal-program-worker" { acprun::worker(); return; }
+    }
     let capture = mic::helper();
     if capture >= 0 { exit(capture); }
     let help = clihelp::request();
@@ -44,6 +51,7 @@ fn main() {
     if code != 0 { exit(code); }
     if options.build_id { print(BUILD_ID); return; }
     match options.command {
+        Agent => { exit(agentcmd::run(options.start, BUILD_ID, VERSION)); },
         Login => { exit(signin::run(options.start)); },
         Memory => { exit(memorycmd::run(options.start)); },
         Trace => { exit(tracecmd::run(options.start, VERSION)); },

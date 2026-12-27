@@ -1,6 +1,7 @@
 import std;
 import aster_core;
 import .protocol;
+import .transport;
 
 // Acknowledgements show arrival order, including a newly registered
 // sendNow. Promotion is FIFO within each priority in one session.
@@ -44,6 +45,7 @@ fn enqueue(server: Server&, index: i64, prompt_id: const u8[:], text: const u8[:
     // urgent prompt supersedes earlier urgent waiters, never the normal FIFO.
     if urgent { invalidate_urgent(server, index); }
     server.queue.push(Queued { owner: index, start: server.queue_bytes.len, id_size: prompt_id.len,
+        connection: wire::incoming, client: server.client,
         text_size: text.len, frame_size: frame.len, urgent: urgent, .. });
     server.queue_bytes.append(prompt_id);
     server.queue_bytes.append(text);
@@ -52,7 +54,7 @@ fn enqueue(server: Server&, index: i64, prompt_id: const u8[:], text: const u8[:
     return true;
 }
 
-fn take_next(server: Server&, index: i64, line: u8[>..]&, cancelled: bool&) -> bool {
+fn take_next(server: Server&, index: i64, line: u8[>..]&, entry: Queued&) -> bool {
     var pos = -1;
     for item, i in server.queue {
         if policy::next_waiter(item.owner == index, pos >= 0, item.urgent, pos >= 0 && server.queue[pos].urgent) {
@@ -61,8 +63,7 @@ fn take_next(server: Server&, index: i64, line: u8[>..]&, cancelled: bool&) -> b
         }
     }
     if pos < 0 { return false; }
-    let entry = remove_at(server.queue, pos);
-    cancelled = entry.invalidated;
+    entry = remove_at(server.queue, pos);
     let size = entry.id_size + entry.text_size + entry.frame_size;
     let end = entry.start + size;
     line.append(server.queue_bytes[end - entry.frame_size..end]);

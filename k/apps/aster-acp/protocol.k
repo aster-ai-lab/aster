@@ -1,6 +1,9 @@
 import std;
+import .transport;
+import .agent_profile;
 import aster_web.circuit;
 import .observation;
+import time;
 import .replay;
 import os;
 import json;
@@ -11,7 +14,7 @@ import aster_core.recurring;
 import aster_core.workflow;
 import .connections;
 
-const VERSION = "9.5.1";
+const ACP_VERSION = "9.5.1";
 
 struct Session {
     circuit: breaker::Scope = breaker::Scope { .. },
@@ -91,6 +94,8 @@ struct HistorySlot {
 
 struct Queued {
     owner: i64,
+    connection: i64 = 0,
+    client: wire::Client = wire::Client { .. },
     urgent: bool = false,
     invalidated: bool = false,
     start: i64,
@@ -117,6 +122,8 @@ struct SideSlot {
 }
 
 root struct Server {
+    client: wire::Client = wire::Client { .. },
+    default_yolo: bool = false,
     side_owner: i64 = -1,
     side: SideSlot[>..] = [],
     starts: Launch[>..] = [],
@@ -140,13 +147,8 @@ root struct Server {
     suggestions: SuggestionSlot[8] = [SuggestionSlot { .. }; 8],
     extraction: retention_host::Slot[16] = [retention_host::Slot { .. }; 16],
     extraction_serial: i64 = 0,
-    terminal_markdown: bool = false,
-    english_ui: bool = false,
-    initialized: bool = false,
     catalog_owner: i64 = -1,
     switched_model: i64 = -1,
-    model_discovery: bool = false,
-    refresh: bool = false,
     discovering: i64 = 0,
     reader_done: bool = false,
     running: i64 = 0,
@@ -162,13 +164,6 @@ root struct Server {
     workspace: u8[..4096] = "",
     state: u8[..4096] = "",
     sessions: Session[>..] = [],
-    denies: u8[..4096] = "",
-    allows: u8[..4096] = "",
-    client_read: bool = false,
-    computer: bool = false,
-    per_turn: bool = false,
-    local_approval: bool = false,
-    client_write: bool = false,
     unattended: bool = false,
     requires_unattended: bool = false,
     continuation: bool = true,
@@ -181,15 +176,13 @@ root struct Server {
 }
 
 fn send_result(id: const u8[:], data: const u8[:]) {
-    print("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"result\":", data, "}");
-    flush_stdout();
+    wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"result\":", data, "}"), id);
 }
 
 fn failure(id: const u8[:], code: i64, message: const u8[:], detail: const u8[:] = "") {
     var data = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"error\":{\"code\":", code, ",\"message\":", value::quoted(message)[..]);
     if detail.len > 0 { format(data, ",\"data\":", value::quoted(detail)[..]); }
-    print(data[..], "}}");
-    flush_stdout();
+    wire::emit(str(data[..], "}}"), id);
 }
 
 fn invalid(id: const u8[:], detail: const u8[:]) {
@@ -197,8 +190,7 @@ fn invalid(id: const u8[:], detail: const u8[:]) {
 }
 
 fn notify(method: const u8[:], data: const u8[:]) {
-    print("{\"jsonrpc\":\"2.0\",\"method\":\"", method, "\",\"params\":", data, "}");
-    flush_stdout();
+    wire::emit(str("{\"jsonrpc\":\"2.0\",\"method\":\"", method, "\",\"params\":", data, "}"));
 }
 
 fn update(session: const Session&, data: const u8[:], timeout: const u8[:] = "", extension: bool = false, current: bool = true, background: bool = false) {
@@ -326,26 +318,31 @@ fn initialize(server: Server&, cat: const config::Catalog&, id: const u8[:], par
         invalid(id, "permissionRules must contain arrays of valid non-empty rules");
         return;
     }
-    server.denies.clear();
-    server.denies.append(deny[..]);
-    server.allows.clear();
-    server.allows.append(allow[..]);
-    let fs = json::member(json::member(params, "clientCapabilities"), "fs");
-    server.client_read = value::flag(fs, "readTextFile");
-    server.client_write = value::flag(fs, "writeTextFile");
-    server.per_turn = value::flag(advertised, "aster/computerUsePerTurn");
-    server.computer = server.per_turn || value::flag(advertised, "aster/computerUse");
-    server.local_approval = server.per_turn && value::flag(advertised, "aster/computerUseLocalApproval");
     let discovery = json::member(json::member(params, "_meta"), "aster/modelDiscovery");
     let discover, ok = json::as_bool(discovery);
     if discovery && !ok { invalid(id, "aster/modelDiscovery must be a boolean"); return; }
-    server.model_discovery = discover;
-    server.refresh = discover;
-    server.terminal_markdown = enabled;
-    server.english_ui = value::flag(json::member(params, "_meta"), "aster/englishUi");
-    server.initialized = true;
+    server.client.denies.clear();
+    server.client.denies.append(deny[..]);
+    server.client.allows.clear();
+    server.client.allows.append(allow[..]);
+    let fs = json::member(json::member(params, "clientCapabilities"), "fs");
+    server.client.read_files = value::flag(fs, "readTextFile");
+    server.client.write_files = value::flag(fs, "writeTextFile");
+    server.client.per_turn = value::flag(advertised, "aster/computerUsePerTurn");
+    server.client.computer = server.client.per_turn || value::flag(advertised, "aster/computerUse");
+    server.client.local_approval = server.client.per_turn && value::flag(advertised, "aster/computerUseLocalApproval");
+    server.client.model_discovery = discover;
+    server.client.refresh = discover;
+    server.client.terminal_markdown = enabled;
+    server.client.english_ui = value::flag(json::member(params, "_meta"), "aster/englishUi");
+    server.client.initialized = true;
+    if wire::enabled {
+        phases::finish(server.trace, "initialize", began);
+        send_result(id, shellrpc::initialize(cat, server.workspace, server.effort));
+        return;
+    }
     var result = str("""{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":false},"mcpCapabilities":{"http":false,"sse":false},"sessionCapabilities":{},"auth":{}},"authMethods":[],"_meta":{"grokShell":false,"asterCode":true,"sessionModelSelection":true,"sessionResumeModelSelection":true,"agentVersion":""");
-    json::format_string(result, VERSION);
+    json::format_string(result, ACP_VERSION);
     result.append(",\"cancelRewind\":false,\"sessionRecap\":false,\"aster/sessionPrefixFork\":true,\"aster/scopeTree\":true,\"feedbackTraceOffer\":false");
     if accepts_btw { result.append(",\"aster/btw\":true"); }
     config::feature_meta(result);
@@ -374,7 +371,32 @@ fn config_options(cat: const config::Catalog&, selected: i64) -> u8[>..] {
     return out;
 }
 
+// Keep startup diagnostics out of the JSON-RPC stream. Only log the
+// selected model identifier and the admitted command tool.
+fn record_session(model: const u8[:], host: const tools::HostFeatures&, mode: i64) {
+    var filter: u8[>..] = [];
+    if env("ASTER_LOG_FILE", filter) && (filter[..] == "0" || filter[..] == "off" || filter[..] == "false") { return; }
+    var dir: u8[>..] = [];
+    if !env("ASTER_LOG_DIR", dir) {
+        let home = store::product_home();
+        if !store::private_dir(home) { return; }
+        dir = config::join_path(home, "logs");
+    }
+    if dir.len == 0 || !store::private_dir(dir) { return; }
+    let day = max(0, time::now_unix()) / 86400;
+    let file = config::join_path(dir, str("aster-acp.", day, ".log"));
+    let tool = if mode != 1 && tools::permitted(host, "bash") { "bash" } else { "none" };
+    let line = str("acp session ready command_tool=", tool, " model=", value::quoted(model)[..], "\n");
+    let kind = stat_kind(file, false);
+    if kind == 0 { store::publish_new(file, line); }
+    else if kind == 1 && stat_size(file, false) <= 16777216 - line.len { append_file(file, line); }
+}
+
 fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], params: json::Node?, load: bool, ready: i64 = -1) {
+    if wire::enabled && !load && !shellrpc::authorized() {
+        failure(id, -32000, "Authentication required", "no auth method id provided");
+        return;
+    }
     let request_start = clock_ns();
     let cwd_arg = value::text(params, "cwd");
     if server.plugins.handle != 0 && !plugin::workspace_ok(server.plugins, cwd_arg) {
@@ -402,8 +424,8 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     var s = Session { .. };
     s.engineering = if server.unattended { server.engineering } else { engineering::selection(meta, 4) };
     if s.engineering < 0 { invalid(id, "Invalid asterEngineering selection"); return; }
-    s.denies.append(server.denies[..]);
-    s.allows.append(server.allows[..]);
+    s.denies.append(server.client.denies[..]);
+    s.allows.append(server.client.allows[..]);
     s.client_workspace.append(cwd_arg);
     s.workspace.append(resolved[..]);
     if server.unattended {
@@ -429,12 +451,12 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     s.host.strict = completion == "contract_enforced" || contract::applies(cat.suites, resolved);
     s.host.disk = attestation == "disk_content";
     s.source_review = value::flag(host, "sourceReview");
-    let interactive = !s.source_review && !server.unattended && server.terminal_markdown && session_kind != "headless";
+    let interactive = !s.source_review && !server.unattended && server.client.terminal_markdown && session_kind != "headless";
     s.use_definitions = interactive && value::flag(host, "userDefinitions");
     s.generation = interactive && value::flag(host, "mediaTools");
     s.session_workflows = interactive && value::flag(host, "sessionWorkflows");
     s.session_loops = interactive && value::flag(host, "sessionLoops");
-    s.host.computer = policy::desktop_capability(server.computer, server.per_turn, false, !server.unattended, s.source_review);
+    s.host.computer = policy::desktop_capability(server.client.computer, server.client.per_turn, false, !server.unattended, s.source_review);
     s.documents = server.documents || value::flag(meta, "asterStudioDocuments");
     if !s.source_review {
         s.host.office = value::flag(host, "officeTools");
@@ -449,7 +471,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         }
     }
     s.confirmation_sec = timing(meta, "aster/confirmationTimeoutSecs", server.timeout_sec);
-    s.mode = posture(meta, if server.unattended { 3 } else { 0 });
+    s.mode = posture(meta, if server.unattended || server.default_yolo { 3 } else { 0 });
     if s.mode < 0 || s.confirmation_sec < 0 { invalid(id, "Invalid permission posture or timeout"); return; }
     s.model = if server.switched_model >= 0 { server.switched_model } else { cat.current };
     if !load { s.effort = server.effort; }
@@ -474,8 +496,19 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         if existing >= 0 && (server.sessions[existing].active || server.sessions[existing].family.children.len > 0) { invalid(id, "Session is busy"); return; }
         s.id.append(requested);
         var previous: u8[>..] = [];
-        if !store::locate(s.state, s.workspace, requested, dir) ||
-           !store::load(s.state, dir, s.workspace, requested, history, previous, cat.sessions_dir) {
+        let located = store::locate(s.state, s.workspace, requested, dir);
+        if wire::enabled {
+            if !located {
+                wire::emit(str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+                    ""","error":{"code":-32603,"message":"Path not found.","data":{"detail":"No such file or directory (os error 2)","code":"FS_NOT_FOUND"}}}"""), id);
+                return;
+            }
+            if !shellrpc::authorized() {
+                failure(id, -32000, "Authentication required", "no auth method id provided");
+                return;
+            }
+        }
+        if !located || !store::load(s.state, dir, s.workspace, requested, history, previous, cat.sessions_dir) {
             failure(id, -32603, "Could not load session", "snapshot store is missing or the snapshot failed validation");
             return;
         }
@@ -575,45 +608,61 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     phases::finish(server.trace, "core_session", core_start, s.id);
     var result = str("{");
     if !load { format(result, "\"sessionId\":\"", s.id[..], "\","); }
-    if load {
-        var log = effects::Journal { .. };
-        let error = effects::open(log, s.directory, s.id);
-        defer effects::close(log);
-        if log.engineering.len > 0 {
-            for code in 1..5 {
-                if engineering::digest(code)[..] == log.engineering[..] {
-                    s.engineering = code;
-                    server.sessions[if existing < 0 { server.sessions.len - 1 } else { existing }].engineering = code;
+    if wire::enabled {
+        let model = value::quoted(config::model_id(cat, s.model));
+        let options = config_options(cat, s.model);
+        let dir_name = value::quoted(s.workspace);
+        let root = shellrpc::git_root(s.workspace);
+        let repository = if root.len > 0 { value::quoted(root) } else { str("null") };
+        format(result, "\"models\":", config::state(cat, s.model, s.effort)[..], ",\"configOptions\":", options[..],
+            ",\"_meta\":{\"currentWorkingDirectory\":", dir_name[..],
+            ",\"codebaseIndexed\":[],\"isGitRepo\":", root.len > 0, ",\"gitRoot\":", repository[..],
+            ",\"showNonGitWarning\":false,\"feedbackEnabled\":true,\"aster/sessionConfig\":{\"options\":", options[..],
+            "},\"aster/sessionDetail\":{\"sessionId\":", value::quoted(s.id)[..],
+            ",\"kind\":\"build\",\"cwd\":", dir_name[..], ",\"currentModelId\":", model[..], "}}}");
+    } else {
+        if load {
+            var log = effects::Journal { .. };
+            let error = effects::open(log, s.directory, s.id);
+            defer effects::close(log);
+            if log.engineering.len > 0 {
+                for code in 1..5 {
+                    if engineering::digest(code)[..] == log.engineering[..] {
+                        s.engineering = code;
+                        server.sessions[if existing < 0 { server.sessions.len - 1 } else { existing }].engineering = code;
+                    }
                 }
             }
+            let ids = effects::unresolved(log);
+            let clear = error.len == 0 && ids[..] == "[]" && !server.unattended;
+            let resumable = clear && transcript::can_resume(log);
+            format(result, "\"_meta\":{\"interruptedTurnUnresolvedTool\":", ids[..] != "[]" || error.len > 0,
+                ",\"interruptedTurnResumable\":", resumable,
+                ",\"activeGoalResumable\":", clear && active_goal && (!log.resumable || resumable),
+                ",\"unresolvedObligationIds\":", ids[..]);
+            if error.len > 0 { format(result, ",\"recoveryError\":", value::quoted(error)[..]); }
+            result.append("},");
         }
-        let ids = effects::unresolved(log);
-        let clear = error.len == 0 && ids[..] == "[]" && !server.unattended;
-        let resumable = clear && transcript::can_resume(log);
-        format(result, "\"_meta\":{\"interruptedTurnUnresolvedTool\":", ids[..] != "[]" || error.len > 0,
-            ",\"interruptedTurnResumable\":", resumable,
-            ",\"activeGoalResumable\":", clear && active_goal && (!log.resumable || resumable),
-            ",\"unresolvedObligationIds\":", ids[..]);
-        if error.len > 0 { format(result, ",\"recoveryError\":", value::quoted(error)[..]); }
-        result.append("},");
+        format(result, "\"modes\":{\"currentModeId\":\"", mode_id(s.mode), "\",\"availableModes\":[");
+        result.append("""{"id":"default","name":"Normal","description":"Allow workspace reads; ask before changes and commands; host execution requires approval"},""");
+        result.append("""{"id":"plan","name":"Plan","description":"Read and plan without workspace writes"},""");
+        // Preserve the protocol's mode label. The built-in runner is always host
+        // execution and still requires the host grant in this posture.
+        result.append("""{"id":"auto","name":"Auto","description":"Allow workspace edits and sandboxed commands; host execution and network grants require approval"},""");
+        result.append("""{"id":"yolo","name":"YOLO","description":"Run local commands on the host without sandboxing or approval prompts; explicit tool denies still apply"}]}""");
+        format(result, ",\"models\":", config::state(cat, s.model, s.effort)[..], ",\"configOptions\":", config_options(cat, s.model)[..], "}");
     }
-    format(result, "\"modes\":{\"currentModeId\":\"", mode_id(s.mode), "\",\"availableModes\":[");
-    result.append("""{"id":"default","name":"Normal","description":"Allow workspace reads; ask before changes and commands; host execution requires approval"},""");
-    result.append("""{"id":"plan","name":"Plan","description":"Read and plan without workspace writes"},""");
-    // Preserve the protocol's mode label. The built-in runner is always host
-    // execution and still requires the host grant in this posture.
-    result.append("""{"id":"auto","name":"Auto","description":"Allow workspace edits and sandboxed commands; host execution and network grants require approval"},""");
-    result.append("""{"id":"yolo","name":"YOLO","description":"Run local commands on the host without sandboxing or approval prompts; explicit tool denies still apply"}]}""");
-    format(result, ",\"models\":", config::state(cat, s.model, s.effort)[..], ",\"configOptions\":", config_options(cat, s.model)[..], "}");
     server.catalog_owner = if existing < 0 { server.sessions.len - 1 } else { existing };
     clear_side(server, server.catalog_owner);
-    server.refresh = true;
+    server.client.refresh = true;
+    if interactive { record_session(config::model_id(cat, s.model), s.host, s.mode); }
     phases::finish(server.trace, if load { "load_session" } else { "new_session" }, request_start, s.id);
     send_result(id, result);
+    if wire::enabled { return; }
     if initial_scopes.len > 0 {
         notify("_aster/session/scope_tree/update", str("{\"sessionId\":", value::quoted(s.id)[..], ",\"scopeTree\":", initial_scopes[..], "}"));
     }
-    if load && server.terminal_markdown { title_update(s, titles::read(s.directory)); }
+    if load && server.client.terminal_markdown { title_update(s, titles::read(s.directory)); }
     update(s, str("{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":", commands::session(s.session_loops, s.session_workflows, s.generation)[..], "}"));
     notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
     notify("_aster/session_notification", str("{\"sessionId\":\"", s.id[..], "\",\"update\":{\"sessionUpdate\":\"model_info\",\"sessionTotalTokens\":", s.usage.input + s.usage.output, "},\"_meta\":{}}"));

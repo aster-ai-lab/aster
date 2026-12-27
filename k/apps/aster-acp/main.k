@@ -1,6 +1,7 @@
 // The main thread serializes JSON-RPC output and owns all mutable session state.
 // Blocking model work and partial input frames must never block each other.
 import std;
+import .aster_server;
 import aster_web.circuit;
 import os;
 import json;
@@ -24,99 +25,6 @@ import .media;
 
 const BUILD_ID = "unpaired-k-development";
 
-thread_fn read_frames() {
-    var line: u8[>..] = [];
-    var chunk: u8[16384] = [0; 16384];
-    loop {
-        let n = duplex::stdin_chunk(chunk[..]);
-        if n <= 0 {
-            if n < 0 { line.clear(); }
-            break;
-        }
-        var cursor = 0;
-        while cursor < n {
-            let status = frames::consume(line, chunk[..n], cursor);
-            if status < 0 {
-                agent::post(agent::Event { kind: agent::OVERSIZE, .. });
-                return;
-            }
-            if status == 1 {
-                agent::post(agent::Event { kind: agent::INPUT, data: line[..], .. });
-                line.clear();
-            }
-        }
-    }
-    agent::post(agent::Event { kind: agent::CLOSED, data: line[..], .. });
-}
-
-fn serve(server: Server&, cat: config::Catalog&) {
-    let started = clock_ns();
-    qlimit<agent::Event>(128);
-    // The runtime may return worker id 0. Reserve the first worker for the
-    // lifetime of the server before using 0 as an empty slot in its tables.
-    let reader = thread_spawn(read_frames);
-    var memory_view = memory::View { keep_files: true, .. };
-    defer memory::close_sources(memory_view);
-    var collection = avec::Collection { .. };
-    phases::finish(server.trace, "stdio_ready", started);
-    while !server.reader_done || server.running > 0 || server.searching > 0 || server.catalog_thread != 0 || server.discovering > 0 || server.opening > 0 {
-        let timeout = if !server.reader_done && server.repeats.len > 0 { repeat_deadline(server, cat) } else { 60000 };
-        let event, available = qget<agent::Event>(timeout);
-        if !available { continue; }
-        if event.kind == agent::INPUT { dispatch_with(server, cat, event.data, memory_view, collection); refresh_model(server, cat); }
-        else if event.kind == agent::MCP_RESULT { finish_peers(server, cat, event); refresh_model(server, cat); }
-        else if event.kind == agent::MODEL_RESULT { discovered_model(server, cat, event); }
-        else if event.kind == agent::HISTORY_RESULT { history_result(server, event); }
-        else if event.kind == agent::BTW_RESULT { side_result(server, event); }
-        else if event.kind == agent::SUGGESTION_RESULT { finish_suggestion(server, event); }
-        else if event.kind == agent::TITLE_RESULT { finish_title(server, event, cat.sessions_dir); }
-        else if event.kind == agent::EXTRACT_RESULT { finish_memory(server, event, cat.sessions_dir); }
-        else if event.kind == agent::WORKTREE_RESULT { finish_worktree(server, event); }
-        else if event.kind == agent::CATALOG_RESULT {
-            thread_wait(server.catalog_thread);
-            server.catalog_thread = 0;
-            if event.owner == 1 { send_result(event.key, event.data); }
-            else { failure(event.key, -32603, "Internal error", "session catalog could not be read"); }
-        } else if event.kind == agent::STATUS_RESULT {
-            thread_wait(server.status_threads[event.owner]);
-            server.status_threads[event.owner] = 0;
-            server.searching--;
-            send_result(event.key, event.data);
-        } else if event.kind == agent::SEARCH_RESULT {
-            server.searching--;
-            send_result(event.key, event.data);
-        } else if event.kind == agent::CLOSED {
-            if event.data.len > 0 { validate_eof(event.data); }
-            server.reader_done = true;
-            clear_side(server, -1);
-            for job in server.suggestions { if job.thread != 0 { sync::cancel_token_cancel(job.cancel); } }
-            for pending in server.groups { if pending.thread != 0 { sync::cancel_token_cancel(pending.cancel); } }
-            for s, i in server.sessions {
-                if s.active { cancel_active(server.sessions[i]); }
-                for child in s.family.children { retention::cancel(child.gate, child.stop); }
-            }
-        } else if event.kind == agent::OVERSIZE {
-            write_stderr("ACP frame exceeds 64 MiB\n");
-            exit(2);
-        } else { worker_event(server, cat, event); }
-        // All prompt paths (including queued work) transfer ownership at
-        // this event boundary before the next frame can be consumed.
-        for start in server.starts {
-            server.sessions[start.run.owner].thread = if start.media {
-                thread_spawn(media_worker, copy(start.run), copy(start.job.text))
-            } else { thread_spawn(agent::worker, copy(start.run), copy(start.job)) };
-        }
-        server.starts.clear();
-    }
-    thread_wait(reader);
-    for s in server.sessions { breaker::dispose(s.circuit); }
-    if server.search.id != 0 {
-        channel::close(server.search);
-        thread_wait(server.index_thread);
-        channel::release(server.search);
-    }
-}
-
 fn usage() {
     write_stderr(str("Usage: aster-acp [--configured-models-only] [--desktop-catalog] [--unavailable-provider ID] ",
         "[--provider-file JSON] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... ",
@@ -126,7 +34,7 @@ fn usage() {
         "[--engineering-policy engineering-v1|engineering-v2|engineering-v3|engineering-v4|none] ",
         "[--goal-continuation|--no-goal-continuation] [--result-file FILE] [--cwd DIR] [--config FILE] [--model provider/model]\n",
         "New interactive sessions use engineering-v4. Unattended defaults to engineering-v1. Explicit goals use bounded continuation.\n",
-        "Speaks Agent Client Protocol on stdio over aster-core ", VERSION, ".\n"));
+        "Speaks Agent Client Protocol on stdio over aster-core ", ACP_VERSION, ".\n"));
 }
 
 fn option_error(detail: const u8[:]) {
@@ -175,7 +83,7 @@ fn main() {
         var flag: u8[>..] = [];
         arg(i, flag);
         i++;
-        if flag[..] == "--version" || flag[..] == "-V" { print(VERSION); return; }
+        if flag[..] == "--version" || flag[..] == "-V" { print(ACP_VERSION); return; }
         if flag[..] == "--help" || flag[..] == "-h" { usage(); return; }
         if flag[..] == "--build-id" && i == 2 { print(BUILD_ID); return; }
         if flag[..] == "--third-party-notices" {
@@ -188,6 +96,7 @@ fn main() {
         }
         if flag[..] == "--list-workspace-mcp" { list_mcp = true; continue; }
         if flag[..] == "--list-provider-settings" { settings = true; continue; }
+        if flag[..] == "--always-approve" { server.default_yolo = true; continue; }
         if flag[..] == "--configured-models-only" { cat.configured_only = true; continue; }
         if flag[..] == "--deny-account-imports" { cat.deny_imports = true; continue; }
         if flag[..] == "--desktop-catalog" { cat.desktop = true; continue; }
@@ -321,5 +230,5 @@ fn main() {
         }
     }
     if server.effort.len == 0 { server.effort = cat.effort; }
-    serve(server, cat);
+    acprun::serve(server, cat);
 }
