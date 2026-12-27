@@ -111,30 +111,46 @@ fn copy_tree(source: &Path, destination: &Path) {
     }
 }
 
+fn write_pair_metadata(bins: &Path) {
+    let identity = build_id(&bins.join("aster"));
+    assert_eq!(identity, NEW_ID);
+    assert_eq!(build_id(&bins.join("aster-acp")), identity);
+    fs::write(bins.join("BUILD_ID"), format!("{identity}\n")).unwrap();
+    fs::write(
+        bins.join("SHA256SUMS"),
+        format!(
+            "{}  aster\n{}  aster-acp\n",
+            sha256_hex(&bins.join("aster")),
+            sha256_hex(&bins.join("aster-acp"))
+        ),
+    )
+    .unwrap();
+}
+
 fn package(bin_dir: &Path, assets: &Path, version: &str) -> PathBuf {
     fs::create_dir_all(assets).expect("assets");
     let archive = assets.join(asset_name(version));
-    let output = Command::new("bash")
-        .arg(repo_root().join("scripts/package-aster-cli.sh"))
-        .arg(if cfg!(target_os = "macos") {
-            "macos"
-        } else if cfg!(target_os = "linux") {
-            "linux"
-        } else {
-            "windows"
-        })
-        .arg(bin_dir)
+    // These shell fixtures forward to the shipped updater. The release packager
+    // only accepts native binaries backed by a K build receipt.
+    write_pair_metadata(bin_dir);
+    let mut tar = Command::new("tar");
+    tar.env("COPYFILE_DISABLE", "1")
+        .current_dir(bin_dir)
+        .args(["--format=ustar", "-czf"])
         .arg(&archive)
-        .env("COPYFILE_DISABLE", "1")
-        .env("ASTER_CLI_PACKAGE_SKIP_GLIBC", "1")
-        .output()
-        .expect("package");
-    assert!(
-        output.status.success(),
-        "package-aster-cli.sh failed\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .args(["aster", "aster-acp", "BUILD_ID", "SHA256SUMS"]);
+    let embedding = bin_dir.join("embedding");
+    fs::create_dir(&embedding).expect("embedding directory");
+    let source = repo_root().join("crates/embedding/assets");
+    for name in [
+        "potion-code-16M-v2.safetensors",
+        "potion-code-16M-v2.tokenizer.json",
+        "potion-code-16M-v2.config.json",
+    ] {
+        fs::copy(source.join(name), embedding.join(name)).expect("embedding fixture");
+        tar.arg(Path::new("embedding").join(name));
+    }
+    assert!(tar.status().expect("archive update fixture").success());
     let len = fs::metadata(&archive).expect("archive").len();
     assert!(
         len > 12_288,
@@ -710,16 +726,7 @@ fn shipped_update_rejects_a_binary_only_macos_release_with_valid_checksums() {
     let home = prepare_home(&root);
     let bins = root.join("bins");
     write_pair(&bins, NEW_ID, true, true);
-    fs::write(bins.join("BUILD_ID"), format!("{NEW_ID}\n")).unwrap();
-    fs::write(
-        bins.join("SHA256SUMS"),
-        format!(
-            "{}  aster\n{}  aster-acp\n",
-            sha256_hex(&bins.join("aster")),
-            sha256_hex(&bins.join("aster-acp"))
-        ),
-    )
-    .unwrap();
+    write_pair_metadata(&bins);
     let assets = root.join("assets");
     fs::create_dir(&assets).unwrap();
     let archive = assets.join(asset_name(FIXTURE_VERSION));
