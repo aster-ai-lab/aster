@@ -50,6 +50,25 @@ fn test_web_tools_are_filtered_from_both_catalogs_and_dispatch() {
     assert(tools::permitted(host, "download") && !tools::permitted(host, "shell"));
 }
 
+fn test_launch_tool_filter_limits_both_catalogs_and_child_calls() {
+    var host = tools::HostFeatures { .. };
+    assert(tools::select_tools(host.selection, "read_file,write_file,Agent", false));
+    assert(tools::select_tools(host.selection, "write,Agent(explore, plan)", true));
+    assert(tools::permitted(host, "read") && !tools::permitted(host, "write"));
+    assert(!tools::permitted(host, "bash") && tools::permitted(host, "task"));
+    assert(tools::listed(host.selection.workers, "explore") && !tools::listed(host.selection.workers, "review"));
+    for responses in [true, false] {
+        for child in [true, false] {
+            let schemas = tools::schemas(responses, child, 0, "", host);
+            assert(find(schemas, "\"read\"") >= 0 && find(schemas, "\"write\"") < 0);
+            assert(find(schemas, "\"bash\"") < 0 && find(schemas, "\"explore\"") < 0);
+            if !child { assert(find(schemas, "\"review\"") >= 0); }
+        }
+    }
+    host.tool_scope = "\nwrite\n";
+    assert(!tools::permitted(host, "read") && !tools::permitted(host, "write"));
+}
+
 fn test_startup_fork_operation_scope() {
     var client = acpclient::Client { session: "parent", paired: true, aster: true, .. };
     assert(!acpclient::can_operate(client, .Page) && !acpclient::can_operate(client, .Prefix));

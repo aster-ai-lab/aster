@@ -166,6 +166,7 @@ root struct Server {
     state: u8[..4096] = "",
     sessions: Session[>..] = [],
     disable_web_search: bool = false,
+    tool_filter: tools::ToolFilter = tools::ToolFilter { .. },
     unattended: bool = false,
     requires_unattended: bool = false,
     continuation: bool = true,
@@ -461,6 +462,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         invalid(id, "Invalid host completion policy or attestation"); return;
     }
     s.host.disable_web_search = server.disable_web_search;
+    s.host.selection = server.tool_filter;
     s.host.strict = completion == "contract_enforced" || contract::applies(cat.suites, resolved);
     s.host.disk = attestation == "disk_content";
     s.source_review = value::flag(host, "sourceReview");

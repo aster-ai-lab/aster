@@ -137,6 +137,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         definitions::catalog(home, true, s.workspace, s.denies, profiles);
         definitions::catalog(home, false, s.workspace, s.denies, profiles);
         for profile in profiles {
+            if tools::listed(s.host.selection.workers, profile.name) { continue; }
             server.worker_definitions.push(workers::Registration { owner: index, worker: profile });
             format(s.host.worker_names, ",\"", profile.name[..], "\"");
         }

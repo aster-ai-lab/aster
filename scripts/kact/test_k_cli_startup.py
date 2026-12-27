@@ -33,18 +33,56 @@ class Startup(unittest.TestCase):
         self.assertEqual(result.returncode, status, (args, result.stdout[:250], result.stderr[:250]))
         return result
 
+    def catalog(self, *args):
+        self.model.requests.clear()
+        self.cli(*args, "-p", "Show available tools")
+        [request] = [r for r in self.model.requests if r.get("stream")]
+        return {tool["function"]["name"]: tool["function"] for tool in request.get("tools", [])}
+
     def test_disable_web_search_is_scoped_to_one_launch(self):
         def tools(*args):
-            self.model.requests.clear()
-            self.cli(*args, "-p", "Show available tools")
-            [request] = [r for r in self.model.requests if r.get("stream")]
-            return {tool["function"]["name"] for tool in request["tools"]}
+            return set(self.catalog(*args))
 
         enabled = tools()
         self.assertTrue({"web_search", "web_fetch", "download"} <= enabled, enabled)
         self.assertEqual(tools("--disable-web-search"), enabled - {"web_search", "web_fetch"})
         self.assertEqual(tools(), enabled)
         self.cli("--disable-web-search", "--disable-web-search", "-p", "duplicate", status=2)
+
+    def test_tool_filters_apply_to_the_current_launch_only(self):
+        offered = set(self.catalog())
+        self.assertTrue({"task", "ask_user", "ask_user_form", "read", "write", "ls", "search"} <= offered)
+        self.assertEqual(set(self.catalog("--tools", "read_file, grep,list_dir")), {"read", "search", "ls"})
+        self.assertEqual(set(self.catalog("--tools=read,web_search,write", "--disallowed-tools=write",
+                                          "--disable-web-search")), {"read"})
+        self.assertEqual(set(self.catalog("--no-ask-user", "--no-subagents")),
+                         offered - {"task", "ask_user", "ask_user_form"})
+        self.assertEqual(set(self.catalog("--disallowed-tools", "Agent,run_terminal_cmd,search_replace")),
+                         offered - {"task", "bash", "background", "edit"})
+        self.assertEqual(set(self.catalog()), offered)
+
+    def test_selected_workers_are_filtered_before_delegation(self):
+        catalog = self.catalog("--disallowed-tools", "write,Agent(explore, plan),web_search")
+        self.assertNotIn("write", catalog)
+        self.assertNotIn("web_search", catalog)
+        tasks = catalog["task"]["parameters"]["properties"]["tasks"]
+        self.assertEqual(tasks["items"]["properties"]["agent"]["enum"], ["general", "review", "verification"])
+        self.assertNotIn("task", self.catalog("--disallowed-tools", "Agent(general,explore,plan,review,verification)"))
+
+    def test_interactive_launch_warns_when_given_headless_tool_lists(self):
+        result = self.cli("--tools", "read", "--disallowed-tools", "write")
+        self.assertIn(b"--tools only applies to headless mode", result.stderr)
+        self.assertIn(b"--disallowed-tools only applies to headless mode", result.stderr)
+        self.assertFalse(self.model.requests)
+
+    def test_bad_tool_selectors_stop_before_the_prompt(self):
+        for spec in ("Agent(", "Agent()", "read,,ls", "Agent(explore,)", "write\nread", "Agent(x)tail"):
+            with self.subTest(spec=spec):
+                self.cli("--disallowed-tools", spec, "-p", "not reached", status=2)
+        for flag in ("--no-ask-user", "--no-subagents"):
+            self.cli(flag, flag, "-p", "not reached", status=2)
+        self.cli("--tools", "ls", "--tools", "read", "-p", "not reached", status=2)
+        self.assertFalse(self.model.requests)
 
     def turn(self, prompt, *options):
         self.model.requests.clear()

@@ -126,5 +126,5 @@ fn main() {
     if options.single { exit(cli::headless(options, BUILD_ID)); }
     exit(tui::run(options.directory, options.model, options.effort, options.prompt, BUILD_ID,
         options.resume, options.continue_last, options.no_alt_screen, options.minimal, VERSION, cli::launch_mode(options),
-        options.disable_web_search, options.fork_session, options.session_id, options.force_login));
+        options.disable_web_search, options.fork_session, options.session_id, options.force_login, options.tool_options));
 }

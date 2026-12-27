@@ -3,7 +3,58 @@ import std;
 import json;
 import .value;
 
+struct ToolFilter {
+    allowed: u8[..2048] = "",
+    denied: u8[..2048] = "",
+    workers: u8[..2048] = "",
+}
+
+// The CLI guide also uses the older built-in IDs. Restrict the canonical
+// names at dispatch as well as in both model catalog formats.
+fn select_tools(filter: ToolFilter&, text: const u8[:], deny: bool) -> bool {
+    if text.len == 0 || text.len > 2048 || contains(text, '\n') || contains(text, '\r') ||
+       find(text, ",,") >= 0 || text[0] == ',' || text[text.len-1] == ',' { return false; }
+    var group = false;
+    for part in split(text, ',') {
+        var key = trim(part);
+        if deny && !group && starts_with(key, "Agent(") {
+            group = true;
+            key = trim(key[6..]);
+        }
+        let end = group && ends_with(key, ")");
+        if end { key = trim(key[..key.len-1]); }
+        if key.len == 0 || key.len > 128 { return false; }
+        for c in key { if !ascii::is_alnum(c) && c != '_' && c != '-' { return false; } }
+        if group {
+            if filter.workers.len + key.len + 1 > filter.workers.cap { return false; }
+            format(filter.workers, key, "\n");
+            group = !end;
+        } else {
+            let name = if key == "read_file" { "read" } else if key == "list_dir" { "ls" }
+                else if key == "grep" { "search" } else if key == "write_file" { "write" }
+                else if key == "search_replace" { "edit" }
+                else if key == "run_terminal_cmd" { "bash\nbackground" }
+                else if key == "Agent" { "task" } else { key };
+            if deny {
+                if filter.denied.len + name.len + 1 > filter.denied.cap { return false; }
+                format(filter.denied, name, "\n");
+            } else {
+                if filter.allowed.len + name.len + 1 > filter.allowed.cap { return false; }
+                format(filter.allowed, name, "\n");
+            }
+        }
+    }
+    return !group;
+}
+
+fn listed(list: const u8[:], name: const u8[:]) -> bool {
+    if list.len == 0 || name.len == 0 { return false; }
+    for item in split(list, '\n') { if item == name { return true; } }
+    return false;
+}
+
 struct HostFeatures {
+    selection: ToolFilter = ToolFilter { .. },
     disable_web_search: bool = false,
     office: bool = false,
     scheduled_task_draft: bool = false,
@@ -24,12 +75,28 @@ struct HostFeatures {
 
 fn permitted(host: const HostFeatures&, name: const u8[:]) -> bool {
     if host.disable_web_search && (name == "web_search" || name == "web_fetch") { return false; }
+    if listed(host.selection.denied, name) ||
+       (host.selection.allowed.len > 0 && !listed(host.selection.allowed, name)) { return false; }
     if host.tool_scope.len == 0 { return true; }
     if name.len == 0 || contains(name, '\n') { return false; }
     for entry in split(host.tool_scope[..], '\n') {
         if entry == name { return true; }
     }
     return false;
+}
+
+fn worker_options(host: const HostFeatures&) -> u8[>..] {
+    var out: u8[>..] = [];
+    for role in split("general,explore,plan,review,verification", ',') {
+        if listed(host.selection.workers, role) { continue; }
+        if out.len > 0 { out.push(','); }
+        json::format_string(out, role);
+    }
+    if host.worker_names.len > 0 {
+        if out.len > 0 { out.append(host.worker_names[..]); }
+        else { out.append(host.worker_names[1..]); }
+    }
+    return out;
 }
 
 const QUERY_SCHEMA = """{"query":{"type":"string","minLength":1,"maxLength":2000},"scope":{"type":"string","enum":["current","all"]},"cursor":{"type":"string","maxLength":256}}""";
@@ -156,8 +223,11 @@ fn schemas(responses: bool, child: bool, mode: i64, remote: const u8[:] = "", ho
             """{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"allow_free_text":{"type":"boolean"}}""", """["question"]""");
         definition(out, responses, "ask_user_form", "Ask the user for typed values in a native form. Send an unfenced JSON string. Use root (title) plus state.form with 1 to 12 string, number or boolean defaults. For full JSON Render use elements with a Card, Input, Textarea, Slider, Select or Checkbox bound by $bindState to /form/name, and a Button with action submit.",
             """{"form":{"type":"string","maxLength":65536},"prompt":{"type":"string"}}""", """["form"]""");
-        definition(out, responses, "task", "Delegate independent investigations concurrently. Each child can inspect workspace files. Foreground tasks return final results directly. Only a single task with background=true and no fan-out options returns early and requires get_task_output.",
-            str("""{"tasks":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"agent":{"type":"string","enum":["general","explore","plan","review","verification""", "\"", host.worker_names[..], """]},"description":{"type":"string"},"prompt":{"type":"string"},"max_steps":{"type":"integer","minimum":1},"output_schema":{"type":"object"},"context_mode":{"type":"string","enum":["isolated","prefix_fork"],"default":"isolated"},"background":{"type":"boolean","default":false}},"required":["agent","description","prompt"]}},"allow_partial_failure":{"type":"boolean","default":false},"timeout_ms":{"type":"integer","minimum":1},"min_success_count":{"type":"integer","minimum":1}}""")[..], """["tasks"]""");
+        let names = worker_options(host);
+        if names.len > 0 {
+            definition(out, responses, "task", "Delegate independent investigations concurrently. Each child can inspect workspace files. Foreground tasks return final results directly. Only a single task with background=true and no fan-out options returns early and requires get_task_output.",
+                str("""{"tasks":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"agent":{"type":"string","enum":[""", names[..], """]},"description":{"type":"string"},"prompt":{"type":"string"},"max_steps":{"type":"integer","minimum":1},"output_schema":{"type":"object"},"context_mode":{"type":"string","enum":["isolated","prefix_fork"],"default":"isolated"},"background":{"type":"boolean","default":false}},"required":["agent","description","prompt"]}},"allow_partial_failure":{"type":"boolean","default":false},"timeout_ms":{"type":"integer","minimum":1},"min_success_count":{"type":"integer","minimum":1}}""")[..], """["tasks"]""");
+        }
         definition(out, responses, "get_task_output", "Look up a child of this session by task_id. Use timeout_ms to wait for completion, or zero to poll. Do not launch a second copy.",
             """{"task_id":{"type":"string"},"timeout_ms":{"type":"integer","minimum":0,"maximum":300000,"default":0}}""", """["task_id"]""");
         definition(out, responses, "kill_task", "Request cancellation of a child of this session using its task_id.",
@@ -178,7 +248,8 @@ fn schemas(responses: bool, child: bool, mode: i64, remote: const u8[:] = "", ho
             }
         }
     }
-    if host.tool_scope.len == 0 && !host.disable_web_search { return out; }
+    if host.tool_scope.len == 0 && !host.disable_web_search &&
+       host.selection.allowed.len == 0 && host.selection.denied.len == 0 { return out; }
     let catalog = str("[", out[..], "]");
     out.clear();
     var table: json::Node[>..] = [];

@@ -3,6 +3,8 @@ import std;
 import os;
 import path;
 import uuid;
+import aster_core.catalog;
+import aster_acp_client;
 import .permission_mode;
 import .command_help;
 
@@ -23,6 +25,7 @@ root struct Options {
     trust: bool = false,
     force_login: bool = false,
     disable_web_search: bool = false,
+    tool_options: acpclient::ToolOptions = acpclient::ToolOptions { .. },
     fork_session: bool = false,
     session_id: u8[>..] = [],
     yolo: bool = false,
@@ -173,6 +176,16 @@ fn parse(options: Options&) -> i32 {
             options.fork_session = true;
             continue;
         }
+        if token[..] == "--no-subagents" {
+            if options.tool_options.no_agents { return conflict(token, token); }
+            options.tool_options.no_agents = true;
+            continue;
+        }
+        if token[..] == "--no-ask-user" {
+            if options.tool_options.no_questions { return conflict(token, token); }
+            options.tool_options.no_questions = true;
+            continue;
+        }
         if token[..] == "--disable-web-search" {
             if options.disable_web_search { return conflict(token, token); }
             options.disable_web_search = true;
@@ -229,7 +242,8 @@ fn parse(options: Options&) -> i32 {
         let prompt = flag == "-p" || flag == "--single" || flag == "--print" ||
             flag == "--prompt-json" || flag == "--prompt-file";
         let named = flag == "--session-id" || flag == "-s";
-        if prompt || named || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        let selector = flag == "--tools" || flag == "--disallowed-tools";
+        if prompt || named || selector || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -251,6 +265,17 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if selector {
+                let deny = flag == "--disallowed-tools";
+                var checked = tools::ToolFilter { .. };
+                if !tools::select_tools(checked, input, deny) { return invalid(flag); }
+                if deny {
+                    if options.tool_options.excluded.len > 0 { return conflict(label(flag), label(flag)); }
+                    options.tool_options.excluded.append(input[..]);
+                } else {
+                    if options.tool_options.only.len > 0 { return conflict(label(flag), label(flag)); }
+                    options.tool_options.only.append(input[..]);
+                }
             } else if named {
                 if options.session_id.len != 0 { return conflict(label(flag), label(flag)); }
                 let id, valid = uuid::parse(input);
@@ -297,6 +322,16 @@ fn parse(options: Options&) -> i32 {
         options.prompt.append(token[..]);
         has_prompt = true;
     }
+    if !options.single {
+        if options.tool_options.only.len > 0 {
+            write_stderr("Warning: --tools only applies to headless mode and will be ignored.\n");
+            options.tool_options.only.clear();
+        }
+        if options.tool_options.excluded.len > 0 {
+            write_stderr("Warning: --disallowed-tools only applies to headless mode and will be ignored.\n");
+            options.tool_options.excluded.clear();
+        }
+    }
     if global.labels.len != 0 && !options.version { return invalid("global options for this command"); }
     return 0;
 }
@@ -325,6 +360,8 @@ const MORE = "\n\nFor more information, try '--help'.\n";
 fn label(flag: const u8[:]) -> const u8[:] {
     if flag == "--model" || flag == "-m" { return "--model <MODEL>"; }
     if flag == "--session-id" || flag == "-s" { return "--session-id <SESSION_ID>"; }
+    if flag == "--tools" { return "--tools <TOOLS>"; }
+    if flag == "--disallowed-tools" { return "--disallowed-tools <TOOLS>"; }
     if flag == "--permission-mode" { return "--permission-mode <MODE>"; }
     if flag == "--cwd" { return "--cwd <CWD>"; }
     if flag == "--output-format" { return "--output-format <OUTPUT_FORMAT>"; }

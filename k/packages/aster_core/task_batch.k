@@ -11,6 +11,7 @@ import crypto;
 import aster_schema;
 import .turn;
 import .policy;
+import .catalog;
 import .value;
 import .generate_object;
 import .worker_profiles;
@@ -141,6 +142,12 @@ fn fanout(run: const Run&, args: json::Node?, totals: Usage&, result: u8[>..]&, 
         return false;
     }
     guard tasks else { return false; }
+    json::each(tasks) { task =>
+        if tools::listed(run.host.selection.workers, value::text(task, "agent")) {
+            result.append("The requested agent is disabled for this session.");
+            return false;
+        }
+    }
     if batch.forked && source.digest.len == 0 {
         result.append("Parent task context unavailable.");
         return false;

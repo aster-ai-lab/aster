@@ -243,7 +243,17 @@ class Provider(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             end = "stop"
-            if last["role"] == "tool":
+            if len(users) == 2 and users[0] == "BlockedProbe":
+                check(prompt.startswith("[host tool recovery] The action was refused before execution."),
+                      "missing host refusal")
+                check(messages[-2]["role"] == "tool" and "Tool denied by the active policy" in str(messages[-2]["content"]),
+                      "missing policy receipt")
+                calls = messages[-3]["tool_calls"]
+                check(len(calls) == 1 and calls[0]["function"]["name"] == "write" and
+                      calls[0]["id"] == messages[-2]["tool_call_id"] and calls[0]["id"], "wrong refused call")
+                check(not (s.work / "report.txt").exists(), "blocked write committed")
+                self.event(dict(content="BlockedOK"))
+            elif last["role"] == "tool":
                 # ACP normalizes provider call IDs. Match the receipt to the
                 # actual preceding function and identity in the model history.
                 name = "read" if prompt == "ReadProbe" else "write"
@@ -265,7 +275,7 @@ class Provider(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("unexpected receipt")
                 self.event(dict(content=answer))
-            elif prompt in ("ReadProbe", "PermitProbe", "DenyProbe", "AgainProbe"):
+            elif prompt in ("ReadProbe", "PermitProbe", "DenyProbe", "AgainProbe", "BlockedProbe"):
                 if prompt == "ReadProbe":
                     self.call("read", file_path="probe.txt")
                 else:

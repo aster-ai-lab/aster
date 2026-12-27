@@ -23,21 +23,27 @@ class Permissions(unittest.TestCase):
         self.pair = Path(os.environ["ASTER_K_PAIR"]).resolve(strict=True)
         self.cli = self.pair / ("aster.exe" if os.name == "nt" else "aster")
 
-    def headless(self, mode, prompt, answer, reported=None, policy=None):
+    def headless(self, mode, prompt, answer, reported=None, policy=None, options=()):
         with profile(self.pair, "mode", 1) as (server, env):
             if policy:
                 requirement = Path(env["ASTER_HOME"]) / "requirements.toml"
                 requirement.parent.mkdir(exist_ok=True)
                 requirement.write_text(policy, encoding="utf-8")
-            result = subprocess.run([self.cli, "--permission-mode", mode, "-p", prompt, "--output-format",
+            result = subprocess.run([self.cli, "--permission-mode", mode, *options, "-p", prompt, "--output-format",
                                      "streaming-messages-json"], env=env, cwd=server.work, capture_output=True,
                                     stdin=subprocess.DEVNULL, timeout=45)
             self.assertEqual((result.returncode, server.errors), (0, []), result.stderr[:200])
             events = [json.loads(line) for line in result.stdout.splitlines()]
             self.assertEqual([e["permissionMode"] for e in events if e.get("subtype") == "init"], [reported or mode])
             self.assertEqual(events[-1]["result"], answer)
-            self.assertEqual([item["role"] for item in server.requests], ["user", "tool"])
+            self.assertEqual([item["role"] for item in server.requests],
+                             ["user", "user" if prompt == "BlockedProbe" else "tool"])
             self.assertEqual((server.work / "report.txt").exists(), answer == "WriteOK")
+
+    def test_excluded_write_stays_unavailable_even_for_auto_approval(self):
+        for options in (("--tools", "read,search"), ("--disallowed-tools", "write")):
+            with self.subTest(options=options):
+                self.headless("bypassPermissions", "BlockedProbe", "BlockedOK", options=options)
 
     def test_mode_and_files_agree(self):
         for mode in ("default", "acceptEdits", "dontAsk", "auto", "bypassPermissions"):

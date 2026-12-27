@@ -32,7 +32,15 @@ const PROMPT_FAILED = 24;
 
 enum SessionAction { None, Remember, Read, Next, Delete, Stop }
 
+struct ToolOptions {
+    only: u8[..2048] = "",
+    excluded: u8[..2048] = "",
+    no_agents: bool = false,
+    no_questions: bool = false,
+}
+
 root struct Client {
+    tool_options: ToolOptions = ToolOptions { .. },
     disable_web_search: bool = false,
     startup_fork: bool = false,
     io: duplex::Endpoint = duplex::Endpoint { .. },
@@ -210,6 +218,15 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
     if interactive && !external && !bind_selection(argv, client.selection) {
         return fail(client, "Invalid launcher plugin store or selection");
     }
+    let selection = client.tool_options;
+    if external && (selection.only.len > 0 || selection.excluded.len > 0 ||
+                    selection.no_agents || selection.no_questions || client.disable_web_search) {
+        return fail(client, "Tool filters require the paired Aster agent");
+    }
+    if selection.only.len > 0 { format(argv, "--tools\0", selection.only[..], "\0"); }
+    if selection.excluded.len > 0 { format(argv, "--disallowed-tools\0", selection.excluded[..], "\0"); }
+    if selection.no_agents { argv.append("--disallowed-tools\0task\0"); }
+    if selection.no_questions { argv.append("--disallowed-tools\0ask_user,ask_user_form\0"); }
     if client.disable_web_search { argv.append("--disable-web-search\0"); }
     // The default reset belongs to session/load metadata, not the executable flag.
     if effort.len > 0 && effort != "default" { format(argv, "--reasoning-effort\0", effort, "\0"); }

@@ -50,6 +50,7 @@ fn required_option(flag: const u8[:]) -> const u8[:] {
     if flag == "--reasoning-effort" { return "--reasoning-effort requires a level"; }
     if flag == "--engineering-policy" { return "--engineering-policy requires a policy name"; }
     if flag == "--result-file" { return "--result-file requires a path"; }
+    if flag == "--tools" || flag == "--disallowed-tools" { return "missing tool list"; }
     if flag == "--plugin-store" { return "--plugin-store requires a path"; }
     if flag == "--cwd" { return "--cwd requires a path"; }
     if flag == "--config" { return "--config requires a path"; }
@@ -123,7 +124,13 @@ fn main() {
         var val: u8[>..] = [];
         arg(i, val);
         i++;
-        if flag[..] == "--provider-file" {
+        if flag[..] == "--tools" || flag[..] == "--disallowed-tools" {
+            let deny = flag[..] == "--disallowed-tools";
+            if (!deny && server.tool_filter.allowed.len > 0) || !tools::select_tools(server.tool_filter, val, deny) {
+                option_error("invalid tool list");
+            }
+        }
+        else if flag[..] == "--provider-file" {
             if val.len == 0 || provider_action.len > 0 { exit(2); }
             provider_action.append(val[..]);
         }
