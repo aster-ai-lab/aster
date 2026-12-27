@@ -3,7 +3,7 @@
 namespace registry;
 import std;
 import os;
-import path;
+import .host_service;
 import json;
 import time;
 import text.unicode;
@@ -12,8 +12,6 @@ import http.server;
 import aster_json;
 import aster_http;
 import aster_sqlite;
-import aster_core.config_paths;
-import aster_core.store_files;
 
 const TIMEOUT: i32 = 5000;
 const MAX_BYTES = 4194304;
@@ -48,50 +46,8 @@ fn search(db: u64, query: const u8[:], limit: i64, local: const u8[..128][:], ou
 }
 
 fn prepare(req: http::Request&, query: const u8[:], limit: i64, deployment: bool&) -> bool {
-    let home = store::product_home();
-    // The K host cannot yet apply shell TOML policy layers or refresh a
-    // signed-in session. Falling back to a different endpoint would disclose
-    // the query to the wrong server. Keep local search available.
-    var overlay: u8[>..] = [];
-    if !path::is_abs(home) || env("GROK_CONFIG", overlay) || env("GROK_CONFIG_PATH", overlay) { return false; }
-    for name in ["config.toml", "managed_config.toml", "requirements.toml", "managed_config_cache.json",
-                 "managed_config.sig.json", "managed_identity.sig.json"] {
-        if stat_kind(config::join_path(home, name), false) != 0 { return false; }
-    }
-    var host: u8[>..] = [];
-    if !host_os(host) { return false; }
-    // Match aster-config's system_config_dir(), including the legacy path.
-    if host[..] != "windows" && (stat_kind("/etc/grok/managed_config.toml", false) != 0 ||
-                                  stat_kind("/etc/grok/requirements.toml", false) != 0) { return false; }
     var base: u8[>..] = [];
-    if !env("GROK_CLI_CHAT_PROXY_BASE_URL", base) || trim(base[..]).len == 0 {
-        base.clear();
-        base.append("https://api.aster/v1");
-    }
-    var target = http::ParsedUrl { .. };
-    if contains(base[..], '?') || contains(base[..], '#') || !http::parse_url(base, target) { return false; }
-    let loopback = target.host[..] == "127.0.0.1" || target.host[..] == "::1";
-    if !target.is_https && !loopback { return false; }
-    req.allow_private = loopback;
-    var proxy = http::ParsedUrl { .. };
-    req.use_env_proxy = http::resolve_proxy_url(target.is_https, target.host, proxy);
-    // The selected transport supports HTTP CONNECT, not SOCKS or TLS to
-    // the forward proxy. A malformed proxy must never imply a direct dial.
-    if req.use_env_proxy {
-        if proxy.is_https || host[..] == "windows" { return false; }
-    } else if !http::host_matches_no_proxy(target.host) {
-        var proxy_env: u8[>..] = [];
-        let selected = if target.is_https { http::env_ci("HTTPS_PROXY", "https_proxy", proxy_env) }
-            else { http::env_ci("HTTP_PROXY", "http_proxy", proxy_env) };
-        if selected || http::env_ci("ALL_PROXY", "all_proxy", proxy_env) { return false; }
-    }
-    var key: u8[>..] = [];
-    if env("GROK_DEPLOYMENT_KEY", key) && trim(key[..]).len != 0 {
-        if key.len > 16384 { return false; }
-        for c in key { if c <= 32 || c >= 127 { return false; } }
-        format(req.headers, "Authorization: Bearer ", key[..], "\r\n");
-        deployment = true;
-    } else if stat_kind(config::join_path(home, "auth.json"), false) != 0 { return false; }
+    if !host_service::prepare(req, base, deployment) { return false; }
     if limit > 3074457345618258602 { return false; }
     var url = str(base[..], "/sessions/search?limit=", max(100, limit * 3), "&query=");
     let hex = "0123456789ABCDEF";

@@ -167,7 +167,8 @@ fn followup_hints(buf: ktui::Buffer&, w: i64, y: i64, compact: bool, active: boo
 }
 
 fn render_followup(frame: ktui::Frame&, draft: const Editor&, suggestion: const u8[:],
-                   active: bool, w: i64, bottom: i64, padding: i64, max_lines: i64, multiline: bool) -> i64 {
+                   active: bool, w: i64, bottom: i64, padding: i64, max_lines: i64, multiline: bool,
+                   placeholder: const u8[:] = "") -> i64 {
     let width = w - 6;
     var start = line_start(draft.text, draft.cursor);
     var y = bottom - padding - 1;
@@ -205,7 +206,7 @@ fn render_followup(frame: ktui::Frame&, draft: const Editor&, suggestion: const 
     if suggestion.len > 0 {
         frame.buffer.set_stringn(4 + cells, y, suggestion, width - cells, gray(108));
     } else if draft.text.len == 0 {
-        let hint = if active && multiline { "Queue a follow-up (Shift+Enter: queue · Ctrl+Enter: send now)" }
+        let hint = if placeholder.len > 0 { placeholder } else if active && multiline { "Queue a follow-up (Shift+Enter: queue · Ctrl+Enter: send now)" }
             else if active { "Queue a follow-up (Enter: queue · Ctrl+Enter: send now)" }
             else if multiline { "Add a follow-up (Shift+Enter: send)" }
             else { "Add a follow-up" };

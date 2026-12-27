@@ -3,6 +3,7 @@ import ktui;
 import aster_tui;
 import aster_acp_client;
 import aster_cli.mcp_config;
+import aster_cli.feedback;
 import aster_cli.options;
 import aster_cli.preferences;
 import aster_cli.permission_mode;
@@ -1364,4 +1365,19 @@ fn test_media_requires_unambiguous_advertised_tools_and_typed_results() {
         assert(!media_tools::web_link(invalid));
     }
     assert(media_tools::result("""{"isError":true,"structuredContent":{"url":"https://example.invalid/"}}""", false).len == 0);
+}
+
+fn test_feedback_draft_schema_text_revision_and_selection() {
+    let data = """{"schema_version":1,"drafts":[{"id":"alpha","title":"agent","details":"look again","type":"idea","created_at":1,"revision":4},{"id":"beta","text":"old","created_at":1,"revision":1}]}""";
+    var item = feedback::Reference { .. };
+    var kind = 0;
+    var text: u8[>..] = [];
+    assert(feedback::load(data, 0, item, kind, text));
+    assert(item.id[..] == "alpha" && item.revision == 4 && kind == 1 && text[..] == "look again");
+    text.clear();
+    assert(feedback::load(data, 1, item, kind, text));
+    assert(item.id[..] == "beta" && item.revision == 1 && kind == 0 && text[..] == "old");
+    assert(!feedback::load(data, 2, item, kind, text));
+    assert(!feedback::load("""{"schema_version":2,"drafts":[]}""", 0, item, kind, text));
+    assert(feedback::valid("多行\ntext") && !feedback::valid("  ") && !feedback::valid("bad\x1b"));
 }

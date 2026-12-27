@@ -33,10 +33,12 @@ import .maintenance;
 import .configuration;
 import .project;
 import .roles;
+import .feedback_form;
+import aster_cli.feedback;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -87,6 +89,7 @@ root struct Chat {
     completing_workflow: bool = false,
     selected_run: i64 = 0,
     save_run: bool = false,
+    report: Report = Report { .. },
     operation_text: u8[>..] = [],
     config_revision: u8[>..] = [],
     config_addition: u8[>..] = [],
@@ -324,6 +327,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 if !finding && chat.search.kind != .Off && chat.request_id.len == 0 {
                     let browse = chat.search.kind == .Resume || chat.search.kind == .Dashboard;
                     render_search(frame, chat.search, if browse { chat.session_labels[..] } else { chat.history[..] });
+                } else if chat.help == .Feedback && chat.request_id.len == 0 {
+                    render_report(frame, chat.report, draft, chat.note);
                 } else if chat.help == .Burst && chat.request_id.len == 0 {
                     render_burst(frame, tick);
                 } else if chat.help != .Closed && chat.request_id.len == 0 {
@@ -754,6 +759,17 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if aligned && name == "feedback" {
+            chat.report = Report { .. };
+            let message = trim(input[end..]);
+            if !client.paired || !client.aster || client.session.len == 0 {
+                chat.note = "Feedback requires a paired session";
+            } else if message.len == 0 || !report_send(chat.report, chat.workspace, client.session, message, chat.note) {
+                chat.help = .Feedback;
+                chat.next_draft = str(message);
+            }
+            return true;
+        }
         if aligned && (name == "config-agents" || name == "agents" || name == "personas") {
             if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
                !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
@@ -1513,6 +1529,10 @@ fn handle_paste(chat: Chat&, draft: Editor&, text: const u8[:]) {
     chat.picker = PickerState { .. };
     chat.banner.clear();
     chat.note.clear();
+    if chat.request_id.len == 0 && chat.help == .Feedback && !chat.report.browsing {
+        if text.len > feedback::MAX_TEXT - draft.text.len || !edit_insert(draft, text) { chat.note = "Paste rejected"; }
+        return;
+    }
     if chat.request_id.len > 0 || chat.session_info || chat.help != .Closed { return; }
     if chat.search.kind != .Off || chat.search.browsing {
         if search_insert(chat.search, text) { filter_rows(chat); }
@@ -1693,6 +1713,14 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
         }
         if chat.session_info {
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
+            return true;
+        }
+        if chat.help == .Feedback {
+            if report_key(chat.report, draft, chat.workspace, client.session, chat.note, key) {
+                chat.help = .Closed;
+                chat.report = Report { .. };
+                reset_report_editor(draft);
+            }
             return true;
         }
         if chat.help == .WorkflowRuns && pressed && key.modifiers == 0 {
@@ -1947,6 +1975,12 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 }
             }
             if !submit(chat, client, draft.text) { return false; }
+            if chat.help == .Feedback {
+                reset_report_editor(draft);
+                edit_insert(draft, chat.next_draft);
+                chat.next_draft.clear();
+                return true;
+            }
             if client.active { chat.queue_paused = false; }
             draft.text.clear();
             draft.cursor = 0;
