@@ -3,6 +3,7 @@ namespace posture;
 import std;
 import os;
 import toml;
+import .plugin_config;
 import aster_acp_client.policy;
 import text.unicode;
 import aster_core.config_paths;
@@ -15,7 +16,7 @@ struct Policy {
 
 fn read_policy(policy: Policy&, source: const u8[:], required: bool) -> bool {
     var doc = toml::Doc { .. };
-    if !unicode::valid_utf8(source) || !toml::parse(source, doc) { return false; }
+    if !unicode::valid_utf8(source) || pluginprefs::parse(source, doc) < 0 { return false; }
     let enabled, valid = toml::get_bool(doc, "auto_mode.enabled");
     if valid { policy.auto = enabled; }
     if required {

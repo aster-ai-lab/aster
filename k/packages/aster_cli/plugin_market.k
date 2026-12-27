@@ -101,3 +101,26 @@ fn load(home: const u8[:]) -> u8[>..] {
 fn location(source: json::Node?) -> const u8[:] {
     return value::text(json::member(source, "source"), if value::text(source, "kind") == "git" { "url" } else { "path" });
 }
+
+// A binding strict source list never admits arbitrary local directories.
+fn allowed(home: const u8[:], url: const u8[:], remote: bool) -> bool {
+    if url.len == 0 || contains(url, 0) { return false; }
+    for root in [home, "/etc/aster", "/etc/grok"] {
+        for name in ["requirements.toml", "managed_config.toml", "config.toml"] {
+            if root != home && name == "config.toml" { continue; }
+            let file = config::join_path(root, name);
+            if stat_kind(file, false) == 0 { continue; }
+            var raw: u8[>..] = [];
+            var doc = toml::Doc { .. };
+            if !store::read_bounded(file, pluginprefs::LIMIT, raw) || pluginprefs::parse(raw, doc) < 0 { return false; }
+            for item in doc.entries {
+                let key = doc.key_buf[item.key_start..item.key_start + item.key_len];
+                if key == "strict_known_marketplaces" || key == "strictKnownMarketplaces" ||
+                   starts_with(key, "strict_known_marketplaces.") || starts_with(key, "strictKnownMarketplaces.") {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}

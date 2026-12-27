@@ -6,6 +6,7 @@ import os;
 import path;
 import json;
 import toml;
+import .plugin_config;
 import text.unicode;
 import aster_core.config_paths;
 import aster_core.store_files;
@@ -106,8 +107,10 @@ fn extract(doc: toml::Doc&, name: const u8[:], scope: const u8[:], file: const u
 // The standard parser stores flattened keys and omits empty tables. Use
 // its key reader for source edits too, rejecting ambiguous literal dots.
 fn line_key(line: const u8[:], table: bool, key: u8[>..]&) -> bool {
-    var pos = if table { 1 } else { 0 };
+    let repeated = table && starts_with(line, "[[");
+    var pos = if repeated { 2 } else if table { 1 } else { 0 };
     if !toml::parse_key_path(line, pos, key) || pos >= line.len { return false; }
+    if repeated { return key[..] == "marketplace.sources" && starts_with(line[pos..], "]]"); }
     return if table { line[pos] == ']' } else { line[pos] == '=' };
 }
 
@@ -116,6 +119,7 @@ fn tables_valid(data: const u8[:]) -> bool {
     var group = false;
     for line in split(data, '\n') {
         let clean = trim(line);
+        if starts_with(clean, "[[") { group = false; continue; }
         let table = starts_with(clean, "[");
         if !table && (clean.len == 0 || clean[0] == '#' || !contains(clean, '=')) { continue; }
         var key: u8[>..] = [];
@@ -146,7 +150,7 @@ fn tables_valid(data: const u8[:]) -> bool {
 
 fn decode(data: const u8[:], file: const u8[:], scope: const u8[:], items: Server[>..]&, disabled: u8[>..]&, selected: const u8[:] = "") -> bool {
     var doc = toml::Doc { .. };
-    if data.len > MAX_FILE || !unicode::valid_utf8(data) || contains(data, 0) || !toml::parse(data, doc) || !tables_valid(data) { return false; }
+    if data.len > MAX_FILE || !unicode::valid_utf8(data) || contains(data, 0) || pluginprefs::parse(data, doc) < 0 || !tables_valid(data) { return false; }
     if toml::has(doc, "disabled_mcp_servers") {
         let n = toml::array_len(doc, "disabled_mcp_servers");
         if n < 0 || n > 1024 { return false; }

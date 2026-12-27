@@ -5,6 +5,7 @@ import std;
 import os;
 import path;
 import toml;
+import .plugin_config;
 import http.client;
 import aster_http;
 import aster_core.config_paths;
@@ -12,14 +13,30 @@ import aster_core.store_files;
 
 const DEFAULT_BASE = "https://api.aster/v1";
 
-// Telemetry preferences alone do not override the account service. Unknown
+// Display, plugin and telemetry preferences do not override the account service. Unknown
 // configuration layers still require a full endpoint policy resolution.
-fn telemetry_only(file: const u8[:]) -> bool {
+fn local_preferences(file: const u8[:]) -> bool {
     var doc = toml::Doc { .. };
     var raw: u8[>..] = [];
-    if !store::read_bounded(file, 1048576, raw) || !toml::parse(raw, doc) || doc.entries.len == 0 { return false; }
+    if !store::read_bounded(file, 1048576, raw) || pluginprefs::parse(raw, doc) < 0 || doc.entries.len == 0 { return false; }
     for item in doc.entries {
         let key = doc.key_buf[item.key_start..item.key_start + item.key_len];
+        if key == "plugins.enabled" || key == "plugins.disabled" {
+            let count = toml::array_len(doc, key);
+            if count < 0 { return false; }
+            for i in count {
+                var label: u8[>..] = [];
+                if !toml::array_get_str(doc, key, i, label) { return false; }
+            }
+            continue;
+        }
+        if starts_with(key, "marketplace.sources.") {
+            if !ends_with(key, ".name") && !ends_with(key, ".path") &&
+               !ends_with(key, ".git") && !ends_with(key, ".branch") { return false; }
+            var text: u8[>..] = [];
+            if !toml::get_str(doc, key, text) { return false; }
+            continue;
+        }
         if (key != "features.telemetry" && key != "telemetry.trace_upload") || item.kind != toml::VAL_BOOL { return false; }
     }
     return true;
@@ -32,7 +49,7 @@ fn endpoint(base: u8[>..]&) -> bool {
     for name in ["config.toml", "managed_config.toml", "requirements.toml", "managed_config_cache.json",
                  "managed_config.sig.json", "managed_identity.sig.json"] {
         let file = config::join_path(home, name);
-        if stat_kind(file, false) != 0 && (name != "config.toml" || !telemetry_only(file)) { return false; }
+        if stat_kind(file, false) != 0 && (name != "config.toml" || !local_preferences(file)) { return false; }
     }
     var host: u8[>..] = [];
     if !host_os(host) { return false; }

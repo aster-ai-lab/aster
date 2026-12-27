@@ -2,7 +2,7 @@
 // plugin code to display a manifest or inspect the registry.
 namespace plugincmd;
 import std;
-import .plugin_install;
+import .plugin_catalog;
 import .options;
 import os;
 import path;
@@ -77,6 +77,9 @@ fn run(start: i32) -> i32 {
     let cmd = grammar::COMMANDS[args.command];
     let machine = cmdargs::has(args, "json");
     if cmd.path == "aster plugin marketplace list" { return marketplaces(machine); }
+    if cmd.path == "aster plugin marketplace add" { return add_source(cmdargs::get(args, "url"), cmdargs::has(args, "force")); }
+    if cmd.path == "aster plugin marketplace remove" { return drop_source(cmdargs::get(args, "source")); }
+    if cmd.path == "aster plugin marketplace update" { return sync_sources(cmdargs::get(args, "name")); }
     if cmd.name == "validate" {
         var summary: u8[>..] = [];
         return manifest(summary, cmdargs::get(args, "path", "."), true);
@@ -106,12 +109,17 @@ fn run(start: i32) -> i32 {
         let index, error = json::parse(raw, nodes, strings);
         if error.len > 0 || !registry(index, rows) { return cmdout::fail("Invalid plugin registry"); }
     }
-    if cmd.name == "install" { return install(file, rows, src); }
+    if cmd.name == "install" {
+        if valid_name(src) || (contains(src, '@') && !contains(src, '/')) { return from_catalog(file, rows, src); }
+        if !pluginmarket::allowed(home, src, false) { return cmdout::fail("Plugin source blocked by marketplace policy"); }
+        return install(file, rows, src);
+    }
     if cmd.path == "aster plugin update" { return update(file, rows, name); }
     if cmd.path == "aster plugin list" {
         var out: u8[>..] = [];
         if machine { out.push('['); }
         installed(out, rows, machine);
+        if cmdargs::has(args, "available") && !available(out, rows) { return cmdout::fail("Failed to load marketplace catalog"); }
         return emit(out, machine);
     }
     if cmd.name == "details" || cmd.name == "enable" || cmd.name == "disable" || cmd.name == "uninstall" {

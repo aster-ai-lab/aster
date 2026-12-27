@@ -122,17 +122,22 @@ fn rewrite(source: const u8[:], name: const u8[:], enable: bool, out: u8[>..]&) 
         change_list(check, "plugins.disabled", name, !enable, verify_off) && verify_on.len == 0 && verify_off.len == 0;
 }
 
-fn set(home: const u8[:], name: const u8[:], enable: bool) -> bool {
-    let file = config::join_path(home, "config.toml");
+fn acquire(home: const u8[:]) -> u64 {
     let lock = config::join_path(home, ".config-init.lock");
-    if !os::make_dir_all(home) || (stat_kind(lock, false) == 0 && !append_file(lock, "")) { return false; }
-    if stat_kind(lock, false) != 1 { return false; }
+    if !os::make_dir_all(home) || (stat_kind(lock, false) == 0 && !append_file(lock, "")) { return 0; }
+    if stat_kind(lock, false) != 1 { return 0; }
     var handle: u64 = 0;
     for _ in 50 {
         handle = filelock::acquire(lock, true);
         if handle != 0 { break; }
         sleep_ms(20);
     }
+    return handle;
+}
+
+fn set(home: const u8[:], name: const u8[:], enable: bool) -> bool {
+    let file = config::join_path(home, "config.toml");
+    let handle = acquire(home);
     if handle == 0 { return false; }
     defer filelock::release(handle);
     var current: u8[>..] = [];
@@ -142,4 +147,61 @@ fn set(home: const u8[:], name: const u8[:], enable: bool) -> bool {
         if !store::read_bounded(file, LIMIT, current) { return false; }
     }
     return rewrite(current, name, enable, updated) && preferences::publish(file, current, updated, exists);
+}
+
+// Export only the row being changed. Comments, unrelated sections and the
+// original newline convention survive a source being added or removed.
+fn add_market(raw: const u8[:], name: const u8[:], location: const u8[:], git: bool, out: u8[>..]&) -> bool {
+    var previous = toml::Doc { .. };
+    let count = parse(raw, previous);
+    if count < 0 || count >= 1024 { return false; }
+    let nl = if find(raw, "\r\n") < 0 { "\n" } else { "\r\n" };
+    out.append(raw);
+    if raw.len > 0 && !ends_with(raw, "\n") { out.append(nl); }
+    if raw.len > 0 { out.append(nl); }
+    format(out, "[[marketplace.sources]]", nl, "name = ");
+    json::format_string(out, name);
+    format(out, nl, if git { "git" } else { "path" }, " = ");
+    json::format_string(out, location);
+    out.append(nl);
+    var doc = toml::Doc { .. };
+    return parse(out, doc) == count + 1;
+}
+
+fn drop_market(raw: const u8[:], name: const u8[:], location: const u8[:], out: u8[>..]&) -> bool {
+    var doc = toml::Doc { .. };
+    let count = parse(raw, doc);
+    if count < 1 { return false; }
+    var index = -1;
+    for i in count {
+        var label: u8[>..] = [];
+        var source: u8[>..] = [];
+        let prefix = str("marketplace.sources.", i, ".");
+        if !toml::get_str(doc, str(prefix[..], "name"), label) || label[..] != name { continue; }
+        if !toml::get_str(doc, str(prefix[..], "git"), source) &&
+           !toml::get_str(doc, str(prefix[..], "path"), source) { return false; }
+        if source[..] != location || index >= 0 { return false; }
+        index = i;
+    }
+    if index < 0 { return false; }
+    var row = -1;
+    var skip = false;
+    var start = 0;
+    while start < raw.len {
+        let lf = find(raw[start..], "\n");
+        let end = if lf < 0 { raw.len } else { start + lf + 1 };
+        let line = raw[start..end];
+        start = end;
+        let body = trim(line);
+        if starts_with(body, "[[") { row++; skip = row == index; }
+        else if starts_with(body, "[") { skip = false; }
+        if !skip || starts_with(body, "#") || body.len == 0 { out.append(line); }
+    }
+    var check = toml::Doc { .. };
+    return parse(out, check) == count - 1;
+}
+
+fn save_market(home: const u8[:], raw: const u8[:], updated: const u8[:]) -> bool {
+    let file = config::join_path(home, "config.toml");
+    return preferences::publish(file, raw, updated, stat_kind(file, false) == 1);
 }

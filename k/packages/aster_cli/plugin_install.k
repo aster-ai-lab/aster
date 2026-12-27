@@ -240,7 +240,7 @@ fn publish_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], ol
 }
 
 fn local_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old: json::Node?,
-                  source_path: const u8[:], subdir: const u8[:], market: json::Node? = null) -> i32 {
+                  source_path: const u8[:], subdir: const u8[:], market: json::Node? = null, expected: const u8[:] = "") -> i32 {
     let target = destination(file, key, old);
     if target.len == 0 || !safe_subdir(subdir) || within(target, source_path) || within(source_path, path::dir(target)) {
         return cmdout::fail("Invalid plugin installation path");
@@ -250,8 +250,21 @@ fn local_snapshot(file: const u8[:], rows: const Repo[:], key: const u8[:], old:
     defer { if stat_kind(stage, false) == 2 { os::remove_dir_all(stage); } }
     if !copy_snapshot(source_path, stage) { return cmdout::fail("Failed to copy the local plugin"); }
     var plugins: u8[>..] = [];
-    let leaf = if subdir.len == 0 { path::base(source_path) } else { path::base(subdir) };
+    let leaf = if expected.len > 0 { expected } else if subdir.len == 0 { path::base(source_path) } else { path::base(subdir) };
     if !discover(stage, subdir, leaf, plugins) { return cmdout::fail("No valid plugins found in source"); }
+    if expected.len > 0 {
+        var nodes: json::Node[>..] = [];
+        var strings: u8[>..] = [];
+        let items, error = json::parse(plugins, nodes, strings);
+        let entry = json::member(items, expected);
+        if error.len > 0 || !value::is_object(items) { return cmdout::fail("Invalid plugin manifest"); }
+        guard items else { return 1; }
+        guard entry else { return cmdout::fail("Plugin name does not match the catalog"); }
+        if entry.next || entry.key != expected { return cmdout::fail("Unexpected marketplace plugin inventory"); }
+        var count = 0;
+        json::each(items) { plugin => count++; }
+        if count != 1 { return cmdout::fail("Unexpected marketplace plugin inventory"); }
+    }
     let now = projection::stamp();
     let created = if old { value::text(old, "installed_at") } else { now[..] };
     var wire = str("{\"path\":", value::quoted(target)[..], ",\"kind\":{\"type\":\"Local\",\"source_path\":",

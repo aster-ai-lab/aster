@@ -5,6 +5,7 @@ import path;
 import os;
 import sync;
 import toml;
+import .plugin_config;
 import aster_core.config_paths;
 import aster_core.git_tool;
 import aster_core.store_files;
@@ -18,7 +19,7 @@ fn version_two(home: const u8[:]) -> bool, bool {
     if stat_kind(file, false) == 0 { return false, true; }
     var raw: u8[>..] = [];
     var doc = toml::Doc { .. };
-    if !store::read_bounded(file, 1048576, raw) || !toml::parse(raw, doc) { return false, false; }
+    if !store::read_bounded(file, 1048576, raw) || pluginprefs::parse(raw, doc) < 0 { return false, false; }
     let enabled, present = toml::get_bool(doc, "memory_v2.enabled");
     if toml::has(doc, "memory_v2.enabled") && !present { return false, false; }
     if enabled && toml::has(doc, "memory_v2.file_writes_enabled") {

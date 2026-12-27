@@ -51,7 +51,8 @@ fn registry(index: json::Node?, rows: Repo[>..]&) -> bool {
     let version = value::number(index, "version", -1);
     if version != 1 || !value::is_object(repos) { return false; }
     guard repos else { return false; }
-    json::each(repos) { repo =>
+    var repo = repos.first;
+    while repo {
         if !safe_leaf(repo.key) { return false; }
         for previous in rows { if previous.key == repo.key { return false; } }
         let kind = json::member(repo, "kind");
@@ -73,6 +74,7 @@ fn registry(index: json::Node?, rows: Repo[>..]&) -> bool {
         if value::is_object(marketplace) && (!string_field(marketplace, "source_display_name") ||
             !string_field(marketplace, "source_url_or_path") || !string_field(marketplace, "plugin_subdir")) { return false; }
         rows.push(Repo { key: repo.key, item: repo });
+        repo .= repo.next;
     }
     sort(rows[..]) { a, b => compare(a.key, b.key) < 0 }
     return true;
