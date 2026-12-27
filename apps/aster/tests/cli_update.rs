@@ -415,11 +415,19 @@ fn assert_no_frames(text: &str) {
 }
 
 fn build_id(path: &Path) -> String {
-    let output = Command::new(path)
-        .arg("--build-id")
-        .stdin(Stdio::null())
-        .output()
-        .expect("build-id");
+    let mut command = Command::new(path);
+    command.arg("--build-id").stdin(Stdio::null());
+    // A concurrent fork may hold a writer to the new fixture until its own exec.
+    let mut result = command.output();
+    for attempt in 1..5 {
+        if !matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20 * attempt));
+        result = command.output();
+    }
+    let output = result.expect("build-id");
     assert!(output.status.success(), "{}", path.display());
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
