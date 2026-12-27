@@ -32,6 +32,7 @@ REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
 BASE = ROOT / "target/k-bombadil-pure"
 DIAGNOSTICS = ("doctor", "terminal-check", "terminal-info", "terminal-setup")
 PAGES = {
+    **dict.fromkeys(("transcript", "log"), ("Conversation transcript", "No messages in this session.")),
     **dict.fromkeys(("settings", "preferences", "prefs"), ("Session settings", "Mouse reporting", "Enter apply")),
     **dict.fromkeys(("theme", "t"), ("Color theme", "Dark", "Light", "High contrast", "Enter apply")),
     "announcements": ("Announcements", "Welcome notices hidden", "/announcements show", "Interactive K terminal"),
@@ -46,6 +47,7 @@ PAGES = {
     "context": ("Context usage", "Context window", "No measured prompt usage yet."),
 }
 HOME = ("home", "welcome")
+EXCHANGE = ("copy", "export", "edit-prompt")
 PANELS = (*DIAGNOSTICS, "queue", *PAGES)
 SWITCHES = {
     "vim-mode": ("Vim mode on", "Vim mode off"),
@@ -55,7 +57,7 @@ SWITCHES = {
     "toggle-mouse-reporting": ("Mouse reporting off", "Mouse reporting on"),
     "debug": ("Debug overlay on", "Debug overlay off"), "scroll-debug": ("Debug overlay on", "Debug overlay off"),
 }
-LOCAL = [*PANELS, *SWITCHES, *HOME, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+LOCAL = [*PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
 QUERIES = {"mcps": "No MCP servers connected.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
@@ -101,6 +103,10 @@ class Terminal:
         stack.callback(self.model.shutdown)
         self.env = replay.test_environment(home, self.model.server_port)
         self.env.update(TERM="xterm-256color", LANG="en_US.UTF-8", GIT_CEILING_DIRECTORIES=str(home))
+        editor = home / "test editor"
+        editor.write_text('#!/bin/sh\nprintf "draft-from-editor\\n" > "$1"\n', encoding="utf-8")
+        editor.chmod(0o700)
+        self.env["EDITOR"] = str(editor)
         self.pair = pair
         self.master, self.slave = os.openpty()
         stack.callback(os.close, self.master)
@@ -171,6 +177,21 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in EXCHANGE:
+        if name == "edit-prompt":
+            command("/edit-prompt", LEAVE, ENTER, b"draft-from-editor", FRAME)
+            io(b"\x03", b"Type a message", FRAME)
+        else:
+            command("/tasks", b"No background tasks.", b"Add a", b"follow-up", FRAME)
+            reply = command("/" + name, b"\x1b]52;c;", b"Clipboard", FRAME)
+            encoded = reply.split(b"\x1b]52;c;", 1)[1].split(b"\x07", 1)[0]
+            payload = base64.b64decode(encoded, validate=True)
+            if name == "export":
+                require(payload == b"## User\n\n/tasks\n\n## Assistant\n\nNo background tasks.\n", "wrong export")
+            else:
+                require(payload.strip() == b"No background tasks.", "wrong copy")
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "external command terminal not restored")
     elif name in HOME:
         command("/tasks", b"No background tasks.", b"Add a", b"follow-up", FRAME)
         command("/" + name, b"Type a message", FRAME)
@@ -243,7 +264,7 @@ def measure(term, name):
             require(all(m in data for m in markers), "missed resumed transcript")
         else:
             data = term.turn(keys, *markers)
-        if LEAVE in markers and ENTER in markers:
+        if LEAVE in markers and ENTER in markers and name in ("new", "clear"):
             current = term.sessions()
             row["fresh"], = current - original
             row["preserved"] = original < current
@@ -301,7 +322,7 @@ def drive(pair, path, actions):
             name = event["action"]
             require(event["type"] == "apply_action" and name in remaining, "invalid action")
             # Each empty-session query must observe its own reply, regardless of action order.
-            if name in PANELS or name in SWITCHES or name in HOME:
+            if name in PANELS or name in SWITCHES or name in HOME or name in EXCHANGE:
                 group = "panels"
             elif name in QUERIES:
                 group = name

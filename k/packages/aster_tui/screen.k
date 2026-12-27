@@ -18,9 +18,10 @@ import .overlay;
 import .panels;
 import .search;
 import .appearance;
+import .exchange;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -55,6 +56,8 @@ root struct Chat {
     plan: u8[>..] = [],
     guide_topic: u8[>..] = [],
     home: bool = false,
+    external: ExternalProgram = .Closed,
+    workspace: u8[>..] = [],
     theme: Theme = .Dark,
     settings_index: i64 = 0,
     announcements: bool = false,
@@ -114,6 +117,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
 fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, output: TerminalOutput&,
              initial: const u8[:], location: const u8[:], version: const u8[:], directory: const u8[:]) -> bool {
     var mode = chat.mode;
+    chat.workspace.append(directory);
     var draft = Editor { .. };
     var line: u8[>..] = [];
     while client.replay.len > 0 {
@@ -146,6 +150,15 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             if !submit(chat, client, next) { return false; }
             queue_remove(chat, 0);
             if chat.done { break; }
+        }
+        if chat.external != .Closed {
+            let kind = chat.external;
+            chat.external = .Closed;
+            let program = program_name(kind);
+            if !terminal_close(screen, output) { return false; }
+            chat.note = run_program(kind, program, chat.history, draft);
+            if !terminal_open(screen, output, chat.mode) { return false; }
+            redraw = true;
         }
         if chat.mode != mode {
             if !terminal_close(screen, output) || !terminal_open(screen, output, chat.mode) { return false; }
@@ -231,7 +244,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
         var keys: ktui::KeyEvent[>..] = [];
         var wait: i64 = if client.active { 16 } else if animate { 84 } else { 100 };
         var height: u16 = 0;
-        while !chat.done && chat.mode == mode && window.used < 5000 {
+        while !chat.done && chat.external == .Closed && chat.mode == mode && window.used < 5000 {
             let event, status = ktui::poll_event_checked(wait);
             if status == ktui::ReadStatus.InputError { return false; }
             if status == ktui::ReadStatus.Timeout {
@@ -441,6 +454,18 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.done = true;
             return true;
         }
+        if input == "/edit-prompt" {
+            chat.external = .Editor;
+            return true;
+        }
+        if input == "/transcript" || input == "/log" {
+            if program_name(.Pager).len > 0 { chat.external = .Pager; }
+            else {
+                chat.help = .Transcript;
+                chat.help_scroll = 0;
+            }
+            return true;
+        }
         if input == "/home" || input == "/welcome" {
             chat.home = true;
             if chat.mode == .Minimal { chat.mode = .Fullscreen; }
@@ -493,6 +518,21 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if aligned && (name == "copy" || name == "export") {
+            let arg = trim(input[end..]);
+            if name == "copy" {
+                let number, file = copy_arguments(arg);
+                let text = reply_text(chat.entries, chat.history, number);
+                if number < 1 { chat.note = "Usage: /copy [N] [file]"; }
+                else if text.len == 0 { chat.note = "No matching assistant response"; }
+                else { chat.note = save_text(text, file, chat.workspace); }
+            } else {
+                let text = conversation(chat.entries, chat.history);
+                if text.len == 0 { chat.note = "No conversation to export"; }
+                else { chat.note = save_text(text, arg, chat.workspace); }
+            }
+            return true;
+        }
         if aligned && (name == "theme" || name == "t") {
             let arg = trim(input[end..]);
             if arg == "dark" { apply_theme(chat, 0); }
@@ -624,6 +664,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Transcript { "Conversation transcript" }
         else if chat.help == .Announcements { "Announcements" }
         else if chat.help == .Match { "Selected message" }
         else if chat.help == .Tutorial { "Quick start" }
@@ -669,6 +710,13 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         text.append("\n/theme, /t [name]       Choose a terminal palette");
         text.append("\n/announcements [show|hide]  Control welcome notices");
         text.append("\n/vim-mode               Toggle Vim scrollback keys");
+        text.append("\n/copy [N] [file]        Copy a recent reply");
+        text.append("\n/export [file]          Export the chat as Markdown");
+        text.append("\n/transcript, /log       View this chat in a pager");
+        text.append("\n/edit-prompt            Draft a message in your editor");
+    } else if chat.help == .Transcript {
+        if chat.history.len > 0 { text.append(chat.history[..]); }
+        else { text.append("No messages in this session."); }
     } else if chat.help == .Announcements {
         text.append(if chat.announcements { "Welcome notices shown" } else { "Welcome notices hidden" });
         text.append("\nUse /announcements show or /announcements hide to change this session.\n\n");

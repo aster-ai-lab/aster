@@ -686,3 +686,34 @@ fn test_vim_navigation_preserves_typing_and_permission_keys() {
     assert(tui::submit(chat, client, "/vim-mode") && !chat.vim && !chat.normal);
     assert(!client.active && draft.text[..] == "k");
 }
+
+fn test_copy_response_numbers_and_markdown_ignore_internal_notes() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    let reply = """{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"中文"}}}}""";
+    let next = """{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"two"}}}}""";
+    let tool = """{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"internal"}}}""";
+    tui::append_prompt(chat, "first", true);
+    assert(tui::apply_update(chat, client, reply, 1));
+    assert(tui::apply_update(chat, client, tool, 1));
+    tui::append_prompt(chat, "second", true);
+    assert(tui::apply_update(chat, client, next, 1));
+    assert(tui::reply_text(chat.entries, chat.history, 1) == "two");
+    assert(tui::reply_text(chat.entries, chat.history, 2) == "中文");
+    assert(tui::reply_text(chat.entries, chat.history, 3).len == 0);
+    let markdown = tui::conversation(chat.entries, chat.history);
+    assert(markdown[..] == "## User\n\nfirst\n\n## Assistant\n\n中文\n\n## User\n\nsecond\n\n## Assistant\n\ntwo\n");
+    var code = tui::Chat { .. };
+    tui::append_prompt(code, "    let a = 1;  \n    let b = 2;\n", false);
+    assert(tui::conversation(code.entries, code.history)[..] == "## User\n\n    let a = 1;  \n    let b = 2;\n");
+    assert(tui::submit(chat, client, "/copy 0") && chat.note.len > 0 && !client.active);
+    assert(tui::submit(chat, client, "/copy 99") && chat.note.len > 0 && !client.active);
+    assert(tui::submit(chat, client, "/edit-prompt") && chat.external == .Editor);
+}
+
+fn test_external_command_treats_file_as_one_literal_argument() {
+    let args = tui::program_arguments("viewer --mode 'one argument'", "/tmp/one two.md");
+    assert(args[..] == "viewer\x00--mode\x00one argument\x00/tmp/one two.md\x00\x00");
+    assert(tui::program_arguments("viewer 'unterminated", "/tmp/doc").len == 0);
+    assert(tui::program_arguments("", "/tmp/doc").len == 0);
+}

@@ -22,18 +22,25 @@ def check(client, workspace, env, server, ktui=False):
     entries = json.loads(inventory.read_bytes())["slash"]
     names = {name for item in entries for name in [item["name"], *item["aliases"]]}
     observed = {}
+    editor = workspace / "test editor"
+    editor.write_text('#!/bin/sh\nprintf "saved draft\\n" > "$1"\n', encoding="utf-8")
+    editor.chmod(0o700)
+    env = dict(env, EDITOR=str(editor))
     observer = screen_reader(workspace, ktui)
     master, slave = os.openpty()
     proc = None
     pending = bytearray()
     consumed = bytearray()
 
-    def wait_for(marker, *, rendered=False):
+    def wait_for(marker, *, rendered=False, response_to=None):
         end = time.monotonic() + 15
         while True:
             if rendered and pending:
                 screen = observer(consumed + pending)
-                if marker in screen:
+                # KTUI may move the cursor past spaces already on screen.
+                # Only accept a complete reply following this particular prompt.
+                if marker in screen and (response_to is None or (
+                        b"Add a follow-up" in screen and 0 <= screen.rfind(response_to) < screen.rfind(marker))):
                     stop = len(pending)
                     break
             elif not rendered and marker in pending:
@@ -120,7 +127,15 @@ def check(client, workspace, env, server, ktui=False):
         os.write(master, b"\x1b")
         wait_for(b"Type a message", rendered=True)
         observed["queue"] = "queue"
+        os.write(master, b"/edit-prompt\r")
+        wait_for(b"saved draft", rendered=True)
+        os.write(master, b"\x03")
+        wait_for(b"Type a message", rendered=True)
+        if sessions() != {sid}:
+            raise AssertionError("Editor lost the active session")
+        observed["edit-prompt"] = "edit-prompt"
         for action, aliases, title, marker in [
+            ("transcript", ("transcript", "log"), b"Conversation transcript", b"No messages in this session."),
             ("settings", ("settings", "preferences", "prefs"), b"Session settings", b"Mouse reporting"),
             ("theme", ("theme", "t"), b"Color theme", b"High contrast"),
             ("announcements", ("announcements",), b"Announcements", b"Welcome notices hidden"),
@@ -173,9 +188,21 @@ def check(client, workspace, env, server, ktui=False):
             os.write(master, command)
             wait_for(command, rendered=True)
             os.write(master, b"\r")
-            wait_for(marker)
-            wait_for(b"Add a follow-up", rendered=True)
+            wait_for(marker, rendered=True, response_to=command)
             observed[name] = action
+        for name in ("copy", "export"):
+            output = workspace / (name + " result.md")
+            command = f"/{name} {output.name}".encode()
+            os.write(master, command)
+            wait_for(command, rendered=True)
+            os.write(master, b"\r")
+            wait_for(b"Saved to file", rendered=True)
+            text = output.read_text("utf-8").strip()
+            if name == "copy" and text != "No MCP servers connected.":
+                raise AssertionError("Unexpected last response")
+            if name == "export" and ("## User\n\n/usage" not in text or "## Assistant\n\nNo MCP servers connected." not in text):
+                raise AssertionError("Incomplete Markdown export")
+            observed[name] = name
         for name in ("home", "welcome"):
             os.write(master, b"/" + name.encode() + b"\r")
             wait_for(b"Type a message", rendered=True)

@@ -137,6 +137,65 @@ class Display(unittest.TestCase):
         self.command("vim-mode", "Vim mode off")
         self.finish(text)
 
+    def test_file_export_and_reply_copy(self):
+        folder = self.term.work
+        self.command("copy", "No matching assistant response")
+        self.command("export", "No conversation to export")
+        self.command("tasks", "No background tasks.", "Add a follow-up")
+        self.command("mcps", "No MCP servers connected.", "Add a follow-up")
+        self.command("copy 2 第一条.txt", "Saved to file")
+        first = folder / "第一条.txt"
+        self.assertEqual(first.read_text().strip(), "No background tasks.")
+        self.command("copy 第一条.txt", "Output path already exists")
+        self.assertEqual(first.read_text().strip(), "No background tasks.")
+        self.command("export saved chat.md", "Saved to file")
+        doc = folder / "saved chat.md"
+        self.assertEqual(doc.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(doc.read_text(), "## User\n\n/tasks\n\n## Assistant\n\nNo background tasks.\n\n"
+                         "## User\n\n/mcps\n\n## Assistant\n\nNo MCP servers connected.\n")
+        link = folder / "alias.txt"
+        link.symlink_to(doc)
+        self.command("copy alias.txt", "Output path already exists")
+        self.assertTrue(link.is_symlink())
+        self.command("transcript", "Conversation transcript", "/tasks", "No MCP servers connected.")
+        self.view.observe("\x1b", "Add a follow-up")
+        self.finish()
+
+    def test_editor_review_rejection_and_clean_tty(self):
+        term = self.term
+        self.command("edit-prompt", "draft-from-editor", "Review before sending")
+        self.assertFalse(term.model.requests)
+        self.view.observe("\x03", "Type a message")
+        editor = Path(term.env["EDITOR"])
+        editor.write_text('#!/bin/sh\nprintf "\\033[2Jbad" > "$1"\n')
+        self.command("edit-prompt", "Invalid draft from editor")
+        editor.write_text('#!/bin/sh\nprintf "partial" > "$1"\nexit 1\n')
+        self.command("edit-prompt", "Editor or pager exited with an error")
+        self.assertFalse(list(Path(term.env["TMPDIR"]).glob("aster-tui-*")))
+        self.finish()
+
+    def test_pager_receives_transcript_and_restores_terminal(self):
+        term = self.term
+        text = "pager test"
+        self.view.observe(text, text)
+        self.view.observe("\r", CHUNKS[0], "Add a follow-up")
+        term.turn(b"/exit\r", LEAVE)
+        self.assertEqual(term.proc.wait(timeout=12), 0)
+        term.close()
+        viewer = term.work / "read only pager"
+        viewer.write_text('#!/bin/sh\ncat "$1" > "$HOME/viewed"\nprintf "%s" "$1" > "$HOME/filename"\n')
+        viewer.chmod(0o700)
+        term.env["PAGER"] = str(viewer)
+        self.view = Screen(term.master, 40, 135)
+        self.view.pending = term.start(term.sid)
+        self.view.observe("", text, CHUNKS[0], "Add a follow-up")
+        self.command("log", "Transcript closed")
+        viewed = (term.work.parent / "viewed").read_text()
+        self.assertIn(text, viewed)
+        self.assertIn(CHUNKS[0], viewed)
+        self.assertFalse(Path((term.work.parent / "filename").read_text()).exists())
+        self.finish(text)
+
     def test_layout_changes_preserve_turn(self):
         text = "time-stamped message"
         self.view.observe(text, text)
