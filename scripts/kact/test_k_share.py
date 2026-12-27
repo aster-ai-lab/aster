@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 import replay
@@ -80,7 +81,13 @@ class Sharing(unittest.TestCase):
         for populated in (False, True):
             if populated:
                 view.observe("review the message", "review the message")
+                deadline = time.monotonic() + 15
                 view.observe("\r", replay.CHUNKS[0], "Add a follow-up")
+                # The reply can paint before title, memory and follow-up requests arrive.
+                while len(term.model.requests) < 4 and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertEqual(len(term.model.requests), 4)
+                self.assertEqual(sum(bool(r.get("stream")) for r in term.model.requests), 1)
             before = len(term.model.requests)
             screen = view.observe("/share\r", "Session sharing is temporarily disabled")
             self.assertNotIn("Share conversation", screen)
@@ -90,4 +97,5 @@ class Sharing(unittest.TestCase):
         term.turn(b"/exit\r", LEAVE)
         self.assertEqual(term.proc.wait(timeout=10), 0)
         term.close()
+        self.assertEqual(len(term.model.requests), before)
         self.assertFalse(self.calls)
