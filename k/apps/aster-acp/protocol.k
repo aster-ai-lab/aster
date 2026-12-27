@@ -33,6 +33,7 @@ struct Session {
     host: tools::HostFeatures = tools::HostFeatures { .. },
     wiki_root: u8[..4096] = "",
     role: u8[..4096] = "",
+    use_definitions: bool = false,
     source_review: bool = false,
     model: i64 = -1,
     effort: u8[..16] = "",
@@ -116,6 +117,7 @@ root struct Server {
     starts: Launch[>..] = [],
     trace: u8[..4096] = "",
     governance: governance::Rules = governance::Rules { .. },
+    worker_definitions: workers::Registration[>..] = [],
     plugins: plugin::Scope = plugin::Scope { .. },
     surfaces: plugin::Surface[>..] = [],
     plugin_leases: u64[>..] = [],
@@ -406,7 +408,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     let role = value::text(host, "role");
     if role.len > s.role.cap { invalid(id, "Host role is too long"); return; }
     s.role.append(role);
-    for field in ["workspaceMemorySearch", "workspaceWikiSearch", "sourceReview", "officeTools", "userBrowserPane", "scheduledTaskDraft"] {
+    for field in ["userDefinitions", "workspaceMemorySearch", "workspaceWikiSearch", "sourceReview", "officeTools", "userBrowserPane", "scheduledTaskDraft"] {
         let _, ok = json::as_bool(json::member(host, field));
         if json::member(host, field) && !ok { invalid(id, "Host capability flags must be boolean"); return; }
     }
@@ -419,6 +421,8 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     s.host.strict = completion == "contract_enforced" || contract::applies(cat.suites, resolved);
     s.host.disk = attestation == "disk_content";
     s.source_review = value::flag(host, "sourceReview");
+    s.use_definitions = !s.source_review && !server.unattended && server.terminal_markdown &&
+        session_kind != "headless" && value::flag(host, "userDefinitions");
     s.host.computer = policy::desktop_capability(server.computer, server.per_turn, false, !server.unattended, s.source_review);
     s.documents = server.documents || value::flag(meta, "asterStudioDocuments");
     if !s.source_review {

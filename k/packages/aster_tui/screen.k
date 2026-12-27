@@ -31,10 +31,11 @@ import .dashboard;
 import .maintenance;
 import .configuration;
 import .project;
+import .roles;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -90,6 +91,9 @@ root struct Chat {
     guide_topic: u8[>..] = [],
     home: bool = false,
     external: ExternalProgram = .Closed,
+    definition: DefinitionChoice = DefinitionChoice { .. },
+    active_agent: u8[..72] = "",
+    switch_agent: bool = false,
     workspace: u8[>..] = [],
     theme: Theme = .Dark,
     settings_index: i64 = 0,
@@ -116,17 +120,20 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
     var target = str(resume);
     var previous: u8[>..] = [];
     var previous_workspace: u8[>..] = [];
+    var active_agent = default_agent();
+    var previous_agent = active_agent;
     var pending: u8[>..] = [];
     var failed = false;
     var first = true;
     loop {
         var client = acpclient::Client { .. };
         defer acpclient::close(client);
-        let opened = acpclient::open(client, build_id, current, model, effort, true, target, first && continue_last, posture);
+        let opened = acpclient::open(client, build_id, current, model, effort, true, target, first && continue_last, posture, active_agent.instructions);
         if !opened || !projection::interactive(client, current) {
             if previous.len > 0 && !failed {
                 target = str(previous[..]);
                 current = str(previous_workspace[..]);
+                active_agent = previous_agent;
                 failed = true;
                 continue;
             }
@@ -143,6 +150,9 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         }
         defer terminal_close(screen, output);
         var chat = Chat { mode: mode, mouse_reporting: mode != .Minimal, .. };
+        if active_agent.project { chat.active_agent.append("project:"); }
+        chat.active_agent.append(active_agent.name[..]);
+        if active_agent.action == .Use { chat.note = "Active agent changed."; }
         if failed { chat.note = "Cannot open the selected session. Returned to your previous session."; }
         if !failed { chat.next_draft = str(pending[..]); }
         let ok = chat_loop(chat, client, screen, output, if first { initial } else { "" }, location, version, current);
@@ -155,6 +165,8 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         if !chat.new_session { return 0; }
         previous = str(client.session[..]);
         previous_workspace = str(current[..]);
+        previous_agent = active_agent;
+        active_agent = if chat.switch_agent { chat.definition } else { default_agent() };
         target = str(chat.resume_id[..]);
         pending = str(chat.next_draft[..]);
         if target.len == 0 && chat.next_workspace.len > 0 { current = str(chat.next_workspace[..]); }
@@ -222,7 +234,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.external = .Closed;
             let program = program_name(kind);
             if !terminal_close(screen, output) { return false; }
-            chat.note = if kind == .Configuration { edit_configuration(chat.workspace, program) }
+            chat.note = if kind == .Definition { edit_definition(chat.definition, program) }
+                else if kind == .Configuration { edit_configuration(chat.workspace, program) }
                 else { run_program(kind, program, chat.history, draft) };
             if !terminal_open(screen, output, chat.mode) { return false; }
             redraw = true;
@@ -725,6 +738,27 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if aligned && (name == "config-agents" || name == "agents" || name == "personas") {
+            if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
+               !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
+                chat.note = "Agent management requires an idle paired session";
+                return true;
+            }
+            let persona = name == "personas";
+            chat.definition = DefinitionChoice { persona: persona, .. };
+            chat.help_scroll = 0;
+            let args = trim(input[end..]);
+            if args.len == 0 {
+                chat.help = .Roles;
+                chat.operation_text = role_list(chat.workspace, chat.active_agent, persona);
+            } else {
+                let preview = choose_definition(args, persona, chat.workspace, chat.definition);
+                if preview.len == 0 { chat.note = "Invalid or unavailable definition. See /agents or /personas."; }
+                else if chat.definition.action == .Create || chat.definition.action == .Edit { chat.external = .Definition; }
+                else { chat.operation_text = str(preview[..]); chat.help = .RoleConfirm; }
+            }
+            return true;
+        }
         if aligned && (name == "model" || name == "m" || name == "effort") {
             return model_switch(chat, client, name, trim(input[end..]));
         }
@@ -994,6 +1028,9 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Roles || chat.help == .RoleConfirm {
+            if chat.definition.persona { "Task personas" } else { "Agent definitions" }
+        }
         else if chat.help == .Init { "Preview AGENTS.md" }
         else if chat.help == .Providers { "Providers and models" }
         else if chat.help == .ImportClaude { "Import Claude settings" }
@@ -1021,7 +1058,8 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             text.append(menu.data[action.description..action.end]);
         }
     } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .Rewind ||
-              chat.help == .Providers || chat.help == .ImportClaude || chat.help == .Init {
+              chat.help == .Providers || chat.help == .ImportClaude || chat.help == .Init ||
+              chat.help == .Roles || chat.help == .RoleConfirm {
         text.append(chat.operation_text[..]);
     } else if chat.help == .Transcript {
         if chat.history.len > 0 { text.append(chat.history[..]); }
@@ -1067,7 +1105,8 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     let y = area.y as i64;
     frame.buffer.set_stringn(0, y, title, w, gray(245).bold());
     frame.render_widget(pane.with_scroll(0, chat.help_scroll), ktui::rect(0, y + 1, w, h - 2));
-    let hint = if chat.help == .Confirm { "y confirm   Esc cancel" }
+    let hint = if chat.help == .Confirm || chat.help == .RoleConfirm { "y confirm   Esc cancel" }
+        else if chat.help == .Roles { "Esc close   Tab agents/personas   r reload   ↑↓ scroll" }
         else if chat.help == .Init { "y create AGENTS.md   Esc cancel   ↑↓ scroll" }
         else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
         else if chat.help == .Operation && acpclient::topic(chat.operation).len > 0 {
@@ -1634,6 +1673,27 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             }
             chat.operation_text = rewind_choice(client.lineage);
             return true;
+        }
+        if chat.help == .Roles && pressed && (code == ktui::KeyCode.Tab || code == ktui::KeyCode.BackTab || code.is_char('r')) {
+            if !code.is_char('r') { chat.definition.persona = !chat.definition.persona; }
+            chat.operation_text = role_list(chat.workspace, chat.active_agent, chat.definition.persona);
+            chat.help_scroll = 0;
+            return true;
+        }
+        if chat.help == .RoleConfirm && pressed {
+            if key.modifiers == 0 && code.is_char('y') {
+                chat.help = .Closed;
+                if chat.definition.action == .Use {
+                    if !definition_current(chat.workspace, chat.definition) { chat.note = "Definition changed. Nothing saved."; return true; }
+                    chat.switch_agent = true;
+                    chat.new_session = true;
+                    chat.resume_id = str(client.session[..]);
+                    chat.done = true;
+                } else { chat.note = persist_definition(chat.workspace, chat.definition); }
+                return true;
+            }
+            if code == ktui::KeyCode.Tab { return true; }
+            if code.is_char('n') { chat.help = .Closed; return true; }
         }
         if chat.help == .Init && pressed {
             if key.modifiers == 0 && code.is_char('y') {

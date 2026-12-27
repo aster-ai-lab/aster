@@ -23,6 +23,7 @@ import .btw;
 import .maintenance;
 import .retention;
 import .resources;
+import aster_core.definitions;
 
 fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], params: json::Node?, line: const u8[:], invalidated: bool, queued: bool) {
     let s: Session& = server.sessions[index];
@@ -113,6 +114,20 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
 
 fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], prompt_id: const u8[:], text: const u8[:], user: const u8[:], timeout: i64, compact: i64, snapshot: i64, resume: bool = false, explicit_title: bool = false, schema_json: const u8[:] = "", observe: bool = false) {
     let s: Session& = server.sessions[index];
+    // Freeze profiles for the entire turn. The child must use the definition
+    // the model was offered, even if its file changes while the model runs.
+    var profiles: workers::Spec[>..] = [];
+    workers::remove(server.worker_definitions, index);
+    s.host.worker_names.clear();
+    if s.use_definitions && compact == 0 && !permissions::matches(s.denies, "task", true) {
+        let home = store::product_home();
+        definitions::catalog(home, true, s.workspace, s.denies, profiles);
+        definitions::catalog(home, false, s.workspace, s.denies, profiles);
+        for profile in profiles {
+            server.worker_definitions.push(workers::Registration { owner: index, worker: profile });
+            format(s.host.worker_names, ",\"", profile.name[..], "\"");
+        }
+    }
     let remote = offers(server, s);
     s.cancel = sync::cancel_token_new();
     s.replies = channel::open_bytes(4, 67108864);
@@ -166,7 +181,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         skill_dirs: cat.skill_dirs[..], local_skills: cat.local_skills[..],
         memory_dir: if server.unattended || s.source_review { "" } else { memory::directory(cat.memory_dir, s.workspace)[..] },
         memory: cat.memory, headless: cat.headless, circuit: s.circuit, denies: s.denies, allows: s.allows,
-        governance: copy(server.governance),
+        governance: copy(server.governance), profiles: profiles[..],
     };
     let title = if !resume && !server.unattended && compact == 0 && (explicit_title || s.last_request.len > 0) {
         start_title(server, run, text, explicit_title)
@@ -404,7 +419,7 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
         let focus = value::text(params, if json::member(params, "userContext") { "userContext" } else { "user_context" });
         if focus.len > 16384 { invalid(id, "Compaction focus is too large"); return; }
         let budget = if mode == "deterministic_snapshot" { if supplied { max_size } else { 2048 } } else { 0 };
-        launch_job(server, cat, index, id, "", focus, "", 0, 1, budget);
+        launch_job(server, cat, index, id, "", str(focus), "", 0, 1, budget);
         return;
     }
     if method == "_aster/goal/state" || method == "_aster/goal/definition" || method == "_aster/goal/plan" || method == "_aster/goal/control" ||

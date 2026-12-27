@@ -57,19 +57,9 @@ fn edit_configuration(workspace: const u8[:], program: const u8[:]) -> const u8[
     let file = host_acl(workspace);
     var source: u8[>..] = [];
     if file.len == 0 || !store::read_bounded(file, 1048576, source) { return "Cannot read private model configuration"; }
-    var dir: u8[>..] = [];
-    if !os::create_temp_dir("aster-config-", dir) { return "Cannot create private editor directory"; }
-    defer os::remove_dir_all(dir);
-    let scratch = config::join_path(dir, "config.acl");
-    if !chmod(dir, 448) || !store::write_private(scratch, source) { return "Cannot prepare private editor file"; }
-    let argv = program_arguments(program, scratch);
-    if argv.len == 0 { return "Invalid editor command"; }
-    let child = spawn(argv, "", "", 0);
-    if child < 0 { return "Cannot start editor"; }
-    defer child_close(child as u64);
-    if wait(child as u64) != 0 { return "Editor failed. Configuration unchanged."; }
     var updated: u8[>..] = [];
-    if !store::read_bounded(scratch, 1048576, updated) { return "Cannot load edited configuration"; }
+    let error = private_editor(program, "config.acl", source, updated);
+    if error.len > 0 { return error; }
     if updated[..] == source[..] { return "Configuration unchanged."; }
     if !valid_acl(updated) { return "Invalid provider or model configuration. File unchanged."; }
     if !provider_file::replace_host_file(file, source, updated) { return "Configuration changed or locked. Edits not saved."; }
@@ -154,4 +144,20 @@ fn confirm_import(work: const u8[:], revision: const u8[:], addition: const u8[:
         return "Cannot save Claude models. Nothing imported.";
     }
     return "Claude models imported. Use /new to load changes.";
+}
+
+fn private_editor(program: const u8[:], leaf: const u8[:], source: const u8[:], updated: u8[>..]&) -> const u8[:] {
+    var dir: u8[>..] = [];
+    if !os::create_temp_dir("aster-config-", dir) { return "Cannot create private editor directory"; }
+    defer os::remove_dir_all(dir);
+    let scratch = config::join_path(dir, leaf);
+    if !chmod(dir, 448) || !store::write_private(scratch, source) { return "Cannot prepare private editor file"; }
+    let argv = program_arguments(program, scratch);
+    if argv.len == 0 { return "Invalid editor command"; }
+    let child = spawn(argv, "", "", 0);
+    if child < 0 { return "Cannot start editor"; }
+    defer child_close(child as u64);
+    if wait(child as u64) != 0 { return "Editor failed. Configuration unchanged."; }
+    if !store::read_bounded(scratch, 1048576, updated) { return "Cannot load edited file"; }
+    return "";
 }

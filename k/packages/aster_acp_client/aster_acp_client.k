@@ -82,7 +82,8 @@ root struct Client {
 
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
-        resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default") -> bool {
+        resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default",
+        agent_role: const u8[:] = "") -> bool {
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
         return fail(client, "Invalid session selection");
     }
@@ -92,6 +93,13 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
     if !valid_mode(posture) { return fail(client, "Invalid permission mode"); }
     client.mode = posture;
     var meta: u8[>..] = [];
+    if agent_role.len > 4096 || contains(agent_role, 0) || !unicode::valid_utf8(agent_role) ||
+       (agent_role.len > 0 && (!interactive || !client.paired || !client.aster)) {
+        return fail(client, "Invalid agent definition for this client");
+    }
+    if interactive && client.paired && client.aster {
+        format(meta, ",\"asterHost\":{\"role\":", value::quoted(agent_role)[..], ",\"userDefinitions\":true}");
+    }
     if client.selection.len > 0 { format(meta, ",\"asterPluginSelection\":", client.selection[..]); }
     if client.aster && posture != "default" { format(meta, ",\"permissionPosture\":\"", posture, "\""); }
     if continue_last {

@@ -6,6 +6,7 @@ import aster_cli.mcp_config;
 import aster_cli.options;
 import aster_cli.preferences;
 import aster_cli.permission_mode;
+import aster_core.definitions;
 
 fn test_draft_precedes_interrupt_and_escape_is_only_a_reminder() {
     var chat = tui::Chat { .. };
@@ -1179,4 +1180,51 @@ fn test_extension_catalog_navigation_wraps_and_preserves_request_identity() {
     c.operation = acpclient::Control { kind: .Marketplace, id: 4, .. };
     let reply = """{"jsonrpc":"2.0","id":4,"result":{"schema":"aster.acp.session-resources.v1","sessionId":"s","topic":"plugins","items":[],"truncated":false}}""";
     assert(acpclient::dispatch(c, reply) == -1 && c.session.len == 0);
+}
+
+fn test_role_definitions_do_not_grant_worker_capabilities() {
+    var spec = tui::role_spec();
+    assert(definitions::parse("---\nname: guide\ndescription: File guide\n---\nRead this file.", "guide", false, spec));
+    assert(spec.name[..] == "guide" && spec.prompt[..] == "Read this file." && spec.permissions.len == 0);
+    var persona = tui::role_spec();
+    assert(definitions::parse("instructions = \"Summarize changes.\"\n", "editor", true, persona));
+    assert(persona.prompt[..] == "Summarize changes." && persona.description[..] == "Summarize changes.");
+    for raw in ["---\nname: other\n---\nMismatch", "---\nname: guide\ntools: Shell\n---\nrun", "---\nname: guide\n---\n"] {
+        var bad = tui::role_spec();
+        assert(!definitions::parse(raw, "guide", false, bad));
+    }
+    for raw in ["", "instructions=\"\"", "instructions=\"safe\"\nmodel=\"other\""] {
+        var bad = tui::role_spec();
+        assert(!definitions::parse(raw, "guide", true, bad));
+    }
+    for name in ["", ".", "../profile", "user/x", "plan", "review", "skill", "general", "a b"] {
+        assert(!definitions::name_ok(name));
+    }
+}
+
+fn test_editor_and_delete_actions_require_an_idle_paired_session() {
+    var c = acpclient::Client { session: "s", interactive: true, aster: true, .. };
+    var chat = tui::Chat { .. };
+    assert(tui::submit(chat, c, "/agents create editor") && chat.external == .Closed);
+    c.paired = true;
+    c.active = true;
+    assert(tui::submit(chat, c, "/personas edit sample") && chat.external == .Closed);
+    c.active = false;
+    assert(tui::submit(chat, c, "/config-agents delete ../file") && chat.help == .Closed);
+    assert(tui::submit(chat, c, "/personas default nope") && chat.help == .Closed);
+    assert(tui::submit(chat, c, "/agents use general") && chat.help == .RoleConfirm);
+    var draft = tui::Editor { .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::handle_key(chat, c, draft, esc) && chat.help == .Closed && !chat.done);
+    assert(chat.history.len == 0 && !c.active);
+}
+
+fn test_definition_preview_is_text_and_rejects_terminal_control_sequences() {
+    var spec = tui::role_spec();
+    let basic = "---\nname: helper\ndescription: Review files\n---\n";
+    assert(definitions::parse(str(basic, "Review\n\tsrc/"), "helper", false, spec));
+    for text in ["show\x1b[2J", "hide\x07", "move\xc2\x9b2A"] {
+        var bad = tui::role_spec();
+        assert(!definitions::parse(str(basic, text), "helper", false, bad));
+    }
 }

@@ -70,7 +70,7 @@ fn start_child(server: Server&, cat: const config::Catalog&, event: const agent:
         role: s.role, mode: s.mode, cancel: s.cancel, replies: channel::ByteChannel { id: 0 },
         unattended: server.unattended, english_ui: server.english_ui, reply_language: s.language,
         effort: s.effort, search: if s.source_review { channel::Channel<agent::SearchJob> { id: 0 } } else { server.search },
-        denies: s.denies, allows: s.allows, .. };
+        denies: s.denies, allows: s.allows, profiles: workers::select(server.worker_definitions, event.owner)[..], .. };
     var spawn: u8[>..] = [];
     if !taskhost::start(s.family, s.epoch, run, event, spawn) { return; }
     taskview::observe(server.task_views, s.id, spawn);

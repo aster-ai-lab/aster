@@ -187,6 +187,8 @@ def check(client, workspace, env, server, ktui=False):
             ("docs", ("docs", "howto", "guides"), b"How-to guides", b"/docs sessions"),
             ("release-notes", ("release-notes", "changelog"), b"Release notes", b"Interactive K terminal"),
             ("view-plan", ("view-plan", "show-plan", "plan-view"), b"Current plan", b"No plan for this session."),
+            ("config-agents", ("config-agents", "agents"), b"Agent definitions", b"/agents create"),
+            ("personas", ("personas",), b"Task personas", b"No custom personas."),
             ("config", ("config",), b"Providers and models", b"Press e to edit providers"),
             ("import-claude", ("import-claude",), b"Import Claude settings", b"No readable Claude settings"),
             ("skills", ("skills",), b"Skill catalog", b"self-awareness"),

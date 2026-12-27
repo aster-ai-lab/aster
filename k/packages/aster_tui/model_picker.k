@@ -125,6 +125,8 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     command(menu, filter, "fork", "", "Branch after the last completed turn");
     command(menu, filter, "rewind", "undo", "Branch at a previous turn");
     command(menu, filter, "recover", "", "Draft a review in a fresh session");
+    command(menu, filter, "config-agents", "agents", "Manage agent definitions and the default role");
+    command(menu, filter, "personas", "", "Manage task personas");
     command(menu, filter, "init", "", "Preview a project AGENTS.md");
     command(menu, filter, "config", "", "Configure providers and models");
     command(menu, filter, "import-claude", "", "Preview Claude model settings");
