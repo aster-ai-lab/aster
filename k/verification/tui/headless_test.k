@@ -18,6 +18,11 @@ import aster_cli.update_install;
 import aster_core.config_paths;
 import aster_cli.use_catalog;
 import aster_cli.tool_metadata;
+import aster_cli.tool_payload;
+import aster_cli.tool_release;
+import archive.tar;
+import archive.zip;
+import compress.gzip;
 import aster_cli.tool_store;
 import aster_os.active_paths;
 import aster_os;
@@ -284,4 +289,81 @@ fn test_provider_listings_preserve_aliases_and_reject_partial_cache_replacement(
     assert(git.releases.len == 2 && git.releases[0].id[..] == "1.0" && git.releases[1].prerelease);
     assert(!toolmeta::parse(git, "github", """[{"draft":1}]""", more));
     assert(!toolmeta::parse(git, "github", """[{"tag_name":"../bad"}]""", more));
+}
+
+fn test_tool_payload_publishes_only_verified_regular_files_and_never_overwrites() {
+    var raw: u8[>..] = [];
+    assert(tar::add_file(raw, "uv-x64/uv", "binary", 493));
+    assert(tar::add_file(raw, "uv-x64/uvx", "companion", 493));
+    assert(tar::add_file(raw, "uv-x64/doc/README", "help"));
+    tar::finish(raw);
+    var gz: u8[>..] = [];
+    assert(gzip::compress(raw, 1, gz));
+    var pkg = toolpayload::Files { .. };
+    assert(toolpayload::archive(pkg, "uv.tar.gz", gz));
+    assert(toolpayload::program(pkg, "uv") >= 0);
+    var root: u8[>..] = [];
+    assert(os::create_temp_dir("aster-artifact-", root));
+    defer { os::remove_dir_all(root); }
+    assert(toolpayload::publish(root, "uv", "1.2.3", pkg, false));
+    assert(!toolpayload::publish(root, "uv", "1.2.3", pkg, false));
+    var row = toolstore::Receipt { .. };
+    assert(toolstore::load(row, root, "uv", "1.2.3"));
+    let base = toolstore::installation(root, row);
+    var data: u8[>..] = [];
+    assert(read_file(config::join_path(base, "uvx"), data) && data[..] == "companion");
+    data.clear();
+    assert(read_file(config::join_path(base, "doc/README"), data) && data[..] == "help");
+    var zipfile = zip::Writer { .. };
+    assert(zip::writer_add_stored(zipfile, "one/uv.exe", "windows"));
+    var zipped: u8[>..] = [];
+    zip::writer_finish(zipfile, zipped);
+    var win = toolpayload::Files { .. };
+    assert(toolpayload::archive(win, "uv.zip", zipped) && toolpayload::program(win, "uv") == 0);
+    assert(!toolpayload::add(win, "../other", "bad", true));
+    assert(!toolpayload::add(win, "C:/other", "bad", true));
+    assert(!toolpayload::archive(win, "invalid.zip", gz));
+}
+
+fn test_tool_payload_npm_bin_has_no_package_hooks() {
+    var raw: u8[>..] = [];
+    assert(tar::add_file(raw, "package/package.json", """{"scripts":{"postinstall":"do-not-invoke"},"bin":{"ntn":"./dist/main.mjs"}}"""));
+    assert(tar::add_file(raw, "package/dist/main.mjs", "console.log(42)"));
+    tar::finish(raw);
+    var gz: u8[>..] = [];
+    assert(gzip::compress(raw, 1, gz));
+    var pkg = toolpayload::Files { .. };
+    assert(!toolpayload::npm(pkg, "missing", gz));
+    assert(toolpayload::npm(pkg, "ntn", gz));
+    assert(pkg.parts.len == 1 && pkg.parts[0].path[..] == "ntn");
+    assert(pkg.data[..] == "#!/usr/bin/env node\nconsole.log(42)");
+}
+
+fn test_tool_release_host_assets_need_an_unambiguous_product_and_pinned_origin() {
+    let targets = toolrelease::tokens("darwin", "arm64", false);
+    let direct = """{"name":"fd-aarch64-apple-darwin.tar.gz","browser_download_url":"https://github.com/sharkdp/fd/releases/download/v1.0.0/fd-aarch64-apple-darwin.tar.gz","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}""";
+    let start = """{"tag_name":"v1.0.0","assets":[{"name":"fd-aarch64-apple-darwin.tar.gz.sha256"},{"name":"fd-aarch64-apple-darwin-baseline.tar.gz"},""";
+    let body = str(start, direct, "]}");
+    var asset = toolrelease::Asset { .. };
+    assert(toolrelease::github(asset, body, "sharkdp/fd", "fd", "1.0.0", targets));
+    assert(asset.name[..] == "fd-aarch64-apple-darwin.tar.gz" && asset.integrity.len == 64);
+    var stale = toolrelease::Asset { .. };
+    assert(!toolrelease::github(stale, body, "sharkdp/fd", "fd", "1.0.1", targets));
+    assert(!toolrelease::github(stale, body, "owner/other", "fd", "1.0.0", targets));
+    assert(!toolrelease::github(stale, body, "sharkdp/fd", "fd", "1.0.0", toolrelease::tokens("windows", "amd64", false)));
+    assert(!toolrelease::github(stale, str(start, direct, ",", direct, "]}"), "sharkdp/fd", "fd", "1.0.0", targets));
+    assert(toolrelease::score("dep-darwin-arm64.zip", "aster-office", targets) == -1);
+    let musl = toolrelease::tokens("linux", "arm64", true);
+    assert(toolrelease::score("fd-aarch64-unknown-linux-gnu.tar.gz", "fd", musl) == -1);
+    assert(toolrelease::score("fd-aarch64-unknown-linux-musl.tar.gz", "fd", musl) >= 0);
+}
+
+fn test_tool_release_npm_requires_matching_registry_name_version_and_integrity() {
+    let body = """{"name":"@scope/ntn","versions":{"1.0.0":{"name":"@scope/ntn","version":"1.0.0","dist":{"tarball":"https://registry.npmjs.org/@scope/ntn/-/ntn-1.0.0.tgz","integrity":"sha512-80ia3A569xQ8/WMf9VHz2J1yH5gNLXpD0QrRv7yGPTgum7RNICLbUJHG1J1C3WkTfSg54NP09B5rblh+kqysfw=="}}}}""";
+    var asset = toolrelease::Asset { .. };
+    assert(toolrelease::npm(asset, body, "@scope/ntn", "1.0.0"));
+    assert(toolrelease::sri(asset.integrity, "Aster") && !toolrelease::sri(asset.integrity, "aster"));
+    assert(!toolrelease::sri("abc", "Aster"));
+    assert(!toolrelease::npm(asset, body, "ntn", "1.0.0"));
+    assert(!toolrelease::npm(asset, body, "@scope/ntn", "2.0.0"));
 }

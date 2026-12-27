@@ -11,6 +11,7 @@ import aster_core.store_files;
 import .env_command;
 import .env_sources;
 import .tool_store;
+import .tool_release;
 import .tool_shims;
 import .tool_lock;
 import .command_args;
@@ -151,7 +152,10 @@ fn choose(ctx: Context&, name: const u8[:], request: const u8[:], root: const u8
     } else if !toolstore::resolve(ctx.store, name, request, s.receipt, layout, implicit) {
         if layout.reason.len > 0 { return error(layout.reason); }
         if install && !ctx.offline && starts_with(spec, "pipx:") { return error("tool runtime is missing: uv"); }
-        return error(str("tool not installed: ", name, "@", request, if install { " (downloads disabled)" } else { "" }));
+        if !install || ctx.offline {
+            return error(str("tool not installed: ", name, "@", request, if install { " (downloads disabled)" } else { "" }));
+        }
+        if !toolrelease::acquire(ctx.store, name, request, ctx.identity, ctx.windows, s.receipt, layout) { return false; }
     }
     let delimiter: u8 = if ctx.windows { ';' } else { ':' };
     for dir in split(layout.bins[..], 0) {

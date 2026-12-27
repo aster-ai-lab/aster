@@ -13,6 +13,8 @@ import .env_command;
 import .env_runtime;
 import .env_sources;
 import .tool_store;
+import .tool_metadata;
+import .tool_release;
 import .tool_shims;
 import .tool_version;
 import .tool_activate;
@@ -134,6 +136,7 @@ fn resolve(plan: Plan&, ctx: const envrun::Context&) -> bool {
         if contains(raw, ':') && !starts_with(raw, "prefix:") && !starts_with(raw, "sub-") {
             return envrun::error(str("unsupported tool version request: ", raw[..]));
         }
+        if !ctx.offline && !toolmeta::refresh(ctx.store, name) { return false; }
         var listing = toolstore::Index { .. };
         if !toolstore::cache(ctx.store, spec, listing) {
             return envrun::error(if listing.reason.len > 0 { listing.reason[..] } else { "invalid tool spec: version cache identity mismatch" });
@@ -232,13 +235,12 @@ fn prune(plan: const Plan&, ctx: const envrun::Context&) -> bool {
 }
 
 fn apply(plan: const Plan&, doc: const envcommand::Declarations&, ctx: const envrun::Context&, cleanup: bool) -> bool {
-    if ctx.offline {
-        var remaining: i64 = toolcheck::MAX_BYTES;
-        for row in plan.rows {
-            if row.version.len == 0 { continue; }
-            var receipt = toolstore::Receipt { .. };
-            if !toolactivate::verify(ctx.store, row.name, row.version, receipt, remaining) { return false; }
-        }
+    var remaining: i64 = toolcheck::MAX_BYTES;
+    for row in plan.rows {
+        if row.version.len == 0 { continue; }
+        if !ctx.offline && !toolrelease::ensure(ctx.store, row.name, row.version, ctx.identity, ctx.windows) { return false; }
+        var receipt = toolstore::Receipt { .. };
+        if !toolactivate::verify(ctx.store, row.name, row.version, receipt, remaining) { return false; }
     }
     for row in plan.rows {
         if row.version.len != 0 && !toolactivate::activate(ctx.store, row.name, row.version, ctx.windows) { return false; }
