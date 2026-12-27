@@ -512,11 +512,19 @@ mod tests {
 
     #[test]
     fn host_text_lands_in_extra_and_keeps_the_budget_line() {
-        let delivery_contract =
-            include_str!("../../../../apps/studio/src-tauri/src/agent_plane/delivery_contract.md")
-                .trim();
-        assert!(8000 + 2 + delivery_contract.chars().count() <= GUIDELINES_LIMIT);
+        let rules = [
+            "Do not turn goals, targets or plans into completed events or actual periods",
+            "Label assumptions as unverified hypotheses",
+            "do not imply supporting source evidence or confirmed causes",
+            "Verify every derived numerical conclusion with available tools",
+            "Compare the same periods, coverage, units and exclusions",
+            "Format derived numbers without thousands grouping separators",
+            "unless explicitly required by the user or source",
+        ];
         let caller = format!("每次都带上{}", "字".repeat(7995));
+        let contract = rules.join("\n");
+        let padding = GUIDELINES_LIMIT - caller.chars().count() - 2 - contract.chars().count();
+        let delivery_contract = format!("{}{contract}", "文".repeat(padding));
         let parsed = meta(serde_json::json!({
             "asterHost": {
                 "guidelines": format!("{caller}\u{0000}\n\n{delivery_contract}"),
@@ -534,16 +542,8 @@ mod tests {
             &host,
         );
         let built = slots.build();
-        assert_eq!(built.matches(delivery_contract).count(), 1);
-        for required in [
-            "Do not turn goals, targets or plans into completed events or actual periods",
-            "Label assumptions as unverified hypotheses",
-            "do not imply supporting source evidence or confirmed causes",
-            "Verify every derived numerical conclusion with available tools",
-            "Compare the same periods, coverage, units and exclusions",
-            "Format derived numbers without thousands grouping separators",
-            "unless explicitly required by the user or source",
-        ] {
+        assert_eq!(built.matches(&delivery_contract).count(), 1);
+        for required in rules {
             assert!(
                 built.contains(required),
                 "missing transported rule: {required}"
@@ -555,7 +555,7 @@ mod tests {
         let extra = slots.extra.unwrap();
         assert!(extra.starts_with("kept\n\nHost instructions:\n"));
         assert!(extra.contains("每次都带上"));
-        assert!(extra.contains(delivery_contract));
+        assert!(extra.contains(&delivery_contract));
         assert!(extra.contains(REVIEW_SUBAGENT));
         assert_eq!(slots.output_language.as_deref(), Some("zh-CN"));
         assert!(slots.role.is_none());

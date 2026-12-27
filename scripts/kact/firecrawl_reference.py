@@ -18,10 +18,6 @@ def build(out, fixture=firecrawl_live):
         subprocess.run(["tar","xf","-","-C",out],stdin=git.stdout,check=True)
         if git.wait():
             raise RuntimeError("source archive failed")
-    # Cargo reads the workspace member manifests even for a single selected package.
-    for sub in ("src-tauri","native"):
-        rel = Path("apps/studio")/sub
-        (out/rel).symlink_to(rel.resolve(strict=True),target_is_directory=True)
     if fixture is firecrawl_live:
         routes = [("crates/search/src/providers/firecrawl.rs", b"https://api.firecrawl.dev/v2/search", fixture.ENDPOINT)]
     elif hasattr(fixture, "routes"):

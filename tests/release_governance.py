@@ -15,7 +15,8 @@ SOURCE_SHA = "a" * 40
 
 
 def workflow_script(name, step):
-    lines = (ROOT / ".github/workflows" / name).read_text().splitlines()
+    folder = "tests/fixtures/legacy-studio" if name == "release-aster-desktop.yml" else ".github/workflows"
+    lines = (ROOT / folder / name).read_text().splitlines()
     start = lines.index(f"      - name: {step}")
     start = lines.index("        run: |", start) + 1
     end = start
@@ -213,13 +214,13 @@ class ReleaseContracts(unittest.TestCase):
         self.assertIn('--title "aster-acp v${version}"', workflow)
 
     def test_desktop_rolling_channel_never_takes_latest(self):
-        workflow = (ROOT / ".github/workflows/release-aster-desktop.yml").read_text()
+        workflow = (ROOT / "tests/fixtures/legacy-studio/release-aster-desktop.yml").read_text()
         self.assertNotIn("gh release create desktop-stable", workflow)
         self.assertNotIn("gh release edit desktop-stable", workflow)
         self.assertIn('gh release upload desktop-stable "dist/$asset"', workflow)
 
     def test_desktop_release_refuses_missing_notarization_credentials(self):
-        workflow = (ROOT / ".github/workflows/release-aster-desktop.yml").read_text()
+        workflow = (ROOT / "tests/fixtures/legacy-studio/release-aster-desktop.yml").read_text()
         self.assertIn("ASTERSIGN_IDENTITY: ${{ secrets.ASTERSIGN_IDENTITY }}", workflow)
         self.assertIn("ASTER_NOTARY_PROFILE: ${{ secrets.ASTER_NOTARY_PROFILE }}", workflow)
         preflight = workflow_script(

@@ -6,7 +6,7 @@
 
 ## 本地默认入口
 
-在父仓库根目录运行。先初始化 `apps/studio`、`apps/desktop` 和 `apps/work` 子模块。需要项目固定的 Rust 工具链及 Python 3.11+。系统 Python 过旧时，入口会尝试通过 uv 查找本机已有的解释器。首次构建需要获取锁定的 K 工具链和依赖。
+在父仓库根目录运行。先初始化 `apps/desktop` 和 `apps/work` 子模块。需要项目固定的 Rust 工具链及 Python 3.11+。系统 Python 过旧时，入口会尝试通过 uv 查找本机已有的解释器。首次构建需要获取锁定的 K 工具链和依赖。
 
 | 客户端 | 只构建 | 构建并启动 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@
 
 配对目录位于 `target/k-local/<平台>/<源码指纹>/bin`，包含两个可执行文件、构建标识、校验清单和离线嵌入资源。开发入口会校验当前源码、二进制摘要和两个入口返回的构建标识。重复启动同一构建可直接运行该目录内的 `aster`。校验失败时停止，不会回退到 PATH 中的其他 ACP。
 
-`just build-rust`、`just code-rust` 保留 Rust 终端对照。Studio 使用 `just build-studio`。本地构建不会替换系统安装或修改发布渠道。
+`just build-rust`、`just code-rust` 保留 Rust 终端对照。本地构建不会替换系统安装或修改发布渠道。
 
 ## 纯 K 终端候选
 
@@ -36,7 +36,7 @@ target/k-tui-local/bin/aster
 
 ## 发布入口与兼容边界
 
-K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。CLI 和桌面宿主仍由 Rust 构建。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端，独立桌面应用使用 `scripts/build-desktop-acp.py` 构建内含嵌入资源的 K 后端。旧版 Studio 有独立入口 `just build-studio`。
+K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。CLI 和桌面宿主仍由 Rust 构建。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端，独立桌面应用使用 `scripts/build-desktop-acp.py` 构建内含嵌入资源的 K 后端。
 
 独立 ACP 归档使用 `python3 scripts/kact/release_acp.py macos --output target/k-acp-release`。输出目录必须是新目录。按本机平台选择 `macos`、`windows`、`linux`、`linux-musl` 或 `linux-musl-arm64`。独立归档只交付一个程序，使用 `aster-k-acp-v1` 构建标识。CLI 配对使用 `aster-cli-pair-v1`，离线开发候选使用 `aster-k-candidate-v1`。三者不能互换。实际发布需遵守[发布治理](../docs/release-governance.md)。
 
@@ -67,7 +67,7 @@ Windows 的普通请求走 WinHTTP。需要双向流的连接使用 Winsock 和�
 
 ## 本机开发
 
-在仓库根目录运行。需要 Python 3.11 以上、Just、kact 0.7.2 和宿主原生编译工具。首次构建下载 K 0.9.3 和 QuickJS-NG 0.18.0，校验后使用本地缓存。修改 K 依赖后用该版本的 `k lock --offline` 在本目录更新锁。构建时要求锁已生效。构建 TUI 或 Rust 对照工具另需仓库指定的 Cargo 工具链和工作区清单。Cargo 仍装载已废弃 Studio 的清单，Studio 不参与功能验收。
+在仓库根目录运行。需要 Python 3.11 以上、Just、kact 0.7.2 和宿主原生编译工具。首次构建下载 K 0.9.3 和 QuickJS-NG 0.18.0，校验后使用本地缓存。修改 K 依赖后用该版本的 `k lock --offline` 在本目录更新锁。构建时要求锁已生效。构建 TUI 或 Rust 对照工具另需仓库指定的 Cargo 工具链和工作区清单。
 
 ```sh
 just k-doctor
@@ -169,7 +169,7 @@ ACP 和 SDK 为每个会话分配独立的搜索熔断状态。每个引擎连�
 
 选择 `engines = ["bocha"]` 时，在可信 search 块内配置 `engine "bocha" { api_key = env("BOCHA_API_KEY") }`。请求会发送至 `https://api.bochaai.com/v1/web-search`，可能产生费用。请求携带独立 Bearer 密钥、summary=true 和 count=10。设置 full_text_bytes 时会保留受限长度的摘要。缺少密钥会在请求前返回 provider_not_ready。自定义地址只能指向可信 HTTPS 或回环 HTTP 服务。
 
-Bocha 对照试验使用隔离的 Rust 测试构建。Rust ACP 不转发该引擎的自定义地址，测试构建仅将 Rust 提供方默认地址替换为回环地址。只在本机运行该构建，不可作为发行基线。下面的命令需要新的输出目录、空闲的本机 48932 端口、可离线编译的 Cargo 依赖及已初始化的 Studio 工作区清单。模型请求使用真实 Kimi，搜索服务器只接受合成凭据。
+Bocha 对照试验使用隔离的 Rust 测试构建。Rust ACP 不转发该引擎的自定义地址，测试构建仅将 Rust 提供方默认地址替换为回环地址。只在本机运行该构建，不可作为发行基线。下面的命令需要新的输出目录、空闲的本机 48932 端口、可离线编译的 Cargo 依赖。模型请求使用真实 Kimi，搜索服务器只接受合成凭据。
 
 ```sh
 just k-bocha-reference target/bocha-reference

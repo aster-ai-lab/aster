@@ -129,7 +129,7 @@ the template before mounting. Add `&derived=1` to retain recalculated results
 through the public derived callback. The read-only `Initial content` and
 `Editor content` fields expose actual codec/editor values for comparison.
 The default journeys keep their existing inputs. The real Studio host suite
-is documented in `apps/studio/tests/e2e/office/README.md`.
+is documented in the standalone Studio repository.
 
 `spreadsheet-derived-journeys.acl` verifies that consumers using only `onChange`
 still receive computed formula caches, retain them through a real XLSX round

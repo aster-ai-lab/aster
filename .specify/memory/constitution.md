@@ -14,11 +14,10 @@ of the path it edits. Crate identifiers that start with `aster-` remain.
 
 ### Product regime
 
-Paths: `apps/aster`, `apps/studio`, `crates/code`,
+Paths: `apps/aster`, `crates/code`,
 `crates/terminal`.
 
-Obligations: a small hermetic test for new behavior; Tauri commands
-for Aster desktop tenants; membership in the root Cargo workspace;
+Obligations: a small hermetic test for new behavior; membership in the root Cargo workspace;
 `publish = false`.
 
 ### Control-plane regime
@@ -39,7 +38,7 @@ adapter and on live PostgreSQL. PostgreSQL harnesses use
 
 `apps/api`, `apps/cloud`, and `apps/control-plane` keep their own
 Cargo workspaces. They are not members of the root workspace.
-`apps/gateway` stays in the root workspace because Studio embeds it.
+`apps/gateway` stays in the root workspace.
 
 ### Shared-crate copies
 
@@ -90,7 +89,7 @@ coerced. **NON-NEGOTIABLE.**
 ### V. Workspaces and Published APIs
 
 Library code does not depend on a desktop shell. On a product path,
-Aster desktop tenants share the root Cargo workspace and lockfile
+Rust packages share the root Cargo workspace and lockfile
 and do not grow another workspace. Cross-crate use goes through the
 owning crate's public API. Preserve upstream package names and
 public Rust APIs unless a task explicitly requires a rename.
@@ -172,10 +171,8 @@ applications under `apps/`, and TypeScript or React libraries under
 `packages/`. A second checkout of this repository is a git worktree, and
 creating any new Git branch or Git worktree requires the user's explicit
 permission for the current task.
-The user-authorized desktop source boundary is the private submodule at
-`apps/studio` (`git@github.com:aster-ai-lab/studio.git`, `main`). It remains in
-the root Rust workspace and uses the root lockfile; the parent tracks only
-its gitlink, never desktop source files.
+The parent tracks only gitlinks for the independent desktop products
+`apps/desktop` and `apps/work`. Studio belongs to its standalone repository.
 **NON-NEGOTIABLE.**
 
 ### XIV. Names Are Not Guessed

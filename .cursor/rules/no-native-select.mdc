@@ -12,8 +12,8 @@ palette, radius, dark mode and motion rules, and cannot be inspected by the back
 
 ## Rule
 
-Applies to Studio, the Console (`apps/web`), `@aster-ai-lab/ui`, `@aster-ai-lab/intelligent-ui`, `@aster-ai-lab/form`,
-and vanilla shells (e.g. Studio's first-run shell):
+Applies to the Console (`apps/web`), `@aster-ai-lab/ui`, `@aster-ai-lab/intelligent-ui`, `@aster-ai-lab/form`,
+and vanilla shells:
 
 1. **Never** ship native `<select>`, `<datalist>` or `document.createElement('select')`.
 2. **Use** `SearchSelect` from `@aster-ai-lab/ui` by default:
@@ -22,10 +22,8 @@ and vanilla shells (e.g. Studio's first-run shell):
    - `allowClear={false}` when a value is always required;
    - an explicit `aria-label` (or a visible label), i18n option labels, string values.
 3. **Use** `Combobox` only when the trigger must read as a text field.
-4. Without React, draw the same anatomy (`SelectControl` in `@aster-ai-lab/form`, the shell picker in
-   `apps/studio/src/renderer/shell/studioClient.mjs`).
-5. The Radix `Select` composite is legacy: its screens are a shrink-only list in
-   `apps/studio/src/renderer/__tests__/noNativeSelect.test.ts`. Do not add a new usage.
+4. Without React, follow the anatomy of `SelectControl` in `@aster-ai-lab/form`.
+5. Do not introduce new uses of the legacy Radix `Select` composite.
 6. Visual, keyboard and ARIA contract: `DESIGN.md` §6 "Picker (dropdown)". Rationale and enforcement:
    `docs/development-standards.md` §15, constitution XVI.
 7. Tests open the trigger and click the `role="option"` row; never `selectOptions` or a `change` event.

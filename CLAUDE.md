@@ -6,7 +6,7 @@
 
 ## 一句话
 
-Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可嵌入的 Agent 执行内核（Core / ACP），以及共享的桌面宿主（Aster Studio）。CLI 与 Studio 都通过 ACP 调用 Core；Core 管理模型、工具与完成判定，Effect 用事实日志驱动执行与恢复。
+Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可嵌入的 Agent 执行内核（Core / ACP）。CLI 与独立桌面客户端 都通过 ACP 调用 Core；Core 管理模型、工具与完成判定，Effect 用事实日志驱动执行与恢复。
 
 ## 三条产品线（版本彼此独立）
 
@@ -14,7 +14,8 @@ Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可�
 | --- | --- | --- | --- |
 | Aster CLI（`aster` + `aster-acp` 成对交付） | `apps/aster`, `crates/code/acp` | `apps/aster/Cargo.toml` | `aster-cli-vX.Y.Z` |
 | Core / ACP 源码与平台归档 | `crates/code/core`, `crates/code/acp` | 两个 Cargo.toml 必须一致 | `aster-acp-vX.Y.Z` |
-| Aster Studio（桌面版） | `apps/studio` | 独立 | `vX.Y.Z`（仓库 Latest 归它） |
+| Aster Desktop | `apps/desktop` | 独立 | 见客户端仓库 |
+| ToWork | `apps/work` | 独立 | 见客户端仓库 |
 
 发布契约见 [`docs/release-governance.md`](docs/release-governance.md)：CLI 与 Core/ACP 一律 `--latest=false`，滚动通道是 `aster-cli-stable`，版本化 Release 与 tag 有保留窗口要求。
 
@@ -23,7 +24,6 @@ Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可�
 | 路径 | 内容 |
 | --- | --- |
 | `apps/aster/` | CLI 二进制、`src/cli_pair_update.rs` 更新器、`tests/` Rust 集成测试 |
-| `apps/studio/` | 桌面宿主（独立子模块，落地前需 `just studio-land-check`） |
 | `apps/web/`, `packages/` | 站点与前端共享包 |
 | `crates/code/core`, `crates/code/acp` | Agent 内核与 ACP 协议层 |
 | `crates/terminal/` | TUI 渲染（pager / prompt widget / PTY harness） |
@@ -40,9 +40,6 @@ Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可�
 
 - `just build` — 把 `aster` 与 `aster-acp` 构建进同一 `target/`（默认走 `cargo build --locked`，可能自动启用 sccache）
 - `just code *args` — 启动终端，保留 shell 引号转发参数
-- `just build-studio` / `just studio` — 桌面宿主构建与热重载启动
-- `just studio-land-check` — Studio 落地前检查（脏树、gitlink 回退等）
-- `just studio-contracts` — 渲染器契约测试
 - `cargo fmt --all -- --check`、`cargo clippy --locked -p <package> --all-targets --no-deps` — Rust 检查
 
 工具链固定在 `rust-toolchain.toml`（Rust 1.97.1 + clippy/rustfmt + minimal）。**不要**改动 ABI / libc / linker 基线，也不要引入 `target-cpu=native` 之类的机器局部 flag。
@@ -59,10 +56,10 @@ Aster 是一个 Rust 工作区，包含终端编码工具（Aster CLI）、可�
 1. 读 `AGENTS.md`（权威规则），再读目标路径自己的 `AGENTS.md` / `CLAUDE.md`。
 2. 用 `rg` / `rg --files` 从入口和直接依赖定位，不要先扫全仓。
 3. 改动前看该路径的 regime 与已有改动；不要顺手重构相邻代码。
-4. 按 `AGENTS.md` 的 Verification 章节跑检查；Rust 改动前初始化 `apps/studio`。
+4. 按 `AGENTS.md` 的 Verification 章节跑检查。
 5. 提交与推送分开，推送需单独授权。
 6. **铁律**：未经用户当前任务明确允许，禁止私自创建任何 Git 分支或 Git worktree（`git checkout -b` / `git switch -c` / `git branch <new>` / `git worktree add`）；默认直接在当前检出和已有分支（通常为本地 `main`）工作。
 
 ---
 
-本文件只做导航。具体规则、验证清单、Studio 落地约束、Rust 实现规范，一律以 `AGENTS.md` 及其引用的文档为准。
+本文件只做导航。具体规则、验证清单、Rust 实现规范，一律以 `AGENTS.md` 及其引用的文档为准。

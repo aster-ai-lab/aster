@@ -105,126 +105,13 @@ desktop-shared-check:
 desktop-shared-sync:
     python3 scripts/desktop_shared.py --sync
 
-# Build the two companion executables shared by Studio from this workspace.
+# Build the two companion executables for ACP and Office from this workspace.
 build-companions:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "${RUSTC_WRAPPER+x}" != x ] && command -v sccache >/dev/null 2>&1; then export RUSTC_WRAPPER=sccache; fi
     cargo build --locked -p aster-acp -p aster-office-cli --features aster-acp/headless-search
 
-# Build Studio and its companions apart from CLI/check/test artifacts.
-build-studio $slug=env_var_or_default('ASTER_TENANT_SLUG', 'aster'):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    feature="$(python3 apps/studio/scripts/studio_product.py "$slug" feature)"
-    export ASTER_TENANT_SLUG="$slug"
-    TAURI_CONFIG="$(python3 apps/studio/scripts/studio_product.py "$slug" tauri-config)"
-    export TAURI_CONFIG
-    if [ "${CARGO_TARGET_DIR+x}" != x ]; then
-      CARGO_TARGET_DIR="$(python3 apps/studio/scripts/studio_product.py "$slug" dev-target)"
-      export CARGO_TARGET_DIR
-    fi
-    TAURI_CONFIG="$(python3 apps/studio/scripts/studio_product.py "$slug" tauri-config --target-dir "$CARGO_TARGET_DIR")"
-    export TAURI_CONFIG STUDIO_COMPANIONS_STAGED=1
-    if [ "${RUSTC_WRAPPER+x}" != x ] && command -v sccache >/dev/null 2>&1; then export RUSTC_WRAPPER=sccache; fi
-    # One feature graph keeps shared dependencies reusable across both stages.
-    python3 apps/studio/scripts/document_assets.py "$CARGO_TARGET_DIR/debug/studio-resources/document"
-    build_args=(build --locked -p aster-studio -p aster-acp -p aster-office-cli --no-default-features --features "aster-studio/$feature,aster-acp/default,aster-acp/headless-search,aster-office-cli/default")
-    cargo "${build_args[@]}" --bin aster-acp --bin aster-office
-    python3 apps/studio/scripts/studio_product.py "$slug" stage-companions
-    cargo "${build_args[@]}" --bin Studio
-
-# Removed permanently. Do not restore auto-allocated Studio fork windows.
-fork:
-    #!/usr/bin/env bash
-    echo "just fork is removed; Studio fork windows are not allowed." >&2
-    exit 1
-
-# Start Studio with isolated renderer hot reload: Aster on 4318, ToYou on 4319.
-# Default tenant is aster. `just studio toyou` starts the original ToWork product.
-studio $slug=env_var_or_default('ASTER_TENANT_SLUG', 'aster'):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! [[ "${slug}" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
-      echo "invalid tenant slug: ${slug}" >&2
-      exit 1
-    fi
-    # The toolchain (node, cargo, bun) lives under $HOME and is only on PATH
-    # after the profile block runs, which a shell opened earlier never saw.
-    # Add it here so `just studio` works from any shell, not just a fresh one.
-    for dir in "${HOME}/.local/node24/bin" "${HOME}/.cargo/bin" "${HOME}/.bun/bin"; do
-      if [ -d "${dir}" ] && [[ ":${PATH}:" != *":${dir}:"* ]]; then
-        PATH="${dir}:${PATH}"
-      fi
-    done
-    export PATH
-    if [ "$(id -u)" -eq 0 ]; then
-      echo "warning: Studio is starting as root; the fcitx immodule cannot commit composed text for a non-session uid, so IME input will not work. Start it as the session user." >&2
-    fi
-    export ASTER_TENANT_SLUG="${slug}"
-    # Daily use runs the production renderer: the rspack dev watcher and the
-    # unminified React/HMR bundle keep several cores busy even when idle.
-    # `just dev` explicitly opts back into hot reload when it is actually needed.
-    export STUDIO_RENDERER_DEV="${STUDIO_RENDERER_DEV:-0}"
-    cd apps/studio
-    exec scripts/studio-shell.sh
-
-# Start Studio through the X11/XIM input path.
-# The host window is a GTK3 WebKitGTK webview that reaches the input method
-# through the fcitx GTK immodule. That module is D-Bus bound to the session
-# user, so the composed text only commits for the owner of the session bus;
-# run any other way (for example as root) and the webview receives raw
-# keystrokes, so typing "nihao" leaves "nihao" in the composer instead of
-# "你好". The XIM bridge talks to the same input method over X11 instead, so
-# it commits composed text for any client that can open the display.
-# Measured on this host: fcitx module -> "nihao", XIM -> "你好".
-studio-ime $slug=env_var_or_default('ASTER_TENANT_SLUG', 'aster'):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! [[ "${slug}" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
-      echo "invalid tenant slug: ${slug}" >&2
-      exit 1
-    fi
-    python3 apps/studio/scripts/studio_product.py "$slug" feature >/dev/null
-    if [ "$(id -u)" -eq 0 ]; then
-      echo "warning: Studio is starting as root; the XIM bridge still commits text, but the session input method is owned by another uid, so prefer the session user." >&2
-    fi
-    export ASTER_TENANT_SLUG="${slug}"
-    export STUDIO_RENDERER_DEV="${STUDIO_RENDERER_DEV:-1}"
-    export GDK_BACKEND=x11
-    export GTK_IM_MODULE=xim
-    export XMODIFIERS="${XMODIFIERS:-@im=fcitx}"
-    cd apps/studio
-    exec scripts/studio-shell.sh
-
-[macos]
-build-studio-release $slug=env_var_or_default('ASTER_TENANT_SLUG', 'aster'):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    export ASTER_TENANT_SLUG="$slug"
-    cd apps/studio
-    exec pnpm package:host
-
-
-# Install this checkout as a desktop application: a launcher entry plus the
-# hicolor icon ladder under $XDG_DATA_HOME. Without it a dock has no entry to
-# match the window against and paints a generic gear instead of the icon.
-# On Kylin the compositor (kylin-wlcom) never reads the user tree; there run
-# `just studio-desktop install-system` (with sudo), which writes the same pieces
-# into /usr/share where the icon matcher is guaranteed to resolve them.
-# `just studio-desktop remove` / `remove-system` undo it.
-studio-desktop action='install':
-    python3 apps/studio/scripts/studio-desktop.py {{action}}
-
-# Refuse dirty Studio trees, ancestor gitlink rollbacks, and stash-restore tips.
-studio-land-check:
-    python3 scripts/studio_land_guard.py check
-
-# Pinned renderer contracts for deferred disclosure, virtual list, and ModelSelector.
-studio-contracts:
-    python3 scripts/studio_land_guard.py contracts
-
-# Desktop never inherits a Studio tenant from the caller's shell.
 build-desktop:
     python3 scripts/kact/local.py desktop --build-only
 
@@ -236,13 +123,6 @@ build-desktop-release:
 build-towork-release:
     python3 scripts/build-desktop-acp.py darwin-arm64
     TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" bash apps/work/scripts/build-macos.sh
-
-# Start Aster Studio with renderer hot reload. `just dev:toyou` selects that tenant.
-dev $slug=env_var_or_default('ASTER_TENANT_SLUG', 'aster'):
-    STUDIO_RENDERER_DEV=1 just studio "$slug"
-
-# Start Aster Studio for this tenant. `just work:toyou` selects that tenant.
-work $slug=env_var_or_default('ASTER_TENANT_SLUG', 'aster'): (studio slug)
 
 # Named-YOLO hermetic Core/ACP/TUI e2e pack (paired bins; headed/live parked).
 # Opt-in; does not change default CI. %≠Pass.

@@ -1,7 +1,3 @@
-[submodule "studio"]
-	path = apps/studio
-	url = git@github.com:aster-ai-lab/studio.git
-	branch = main
 [submodule "plugins"]
 	path = plugins
 	url = https://github.com/aster-ai-lab/plugins.git

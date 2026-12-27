@@ -54,9 +54,6 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       # Cargo still loads all workspace manifests for the unmodified TUI.
-      - uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Reuse the local build, execution and archive probes
         env:
           TARGET: ${{ matrix.target }}

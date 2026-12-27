@@ -18,10 +18,6 @@ def build(out):
         subprocess.run(["tar","xf","-","-C",out],stdin=git.stdout,check=True)
         if git.wait():
             raise RuntimeError("source archive failed")
-    # Cargo reads the workspace member manifests even for a single selected package.
-    for sub in ("src-tauri","native"):
-        rel = Path("apps/studio")/sub
-        (out/rel).symlink_to(rel.resolve(strict=True),target_is_directory=True)
     p = out/"crates/search/src/providers/bocha.rs"
     raw = p.read_bytes()
     original = b"https://api.bochaai.com/v1/web-search"

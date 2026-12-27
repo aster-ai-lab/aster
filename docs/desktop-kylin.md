@@ -8,7 +8,7 @@
 ## 从 CI 获取候选包
 
 维护者可手动运行 [Desktop Kylin browser candidate](https://github.com/aster-ai-lab/aster/actions/workflows/desktop-kylin.yml)。
-仓库需分别配置仅可读取 Studio 和 Desktop 仓库的 `STUDIO_READ_TOKEN` 和
+仓库需配置仅可读取 Desktop 仓库的
 `DESKTOP_READ_TOKEN`。流程使用主仓固定的子模块版本，在 Ubuntu 24.04 上
 验证静态链接、嵌入资源、本地认证和浏览器会话恢复。通过后保留 7 天构建产物，
 不发布到更新通道。解压 Actions 下载的 ZIP 后，在空目录中执行
@@ -22,14 +22,14 @@ sha256sum -c aster-client.sha256
 
 ## 在 Linux x86_64 构建机上
 
-构建机可以与麒麟目标机分开。使用主仓固定的 Desktop 和 Studio 子模块，
+构建机可以与麒麟目标机分开。使用主仓固定的 Desktop 子模块，
 需要对应的读取权限。准备 Rustup、Node.js 24、pnpm 10、Bun、Python 3.11+、
 Zig 和 cargo-zigbuild。交叉构建检查使用了 Zig 0.17.1 和 cargo-zigbuild 0.24.1。
 以 Ubuntu 24.04 为例，在主仓根目录执行
 
 ```sh
 sudo apt-get install build-essential perl pkg-config
-git submodule update --init -- apps/desktop apps/studio
+git submodule update --init -- apps/desktop
 rustup target add wasm32-unknown-unknown
 (cd apps/desktop && rustup target add x86_64-unknown-linux-musl)
 bash scripts/build-desktop-kylin-client.sh

@@ -21,7 +21,7 @@ test in the same task. A task without that test is not done.
 ## Path Conventions
 
 - Aster CLI and harness: `apps/aster/`, `crates/code/`
-- Aster desktop: `apps/studio/`
+- Aster desktop: `apps/desktop/`
 - Libraries: `crates/<name>/`
 - Evidence: `docs/evidence/<domain>/<date-slug>/OUTCOME.md`
 

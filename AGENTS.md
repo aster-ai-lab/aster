@@ -1,6 +1,6 @@
 # Aster
 
-Aster is one Rust workspace for the terminal coding tool, harness, and shared Aster desktop host.
+Aster is one Rust workspace for the terminal coding tool and harness.
 
 ## Execution and completion
 
@@ -66,7 +66,7 @@ Aster is one Rust workspace for the terminal coding tool, harness, and shared As
 ## Verification
 
 - For Rust changes, build from the repository root with the pinned toolchain
-  and the owning path's workspace. Initialize `apps/studio` before Cargo commands.
+  and the owning path's workspace.
   Run `cargo fmt --all -- --check`, focused tests, and the workspace checks in CI.
   Test new behavior with small hermetic cases under the applicable path regime.
 - For new or materially changed handwritten Rust, run
@@ -84,22 +84,9 @@ Aster is one Rust workspace for the terminal coding tool, harness, and shared As
 - Behavior changes retain commands, counts, and an Explicitly not claimed
   section in `docs/evidence/<domain>/<date-slug>/OUTCOME.md` as required by
   the constitution. Never claim a check passed without its actual result.
-- Before any Studio / desktop GUI end-to-end run (`agent-desktop`, CUA, or a
-  headed scenario that drives a live window), build the application under test
-  from **this** checkout so the window serves the current sources—not a stale
-  dist, a leftover instance binary, or another worktree's renderer. For Aster
-  Studio that means, from the repository root after `apps/studio` is
-  initialized: `just build-studio` (native host + companions) and a renderer
-  that matches the change (`just studio` hot reload, or an explicit
-  `STUDIO_RENDERER_DIST=…` rsbuild build/preview of the current tree). Do not
-  open or reuse a pre-existing Aster/Studio window for e2e unless you have
-  verified it was launched from that fresh build. Record the build and launch
-  commands in the OUTCOME; a green scenario against an outdated UI is invalid.
-- Studio optimizations land as pushed commits in the `apps/studio` submodule
-  before the parent gitlink bump. Do not deliver via stash or a dirty tree.
-  Before bumping, run `just studio-land-check`. Changes that touch disclosures,
-  the message virtual list, or ModelSelector must keep
-  `just studio-contracts` green. See `.cursor/rules/studio-land-discipline.mdc`.
+- Before desktop GUI end-to-end tests, build the native client and matching
+  renderer from the current checkout. Verify the running binary and record
+  the build and launch commands in OUTCOME.md.
 
 ## Rust implementation and review
 
@@ -193,11 +180,10 @@ adapted from Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io
   `aster-acp` companion. Build and distribute both together.
 - `crates/code/core` is the embeddable Rust SDK and harness. Do not add
   Node, Python, or Go bindings, SDKs, or package publishing jobs.
-- `apps/studio` is the shared desktop host; `just build-studio` builds it with
-  ACP and Office. Its default `aster` tenant is Aster. Keep tenant
-  identities and data isolated. It is a private submodule from
-  `git@github.com:aster-ai-lab/studio.git`, tracked on `main`; never add its
-  source files to the parent repository.
+- `apps/desktop` (Aster) and `apps/work` (ToWork) are independent desktop
+  submodules. Preserve each client's identity, assets, settings and data
+  directory. Use `just desktop-shared-check` to verify shared sources.
+  Studio is maintained exclusively in its own repository.
 - Office lives in `packages/office` and `crates/office`; it must build without
   the retired application. Its required sources have been merged.
   Do not import old user state or add a second Cargo workspace or lockfile.
@@ -211,7 +197,7 @@ adapted from Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io
   trust boundaries, permission checks, bounded reads, and error handling.
 - `crates/terminal` preserves the upstream pager layout and license notices.
 - The constitution's Regimes table picks the rules for a path. Product
-  paths (`apps/aster`, `apps/studio`, `crates/code`,
+  paths (`apps/aster`, `crates/code`,
   `crates/terminal`) use hermetic tests and the root workspace.
   Control-plane paths (`apps/cloud`, `apps/api`, `apps/control-plane`)
   use bounded contexts, contiguous cloud migrations, `#[controller]`,

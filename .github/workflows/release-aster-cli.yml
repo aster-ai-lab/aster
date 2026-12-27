@@ -58,8 +58,6 @@ jobs:
           ASTER_QUALIFY_POLL_SECONDS: "30"
         run: |
           set -euo pipefail
-          # Read the package version without loading the workspace (studio may be
-          # absent on this lightweight gate job).
           version="$(python3 - <<'PY'
           from pathlib import Path
           for line in Path("apps/aster/Cargo.toml").read_text().splitlines():
@@ -104,10 +102,6 @@ jobs:
       CLI_PROFILE: release-dist
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Install Windows protoc
         shell: pwsh
         run: |
@@ -191,10 +185,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ steps.cache-source.outputs.sha || github.sha }}
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Install macOS build tools
         run: |
           set -euo pipefail
@@ -244,10 +234,6 @@ jobs:
       CLI_PROFILE: release-dist
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: aster-cli-macos-bins
@@ -311,10 +297,6 @@ jobs:
           uv python install 3.12
           dirname "$(uv python find --managed-python 3.12)" >> "$GITHUB_PATH"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Confirm the container glibc
         shell: bash
         run: |
@@ -430,10 +412,6 @@ jobs:
             build-essential ca-certificates cmake curl git pkg-config \
             python3 unzip xz-utils binutils
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Install pinned protoc
         shell: bash
         run: |
@@ -547,10 +525,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Install release verification tools
         run: brew install coreutils
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

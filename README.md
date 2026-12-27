@@ -34,7 +34,7 @@ Aster 不靠易失的进程内存维护进度，而是用**只追加、可校验
 | 使用方式 | 入口 |
 | --- | --- |
 | 终端编程 | Aster CLI：交互、项目工具、会话管理与断点恢复。 |
-| 桌面工作区 | Studio / Desktop：任务交互、文件预览、文档与浏览器集成。 |
+| 桌面工作区 | Desktop：任务交互、文件预览、文档与浏览器集成。 |
 | 嵌入式与云端宿主 | Core / ACP：进程内嵌入或 stdio 协议接入、流式事件、运行控制与批量调度。 |
 
 ## 核心价值
@@ -75,11 +75,11 @@ flowchart LR
 ## 项目架构
 
 <p align="center">
-  <img src="assets/readme/aster-architecture.svg" width="100%" alt="Aster 架构：CLI 和 Studio 经 ACP 调用 Core，Rust 宿主直接嵌入；Core 管理运行、知识、工具与完成判定。">
+  <img src="assets/readme/aster-architecture.svg" width="100%" alt="Aster 架构：CLI 和 Desktop 经 ACP 调用 Core，Rust 宿主直接嵌入；Core 管理运行、知识、工具与完成判定。">
 </p>
 
 [K Core](k/packages/aster_core) 管理模型、工具、执行回执和完成判定，[K ACP](k/apps/aster-acp) 服务终端与独立桌面客户端。
-[Rust SDK](crates/rust-reference/core/src) 保持嵌入接口，[Rust ACP](crates/rust-reference/acp/src) 用于对照测试和旧版 Studio。
+[Rust SDK](crates/rust-reference/core/src) 保持嵌入接口，[Rust ACP](crates/rust-reference/acp/src) 用于对照测试。
 命令执行默认通过宿主机工作区执行器直接运行，配合工作区路径与软链边界校验、有界输出捕获和进程树级取消清理。
 
 ## 快速开始
@@ -431,7 +431,7 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 - ACP 显式依赖 Core 的 `local-code`。浏览器搜索使用 ACP 的 `headless-search` 特性。默认的 `local-code` 包含 `ptc`，用于编译 QuickJS 程序化工具调用。嵌入宿主可通过 `disable_builtin_tools` 接管工具集。
 - ACP 默认构建包含 SVG 图像处理、账号导入代码和嵌入资产；账号导入仍需显式选择。
-- CLI 发行构建从同目录 `embedding/` 加载资产，Studio / 本地默认构建保留内嵌资产。
+- CLI 发行构建从同目录 `embedding/` 加载资产，本地默认构建保留内嵌资产。
 - ACP 工作区语义检索需要启用 `workspace_retrieval.local_cpu`；嵌入资产存在不代表语义索引已经启用。
 - V2 记忆需要宿主提供存储、命名空间与召回策略。Office、浏览器和插件按宿主能力装配。
 
@@ -439,10 +439,9 @@ macOS 清理限于进程组，`setsid()` 脱离的后代不在回收范围。
 
 ## 参与开发
 
-从仓库根目录使用固定 Rust 工具链。Cargo 命令前先初始化私有 Studio 子模块：
+从仓库根目录使用固定 Rust 工具链。
 
 ```bash
-git submodule update --init -- apps/studio
 just build
 just code --cwd /path/to/project
 ```
@@ -450,19 +449,17 @@ just code --cwd /path/to/project
 `just build` 构建原版 TUI 和内置 K Core 的 K ACP，输出配对目录。`just code` 校验源码和配对后启动。
 独立桌面客户端的本地开发构建也使用这套后端。需要 Python 3.11 或更高版本，详见 [K 开发说明](k/README.md)。
 `just build-rust` 和 `just code-rust` 显式选择 Rust 对照。根目录直接运行 Cargo 只构建终端客户端，不会生成可分发的配对包。正式渠道仍须完成[发布验收](docs/release-governance.md)。
-桌面开发需要前端依赖和平台工具，见 [Studio 说明](apps/studio/README.md)。
+桌面客户端按各自仓库的说明安装前端依赖和平台工具。
 
 | 开发任务 | 命令或入口 |
 | --- | --- |
 | 启动独立的 Aster 桌面客户端（首次运行自动初始化 `apps/desktop`） | `just desktop` |
-| 构建 Studio、ACP 与 Office companion | `just build-studio` |
-| 启动当前源码的桌面开发环境 | `just dev` |
-| 指定桌面租户 | `just dev toyou` |
+| 启动独立的 ToWork 客户端 | `just towork` |
 | 嵌入 Core 与接口说明 | [Core](crates/rust-reference/core/src/lib.rs) · [手册索引](crates/code/manual/README.md) |
 | 共享界面与文档工具 | [UI](packages/ui) · [Office](packages/office) · [Form](packages/form) |
 | 官网与文档 | [apps/web](apps/web) |
 
-Studio 默认租户为 `aster`，租户身份、数据和更新包独立管理。
+Aster Desktop 和 ToWork 分别管理品牌、数据及更新包。Studio 在[独立仓库](https://github.com/aster-ai-lab/studio)中维护。
 开发约定见 [AGENTS.md](AGENTS.md)与[仓库宪章](.specify/memory/constitution.md)，交付规则见[发布规范](docs/release-governance.md)。
 
 缺陷反馈提交到 [Issues](https://github.com/aster-ai-lab/aster/issues)，附操作系统、复现步骤、预期结果及去除凭据后的日志。

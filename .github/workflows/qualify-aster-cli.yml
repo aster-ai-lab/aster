@@ -28,7 +28,6 @@ on:
       - "tests/cli_*.py"
       - "tests/musl_linker_flags.py"
       - "tests/release_governance.py"
-      - "tests/studio_checkout.py"
       - "tests/workspace_dependencies.py"
       - "docs/release-governance.md"
   pull_request:
@@ -57,7 +56,6 @@ on:
       - "tests/cli_*.py"
       - "tests/musl_linker_flags.py"
       - "tests/release_governance.py"
-      - "tests/studio_checkout.py"
       - "tests/workspace_dependencies.py"
       - "docs/release-governance.md"
 
@@ -81,10 +79,6 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Check out pinned desktop sources
-        uses: ./.github/actions/checkout-studio
-        with:
-          token: ${{ secrets.STUDIO_READ_TOKEN }}
       - name: Install Linux build tools
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler cmake pkg-config libssl-dev bubblewrap
       - name: Install pinned toolchain
@@ -100,7 +94,6 @@ jobs:
         run: |
           cargo fmt -p aster -p aster-core -p aster-acp -- --check
           python3 tests/workspace_dependencies.py
-          python3 tests/studio_checkout.py
           python3 tests/cli_pair_delivery.py
           python3 tests/cli_pair_identity.py
           python3 tests/aster_cli_linux.py

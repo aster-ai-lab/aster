@@ -47,7 +47,7 @@ specs/[###-feature-name]/
 | Layer | Path | New files |
 | --- | --- | --- |
 | CLI | `apps/aster/` or `crates/code/` | [files] |
-| Aster desktop | `apps/studio/` | [files] |
+| Aster desktop | `apps/desktop/` | [files] |
 | Library | `crates/<name>/` | [files] |
 | UI package | `packages/<name>/` | [files] |
 
