@@ -10,6 +10,7 @@ import text.unicode;
 import aster_json;
 import aster_core.config_paths;
 import aster_core.store_files;
+import aster_core.store;
 import .usage_command;
 
 const USAGE = "aster export [OPTIONS] <SESSION_ID> [OUTPUT]";
@@ -56,29 +57,13 @@ fn run(start: i32) -> i32 {
         write_stderr("Error: Clipboard export is not supported. Specify an output path or use stdout.\n");
         return 1;
     }
-    let directory = usagecommand::locate(id);
-    let updates = config::join_path(directory, "updates.jsonl");
-    if directory.len == 0 || stat_kind(updates, false) == 0 {
-        write_stderr(str("Error: Session '", id[..], "' not found.\n"));
+    var replay = Document { .. };
+    let error = read(replay, id);
+    if error.len != 0 {
+        write_stderr(str("Error: ", error, "\n"));
         return 1;
     }
-    var raw: u8[>..] = [];
-    if !store::read_bounded(updates, store::MAX_HISTORY, raw) || !unicode::valid_utf8(raw) {
-        write_stderr("Error: Cannot read the session transcript within the local history limit.\n");
-        return 1;
-    }
-    var markdown: u8[>..] = [];
-    var assistant = false;
-    var number = 0;
-    each_split(raw[..], '\n') { line =>
-        number++;
-        if trim(line).len > 0 && !append(line, id, markdown, assistant) {
-            write_stderr(str("Error: Unsupported or invalid session update at line ", number,
-                ". Only text conversation exports are supported.\n"));
-            return 1;
-        }
-    }
-    let document = trim_end(markdown[..]);
+    let document = trim_end(replay.markdown[..]);
     if document.len == 0 {
         write_stderr(str("Error: Session '", id[..], "' has no conversation content to export\n"));
         return 1;
@@ -96,7 +81,7 @@ fn run(start: i32) -> i32 {
         write_stderr(str("Error: Failed to create ", parent, "\n"));
         return 1;
     }
-    if !write_file(expanded, document) {
+    if !store::write_private(expanded, document) {
         write_stderr(str("Error: Failed to write ", expanded[..], "\n"));
         return 1;
     }
@@ -104,7 +89,119 @@ fn run(start: i32) -> i32 {
     return 0;
 }
 
-fn append(line: const u8[:], id: const u8[:], out: u8[>..]&, assistant: bool&) -> bool {
+// Project both stores to the exact same sequence of user-visible text.
+// Never include model requests, provider configuration or raw tool inputs.
+root struct Document {
+    workspace: u8[>..] = [],
+    title: u8[>..] = [],
+    markdown: u8[>..] = [],
+    messages: u8[>..] = [],
+    count: i64 = 0,
+    assistant: bool = false,
+    sharing: bool = false,
+}
+
+fn add(doc: Document&, id: const u8[:], assistant: bool, text: const u8[:]) -> bool {
+    if text.len == 0 || (assistant && !doc.assistant && trim(text).len == 0) { return true; }
+    if !assistant || !doc.assistant {
+        if doc.markdown.len > 0 { doc.markdown.append("\n\n"); }
+        doc.markdown.append(if assistant { "## Assistant\n\n" } else { "## User\n\n" });
+    }
+    doc.markdown.append(text);
+    doc.assistant = assistant;
+    if doc.sharing {
+        let update = str("{\"method\":\"session/update\",\"params\":{\"sessionId\":", value::quoted(id),
+            ",\"update\":{\"sessionUpdate\":\"", if assistant { "agent_message_chunk" } else { "user_message_chunk" },
+            "\",\"content\":{\"type\":\"text\",\"text\":", value::quoted(text), "}}}}");
+        if doc.count > 0 { doc.messages.push(','); }
+        format(doc.messages, "{\"content\":", value::quoted(update), "}");
+    }
+    doc.count++;
+    return doc.markdown.len <= store::MAX_HISTORY && doc.messages.len <= store::MAX_HISTORY;
+}
+
+// Only use ACP's committed, workspace-bound history. A bad binding, a newer
+// completed turn, or an unsupported item must not fall back to a stale file.
+fn interactive(doc: Document&, id: const u8[:], folder: const u8[:]) -> bool {
+    var raw: u8[>..] = [];
+    var facts: u8[>..] = [];
+    if !store::read_bounded(config::join_path(folder, "history.k.json"), store::MAX_HISTORY, raw) ||
+       !store::read_bounded(config::join_path(folder, str(id, ".jsonl")), store::MAX_HISTORY, facts) ||
+       !unicode::valid_utf8(raw) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let view, invalid = json::parse(raw, nodes, decoded);
+    let offset = value::number(json::member(view, "facts"), "bytes", -1);
+    if invalid.len != 0 || value::text(view, "schema") != "aster.k.history.v1" || value::text(view, "id") != id ||
+       offset < 0 || !store::bound(view, facts) || store::newer(facts[offset..]) { return false; }
+    let messages = json::member(view, "messages");
+    guard messages else { return false; }
+    if !value::is_array(messages) { return false; }
+    json::each(messages) { item =>
+        if !visible(doc, id, item) { return false; }
+    }
+    return true;
+}
+
+fn visible(doc: Document&, id: const u8[:], item: json::Node?) -> bool {
+    let role = value::text(item, "role");
+    if doc.sharing && role == "tool" { return true; }
+    if role != "user" && role != "assistant" { return false; }
+    if !doc.sharing && json::member(item, "tool_calls") { return false; }
+    let content = json::member(item, "content");
+    if !doc.sharing {
+        let _, plain = json::as_string(content);
+        if !plain { return false; }
+    }
+    let text = store::text_content(content);
+    if role == "assistant" {
+        if !add(doc, id, true, text) { return false; }
+    } else {
+        let previous = without_context(text, "fork-context");
+        let visible = without_context(previous, "resume-context");
+        if !add(doc, id, false, visible) { return false; }
+    }
+    return true;
+}
+
+fn read(doc: Document&, id: const u8[:], workspace: const u8[:] = "") -> const u8[:] {
+    let directory = usagecommand::locate(id);
+    if directory.len == 0 { return "Session not found."; }
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(directory, "summary.json"), 4194304, raw) ||
+       !unicode::valid_utf8(raw) { return "Cannot read session summary."; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let summary, err = json::parse(raw, nodes, decoded);
+    let info = json::member(summary, "info");
+    let work = value::text(info, "cwd");
+    if err.len > 0 || value::text(info, "id") != id || !path::is_abs(work) ||
+       (workspace.len != 0 && workspace != work) { return "Session and workspace do not match."; }
+    doc.workspace.append(work);
+    let title = trim(value::text(summary, "generated_title"));
+    doc.title.append(if title.len > 0 { title } else { value::text(summary, "session_summary") });
+    let root = config::join_path(work, ".aster");
+    var folder: u8[>..] = [];
+    if store::locate(root, work, id, folder) && stat_kind(config::join_path(folder, "history.k.json"), false) != 0 {
+        if !interactive(doc, id, folder) { return "Cannot verify a complete text conversation for this session."; }
+        return "";
+    }
+    let updates = config::join_path(directory, "updates.jsonl");
+    if stat_kind(updates, false) == 0 {
+        if folder.len > 0 && value::number(summary, "num_messages", -1) == 0 { return ""; }
+        return "Session transcript not found.";
+    }
+    var data: u8[>..] = [];
+    if !store::read_bounded(updates, store::MAX_HISTORY, data) || !unicode::valid_utf8(data) {
+        return "Cannot read the session transcript within the local history limit.";
+    }
+    each_split(data[..], '\n') { line =>
+        if trim(line).len > 0 && !append(line, id, doc) { return "Unsupported or invalid session update."; }
+    }
+    return "";
+}
+
+fn append(line: const u8[:], id: const u8[:], doc: Document&) -> bool {
     var nodes: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let record, error = json::parse(line, nodes, strings);
@@ -123,14 +220,7 @@ fn append(line: const u8[:], id: const u8[:], out: u8[>..]&, assistant: bool&) -
     let meta = json::member(update, "_meta");
     if kind == "agent_message_chunk" {
         if value::flag(meta, "asterGoalStatus") { return false; }
-        if !assistant {
-            if trim(text).len == 0 { return true; }
-            if out.len > 0 { out.append("\n\n"); }
-            out.append("## Assistant\n\n");
-            assistant = true;
-        }
-        out.append(text);
-        return true;
+        return add(doc, id, true, text);
     }
     let info = json::member(content, "_meta");
     if json::member(info, "combinedDisplayTexts") || find(text, "<command-name>") >= 0 ||
@@ -139,11 +229,7 @@ fn append(line: const u8[:], id: const u8[:], out: u8[>..]&, assistant: bool&) -
     let prompt = without_context(previous, "resume-context");
     if prompt.len == 0 { return true; }
     let display, override = json::as_string(json::member(info, "displayText"));
-    if out.len > 0 { out.append("\n\n"); }
-    out.append("## User\n\n");
-    out.append(if override { display } else { prompt[..] });
-    assistant = false;
-    return true;
+    return add(doc, id, false, if override { display } else { prompt[..] });
 }
 
 fn without_context(text: const u8[:], tag: const u8[:]) -> u8[>..] {
