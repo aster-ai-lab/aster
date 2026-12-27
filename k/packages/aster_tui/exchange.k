@@ -2,6 +2,8 @@ namespace tui;
 import std;
 import os;
 import path;
+import uuid;
+import aster_os;
 import base64;
 import term;
 import text.unicode;
@@ -54,6 +56,21 @@ fn copy_arguments(raw: const u8[:]) -> i64, const u8[:] {
     return number, trim(tail);
 }
 
+// Publish without replacing a file that appeared after the preview.
+fn publish_new(file: const u8[:], data: const u8[:]) -> bool {
+    let folder = path::dir(file);
+    let directory = if folder.len == 0 { "." } else { folder };
+    let handle = filelock::pin_directory(directory);
+    if handle == 0 { return false; }
+    defer filelock::release(handle);
+    var key: u8[>..] = [];
+    uuid::format(uuid::v4(), key);
+    let temporary = config::join_path(directory, str(".aster-create-", key[..]));
+    if !store::write_private(temporary, data) { return false; }
+    defer { if filelock::matches_directory(handle, directory) { delete_file(temporary); } }
+    return sync_file(temporary) && filelock::matches_directory(handle, directory) && filelock::publish_once(temporary, file);
+}
+
 fn save_text(text: const u8[:], file: const u8[:], work: const u8[:]) -> const u8[:] {
     if file.len == 0 {
         if text.len > 4194304 { return "Too large for the clipboard. Specify an output file."; }
@@ -72,7 +89,7 @@ fn save_text(text: const u8[:], file: const u8[:], work: const u8[:]) -> const u
     } else if path::is_abs(file) || work.len == 0 { destination.append(file); }
     else { path::join(work, file, destination); }
     if stat_kind(destination, false) != 0 { return "Output path already exists. Choose a new file."; }
-    if !store::write_private(destination, text) { return "Cannot write output file"; }
+    if !publish_new(destination, text) { return "Cannot write output file"; }
     return "Saved to file";
 }
 

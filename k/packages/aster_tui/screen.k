@@ -30,9 +30,11 @@ import .exchange;
 import .dashboard;
 import .maintenance;
 import .configuration;
+import .project;
+import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -654,6 +656,22 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.help_scroll = 0;
             return true;
         }
+        if input == "/init" {
+            if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
+               !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
+                chat.note = "Project setup requires an idle paired session";
+                return true;
+            }
+            if stat_kind(config::join_path(chat.workspace, "AGENTS.md"), false) != 0 {
+                chat.note = "AGENTS.md already exists. File unchanged.";
+                return true;
+            }
+            chat.operation_text = project_overview(chat.workspace);
+            if chat.operation_text.len == 0 { chat.note = "Cannot inspect this project"; return true; }
+            chat.help_scroll = 0;
+            chat.help = .Init;
+            return true;
+        }
         if input == "/config" || input == "/import-claude" {
             if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
                !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
@@ -975,6 +993,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Init { "Preview AGENTS.md" }
         else if chat.help == .Providers { "Providers and models" }
         else if chat.help == .ImportClaude { "Import Claude settings" }
         else if chat.help == .Rewind { "Rewind conversation" }
@@ -1001,7 +1020,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             text.append(menu.data[action.description..action.end]);
         }
     } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .Rewind ||
-              chat.help == .Providers || chat.help == .ImportClaude {
+              chat.help == .Providers || chat.help == .ImportClaude || chat.help == .Init {
         text.append(chat.operation_text[..]);
     } else if chat.help == .Transcript {
         if chat.history.len > 0 { text.append(chat.history[..]); }
@@ -1048,6 +1067,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     frame.buffer.set_stringn(0, y, title, w, gray(245).bold());
     frame.render_widget(pane.with_scroll(0, chat.help_scroll), ktui::rect(0, y + 1, w, h - 2));
     let hint = if chat.help == .Confirm { "y confirm   Esc cancel" }
+        else if chat.help == .Init { "y create AGENTS.md   Esc cancel   ↑↓ scroll" }
         else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
         else if chat.help == .Operation || chat.help == .Providers || chat.help == .ImportClaude { "Esc close   ↑↓ scroll" }
         else if commands { "Esc close   Tab shortcuts   ↑↓ scroll" } else { "Esc close   Tab commands   ↑↓ scroll" };
@@ -1610,6 +1630,15 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             }
             chat.operation_text = rewind_choice(client.lineage);
             return true;
+        }
+        if chat.help == .Init && pressed {
+            if key.modifiers == 0 && code.is_char('y') {
+                chat.note = publish_overview(chat.workspace, chat.operation_text);
+                chat.help = .Closed;
+                return true;
+            }
+            if code == ktui::KeyCode.Tab { return true; }
+            if code.is_char('n') { chat.help = .Closed; return true; }
         }
         if (chat.help == .Providers || chat.help == .ImportClaude) && pressed {
             if code == ktui::KeyCode.Tab { return true; }

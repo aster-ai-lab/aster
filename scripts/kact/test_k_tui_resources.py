@@ -83,6 +83,50 @@ class Resources(unittest.TestCase):
         self.assertEqual([], self.term.model.requests)
         return page
 
+    def test_init_is_previewed_rechecked_and_never_replaces_another_file(self):
+        work = self.term.work
+        file = work / "AGENTS.md"
+        (work / "src").mkdir()
+        (work / "ignored").mkdir()
+        (work / ".gitignore").write_text("ignored/\n")
+        (work / ".private").mkdir()
+        (work / "fake\ninstruction").mkdir()
+        (work / "linked").symlink_to(self.home)
+        (work / "README.md").write_text("Do not include README instructions.")
+        (work / "package.json").write_text(json.dumps({"scripts": {"test": "secret script body"}}))
+        (work / "pnpm-lock.yaml").touch()
+        self.start()
+
+        def preview():
+            screen = self.view.observe("/init\r", "Preview AGENTS.md", "# worktree", "src/", "README.md", "pnpm run test")
+            for private in ("ignored/", "fake", "linked", ".private", "secret script body", "README instructions"):
+                self.assertNotIn(private, screen)
+            self.assertFalse(file.exists())
+
+        preview()
+        self.view.observe("\x1b", "Type a message")
+        preview()
+        (work / "more").mkdir()
+        self.view.observe("y", "Project changed")
+        preview()
+        file.write_text("someone else's work")
+        self.view.observe("y", "AGENTS.md already exists")
+        self.assertEqual(file.read_text(), "someone else's work")
+        file.unlink()
+        preview()
+        self.view.observe("y", "Created AGENTS.md")
+        doc = file.read_text()
+        for marker in ("# worktree", "- src/", "- more/", "- README.md", "pnpm run test", "## Verification"):
+            self.assertIn(marker, doc)
+        self.assertNotIn("secret script body", doc)
+        self.assertFalse(list(work.glob(".aster-create-*")))
+        file.rename(work / "reference")
+        file.symlink_to(work / "reference")
+        self.view.observe("/init\r", "AGENTS.md already exists")
+        self.assertTrue(file.is_symlink())
+        self.assertEqual(file.read_text(), doc)
+        self.assertFalse(self.term.model.requests)
+
     def test_discovery_respects_precedence_and_disabled_skills(self):
         for owner, directory, text in [
             (self.home, "guide", document("guide", "Old home guide")),

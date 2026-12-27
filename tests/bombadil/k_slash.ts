@@ -24,5 +24,5 @@ export const covered = eventually(() => {
     passed.length === local + agent + rejected &&
     (passed.length === 0 ? receipt === null && outcome === null :
       typeof receipt === "string" && /^[0-9a-f]{64}$/.test(receipt));
-  return valid && local === 62 && agent === 33 && rejected === 15;
+  return valid && local === 63 && agent === 33 && rejected === 14;
 });

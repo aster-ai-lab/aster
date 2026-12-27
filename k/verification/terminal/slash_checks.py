@@ -203,6 +203,13 @@ def check(client, workspace, env, server, ktui=False):
                 os.write(master, b"\x1b")
                 wait_for(b"Type a message", rendered=True)
                 observed[name] = action
+        os.write(master, b"/init\r")
+        page = wait_for(b"y create AGENTS.md", rendered=True)
+        assert b"Preview AGENTS.md" in page and b"## Verification" in page
+        os.write(master, b"\x1b")
+        wait_for(b"Type a message", rendered=True)
+        assert not (workspace / "AGENTS.md").exists()
+        observed["init"] = "init"
         for name, action, label, state in [
             ("vim-mode", "vim-mode", "Vim mode", "on"),
             ("multiline", "multiline", "Multiline", "on"), ("ml", "multiline", "Multiline", "on"),

@@ -1149,3 +1149,19 @@ fn test_provider_editor_requires_idle_pair_and_intentional_key() {
     assert(tui::submit(chat, client, "/config") && tui::handle_key(chat, client, draft, edit));
     assert(chat.external == .Configuration && chat.history.len == 0 && !client.active);
 }
+
+fn test_project_overview_filters_hidden_escaped_and_untrusted_names() {
+    for name in ["src", "lib-web", "items.2", "work_dir"] { assert(tui::overview_label(name)); }
+    for hidden in ["", ".env", "dir/name", "a\nb", "a\rb", "a\x1bb", "a\0b", "../folder", "[click](a)"] {
+        assert(!tui::overview_label(hidden));
+    }
+    var chat = tui::Chat { .. };
+    var c = acpclient::Client { session: "s", interactive: true, aster: true, .. };
+    assert(tui::submit(chat, c, "/init") && chat.help == .Closed && !c.active);
+    c.paired = true;
+    c.active = true;
+    assert(tui::submit(chat, c, "/init") && chat.help == .Closed);
+    c.active = false;
+    assert(tui::submit(chat, c, "/init ../other") && chat.help == .Closed && !c.active);
+    assert(chat.history.len == 0);
+}

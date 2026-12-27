@@ -59,7 +59,7 @@ SWITCHES = {
     "toggle-mouse-reporting": ("Mouse reporting off", "Mouse reporting on"),
     "debug": ("Debug overlay on", "Debug overlay off"), "scroll-debug": ("Debug overlay on", "Debug overlay off"),
 }
-LOCAL = ["expand", "recover", "find", *SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+LOCAL = ["init", "expand", "recover", "find", *SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
 QUERIES = {"history": "Messages:", "mcps": "No MCP servers connected.",
            "flush": "No pending memory writes.", "dream": "No pending memory observations to consolidate.",
            "remember": "Saved workspace memory.",
@@ -76,7 +76,7 @@ OPERATIONS = (*RESOURCES, *BRANCHES, "delete", "reconcile", "compact", "btw", "r
 MODES = {"auto": "Auto", "yolo": "YOLO", "plan": "Plan"}
 MODEL_TEXT = {"model": "/model mock/alt low", "m": "/m mock/alt low", "effort": "/effort high"}
 SETTINGS = (*MODES, *MODEL_TEXT)
-CAPTURE = (*PANELS, *OPERATIONS, *SETTINGS, "expand", "recover", "find", "history")
+CAPTURE = ("init", *PANELS, *OPERATIONS, *SETTINGS, "expand", "recover", "find", "history")
 SIDE = ("btw", "recap", "summarize")
 SIDE_RESULT = "SyntheticIndependentAnswer"
 ACP = {**dict.fromkeys((*OPERATIONS, *SETTINGS)), "goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
@@ -267,6 +267,14 @@ def exercise(name, io, row):
         command("/tasks", FRAME, visible=(b"No background tasks.", b"Add a follow-up"))
         command("/find No background", FRAME, visible=(b"search: No background", b"1/1", b"No background tasks."))
         io(b"\x1b", FRAME, visible=(b"Ctrl+c:exit",))
+    elif name == "init":
+        command("/init", FRAME, visible=(b"Preview AGENTS.md", b"# worktree", b"## Verification", b"Esc cancel"))
+        require(row["unwritten"], "initialization wrote before confirmation")
+        io(b"y", FRAME, visible=(b"Created AGENTS.md",))
+        require(row["published"], "wrong project overview")
+        command("/init", FRAME, visible=(b"AGENTS.md already exists",))
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "init did not restore terminal")
     elif name in RESOURCES:
         command(agent_text(name), FRAME, visible=(b"Esc close", *(m.encode() for m in RESOURCES[name])))
         io(b"\x1b", FRAME, visible=(b"Type a message",))
@@ -441,6 +449,13 @@ def measure(term, name):
             source = config.read_text("utf-8")
             require(f'default_model = "{row["saved"][0]}"' in source and
                     f'reasoning_effort = "{row["saved"][1]}"' in source, "selection and ACL diverged")
+        if name == "init" and visible:
+            file = term.work / "AGENTS.md"
+            if keys == b"y":
+                doc = file.read_text()
+                row["published"] = doc.startswith("# worktree\n") and "## Verification" in doc and ".aster" not in doc
+            elif "unwritten" not in row:
+                row["unwritten"] = not file.exists()
         if name == "compact" and visible:
             files = term.work.glob(f".aster/sessions/*/{term.sid}/*.jsonl")
             records = [json.loads(line) for file in files for line in file.read_text().splitlines()]
