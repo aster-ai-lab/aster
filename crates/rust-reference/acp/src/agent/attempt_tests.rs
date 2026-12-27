@@ -209,6 +209,28 @@ async fn interactive_and_unattended_entries_fail_closed_on_eof_and_worker_failur
 }
 
 #[tokio::test]
+async fn ordinary_turn_error_waits_for_session_release_after_eof() {
+    let fixture = Fixture::new().await;
+    let (release, mut released) = tokio::sync::oneshot::channel();
+    let worker = tokio::spawn(async move {
+        tokio::task::yield_now().await;
+        let _ = release.send(());
+    });
+    let stream = fixture.stream(
+        vec![AgentEvent::Error {
+            message: "verification required".into(),
+        }],
+        worker,
+    );
+    let error = fixture.interactive(stream, false).await.unwrap_err();
+    assert_eq!(error.data, Some(serde_json::json!("verification required")));
+    released
+        .try_recv()
+        .expect("worker must settle before the next prompt");
+    fixture.session.close().await;
+}
+
+#[tokio::test]
 async fn interactive_run_close_error_eof_releases_prompt_without_waiting_for_pending_run() {
     let fixture = Fixture::new().await;
     let turn_lock = Arc::new(tokio::sync::Mutex::new(()));

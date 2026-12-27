@@ -1074,7 +1074,7 @@ impl AsterCodeAgent {
                 let _ = result;
                 drop(turn_permit);
             }
-            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+            _ = tokio::time::sleep(attempt::PUBLIC_JOIN_GRACE) => {
                 crate::turn_cancel::detach_turn_permit(turn_permit, join);
             }
         }

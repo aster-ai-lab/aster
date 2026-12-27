@@ -3,6 +3,8 @@
 
 use super::*;
 
+pub(super) const PUBLIC_JOIN_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
+
 pub(super) struct AttemptCompletion {
     pub(super) state: TurnState,
     pub(super) join_failure: Option<String>,
@@ -193,14 +195,20 @@ impl AsterCodeAgent {
                         }
                         None => {
                             let events_drained = drain_started.elapsed();
-                            if state.turn_failure.is_some() {
-                                // Failed Run close deliberately keeps Core's public
-                                // guardian Pending to retain its lease. Error + EOF
-                                // is already terminal for the ACP prompt.
+                            if state.run_close_blocked {
+                                // A blocked close deliberately retains the session lease.
                                 return Some((Ok(()), events_drained));
                             }
                             let res = match completed_join.take() {
                                 Some(res) => res,
+                                // Error delivery can precede lease retirement. Allow the
+                                // guardian to settle before admitting a follow-up prompt,
+                                // without waiting indefinitely on a retained owner.
+                                None if state.turn_failure.is_some() => {
+                                    tokio::time::timeout(PUBLIC_JOIN_GRACE, &mut join)
+                                        .await
+                                        .unwrap_or(Ok(()))
+                                }
                                 None => (&mut join).await,
                             };
                             return Some((res, events_drained));
