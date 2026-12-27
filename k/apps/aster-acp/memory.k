@@ -78,6 +78,13 @@ fn memory_request(input: const u8[:]) -> u8[>..] {
 fn memory_command(s: const Session&, cat: const config::Catalog&, arg: const u8[:], out: u8[>..]&) -> bool {
     var input: json::Node[>..] = [];
     var buffer: u8[>..] = [];
+    let action, content = commands::parts(arg);
+    if action == "remember" {
+        let issue = retention::save_note(memory::directory(cat.memory_dir, s.workspace), s.workspace, s.id, content);
+        if issue.len > 0 { out.append(issue); return false; }
+        out.append("Saved workspace memory.");
+        return true;
+    }
     let raw = memory_request(arg);
     let req, error = json::parse(raw, input, buffer);
     if error.len > 0 || !memory::valid_request(req) {

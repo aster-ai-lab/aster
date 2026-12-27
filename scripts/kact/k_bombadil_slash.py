@@ -59,6 +59,8 @@ SWITCHES = {
 }
 LOCAL = [*PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
 QUERIES = {"mcps": "No MCP servers connected.",
+           "flush": "No pending memory writes.", "dream": "No pending memory observations to consolidate.",
+           "remember": "Saved workspace memory.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
 ACP = {"goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
@@ -89,8 +91,16 @@ def manifest(pair):
     return dict(schema="aster.k.bombadil-slash.v1", target=TARGET, binaries=hashes,
                 pair=sha(pair.parent / "pair.json"), build_id=info["build_id"], bombadil=sha(engine()),
                 driver=sha(DRIVER), spec=sha(SPEC), registry=sha(REGISTRY), inventory=inventory(),
-                agent_queries=["/goal status" if n == "goal" else "/" + n for n in ACP],
+                agent_queries=[agent_text(n) for n in ACP],
                 release_eligible=False)
+
+
+def agent_text(name):
+    if name == "goal":
+        return "/goal status"
+    if name == "remember":
+        return "/remember Review the local changelog before release"
+    return "/" + name
 
 
 class Terminal:
@@ -243,8 +253,12 @@ def exercise(name, io, row):
         io(b"/exit\r", LEAVE)
         io(b"", ENTER, marker.encode(), replay.CHUNKS[0].encode(), FRAME)
     elif name in ACP:
-        text = "/goal status" if name == "goal" else "/" + name
-        command(text, ACP[name].encode(), b"Add a", b"follow-up")
+        command(agent_text(name), ACP[name].encode(), b"Add a", b"follow-up")
+        if name == "remember":
+            io(b"/exit\r", LEAVE)
+            require(row["clean_exit"], "memory terminal not restored")
+            io(b"", ENTER, b"mock/gpt", FRAME)
+            command("/mem list changelog", b"Stored memories: 1", b"Review the local changelog before release", FRAME)
     else:
         command("/" + name, REFUSAL, FRAME)
 

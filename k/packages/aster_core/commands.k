@@ -7,7 +7,7 @@ import .store;
 import .value;
 
 const GOAL = """{"name":"goal","description":"Set, pause, resume, or clear a durable goal","input":{"hint":"<objective> | status | pause | resume | clear"}}""";
-const MEMORY = """{"name":"memory","description":"Inspect and manage stored memories","input":{"hint":"list [query] | next <cursor> [query] | read <id> | delete <id> <revision>"}}""";
+const MEMORY = """{"name":"memory","description":"Inspect and manage stored memories","input":{"hint":"remember <text> | list [query] | next <cursor> [query] | read <id> | delete <id> <revision>"}}""";
 const FLUSH = """{"name":"flush","description":"Save this session's memory to disk now","input":null}""";
 const DREAM = """{"name":"dream","description":"Consolidate memory now (merge observations into topics)","input":null}""";
 const TASKS = """{"name":"tasks","description":"Inspect background tasks or stop a task","input":{"hint":"[stop <task-id>]"}}""";

@@ -182,13 +182,18 @@ def check(client, workspace, env, server, ktui=False):
             ("cost", "usage", b"0 prompt, 0 completion, 0 total"),
             ("tasks", "tasks", b"No background tasks."),
             ("mem", "memory", b"Stored memories: 0"),
+            ("flush", "flush", b"No pending memory writes."),
+            ("dream", "dream", b"No pending memory observations to consolidate."),
+            ("remember", "remember", b"Saved workspace memory."),
             ("mcps", "mcps", b"No MCP servers connected."),
         ]:
             command = b"/" + name.encode()
+            if name == "remember":
+                command += b" Always check the changelog before release"
             os.write(master, command)
             wait_for(command, rendered=True)
             os.write(master, b"\r")
-            wait_for(marker, rendered=True, response_to=command)
+            wait_for(marker, rendered=True, response_to=b"/" + name.encode())
             observed[name] = action
         for name in ("copy", "export"):
             output = workspace / (name + " result.md")

@@ -18,12 +18,6 @@ fn error(code: const u8[:], text: const u8[:]) -> u8[>..] {
     return str("{\"Err\":{\"code\":", value::quoted(code)[..], ",\"message\":", value::quoted(text)[..], "}}");
 }
 
-fn valid_token(s: const u8[:]) -> bool {
-    if s.len != 64 { return false; }
-    for ch in s { if !(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f') { return false; } }
-    return true;
-}
-
 fn valid_request(req: json::Node?) -> bool {
     let op = value::text(req, "operation");
     let field = json::member(req, "query");

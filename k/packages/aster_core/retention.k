@@ -143,6 +143,26 @@ fn commit(dir: const u8[:], raw: const u8[:], token: sync::CancelToken, gate: sy
     return !sync::cancel_token_is_canceled(token) && sync::atomic_i64_cas(gate, 0, 1) && memory::publish(root, collection);
 }
 
+// A user-authored workspace note has no model-derived score or evidence.
+// Use the same locked publication and secret filter as automatic retention.
+fn save_note(dir: const u8[:], workspace: const u8[:], session: const u8[:], content: const u8[:]) -> const u8[:] {
+    if content.len == 0 || content.len > 4096 || !config::clean(content) { return "Use /remember with one line up to 4096 bytes."; }
+    if sensitive(content) { return "Sensitive text was not saved."; }
+    var stamp: u8[>..] = [];
+    if !time::format_rfc3339(time::now_unix(), stamp) { return "Cannot timestamp the memory note."; }
+    let records = str("[{\"id\":\"", store::unique()[..], "\",\"content\":", value::quoted(content)[..],
+        ",\"timestamp\":", value::quoted(stamp)[..], ",\"memory_type\":\"semantic\",",
+        "\"importance\":1.0,\"tags\":[\"manual\"],\"access_count\":0,\"last_accessed\":null,\"metadata\":{",
+        "\"schema\":\"aster.memory.durable.v1\",\"workspace\":", value::quoted(workspace)[..],
+        ",\"session_id\":", value::quoted(session)[..], ",\"source\":\"manual\",\"scope\":\"workspace\"}}]");
+    let gate = sync::atomic_i64_new();
+    defer sync::atomic_i64_free(gate);
+    let token = sync::cancel_token_new();
+    defer sync::cancel_token_release(token);
+    if !commit(dir, records, token, gate) { return "Cannot save the memory note."; }
+    return "";
+}
+
 fn retain(run: const agent::Run&, raw: const u8[:], prompt: const u8[:], answer: const u8[:], gate: sync::AtomicI64) -> i64 {
     var payload: u8[>..] = [];
     if !schema::extract(OUTPUT, raw, payload) { return INVALID_OUTPUT; }

@@ -717,3 +717,45 @@ fn test_external_command_treats_file_as_one_literal_argument() {
     assert(tui::program_arguments("viewer 'unterminated", "/tmp/doc").len == 0);
     assert(tui::program_arguments("", "/tmp/doc").len == 0);
 }
+
+fn test_workspace_memory_and_task_operations_need_the_paired_session() {
+    var client = acpclient::Client { paired: true, aster: true, interactive: true, .. };
+    client.session.append("s");
+    client.available_commands = str("""[{"name":"memory"},{"name":"tasks"},{"name":"flush"},{"name":"dream"}]""");
+    var action = acpclient::SessionAction.None;
+    assert(tui::session_request(client, "remember", "偏好中文", action)[..] == "/memory remember 偏好中文" && action == .Remember);
+    assert(tui::session_request(client, "tasks", "stop worker", action)[..] == "/tasks stop worker" && action == .Stop);
+    assert(tui::session_request(client, "mem", "read abc", action)[..] == "/memory read abc" && action == .Read);
+    assert(tui::session_request(client, "mem", "next {} abc", action)[..] == "/memory next {} abc" && action == .Next);
+    let revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let del = str("delete id ", revision);
+    assert(tui::session_request(client, "memory", del, action).len > 0 && action == .Delete);
+    for arg in ["delete id", "delete id BAD", "next cursor", "read", "remember xyz", "read abc\n/goal"] {
+        assert(tui::session_request(client, "mem", arg, action).len == 0 && action == .None);
+    }
+    assert(tui::session_request(client, "dream", "", action)[..] == "/dream");
+    assert(tui::session_request(client, "flush", "", action)[..] == "/flush");
+    assert(tui::session_request(client, "dream", "more", action).len == 0);
+    client.paired = false;
+    assert(tui::session_request(client, "memory", del, action).len == 0);
+    client.paired = true;
+    client.available_commands.clear();
+    assert(tui::session_request(client, "remember", "note", action).len == 0);
+    assert(tui::session_request(client, "tasks", "stop worker", action).len == 0);
+}
+
+fn test_recoverable_command_error_requires_exact_request_and_action() {
+    let missing = """{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Invalid params","data":"missing: Memory record unavailable."}}""";
+    for index in 5 {
+        var c = acpclient::Client { kind: .Prompt, interactive: true, paired: true, aster: true,
+            request: 7, action_request: 7, action: .Read, active: true, .. };
+        if index == 1 { c.paired = false; }
+        if index == 2 { c.action_request = 6; }
+        if index == 3 { c.action = .Stop; }
+        if index == 4 { c.permission_id = str("busy"); }
+        let status = acpclient::dispatch(c, missing);
+        if index == 0 {
+            assert(status == 6 && !c.active && c.error.len == 0 && c.action == .None && c.action_request == 0);
+        } else { assert(status == -1); }
+    }
+}

@@ -23,6 +23,12 @@ fn revision(path: const u8[:], c: const avec::Collection&, item: const avec::Doc
     return digest(raw);
 }
 
+fn valid_token(s: const u8[:]) -> bool {
+    if s.len != 64 { return false; }
+    for ch in s { if !(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f') { return false; } }
+    return true;
+}
+
 fn kind_valid(name: const u8[:]) -> bool {
     return name == "working" || name == "episodic" || name == "semantic" || name == "procedural";
 }

@@ -7,6 +7,7 @@ import json;
 import text.unicode;
 import aster_json;
 import aster_acp_client;
+import aster_core.memory_record;
 import aster_cli.persistence;
 import aster_cli.doctor;
 import .editor;
@@ -435,6 +436,7 @@ fn display_command(chat: Chat&, input: const u8[:]) -> bool {
 fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     let input = trim(text);
     var request: u8[>..] = [];
+    var action = acpclient::SessionAction.None;
     // ACP splits on ASCII whitespace. A slash after Unicode whitespace
     // must not slip into the ordinary prompt route.
     var first = 0;
@@ -560,7 +562,14 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             return true;
         }
         if !contains(name, '/') {
-            if aligned { request = agent_request(client.available_commands, name, trim(input[end..])); }
+            if aligned {
+                let arg = trim(input[end..]);
+                request = agent_request(client.available_commands, name, arg);
+                if request.len == 0 {
+                    if name == "remember" && arg.len == 0 { chat.note = "Use /remember followed by the note to save."; return true; }
+                    request = session_request(client, name, arg, action);
+                }
+            }
             if request.len == 0 {
                 chat.note = "Unsupported command in this TUI. Nothing was sent.";
                 return true;
@@ -570,9 +579,13 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     if !acpclient::prompt(client, if request.len > 0 { request[..] } else { text }) { return false; }
     if request[..] == "/memory" || request[..] == "/memory list" || starts_with(request, "/memory list ") {
         client.memory_list_request = client.request;
+    } else if action != .None {
+        client.action_request = client.request;
+        client.action = action;
     }
     start_turn(chat.transcript);
-    append_prompt(chat, text, true);
+    if action == .Remember { append_prompt(chat, "/remember", false); }
+    else { append_prompt(chat, text, true); }
     chat.scroll = 0;
     chat.stopping = false;
     return true;
@@ -596,10 +609,52 @@ fn agent_request(catalog: const u8[:], name: const u8[:], arg: const u8[:]) -> u
     return str("/", command, " ", arg);
 }
 
+// Session operations require the paired Aster agent as well as an active
+// catalog entry. A third-party command with the same name is insufficient.
+fn session_request(client: const acpclient::Client&, name: const u8[:], arg: const u8[:],
+                   action: acpclient::SessionAction&) -> u8[>..] {
+    action = .None;
+    if !client.paired || !client.aster || !client.interactive || client.session.len == 0 { return str(""); }
+    let catalog = client.available_commands[..];
+    if name == "dream" || name == "flush" {
+        if arg.len == 0 && advertised(catalog, name) { return str("/", name); }
+        return str("");
+    }
+    if arg.len == 0 || arg.len > 4096 { return str(""); }
+    for c in arg { if c < 32 || c == 127 { return str(""); } }
+    let verb, rest, _ = split_once(arg, ' ');
+    let tail = trim(rest);
+    if name == "tasks" && verb == "stop" && tail.len > 0 && agent_command(catalog, name) {
+        action = .Stop;
+        return str("/tasks stop ", tail);
+    }
+    if !agent_command(catalog, "memory") { return str(""); }
+    if name == "remember" {
+        action = .Remember;
+        return str("/memory remember ", arg);
+    }
+    if (name != "mem" && name != "memory") || tail.len == 0 { return str(""); }
+    if verb == "read" && tail.len <= 256 { action = .Read; }
+    if verb == "delete" {
+        let i = rfind(tail, " ");
+        if i > 0 && trim(tail[..i]).len <= 256 && memory::valid_token(tail[i + 1..]) { action = .Delete; }
+    }
+    if verb == "next" {
+        let end = find(tail, "}");
+        if tail[0] == '{' && end > 0 && end < 512 && trim(tail[end + 1..]).len <= 1024 { action = .Next; }
+    }
+    if action == .None { return str(""); }
+    return str("/memory ", verb, " ", tail);
+}
+
 fn agent_command(catalog: const u8[:], name: const u8[:]) -> bool {
     // A session update can withdraw any of these commands at any time.
     if name != "goal" && name != "mcp" && name != "tools" && name != "cost" &&
        name != "memory" && name != "tasks" { return false; }
+    return advertised(catalog, name);
+}
+
+fn advertised(catalog: const u8[:], name: const u8[:]) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let commands, err = json::parse(catalog, nodes, decoded);
@@ -687,8 +742,13 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         if agent_command(catalog, "tools") { text.append("\n/tools                  List available tools"); }
         if agent_command(catalog, "mcp") { text.append("\n/mcps, /mcp             List connected MCP servers"); }
         if agent_command(catalog, "cost") { text.append("\n/usage, /cost           Show session usage"); }
-        if agent_command(catalog, "tasks") { text.append("\n/tasks                  List background tasks"); }
-        if agent_command(catalog, "memory") { text.append("\n/memory, /mem           List memories (list [query])"); }
+        if agent_command(catalog, "tasks") { text.append("\n/tasks                  List tasks or stop <task-id>"); }
+        if agent_command(catalog, "memory") {
+            text.append("\n/memory, /mem           List, next, read or delete by revision");
+            text.append("\n/remember <text>        Save a workspace note");
+        }
+        if advertised(catalog, "flush") { text.append("\n/flush                  Check pending memory writes"); }
+        if advertised(catalog, "dream") { text.append("\n/dream                  Check pending consolidation"); }
         text.append("\n/queue                  List queued prompts");
         text.append("\n/multiline, /ml         Swap Enter and Shift+Enter");
         text.append("\n/compact-mode           Toggle compact spacing");
@@ -794,7 +854,9 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         chat.request_id.clear();
         chat.permission.clear();
         chat.stopping = false;
-        let reason = if status == 6 { "Memory list failed. Check the memory store and try again." }
+        let detail = value::text(json::member(packet, "error"), "data");
+        let reason = if status == 6 && acpclient::memory_list_failure(json::member(packet, "error")) { "Memory list failed. Check the memory store and try again." }
+            else if status == 6 { detail }
             else { value::text(json::member(packet, "result"), "stopReason") };
         if reason != "end_turn" {
             if chat.queued.len > 0 && !chat.queue_paused {

@@ -20,6 +20,8 @@ struct Option {
 
 enum Request { Initialize, Catalog, Models, Create, Load, Prompt }
 
+enum SessionAction { None, Remember, Read, Next, Delete, Stop }
+
 root struct Client {
     io: duplex::Endpoint = duplex::Endpoint { .. },
     session: u8[..256] = "",
@@ -28,6 +30,8 @@ root struct Client {
     request: i64 = 0,
     last_control: i64 = 0,
     memory_list_request: i64 = 0,
+    action_request: i64 = 0,
+    action: SessionAction = .None,
     interject_request: i64 = 0,
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
@@ -137,6 +141,8 @@ fn close(client: Client&) {
     client.last_control = 0;
     client.context_request = 0;
     client.memory_list_request = 0;
+    client.action_request = 0;
+    client.action = .None;
     client.superseded = 0;
     client.previous_prompt.clear();
     client.interject_request = 0;
@@ -282,7 +288,7 @@ fn clear_permission(client: Client&) {
 
 // 0 timeout, 1 notification or handled server request, 2 matching response,
 // 3 interactive permission, 4 delivered interjection, 5 rejected interjection,
-// 6 memory list unavailable, -1 terminal error.
+// 6 recoverable session command failure, -1 terminal error.
 fn receive(client: Client&, line: u8[>..]&, timeout_ms: i32) -> i32 {
     line.clear();
     if client.request == 0 || timeout_ms < 0 { return -1; }
@@ -452,6 +458,25 @@ fn memory_list_failure(error: json::Node?) -> bool {
         detail == "limit: Memory inspection exceeds 16 MiB.";
 }
 
+fn action_failure(action: SessionAction, error: json::Node?) -> bool {
+    if !value::fields(error, " code message data ") || value::number(error, "code") != -32602 ||
+       value::text(error, "message") != "Invalid params" { return false; }
+    let detail = value::text(error, "data");
+    if action == .Stop { return detail == "task is not running, is not cancellable, or does not belong to this session"; }
+    if action == .Remember {
+        return detail == "Sensitive text was not saved." || detail == "Cannot timestamp the memory note." ||
+            detail == "Cannot save the memory note.";
+    }
+    if action == .None { return false; }
+    if memory_list_failure(error) { return true; }
+    if action == .Next {
+        return detail == "conflict: Memory catalog changed. Refresh the list." ||
+            detail == "invalid: Invalid memory cursor." || detail == "invalid: Cursor is outside the catalog.";
+    }
+    return detail == "missing: Memory record unavailable." || (action == .Delete &&
+        (detail == "conflict: Memory record changed. Inspect it again." || detail == "failed: Cannot publish the deletion."));
+}
+
 fn dispatch(client: Client&, line: const u8[:]) -> i32 {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -552,11 +577,15 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         return -1;
     }
     let listing = id > 0 && id == client.memory_list_request;
+    let action = if id > 0 && id == client.action_request { client.action } else { SessionAction.None };
     client.memory_list_request = 0;
+    client.action_request = 0;
+    client.action = .None;
     if error {
-        if listing && client.kind == .Prompt && client.interactive && client.aster && client.paired &&
+        if (listing || action != .None) && client.kind == .Prompt && client.interactive && client.aster && client.paired &&
            client.permission_id.len == 0 && client.interject_request == 0 &&
-           value::fields(packet, " jsonrpc id error ") && memory_list_failure(error) {
+           value::fields(packet, " jsonrpc id error ") &&
+           ((listing && memory_list_failure(error)) || action_failure(action, error)) {
             client.active = false;
             return 6;
         }
