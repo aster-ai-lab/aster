@@ -755,6 +755,9 @@ fn test_settings_picker_changes_rendering_only_and_theme_arguments_are_exact() {
     let down = ktui::KeyEvent { code: ktui::KeyCode.Down, .. };
     let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
     let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    let f2 = ktui::KeyEvent { code: ktui::KeyCode.F { number: 2 }, .. };
+    assert(tui::submit(chat, client, "/preferences") && chat.help == .Settings);
+    assert(tui::handle_key(chat, client, draft, f2) && chat.help == .Closed);
     assert(tui::submit(chat, client, "/preferences") && chat.help == .Settings);
     assert(tui::handle_key(chat, client, draft, down));
     assert(tui::handle_key(chat, client, draft, enter) && chat.transcript.multiline);
@@ -1586,7 +1589,8 @@ fn test_turn_outcome_is_scoped_to_the_active_prompt_and_validated() {
         valid_index += 1;
     }
     assert(chat.entries.len == 4 && client.active);
-    assert(chat.history[..] == "\nverified ✓ (2 checks)\nwaived · needs review\nunverified · 1 failed\nstopped: tool budget reached");
+    assert(chat.history[..] == "\nverified ✓ (2 checks)\nwaived · needs review\nunverified\nstopped: tool budget reached");
+    assert(find(chat.history, "failed") < 0);
 }
 
 fn test_turn_outcome_gate_reason_and_pending_status() {

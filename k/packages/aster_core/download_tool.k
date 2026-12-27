@@ -114,7 +114,7 @@ fn save_download(run: const agent::Run&, args: json::Node?, out: u8[>..]&, commi
     }
     let saved = if exists { rename_file(temporary, target) } else { filelock::publish_once(temporary, target) };
     if !saved { out.append("Cannot publish download. Check the destination."); return false; }
-    let relative = full[run.workspace.len + 1..];
+    let relative = tools::display(run, full);
     format(committed, "sha256:", receipt.digest[..], relative);
     format(out, "{\"file_path\":", value::quoted(relative)[..], ",\"bytes\":", receipt.size, ",\"sha256\":\"", receipt.digest[..],
         "\",\"content_type\":", value::quoted(receipt.content_type)[..], ",\"connections\":", receipt.connections,

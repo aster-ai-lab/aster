@@ -7,6 +7,7 @@ import .command_args;
 import .usage_command;
 import aster_acp_client;
 import os;
+import path;
 import .options;
 import .session_remote;
 import json;
@@ -144,27 +145,39 @@ fn run(start: i32, identity: const u8[:]) -> i32 {
 // The companion verifies both the effect log and the pager record under
 // their write fences. Never remove a directory based on a CLI argument.
 fn retire(identity: const u8[:], id: const u8[:]) -> i32 {
+    let _, valid = uuid::parse(id);
+    if !valid {
+        write_stderr(str("Error: invalid session identifier: ", value::quoted(id)[..], "\n"));
+        return 2;
+    }
     account::startup();
-    var project: u8[>..] = [];
-    if !cwd(project) { write_stderr("Error: Cannot determine working directory\n"); return 1; }
     let dir = usagecommand::locate(id);
+    if dir.len == 0 {
+        write_stderr(str("Error: Session '", id, "' not found.\n"));
+        return 1;
+    }
     var workspace: u8[>..] = [];
-    if dir.len > 0 {
-        var raw: u8[>..] = [];
-        var nodes: json::Node[>..] = [];
-        var strings: u8[>..] = [];
-        if !store::read_bounded(config::join_path(dir, "summary.json"), 4194304, raw) {
-            write_stderr("Error: Cannot read local session summary\n");
-            return 1;
-        }
-        let summary, err = json::parse(raw, nodes, strings);
-        let info = json::member(summary, "info");
-        if err.len == 0 && value::text(info, "id") == id { workspace.append(value::text(info, "cwd")); }
+    var raw: u8[>..] = [];
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    if !store::read_bounded(config::join_path(dir, "summary.json"), 4194304, raw) {
+        write_stderr("Error: Cannot read local session summary\n");
+        return 1;
+    }
+    let summary, err = json::parse(raw, nodes, strings);
+    let info = json::member(summary, "info");
+    let recorded_cwd = value::text(info, "cwd");
+    var expected: u8[>..] = [];
+    if err.len != 0 || value::text(info, "id") != id || !path::is_abs(recorded_cwd) || contains(recorded_cwd, 0) ||
+       !realpath(recorded_cwd, workspace) || !is_dir(workspace) ||
+       !projection::session_directory(workspace, id, expected, false) || expected[..] != dir[..] {
+        write_stderr(str("Error: Session '", id, "' has an invalid local record.\n"));
+        return 1;
     }
     var client = acpclient::Client { .. };
     defer acpclient::close(client);
     var work: u8[>..] = [];
-    if !acpclient::connect(client, identity, project, work, "", "", false) {
+    if !acpclient::connect(client, identity, workspace, work, "", "", false) {
         acpclient::startup_error(client, "Error: ");
         return 1;
     }
@@ -172,8 +185,7 @@ fn retire(identity: const u8[:], id: const u8[:]) -> i32 {
         write_stderr("Error: A paired Aster companion is required to delete a session\n");
         return 1;
     }
-    let recorded = if workspace.len == 0 { str("null") } else { value::quoted(workspace) };
-    let params = str("{\"sessionId\":", value::quoted(id)[..], ",\"cwd\":", recorded[..], "}");
+    let params = str("{\"sessionId\":", value::quoted(id)[..], ",\"cwd\":", value::quoted(workspace)[..], "}");
     if !acpclient::handshake(client, .Retire, "_aster/session/delete", params) {
         acpclient::startup_error(client, "Error: ");
         return 1;

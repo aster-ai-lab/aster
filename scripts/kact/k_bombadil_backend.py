@@ -18,6 +18,7 @@ import cli_archive
 import quality
 import quality_external as driver
 import sdk_checks
+import sdk_scenarios
 import tool_contracts
 import toolchain
 from candidate import dump
@@ -160,7 +161,7 @@ def check_domain(engine, out, binary, domain, audit):
 
 
 def sdk_matrix(engine, sdk, folder, audit):
-    original = sdk_checks.run(sdk, folder, audit)
+    original = sdk_checks.run(sdk, folder, audit or (folder / "report.json").is_file())
     replay = folder / "reproduced"
     if not audit:
         replay.mkdir()
@@ -182,6 +183,10 @@ def sdk_matrix(engine, sdk, folder, audit):
 
 
 def exercise(pair, sources, out, audit):
+    fixture = sdk_scenarios.ASSET
+    copy = sources / fixture.relative_to(ROOT)
+    require(fixture.is_file() and not fixture.is_symlink() and copy.is_file() and not copy.is_symlink()
+            and sha(copy) == sha(fixture), "missing or changed agent_release asset.acl in SDK sources")
     identity = pair_identity(pair, sources)
     acp = pair / "bin/aster-acp"
     engine = bombadil.install()

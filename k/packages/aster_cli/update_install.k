@@ -265,7 +265,7 @@ fn install(raw: const u8[:], sha: const u8[:], running: const u8[:], version: co
         return cmdout::write(str("Aster CLI pair is current\nrelease=aster-cli-v", version,
             "\nlatest=", version, "\nidentity=", pkg.stamp[..], "\n"));
     }
-    return cmdout::write(str("installed Aster v", version, " into ", folder[..], "\nidentity=", pkg.stamp[..],
+    return cmdout::write(str("Installed Aster CLI pair v", version, " into ", folder[..], "\nidentity=", pkg.stamp[..],
         "\naster=", config::join_path(folder, member(4, windows))[..],
         "\naster-acp=", config::join_path(folder, member(3, windows))[..], "\n"));
 }

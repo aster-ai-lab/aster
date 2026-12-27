@@ -125,7 +125,6 @@ fn turn_outcome(data: json::Node?) -> u8[>..] {
         if required > 0 { format(line, " (", required, if required == 1 { " check)" } else { " checks)" }); }
     } else if terminal == "distinct" { line.append("closed on split digests"); }
     else { line.append(terminal); }
-    if failed > 0 { format(line, " · ", failed, " failed"); }
-    else if status == "needsreview" { line.append(" · needs review"); }
+    if status == "needsreview" { line.append(" · needs review"); }
     return line;
 }

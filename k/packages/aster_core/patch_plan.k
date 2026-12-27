@@ -135,7 +135,7 @@ fn patch(run: const agent::Run&, args: json::Node?, message: u8[>..]&, diff: u8[
     if !publish_patches(run, plan, message) { return false; }
     for row, i in plan.entries {
         let after = plan.data[row.middle..row.end];
-        let rel = row.path[run.workspace.len + 1..];
+        let rel = tools::display(run, row.path);
         if i > 0 { message.push('\n'); }
         format(message, "Patched ", rel, " (", after.len, " bytes)");
         if plan.data.len <= 4194304 {

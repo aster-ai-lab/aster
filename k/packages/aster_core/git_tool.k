@@ -122,7 +122,7 @@ fn worktree(run: const agent::Run&, args: json::Node?, trees: Tree[>..]&, out: u
     let name = value::text(args, "name");
     let requested = value::text(args, "path");
     var path: u8[>..] = [];
-    if !tools::resolve_for(run, requested, false, path) || path.len <= run.workspace.len { out.append("Workspace boundary check failed"); return false; }
+    if !tools::resolve_for(run, requested, false, path) || !tools::inside(run.workspace, path) || path[..] == run.workspace[..] { out.append("Workspace boundary check failed"); return false; }
     if sub == "remove" {
         for tree, i in trees {
             if tree.active && path[..] == tree.path[..] && remove(run.workspace, trees[i], run.cancel, out, value::flag(args, "force")) {

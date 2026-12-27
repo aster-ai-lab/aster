@@ -7,10 +7,31 @@ import tempfile
 import unittest
 
 import sdk_checks
-from sdk_scenarios import challenge, check, WORKER, HARBOR, NOTE, SCENARIOS
+import k_bombadil_backend
+from sdk_scenarios import ASSET, prepare, challenge, check, WORKER, HARBOR, NOTE, SCENARIOS
 
 
 class Checks(unittest.TestCase):
+    def test_agent_release_uses_repository_fixture_in_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work = root / "work"
+            work.mkdir()
+            prepare("agent_release", root, work, "Maple37", "record release")
+            self.assertEqual((work.parent / "asset.acl").read_bytes(), ASSET.read_bytes())
+            self.assertFalse((work / "asset.acl").exists())
+
+    def test_backend_rejects_incomplete_source_copy_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy = root / ASSET.relative_to(k_bombadil_backend.ROOT)
+            copy.parent.mkdir(parents=True)
+            for content in (None, b"wrong fixture"):
+                if content is not None:
+                    copy.write_bytes(content)
+                with self.assertRaisesRegex(ValueError, "asset.acl"):
+                    k_bombadil_backend.exercise(root, root, root, False)
+
     def test_sdk_receipt_cannot_hide_substitution_or_omission(self):
         status = {name: hashlib.sha256(("OK " + name).encode()).hexdigest()
                   for name in (*SCENARIOS, *sdk_checks.EDGES)}

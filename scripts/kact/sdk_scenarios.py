@@ -142,7 +142,7 @@ def prepare(case, root, work, code, prompt):
             args = dict(type="script", source=live_features.PROGRAM_FILES["program_read"],
                         inputs={"path": "data/source.txt"}, allowed_tools=["read"])
         elif case == "agent_release":
-            save("asset.acl", ASSET.read_text(encoding="utf-8"))
+            (root / "asset.acl").write_bytes(ASSET.read_bytes())
             args = dict(artifact="sha256:"+"7"*64, uri="urn:aster:builder:"+code,
                         builder="sha256:"+"8"*64, source="sha256:"+"9"*64)
         else:

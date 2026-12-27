@@ -31,7 +31,7 @@ from toolchain import ROOT, TARGET, sha
 SPEC = ROOT / "tests/bombadil/k_cli.ts"
 DRIVER = Path(__file__).resolve()
 RUNS = 3
-HELP = ("env", "env show", "env set", "env unset", "version", "models", "usage", "sessions", "sessions list", "sessions search", "export",
+HELP = ("env", "env show", "env set", "env unset", "version", "models", "usage", "sessions", "sessions list", "sessions search", "sessions delete", "export",
         "doctor", "inspect", "setup", "mcp", "mcp add", "mcp list", "mcp enable", "mcp disable",
         "mcp remove", "mcp doctor")
 MODEL_CASES = {"default": ([], {}), "multiple": ([], {}), "unexpected": (["invalid"], {}),
@@ -41,7 +41,7 @@ for key in ("ASTER_API_KEY", "GROK_CODE_ASTER_API_KEY", "GROK_DEPLOYMENT_KEY"):
 
 GROUPS = {"arg": cli.CASES, "usage": usage.CASES, "diagnostic": doctor.CASES,
           "help": HELP, "catalog": MODEL_CASES, "search": registry.CASES,
-          "workflow": ("identity", "env", "flags", "mcp", "history", "inventory")}
+          "workflow": ("identity", "env", "flags", "mcp", "history", "delete", "inventory")}
 ACTIONS = [group + ":" + case for group, cases in GROUPS.items() for case in cases]
 
 
@@ -324,6 +324,19 @@ class Trial:
                 return flags(model, invoke)
             if case == "history":
                 return history(root, work, model, invoke)
+            if case == "delete":
+                data = json.loads(invoke("-p", "删除此会话", "--output-format", "json"), object_pairs_hook=cli.unique)
+                sid = cli.read_uuid(data["sessionId"])
+                summary, = (root / ".aster/sessions").glob(f"*/{sid}/summary.json")
+                transcript, = work.rglob(sid + ".jsonl")
+                requests = len(model.requests)
+                invoke("sessions", "delete", "../" + sid, status=2)
+                require(summary.is_file() and transcript.is_file(), "invalid deletion changed records")
+                require(invoke("sessions", "delete", sid) == f"Deleted session {sid}\n", "delete status")
+                require(not summary.parent.exists() and not transcript.exists(), "incomplete session deletion")
+                invoke("sessions", "delete", sid, status=1)
+                require(len(model.requests) == requests, "delete reached the model")
+                return dict(deleted=sid, requests=requests)
         raise ValueError("unhandled action " + name)
 
 

@@ -213,6 +213,7 @@ fn inventory(run: const agent::Run&, root: const u8[:], pattern: const u8[:], id
 }
 
 fn relative_path(root: const u8[:], full: const u8[:]) -> u8[>..] {
+    if !tools::inside(root, full) { return str(full); }
     if full.len <= root.len { return str(""); }
     var result: u8[>..] = [];
     for c in full[root.len..] {
@@ -414,7 +415,7 @@ fn list(run: const agent::Run&, args: json::Node?, search: bool, out: u8[>..]&) 
         let display = if single || prefix.len == 0 { str(leaf) } else { str(prefix[..], "/", leaf) };
         var full: u8[>..] = [];
         var data: u8[>..] = [];
-        if !tools::resolve(run.workspace, display, false, full) || tools::read_blocked(run, full) ||
+        if !tools::resolve_for(run, display, false, full) || tools::read_blocked(run, full) ||
             !store::read_bounded(full, min(g.bytes, 1048576), data) { g.cut = true; continue; }
         g.bytes -= data.len;
         if !tools::valid_text(data) { continue; }

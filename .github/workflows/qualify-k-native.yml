@@ -9,6 +9,10 @@ on:
       - 'k/**'
       - 'scripts/kact/**'
       - 'scripts/check-glibc-symbols.py'
+      - 'tests/bombadil/**'
+      - 'crates/code/fixtures/agent-release-contract/.aster/asset.acl'
+      - 'docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json'
+      - 'docs/evidence/code/2026-12-26-k-enterprise-quality/replay/positive/positive.py'
       - 'tests/*_musl.py'
       - 'tests/musl_linker_flags.py'
       - 'apps/aster/Cargo.toml'
@@ -36,7 +40,7 @@ jobs:
           - {os: ubuntu-24.04, target: linux-x64-musl}
           - {os: ubuntu-24.04-arm, target: linux-arm64-musl}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.target == 'darwin-arm64' && 180 || 75 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -70,9 +74,19 @@ jobs:
           set -euo pipefail
           python scripts/kact/tui_test.py --ktui-screen target/k-native/pair --out target/k-native/tests
           export ASTER_K_PAIR="$PWD/target/k-native/pair/bin"
+          python -m unittest discover -s scripts/kact -p 'test_k_cli_*.py' -v
+          python -m unittest discover -s scripts/kact -p 'test_k_share.py' -v
           python scripts/kact/test_k_tui_hints.py -v
           python scripts/kact/test_k_tui_recovery.py -v
           python scripts/kact/test_k_long_session.py --pair target/k-native/pair/bin --out target/k-native/long
+      - name: Verify and replay the offline Bombadil matrix on the same K pair
+        if: matrix.target == 'darwin-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export K_BOMBADIL_RESULTS="$PWD/target/k-native/bombadil"
+          python scripts/kact/k_bombadil.py --pair target/k-native/pair/bin --out "$K_BOMBADIL_RESULTS"
+          python -m unittest discover -s scripts/kact -p 'test_k_bombadil_terminal.py' -v
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.target == 'darwin-arm64'
         with:
@@ -80,6 +94,7 @@ jobs:
           path: |
             target/k-native/tests/report.json
             target/k-native/long/summary.json
+            target/k-native/bombadil/summary.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -101,7 +116,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Check archive and evidence contracts
-        run: python -m unittest discover -s scripts/kact -p 'test_tui_*py' -v
+        run: |
+          python -m unittest discover -s scripts/kact -p 'test_tui_*py' -v
+          python -m unittest discover -s scripts/kact -p 'test_sdk_checks.py' -v
+          python -m unittest discover -s scripts/kact -p 'test_k_bombadil_cli.py' -v
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: k-native-*

@@ -189,7 +189,7 @@ def paired_child(parent, acp):
 
 
 def terminal(client):
-    with base.fixture(client) as (_, work, env, model, _):
+    with base.fixture(client) as (root, work, env, model, _):
         master, slave = os.openpty()
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
@@ -197,25 +197,43 @@ def terminal(client):
             runs = []
             for interrupt in (True, False):
                 raw = bytearray()
-                sent = False
                 deadline = time.monotonic() + 30
                 with subprocess.Popen([client, "--fullscreen"], stdin=slave, stdout=slave, stderr=slave,
                                       env=env, cwd=work, start_new_session=True) as proc:
-                    try:
+                    def receive(*markers):
+                        offset = len(raw)
                         while time.monotonic() < deadline:
                             if select.select([master], [], [], .1)[0]:
                                 raw.extend(os.read(master, 65536))
+                                if markers and all(raw.find(m, offset) >= 0 for m in markers):
+                                    return
                             elif proc.poll() is not None:
                                 break
-                            if not sent and b"mock/gpt" in raw and b"\x1b[?1049h" in raw:
-                                require(proc.poll() is None and termios.tcgetattr(slave) != saved, "TUI not live")
-                                child = paired_child(proc.pid, client.with_name("aster-acp"))
-                                if interrupt:
-                                    os.kill(child, signal.SIGTERM)
-                                else:
-                                    os.write(master, b"/exit\r")
-                                sent = True
-                        require(sent and proc.poll() == int(interrupt), "unexpected TUI exit status")
+                        require(not markers and proc.poll() is not None, f"missing terminal transition {markers}")
+
+                    try:
+                        receive(b"mock/gpt", b"\x1b[?1049h")
+                        require(proc.poll() is None and termios.tcgetattr(slave) != saved, "TUI not live")
+                        child = paired_child(proc.pid, client.with_name("aster-acp"))
+                        if interrupt:
+                            summary, = (root / ".aster/sessions").glob("*/*/summary.json")
+                            sid = summary.parent.name.encode()
+                            # Exhaust the three idle reconnects before checking the fatal close.
+                            for _ in range(3):
+                                os.kill(child, signal.SIGTERM)
+                                receive(b"Session restored.")
+                                replacement = paired_child(proc.pid, client.with_name("aster-acp"))
+                                require(child != replacement, "original ACP still running")
+                                child = replacement
+                                os.write(master, b"/session-info\r")
+                                receive(b"Session Info", sid)
+                                os.write(master, b"\x1b")
+                                receive(b"Type a message")
+                            os.kill(child, signal.SIGTERM)
+                        else:
+                            os.write(master, b"/exit\r")
+                        receive()
+                        require(proc.poll() == int(interrupt), "unexpected TUI exit status")
                     finally:
                         if proc.poll() is None:
                             proc.kill()

@@ -2,6 +2,7 @@ namespace permissions;
 import std;
 import json;
 import regex;
+import path;
 import .config;
 import .value;
 
@@ -78,6 +79,14 @@ fn path_target(run: const u8[:], file: const u8[:]) -> u8[>..] {
     var relative = file;
     if run.len > 0 && starts_with(file, run) && file.len > run.len && contains("/\\", file[run.len]) {
         relative = file[run.len + 1..];
+    }
+    if path::is_abs(relative) || find(relative, "..") >= 0 {
+        var full: u8[>..] = [];
+        path::join(run, relative, full);
+        if run.len > 0 && full.len > run.len && starts_with(full[..], run) && path::is_sep(full[run.len]) {
+            return str(full[run.len + 1..]);
+        }
+        return full;
     }
     var out: u8[>..] = [];
     for c in relative { out.push(if c == '\\' { '/' } else { c }); }

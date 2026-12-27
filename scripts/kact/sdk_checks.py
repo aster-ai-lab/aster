@@ -89,7 +89,7 @@ def build_edges(compiler, sources, manifest, out):
         shutil.copyfile(EDGE_SOURCE, project/script)
         env = dict(os.environ, K_HOME=str(Path(tmp)/".klang"))
         subprocess.run([compiler, "build", script, "--offline", "--debug", "-o", out], cwd=project, env=env,
-                       check=True, timeout=1200)
+                       check=True, timeout=90 * 60)
 
 
 def edge(binary, compiler, action, root):
@@ -184,6 +184,11 @@ def run(probe, out, audit=False):
         sources, digest = source_identity()
         require(digest == start["k_sources"], "SDK inputs changed")
         build_edges(compiler, sources, json.loads((probe.parent/"build.json").read_bytes()), binary)
+    return check_runs(probe, out, compiler, engine, start, operations, audit)
+
+
+def check_runs(probe, out, compiler, engine, start, operations, audit):
+    binary = out/("sdk-edges"+EXE)
     require(binary.is_file() and not binary.is_symlink(), "missing edge binary")
     identity = dict(start, edges=sha(binary))
     runs = []

@@ -21,8 +21,9 @@ export const covered = eventually(() => {
   if (outcome === "rejected") rejected++;
   valid = valid && total === 110 && passed.length + remaining.length === total &&
     new Set([...passed, ...remaining]).size === total &&
+    (outcome === "rejected") === (passed[passed.length - 1] === "share") &&
     passed.length === local + agent + rejected &&
     (passed.length === 0 ? receipt === null && outcome === null :
       typeof receipt === "string" && /^[0-9a-f]{64}$/.test(receipt));
-  return valid && local === 72 && agent === 38 && rejected === 0;
+  return valid && local === 71 && agent === 38 && rejected === 1;
 });

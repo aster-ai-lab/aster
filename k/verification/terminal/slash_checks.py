@@ -13,7 +13,8 @@ import termios
 import threading
 import time
 
-from chat_checks import CHUNKS, Model, QUESTION, interact, screen_reader, test_environment
+from chat_checks import CHUNKS, Model, QUESTION, interact, screen_reader, synchronized_frames, test_environment
+from k_tui_screen import Screen
 
 
 def check(client, workspace, env, server, ktui=False):
@@ -34,18 +35,23 @@ def check(client, workspace, env, server, ktui=False):
 
     def wait_for(marker, *, rendered=False, response_to=None, caption=None, absent=()):
         end = time.monotonic() + 15
+        inspected = 0
         while True:
             if rendered and pending:
-                screen = observer(consumed + pending)
-                # KTUI may move the cursor past spaces already on screen.
-                # Only accept a complete reply following this particular prompt.
-                # Animated frames and model discovery can arrive between the
-                # keypress and its reply. Check a single complete visible state.
-                ready = caption is None or any(caption in line and b"Default model:" not in line
-                                               for line in screen.splitlines())
-                if ready and marker in screen and not any(m in screen for m in absent) and (response_to is None or (
-                        b"Add a follow-up" in screen and 0 <= screen.rfind(response_to) < screen.rfind(marker))):
-                    stop = len(pending)
+                # A single PTY read can include both the model banner and its
+                # dismissal. Require the banner and footer in the same frame.
+                frames = (synchronized_frames(observer, consumed, pending, inspected) if caption is not None
+                          else [(len(pending), observer(consumed + pending))])
+                for inspected, screen in frames:
+                    ready = caption is None or any(caption in line and b"Default model:" not in line
+                                                   for line in screen.splitlines())
+                    if ready and marker in screen and not any(m in screen for m in absent) and (response_to is None or (
+                            b"Add a follow-up" in screen and 0 <= screen.rfind(response_to) < screen.rfind(marker))):
+                        break
+                else:
+                    screen = None
+                if screen is not None:
+                    stop = inspected
                     break
             elif not rendered and marker in pending:
                 stop = pending.index(marker) + len(marker)
@@ -108,13 +114,16 @@ def check(client, workspace, env, server, ktui=False):
             os.write(master, b"/minimal\r")
             wait_for(b"\x1b[?1049l")
             wait_for(b"\x1b[6n")
+            inline_start = len(consumed)
             os.write(master, b"\x1b[1;1R")
-            wait_for(b"Ctrl+C")
+            wait_for(b"ctrl+o transcript")
             observed["minimal"] = "minimal"
             if name == "fullscreen":
                 os.write(master, b"/expand\r")
-                wait_for(b"No collapsed")
                 wait_for(b"output")
+                # The second 'l' in collapsed can reuse a cell from "minimal".
+                if "No collapsed output" not in Screen(None, 28, 100).paint(consumed[inline_start:]):
+                    raise AssertionError("Expected the empty /expand notice")
                 observed["expand"] = "expand"
             os.write(master, b"/" + name.encode() + b"\r")
             wait_for(b"\x1b[?1049h")
@@ -190,7 +199,6 @@ def check(client, workspace, env, server, ktui=False):
             ("config-agents", ("config-agents", "agents"), b"Agent definitions", b"/agents create"),
             ("personas", ("personas",), b"Task personas", b"No custom personas."),
             ("voice", ("voice",), b"Voice dictation", b"Sign in to use dictation."),
-            ("share", ("share",), b"Share conversation", b"No messages to share yet."),
             ("login", ("login",), b"Aster sign-in", b"Use a device code"),
             ("logout", ("logout",), b"Sign out of Aster", b"y sign out"),
             ("privacy", ("privacy",), b"Settings   Privacy", b"Sign in to manage this setting"),
@@ -212,6 +220,10 @@ def check(client, workspace, env, server, ktui=False):
                 os.write(master, b"\x1b")
                 wait_for(b"Type a message", rendered=True)
                 observed[name] = action
+        os.write(master, b"/share\r")
+        wait_for(b"Session sharing is temporarily disabled", rendered=True,
+                 absent=(b"Share conversation", b"y upload and share"))
+        observed["share"] = "unsupported"
         os.write(master, b"/init\r")
         page = wait_for(b"y create AGENTS.md", rendered=True)
         assert b"Preview AGENTS.md" in page and b"## Verification" in page
@@ -307,7 +319,8 @@ def check(client, workspace, env, server, ktui=False):
             os.write(master, command)
             wait_for(command, rendered=True)
             os.write(master, b"\r")
-            wait_for(b"Saved to file", rendered=True)
+            notice = b"Saved to file" if name == "copy" else f"Conversation exported to {output.name}".encode()
+            wait_for(notice, rendered=True)
             text = output.read_text("utf-8").strip()
             if name == "copy" and text != "No MCP servers connected.":
                 raise AssertionError("Unexpected last response")
@@ -400,8 +413,9 @@ def check(client, workspace, env, server, ktui=False):
         wait_for(b"Type a message", rendered=True)
         fresh("clear")
         quit_session("exit")
-        # /clear must leave the previous conversation resumable.
-        interact(client, workspace, env, "--fullscreen", "resume")
+        # Interactive --continue also selects empty sessions, including the
+        # one /clear just created. Verify the original conversation by ID.
+        interact(client, workspace, env, "--fullscreen", "resume", session_id=sid)
         pending.clear()
         consumed.clear()
         proc = subprocess.Popen([client], cwd=workspace, env=env, stdin=slave, stdout=slave, stderr=slave)

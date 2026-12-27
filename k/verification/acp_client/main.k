@@ -116,10 +116,14 @@ fn main() {
             if kind == "agent_message_chunk" { answer.append(text); }
         }
         assert(user[..] == question[..] && answer[..] == expected[..]);
-        assert(acpclient::open(client, identity, work, "", "", true));
-        assert(client.session[..] != session[..]);
         assert(acpclient::open(client, identity, work, "", "", true, "", true));
         assert(client.session[..] == session[..] && client.replay.len > 0);
+        assert(acpclient::open(client, identity, work, "", "", true));
+        let empty = str(client.session[..]);
+        assert(empty.len > 0 && empty[..] != session[..]);
+        // Interactive continuation includes empty sessions. Headless skips them.
+        assert(acpclient::open(client, identity, work, "", "", true, "", true));
+        assert(client.session[..] == empty[..]);
         assert(acpclient::open(client, identity, work, "", "", false, "", true));
         assert(client.session[..] == session[..] && client.replay.len == 0);
         assert(acpclient::prompt(client, "continue the same conversation"));

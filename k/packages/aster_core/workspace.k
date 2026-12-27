@@ -55,9 +55,9 @@ fn resolve(workspace: const u8[:], requested: const u8[:], create: bool, target:
         var kind = stat_kind(target, false);
         if kind == 3 && local_links && !create {
             var link: u8[>..] = [];
-            if !realpath(target, link) || link.len <= workspace.len || !starts_with(link[..], workspace) ||
-                !path::is_sep(link[workspace.len]) { return false; }
-            for name in split(link[workspace.len + 1..], '/') { if !safe_component(name) { return false; } }
+            if !realpath(target, link) || link.len <= workspace.len || !inside(workspace, link) { return false; }
+            let start = if path::is_sep(workspace[workspace.len - 1]) { workspace.len } else { workspace.len + 1 };
+            for name in split(link[start..], '/') { if !safe_component(name) { return false; } }
             target.clear();
             target.append(link[..]);
             kind = stat_kind(target, false);
@@ -73,6 +73,18 @@ fn resolve(workspace: const u8[:], requested: const u8[:], create: bool, target:
         }
     }
     return true;
+}
+
+fn inside(workspace: const u8[:], file: const u8[:]) -> bool {
+    return file[..] == workspace[..] ||
+        (workspace.len > 0 && file.len > workspace.len && starts_with(file, workspace) &&
+         (path::is_sep(workspace[workspace.len - 1]) || path::is_sep(file[workspace.len])));
+}
+
+fn display(run: const agent::Run&, file: const u8[:]) -> u8[>..] {
+    if inside(run.workspace, file) && file.len > run.workspace.len + 1 { return str(file[run.workspace.len + 1..]); }
+    if file[..] == run.workspace[..] { return str("."); }
+    return str(file);
 }
 
 // A macOS client may use /var while the session owns /private/var.
@@ -95,6 +107,19 @@ fn resolve_for(run: const agent::Run&, file: const u8[:], create: bool, out: u8[
             if !realpath(alias, real) || real[..] != run.workspace[..] { return false; }
             return resolve(run.workspace, file[alias.len + 1..], create, out, allow_missing, local_links, inspect_leaf);
         }
+    }
+    // YOLO changes the root, not the checks on each path component.
+    if run.mode == 3 && (path::is_abs(file) || find(file, "..") >= 0) {
+        if file.len > 4096 || !config::clean(file) { return false; }
+        var full: u8[>..] = [];
+        path::join(run.workspace, file, full);
+        if !inside(run.workspace, full) {
+            let root = if path::has_drive(full) { 3 } else { 1 };
+            if !path::is_abs(full) { return false; }
+            if full.len == root { out.append(full[..]); return true; }
+            return resolve(full[..root], full[root..], create, out, allow_missing, local_links, inspect_leaf);
+        }
+        return resolve(run.workspace, full, create, out, allow_missing, local_links, inspect_leaf);
     }
     return resolve(run.workspace, file, create, out, allow_missing, local_links, inspect_leaf);
 }
@@ -151,10 +176,10 @@ fn read_failure(name: const u8[:], kind: i32, size: i64, problem: u8[>..]&) {
 // Return 0 for disk, 1 for a client buffer and -1 for an explicit failure.
 // File size is checked before allocation and by the bounded reader after open.
 fn read_source(run: const agent::Run&, file: const u8[:], rich: bool, allow_image: bool, data: u8[>..]&, problem: u8[>..]&) -> i64 {
-    let name = if file.len > run.workspace.len + 1 { file[run.workspace.len + 1..] } else { "." };
+    let name = display(run, file);
     let kind = stat_kind(file, false);
     if kind != 0 && kind != 1 { read_failure(name, kind, 0, problem); return -1; }
-    if run.client_read {
+    if run.client_read && inside(run.workspace, file) {
         let status = read_client(run, file, rich, data);
         if status < 0 { problem.append(data[..]); return -1; }
         if status > 0 {
@@ -198,11 +223,11 @@ fn read_batch(run: const agent::Run&, args: json::Node?, out: u8[>..]&, details:
             return false;
         }
         if !resolve_for(run, requested, false, full, true, true, true) ||
-            full.len <= run.workspace.len + 1 || full.len > 4096 || read_blocked(run, requested) || read_blocked(run, full) {
+            full.len == 0 || full.len > 4096 || read_blocked(run, requested) || read_blocked(run, full) {
             out.append("Invalid or denied batch read target");
             return false;
         }
-        row.file.append(full[run.workspace.len + 1..]);
+        row.file.append(display(run, full)[..]);
         for previous in items {
             if row.file[..] == previous.file[..] { out.append("Invalid arguments for tool 'read': duplicate path in files"); return false; }
         }
@@ -271,13 +296,13 @@ fn read_text(run: const agent::Run&, args: json::Node?, rich: bool, out: u8[>..]
     if status < 0 { return false; }
     if status == 0 && !rich && images::kind(data).len > 0 {
         if !images::tool(dir, data, photos) { out.append("Unable to store the image safely"); return false; }
-        format(details, "{\"source_anchors\":[", value::quoted(file[run.workspace.len + 1..])[..],
+        format(details, "{\"source_anchors\":[", value::quoted(display(run, file))[..],
             "],\"media_type\":\"", images::kind(data), "\",\"bytes\":", data.len, "}");
         format(out, "Read image ", value::text(args, "file_path"), " (", images::kind(data), ", ", data.len, " bytes).");
         return true;
     }
     if !valid_text(data) {
-        format(out, "Failed to read file ", file[run.workspace.len + 1..], ": stream did not contain valid UTF-8");
+        format(out, "Failed to read file ", display(run, file)[..], ": stream did not contain valid UTF-8");
         return false;
     }
     if rich { out.append(data[..]); return true; }
@@ -285,7 +310,7 @@ fn read_text(run: const agent::Run&, args: json::Node?, rich: bool, out: u8[>..]
     if !readpage::window(args, false, request) { out.append("Invalid read range"); return false; }
     var page = readpage::Page { .. };
     if !readpage::numbered(data, request, page, out, false) { return false; }
-    readpage::describe(file[run.workspace.len + 1..], data, request, value::number(args, "limit", 2000), page, details);
+    readpage::describe(display(run, file), data, request, value::number(args, "limit", 2000), page, details);
     out.append(page.text[..]);
     return true;
 }
@@ -347,7 +372,7 @@ fn change(run: const agent::Run&, args: json::Node?, edit: bool, out: u8[>..]&, 
         if !store::read_bounded(file, 8388608, fresh) || fresh[..] != after[..] { out.append("File changed during commit"); return false; }
         committed.append("sha256:");
         crypto::sha256_hex(after, committed);
-        committed.append(file[run.workspace.len + 1..]);
+        committed.append(display(run, file)[..]);
     }
     if before.len + after.len <= 4194304 {
         let original = if kind == 0 { str("null") } else { value::quoted(before) };

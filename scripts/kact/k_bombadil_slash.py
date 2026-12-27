@@ -46,7 +46,6 @@ PAGES = {
     **dict.fromkeys(("agents", "config-agents"), ("Agent definitions", "Active  general", "/agents create", "Tab agents/personas")),
     "personas": ("Task personas", "No custom personas.", "/personas create", "Tab agents/personas"),
     "voice": ("Voice dictation", "Sign in to use dictation."),
-    "share": ("Share conversation", "No messages to share yet."),
     "login": ("Aster sign-in", "Open a browser", "Use a device code"),
     "logout": ("Sign out of Aster", "Remove the cached session", "y sign out"),
     "privacy": ("Settings   Privacy", "Coding data, retention, and training", "Sign in to manage this setting"),
@@ -87,12 +86,11 @@ OPERATIONS = (*MEDIA, *RESOURCES, *BRANCHES, "delete", "reconcile", "compact", "
 MODES = {"auto": "Auto", "yolo": "YOLO", "plan": "Plan"}
 MODEL_TEXT = {"model": "/model mock/alt low", "m": "/m mock/alt low", "effort": "/effort high"}
 SETTINGS = (*MODES, *MODEL_TEXT)
-CAPTURE = ("init", *PANELS, *OPERATIONS, *SETTINGS, "expand", "recover", "find", "history")
+CAPTURE = ("init", *PANELS, *OPERATIONS, *SETTINGS, "expand", "recover", "find", "history", "share")
 SIDE = ("btw", "recap", "summarize")
 SIDE_RESULT = "SyntheticIndependentAnswer"
 ACP = {**dict.fromkeys((*OPERATIONS, *SETTINGS)), "goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
 ENTER, LEAVE, FRAME = b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?2026l"
-REFUSAL = b"Unsupported command in this TUI. Nothing was sent."
 
 
 def read(path):
@@ -104,7 +102,9 @@ def inventory():
     names = [name for item in entries for name in [item["name"], *item["aliases"]]]
     require(len(names) == len(set(names)) == 107 and set(LOCAL) <= set(names)
             and set(names).intersection(ACP) == set(QUERIES) | set(OPERATIONS) | set(SETTINGS) and not set(LOCAL).intersection(ACP), "review changed slash inventory")
-    return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL) - set(ACP)))
+    rejected = sorted(set(names) - set(LOCAL) - set(ACP))
+    require(rejected == ["share"], "unexpected disabled command")
+    return dict(local=LOCAL, agent=list(ACP), rejected=rejected)
 
 
 def manifest(pair):
@@ -266,7 +266,7 @@ def exercise(name, io, row):
 
     def minimal():
         command("/minimal", LEAVE, b"\x1b[6n")
-        io(b"\x1b[1;1R", b"Ctrl+C")
+        io(b"\x1b[1;1R", "minimal · /help".encode(), "mock/gpt · ctrl+o transcript".encode())
 
     if name in ("exit", "quit"):
         command("/" + name, LEAVE)
@@ -327,7 +327,7 @@ def exercise(name, io, row):
     elif name == "find":
         command("/tasks", FRAME, visible=(b"No background tasks.", b"Add a follow-up"))
         command("/find No background", FRAME, visible=(b"search: No background", b"1/1", b"No background tasks."))
-        io(b"\x1b", FRAME, visible=(b"Ctrl+c:exit",))
+        io(b"\x1b", FRAME, visible=(b"Ctrl+p:commands", b"Ctrl+x:shortcuts", b"No background tasks."))
     elif name == "init":
         command("/init", FRAME, visible=(b"Preview AGENTS.md", b"# worktree", b"## Verification", b"Esc cancel"))
         require(row["unwritten"], "initialization wrote before confirmation")
@@ -460,8 +460,12 @@ def exercise(name, io, row):
             require(row["clean_exit"], "memory terminal not restored")
             io(b"", ENTER, b"mock/gpt", FRAME)
             command("/mem list changelog", b"Stored memories: 1", b"Review the local changelog before release", FRAME)
+    elif name == "share":
+        command("/share", FRAME, visible=(b"Session sharing is temporarily disabled",))
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "disabled sharing left the terminal in a modal")
     else:
-        command("/" + name, REFUSAL, FRAME)
+        raise ValueError("unhandled slash command: " + name)
 
 
 def measure(term, name):
@@ -570,6 +574,11 @@ def verify(row, name):
 
     exercise(name, replay_event, row)
     require(not events, "unexpected PTY events")
+    if name == "find":
+        require(b"search: No background" not in viewport(screen_bytes, 40, 135), "search still open after Esc")
+    if name == "share":
+        require(b"Share conversation" not in screen_bytes and b"y upload and share" not in screen_bytes,
+                "sharing preview or upload was offered")
     if name in MEDIA:
         expected = [dict(name="image_gen", arguments={"prompt": "quiet harbor"})]
         if name == "imagine-video":
@@ -705,7 +714,9 @@ def main():
     out = args.out.resolve()
     if not args.audit:
         out.mkdir(parents=True, mode=0o700)
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
+    # A deep checkout can clip the final /worktree/next in the 135-column PTY.
+    # Keep the disposable home separate from the archived evidence directory.
+    with tempfile.TemporaryDirectory(prefix="ks-") as tmp:
         os.environ.clear()
         os.environ.update(HOME=tmp, USERPROFILE=tmp, TMPDIR=tmp, LANG="en_US.UTF-8",
                           PATH="/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1", GIT_CEILING_DIRECTORIES=tmp)

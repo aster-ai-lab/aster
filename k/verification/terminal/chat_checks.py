@@ -61,7 +61,7 @@ class InterruptedModel(SteppedModel):
                 raise
 
 
-def interact(client, cwd, env, mode, action, observed=None, observer=None, requests=None):
+def interact(client, cwd, env, mode, action, observed=None, observer=None, requests=None, *, session_id=None):
     master, slave = os.openpty()
     exiting = action in ("/quit", "/exit")
     try:
@@ -69,7 +69,7 @@ def interact(client, cwd, env, mode, action, observed=None, observer=None, reque
         attrs = termios.tcgetattr(slave)
         argv = [client, mode]
         if action == "resume":
-            argv.append("--continue")
+            argv.extend(["--resume", session_id] if session_id else ["--continue"])
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave,
                                 start_new_session=True)
         pending = bytearray()
@@ -106,7 +106,7 @@ def interact(client, cwd, env, mode, action, observed=None, observer=None, reque
                 wait_for(b"\x1b[6n")
                 os.write(master, b"\x1b[1;1R")
             heading = wait_for(b"Ctrl+x" if action == "resume" else
-                               b"Ctrl+C" if mode == "--minimal" else b"mock/gpt")
+                               b"ctrl+o transcript" if mode == "--minimal" else b"mock/gpt")
             if (b"\x1b[?1049h" in heading) != (mode == "--fullscreen") or b"mock/gpt" not in heading:
                 raise AssertionError(f"Unexpected {mode} startup")
             if mode == "--fullscreen":
@@ -206,13 +206,13 @@ def interact(client, cwd, env, mode, action, observed=None, observer=None, reque
                     wait_for(b"Add a")
                     wait_for(b"follow-up")
                 else:
-                    wait_for(b"Ctrl+C")
+                    wait_for(b"ctrl+o transcript" if mode == "--minimal" else b"Ctrl+C exit")
             if mode == "--fullscreen" and action == "text":
                 os.write(master, b"/minimal\r")
                 wait_for(b"\x1b[?1049l")
                 wait_for(b"\x1b[6n")
                 os.write(master, b"\x1b[1;1R")
-                wait_for(b"Ctrl+C")
+                wait_for(b"ctrl+o transcript")
                 os.write(master, b"/fullscreen\r")
                 wait_for(b"\x1b[?1049h")
                 if CHUNKS[0].encode() not in wait_for(b"Ctrl+x"):

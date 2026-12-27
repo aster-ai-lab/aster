@@ -127,7 +127,8 @@ fn remove(workspace: const u8[:], id: const u8[:], configured: const u8[:]) -> b
     var owner: u64 = 0;
     var writer: u64 = 0;
     defer { filelock::release(writer); filelock::release(owner); }
-    if store::locate(root, workspace, id, dir) {
+    if !store::find_folder(root, id, dir) { return false; }
+    if dir.len > 0 {
         owner = effects::fence(dir, str("run-owner-", id, ".lock"));
         if owner == 0 { return false; }
         writer = effects::fence(dir, "writer.lock");

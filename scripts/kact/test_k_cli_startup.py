@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -9,6 +10,7 @@ import unittest
 import uuid
 
 import replay
+from tool_contracts import Playback, Spec
 from toolchain import EXE
 
 
@@ -27,9 +29,10 @@ class Startup(unittest.TestCase):
         self.addCleanup(self.model.shutdown)
         self.env = replay.test_environment(self.home, self.model.server_port)
 
-    def cli(self, *args, status=0):
-        result = subprocess.run([self.binary, "--no-auto-update", *args], cwd=self.cwd, env=self.env,
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    def cli(self, *args, status=0, cwd=None, env=None):
+        result = subprocess.run([self.binary, "--no-auto-update", *args], cwd=cwd or self.cwd,
+                                env=self.env if env is None else env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=60)
         self.assertEqual(result.returncode, status, (args, result.stdout[:250], result.stderr[:250]))
         return result
 
@@ -233,3 +236,130 @@ class Startup(unittest.TestCase):
         self.assertFalse(self.model.requests)
         self.assertFalse(list(self.cwd.rglob(chosen + ".jsonl")))
         self.assertEqual((folder / "updates.jsonl").read_bytes(), b"previous\n")
+
+    def test_sessions_delete_validates_arguments(self):
+        for args in ((), ("--unknown",), ("../outside",), ("not-a-uuid",), (str(uuid.uuid4()), "extra")):
+            with self.subTest(args=args):
+                self.cli("sessions", "delete", *args, status=2)
+        missing = self.cli("sessions", "delete", str(uuid.uuid4()), status=1)
+        self.assertIn(b"not found", missing.stderr)
+        self.assertFalse(self.model.requests)
+
+    def test_sessions_delete_across_directories_keeps_adjacent_resume(self):
+        deleted, _ = self.turn("删除目标 session-delete-target")
+        survivor, _ = self.turn("保留相邻 session-delete-survivor")
+        transcript, = self.cwd.rglob(deleted + ".jsonl")
+        other = self.home / "另一个目录"
+        other.mkdir()
+        removed = self.cli("sessions", "delete", deleted, cwd=other)
+        self.assertEqual(removed.stdout, f"Deleted session {deleted}\n".encode())
+        self.assertFalse(transcript.exists())
+        self.assertFalse(list((self.home / ".aster/sessions").glob(f"*/{deleted}")))
+        resumed, history = self.turn("恢复相邻会话", "--resume", survivor)
+        self.assertEqual(resumed, survivor)
+        self.assertIn("session-delete-survivor", history)
+        self.assertNotIn("session-delete-target", history)
+
+    def test_sessions_delete_rejects_record_mismatch(self):
+        target, _ = self.turn("记录匹配检查 session-delete-record")
+        transcript, = self.cwd.rglob(target + ".jsonl")
+        summary, = (self.home / ".aster/sessions").glob(f"*/{target}/summary.json")
+        original = summary.read_bytes()
+        for key, value in (("id", str(uuid.uuid4())), ("cwd", str(self.home / "missing")),
+                           ("cwd", "."), ("cwd", str(self.home))):
+            with self.subTest(key=key, value=value):
+                record = json.loads(original)
+                record["info"][key] = value
+                summary.write_text(json.dumps(record), encoding="utf-8")
+                self.cli("sessions", "delete", target, status=1)
+                self.assertTrue(summary.is_file())
+                self.assertTrue(transcript.is_file())
+        summary.write_bytes(original)
+        meta = transcript.parent / "session.json"
+        record = json.loads(meta.read_bytes())
+        record["workspace"] = str(self.home)
+        meta.write_text(json.dumps(record), encoding="utf-8")
+        self.cli("sessions", "delete", target, status=1)
+        self.assertEqual(summary.read_bytes(), original)
+        self.assertTrue(transcript.is_file())
+
+    @unittest.skipUnless(os.name == "posix", "shell companion")
+    def test_sessions_delete_never_sends_delete_to_external_acp(self):
+        target, _ = self.turn("外部 ACP")
+        fake = self.home / "external-acp"
+        log = self.home / "requests"
+        fake.write_text("""#!/bin/sh
+while IFS= read -r line; do
+    echo "$line" >> "$TRACE"
+    echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"_meta":{"asterCode":true}}}'
+done
+""", encoding="utf-8")
+        fake.chmod(0o700)
+        env = dict(self.env, ASTER_ACP_AGENT_BIN=str(fake), TRACE=str(log))
+        external = self.cli("sessions", "delete", target, status=1, env=env)
+        self.assertIn(b"paired Aster companion", external.stderr)
+        if log.exists():
+            self.assertNotIn(b"_aster/session/delete", log.read_bytes())
+        self.assertTrue(list((self.home / ".aster/sessions").glob(f"*/{target}/summary.json")))
+
+    @unittest.skipUnless(os.name == "posix", "shell companion")
+    def test_sessions_delete_rejects_mismatched_sibling_before_initialization(self):
+        target, _ = self.turn("不匹配的配对身份")
+        self.binary = Path(shutil.copy2(self.binary, self.home / "aster"))
+        sibling = self.home / "aster-acp"
+        sibling.write_text("""#!/bin/sh
+echo "$1" >> "$TRACE"
+echo different-build
+""", encoding="utf-8")
+        sibling.chmod(0o700)
+        trace = self.home / "trace"
+        result = self.cli("sessions", "delete", target, status=1, env=dict(self.env, TRACE=str(trace)))
+        self.assertIn(b"ACP build identity check failed", result.stderr)
+        self.assertEqual(trace.read_bytes(), b"--build-id\n")
+        self.assertTrue(list((self.home / ".aster/sessions").glob(f"*/{target}/summary.json")))
+
+    def test_yolo_external_paths_are_scoped_and_respect_denials(self):
+        self.model.RequestHandlerClass = Playback
+        self.model.debug = False
+
+        def invoke(tool, args, *flags):
+            self.model.sent = 0
+            self.model.outputs = []
+            self.model.active = Spec("outside", tool, args)
+            self.cli(*flags, "-p", "inspect path")
+            self.assertTrue(self.model.outputs)
+            return str(self.model.outputs)
+
+        folder = self.home / "work 项目 outside"
+        folder.mkdir()
+        source = folder / "文件.txt"
+        marker = "outside-marker-1234"
+        source.write_text(marker, encoding="utf-8")
+        for path in (str(source), os.path.relpath(source, self.cwd)):
+            with self.subTest(path=path):
+                args = dict(file_path=path)
+                self.assertNotIn(marker, invoke("read", args))
+                self.assertIn(marker, invoke("read", args, "--yolo"))
+                self.assertNotIn(marker, invoke("read", args, "--yolo", "--deny", "Read"))
+                self.assertNotIn(marker, invoke("read", args, "--yolo", "--deny", f"Read({source})"))
+        reserved = folder / ".env"
+        reserved.write_text(marker, encoding="utf-8")
+        self.assertNotIn(marker, invoke("read", dict(file_path=str(reserved)), "--yolo"))
+        self.assertIn(source.name, invoke("ls", dict(path=str(folder)), "--yolo"))
+        self.assertIn(marker, invoke("search", dict(path=str(folder), mode="grep", query="outside-marker"), "--yolo"))
+        self.assertIn(marker, invoke("read", dict(files=[dict(path=str(source))]), "--yolo"))
+        (self.cwd / "internal.txt").write_text("InsideOnly123", encoding="utf-8")
+        short = self.home / "x"
+        short.mkdir()
+        scoped = invoke("search", dict(path=str(short), mode="bm25", query="InsideOnly123"), "--yolo")
+        self.assertIn("Invalid search scope", scoped)
+        self.assertNotIn("internal.txt", scoped)
+        dest = folder / "子目录" / "new.txt"
+        args = dict(file_path=str(dest), content=marker)
+        invoke("write", args, "--permission-mode", "acceptEdits")
+        self.assertFalse(dest.exists())
+        invoke("write", args, "--yolo", "--deny", "Write")
+        self.assertFalse(dest.exists())
+        result = invoke("write", args, "--permission-mode", "bypassPermissions")
+        self.assertTrue(dest.is_file(), result)
+        self.assertEqual(dest.read_text(encoding="utf-8"), marker)

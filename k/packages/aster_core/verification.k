@@ -15,7 +15,7 @@ import .contract;
 fn matches_current(run: const agent::Run&, name: const u8[:], kind: i64, mode: i64, expected: const u8[:], bound: i64 = 33554432) -> bool {
     var path: u8[>..] = [];
     var data: u8[>..] = [];
-    if sync::cancel_token_is_canceled(run.cancel) || kind < 0 || !tools::resolve(run.workspace, name, false, path) ||
+    if sync::cancel_token_is_canceled(run.cancel) || kind < 0 || !tools::resolve_for(run, name, false, path) ||
         stat_kind(path, false) != kind { return false; }
     if kind == 0 { return true; }
     if mode < 0 || (stat_mode(path, false) & 511) != (mode & 511) { return false; }
@@ -79,8 +79,8 @@ fn examine(run: const agent::Run&, log: const effects::Journal&, part: const u8[
     let name, ok = literal(operand);
     var path: u8[>..] = [];
     if !ok || kind < 0 || contains(name, '\\') || !tools::resolve_for(run, name, false, path) ||
-        path.len <= run.workspace.len || stat_kind(path, false) != kind { return false; }
-    let relative = path[run.workspace.len + 1..];
+        stat_kind(path, false) != kind { return false; }
+    let relative = tools::display(run, path);
     let index = effects::entry_index(log, relative);
     if index >= 0 {
         if log.entries[index].kind != kind || !current(run, log, index) { return false; }

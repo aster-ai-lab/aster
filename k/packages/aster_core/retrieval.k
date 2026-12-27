@@ -746,7 +746,10 @@ fn invoke(run: const agent::Run&, args: json::Node?, out: u8[>..]&) -> bool {
     let path_arg = value::text(args, "path");
     if path_arg.len != 0 && path_arg != "." {
         var resolved: u8[>..] = [];
-        if !tools::resolve_for(run, path_arg, false, resolved) || resolved.len > run.workspace.len + job.scope.cap + 1 {
+        // The session index contains only workspace files. Never truncate
+        // an external path into an unrelated scope or a whole-index search.
+        if !tools::resolve_for(run, path_arg, false, resolved) || !tools::inside(run.workspace, resolved) ||
+           resolved.len > run.workspace.len + job.scope.cap + 1 {
             out.append("Invalid search scope"); return false;
         }
         if resolved.len > run.workspace.len { job.scope.append(resolved[run.workspace.len+1..]); }

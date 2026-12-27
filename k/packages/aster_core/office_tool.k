@@ -21,11 +21,11 @@ fn read(run: const agent::Run&, args: json::Node?, out: u8[>..]&) -> bool {
     let request = value::text(args, "file_path");
     var path: u8[>..] = [];
     if !run.host.office || !office::fields(args, " file_path node_path limit start_page page_count ") ||
-        !tools::resolve_for(run, request, false, path) || path.len <= run.workspace.len ||
+        !tools::resolve_for(run, request, false, path) || path[..] == run.workspace[..] ||
         permissions::read_denied(run.denies, run.workspace, path) { out.append("Office source not found"); return false; }
     let key = value::text(args, "node_path");
     let limit = value::number(args, "limit", 200);
-    let relative = path[run.workspace.len + 1..];
+    let relative = tools::display(run, path);
     let ext = permissions::lowercase(relative);
     let kind = if ends_with(ext[..], ".docx") { "docx" } else if ends_with(ext[..], ".xlsx") { "xlsx" }
         else if ends_with(ext[..], ".pptx") { "pptx" } else { "" };
@@ -61,11 +61,11 @@ fn create(run: const agent::Run&, args: json::Node?, out: u8[>..]&, committed: u
     let kind = value::text(args, "kind");
     var path: u8[>..] = [];
     if !run.host.office || (kind.len != 4 && kind != "png") || !ends_with(permissions::lowercase(request)[..], str(".", kind)[..]) ||
-        value::encode(args).len > 1048576 || !tools::resolve_for(run, request, false, path) || path.len <= run.workspace.len {
+        value::encode(args).len > 1048576 || !tools::resolve_for(run, request, false, path) || path[..] == run.workspace[..] {
         out.append("Invalid Office kind, workspace path or input larger than 1 MiB.");
         return false;
     }
-    let relative = path[run.workspace.len + 1..];
+    let relative = tools::display(run, path);
     let prior = stat_kind(path, false);
     let mode = stat_mode(path, false);
     var previous: u8[>..] = [];

@@ -1412,7 +1412,7 @@ fn settings_key(chat: Chat&, key: ktui::KeyEvent) {
     let theme = chat.help == .Theme;
     let last: i64 = if theme { 2 } else { 9 };
     let action = if chat.settings_index == 9 { 9 } else { setting_at(chat.settings, chat.settings_index) };
-    let close = ktui::KeyCode.F { number: 2 };
+    let close: ktui::KeyCode = ktui::KeyCode.F { number: 2 };
     if code == close || code == ktui::KeyCode.Esc || (key.modifiers == ktui::CONTROL && code.is_char('c')) {
         chat.help = .Closed;
     } else if code == ktui::KeyCode.Up { chat.settings_index = max(0, chat.settings_index - 1); }
@@ -2507,6 +2507,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
         }
         if pressed && key.modifiers == ktui::CONTROL &&
             draft.recall < 0 && chat.queue_mode == .Composer && (code.is_char('p') || code.is_char('x')) {
+            if client.active { return true; }
             chat.help = if code.is_char('p') { HelpPage.Commands } else { HelpPage.Shortcuts };
             chat.help_scroll = 0;
             return true;

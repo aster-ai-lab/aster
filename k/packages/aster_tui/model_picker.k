@@ -116,7 +116,7 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     command(menu, filter, "export", "", "Export the chat as Markdown");
     command(menu, filter, "transcript", "log", "View this chat in a pager");
     command(menu, filter, "edit-prompt", "", "Draft a message in your editor");
-    if agent_command(catalog, "goal") { command(menu, filter, "goal", "", "Set or inspect the current goal"); }
+    if agent_command(catalog, "goal") { command(menu, filter, "goal", "", "Set a goal or check /goal status"); }
     if agent_command(catalog, "tools") { command(menu, filter, "tools", "", "List available tools"); }
     if agent_command(catalog, "mcp") { command(menu, filter, "mcps", "mcp", "List connected MCP servers"); }
     if agent_command(catalog, "cost") { command(menu, filter, "usage", "cost", "Show session usage"); }

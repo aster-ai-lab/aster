@@ -340,11 +340,22 @@ def profile(pair, case, hold):
 
 
 def paired(pid, agent):
-    if sys.platform == "darwin":
-        from live_cli import verify_child
-        return verify_child(pid, agent)
     # Only inspect the test's own descendants, not process arguments.
     tree = [pid]
+    if sys.platform == "darwin":
+        # A system-wide ps snapshot can miss short-lived editor sessions.
+        import ctypes
+        lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+        path = ctypes.create_string_buffer(4096)
+        for parent in tree:
+            children = (ctypes.c_int * 64)()
+            lib.proc_listchildpids(parent, children, ctypes.sizeof(children))
+            for child in children:
+                if child > 0 and child not in tree:
+                    tree.append(child)
+                    if lib.proc_pidpath(child, path, len(path)) > 0 and os.path.samefile(path.value, agent):
+                        return True
+        return False
     for parent in tree:
         for listing in (Path("/proc") / str(parent) / "task").glob("*/children"):
             try:

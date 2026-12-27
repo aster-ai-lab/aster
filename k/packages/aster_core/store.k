@@ -117,8 +117,16 @@ fn matches(dir: const u8[:], workspace: const u8[:], id: const u8[:]) -> bool {
 }
 
 fn locate(root: const u8[:], workspace: const u8[:], id: const u8[:], dir: u8[>..]&) -> bool {
-    if !valid_id(id) || stat_kind(root, false) != 2 { return false; }
+    return find_folder(root, id, dir) && dir.len > 0 && matches(dir, workspace, id);
+}
+
+// Retirement must distinguish a missing journal from a conflicting record.
+fn find_folder(root: const u8[:], id: const u8[:], dir: u8[>..]&) -> bool {
+    if !valid_id(id) { return false; }
+    if stat_kind(root, false) == 0 { return true; }
+    if stat_kind(root, false) != 2 { return false; }
     let sessions = config::join_path(root, "sessions");
+    if stat_kind(sessions, false) == 0 { return true; }
     var listing: dirscan::Entry[>..] = [];
     if stat_kind(sessions, false) != 2 || !dirscan::read(sessions, listing) { return false; }
     for entry in listing {
@@ -126,12 +134,12 @@ fn locate(root: const u8[:], workspace: const u8[:], id: const u8[:], dir: u8[>.
         if date.len != 10 || date[4] != '-' || date[7] != '-' { continue; }
         let parent = config::join_path(sessions, date);
         let candidate = config::join_path(parent, id);
-        if stat_kind(parent, false) == 2 && stat_kind(candidate, false) == 2 && matches(candidate, workspace, id) {
-            if dir.len != 0 { return false; }
+        if stat_kind(parent, false) == 2 && stat_kind(candidate, false) != 0 {
+            if dir.len != 0 || stat_kind(candidate, false) != 2 { return false; }
             dir.append(candidate[..]);
         }
     }
-    return dir.len != 0;
+    return true;
 }
 
 fn text_content(content: json::Node?) -> u8[>..] {
