@@ -16,6 +16,7 @@ import aster_cli.tool_upgrade;
 import aster_cli.update_command;
 import aster_cli.update_install;
 import aster_core.config_paths;
+import aster_cli.use_catalog;
 import aster_os.active_paths;
 import aster_os;
 import aster_cli.leader_command;
@@ -241,5 +242,14 @@ fn test_update_order_and_unsigned_component_bounds() {
     assert(!pairupdate::newer(current, current));
     for invalid in ["0", "1.2", "1.2.3.4", "1.2.3.", "a.1.0", "4294967296.0.0", "-1.1.1"] {
         assert(!pairupdate::version(invalid, candidate));
+    }
+}
+
+fn test_use_manifest_bounds_include_only_compatible_hosts() {
+    for ok in ["0.3", "^0.3.0", "0.3.*", ">=0.3.3, <0.4", "0.3.4", "~0.3.1", "*"] {
+        assert(usecatalog::supports("0.3.4", ok));
+    }
+    for bad in ["0.4", "0.3.5", "<0.3.4", ">0.3.4", "0.*.1", "", ">="] {
+        assert(!usecatalog::supports("0.3.4", bad));
     }
 }
