@@ -129,12 +129,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s scripts/kact
-          python3 scripts/kact/cli_pair.py --profile dev --output target/k-qualification --cargo-target "${CARGO_TARGET_DIR:-target}"
-          export ASTER_TUI_BIN="$PWD/target/k-qualification/bin/aster"
-          export ASTER_ACP_BIN="$PWD/target/k-qualification/bin/aster-acp"
+          qualification="$(mktemp -d "$RUNNER_TEMP/aster-qualification.XXXXXXXX")"
+          python3 scripts/kact/cli_pair.py --profile dev --output "$qualification/pair" --cargo-target "${CARGO_TARGET_DIR:-target}"
+          export ASTER_TUI_BIN="$qualification/pair/bin/aster"
+          export ASTER_ACP_BIN="$qualification/pair/bin/aster-acp"
           # Cargo embeds its own ACP path at test compilation time.
           python3 scripts/kact/contracts.py --arm B "$ASTER_ACP_BIN" --arm-client B "$ASTER_TUI_BIN" \
-            --output target/k-qualification-contracts --timeout 1200 \
+            --output "$qualification/contracts" --timeout 1200 \
             shipped_tui_e2e tui_913_hermetic unattended_resilience_e2e
       - name: Test Aster CLI
         shell: bash
