@@ -28,9 +28,9 @@ class HintTests(unittest.TestCase):
             # Ctrl+Enter:send now must never satisfy the ordinary Enter:send assertion.
             labels = [item.strip() for item in footer.split("│")]
             missing += [hint for hint in keys if hint not in labels]
-            unexpected = [hint for hint in UNSUPPORTED if hint.lower() in text.lower()]
+            unexpected = [hint for hint in UNSUPPORTED if hint not in keys and hint.lower() in text.lower()]
             if exact:
-                unexpected += [hint for hint in labels if hint not in keys]
+                self.assertEqual(labels, list(keys))
             elif "Enter:queue" in keys and "Enter:send" in labels:
                 unexpected.append("Enter:send")
             if missing or unexpected:
@@ -89,7 +89,10 @@ class HintTests(unittest.TestCase):
         self.assertNotIn("IdleDraft", cleared)
         self.assertFalse(server.requests)
         active = view.observe("HoldProbe\r", "LiveChunk", ACTIVE)
-        self.check_hints("streaming", active, keys=("Ctrl+c:cancel",))
+        idle = ("Shift+Tab:mode", "Ctrl+p:commands")
+        if not narrow:
+            idle += ("Ctrl+x:shortcuts",)
+        self.check_hints("streaming", active, keys=idle, exact=True)
         followup = view.observe("LiveDraft", "LiveDraft")
         self.assertIsNone(server.released)
         actions = ("Enter:queue", "Ctrl+Enter:send now")
@@ -100,7 +103,7 @@ class HintTests(unittest.TestCase):
         self.assertNotIn("LiveDraft", cleared)
         self.assertIsNone(server.released)
         ready = view.observe("", "TailDone", READY)
-        self.check_hints("complete", ready, keys=("Ctrl+c:exit",))
+        self.check_hints("complete", ready, keys=idle, exact=True)
         after = view.observe("AfterDraft", "AfterDraft")
         self.check_hints("follow-up", after, keys=regular, exact=narrow)
         self.assertNotIn("AfterDraft", view.observe(CANCEL, READY))

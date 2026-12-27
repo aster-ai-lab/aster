@@ -1,3 +1,4 @@
+from copy import deepcopy
 import csv
 import json
 from pathlib import Path
@@ -13,13 +14,19 @@ import tui_e2e_inventory as inventory
 
 
 WIRE = "acp_conformance_stdio"
-REPORT = ROOT / "docs/evidence/code/2026-12-23-aster-k/B43-stdio/report.json"
+WIRE_TABLE = ROOT / "docs/evidence/code/2026-11-20-acp-musl-static/acp-v1-conformance-x86_64.md"
 
 
 class TuiE2E(unittest.TestCase):
     def setUp(self):
-        evidence = json.loads(REPORT.read_bytes())
-        self.records = {arm: data["suites"] for arm, data in evidence["arms"].items()}
+        # Independent mutable inputs for comparison tests, never qualification receipts.
+        suites = {name: dict(ok=True, cases={}) for name in (WIRE, "startup_error")}
+        with (HISTORICAL / "contracts.csv").open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["suite"] in suites:
+                    suites[row["suite"]]["cases"][row["case"]] = row["K"]
+        suites[WIRE]["acp_cases"] = contracts.observation(WIRE_TABLE, 0, 0)["acp_cases"]
+        self.records = {arm: deepcopy(suites) for arm in "AB"}
 
     def test_historical_acp_inventory(self):
         with (HISTORICAL / "contracts.csv").open(encoding="utf-8", newline="") as stream:
@@ -32,7 +39,7 @@ class TuiE2E(unittest.TestCase):
         self.assertEqual([r["K"] for r in rows if r["suite"] == "shipped_tui_e2e"
                           and r["case"] == tui_e2e.GOAL], ["ok"])
 
-    def test_original_receipts_match(self):
+    def test_matching_contract_fixtures_pass(self):
         self.assertTrue(tui_e2e.compare(self.records, [WIRE, "startup_error"]))
 
     def test_requires_both_arms_and_every_requested_suite(self):

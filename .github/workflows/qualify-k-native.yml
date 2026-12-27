@@ -31,6 +31,7 @@ jobs:
   native:
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - {os: macos-latest, target: darwin-arm64}

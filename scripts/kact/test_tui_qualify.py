@@ -71,30 +71,37 @@ class QualificationTests(unittest.TestCase):
         if not hasattr(os, "openpty"):
             self.skipTest("The terminal observer requires POSIX PTYs")
         import tui_frames
-        reference = Path(__file__).resolve().parents[2] / "docs/evidence/code/2026-12-26-pure-k-aster-tui/B05-visual"
+        from tui_visual import CHECKPOINTS, SIZES
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             anchor = Path(__file__)
-            manifest = json.loads((reference / "manifest.json").read_bytes())
-            manifest.update(anchor=sha(anchor), script=sha(anchor.with_name("tui_visual.py")),
+            # Model the old checkpoint-only format without depending on an archived run.
+            manifest = dict(arms={"A": "left", "B": "right"}, checkpoints=CHECKPOINTS, rows_columns=SIZES,
+                            anchor=sha(anchor), script=sha(anchor.with_name("tui_visual.py")),
                             source=sha(tui_frames.SOURCE), comparison=sha(Path(tui_frames.__file__)))
             dump(root / "manifest.json", manifest)
-            (root / "trials.jsonl").write_bytes((reference / "trials.jsonl").read_bytes())
-            report = json.loads((reference / "report.json").read_bytes())
-            report["manifest"] = sha(root / "manifest.json")
-            dump(root / "report.json", report)
-            # The original checkpoint-only recording has no proof of intermediate paints.
-            with self.assertRaises(ValueError):
-                summarize(root, "visual", manifest["arms"], None, anchor)
-            rows = [json.loads(line) for line in (root / "trials.jsonl").read_bytes().splitlines()]
-            for row in rows:
-                for frame in row["frames"]:
-                    frame.update(baseline_updates=[frame["baseline_sha256"]],
-                                 candidate_updates=[frame["candidate_sha256"]], sequence_equal=True)
+            rows = []
+            for height, width in SIZES:
+                frames = []
+                for event, *_ in CHECKPOINTS:
+                    digest = f"{height:032x}{len(frames):032x}"
+                    frames.append(dict(event=event, baseline_sha256=digest, candidate_sha256=digest, equal=True))
+                rows.append(dict(rows=height, columns=width, frames=frames))
+            report = dict(manifest=sha(root / "manifest.json"), total=6, passed=6, unmeasured=0,
+                          release_eligible=False)
+
             def save_trials():
                 (root / "trials.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
                 report.update(trials=sha(root / "trials.jsonl"), checkpoint_passed=6)
                 dump(root / "report.json", report)
+
+            save_trials()
+            with self.assertRaisesRegex(ValueError, "Missing or inconsistent synchronized updates"):
+                summarize(root, "visual", manifest["arms"], None, anchor)
+            for row in rows:
+                for frame in row["frames"]:
+                    frame.update(baseline_updates=[frame["baseline_sha256"]],
+                                 candidate_updates=[frame["candidate_sha256"]], sequence_equal=True)
             save_trials()
             self.assertEqual(summarize(root, "visual", manifest["arms"], None, anchor), (6, 6))
             with self.assertRaises(ValueError):
