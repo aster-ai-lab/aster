@@ -189,6 +189,8 @@ def check(client, workspace, env, server, ktui=False):
             ("view-plan", ("view-plan", "show-plan", "plan-view"), b"Current plan", b"No plan for this session."),
             ("config-agents", ("config-agents", "agents"), b"Agent definitions", b"/agents create"),
             ("personas", ("personas",), b"Task personas", b"No custom personas."),
+            ("login", ("login",), b"Aster sign-in", b"Use a device code"),
+            ("logout", ("logout",), b"Sign out of Aster", b"y sign out"),
             ("privacy", ("privacy",), b"Settings   Privacy", b"Sign in to manage this setting"),
             ("feedback", ("feedback",), b"Feedback", b"Ctrl+Tab Drafts"),
             ("config", ("config",), b"Providers and models", b"Press e to edit providers"),

@@ -35,12 +35,14 @@ import .project;
 import .roles;
 import .feedback_form;
 import .privacy_panel;
+import .login_panel;
+import aster_cli.login_flow;
 import aster_cli.privacy;
 import aster_cli.feedback;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy, Login }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -92,6 +94,7 @@ root struct Chat {
     selected_run: i64 = 0,
     save_run: bool = false,
     report: Report = Report { .. },
+    login: LoginPanel = LoginPanel { .. },
     retention: privacy::Preference = privacy::Preference { .. },
     operation_text: u8[>..] = [],
     config_revision: u8[>..] = [],
@@ -188,6 +191,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
 
 fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, output: TerminalOutput&,
              initial: const u8[:], location: const u8[:], version: const u8[:], directory: const u8[:]) -> bool {
+    defer signin::finish(chat.login.flow, .Cancelled);
     var mode = chat.mode;
     var files = FileIndex { .. };
     var walker = retrieval::Scanner { paths: [], rules: [], dirs: [], .. };
@@ -288,6 +292,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.banner.clear();
             redraw = true;
         }
+        if chat.help == .Login && login_progress(chat.login) { redraw = true; }
         let lookup = chat.help == .Closed && !chat.session_info && chat.request_id.len == 0 &&
             chat.search.kind == .Off && !chat.search.browsing && chat.queue_mode == .Composer && draft.recall < 0;
         if lookup && (redraw || files.scanning) && update_files(chat.files, files, walker, draft, directory) { redraw = true; }
@@ -568,6 +573,9 @@ fn display_command(chat: Chat&, input: const u8[:]) -> bool {
     if input == "/prefs" || input == "/settings" || input == "/preferences" {
         chat.help = .Settings;
         chat.settings_index = 0;
+    } else if input == "/login" || input == "/logout" {
+        login_open(chat.login, input == "/logout");
+        chat.help = .Login;
     } else if input == "/privacy" {
         chat.retention = privacy::fetch();
         chat.help = .Privacy;
@@ -1071,6 +1079,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     let w = area.width as i64;
     let h = area.height as i64;
     if h < 3 || w < 5 { frame.render_widget("Esc"); return; }
+    if chat.help == .Login { login_render(frame, chat.login); return; }
     if chat.help == .Privacy { render_privacy(frame, chat.retention); return; }
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
@@ -1843,6 +1852,10 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                 chat.help = .Closed;
                 return acpclient::cancel_question(client);
             }
+        }
+        if chat.help == .Login {
+            if login_key(chat.login, key) { chat.help = .Closed; }
+            return true;
         }
         if chat.help == .Privacy {
             if privacy_key(chat.retention, key) { chat.help = .Closed; }
