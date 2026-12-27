@@ -120,6 +120,37 @@ def check(client, workspace, env, server, ktui=False):
         os.write(master, b"\x1b")
         wait_for(b"Type a message", rendered=True)
         observed["queue"] = "queue"
+        for action, aliases, title, marker in [
+            ("tutorial", ("tutorial", "tour", "onboarding"), b"Quick start", b"Review changes"),
+            ("docs", ("docs", "howto", "guides"), b"How-to guides", b"/docs sessions"),
+            ("release-notes", ("release-notes", "changelog"), b"Release notes", b"Interactive K terminal"),
+            ("view-plan", ("view-plan", "show-plan", "plan-view"), b"Current plan", b"No plan for this session."),
+            ("context", ("context",), b"Context usage", b"No measured prompt usage yet."),
+        ]:
+            for name in aliases:
+                os.write(master, b"/" + name.encode() + b"\r")
+                page = wait_for(marker, rendered=True)
+                if title not in page or b"Esc close" not in page:
+                    raise AssertionError("Incomplete panel for /" + name)
+                os.write(master, b"\x1b")
+                wait_for(b"Type a message", rendered=True)
+                observed[name] = action
+        for name, action, label, state in [
+            ("multiline", "multiline", "Multiline", "on"), ("ml", "multiline", "Multiline", "on"),
+            ("compact-mode", "compact-mode", "Compact mode", "on"),
+            ("timestamps", "timestamps", "Timestamps", "off"), ("timeline", "timeline", "Timeline", "on"),
+            ("toggle-mouse-reporting", "toggle-mouse-reporting", "Mouse reporting", "off"),
+            ("debug", "debug", "Debug overlay", "on"), ("scroll-debug", "scroll-debug", "Debug overlay", "on"),
+        ]:
+            for expected in (state, "on" if state == "off" else "off"):
+                command = b"/" + name.encode()
+                os.write(master, command)
+                wait_for(command, rendered=True)
+                os.write(master, b"\r")
+                screen = wait_for(f"{label} {expected}".encode(), rendered=True)
+                if label == "Debug overlay" and (b"Scroll 0  blocks 0" in screen) != (expected == "on"):
+                    raise AssertionError("Unexpected debug state for /" + name)
+            observed[name] = action
         # Read distinct fresh output after each draft. The aliases must also
         # produce an ACP response, without sending a prompt to a model.
         for name, action, marker in [
@@ -137,6 +168,14 @@ def check(client, workspace, env, server, ktui=False):
             wait_for(marker)
             wait_for(b"Add a follow-up", rendered=True)
             observed[name] = action
+        for name in ("home", "welcome"):
+            os.write(master, b"/" + name.encode() + b"\r")
+            wait_for(b"Type a message", rendered=True)
+            os.write(master, b"\x1b")
+            wait_for(b"Add a follow-up", rendered=True)
+            if sessions() != {sid}:
+                raise AssertionError("Lost session on /" + name)
+            observed[name] = "home"
         for name in sorted(names - observed.keys() - {"new", "clear", "quit", "exit"}):
             command = b"/" + name.encode()
             # A second rejected command can leave exactly the same cells.

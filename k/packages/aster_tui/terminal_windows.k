@@ -18,12 +18,12 @@ fn restore_terminal_output(output: TerminalOutput&) -> bool {
     return SetStdHandle(-11, output.saved) != 0;
 }
 
-fn terminal_selection(fullscreen: bool) -> bool {
-    if fullscreen { return true; }
+fn terminal_selection(capture: bool) -> bool {
     let input = GetStdHandle(-10);
     var mode: u32 = 0;
     if GetConsoleMode(input, mode) == 0 { return false; }
-    // Minimal mode leaves selection to Windows. QuickEdit requires extended flags.
+    // QuickEdit and terminal mouse reporting are mutually exclusive.
+    if capture { return SetConsoleMode(input, (mode | 0x90) & 0xffffffbf) != 0; }
     return SetConsoleMode(input, (mode | 0xc0) & 0xffffffef) != 0;
 }
 

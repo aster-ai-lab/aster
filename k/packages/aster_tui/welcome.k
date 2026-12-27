@@ -43,23 +43,23 @@ fn welcome_location(directory: const u8[:]) -> u8[>..] {
 }
 
 fn render_welcome(frame: ktui::Frame&, location: const u8[:], version: const u8[:],
-                  model: const u8[:], draft: const Editor&, tick: i64) {
+                  model: const u8[:], draft: const Editor&, tick: i64, dense: bool, multiline: bool) {
     let area = frame.area();
     let w = area.width as i64;
     let h = area.height as i64;
     let top = area.y as i64;
     let bottom = top + h;
-    let compact = h <= 20;
+    let compact = dense || h <= 20;
     let typing = draft.text.len > 0;
     let margin = if compact || typing { 1 } else { 2 };
     let width = w - 2 * margin;
     frame.buffer.set_stringn(margin, if typing { top } else { top + 1 }, location, width,
                              if typing { gray(200) } else { gray(88) });
-    let padding = if typing && h <= 16 { 0 } else { 1 };
+    let padding = if dense || (typing && h <= 16) { 0 } else { 1 };
     let status = bottom - (if typing { 2 } else { 4 });
     let prompt = status - padding - 1;
     if typing {
-        draft_hints(frame.buffer, w, bottom - 1, compact);
+        draft_hints(frame.buffer, w, bottom - 1, compact, false, multiline);
         if !compact && h <= 28 {
             let y = prompt - 3;
             frame.buffer.set_style(ktui::rect(1, y, width, 1), gray(245));
@@ -77,7 +77,8 @@ fn render_welcome(frame: ktui::Frame&, location: const u8[:], version: const u8[
     frame.buffer.set_string(margin + 1, prompt, "→ ", gray(200));
     var cursor = margin + 3;
     if !typing {
-        frame.buffer.set_stringn(cursor + 1, prompt, "Type a message... (/help · /session-info)", width - 5, gray(108));
+        frame.buffer.set_stringn(cursor + 1, prompt, if multiline { "Type a message... (Shift+Enter: send)" }
+            else { "Type a message... (/help · /session-info)" }, width - 5, gray(108));
     } else {
         var start = 0;
         for byte, i in draft.text[..draft.cursor] { if byte == 10 { start = i + 1; } }
@@ -95,10 +96,10 @@ fn render_welcome(frame: ktui::Frame&, location: const u8[:], version: const u8[
     frame.set_cursor_position(ktui::Position { x: cursor as u16, y: prompt as u16 });
 }
 
-fn draft_hints(buf: ktui::Buffer&, width: i64, y: i64, compact: bool, active: bool = false) {
+fn draft_hints(buf: ktui::Buffer&, width: i64, y: i64, compact: bool, active: bool, multiline: bool) {
     var system: u8[>..] = [];
-    let newline = if host_os(system) && system[..] == "darwin" { "Opt+Enter" } else { "Alt+Enter" };
-    let keys: const u8[:][5] = ["Enter", if active { "Ctrl+Enter" } else { "Ctrl+c" },
+    let newline = if multiline { "Enter" } else if host_os(system) && system[..] == "darwin" { "Opt+Enter" } else { "Alt+Enter" };
+    let keys: const u8[:][5] = [if multiline { "Shift+Enter" } else { "Enter" }, if active { "Ctrl+Enter" } else { "Ctrl+c" },
                                 newline, if active { "Ctrl+c" } else { "Ctrl+p" }, "Ctrl+x"];
     let labels: const u8[:][5] = [if active { ":queue" } else { ":send" },
                                   if active { ":send now" } else { ":clear" }, ":newline",

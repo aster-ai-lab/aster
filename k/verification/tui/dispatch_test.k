@@ -526,3 +526,79 @@ fn test_goal_setup_activity_tracks_only_the_current_prompt() {
     assert(!chat.stopping && !client.active);
     assert(tui::apply_update(chat, client, begin, 1) && chat.transcript.phase == .Thinking);
 }
+
+fn test_display_switches_apply_without_a_turn_and_preserve_history() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    tui::append_prompt(chat, "keep me", true);
+    let saved = str(chat.history[..]);
+    assert(tui::submit(chat, client, "/timestamps") && !chat.transcript.timestamps);
+    assert(tui::submit(chat, client, "/timestamps") && chat.transcript.timestamps);
+    assert(tui::submit(chat, client, "/compact-mode") && chat.transcript.compact);
+    assert(tui::submit(chat, client, "/timeline") && chat.transcript.timeline);
+    assert(tui::submit(chat, client, "/toggle-mouse-reporting") && !chat.mouse_reporting);
+    assert(tui::submit(chat, client, "/toggle-mouse-reporting") && chat.mouse_reporting);
+    assert(tui::submit(chat, client, "/scroll-debug") && chat.overlay == .Scroll);
+    assert(tui::submit(chat, client, "/debug fps") && chat.overlay == .Fps);
+    assert(tui::submit(chat, client, "/debug log") && chat.overlay == .Log);
+    assert(tui::submit(chat, client, "/debug log") && chat.overlay == .Off);
+    assert(tui::submit(chat, client, "/debug") && chat.overlay == .Scroll);
+    assert(tui::submit(chat, client, "/debug scroll") && chat.overlay == .Off);
+    assert(tui::submit(chat, client, "/debug unknown") && chat.overlay == .Off && chat.note.len > 0);
+    assert(tui::submit(chat, client, "/timestamps off") && chat.transcript.timestamps);
+    assert(!client.active && chat.prompts.len == 1 && chat.history[..] == saved[..] && !chat.done);
+}
+
+fn test_multiline_swaps_enter_and_shift_enter_but_not_bracketed_paste() {
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    let shift = ktui::KeyEvent { code: ktui::KeyCode.Enter, modifiers: ktui::SHIFT, .. };
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    var draft = tui::Editor { .. };
+    assert(tui::submit(chat, client, "/ml") && chat.transcript.multiline);
+    assert(tui::edit_insert(draft, "line one"));
+    assert(tui::handle_key(chat, client, draft, enter) && draft.text[..] == "line one\n");
+    tui::handle_paste(chat, draft, "界\nthree");
+    assert(!client.active && draft.text[..] == "line one\n界\nthree");
+    draft.text.clear();
+    draft.cursor = 0;
+    assert(tui::edit_insert(draft, "/multiline"));
+    assert(tui::handle_key(chat, client, draft, shift));
+    assert(draft.text.len == 0 && !chat.transcript.multiline && !client.active);
+    assert(tui::edit_insert(draft, "again"));
+    assert(tui::handle_key(chat, client, draft, shift) && draft.text[..] == "again\n");
+}
+
+fn test_context_requires_paired_session_and_reports_measured_usage() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { session: "s", interactive: true, aster: true, .. };
+    assert(tui::submit(chat, client, "/context") && chat.note.len > 0 && client.context_request == 0);
+    client.paired = true;
+    client.context_request = 21;
+    let reply = """{"jsonrpc":"2.0","id":21,"result":{"result":{"sessionId":"s","context":{"used":31,"total":100,"freeTokens":69,"turnCount":2,"usageAvailable":true,"usagePct":31}}}}""";
+    assert(acpclient::dispatch(client, reply) == 7 && client.context_request == 0);
+    assert(tui::apply_update(chat, client, reply, 7));
+    assert(find(chat.context_report[..], "31 / 100") >= 0);
+    assert(find(chat.context_report[..], "69 free") >= 0);
+    assert(!client.active && chat.prompts.len == 0);
+    client.context_request = 22;
+    let other = """{"jsonrpc":"2.0","id":22,"result":{"result":{"sessionId":"other","context":{"used":31,"total":100,"freeTokens":69,"turnCount":2}}}}""";
+    assert(acpclient::dispatch(client, other) == -1);
+}
+
+fn test_plan_replay_preserves_extended_status_and_can_clear() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    let event = """{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[{"content":"Build candidate","status":"completed","_meta":{"asterStatus":"failed"}},{"content":"测试","status":"in_progress"}]}}}""";
+    assert(tui::apply_update(chat, client, event, 1));
+    assert(find(chat.plan[..], "[failed] Build candidate") >= 0);
+    assert(find(chat.plan[..], "[in_progress] 测试") >= 0);
+    assert(tui::submit(chat, client, "/view-plan") && chat.help == .Plan);
+    chat.help = .Closed;
+    assert(tui::submit(chat, client, "/show-plan") && chat.help == .Plan);
+    chat.help = .Closed;
+    assert(tui::submit(chat, client, "/plan-view") && chat.help == .Plan);
+    let clear = """{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[]}}}""";
+    assert(tui::apply_update(chat, client, clear, 1));
+    assert(chat.plan.len == 0 && chat.entries.len == 0 && chat.history.len == 0 && !client.active);
+}

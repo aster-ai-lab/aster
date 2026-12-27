@@ -31,8 +31,23 @@ SPEC = ROOT / "tests/bombadil/k_slash.ts"
 REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
 BASE = ROOT / "target/k-bombadil-pure"
 DIAGNOSTICS = ("doctor", "terminal-check", "terminal-info", "terminal-setup")
-PANELS = (*DIAGNOSTICS, "queue")
-LOCAL = [*PANELS, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+PAGES = {
+    **dict.fromkeys(("tutorial", "tour", "onboarding"), ("Quick start", "Start a task", "Review changes", "/session-info")),
+    **dict.fromkeys(("docs", "howto", "guides"), ("How-to guides", "/docs sessions", "/docs terminal", "/docs queue")),
+    **dict.fromkeys(("release-notes", "changelog"), ("Release notes", "Aster CLI ", "Interactive K terminal")),
+    **dict.fromkeys(("view-plan", "show-plan", "plan-view"), ("Current plan", "No plan for this session.")),
+    "context": ("Context usage", "Context window", "No measured prompt usage yet."),
+}
+HOME = ("home", "welcome")
+PANELS = (*DIAGNOSTICS, "queue", *PAGES)
+SWITCHES = {
+    "ml": ("Multiline on", "Multiline off"), "multiline": ("Multiline on", "Multiline off"),
+    "compact-mode": ("Compact mode on", "Compact mode off"), "timeline": ("Timeline on", "Timeline off"),
+    "timestamps": ("Timestamps off", "Timestamps on"),
+    "toggle-mouse-reporting": ("Mouse reporting off", "Mouse reporting on"),
+    "debug": ("Debug overlay on", "Debug overlay off"), "scroll-debug": ("Debug overlay on", "Debug overlay off"),
+}
+LOCAL = [*PANELS, *SWITCHES, *HOME, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
 QUERIES = {"mcps": "No MCP servers connected.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
@@ -148,17 +163,40 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in HOME:
+        command("/tasks", b"No background tasks.", b"Add a", b"follow-up", FRAME)
+        command("/" + name, b"Type a message", FRAME)
+        io(b"\x1b", b"No background tasks.", b"Add a", b"follow-up", FRAME)
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "welcome terminal not restored")
+    elif name in SWITCHES:
+        stream = base64.b64decode(row["opening"], validate=True)
+        draft = ("/" + name).encode()
+        for index, message in enumerate(SWITCHES[name]):
+            stream += io(draft, draft)
+            reply = io(b"\r", message.encode(), FRAME)
+            stream += reply
+            screen = viewport(stream, 40, 135)
+            require(message.encode() in screen, "missing toggle result: " + name)
+            if name in ("debug", "scroll-debug"):
+                require((b"Scroll 0  blocks 0  135x40" in screen) == (index == 0), "wrong scroll overlay")
+            if name == "toggle-mouse-reporting":
+                require((b"\x1b[?1003l" if index == 0 else b"\x1b[?1003h") in reply, "mouse state unchanged")
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "toggle terminal not restored")
     elif name in PANELS:
         # KTUI draws only changed cells. Verify the actual panel, including the
         # mode line which can reuse cells from the previous frame.
         stream = base64.b64decode(row["opening"], validate=True)
         draft = ("/" + name).encode()
         stream += io(draft, draft)
-        stream += io(b"\r", b"close", FRAME)
+        stream += io(b"\r", b"measured" if name == "context" else b"close", FRAME)
         screen = viewport(stream, 40, 135)
         required = ((b"Queued prompts", b"No queued prompts.", b"Esc close") if name == "queue" else
                     (b"Aster Code Doctor", b"Mode: fullscreen", b"Viewport: 135x40",
                      b"Terminal:", b"Clipboard:", b"Findings", b"Esc close"))
+        if name in PAGES:
+            required = (b"Esc close", *(marker.encode() for marker in PAGES[name]))
         require(all(m in screen for m in required), "incomplete panel: " + name)
         io(b"\x1b", b"mock/gpt", FRAME)
         io(b"/exit\r", LEAVE)
@@ -185,7 +223,7 @@ def exercise(name, io, row):
 def measure(term, name):
     opening = term.start() if term.proc is None else None
     row = dict(name=name, session=term.sid, events=[])
-    if name in PANELS:
+    if name in PANELS or name in SWITCHES:
         row["opening"] = base64.b64encode(opening).decode()
     original = term.sessions()
     require(term.sid in original, "current session missing")
@@ -255,7 +293,7 @@ def drive(pair, path, actions):
             name = event["action"]
             require(event["type"] == "apply_action" and name in remaining, "invalid action")
             # Each empty-session query must observe its own reply, regardless of action order.
-            if name in PANELS:
+            if name in PANELS or name in SWITCHES or name in HOME:
                 group = "panels"
             elif name in QUERIES:
                 group = name

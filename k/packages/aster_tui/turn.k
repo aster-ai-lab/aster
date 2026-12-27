@@ -18,6 +18,10 @@ struct TurnBlock {
 }
 
 struct Transcript {
+    compact: bool = false,
+    timestamps: bool = true,
+    multiline: bool = false,
+    timeline: bool = false,
     started: i64 = 0,
     phase: Phase = .Thinking,
     phase_start: i64 = 0,
@@ -159,7 +163,7 @@ fn followup_hints(buf: ktui::Buffer&, w: i64, y: i64, compact: bool, active: boo
 }
 
 fn render_followup(frame: ktui::Frame&, draft: const Editor&, suggestion: const u8[:],
-                   active: bool, w: i64, bottom: i64, padding: i64, max_lines: i64) -> i64 {
+                   active: bool, w: i64, bottom: i64, padding: i64, max_lines: i64, multiline: bool) -> i64 {
     let width = w - 6;
     var start = line_start(draft.text, draft.cursor);
     var y = bottom - padding - 1;
@@ -197,7 +201,9 @@ fn render_followup(frame: ktui::Frame&, draft: const Editor&, suggestion: const 
     if suggestion.len > 0 {
         frame.buffer.set_stringn(4 + cells, y, suggestion, width - cells, gray(108));
     } else if draft.text.len == 0 {
-        let hint = if active { "Queue a follow-up (Enter: queue · Ctrl+Enter: send now)" }
+        let hint = if active && multiline { "Queue a follow-up (Shift+Enter: queue · Ctrl+Enter: send now)" }
+            else if active { "Queue a follow-up (Enter: queue · Ctrl+Enter: send now)" }
+            else if multiline { "Add a follow-up (Shift+Enter: send)" }
             else { "Add a follow-up" };
         let cut = ktui::string_width(hint) > width - 1;
         let end = frame.buffer.set_stringn(5, y, hint, width - (if cut { 2 } else { 1 }), gray(108));
@@ -207,11 +213,30 @@ fn render_followup(frame: ktui::Frame&, draft: const Editor&, suggestion: const 
     return top;
 }
 
-fn render_transcript(buf: ktui::Buffer&, entries: const TurnBlock[:], history: const u8[:],
+fn render_timeline(buf: ktui::Buffer&, entries: const TurnBlock[:], history: const u8[:],
+                   left: i64, width: i64, top: i64, bottom: i64) {
+    if bottom <= top { return; }
+    buf.set_stringn(left, top, "Timeline", width, gray(245).bold());
+    var count = 0;
+    for item in entries { if item.role == .User { count++; } }
+    var row = top + 1;
+    var number = 0;
+    for item in entries {
+        if item.role != .User { continue; }
+        number++;
+        if count - number >= bottom - top - 1 { continue; }
+        let text = history[item.start..item.end];
+        let at = buf.set_stringn(left, row, str(number, ". "), width, gray(127));
+        if at < left + width { buf.set_stringn(at, row, text[..line_end(text, 0)], left + width - at, gray(200)); }
+        row++;
+    }
+}
+
+fn render_transcript(buf: ktui::Buffer&, view: const Transcript&, entries: const TurnBlock[:], history: const u8[:],
                      scroll: i64&, w: i64, h: i64, top: i64, end: i64) {
-    let compact = h <= 20;
+    let compact = view.compact || h <= 20;
     let right = w - (if compact { 3 } else { 4 });
-    let stamp = if right - 4 >= 20 { 10 } else { 0 };
+    let stamp = if view.timestamps && right - 4 >= 20 { 10 } else { 0 };
     let height = end - top;
     var offsets: i64[>..] = [];
     var total = 0;
@@ -221,12 +246,12 @@ fn render_transcript(buf: ktui::Buffer&, entries: const TurnBlock[:], history: c
         first--;
         let item = entries[first];
         let user = item.role == .User;
-        let inset = if user && h > 16 { 1 } else { 0 };
+        let inset = if user && !view.compact && h > 16 { 1 } else { 0 };
         let left = if user && !compact { 6 } else { 4 };
         let gutter = if item.stamp.len > 0 { stamp } else { 0 };
         let rows = if item.elapsed >= 0 { 1 }
             else { max(1, ktui::paragraph(history[item.start..item.end]).with_wrap().line_count(right - left - gutter)) };
-        if offsets.len > 0 { total++; }
+        if !view.compact && offsets.len > 0 { total++; }
         total += rows + 2 * inset;
         offsets.push(total);
     }
@@ -236,7 +261,7 @@ fn render_transcript(buf: ktui::Buffer&, entries: const TurnBlock[:], history: c
         let item = entries[i];
         let idx = entries.len - 1 - i;
         let y = origin + total - offsets[idx];
-        let bottom = if idx == 0 { origin + total } else { origin + total - offsets[idx - 1] - 1 };
+        let bottom = if idx == 0 { origin + total } else { origin + total - offsets[idx - 1] - (if view.compact { 0 } else { 1 }) };
         if y >= end { break; }
         if bottom <= top { continue; }
         if item.elapsed >= 0 {
@@ -245,7 +270,7 @@ fn render_transcript(buf: ktui::Buffer&, entries: const TurnBlock[:], history: c
             continue;
         }
         let user = item.role == .User;
-        let inset = if user && h > 16 { 1 } else { 0 };
+        let inset = if user && !view.compact && h > 16 { 1 } else { 0 };
         let left = if user && !compact { 6 } else { 4 };
         let gutter = if item.stamp.len > 0 { stamp } else { 0 };
         let text_y = y + inset;
@@ -277,11 +302,11 @@ fn render_turn(frame: ktui::Frame&, view: Transcript&, entries: const TurnBlock[
     let top = area.y as i64;
     let bottom = top + h;
     let now = clock_ns();
-    let compact = h <= 20;
-    let padding = if h <= 16 { 0 } else { 1 };
+    let compact = view.compact || h <= 20;
+    let padding = if view.compact || h <= 16 { 0 } else { 1 };
     frame.buffer.set_stringn(1, top, location, w - 2, gray(200));
     let status = bottom - 2;
-    let composer = render_followup(frame, draft, suggestion, active, w, status, padding, max(1, h / 3));
+    let composer = render_followup(frame, draft, suggestion, active, w, status, padding, max(1, h / 3), view.multiline);
     frame.buffer.set_style(ktui::rect(1, status, w - 2, 1), gray(245));
     let model_x = max(1, w - ktui::string_width(model) - 2);
     frame.buffer.set_stringn(1, status, usage_caption(view, now, active), model_x - 2, gray(127));
@@ -289,7 +314,7 @@ fn render_turn(frame: ktui::Frame&, view: Transcript&, entries: const TurnBlock[
     if note.len > 0 {
         frame.buffer.set_stringn(1, bottom - 1, note, w - 2, gray(200));
     } else if draft.text.len > 0 {
-        draft_hints(frame.buffer, w, bottom - 1, compact, active);
+        draft_hints(frame.buffer, w, bottom - 1, compact, active, view.multiline);
     } else { followup_hints(frame.buffer, w, bottom - 1, compact, active); }
     var boundary = composer - (if compact { 0 } else { 1 });
     if queue_rows > 0 { boundary -= queue_rows; }
@@ -307,6 +332,8 @@ fn render_turn(frame: ktui::Frame&, view: Transcript&, entries: const TurnBlock[
         render_turn_status(frame.buffer, view, w, boundary, now, animation, stopping);
     }
     let first = top + (if compact { 1 } else { 2 });
-    render_transcript(frame.buffer, entries, history, scroll, w, h, first, boundary);
+    let sidebar = if !view.timeline { 0 } else if w >= 60 { min(32, w / 3) } else { min(4, w - 16) };
+    render_transcript(frame.buffer, view, entries, history, scroll, w - sidebar, h, first, boundary);
+    if sidebar > 0 { render_timeline(frame.buffer, entries, history, w - sidebar, sidebar, first, boundary); }
     return queue_y;
 }

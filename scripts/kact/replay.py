@@ -47,6 +47,10 @@ class Model(BaseHTTPRequestHandler):
         chunks.append({"delta": {}, "finish_reason": "stop"})
         events = "".join("data: " + json.dumps({"choices": [c]}, ensure_ascii=False)
                          + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+        usage = getattr(self.server, "stream_usage", None)
+        if usage is not None:
+            receipt = "data: " + json.dumps({"choices": [], "usage": usage}) + "\n\n"
+            events = events.removesuffix("data: [DONE]\n\n") + receipt + "data: [DONE]\n\n"
         body = events.encode()
         streaming = request.get("stream") is True
         if not streaming:

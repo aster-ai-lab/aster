@@ -1,0 +1,131 @@
+"""Real paired K terminal checks for presentation and input controls."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+if os.name == "posix":
+    import termios
+    from k_bombadil_slash import LEAVE, Terminal
+    from k_tui_screen import Screen
+    from replay import CHUNKS
+
+
+@unittest.skipUnless(os.name == "posix" and os.environ.get("ASTER_K_PAIR"), "requires ASTER_K_PAIR and PTY")
+class Display(unittest.TestCase):
+    def setUp(self):
+        stack = self.enterContext(ExitStack())
+        home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve() / "home"
+        self.term = Terminal(stack, Path(os.environ["ASTER_K_PAIR"]).resolve(strict=True), home)
+        self.view = Screen(self.term.master, 40, 135)
+        self.view.pending = self.term.start()
+        self.view.observe("", "Type a message")
+
+    def command(self, name, *markers):
+        self.view.observe("/" + name, "/" + name)
+        return self.view.observe("\r", *markers)
+
+    def finish(self, *prompts):
+        term = self.term
+        term.turn(b"/exit\r", LEAVE)
+        self.assertEqual(term.proc.wait(timeout=10), 0)
+        self.assertEqual(termios.tcgetattr(term.slave), term.attrs)
+        self.assertEqual(term.sessions(), {term.sid})
+        self.assertEqual([call["messages"][-1]["content"] for call in term.model.requests if call.get("stream")],
+                         list(prompts))
+        if not prompts:
+            self.assertFalse(term.model.requests)
+
+    def test_guides_and_context_do_not_submit(self):
+        self.command("guides editing", "How-to guides", "/docs editing", "Ctrl+y")
+        self.view.observe("\x1b", "Type a message")
+        self.command("howto unknown", "No matching guide.")
+        self.view.observe("\x1b", "Type a message")
+        self.command("context", "Context window", "No measured prompt usage yet.")
+        self.view.observe("\x1b", "Type a message")
+        self.term.model.stream_usage = dict(prompt_tokens=237, completion_tokens=3, total_tokens=240)
+        prompt = "real context reading"
+        self.view.observe(prompt, prompt)
+        self.view.observe("\r", CHUNKS[0], "Add a follow-up")
+        context = self.command("context", "Context window", "Latest prompt", "free tokens")
+        self.assertRegex(context, r"Latest prompt\s+237 / \d+ tokens")
+        self.assertRegex(context, r"Turns\s+1\b")
+        self.view.observe("\x1b", prompt, "Add a follow-up")
+        self.command("welcome", "Type a message")
+        self.view.observe("\x1b", prompt, CHUNKS[0])
+        self.finish(prompt)
+
+    def test_plan_replayed_from_isolated_session(self):
+        term = self.term
+        prompt = "checkpoint before restart"
+        self.view.observe(prompt, prompt)
+        self.view.observe("\r", CHUNKS[0], "Add a follow-up")
+        term.turn(b"/exit\r", LEAVE)
+        self.assertEqual(term.proc.wait(timeout=12), 0)
+        term.close()
+        record, = (term.work / ".aster/sessions").glob(f"*/{term.sid}/session.json")
+        checklist = record.with_name("checklist.k.json")
+        original = (b'{"plan":[{"id":"verify","step":"First check","status":"failed"},'
+                    b'{"id":"repair","step":"Retry","status":"in_progress"}]}')
+        checklist.write_bytes(original)
+        self.view = Screen(term.master, 40, 135)
+        self.view.pending = term.start(term.sid)
+        self.view.observe("", prompt, CHUNKS[0], "Add a follow-up")
+        self.command("plan-view", "Current plan", "[failed] First check", "[in_progress] Retry")
+        self.view.observe("\x1b", prompt, CHUNKS[0])
+        self.finish(prompt)
+        self.assertEqual(checklist.read_bytes(), original)
+
+    def test_layout_changes_preserve_turn(self):
+        text = "time-stamped message"
+        self.view.observe(text, text)
+        first = self.view.observe("\r", CHUNKS[0], "Add a follow-up")
+        stamp = r"\b\d{1,2}:\d{2} [AP]M\b"
+        self.assertGreaterEqual(len(re.findall(stamp, first)), 2)
+        hidden = self.command("timestamps", "Timestamps off", text, CHUNKS[0])
+        self.assertNotRegex(hidden, stamp)
+        restored = self.command("timestamps", "Timestamps on", text)
+        self.assertGreaterEqual(len(re.findall(stamp, restored)), 2)
+
+        def gap(screen):
+            return screen[:screen.index(CHUNKS[0])].count("\n") - screen[:screen.index(text)].count("\n")
+
+        compact = self.command("compact-mode", "Compact mode on", text, CHUNKS[0])
+        self.assertLess(gap(compact), gap(first))
+        self.assertEqual(gap(self.command("compact-mode", "Compact mode off", text, CHUNKS[0])), gap(first))
+        sidebar = self.command("timeline", "Timeline on", "1. " + text)
+        self.assertEqual(sidebar.count(text), 2)
+        self.assertEqual(self.command("timeline", "Timeline off", text).count(text), 1)
+        self.finish(text)
+
+    def test_multiline_enter_and_shift_enter(self):
+        self.command("ml", "Multiline on")
+        self.view.observe("one", "one", "Shift+Enter:send", "Enter:newline")
+        self.view.observe("\r", "Shift+Enter:send")
+        self.view.observe("\x1b[200~二\nthree\x1b[201~", "three")
+        self.assertFalse(self.term.model.requests)
+        self.view.observe("\x1b[13;2u", CHUNKS[0], "Add a follow-up")
+        self.command("multiline", "Multiline off")
+        self.view.observe("four", "four", "Enter:send")
+        self.view.observe("\r", "four", "Add a follow-up")
+        self.finish("one\n二\nthree", "four")
+
+    def test_debug_controls_and_bad_arguments(self):
+        self.command("debug fps", "FPS ", "Debug overlay on")
+        display = self.view.observe("", "FPS 1")
+        self.assertRegex(display, r"FPS [1-9]\d*")
+        self.command("debug log", "Events", "Debug overlay on")
+        self.view.observe("\x1b[200~secret-example\x1b[201~", "Events paste", "secret-example")
+        screen = self.view.observe("\x03", "Events paste key")
+        self.assertNotIn("secret-example", screen)
+        self.command("scroll-debug", "Scroll 0  blocks 0  135x40")
+        self.assertNotIn("Scroll 0", self.command("debug scroll", "Debug overlay off"))
+        for invalid in ("debug none", "timestamps off", "timeline x", "compact-mode -v", "ml 123"):
+            self.command(invalid, "Unsupported command in this TUI. Nothing was sent.")
+        self.finish()
+
+
+if __name__ == "__main__":
+    unittest.main()

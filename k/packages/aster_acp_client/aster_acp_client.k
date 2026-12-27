@@ -31,6 +31,7 @@ root struct Client {
     interject_request: i64 = 0,
     superseded: i64 = 0,
     previous_prompt: u8[>..] = [],
+    context_request: i64 = 0,
     suggestion_request: i64 = 0,
     suggestion: u8[>..] = [],
     kind: Request = .Initialize,
@@ -134,6 +135,7 @@ fn close(client: Client&) {
     client.prompt_id.clear();
     client.request = 0;
     client.last_control = 0;
+    client.context_request = 0;
     client.memory_list_request = 0;
     client.superseded = 0;
     client.previous_prompt.clear();
@@ -234,6 +236,20 @@ fn suggest(client: Client&) -> bool {
         ",\"generation\":", id, "}}")) { return false; }
     client.request = id;
     client.suggestion_request = id;
+    return true;
+}
+
+// A read-only snapshot must not take ownership of a running prompt.
+fn request_context(client: Client&) -> bool {
+    if !client.paired || !client.interactive || !client.aster || client.session.len == 0 { return false; }
+    if client.context_request != 0 { return true; }
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"_aster/session/info\",\"params\":{\"sessionId\":", value::quoted(client.session)[..], "}}")) {
+        return false;
+    }
+    client.last_control = id;
+    client.context_request = id;
     return true;
 }
 
@@ -509,6 +525,16 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             return -1;
         }
         return if !error && value::flag(result, "ok") { 4 } else { 5 };
+    }
+    if client.context_request != 0 && id == client.context_request {
+        client.context_request = 0;
+        let info = json::member(result, "result");
+        if !client.paired || !client.aster || !client.interactive || client.session.len == 0 || (result && error) ||
+            (!error && (!value::is_object(info) || value::text(info, "sessionId") != client.session[..])) {
+            fail(client, "Unexpected context response");
+            return -1;
+        }
+        return 7;
     }
     if client.suggestion_request != 0 && id == client.suggestion_request {
         client.suggestion_request = 0;
