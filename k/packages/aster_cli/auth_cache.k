@@ -14,23 +14,39 @@ import .command_output;
 import .command_args;
 import .user_guide;
 
-const LEGACY = "https://accounts.aster.ai/sign-in";
 const LIMIT = 4194304;
 
-fn scope() -> u8[>..] {
+struct Authority {
+    issuer: u8[..1024] = "",
+    client: u8[..512] = "",
+    custom: bool = false,
+}
+
+fn authority(auth: Authority&) -> bool {
     for prefix in ["GROK_OIDC_", "GROK_OAUTH2_"] {
         var issuer: u8[>..] = [];
         var id: u8[>..] = [];
-        if env(str(prefix, "ISSUER"), issuer) && env(str(prefix, "CLIENT_ID"), id) {
-            var end = issuer.len;
-            while end > 0 && issuer[end-1] == '/' { end--; }
-            return str(issuer[..end], "::", id[..]);
+        let configured = env(str(prefix, "ISSUER"), issuer);
+        let named = env(str(prefix, "CLIENT_ID"), id);
+        if configured || named {
+            while issuer.len > 0 && issuer[issuer.len-1] == '/' { issuer.pop(); }
+            if issuer.len == 0 || issuer.len > auth.issuer.cap || id.len == 0 || id.len > auth.client.cap ||
+               find(id, "::") >= 0 || contains(id, '\n') || contains(issuer, '\n') { return false; }
+            auth.issuer.append(issuer[..]);
+            auth.client.append(id[..]);
+            auth.custom = prefix == "GROK_OIDC_";
+            return true;
         }
     }
     var local: u8[>..] = [];
     let dev = env("GROK_LOCAL_AUTH", local) && local.len > 0 && local[..] != "0";
-    return str(if dev { "http://localhost:22255" } else { "https://auth.aster" },
-        "::b1a00492-073a-47ea-816f-4c329264a828");
+    auth.issuer = if dev { "http://localhost:22255" } else { "https://auth.aster" };
+    auth.client = "b1a00492-073a-47ea-816f-4c329264a828";
+    return true;
+}
+
+fn scope(auth: const Authority&) -> u8[>..] {
+    return str(auth.issuer[..], "::", auth.client[..]);
 }
 
 fn mode(row: json::Node?) -> const u8[:] {
@@ -102,7 +118,9 @@ fn remove_current() -> SignedOut {
     let doc, error = json::parse(raw, nodes, strings);
     if error.len > 0 || !valid_map(doc) { return .Failed; }
     guard doc else { return .Failed; }
-    let name = scope();
+    var auth = Authority { .. };
+    if !authority(auth) { return .Failed; }
+    let name = scope(auth);
     if !json::member(doc, name) { return .Empty; }
     var kept = str("{");
     json::each(doc) { row =>

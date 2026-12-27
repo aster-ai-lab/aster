@@ -3,6 +3,19 @@ import std;
 import os;
 import aster_acp_client;
 import .options;
+import .auth_cache;
+import .host_transport;
+import .host_account;
+
+fn signed_in() -> bool {
+    let file = account::location();
+    var supplied: u8[>..] = [];
+    var base: u8[>..] = [];
+    var token: u8[>..] = [];
+    defer secure_zero(token[..]);
+    return file.len > 0 && stat_kind(file, false) == 1 && !env("GROK_AUTH", supplied) &&
+        host_transport::endpoint(base) && account::current(base, file, token);
+}
 
 fn run(start: i32, identity: const u8[:], version: const u8[:]) -> i32 {
     var index = start as i64;
@@ -21,10 +34,12 @@ fn run(start: i32, identity: const u8[:], version: const u8[:]) -> i32 {
     var dir: u8[>..] = [];
     if !cwd(dir) { write_stderr("Error: Cannot determine working directory\n"); return 1; }
     var key: u8[>..] = [];
-    if env("ASTER_API_KEY", key) || env("GROK_CODE_ASTER_API_KEY", key) {
-        print("You are using ASTER_API_KEY.\n");
-    } else if env("GROK_DEPLOYMENT_KEY", key) {
+    if env("GROK_DEPLOYMENT_KEY", key) && key.len > 0 {
         print("You are authenticated via deployment key.\n");
+    } else if signed_in() {
+        print("You are signed in to Aster.\n");
+    } else if env("ASTER_API_KEY", key) || env("GROK_CODE_ASTER_API_KEY", key) {
+        print("You are using ASTER_API_KEY.\n");
     } else { print("You are not authenticated.\n"); }
     var client = acpclient::Client { .. };
     defer acpclient::close(client);
