@@ -212,7 +212,8 @@ fn announce(turn: const Turn&, output: Output, client: const acpclient::Client&,
         return duplex::write_stream(str("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":", value::quoted(client.session)[..],
             ",\"apiKeySource\":\"oauth\",\"model\":", value::quoted(client.current_model)[..],
             ",\"cwd\":", value::quoted(turn.directory)[..],
-            ",\"permissionMode\":\"default\",\"tools\":[],\"slash_commands\":", names[..],
+            ",\"permissionMode\":", value::quoted(if client.mode[..] == "yolo" { "bypassPermissions" } else { client.mode[..] }),
+            ",\"tools\":[],\"slash_commands\":", names[..],
             ",\"mcp_servers\":[],\"skills\":[],\"uuid\":\"", identifier()[..], "\"}\n"));
     }
 }

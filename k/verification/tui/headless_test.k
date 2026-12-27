@@ -2,6 +2,7 @@ import std;
 import os;
 import json;
 import aster_cli;
+import aster_acp_client;
 import aster_cli.completions;
 import aster_cli.trace_archive;
 import aster_cli.disk_size;
@@ -428,4 +429,21 @@ fn test_node_archive_requires_both_commands_and_never_links_outside_the_distribu
     var target: u8[>..] = [];
     assert(readlink(config::join_path(toolstore::installation(root, row), "bin/npx"), target));
     assert(target[..] == "../lib/npx.js");
+}
+
+fn test_auto_edit_is_local_to_the_paired_pending_editor_request() {
+    var client = acpclient::Client { paired: true, aster: true, mode: "acceptEdits", .. };
+    for name in ["write", "edit", "patch", "office_file", "bash", "mcp__local__edit"] {
+        let raw = str("{\"kind\":\"edit\",\"status\":\"pending\",\"rawInput\":{},\"title\":\"", name, "\"}");
+        var nodes: json::Node[>..] = [];
+        var strings: u8[>..] = [];
+        let doc, issue = json::parse(raw, nodes, strings);
+        assert(issue.len == 0);
+        client.paired = true;
+        assert(acpclient::automatic_edit(client, doc) == (name != "bash" && name != "mcp__local__edit"));
+        client.paired = false;
+        assert(!acpclient::automatic_edit(client, doc));
+    }
+    assert(acpclient::wire_mode("acceptEdits") == "default" && acpclient::wire_mode("dontAsk") == "default");
+    assert(acpclient::wire_mode("plan") == "plan");
 }

@@ -55,6 +55,8 @@ fn resolve() -> Policy {
 }
 
 fn allowed(policy: Policy, mode: const u8[:]) -> bool {
+    if mode == "dontAsk" { return true; }
+    if mode == "acceptEdits" { return policy.auto; }
     let code = if mode == "default" { 0 } else if mode == "plan" { 1 }
         else if mode == "auto" { 2 } else if mode == "yolo" { 3 } else { -1 };
     return tuipolicy::mode_allowed(code, policy.auto, policy.bypass);
@@ -68,6 +70,8 @@ fn cycle(policy: Policy, current: const u8[:]) -> const u8[:] {
 }
 
 fn label(mode: const u8[:]) -> const u8[:] {
+    if mode == "acceptEdits" { return "Accept edits"; }
+    if mode == "dontAsk" { return "Don't ask"; }
     if mode == "plan" { return "Plan"; }
     if mode == "yolo" { return "YOLO"; }
     if mode == "auto" { return "Auto"; }

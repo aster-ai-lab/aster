@@ -1,5 +1,5 @@
-// Single-owner ACP client. Tool execution stays in the agent. A permission
-// request is cancelled unless the caller explicitly handles interactive input.
+// Single-owner ACP client. The agent performs tool execution and denies
+// requests before the client can act on a pending approval.
 namespace acpclient;
 import std;
 import os;
@@ -94,7 +94,8 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
     var work: u8[>..] = [];
     if !connect(client, expected_build_id, directory, work, model, effort, interactive) { return false; }
     let workspace = value::quoted(work);
-    if !valid_mode(posture) { return fail(client, "Invalid permission mode"); }
+    let wire = wire_mode(posture);
+    if !valid_mode(wire) { return fail(client, "Invalid permission mode"); }
     client.mode = posture;
     var meta: u8[>..] = [];
     if agent_role.len > 4096 || contains(agent_role, 0) || !unicode::valid_utf8(agent_role) ||
@@ -105,7 +106,7 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         format(meta, ",\"asterHost\":{\"role\":", value::quoted(agent_role)[..], ",\"userDefinitions\":true,\"sessionLoops\":true,\"sessionWorkflows\":true,\"mediaTools\":true}");
     }
     if client.selection.len > 0 { format(meta, ",\"asterPluginSelection\":", client.selection[..]); }
-    if client.aster && posture != "default" { format(meta, ",\"permissionPosture\":\"", posture, "\""); }
+    if client.aster && wire != "default" { format(meta, ",\"permissionPosture\":\"", wire, "\""); }
     if continue_last {
         let query = str("{\"cwd\":", workspace[..], ",\"limit\":100,\"headless\":\"",
             if interactive { "exclude" } else { "include" }, "\"}");
@@ -256,7 +257,7 @@ fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool) -> bo
     uuid::format(uuid::v4(), key);
     let title = client.aster && client.paired && !client.interactive;
     var posture: u8[>..] = [];
-    if client.aster { format(posture, ",\"permissionPosture\":\"", client.mode[..], "\""); }
+    if client.aster { format(posture, ",\"permissionPosture\":\"", wire_mode(client.mode), "\""); }
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
         value::quoted(client.session)[..], ",\"prompt\":", blocks,
         ",\"_meta\":{\"promptId\":\"", key[..], "\",\"screenMode\":\"",
@@ -511,6 +512,20 @@ fn recent(result: json::Node?, interactive: bool) -> const u8[:] {
     return "";
 }
 
+// These two CLI modes refine a normal ACP permission request. The paired
+// server still applies workspace scope, explicit denials and preflight.
+fn wire_mode(mode: const u8[:]) -> const u8[:] {
+    return if mode == "dontAsk" || mode == "acceptEdits" { "default" } else { mode };
+}
+
+fn automatic_edit(client: const Client&, call: json::Node?) -> bool {
+    if !client.paired || !client.aster || client.mode[..] != "acceptEdits" ||
+       value::text(call, "kind") != "edit" || value::text(call, "status") != "pending" ||
+       !value::is_object(json::member(call, "rawInput")) { return false; }
+    let name = value::text(call, "title");
+    return name == "write" || name == "edit" || name == "patch" || name == "office_file";
+}
+
 fn permission(client: Client&, key: json::Node?, params: json::Node?) -> i32 {
     let choices = json::member(params, "options");
     let title = value::text(json::member(params, "toolCall"), "title");
@@ -522,9 +537,23 @@ fn permission(client: Client&, key: json::Node?, params: json::Node?) -> i32 {
     // The agent can time out a previous request and ask again on the same turn.
     clear_permission(client);
     value::write(client.permission_id, key);
-    if !client.interactive { return if dismiss(client, client.permission_id) { 1 } else { -1 }; }
+    let question = json::member(json::member(params, "_meta"), "question");
+    if !question && automatic_edit(client, json::member(params, "toolCall")) {
+        if !parse_options(client.options, choices) { fail(client, "Invalid ACP permission options"); return -1; }
+        for i in client.options.len {
+            if client.options[i].kind[..] == "allow_once" && client.options[i].id[..] == "allow-once" {
+                return if select_option(client, client.permission_id, i) { 1 } else { -1 };
+            }
+        }
+    }
+    if !client.interactive || (client.mode[..] == "dontAsk" && !question) {
+        return if dismiss(client, client.permission_id) { 1 } else { -1 };
+    }
     client.permission_title.append(title);
-    if !parse_options(client.options, choices) { fail(client, "Invalid ACP permission options"); return -1; }
+    if client.options.len == 0 && !parse_options(client.options, choices) {
+        fail(client, "Invalid ACP permission options");
+        return -1;
+    }
     return 3;
 }
 
@@ -830,7 +859,7 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             client.session = sid;
         } else if sid.len > 0 && sid != client.session[..] { fail(client, "Wrong ACP session id"); return -1; }
         let mode = value::text(json::member(result, "modes"), "currentModeId");
-        if mode.len > 0 && mode != client.mode[..] {
+        if mode.len > 0 && mode != wire_mode(client.mode) {
             if mode != "default" && mode != "plan" { fail(client, "Unexpected ACP permission mode"); return -1; }
             client.mode = mode;
         }

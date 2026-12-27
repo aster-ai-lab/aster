@@ -65,8 +65,8 @@ class Commands(unittest.TestCase):
         self.cli("help", "does-not-exist", expected=2)
         self.assertFalse((self.home / ".aster/sessions").exists())
 
-    def test_unimplemented_permission_modes_do_not_silently_become_normal(self):
-        for name in ("acceptEdits", "dontAsk"):
+    def test_unknown_permission_modes_do_not_silently_become_normal(self):
+        for name in ("acceptedits", "dontask", "unsupported"):
             self.cli("--permission-mode", name, expected=2)
         self.cli("--trust-folder", expected=2)
 

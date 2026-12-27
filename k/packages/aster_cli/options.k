@@ -218,7 +218,7 @@ fn parse(options: Options&) -> i32 {
                 has_prompt = true;
             } else if flag == "--permission-mode" {
                 if options.permission_mode.len != 0 { return conflict(label(flag), label(flag)); }
-                for name in ["default", "auto", "bypassPermissions", "plan"] {
+                for name in ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"] {
                     if input[..] == name { options.permission_mode = name; }
                 }
                 if options.permission_mode.len == 0 {
@@ -269,13 +269,13 @@ fn launch_mode(options: const Options&) -> const u8[:] {
 fn requested_mode(options: const Options&) -> const u8[:] {
     let mode = options.permission_mode[..];
     if mode == "bypassPermissions" { return "yolo"; }
-    if mode == "auto" || mode == "plan" { return mode; }
+    if mode == "auto" || mode == "plan" || mode == "acceptEdits" || mode == "dontAsk" { return mode; }
     if mode.len > 0 { return "default"; }
     if options.plan && options.resume.len == 0 && !options.continue_last { return "plan"; }
     return if options.yolo { "yolo" } else { "default" };
 }
 
-const MODES = "\n  [possible values: default, auto, bypassPermissions, plan]";
+const MODES = "\n  [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]";
 const FORMATS = "\n  [possible values: plain, json, streaming-json, streaming-messages-json]";
 const MORE = "\n\nFor more information, try '--help'.\n";
 
