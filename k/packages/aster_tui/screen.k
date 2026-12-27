@@ -127,7 +127,7 @@ root struct Chat {
 fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
        initial: const u8[:], build_id: const u8[:], resume: const u8[:] = "",
        continue_last: bool = false, no_alt_screen: bool = false, minimal: bool = false,
-       version: const u8[:] = "", posture: const u8[:] = "default") -> i32 {
+       version: const u8[:] = "", posture: const u8[:] = "default", disable_web_search: bool = false) -> i32 {
     var terminal: u8[>..] = [];
     if env("TERM", terminal) && terminal[..] == "dumb" {
         write_stderr("Error: The interactive TUI requires a terminal with cursor controls. Use a supported terminal or run aster -p with a prompt.\n");
@@ -145,7 +145,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
     var failed = false;
     var first = true;
     loop {
-        var client = acpclient::Client { .. };
+        var client = acpclient::Client { disable_web_search: disable_web_search, .. };
         defer acpclient::close(client);
         let opened = acpclient::open(client, build_id, current, model, effort, true, target, first && continue_last, posture, active_agent.instructions);
         if !opened || !projection::interactive(client, current) {

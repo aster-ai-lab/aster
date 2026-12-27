@@ -33,6 +33,7 @@ const PROMPT_FAILED = 24;
 enum SessionAction { None, Remember, Read, Next, Delete, Stop }
 
 root struct Client {
+    disable_web_search: bool = false,
     io: duplex::Endpoint = duplex::Endpoint { .. },
     session: u8[..256] = "",
     error: u8[..256] = "",
@@ -163,6 +164,7 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
     if interactive && !external && !bind_selection(argv, client.selection) {
         return fail(client, "Invalid launcher plugin store or selection");
     }
+    if client.disable_web_search { argv.append("--disable-web-search\0"); }
     // The default reset belongs to session/load metadata, not the executable flag.
     if effort.len > 0 && effort != "default" { format(argv, "--reasoning-effort\0", effort, "\0"); }
     if model.len > 0 { format(argv, "--model\0", model, "\0"); }

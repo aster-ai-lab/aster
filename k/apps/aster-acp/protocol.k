@@ -164,6 +164,7 @@ root struct Server {
     workspace: u8[..4096] = "",
     state: u8[..4096] = "",
     sessions: Session[>..] = [],
+    disable_web_search: bool = false,
     unattended: bool = false,
     requires_unattended: bool = false,
     continuation: bool = true,
@@ -448,6 +449,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
        (json::member(host, "completionAttestation") && attestation != "disk_content") {
         invalid(id, "Invalid host completion policy or attestation"); return;
     }
+    s.host.disable_web_search = server.disable_web_search;
     s.host.strict = completion == "contract_enforced" || contract::applies(cat.suites, resolved);
     s.host.disk = attestation == "disk_content";
     s.source_review = value::flag(host, "sourceReview");

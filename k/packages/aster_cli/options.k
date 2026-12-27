@@ -20,6 +20,7 @@ root struct Options {
     continue_last: bool = false,
     plan: bool = false,
     trust: bool = false,
+    disable_web_search: bool = false,
     yolo: bool = false,
     permission_mode: u8[..32] = "",
     no_alt_screen: bool = false,
@@ -149,6 +150,11 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--trust" || token[..] == "--trust-folder" {
             if options.trust { return conflict("--trust", "--trust"); }
             options.trust = true;
+            continue;
+        }
+        if token[..] == "--disable-web-search" {
+            if options.disable_web_search { return conflict(token, token); }
+            options.disable_web_search = true;
             continue;
         }
         if token[..] == "--yolo" {

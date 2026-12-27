@@ -38,7 +38,7 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
         write_stderr("Error: Invalid working directory\n");
         return 1;
     }
-    var client = acpclient::Client { .. };
+    var client = acpclient::Client { disable_web_search: options.disable_web_search, .. };
     defer acpclient::close(client);
     if !acpclient::open(client, identity, turn.directory, options.model, options.effort,
                         false, options.resume, options.continue_last, launch_mode(options)) {

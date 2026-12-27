@@ -99,6 +99,7 @@ fn main() {
         if flag[..] == "--always-approve" { server.default_yolo = true; continue; }
         if flag[..] == "--configured-models-only" { cat.configured_only = true; continue; }
         if flag[..] == "--deny-account-imports" { cat.deny_imports = true; continue; }
+        if flag[..] == "--disable-web-search" { server.disable_web_search = true; continue; }
         if flag[..] == "--desktop-catalog" { cat.desktop = true; continue; }
         if flag[..] == "--studio-documents" { server.documents = true; continue; }
         if flag[..] == "--unattended" { server.unattended = true; continue; }

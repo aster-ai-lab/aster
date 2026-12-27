@@ -3,6 +3,7 @@ import os;
 import json;
 import aster_cli;
 import aster_acp_client;
+import aster_core.catalog;
 import aster_cli.completions;
 import aster_cli.trace_archive;
 import aster_cli.disk_size;
@@ -32,6 +33,22 @@ import aster_os;
 import aster_cli.leader_command;
 import aster_os.leader_pipe;
 import aster_cli.plugin_install;
+
+fn test_web_tools_are_filtered_from_both_catalogs_and_dispatch() {
+    var host = tools::HostFeatures { .. };
+    for responses in [false, true] {
+        host.disable_web_search = false;
+        let enabled = tools::schemas(responses, false, 0, "", host);
+        assert(find(enabled, "\"web_search\"") >= 0 && find(enabled, "\"web_fetch\"") >= 0);
+        host.disable_web_search = true;
+        let filtered = tools::schemas(responses, false, 0, "", host);
+        assert(find(filtered, "\"web_search\"") < 0 && find(filtered, "\"web_fetch\"") < 0);
+        assert(find(filtered, "\"download\"") >= 0);
+    }
+    host.tool_scope = "\nweb_search\nweb_fetch\ndownload";
+    assert(!tools::permitted(host, "web_search") && !tools::permitted(host, "web_fetch"));
+    assert(tools::permitted(host, "download") && !tools::permitted(host, "shell"));
+}
 
 fn test_headless_cache_is_counted_once() {
     var nodes: json::Node[>..] = [];

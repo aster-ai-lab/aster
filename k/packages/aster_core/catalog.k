@@ -4,6 +4,7 @@ import json;
 import .value;
 
 struct HostFeatures {
+    disable_web_search: bool = false,
     office: bool = false,
     scheduled_task_draft: bool = false,
     memory: bool = false,
@@ -22,6 +23,7 @@ struct HostFeatures {
 }
 
 fn permitted(host: const HostFeatures&, name: const u8[:]) -> bool {
+    if host.disable_web_search && (name == "web_search" || name == "web_fetch") { return false; }
     if host.tool_scope.len == 0 { return true; }
     if name.len == 0 || contains(name, '\n') { return false; }
     for entry in split(host.tool_scope[..], '\n') {
@@ -176,7 +178,7 @@ fn schemas(responses: bool, child: bool, mode: i64, remote: const u8[:] = "", ho
             }
         }
     }
-    if host.tool_scope.len == 0 { return out; }
+    if host.tool_scope.len == 0 && !host.disable_web_search { return out; }
     let catalog = str("[", out[..], "]");
     out.clear();
     var table: json::Node[>..] = [];
