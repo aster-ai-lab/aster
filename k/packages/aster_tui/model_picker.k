@@ -122,6 +122,10 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     if advertised(catalog, "dream") { command(menu, filter, "dream", "", "Check pending consolidation"); }
     command(menu, filter, "dashboard", "sessions agents-dashboard", "Browse local sessions");
     command(menu, filter, "resume", "", "Select an earlier session");
+    command(menu, filter, "fork", "", "Branch after the last completed turn");
+    command(menu, filter, "rewind", "undo", "Branch at a previous turn");
+    command(menu, filter, "recover", "", "Draft a review in a fresh session");
+    command(menu, filter, "expand", "", "Reprint collapsed output in minimal mode");
     command(menu, filter, "rename", "title", "Set a session title or --auto", true);
     command(menu, filter, "cd", "", "Choose the directory for /new", true);
     command(menu, filter, "btw", "", "Ask a separate question", true);

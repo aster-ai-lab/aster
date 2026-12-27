@@ -111,6 +111,11 @@ def check(client, workspace, env, server, ktui=False):
             os.write(master, b"\x1b[1;1R")
             wait_for(b"Ctrl+C")
             observed["minimal"] = "minimal"
+            if name == "fullscreen":
+                os.write(master, b"/expand\r")
+                wait_for(b"No collapsed")
+                wait_for(b"output")
+                observed["expand"] = "expand"
             os.write(master, b"/" + name.encode() + b"\r")
             wait_for(b"\x1b[?1049h")
             wait_for(b"mock/gpt")
@@ -327,7 +332,13 @@ def check(client, workspace, env, server, ktui=False):
             wait_for(b"Add a follow-up", rendered=True)
             observed[name] = "btw" if name == "btw" else "recap"
         del server.nonstream_text
-        for name in sorted(names - observed.keys() - {"new", "clear", "quit", "exit"}):
+        for name in ("rewind", "undo"):
+            os.write(master, f"/{name}\r".encode())
+            wait_for(b"No previous completed turn.", rendered=True)
+            os.write(master, b"\x1b")
+            wait_for(b"Add a follow-up", rendered=True, absent=(b"No previous completed turn.",))
+            observed[name] = "rewind"
+        for name in sorted(names - observed.keys() - {"new", "clear", "quit", "exit", "fork", "recover"}):
             command = b"/" + name.encode()
             # A second rejected command can leave exactly the same cells.
             # Observe the draft before Enter so each refusal is witnessed.
@@ -346,6 +357,14 @@ def check(client, workspace, env, server, ktui=False):
         os.write(master, b"\x1b[200~" + QUESTION.encode() + b"\x1b[201~\r")
         wait_for(CHUNKS[0].encode())
         wait_for(b"Add a follow-up", rendered=True)
+        fresh("fork")
+        observed["fork"] = "fork"
+        wait_for(CHUNKS[0].encode(), rendered=True)
+        fresh("recover")
+        observed["recover"] = "recover"
+        wait_for(b"Review session ", rendered=True)
+        os.write(master, b"\x03")
+        wait_for(b"Type a message", rendered=True)
         fresh("clear")
         quit_session("exit")
         # /clear must leave the previous conversation resumable.

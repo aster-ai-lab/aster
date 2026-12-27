@@ -3,7 +3,7 @@ import std;
 import json;
 import aster_json;
 
-enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap }
+enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix }
 const OP_RESULT = 8;
 const OP_ERROR = 9;
 

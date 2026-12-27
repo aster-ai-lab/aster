@@ -7,6 +7,7 @@ import json;
 import text.unicode;
 import aster_json;
 import aster_acp_client;
+import aster_acp_client.history;
 import aster_core.memory_record;
 import aster_cli.persistence;
 import aster_cli.doctor;
@@ -30,7 +31,7 @@ import .dashboard;
 import .maintenance;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -45,6 +46,11 @@ root struct Chat {
     history: u8[>..] = [],
     prompts: PromptRange[>..] = [],
     committed: i64 = 0,
+    collapsed: u8[>..] = [],
+    expand: bool = false,
+    rewinding: bool = false,
+    next_draft: u8[>..] = [],
+    branch_draft: u8[>..] = [],
     mode: ScreenMode = .Fullscreen,
     mouse_reporting: bool = true,
     overlay: Overlay = .Off,
@@ -105,6 +111,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
     var target = str(resume);
     var previous: u8[>..] = [];
     var previous_workspace: u8[>..] = [];
+    var pending: u8[>..] = [];
     var failed = false;
     var first = true;
     loop {
@@ -132,6 +139,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         defer terminal_close(screen, output);
         var chat = Chat { mode: mode, mouse_reporting: mode != .Minimal, .. };
         if failed { chat.note = "Cannot open the selected session. Returned to your previous session."; }
+        if !failed { chat.next_draft = str(pending[..]); }
         let ok = chat_loop(chat, client, screen, output, if first { initial } else { "" }, location, version, current);
         let closed = terminal_close(screen, output);
         if !ok || !closed {
@@ -143,6 +151,7 @@ fn run(directory: const u8[:], model: const u8[:], effort: const u8[:],
         previous = str(client.session[..]);
         previous_workspace = str(current[..]);
         target = str(chat.resume_id[..]);
+        pending = str(chat.next_draft[..]);
         if target.len == 0 && chat.next_workspace.len > 0 { current = str(chat.next_workspace[..]); }
         failed = false;
         mode = chat.mode;
@@ -157,6 +166,10 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
     var walker = retrieval::Scanner { paths: [], rules: [], dirs: [], .. };
     chat.workspace.append(directory);
     var draft = Editor { .. };
+    if chat.next_draft.len > 0 {
+        if !edit_insert(draft, chat.next_draft) { chat.note = "Could not restore the draft"; }
+        chat.next_draft.clear();
+    }
     var line: u8[>..] = [];
     while client.replay.len > 0 {
         if acpclient::receive(client, line, 0) != 1 || !apply_update(chat, client, line, 1) { return false; }
@@ -224,10 +237,11 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.history.append("\n\n");
             chat.session_info = false;
         }
-        let welcome = chat.search.kind == .Off && !chat.search.browsing && chat.mode != .Minimal && (chat.home || (chat.history.len == 0 && !chat.model_set)) && chat.request_id.len == 0 &&
+        let multiline_draft = chat.mode == .Fullscreen && contains(draft.text, '\n');
+        let welcome = !multiline_draft && chat.search.kind == .Off && !chat.search.browsing && chat.mode != .Minimal && (chat.home || (chat.history.len == 0 && !chat.model_set)) && chat.request_id.len == 0 &&
             !client.active && chat.note.len == 0;
         let fullscreen = chat.mode == .Fullscreen && chat.request_id.len == 0 &&
-            draft.recall < 0 && (chat.entries.len > 0 || chat.model_set);
+            draft.recall < 0 && (chat.entries.len > 0 || chat.model_set || multiline_draft);
         let now = clock_ns();
         if chat.transcript.tip_until == 0 && (fullscreen || draft.text.len > 0) {
             chat.transcript.tip_until = now + 3000000000;
@@ -247,8 +261,13 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
         let tick = (now - start) * 12 / 1000000000;
         let animation = (now - start) * 30 / 1000000000;
         if redraw || (animate && tick != rendered) {
+            if chat.mode == .Minimal && chat.expand {
+                if !commit_history(screen, chat.collapsed) { return false; }
+                chat.expand = false;
+            }
             if chat.mode == .Minimal && !client.active && chat.committed < chat.history.len {
-                if !commit_history(screen, chat.history[chat.committed..]) { return false; }
+                let minimal_text = minimal_block(chat.history[chat.committed..], chat.collapsed);
+                if !commit_history(screen, minimal_text) { return false; }
                 chat.committed = chat.history.len;
             }
             let next_title = if fullscreen && client.active {
@@ -588,6 +607,12 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
     if first < input.len && input[first] == '/' {
         if display_command(chat, input) { return true; }
         if exit_command(input) { chat.done = true; return true; }
+        if input == "/expand" {
+            if chat.mode != .Minimal { chat.note = "Use /expand in minimal mode"; }
+            else if chat.collapsed.len == 0 { chat.note = "No collapsed output"; }
+            else { chat.expand = true; }
+            return true;
+        }
         if input == "/new" || input == "/clear" {
             chat.new_session = true;
             chat.done = true;
@@ -667,6 +692,36 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         if aligned && name == "plan" { return mode_switch(chat, client, "plan", trim(input[end..])); }
         if input == "/yolo" || input == "/auto" {
             return mode_switch(chat, client, if client.mode[..] == name { "default" } else { name });
+        }
+        if input == "/recover" || input == "/rewind" || input == "/undo" || (aligned && name == "fork") {
+            if client.active || client.operation.id > 0 || client.change_id > 0 || chat.queued.len > 0 ||
+               !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
+                chat.note = "This command requires an idle paired session";
+                return true;
+            }
+            if name == "recover" {
+                chat.next_draft = review_draft(client.session, chat.entries, chat.history);
+                chat.next_workspace.clear();
+                chat.new_session = true;
+                chat.done = true;
+                return true;
+            }
+            chat.rewinding = name != "fork";
+            chat.branch_draft.clear();
+            if name == "fork" {
+                let arg = trim(input[end..]);
+                let flag, tail, _ = split_once(arg, ' ');
+                if starts_with(flag, "--") && flag != "--no-worktree" {
+                    chat.note = "Use /fork [--no-worktree] [directive] in the current workspace";
+                    return true;
+                }
+                let directive = if flag == "--no-worktree" { trim(tail) } else { arg };
+                if directive.len > 32768 { chat.note = "Directive exceeds 32 KiB"; return true; }
+                chat.branch_draft = str(directive);
+            }
+            client.lineage = branch::History { .. };
+            let work = str(chat.workspace[..]);
+            return begin_operation(chat, client, .Page, work);
         }
         if input == "/delete" || input == "/reconcile" {
             if client.active || client.operation.id > 0 || chat.queued.len > 0 ||
@@ -896,6 +951,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Rewind { "Rewind conversation" }
         else if chat.help == .Confirm || chat.help == .Operation { operation_title(chat.operation) }
         else if chat.help == .Transcript { "Conversation transcript" }
         else if chat.help == .Announcements { "Announcements" }
@@ -918,7 +974,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             for _ in max(1, 25 - ktui::string_width(label)) { text.push(' '); }
             text.append(menu.data[action.description..action.end]);
         }
-    } else if chat.help == .Operation || chat.help == .Confirm {
+    } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .Rewind {
         text.append(chat.operation_text[..]);
     } else if chat.help == .Transcript {
         if chat.history.len > 0 { text.append(chat.history[..]); }
@@ -965,6 +1021,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
     frame.buffer.set_stringn(0, y, title, w, gray(245).bold());
     frame.render_widget(pane.with_scroll(0, chat.help_scroll), ktui::rect(0, y + 1, w, h - 2));
     let hint = if chat.help == .Confirm { "y confirm   Esc cancel" }
+        else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
         else if chat.help == .Operation { "Esc close   ↑↓ scroll" }
         else if commands { "Esc close   Tab shortcuts   ↑↓ scroll" } else { "Esc close   Tab commands   ↑↓ scroll" };
     frame.buffer.set_stringn(0, y + h - 1, hint, w, gray(200));
@@ -998,6 +1055,30 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
     if status == acpclient::OP_RESULT || status == acpclient::OP_ERROR {
         let kind = client.operation.kind;
         client.operation.kind = .None;
+        if status == acpclient::OP_RESULT && kind == .Page {
+            let work = str(chat.workspace[..]);
+            if client.lineage.cursor.len > 0 { return begin_operation(chat, client, .Page, work); }
+            let count = client.lineage.turns.len;
+            if count == 0 || (chat.rewinding && count < 2) {
+                chat.operation_text = str(if chat.rewinding { "No previous completed turn." } else { "No completed turn to fork." });
+                return true;
+            }
+            if chat.rewinding {
+                client.lineage.selected = count - 2;
+                chat.help = .Rewind;
+                chat.operation_text = rewind_choice(client.lineage);
+                return true;
+            }
+            client.lineage.selected = count - 1;
+            return begin_operation(chat, client, .Prefix, work);
+        }
+        if status == acpclient::OP_RESULT && kind == .Prefix {
+            chat.resume_id = str(client.lineage.child[..]);
+            chat.next_draft = str(chat.branch_draft[..]);
+            chat.new_session = true;
+            chat.done = true;
+            return true;
+        }
         if status == acpclient::OP_RESULT && kind == .Delete {
             // Never attempt to load the deleted ID if the next launch fails.
             client.session.clear();
@@ -1484,6 +1565,23 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
         }
         if chat.session_info {
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
+            return true;
+        }
+        if chat.help == .Rewind {
+            if !pressed { return true; }
+            if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) {
+                chat.help = .Closed;
+                chat.note = "Rewind cancelled";
+                return true;
+            }
+            if code == ktui::KeyCode.Up { client.lineage.selected = max(0, client.lineage.selected - 1); }
+            else if code == ktui::KeyCode.Down {
+                client.lineage.selected = min(client.lineage.turns.len - 2, client.lineage.selected + 1);
+            } else if key.modifiers == 0 && code == ktui::KeyCode.Enter {
+                let work = str(chat.workspace[..]);
+                return begin_operation(chat, client, .Prefix, work);
+            }
+            chat.operation_text = rewind_choice(client.lineage);
             return true;
         }
         if chat.help == .Confirm && pressed {

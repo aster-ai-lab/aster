@@ -57,17 +57,18 @@ SWITCHES = {
     "toggle-mouse-reporting": ("Mouse reporting off", "Mouse reporting on"),
     "debug": ("Debug overlay on", "Debug overlay off"), "scroll-debug": ("Debug overlay on", "Debug overlay off"),
 }
-LOCAL = ["find", *SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+LOCAL = ["expand", "recover", "find", *SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
 QUERIES = {"history": "Messages:", "mcps": "No MCP servers connected.",
            "flush": "No pending memory writes.", "dream": "No pending memory observations to consolidate.",
            "remember": "Saved workspace memory.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
-OPERATIONS = ("delete", "reconcile", "compact", "btw", "recap", "summarize")
+BRANCHES = ("fork", "rewind", "undo")
+OPERATIONS = (*BRANCHES, "delete", "reconcile", "compact", "btw", "recap", "summarize")
 MODES = {"auto": "Auto", "yolo": "YOLO", "plan": "Plan"}
 MODEL_TEXT = {"model": "/model mock/alt low", "m": "/m mock/alt low", "effort": "/effort high"}
 SETTINGS = (*MODES, *MODEL_TEXT)
-CAPTURE = (*PANELS, *OPERATIONS, *SETTINGS, "find", "history")
+CAPTURE = (*PANELS, *OPERATIONS, *SETTINGS, "expand", "recover", "find", "history")
 SIDE = ("btw", "recap", "summarize")
 SIDE_RESULT = "SyntheticIndependentAnswer"
 ACP = {**dict.fromkeys((*OPERATIONS, *SETTINGS)), "goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
@@ -209,6 +210,33 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in BRANCHES:
+        command("kept-turn", FRAME, visible=(b"kept-turn", b"Add a follow-up", replay.CHUNKS[0].encode()))
+        if name == "fork":
+            command("/fork", LEAVE, ENTER, b"mock/gpt", FRAME, visible=(b"kept-turn",))
+        else:
+            command("later-turn", FRAME, visible=(b"later-turn", b"Add a follow-up"))
+            command("/" + name, FRAME, visible=(b"Keep through turn 1 of 2", b"kept-turn", b"Enter branch"))
+            io(b"\r", LEAVE, ENTER, b"mock/gpt", FRAME, visible=(b"kept-turn",))
+        require(row["fresh"] != row["session"] and row["preserved"] and row["prefix"], "wrong fork history")
+        command("/session-info", FRAME, visible=(row["fresh"].encode(), b"Session Info"))
+        io(b"\x1b", FRAME, visible=(b"Add a follow-up",))
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "branch terminal not restored")
+    elif name == "recover":
+        command("/recover", LEAVE, ENTER, FRAME,
+                visible=(b"Review session " + row["session"].encode(), b"Check the workspace changes"))
+        require(row["fresh"] != row["session"] and row["preserved"], "review did not open separately")
+        io(b"\x03", FRAME, visible=(b"Type a message",))
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "review terminal not restored")
+    elif name == "expand":
+        minimal()
+        io(b"long reply\r", b"/expand", b"more")
+        io(b"/expand\r", *(f"line-{n:02}".encode() for n in range(1, 21)))
+        io(b"/fullscreen\r", ENTER, b"mock/gpt", FRAME)
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "expand terminal not restored")
     elif name in MODES:
         expected = MODES[name].encode()
         command(agent_text(name), FRAME, visible=(b"Switched to mode: " + expected, b"mock/gpt  " + expected))
@@ -347,6 +375,8 @@ def exercise(name, io, row):
 
 
 def measure(term, name):
+    if name == "expand":
+        term.model.extra_chunks = ["\n".join(f"line-{n:02}" for n in range(1, 21)) + "\n"]
     if name in MODEL_TEXT:
         term.add_model()
     if name in SIDE:
@@ -372,11 +402,18 @@ def measure(term, name):
             data = term.turn(keys, *markers, history=screen_bytes, visible=visible)
         if name in CAPTURE:
             screen_bytes += data
-        if LEAVE in markers and ENTER in markers and name in ("new", "clear", "resume", "cd") and "fresh" not in row:
+        if LEAVE in markers and ENTER in markers and name in ("new", "clear", "resume", "cd", "recover", *BRANCHES) and "fresh" not in row:
             current = term.sessions()
             row["fresh"], = current - original
             row["preserved"] = original < current
             require(verify_child(term.proc.pid, term.pair / "aster-acp"), "unmatched new session ACP")
+            if name in BRANCHES:
+                def facts(sid):
+                    path, = (term.work / ".aster/sessions").glob(f"*/{sid}/{sid}.jsonl")
+                    return path.read_bytes()
+                source, child = facts(row["session"]), facts(row["fresh"])
+                row["prefix"] = b"kept-turn" in source and b"kept-turn" in child and b"later-turn" not in child and (
+                    (b"later-turn" in source) == (name != "fork"))
         if name == "delete" and keys == b"y":
             current = term.sessions()
             row["fresh"], = current - original
@@ -437,6 +474,11 @@ def verify(row, name):
         require(row["requests"] == len(questions) == 1 and not row["prompts"], "unexpected side request")
         require((questions == ["What is the side note?"] if name == "btw" else
                 "Summarize progress" in questions[0] and "No background tasks." in questions[0]), "wrong side input")
+    elif name in BRANCHES:
+        expected = ["kept-turn"] if name == "fork" else ["kept-turn", "later-turn"]
+        require(row["prompts"] == expected, "branch changed the ordinary prompts")
+    elif name == "expand":
+        require(row["prompts"] == ["long reply"], "expand reached the provider")
     elif name == "compact":
         require(row["prompts"] == ["snapshot-input"], "snapshot reached model")
     elif name in ("clear", "new"):

@@ -1024,3 +1024,56 @@ fn test_malformed_or_cross_session_control_responses_cannot_commit_an_operation(
         assert(!c.paired && c.session.len == 0 && c.operation.id == 0);
     }
 }
+
+fn test_page_rejects_mixed_cuts_and_non_monotonic_cursors() {
+    let hash = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+    let packet = """{"jsonrpc":"2.0","id":6,"result":{"schema":"aster.acp.session-transcript-page.v1","operationId":"paging","sessionId":"src","page":{"session_id":"src","source_cut":{"seq":7,"digest":"1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"},"entries":[{"entry_id":"fact:5:sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef","kind":"turn_complete","fact_seq":5,"source_span":{"first_seq":5,"last_seq":6},"digest":"sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef","payload":{"kind":"turn_complete"}}],"next_cursor":null}}}""";
+    for case in 5 {
+        var client = acpclient::Client { session: "src", last_control: 6, interactive: true, paired: true, aster: true, .. };
+        client.operation = acpclient::Control { id: 6, kind: .Page, .. };
+        client.lineage.operation = "paging";
+        if case == 1 { client.lineage.operation = "stale"; }
+        if case == 2 { client.lineage.seq = 6; client.lineage.digest = hash; }
+        if case == 3 { client.lineage.last = 5; }
+        if case == 4 { client.session = "other"; }
+        if case > 0 {
+            assert(acpclient::dispatch(client, packet) < 0);
+            assert(client.lineage.child.len == 0);
+        } else {
+            assert(acpclient::dispatch(client, packet) == acpclient::OP_RESULT);
+            assert(client.lineage.turns.len == 1 && client.lineage.last == 6 && client.lineage.seq == 7);
+            assert(client.lineage.cursor.len == 0 && client.lineage.operation.len == 0);
+        }
+    }
+}
+
+fn test_expand_preserves_the_complete_minimal_block_and_never_calls_acp() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    assert(tui::submit(chat, client, "/expand") && !chat.expand && !client.active);
+    chat.mode = .Minimal;
+    assert(tui::submit(chat, client, "/expand") && !chat.expand && !client.active);
+    var data = str("first\n");
+    for i in 19 { format(data, "line ", i, "\n"); }
+    let shorter = tui::minimal_block(data, chat.collapsed);
+    assert(find(shorter, "/expand") > 0 && find(shorter, "line 18") < 0 && chat.collapsed[..] == data[..]);
+    assert(tui::minimal_block("next\n", chat.collapsed)[..] == "next\n" && chat.collapsed[..] == data[..]);
+    assert(tui::submit(chat, client, "/expand") && chat.expand && !client.active);
+}
+
+fn test_branch_and_review_reject_busy_sessions_and_unsupported_directives() {
+    for text in ["/fork", "/undo", "/rewind", "/recover"] {
+        var chat = tui::Chat { .. };
+        var client = acpclient::Client { session: "s", active: true, interactive: true, paired: true, aster: true, .. };
+        assert(tui::submit(chat, client, text));
+        assert(!chat.done && client.operation.id == 0 && chat.note.len > 0);
+    }
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { session: "s", interactive: true, paired: true, aster: true, .. };
+    assert(tui::submit(chat, client, "/fork --unexpected run"));
+    assert(!chat.done && client.operation.id == 0);
+    tui::append_prompt(chat, "first\nsecond", true);
+    assert(tui::submit(chat, client, "/recover"));
+    assert(chat.new_session && chat.done && chat.resume_id.len == 0 && !client.active);
+    assert(find(chat.next_draft, "Review session s") == 0 && find(chat.next_draft, "first second") > 0);
+}

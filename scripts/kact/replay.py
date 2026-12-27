@@ -43,7 +43,7 @@ class Model(BaseHTTPRequestHandler):
             return self.send_error(400)
         request = json.loads(self.rfile.read(n))
         self.server.requests.append(request)
-        chunks = [{"delta": {"content": text}} for text in CHUNKS]
+        chunks = [{"delta": {"content": text}} for text in [*CHUNKS, *getattr(self.server, "extra_chunks", [])]]
         chunks.append({"delta": {}, "finish_reason": "stop"})
         events = "".join("data: " + json.dumps({"choices": [c]}, ensure_ascii=False)
                          + "\n\n" for c in chunks) + "data: [DONE]\n\n"

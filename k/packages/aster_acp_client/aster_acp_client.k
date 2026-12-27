@@ -14,6 +14,7 @@ import .policy;
 import aster_core.capability;
 import .operation;
 import .session_selection;
+import .history;
 
 struct Option {
     id: u8[..256] = "",
@@ -75,6 +76,7 @@ root struct Client {
     partial: u8[>..] = [],
     replay: u8[>..] = [],
     replay_cursor: i64 = 0,
+    lineage: branch::History = branch::History { .. },
 }
 
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
@@ -172,6 +174,7 @@ fn close(client: Client&) {
     client.last_control = 0;
     client.context_request = 0;
     client.operation = Control { .. };
+    client.lineage = branch::History { .. };
     client.memory_list_request = 0;
     client.action_request = 0;
     client.action = .None;
@@ -294,10 +297,14 @@ fn operate(client: Client&, kind: Operation, arg: const u8[:] = "") -> bool {
     if !client.paired || !client.interactive || !client.aster || client.session.len == 0 ||
        client.operation.id != 0 || client.operation.cancel_id != 0 || client.permission_id.len > 0 ||
        (client.active && kind != .Question) { return false; }
-    let params = operation_params(kind, client.session, arg);
+    let params = if kind == .Page || kind == .Prefix {
+        branch::request(client.lineage, client.session, arg, kind == .Prefix)
+    } else { operation_params(kind, client.session, arg) };
     if params.len == 0 { return false; }
     let method = if kind == .Delete { "_aster/session/delete" }
         else if kind == .Reconcile { "_aster/session/reconcile_effects/v1" }
+        else if kind == .Page { "_aster/session/transcript/page/v1" }
+        else if kind == .Prefix { "_aster/session/fork/prefix/v1" }
         else if side(kind) { "_aster/btw" } else { "_aster/compact_conversation" };
     let id = max(client.request, client.last_control) + 1;
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params[..], "}");
@@ -660,7 +667,10 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         if !client.paired || !client.aster || !client.interactive || client.session.len == 0 || (error && result) ||
            (error && (!value::fields(error, " code message data ") || value::number(error, "code") == 0 ||
                       value::text(error, "message").len == 0)) ||
-           (!error && !(if cancelling { value::fields(result, " ") } else { accepted(client.operation.kind, result, client.session) })) {
+           (!error && !(if cancelling { value::fields(result, " ") }
+               else if client.operation.kind == .Page { branch::collect(client.lineage, client.session, result) }
+               else if client.operation.kind == .Prefix { branch::published(client.lineage, client.session, result) }
+               else { accepted(client.operation.kind, result, client.session) })) {
             fail(client, "Invalid session operation response");
             return -1;
         }

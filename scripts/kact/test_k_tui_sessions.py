@@ -141,6 +141,84 @@ class Sessions(unittest.TestCase):
         self.switch("/resume " + sid, "Compacted context", CHUNKS[0])
         self.close(*streams)
 
+    def fact_log(self, sid):
+        file, = (self.term.work / ".aster/sessions").glob(f"*/{sid}/{sid}.jsonl")
+        return file
+
+    def test_fork_preserves_source_and_continues_in_child(self):
+        source = self.term.sid
+        prompt = "independent child history"
+        self.command(prompt, CHUNKS[0], "Add a follow-up")
+        path = self.fact_log(source)
+        before = path.read_bytes()
+        page = self.switch("/fork --no-worktree check this branch", prompt, CHUNKS[0], "check this branch")
+        self.assertNotIn("/fork", page)
+        child, = self.term.sessions() - {source}
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIn(prompt.encode(), self.fact_log(child).read_bytes())
+        self.view.observe("\r", "check this branch", "Add a follow-up")
+        self.command("/session-info", "Session Info", child)
+        self.view.observe("\x1b", "Add a follow-up")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIn(b"check this branch", self.fact_log(child).read_bytes())
+        original = self.switch("/resume " + source, prompt, CHUNKS[0])
+        self.assertNotIn("check this branch", original)
+        self.close(prompt, "check this branch")
+
+    def test_rewind_select_and_cancel_without_editing_source(self):
+        source = self.term.sid
+        self.command("/undo", "No previous completed turn.")
+        self.view.observe("\x1b", "Type a message")
+        questions = [f"rewind point {n}" for n in range(1, 4)]
+        for prompt in questions:
+            self.command(prompt, prompt, "Add a follow-up")
+        path = self.fact_log(source)
+        before = path.read_bytes()
+        self.command("/rewind", "Rewind conversation", "Keep through turn 2 of 3", questions[1])
+        self.view.observe("\x1b[A", "Keep through turn 1 of 3", questions[0])
+        self.view.observe("\x1b[B", "Keep through turn 2 of 3", questions[1])
+        self.view.observe("\x1b", "Rewind cancelled")
+        self.assertEqual(self.term.sessions(), {source})
+        self.command("/undo", "Keep through turn 2 of 3", "Enter branch")
+        self.view.observe("\x1b[A", "Keep through turn 1 of 3")
+        page = self.switch("", questions[0], CHUNKS[0])
+        child, = self.term.sessions() - {source}
+        facts = self.fact_log(child).read_bytes()
+        self.assertIn(questions[0].encode(), facts)
+        for removed in questions[1:]:
+            self.assertNotIn(removed, page)
+            self.assertNotIn(removed.encode(), facts)
+        self.assertEqual(path.read_bytes(), before)
+        self.close(*questions)
+
+    def test_recover_starts_with_editable_unsent_review(self):
+        source = self.term.sid
+        prompt = "remember this draft"
+        self.command(prompt, "Add a follow-up")
+        before = self.fact_log(source).read_bytes()
+        self.switch("/recover", "Review session " + source, "Last request: " + prompt, "Last reply: " + CHUNKS[0])
+        child, = self.term.sessions() - {source}
+        self.view.observe("!", "Last reply:", "!")
+        self.view.observe("\x03", "Type a message")
+        self.command("/session-info", "Session Info", child)
+        self.view.observe("\x1b", "Type a message")
+        self.assertEqual(self.fact_log(source).read_bytes(), before)
+        self.close(prompt)
+
+    def test_fork_more_than_one_page(self):
+        source = self.term.sid
+        prompts = [f"page over turn {n:02}" for n in range(12)]
+        for prompt in prompts:
+            self.command(prompt, prompt, "Add a follow-up")
+        self.switch("/fork", prompts[-1], CHUNKS[0])
+        child, = self.term.sessions() - {source}
+        original = self.fact_log(source).read_bytes()
+        fork = self.fact_log(child).read_bytes()
+        for prompt in prompts:
+            self.assertIn(prompt.encode(), original)
+            self.assertIn(prompt.encode(), fork)
+        self.close(*prompts)
+
     def test_stale_summary_falls_back_to_current_session(self):
         original = self.term.sid
         stale = "01234567-89ab-4cde-a123-456789abcdef"
