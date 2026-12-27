@@ -3,6 +3,7 @@
 namespace envcommand;
 import std;
 import .command_help;
+import aster_os;
 import os;
 import path;
 import json;
@@ -31,6 +32,7 @@ root struct Declarations {
     data: u8[>..] = [],
     values: Span[>..] = [],
     layer: i64 = 0,
+    sources: u8[>..] = [],
 }
 
 enum Format { Text, Json, Acl }
@@ -117,7 +119,7 @@ fn run(start: i32, help_only: bool) -> i32 {
             render(doc, true, .Text, out);
             render(doc, false, .Text, out);
         }
-        write_stdout(out);
+        if !duplex::prepare_output() || duplex::write_stream(out) != 0 { return problem("Cannot write to stdout"); }
         return 0;
     }
     let file = if user { global_file[..] } else { local[..] };
@@ -179,6 +181,8 @@ fn read(doc: Declarations&, file: const u8[:]) -> bool {
         return false;
     }
     doc.layer++;
+    doc.sources.append(file);
+    doc.sources.push(0);
     var input = acl::Scanner { source: raw[..], .. };
     let root = acl::next(input);
     if root.tag == 0 { return true; }
@@ -191,6 +195,7 @@ fn read(doc: Declarations&, file: const u8[:]) -> bool {
         if section.tag == '}' { break; }
         if section.tag != 'w' { return reject("env block must not have attributes"); }
         let opening = acl::next(input);
+        if opening.tag == '}' { break; }
         if opening.tag == '=' { return reject("env block must not have attributes"); }
         let tool = section.raw == "tools";
         if !tool && section.raw != "vars" { return reject(str("unknown env child block: ", section.raw)); }
@@ -441,6 +446,11 @@ fn edit(doc: Declarations&, file: const u8[:], set: bool, name: const u8[:], dat
         }
         if !matched { problem(str("variable not set: ", name)); return false; }
     }
+    return publish(doc, file, target);
+}
+
+fn publish(doc: const Declarations&, file: const u8[:], target: const u8[:]) -> bool {
+    let exists = stat_kind(target, false) != 0;
     var output = str("env {\n");
     let start = output.len;
     render(doc, true, .Acl, output);

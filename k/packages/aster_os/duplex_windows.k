@@ -22,6 +22,9 @@ struct Child { process: u64, thread: u64, pid: u32, tid: u32 }
 
 extern "kernel32" {
     fn GetStdHandle(name: i32) -> u64;
+    fn GetCurrentProcess() -> u64;
+    fn GetExitCodeProcess(process: u64, code: u32&) -> i32;
+    fn DuplicateHandle(source: u64, original: u64, target: u64, duplicate: u64&, access: u32, inherit: i32, flags: u32) -> i32;
     fn GetSystemDirectoryW(buffer: u8&, count: u32) -> u32;
     fn CreateNamedPipeW(name: u64, open_mode: u32, mode: u32, instances: u32, out_max: u32, in_max: u32, timeout: u32, attrs: u64) -> u64;
     fn CreateProcessW(app: u64, command: u64, process_attrs: u64, thread_attrs: u64, inherit: i32, flags: u32, envp: u64, cwd: u64, startup: u64, child: Child&) -> i32;
@@ -118,6 +121,13 @@ fn create(endpoint: Endpoint&, argv: const u8[:], directory: const u8[:], envp: 
         if stderr == INVALID { return false; }
     }
     defer filelock::CloseHandle(stderr);
+    let app: u64 = if shell { ffi::slice_ptr(application) } else { 0 };
+    return launch(endpoint, mem, stdin, stdout, stderr, app, ffi::slice_ptr(command),
+        0x08080404, ffi::slice_ptr(env), ffi::slice_ptr(work));
+}
+
+fn launch(endpoint: Endpoint&, mem: u64, stdin: u64, stdout: u64, stderr: u64, app: u64,
+          command: u64, flags: u32, environment: u64, directory: u64) -> bool {
     var needed: u64 = 0;
     InitializeProcThreadAttributeList(0, 1, 0, needed);
     if needed == 0 || needed > 65536 { return false; }
@@ -144,8 +154,7 @@ fn create(endpoint: Endpoint&, argv: const u8[:], directory: const u8[:], envp: 
     ffi::store_u32(limits + 16, 0x2000);
     if SetInformationJobObject(endpoint.group, 9, limits, 144) == 0 { return false; }
     var child = Child { process: 0, thread: 0, pid: 0, tid: 0 };
-    let app: u64 = if shell { ffi::slice_ptr(application) } else { 0 };
-    if CreateProcessW(app, ffi::slice_ptr(command), 0, 0, 1, 0x08080404, ffi::slice_ptr(env), ffi::slice_ptr(work), info, child) == 0 { return false; }
+    if CreateProcessW(app, command, 0, 0, 1, flags, environment, directory, info, child) == 0 { return false; }
     defer filelock::CloseHandle(child.thread);
     if AssignProcessToJobObject(endpoint.group, child.process) == 0 || ResumeThread(child.thread) == 0xffffffff {
         TerminateProcess(child.process, 1);
@@ -153,6 +162,72 @@ fn create(endpoint: Endpoint&, argv: const u8[:], directory: const u8[:], envp: 
         return false;
     }
     endpoint.process = child.process;
+    return true;
+}
+
+fn executable_file(path: const u8[:]) -> bool {
+    return path.len > 0 && !contains(path, 0) && file_exists(path);
+}
+
+fn copy_stream(key: i32, duplicate: u64&) -> bool {
+    let current = GetCurrentProcess();
+    let original = GetStdHandle(key);
+    return original != 0 && original != INVALID &&
+        DuplicateHandle(current, original, current, duplicate, 0, 1, 2) != 0;
+}
+
+// Inherit the console group for Ctrl+C. The job and the explicit handle
+// list are shared with the ACP process launcher.
+fn inherit(argv: const u8[:], count: i64) -> i32 {
+    let command = wide(winargv::line(argv, false, count));
+    if count <= 0 || command.len < 6 || command.len > 65534 { return -1; }
+    let application = wide(argv[..find(argv, "\0")]);
+    let mem = ffi::alloc(304);
+    if mem == 0 { return -1; }
+    defer ffi::free(mem);
+    let empty: u8[304] = [0; 304];
+    if !ffi::write_bytes(mem, empty[..]) { return -1; }
+    var stdin: u64 = 0;
+    var stdout: u64 = 0;
+    var stderr: u64 = 0;
+    if !copy_stream(-10, stdin) { return -1; }
+    defer filelock::CloseHandle(stdin);
+    if !copy_stream(-11, stdout) { return -1; }
+    defer filelock::CloseHandle(stdout);
+    if !copy_stream(-12, stderr) { return -1; }
+    defer filelock::CloseHandle(stderr);
+    var endpoint = Endpoint { .. };
+    defer close(endpoint);
+    if !launch(endpoint, mem, stdin, stdout, stderr, ffi::slice_ptr(application),
+               ffi::slice_ptr(command), 0x00080004, 0, 0) { return -1; }
+    var status: u32 = 0;
+    if WaitForSingleObject(endpoint.process, 0xffffffff) != 0 ||
+       GetExitCodeProcess(endpoint.process, status) == 0 { return -1; }
+    exit(status as! i32);
+}
+
+fn path_bytes(name: const u8[:]) -> u8[>..] {
+    var raw = wide(name);
+    raw.pop();
+    raw.pop();
+    return raw;
+}
+
+fn decode_path(bytes: const u8[:], name: u8[>..]&) -> bool {
+    if bytes.len % 2 != 0 { return false; }
+    var i = 0;
+    while i < bytes.len {
+        var cp = bytes[i] | ((bytes[i+1] as u32) << 8);
+        i += 2;
+        if cp >= 0xd800 && cp < 0xdc00 {
+            if i >= bytes.len { return false; }
+            let next = bytes[i] | ((bytes[i+1] as u32) << 8);
+            if next < 0xdc00 || next >= 0xe000 { return false; }
+            cp = 65536 + ((cp - 0xd800) << 10) + next - 0xdc00;
+            i += 2;
+        }
+        if !unicode::encode_rune(cp, name) { return false; }
+    }
     return true;
 }
 

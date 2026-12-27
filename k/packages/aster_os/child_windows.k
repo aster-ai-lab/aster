@@ -17,7 +17,6 @@ struct Accounting {
 }
 
 extern "kernel32" {
-    fn GetExitCodeProcess(process: u64, code: u32&) -> i32;
     fn TerminateJobObject(group: u64, exit_code: u32) -> i32;
     fn QueryInformationJobObject(group: u64, kind: u32, data: Accounting&, size: u32, written: u32&) -> i32;
 }
@@ -106,7 +105,7 @@ fn stop(child: const Handle&) -> bool {
 fn wait(child: const Handle&) -> i64 {
     var status: u32 = 0;
     if duplex::WaitForSingleObject(child.endpoint.process, 0) != 0 ||
-        GetExitCodeProcess(child.endpoint.process, status) == 0 || !stop(child) { return -1; }
+        duplex::GetExitCodeProcess(child.endpoint.process, status) == 0 || !stop(child) { return -1; }
     return status;
 }
 

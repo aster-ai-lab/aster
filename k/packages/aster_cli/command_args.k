@@ -78,6 +78,9 @@ fn parse(args: Args&, name: const u8[:], start: i32) -> i32 {
         let cmd = grammar::COMMANDS[args.command];
         var usage: u8[>..] = [];
         clihelp::synopsis(usage, cmd);
+        // exec owns a trailing OsString vector. Everything after the program
+        // belongs to the child, including help flags and additional "--".
+        if name == "exec" && has(args, "command") { literal = true; }
         if !literal {
             if word[..] == "--" { literal = true; continue; }
             if word[..] == "--help" || word[..] == "-h" { return clihelp::show(args.command, word[..] == "--help"); }
@@ -104,6 +107,26 @@ fn parse(args: Args&, name: const u8[:], start: i32) -> i32 {
                 return cli::argument_error(reason, usage);
             }
             var reason = str("unexpected argument '", key, "' found");
+            if flag && starts_with(key, "--") {
+                var best = -1;
+                var score = 0.7;
+                for i in cmd.first..cmd.end {
+                    let spec = grammar::option(i);
+                    if spec.long.len == 0 || spec.hidden { continue; }
+                    let current = grammar::similarity(key[2..], spec.long);
+                    if current > score { best = i; score = current; }
+                }
+                if best >= 0 {
+                    let suggestion = grammar::option(best);
+                    format(reason, "\n\n  tip: a similar argument exists: '--", suggestion.long, "'");
+                    var hint = str(cmd.path, " ", suggestion.display);
+                    for i in cmd.first..cmd.end {
+                        let spec = grammar::option(i);
+                        if spec.positional { format(hint, " ", spec.display); }
+                    }
+                    return cli::argument_error(reason, hint);
+                }
+            }
             if flag {
                 for i in cmd.first..cmd.end {
                     if grammar::option(i).positional {
@@ -122,8 +145,8 @@ fn parse(args: Args&, name: const u8[:], start: i32) -> i32 {
         for prev in args.entries {
             let other = grammar::option(prev.index);
             if conflicts(spec, other) || conflicts(other, spec) {
-                return cli::argument_error(str("the argument '", other.display, "' cannot be used with '", spec.display, "'"),
-                    str(cmd.path, " ", other.display));
+                let syntax: u8[>..] = if name == "exec" { selected(args, cmd) } else { str(cmd.path, " ", other.display) };
+                return cli::argument_error(str("the argument '", other.display, "' cannot be used with '", spec.display, "'"), syntax);
             }
         }
         let first = args.bytes.len;

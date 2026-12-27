@@ -8,6 +8,10 @@ import aster_cli.memory_key;
 import aster_cli.auth_cache;
 import aster_cli.login_flow;
 import aster_cli.command_args;
+import aster_os.winargv;
+import aster_cli.tool_version;
+import aster_cli.tool_record;
+import aster_os;
 import aster_cli.leader_command;
 import aster_os.leader_pipe;
 import aster_cli.plugin_install;
@@ -143,4 +147,43 @@ fn test_leader_pid_and_native_pipe_name() {
     assert(leaderpipe::name("c:\\中文 路径\\.aster\\leader-7a.sock")[..] == "\\\\.\\pipe\\grok-leader-3f1d5bdfb54ebfc8");
     assert(leaderpipe::name("\\\\hub\\share\\root\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-368d43b92988d894");
     assert(leaderpipe::name("\\\\?\\D:\\x\\leader.sock")[..] == "\\\\.\\pipe\\grok-leader-bd9ef30d6e689319");
+}
+
+fn test_exec_native_path_and_argument_roundtrip() {
+    let raw = "C:\\program files\\tool.exe\0\0中文\0a\\\"b\0trail\\\0\0";
+    assert(winargv::line(raw, false, 5)[..] == "\"C:\\program files\\tool.exe\" \"\" \"中文\" \"a\\\\\\\"b\" \"trail\\\\\"");
+    assert(winargv::line(raw, false, 4).len == 0 && winargv::line(raw, false).len == 0);
+    let path = "project with spaces/工具/🌏";
+    let bytes = duplex::path_bytes(path);
+    var decoded: u8[>..] = [];
+    assert(duplex::decode_path(bytes, decoded) && decoded[..] == path);
+}
+
+fn test_tool_subtraction_resolves_a_fresh_prefix_without_inheriting_bytes_from_its_base() {
+    var versions: toolversion::Candidate[>..] = [];
+    for name in ["2.78.9", "2.79.0", "3.2.1", "4.0.0-rc.1"] {
+        var row = toolversion::Candidate { prerelease: toolversion::prerelease(name), .. };
+        row.id = name;
+        versions.push(row);
+    }
+    var aliases: toolversion::Alias[>..] = [];
+    var major: u8[>..] = [];
+    assert(toolversion::effective(versions, aliases, "sub-1:latest", major));
+    assert(major[..] == "2" && toolversion::select_version(versions, major) == 1);
+    var patch: u8[>..] = [];
+    assert(toolversion::effective(versions, aliases, "sub-0.0.1:2.79.0", patch));
+    assert(patch[..] == "2.78" && toolversion::select_version(versions, patch) == 0);
+}
+
+fn test_tool_records_reject_unknown_duplicate_and_missing_fields_before_pruning() {
+    for text in ["{\"paths\":[]}", "{\"schema\":\"v1\",\"paths\":[],\"extra\":true}",
+                 "{\"schema\":\"v1\",\"paths\":[],\"paths\":[]}"] {
+        var nodes: json::Node[>..] = [];
+        var pool: u8[>..] = [];
+        let doc, issue = json::parse(text, nodes, pool);
+        assert(issue.len == 0);
+        var reason: u8[>..] = [];
+        assert(!toolrecord::fields(doc, text, "env-sources-v1.json", ["schema", "paths"], reason));
+        assert(starts_with(reason, "parse tool record failed at env-sources-v1.json: "));
+    }
 }

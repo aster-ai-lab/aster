@@ -215,3 +215,39 @@ fn write_stream(bytes: const u8[:]) -> i32 {
     }
     return 0;
 }
+
+extern fn exec_image(filename: const u8&, argv: u64) -> i32 = "execv";
+
+fn executable_file(path: const u8[:]) -> bool {
+    if path.len == 0 || contains(path, 0) || !file_exists(path) { return false; }
+    let name = str(path, "\0");
+    return filelock::can_read(name[0], 1) == 0;
+}
+
+// exec keeps the foreground process, descriptors and native argv byte strings.
+// The argument count distinguishes empty arguments from the trailing sentinel.
+fn inherit(argv: const u8[:], count: i64) -> i32 {
+    if count <= 0 || argv.len < count + 2 || argv[0] == 0 || !ends_with(argv, "\0\0") { return -1; }
+    let base = ffi::alloc((count + 1) * 8);
+    if base == 0 { return -1; }
+    defer ffi::free(base);
+    var offset = 0;
+    var n = 0;
+    for byte, i in argv {
+        if byte != 0 || i + 1 == argv.len { continue; }
+        if n == count { return -1; }
+        ffi::store_u64(base + (n as! u64) * 8, ffi::slice_ptr(argv[offset..i+1]));
+        offset = i + 1;
+        n++;
+    }
+    if n != count { return -1; }
+    ffi::store_u64(base + (n as! u64) * 8, 0);
+    return exec_image(argv[0], base);
+}
+
+fn path_bytes(name: const u8[:]) -> u8[>..] { return str(name); }
+
+fn decode_path(bytes: const u8[:], name: u8[>..]&) -> bool {
+    name.append(bytes);
+    return true;
+}
