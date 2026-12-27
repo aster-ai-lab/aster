@@ -121,6 +121,10 @@ def check(client, workspace, env, server, ktui=False):
         wait_for(b"Type a message", rendered=True)
         observed["queue"] = "queue"
         for action, aliases, title, marker in [
+            ("settings", ("settings", "preferences", "prefs"), b"Session settings", b"Mouse reporting"),
+            ("theme", ("theme", "t"), b"Color theme", b"High contrast"),
+            ("announcements", ("announcements",), b"Announcements", b"Welcome notices hidden"),
+            ("gboom", ("gboom",), b"GBOOM!", b"GBOOM!"),
             ("history", ("history",), b"Prompt history", b"Enter restore draft"),
             ("jump", ("jump",), b"Jump to turn", b"Enter jump"),
             ("find", ("find",), b"Find in conversation", b"Enter jump"),
@@ -139,6 +143,7 @@ def check(client, workspace, env, server, ktui=False):
                 wait_for(b"Type a message", rendered=True)
                 observed[name] = action
         for name, action, label, state in [
+            ("vim-mode", "vim-mode", "Vim mode", "on"),
             ("multiline", "multiline", "Multiline", "on"), ("ml", "multiline", "Multiline", "on"),
             ("compact-mode", "compact-mode", "Compact mode", "on"),
             ("timestamps", "timestamps", "Timestamps", "off"), ("timeline", "timeline", "Timeline", "on"),

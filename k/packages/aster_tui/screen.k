@@ -17,9 +17,10 @@ import .turn;
 import .overlay;
 import .panels;
 import .search;
+import .appearance;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -54,6 +55,12 @@ root struct Chat {
     plan: u8[>..] = [],
     guide_topic: u8[>..] = [],
     home: bool = false,
+    theme: Theme = .Dark,
+    settings_index: i64 = 0,
+    announcements: bool = false,
+    vim: bool = false,
+    normal: bool = false,
+    vim_index: i64 = -1,
     search: Search = Search { .. },
     match_text: u8[>..] = [],
 }
@@ -168,7 +175,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
             chat.transcript.tip_until = -1;
             redraw = true;
         }
-        let animate = chat.overlay == .Fps || (welcome && draft.text.len == 0 && chat.help == .Closed && chat.search.kind == .Off) || (fullscreen && client.active);
+        let animate = chat.overlay == .Fps || chat.help == .Burst || (welcome && draft.text.len == 0 && chat.help == .Closed && chat.search.kind == .Off) || (fullscreen && client.active);
         let tick = (now - start) * 12 / 1000000000;
         let animation = (now - start) * 30 / 1000000000;
         if redraw || (animate && tick != rendered) {
@@ -189,6 +196,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 if chat.mode != .Minimal { frame.buffer.set_style(frame.area(), ktui::style().bg(base_color())); }
                 if chat.search.kind != .Off && chat.request_id.len == 0 {
                     render_search(frame, chat.search, chat.history);
+                } else if chat.help == .Burst && chat.request_id.len == 0 {
+                    render_burst(frame, tick);
                 } else if chat.help != .Closed && chat.request_id.len == 0 {
                     render_help(frame, chat, client.available_commands, version);
                 } else if chat.session_info && chat.request_id.len == 0 {
@@ -197,6 +206,9 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 } else if welcome && frame.area().height >= 12 && frame.area().width >= 12 {
                     render_welcome(frame, location, version, acpclient::display_model(client), draft, tick,
                         chat.transcript.compact, chat.transcript.multiline);
+                    if chat.announcements && draft.text.len == 0 && frame.area().width >= 36 {
+                        frame.buffer.set_stringn(1, frame.area().y, "What's new in K   /release-notes", 34, gray(200));
+                    }
                 } else if fullscreen && frame.area().height >= 12 && frame.area().width >= 16 {
                     let suggestion = if predicted(client, draft) { client.suggestion[draft.cursor..] } else { "" };
                     let note = queue_hint(chat);
@@ -208,6 +220,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, screen: ktui::Terminal&, o
                 if chat.overlay != .Off && chat.search.kind == .Off && chat.help == .Closed && !chat.session_info && chat.request_id.len == 0 {
                     render_hud(frame, chat.hud, chat.overlay, now, chat.scroll, chat.entries.len);
                 }
+                apply_palette(frame.buffer, chat.theme);
             };
             if chat.mode == .Fullscreen && !term::write("\x1b[?2026l") { return false; }
             if !drawn { return false; }
@@ -353,8 +366,32 @@ fn exit_command(input: const u8[:]) -> bool {
     return input == "/exit" || input == "/quit";
 }
 
+fn apply_theme(chat: Chat&, index: i64) {
+    chat.theme = if index == 1 { Theme.Light } else if index == 2 { Theme.Contrast } else { Theme.Dark };
+    chat.note = if index == 1 { "Theme Light" } else if index == 2 { "Theme High contrast" } else { "Theme Dark" };
+}
+
 fn display_command(chat: Chat&, input: const u8[:]) -> bool {
-    if input == "/timestamps" {
+    if input == "/prefs" || input == "/settings" || input == "/preferences" {
+        chat.help = .Settings;
+        chat.settings_index = 0;
+    } else if input == "/theme" || input == "/t" {
+        chat.help = .Theme;
+        chat.settings_index = theme_index(chat.theme);
+    } else if input == "/gboom" {
+        chat.help = .Burst;
+    } else if input == "/announcements" {
+        chat.help = .Announcements;
+        chat.help_scroll = 0;
+    } else if input == "/announcements show" || input == "/announcements hide" {
+        chat.announcements = input == "/announcements show";
+        chat.note = if chat.announcements { "Announcements shown" } else { "Announcements hidden" };
+    } else if input == "/vim-mode" {
+        chat.vim = !chat.vim;
+        chat.normal = chat.vim;
+        chat.vim_index = -1;
+        chat.note = if chat.vim { "Vim mode on   i insert   j/k scroll" } else { "Vim mode off" };
+    } else if input == "/timestamps" {
         chat.transcript.timestamps = !chat.transcript.timestamps;
         chat.note = if chat.transcript.timestamps { "Timestamps on" } else { "Timestamps off" };
     } else if input == "/compact-mode" {
@@ -456,6 +493,14 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         let name = input[first + 1..end];
         // A second slash in the first token denotes an absolute path.
         let aligned = first == 0 && (end == input.len || is_space(input[end]));
+        if aligned && (name == "theme" || name == "t") {
+            let arg = trim(input[end..]);
+            if arg == "dark" { apply_theme(chat, 0); }
+            else if arg == "light" { apply_theme(chat, 1); }
+            else if arg == "contrast" || arg == "high-contrast" { apply_theme(chat, 2); }
+            else { chat.note = "Unknown theme. Choose dark, light or high-contrast."; }
+            return true;
+        }
         if input == "/history" || input == "/jump" || (aligned && name == "find") {
             let kind = if name == "history" { SearchKind.History } else if name == "jump" { SearchKind.Jump }
                 else { SearchKind.Find };
@@ -526,13 +571,60 @@ fn agent_command(catalog: const u8[:], name: const u8[:]) -> bool {
     return false;
 }
 
+fn on_off(enabled: bool) -> const u8[:] {
+    return if enabled { "On" } else { "Off" };
+}
+
+fn render_settings(frame: ktui::Frame&, chat: const Chat&) {
+    if chat.help == .Theme {
+        let themes: const u8[:][3] = ["Dark", "Light", "High contrast"];
+        render_options(frame, "Color theme", themes, chat.settings_index);
+        return;
+    }
+    let theme = str("Color theme       ", theme_name(theme_index(chat.theme)));
+    let multiline = str("Multiline         ", on_off(chat.transcript.multiline));
+    let compact = str("Compact mode      ", on_off(chat.transcript.compact));
+    let stamp = str("Timestamps        ", on_off(chat.transcript.timestamps));
+    let timeline = str("Timeline          ", on_off(chat.transcript.timeline));
+    let mouse = str("Mouse reporting   ", on_off(chat.mouse_reporting));
+    let vim = str("Vim mode          ", on_off(chat.vim));
+    let news = str("Announcements     ", on_off(chat.announcements));
+    let rows: const u8[:][8] = [theme[..], multiline[..], compact[..], stamp[..], timeline[..], mouse[..], vim[..], news[..]];
+    render_options(frame, "Session settings", rows, chat.settings_index);
+}
+
+fn settings_key(chat: Chat&, key: ktui::KeyEvent) {
+    let code = key.code;
+    let theme = chat.help == .Theme;
+    let last: i64 = if theme { 2 } else { 7 };
+    if code == ktui::KeyCode.Esc || (key.modifiers == ktui::CONTROL && code.is_char('c')) {
+        chat.help = .Closed;
+    } else if code == ktui::KeyCode.Up { chat.settings_index = max(0, chat.settings_index - 1); }
+    else if code == ktui::KeyCode.Down { chat.settings_index = min(last, chat.settings_index + 1); }
+    else if code == ktui::KeyCode.Home { chat.settings_index = 0; }
+    else if code == ktui::KeyCode.End { chat.settings_index = last; }
+    else if key.kind == ktui::KeyEventKind.Press && (code == ktui::KeyCode.Enter || code.is_char(' ')) {
+        if theme {
+            apply_theme(chat, chat.settings_index);
+            chat.help = .Closed;
+        } else if chat.settings_index == 0 { apply_theme(chat, (theme_index(chat.theme) + 1) % 3); }
+        else if chat.settings_index == 7 { chat.announcements = !chat.announcements; }
+        else {
+            let keys: const u8[:][6] = ["/multiline", "/compact-mode", "/timestamps", "/timeline", "/toggle-mouse-reporting", "/vim-mode"];
+            display_command(chat, keys[chat.settings_index - 1]);
+        }
+    }
+}
+
 fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: const u8[:]) {
     let area = frame.area();
     let w = area.width as i64;
     let h = area.height as i64;
     if h < 3 || w < 5 { frame.render_widget("Esc"); return; }
+    if chat.help == .Settings || chat.help == .Theme { render_settings(frame, chat); return; }
     let commands = chat.help == .Commands;
     let title = if commands { "Commands" } else if chat.help == .Queue { "Queued prompts" }
+        else if chat.help == .Announcements { "Announcements" }
         else if chat.help == .Match { "Selected message" }
         else if chat.help == .Tutorial { "Quick start" }
         else if chat.help == .Guides { "How-to guides" }
@@ -573,6 +665,14 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
         text.append("\n/history                Search and restore a prompt");
         text.append("\n/find [text]            Find a message in this chat");
         text.append("\n/jump                   Jump to a user turn");
+        text.append("\n/settings, /prefs, /preferences  Change session settings");
+        text.append("\n/theme, /t [name]       Choose a terminal palette");
+        text.append("\n/announcements [show|hide]  Control welcome notices");
+        text.append("\n/vim-mode               Toggle Vim scrollback keys");
+    } else if chat.help == .Announcements {
+        text.append(if chat.announcements { "Welcome notices shown" } else { "Welcome notices hidden" });
+        text.append("\nUse /announcements show or /announcements hide to change this session.\n\n");
+        text.append(release_text(version));
     } else if chat.help == .Match { text.append(chat.match_text[..]); }
     else if chat.help == .Tutorial { text = tutorial_text(); }
     else if chat.help == .Guides { text = guide_text(chat.guide_topic); }
@@ -951,6 +1051,50 @@ fn queue_key(chat: Chat&, draft: Editor&, key: ktui::KeyEvent) -> bool {
     return code == ktui::KeyCode.Esc;
 }
 
+fn vim_key(chat: Chat&, draft: Editor&, key: ktui::KeyEvent) -> bool {
+    let code = key.code;
+    if !chat.vim || chat.queue_mode != .Composer || draft.recall >= 0 { return false; }
+    if code == ktui::KeyCode.Esc {
+        chat.normal = true;
+        chat.note = "Vim normal   i insert   j/k scroll   h/l block   y yank";
+        return true;
+    }
+    if !chat.normal || (key.modifiers != 0 && key.modifiers != ktui::SHIFT) { return false; }
+    if code.is_char('/') && draft.text.len == 0 { chat.normal = false; return false; }
+    if code.is_char('i') || code.is_char('a') {
+        chat.normal = false;
+        if code.is_char('a') { edit_right(draft); }
+        chat.note = "Vim insert   Esc normal";
+    } else if code.is_char('j') { chat.scroll = max(0, chat.scroll - 1); }
+    else if code.is_char('k') { chat.scroll++; }
+    else if code.is_char('g') { chat.scroll = 1000000000; }
+    else if code.is_char('G') { chat.scroll = 0; }
+    else if code.is_char('h') || code.is_char('l') {
+        let step: i64 = if code.is_char('h') { -1 } else { 1 };
+        var at = if chat.vim_index < 0 { chat.entries.len - 1 } else { chat.vim_index + step };
+        while at >= 0 && at < chat.entries.len && chat.entries[at].elapsed >= 0 { at += step; }
+        if at >= 0 && at < chat.entries.len {
+            chat.vim_index = at;
+            chat.transcript.jump_to = at;
+            chat.transcript.jump_offset = 0;
+            chat.scroll = 0;
+            chat.note = "Vim normal   y yank selected block";
+        }
+    } else if code.is_char('y') || code.is_char('Y') {
+        var at = if chat.vim_index < 0 { chat.entries.len - 1 } else { chat.vim_index };
+        while at >= 0 && chat.entries[at].elapsed >= 0 { at--; }
+        if at < 0 { chat.note = "Nothing to yank"; return true; }
+        let selected = chat.entries[at];
+        let text = if code.is_char('Y') { chat.history[..] } else { chat.history[selected.start..selected.end] };
+        if text.len > 4194304 { chat.note = "Selection exceeds the paste limit"; return true; }
+        draft.killed.clear();
+        draft.killed.append(text);
+        chat.note = "Yanked   i then Ctrl+y to paste";
+    } else if code == ktui::KeyCode.PageUp || code == ktui::KeyCode.PageDown { return false; }
+    else { chat.note = "Vim normal   i insert   Esc normal   / commands"; }
+    return true;
+}
+
 fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui::KeyEvent) -> bool {
     let code = key.code;
     let ctrl = (key.modifiers & ktui::CONTROL) != 0;
@@ -986,6 +1130,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             if code == ktui::KeyCode.Esc || (ctrl && code.is_char('c')) { chat.session_info = false; }
             return true;
         }
+        if chat.help == .Settings || chat.help == .Theme { settings_key(chat, key); return true; }
         if chat.help != .Closed {
             if pressed && (code == ktui::KeyCode.Esc || (ctrl && code.is_char('c'))) { chat.help = .Closed; }
             else if pressed && code == ktui::KeyCode.Tab {
@@ -1004,6 +1149,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             return true;
         }
         if chat.home && pressed && code == ktui::KeyCode.Esc { chat.home = false; return true; }
+        if vim_key(chat, draft, key) { return true; }
         if queue_key(chat, draft, key) { return true; }
         if chat.queue_mode == .Composer && browse_prompt(chat, draft, key) { return true; }
     }

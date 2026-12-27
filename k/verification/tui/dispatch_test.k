@@ -644,3 +644,45 @@ fn test_find_matches_replies_and_jump_selects_only_user_turns() {
     assert(tui::handle_key(chat, client, draft, esc) && chat.search.kind == .Off);
     assert(draft.text.len == 0 && !client.active && chat.prompts.len == 2);
 }
+
+fn test_settings_picker_changes_rendering_only_and_theme_arguments_are_exact() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    var draft = tui::Editor { .. };
+    let down = ktui::KeyEvent { code: ktui::KeyCode.Down, .. };
+    let enter = ktui::KeyEvent { code: ktui::KeyCode.Enter, .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::submit(chat, client, "/preferences") && chat.help == .Settings);
+    assert(tui::handle_key(chat, client, draft, down));
+    assert(tui::handle_key(chat, client, draft, enter) && chat.transcript.multiline);
+    assert(tui::handle_key(chat, client, draft, esc) && chat.help == .Closed);
+    assert(tui::submit(chat, client, "/theme light") && chat.theme == .Light);
+    assert(tui::submit(chat, client, "/t invalid") && chat.theme == .Light && chat.note.len > 0);
+    assert(tui::submit(chat, client, "/theme") && chat.help == .Theme);
+    assert(tui::handle_key(chat, client, draft, down) && chat.theme == .Light);
+    assert(tui::handle_key(chat, client, draft, enter) && chat.theme == .Contrast && chat.help == .Closed);
+    assert(tui::submit(chat, client, "/t dark") && chat.theme == .Dark);
+    assert(tui::submit(chat, client, "/announcements show") && chat.announcements);
+    assert(tui::submit(chat, client, "/announcements hide") && !chat.announcements);
+    assert(!client.active && chat.entries.len == 0 && chat.history.len == 0);
+}
+
+fn test_vim_navigation_preserves_typing_and_permission_keys() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    var draft = tui::Editor { .. };
+    let k = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'k' }, .. };
+    let i = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'i' }, .. };
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::submit(chat, client, "/vim-mode") && chat.vim && chat.normal);
+    assert(tui::handle_key(chat, client, draft, k) && chat.scroll == 1 && draft.text.len == 0);
+    assert(tui::handle_key(chat, client, draft, i) && !chat.normal);
+    assert(tui::handle_key(chat, client, draft, k) && draft.text[..] == "k");
+    assert(tui::handle_key(chat, client, draft, esc) && chat.normal && draft.text[..] == "k");
+    chat.request_id = str("approval");
+    chat.choice = 2;
+    assert(tui::handle_key(chat, client, draft, k) && chat.choice == 1 && chat.scroll == 1);
+    chat.request_id.clear();
+    assert(tui::submit(chat, client, "/vim-mode") && !chat.vim && !chat.normal);
+    assert(!client.active && draft.text[..] == "k");
+}

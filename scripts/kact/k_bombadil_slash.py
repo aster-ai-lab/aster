@@ -32,6 +32,10 @@ REGISTRY = ROOT / "docs/evidence/code/2026-12-26-pure-k-aster-tui/registry.json"
 BASE = ROOT / "target/k-bombadil-pure"
 DIAGNOSTICS = ("doctor", "terminal-check", "terminal-info", "terminal-setup")
 PAGES = {
+    **dict.fromkeys(("settings", "preferences", "prefs"), ("Session settings", "Mouse reporting", "Enter apply")),
+    **dict.fromkeys(("theme", "t"), ("Color theme", "Dark", "Light", "High contrast", "Enter apply")),
+    "announcements": ("Announcements", "Welcome notices hidden", "/announcements show", "Interactive K terminal"),
+    "gboom": ("GBOOM!",),
     "history": ("Prompt history", "No matching messages.", "Enter restore draft"),
     "find": ("Find in conversation", "No matching messages.", "Enter jump"),
     "jump": ("Jump to turn", "No matching messages.", "Enter jump"),
@@ -44,6 +48,7 @@ PAGES = {
 HOME = ("home", "welcome")
 PANELS = (*DIAGNOSTICS, "queue", *PAGES)
 SWITCHES = {
+    "vim-mode": ("Vim mode on", "Vim mode off"),
     "ml": ("Multiline on", "Multiline off"), "multiline": ("Multiline on", "Multiline off"),
     "compact-mode": ("Compact mode on", "Compact mode off"), "timeline": ("Timeline on", "Timeline off"),
     "timestamps": ("Timestamps off", "Timestamps on"),

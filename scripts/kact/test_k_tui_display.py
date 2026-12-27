@@ -101,6 +101,42 @@ class Display(unittest.TestCase):
         self.view.observe("\x1b", prompts[-1], "Add a follow-up")
         self.finish(*prompts)
 
+    def test_settings_change_session_and_theme_changes_terminal_colors(self):
+        self.command("prefs", "Session settings", "Multiline         Off")
+        self.view.observe("\x1b[B", "› Multiline")
+        self.view.observe("\r", "Multiline         On")
+        self.view.observe("\x1b", "Shift+Enter: send")
+        self.command("ml", "Multiline off")
+        self.command("theme", "Color theme", "› Dark")
+        self.view.observe("\x1b[B", "› Light")
+        self.view.observe("\x1b", "Type a message")
+        self.command("settings", "Color theme       Dark")
+        self.view.observe("\x1b", "Type a message")
+        self.command("announcements show", "Announcements shown")
+        self.command("home", "What's new in K", "/release-notes")
+        self.command("announcements hide", "Announcements hidden")
+        self.assertNotIn("What's new in K", self.command("home", "Type a message"))
+        self.command("t no-such-theme", "Unknown theme.")
+        self.view.observe("/theme light", "/theme light")
+        light = self.term.turn(b"\r", b"48;2;249;249;245", b"Theme Light", b"\x1b[?2026l")
+        self.assertIn(b"38;2;16;22;30", light)
+        self.term.turn(b"/t dark\r", b"48;2;17;17;18", b"Theme Dark", b"\x1b[?2026l")
+        self.finish()
+
+    def test_vim_scrollback_and_yank(self):
+        text = "save this question"
+        self.view.observe(text, text)
+        self.view.observe("\r", CHUNKS[0], "Add a follow-up")
+        self.command("vim-mode", "Vim mode on")
+        self.view.observe("h", "y yank selected block")
+        self.view.observe("y", "Yanked")
+        self.view.observe("i", "Vim insert")
+        pasted = self.view.observe("\x19", "Enter:send", CHUNKS[0])
+        self.assertGreaterEqual(pasted.count(CHUNKS[0]), 2)
+        self.view.observe("\x03", "Add a follow-up")
+        self.command("vim-mode", "Vim mode off")
+        self.finish(text)
+
     def test_layout_changes_preserve_turn(self):
         text = "time-stamped message"
         self.view.observe(text, text)
