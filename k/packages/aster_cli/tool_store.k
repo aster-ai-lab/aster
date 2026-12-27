@@ -362,11 +362,33 @@ root struct Index {
     found: bool = false,
 }
 
-fn cache(root: const u8[:], spec: const u8[:], index: Index&, render: bool = false) -> bool {
+// Provider labels (including Node lts/*) are selectors, never filenames.
+fn label(name: const u8[:]) -> bool {
+    return name.len <= 255 && !contains(name, ':') && envcommand::version(name, 0);
+}
+
+fn sort_listing(index: Index&) -> bool {
+    sort(index.releases[..]) { a, b => toolversion::order(a.id, b.id) < 0 }
+    for i in 1..index.releases.len {
+        if index.releases[i-1].id[..] == index.releases[i].id[..] { return false; }
+    }
+    sort(index.aliases[..]) { a, b => compare(a.key, b.key) < 0 }
+    for i in 1..index.aliases.len {
+        if index.aliases[i-1].key[..] == index.aliases[i].key[..] { return false; }
+    }
+    return true;
+}
+
+fn cache_file(root: const u8[:], spec: const u8[:]) -> u8[>..] {
     var sha: u8[>..] = [];
     crypto::sha256_hex(spec, sha);
     let folder = config::join_path(root, "cache/versions");
-    let file = config::join_path(folder, str(sha[..], ".json"));
+    return config::join_path(folder, str(sha[..], ".json"));
+}
+
+fn cache(root: const u8[:], spec: const u8[:], index: Index&, render: bool = false) -> bool {
+    let file = cache_file(root, spec);
+    let folder = path::dir(file);
     if stat_kind(file, false) == 0 { return true; }
     if stat_kind(folder, false) != 2 || stat_kind(config::join_path(root, "cache"), false) != 2 { return false; }
     var raw: u8[>..] = [];
@@ -378,13 +400,15 @@ fn cache(root: const u8[:], spec: const u8[:], index: Index&, render: bool = fal
     let items = json::member(data, "versions");
     let labels = json::member(data, "aliases");
     if issue.len > 0 || !toolrecord::fields(doc, raw, file, ["schema", "spec", "listing"], index.reason) ||
+        !toolrecord::fields(data, raw, file, ["versions", "aliases"], index.reason) ||
        value::text(doc, "schema") != "aster.use.tool-acquire.versions.v1" ||
        value::text(doc, "spec") != spec || !value::is_array(items) || !value::is_object(labels) { return false; }
     guard items else { return false; }
     json::each(items) { item =>
         let id = value::text(item, "version");
         let pre, valid = json::as_bool(json::member(item, "prerelease"));
-        if !valid || !valid_version(id) || index.releases.len >= 10000 { return false; }
+        if !valid || !label(id) || index.releases.len >= 10000 ||
+           !toolrecord::fields(item, raw, file, ["version", "prerelease"], index.reason) { return false; }
         var next = toolversion::Candidate { prerelease: pre, .. };
         next.id = id;
         index.releases.push(next);
@@ -393,12 +417,13 @@ fn cache(root: const u8[:], spec: const u8[:], index: Index&, render: bool = fal
     json::each(labels) { label =>
         let target, valid = json::as_string(label);
         var next = toolversion::Alias { .. };
-        if !valid || !valid_version(label.key) || target.len > next.target.cap ||
+        if !valid || !toolstore::label(label.key) || target.len > next.target.cap ||
            !envcommand::version(target, 0) || index.aliases.len >= 10000 { return false; }
         next.key = label.key;
         next.target = target;
         index.aliases.push(next);
     }
+    if !sort_listing(index) { return false; }
     index.found = true;
     return !render || cmdout::pretty(index.listing, data);
 }

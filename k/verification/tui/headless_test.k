@@ -17,6 +17,8 @@ import aster_cli.update_command;
 import aster_cli.update_install;
 import aster_core.config_paths;
 import aster_cli.use_catalog;
+import aster_cli.tool_metadata;
+import aster_cli.tool_store;
 import aster_os.active_paths;
 import aster_os;
 import aster_cli.leader_command;
@@ -252,4 +254,34 @@ fn test_use_manifest_bounds_include_only_compatible_hosts() {
     for bad in ["0.4", "0.3.5", "<0.3.4", ">0.3.4", "0.*.1", "", ">="] {
         assert(!usecatalog::supports("0.3.4", bad));
     }
+}
+
+fn test_provider_listings_preserve_aliases_and_reject_partial_cache_replacement() {
+    var root: u8[>..] = [];
+    assert(os::create_temp_dir("aster-versions-", root));
+    defer { os::remove_dir_all(root); }
+    var index = toolstore::Index { .. };
+    var more = false;
+    let releases = """[{"version":"v22.3.1","lts":"Jod"},{"version":"v20.8.0","lts":"Iron"},{"version":"v22.1.0","lts":"Jod"}]""";
+    assert(toolmeta::parse(index, "core", releases, more) && !more);
+    assert(toolmeta::publish(root, "core:node", index));
+    var cached = toolstore::Index { .. };
+    assert(toolstore::cache(root, "core:node", cached) && cached.found && cached.releases.len == 3);
+    assert(cached.aliases.len == 6 && cached.releases[0].id[..] == "20.8.0");
+    var selected: u8[>..] = [];
+    assert(toolversion::effective(cached.releases, cached.aliases, "lts/*", selected));
+    assert(selected[..] == "22" && toolversion::select_version(cached.releases, selected) == 2);
+    assert(toolmeta::append(index, "22.1.0", false));
+    assert(!toolmeta::publish(root, "core:node", index));
+    var after = toolstore::Index { .. };
+    assert(toolstore::cache(root, "core:node", after) && after.releases.len == 3);
+    var npm = toolstore::Index { .. };
+    assert(toolmeta::parse(npm, "npm", """{"versions":{"2.0.0-rc.1":{},"1.9.1":{}},"dist-tags":{"latest":"1.9.1"}}""", more));
+    assert(toolstore::sort_listing(npm) && npm.releases[1].prerelease && npm.aliases[0].target[..] == "1.9.1");
+    assert(toolmeta::endpoint("npm", "@org/item", 1)[..] == "https://registry.npmjs.org/@org%2fitem");
+    var git = toolstore::Index { .. };
+    assert(toolmeta::parse(git, "github", """[{"draft":true},{"tag_name":"v1.0","prerelease":false},{"tag_name":"next","prerelease":true}]""", more));
+    assert(git.releases.len == 2 && git.releases[0].id[..] == "1.0" && git.releases[1].prerelease);
+    assert(!toolmeta::parse(git, "github", """[{"draft":1}]""", more));
+    assert(!toolmeta::parse(git, "github", """[{"tag_name":"../bad"}]""", more));
 }

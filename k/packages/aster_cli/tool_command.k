@@ -13,6 +13,7 @@ import .env_command;
 import .env_runtime;
 import .env_sources;
 import .tool_store;
+import .tool_metadata;
 import .tool_shims;
 import .tool_lock;
 import .options;
@@ -38,7 +39,11 @@ fn run(start: i32, identity: const u8[:]) -> i32 {
     if action == "prune" { return toolprune::run(ctx, args, machine); }
     if action == "uninstall" { return toolremove::run(ctx, args, machine); }
     if action == "lock" { return toollock::capture(ctx.store, ctx.project, identity, doc, machine); }
-    if action == "ls-remote" && ctx.offline { return toolstore::remote(ctx.store, cmdargs::get(args, "tool"), machine); }
+    if action == "ls-remote" {
+        let name = cmdargs::get(args, "tool");
+        if !ctx.offline && !toolmeta::refresh(ctx.store, name) { return 1; }
+        return toolstore::remote(ctx.store, name, machine);
+    }
     if action == "ls" {
         let lock = envsources::lock(ctx.store);
         if lock == 0 { return 1; }

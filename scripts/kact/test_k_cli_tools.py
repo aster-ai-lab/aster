@@ -18,6 +18,18 @@ class Queries(ToolHome):
         write(cache, cache.read_text().replace("astral-sh/uv", "other/project"))
         self.cli(*args, "--json", status=1)
 
+    def test_provider_labels_are_not_installation_paths(self):
+        cache = self.cache(["20.1.0", "20.8.0"], "core:node", **{"lts": "20", "lts/*": "lts", "lts/iron": "20"})
+        args = ("tool", "ls-remote", "node", "--offline")
+        self.assertEqual(self.cli(*args), b"20.1.0\n20.8.0\n")
+        self.assertEqual(json.loads(self.cli(*args, "--json"))["aliases"]["lts/*"], "lts")
+        for bad in ["../a", "lts/%2e%2e/x", "a:b", "/else", "bad name"]:
+            write(cache, json.dumps(json.loads(cache.read_bytes()) | {
+                "listing": {"aliases": {bad: "20"}, "versions": []}}))
+            self.cli(*args, status=1)
+        self.cache(["1", "1"])
+        self.cli("tool", "ls-remote", "uv", "--offline", status=1)
+
     def test_current_pointer_and_receipt_must_agree(self):
         self.assertEqual(json.loads(self.cli("tool", "ls", "--json")), [])
         self.install("1.2.3")
