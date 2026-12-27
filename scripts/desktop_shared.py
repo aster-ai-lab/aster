@@ -73,7 +73,9 @@ def sync_sources(sync):
         if (path.anchor or ".." in path.parts or path.as_posix() != entry
                 or not entry.startswith(("crates/", "apps/web/src/", "apps/desktop/src-tauri/src/"))
                 or entry.startswith(("apps/web/src/api/bindings/", "apps/web/src/i18n/"))
-                or path.suffix not in {".rs", ".ts", ".tsx"}):
+                or (path.suffix not in {".rs", ".ts", ".tsx"}
+                    and not (entry.startswith(("crates/aster-agent-acp/k/", "crates/aster-core/k/"))
+                             and path.suffix in {".k", ".lock", ".table"}))):
             raise SystemExit(f"Invalid shared source path {entry}")
         source, target = DESKTOP / path, WORK / path
         if (source.resolve() != source or target.resolve() != target or not source.is_file()

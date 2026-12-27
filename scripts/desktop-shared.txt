@@ -54,6 +54,12 @@ apps/web/src/state/officeContext.test.ts
 apps/web/src/state/officeContext.ts
 apps/web/src/state/taskMode.test.ts
 apps/web/src/state/toast.test.ts
+crates/aster-agent-acp/k/approval.k
+crates/aster-agent-acp/k/approval.lock
+crates/aster-agent-acp/k/approval.table
+crates/aster-agent-acp/k/emit.k
+crates/aster-agent-acp/src/approval.rs
+crates/aster-agent-acp/src/approval_tests.rs
 crates/aster-agent-acp/src/interaction.rs
 crates/aster-agent-acp/src/mapping.rs
 crates/aster-agent-acp/src/prefix_fork.rs
@@ -64,6 +70,10 @@ crates/aster-agent-api/tests/provider_error.rs
 crates/aster-agent-claude/src/history.rs
 crates/aster-agent-codex/src/catalog.rs
 crates/aster-agent-codex/src/live.rs
+crates/aster-core/k/emit.k
+crates/aster-core/k/session.k
+crates/aster-core/k/session.lock
+crates/aster-core/k/session.table
 crates/aster-core/src/fork_tests.rs
 crates/aster-core/src/history/corpus.rs
 crates/aster-core/src/history/native.rs
