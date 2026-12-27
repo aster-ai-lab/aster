@@ -58,18 +58,15 @@ impl Tool for EditTool {
                 },
                 "dry_run": {
                     "type": "boolean",
-                    "default": false,
-                    "description": "Preview only."
+                    "default": false
                 },
                 "max_replacements": {
                     "type": "integer",
-                    "minimum": 1,
-                    "description": "Max allowed."
+                    "minimum": 1
                 },
                 "expected_replacements": {
                     "type": "integer",
-                    "minimum": 1,
-                    "description": "Exact required."
+                    "minimum": 1
                 }
             },
             "required": ["file_path"],

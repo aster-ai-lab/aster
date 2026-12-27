@@ -58,15 +58,13 @@ impl Tool for DownloadTool {
                 "connections": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": MAX_CONNECTIONS,
-                    "description": "Range connections."
+                    "maximum": MAX_CONNECTIONS
                 },
                 "max_bytes": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": ABSOLUTE_MAX_BYTES,
-                    "default": DEFAULT_MAX_BYTES,
-                    "description": "Max bytes."
+                    "default": DEFAULT_MAX_BYTES
                 },
                 "timeout": {
                     "type": "integer",
@@ -77,8 +75,7 @@ impl Tool for DownloadTool {
                 },
                 "expected_sha256": {
                     "type": "string",
-                    "pattern": "^[A-Fa-f0-9]{64}$",
-                    "description": "64-hex SHA-256."
+                    "pattern": "^[A-Fa-f0-9]{64}$"
                 }
             },
             "required": ["url"],

@@ -109,6 +109,10 @@ fn node_stamp(path: const u8[:], expected: i64, modified: i64, values: u64[6]&) 
     return true;
 }
 
+fn mtime_nanos(stamp: const u64[6]&) -> u64 {
+    return stamp[3];
+}
+
 // Immutable-view handles never own an advisory lock. The caller holds
 // the collection lock and still compares every byte on every lookup.
 extern fn source_read(file: i32, dst: u8&, size: i64, offset: i64) -> i64 = "pread";

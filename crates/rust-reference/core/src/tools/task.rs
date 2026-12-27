@@ -56,7 +56,7 @@ const MAX_TASK_SOURCE_CANDIDATES: usize = MAX_TASK_SOURCE_ANCHORS * 4;
 const MAX_TASK_SOURCE_TOOL_BYTES: usize = 64;
 const MAX_TASK_SOURCE_VALUE_BYTES: usize = 4 * 1024;
 const MAX_PARALLEL_TASK_SOURCE_ANCHORS: usize = MAX_TASK_SOURCE_ANCHORS;
-const TASK_TOOL_DESCRIPTION: &str = "Delegate >=1 concurrent child tasks using {\"tasks\": [{\"agent\": \"...\", \"description\": \"...\", \"prompt\": \"...\"}]}; background=true needs 1 item. Fails if any child fails unless allow_partial_failure=true. Custom agents: agent_dirs, .aster/agents, .claude/agents.";
+const TASK_TOOL_DESCRIPTION: &str = "Delegate concurrent tasks. All must succeed unless allow_partial_failure=true. Custom agents in agent_dirs, .aster/agents, .claude/agents.";
 
 /// Context inheritance mode for a delegated `Task` child run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2418,7 +2418,7 @@ pub(super) fn task_item_params_schema_for_agents(
                 "type": "string",
                 "enum": ["isolated", "prefix_fork"],
                 "default": "isolated",
-                "description": "isolated (default) or prefix_fork (inherit parent compiled prefix for KV-cache reuse)."
+                "description": "prefix_fork reuses the parent KV cache."
             }),
         ),
     ]);

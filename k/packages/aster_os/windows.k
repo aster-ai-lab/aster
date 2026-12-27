@@ -100,6 +100,10 @@ fn node_stamp(path: const u8[:], expected: i64, modified: i64, values: u64[6]&) 
     return values[1] != 0;
 }
 
+fn mtime_nanos(stamp: const u64[6]&) -> u64 {
+    return (stamp[2] % 10000000) * 100;
+}
+
 // Use the bounded reopen path so a cached reader cannot obstruct replacement.
 fn pin_source(path: const u8[:]) -> u64 { return 0; }
 fn close_source(pin: u64) {}

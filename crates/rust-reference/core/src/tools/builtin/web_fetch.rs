@@ -41,8 +41,7 @@ impl Tool for WebFetchTool {
             "additionalProperties": false,
             "properties": {
                 "url": {
-                    "type": "string",
-                    "description": "http(s) URL."
+                    "type": "string"
                 },
                 "format": {
                     "type": "string",
@@ -68,13 +67,12 @@ impl Tool for WebFetchTool {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_CONTENT_CHARS,
-                    "default": DEFAULT_MAX_CHARS,
-                    "description": "Max chars."
+                    "default": DEFAULT_MAX_CHARS
                 },
                 "intent": {
                     "type": "string",
                     "maxLength": crate::tools::intent_filter::MAX_INTENT_BYTES,
-                    "description": "Pass a short keyword query whenever fetched content may exceed 4KB (docs, API refs, logs) to return BM25-ranked sections directly while retaining full text as an artifact."
+                    "description": "For output over 4KB, give BM25 keywords. Full output stays in an artifact."
                 }
             },
             "required": ["url"],

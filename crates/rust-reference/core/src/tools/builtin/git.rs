@@ -94,7 +94,7 @@ impl Tool for GitTool {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_GIT_PAGE_LIMIT,
-                    "description": "Page size (default 10 log, 50 list)."
+                    "description": "Default 10 log, 50 list."
                 },
                 "cursor": {
                     "type": "string"
@@ -102,7 +102,7 @@ impl Tool for GitTool {
                 "byte_offset": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "Diff byte offset."
+                    "description": "Diff only."
                 },
                 "max_bytes": {
                     "type": "integer",
@@ -119,13 +119,12 @@ impl Tool for GitTool {
                     "default": false
                 },
                 "remote_name": {
-                    "type": "string",
-                    "description": "Remote filter."
+                    "type": "string"
                 },
                 "new_branch": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Worktree branch."
+                    "description": "Worktree only."
                 },
                 "base": {
                     "type": "string",

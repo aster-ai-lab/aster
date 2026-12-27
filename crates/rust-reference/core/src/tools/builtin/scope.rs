@@ -111,7 +111,7 @@ impl Tool for ScopeOpenTool {
     }
 
     fn description(&self) -> &str {
-        "Open a nested subtask scope to isolate noisy exploration or edits. Close it with scope_close or advance with scope_next so finished trial-and-error folds cleanly without disturbing the cached prompt prefix."
+        "Isolate a subtask. Fold with scope_close or advance with scope_next to preserve the cached prefix."
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -123,7 +123,7 @@ impl Tool for ScopeOpenTool {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": MAX_SUMMARY_CHARS,
-                    "description": "Short description of the subtask goal."
+                    "description": "Short goal."
                 }
             },
             "required": ["summary"]
@@ -205,7 +205,7 @@ impl Tool for ScopeCloseTool {
     }
 
     fn description(&self) -> &str {
-        "Close the active subtask scope and fold its intermediate turns into a compact verified summary. Automatically attaches kernel-observed file changes, effect digest, and failed receipts."
+        "Fold the scope with verified findings, observed edits, effect digest and failed receipts."
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -217,7 +217,7 @@ impl Tool for ScopeCloseTool {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": MAX_MEMORY_CHARS,
-                    "description": "Concise verified takeaway to retain after folding this scope."
+                    "description": "Verified takeaway."
                 }
             },
             "required": ["memory"]
@@ -319,7 +319,7 @@ impl Tool for ScopeNextTool {
     }
 
     fn description(&self) -> &str {
-        "Atomically close the active subtask scope (folding it with kernel facts) and open a sibling scope at the same depth."
+        "Atomically fold with kernel facts and open a sibling."
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -331,13 +331,13 @@ impl Tool for ScopeNextTool {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": MAX_MEMORY_CHARS,
-                    "description": "Concise verified takeaway for the closing scope."
+                    "description": "Verified takeaway."
                 },
                 "summary": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": MAX_SUMMARY_CHARS,
-                    "description": "Short goal for the new sibling scope."
+                    "description": "Sibling goal."
                 }
             },
             "required": ["memory", "summary"]

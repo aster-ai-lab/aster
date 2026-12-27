@@ -22,7 +22,7 @@ impl Tool for UpdatePlanTool {
     }
 
     fn description(&self) -> &str {
-        "Replace task checklist for multi-step execution (3–8 steps, one in_progress; skip for read-only Q&A, explanations, or 1–2 step tasks). Advance steps as you go and mark all steps terminal before your final answer."
+        "Track 3–8 steps, one in_progress. Skip read-only Q&A, explanations and shorter tasks. Update as you go. Mark all terminal before replying."
     }
 
     fn parameters(&self) -> serde_json::Value {

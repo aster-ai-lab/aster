@@ -992,7 +992,7 @@ impl Tool for BashTool {
                     "type": "string",
                     "enum": ["use_default", "require_escalated", "request_network_grant"],
                     "default": "use_default",
-                    "description": "use_default (sandbox), require_escalated (host retry after sandbox denial), or request_network_grant."
+                    "description": "Use require_escalated for host retry after sandbox denial."
                 },
                 "justification": {
                     "type": "string",
@@ -1015,7 +1015,7 @@ impl Tool for BashTool {
                 "intent": {
                     "type": "string",
                     "maxLength": crate::tools::intent_filter::MAX_INTENT_BYTES,
-                    "description": "Pass a short keyword query whenever command output may exceed 4KB (logs, builds, tests, dumps) to return BM25-ranked matches directly while retaining full output as an artifact."
+                    "description": "For output over 4KB, give BM25 keywords. Full output stays in an artifact."
                 }
             },
             "required": ["command"],

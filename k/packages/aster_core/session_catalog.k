@@ -27,6 +27,7 @@ struct Query {
 struct Row {
     component: u8[..128] = "",
     updated: i64 = 0,
+    nanos: u64 = 0,
     offset: i64 = 0,
     length: i64 = 0,
     kind: i64 = 0,
@@ -235,6 +236,12 @@ fn inspect(scan: Scan&, dir: const u8[:], query: const Query&, legacy: bool, row
     var summary = Summary { .. };
     let file = config::join_path(dir, str(row.component[..], ".jsonl"));
     if !read(scan, file, MAX_LOG, data, row.updated) || !projection(summary, data) { return false; }
+    // The wire timestamp is second-granular. Continue must still pick the
+    // latest write when several sessions changed during that second.
+    var stamp: u64[6] = [0; 6];
+    if filelock::node_stamp(file, data.len, row.updated, stamp) {
+        row.nanos = filelock::mtime_nanos(stamp);
+    }
     var label: u8[>..] = [];
     if !legacy { title(scan, dir, label); }
     if label.len == 0 {
@@ -322,7 +329,10 @@ fn gather(scan: Scan&, root: const u8[:], query: const Query&) -> bool {
 fn list(root: const u8[:], workspace: const u8[:], query: const Query&, result: u8[>..]&) -> bool {
     var scan = Scan { .. };
     if query.build && !gather(scan, root, query) { return false; }
-    sort(scan.rows[..]) { a, b => a.updated > b.updated || (a.updated == b.updated && compare(a.component, b.component) < 0) }
+    sort(scan.rows[..]) { a, b =>
+        a.updated > b.updated || (a.updated == b.updated &&
+            (a.nanos > b.nanos || (a.nanos == b.nanos && compare(a.component, b.component) < 0)))
+    }
     var page = 0;
     var returned = 0;
     var unclassified = 0;
