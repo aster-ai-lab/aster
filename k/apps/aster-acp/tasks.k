@@ -5,6 +5,7 @@ import json;
 import aster_core;
 import .protocol;
 import .repeats;
+import .workflow_runs;
 
 fn stop_job(server: Server&, index: i64, uid: const u8[:], extraction: bool) -> bool {
     let s: Session& = server.sessions[index];
@@ -79,7 +80,7 @@ fn start_child(server: Server&, cat: const config::Catalog&, event: const agent:
     server.running++;
 }
 
-fn child_event(server: Server&, event: const agent::Event&, configured: const u8[:]) {
+fn child_event(server: Server&, event: const agent::Event&, cat: const config::Catalog&) {
     let s: Session& = server.sessions[event.owner];
     var index = -1;
     for slot, i in s.family.children { if event.key == slot.uid[..] { index = i; break; } }
@@ -95,7 +96,8 @@ fn child_event(server: Server&, event: const agent::Event&, configured: const u8
     repeat_finished(server, event);
     if taskhost::finish(s.family, index, event) {
         if server.unattended { agent::accumulate(s.usage, event.usage); }
-        else { background_usage(s, configured, event.usage); }
+        else { background_usage(s, cat.sessions_dir, event.usage); }
     }
     server.running--;
+    workflow_finished(server, cat, event);
 }

@@ -945,10 +945,10 @@ fn session_request(client: const acpclient::Client&, name: const u8[:], arg: con
     action = .None;
     if !client.paired || !client.aster || !client.interactive || client.session.len == 0 { return str(""); }
     let catalog = client.available_commands[..];
-    if name == "loop" && advertised(catalog, name) {
+    if (name == "loop" || name == "workflow") && advertised(catalog, name) {
         if arg.len > 4096 { return str(""); }
         for c in arg { if c < 32 || c == 127 { return str(""); } }
-        return if arg.len == 0 { str("/loop") } else { str("/loop ", arg) };
+        return if arg.len == 0 { str("/", name) } else { str("/", name, " ", arg) };
     }
     if name == "dream" || name == "flush" {
         if arg.len == 0 && advertised(catalog, name) { return str("/", name); }
@@ -1261,7 +1261,8 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         }
     } else if value::text(packet, "method") == "_aster/session_notification" {
         let update = json::member(params, "update");
-        if value::text(update, "sessionUpdate") == "loop_result" && client.paired && client.aster &&
+        let topic = value::text(update, "sessionUpdate");
+        if (topic == "loop_result" || topic == "workflow_result") && client.paired && client.aster &&
            value::text(params, "sessionId") == client.session[..] && value::flag(json::member(params, "_meta"), "subagentBackground") {
             let at = chat.history.len;
             format(chat.history, "\n", value::text(update, "id"), " ", value::text(update, "status"),

@@ -542,7 +542,7 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
     if event.kind == agent::TASK_START { start_child(server, cat, event); return; }
     if event.kind == agent::TASK_CONTROL { control_child(server, event); return; }
     if event.kind == agent::TASK_FINISHED || event.kind == agent::CHILD_PROGRESS || event.kind == agent::CHILD_TOOL {
-        child_event(server, event, cat.sessions_dir);
+        child_event(server, event, cat);
         return;
     }
     let s: Session& = server.sessions[event.owner];

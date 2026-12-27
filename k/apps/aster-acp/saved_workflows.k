@@ -82,9 +82,10 @@ fn workflow_info(raw: const u8[:], info: WorkflowInfo&) -> bool {
     return true;
 }
 
-fn saved_workflows(run: const agent::Run&, rows: ResourceList&, seen: u8[>..]&) {
+fn saved_workflows(run: const agent::Run&, rows: ResourceList&, seen: u8[>..]&, wanted: const u8[:],
+                    script: u8[>..]&) -> i64 {
     var enabled: u8[>..] = [];
-    if env("GROK_WORKFLOWS", enabled) && enabled[..] == "0" { return; }
+    if env("GROK_WORKFLOWS", enabled) && enabled[..] == "0" { return -1; }
     let home = config::home();
     var remaining = 8388608;
     for index in 2 {
@@ -97,14 +98,20 @@ fn saved_workflows(run: const agent::Run&, rows: ResourceList&, seen: u8[>..]&) 
             var raw: u8[>..] = [];
             if !catalog_file(run, base, relative, raw) { continue; }
             remaining -= raw.len;
-            if remaining < 0 { rows.truncated = true; return; }
+            if remaining < 0 { rows.truncated = true; return -1; }
             var info = WorkflowInfo { .. };
             if !workflow_info(raw, info) { continue; }
             let key = str("\n", info.name[..], "\n");
             if find(seen, key) >= 0 { continue; }
+            if wanted.len > 0 {
+                if wanted != info.name[..] { continue; }
+                script.append(raw[..]);
+                return info.begin;
+            }
             seen.append(key[..]);
             resource_row(rows, info.name, str(if index == 0 { "project  " } else { "user  ~/" }, relative[..],
                 "  ", info.description[..], "  ", info.usage[..]));
         }
     }
+    return -1;
 }

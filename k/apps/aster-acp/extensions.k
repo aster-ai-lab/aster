@@ -2,6 +2,7 @@ import std;
 import os;
 import .tasks;
 import .repeats;
+import .workflow_runs;
 import aster_core.recurring;
 import json;
 import aster_core;
@@ -47,6 +48,13 @@ fn delete_session(server: Server&, id: const u8[:], params: json::Node?, sid: co
             slot--;
             if server.repeats[slot].owner == index { recurring::erase(server.repeats, slot); }
         }
+        var pos = server.workflows.len;
+        while pos > 0 {
+            pos--;
+            if server.workflows[pos].owner != index { continue; }
+            if pos + 1 < server.workflows.len { server.workflows[pos] = server.workflows[server.workflows.len-1]; }
+            server.workflows.pop();
+        }
         server.sessions[index].id.clear();
         var at = server.receipts.len;
         while at > 0 {
@@ -86,6 +94,10 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
         var out: u8[>..] = [];
         if memory_command(s, cat, arg, out) { reply_local(s, id, out); }
         else { invalid(id, out); }
+    }
+    else if command == "/workflow" && s.session_workflows {
+        let answer = workflow_request(server, cat, index, arg);
+        reply_local(s, id, answer);
     }
     else if command == "/loop" && s.session_loops {
         let answer = repeat_request(server, index, arg);

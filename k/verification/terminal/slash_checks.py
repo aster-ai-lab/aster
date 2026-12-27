@@ -266,6 +266,7 @@ def check(client, workspace, env, server, ktui=False):
             ("usage", "usage", b"0 prompt, 0 completion, 0 total"),
             ("memory", "memory", b"Stored memories: 0"),
             ("cost", "usage", b"0 prompt, 0 completion, 0 total"),
+            ("workflow", "workflow", b"Manage a run with pause"),
             ("loop", "loop", b"No scheduled loops."),
             ("tasks", "tasks", b"No background tasks."),
             ("mem", "memory", b"Stored memories: 0"),
@@ -285,6 +286,8 @@ def check(client, workspace, env, server, ktui=False):
             os.write(master, b"\r")
             response_to = command if name == "loop" else b"/" + name.encode()
             reply = wait_for(marker, rendered=True, response_to=response_to)
+            if name == "workflow" and b"No workflow runs in this session." not in reply:
+                raise AssertionError("Unexpected workflow state")
             if name == "history" and (b"Tokens:" not in reply or b"Session:" not in reply):
                 raise AssertionError("Incomplete ACP session statistics")
             observed[name] = action

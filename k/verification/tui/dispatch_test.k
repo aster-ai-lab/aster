@@ -8,6 +8,9 @@ import aster_cli.preferences;
 import aster_cli.permission_mode;
 import aster_core.definitions;
 import aster_core.recurring;
+import aster_core.workflow;
+import aster_core.capability;
+import json;
 
 fn test_draft_precedes_interrupt_and_escape_is_only_a_reminder() {
     var chat = tui::Chat { .. };
@@ -1284,4 +1287,31 @@ fn test_loop_requires_a_paired_capability_and_asks_for_the_interval() {
     assert(!client.active && draft.text[..] == "/loop check the build every " && draft.cursor == draft.text.len);
     client.available_commands.clear();
     assert(tui::session_request(client, "loop", "1h read", action).len == 0);
+}
+
+fn test_workflow_validates_all_actions_before_first_call_and_binds_results_as_data() {
+    var run = workflow::Run { .. };
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let args, err = json::parse("""{"target":"alpha","agent_budget":3}""", nodes, strings);
+    assert(err.len == 0 && workflow::options(run, args, "--agent-budget 2", config::Control { .. }));
+    let raw = """phase("Inspect"); let result = agent("Check " + args.target); agent("Summarize " + result.output);""";
+    assert(workflow::program(run, raw, 0, args));
+    assert(run.count == 2 && run.budget == 2 && run.steps[0].kind == .Phase);
+    var out: u8[>..] = [];
+    assert(workflow::expression(run, out) && out[..] == "Inspect" && workflow::commit(run, out));
+    out.clear();
+    assert(workflow::expression(run, out) && out[..] == "Check alpha");
+    assert(workflow::commit(run, "x; agent(\"unexpected\")"));
+    out.clear();
+    assert(workflow::expression(run, out) && out[..] == "Summarize x; agent(\"unexpected\")");
+    for bad in ["agent(\"x\"); launch();", "agent(args.missing)", "agent(next.output);", "agent(\"a\") agent(\"b\")",
+                "agent(\"a\", #{ capability_mode: \"unrestricted\" });", "let a = \"x\"; let a = agent(\"y\");"] {
+        var other = workflow::Run { .. };
+        assert(!workflow::program(other, bad, 0, args));
+    }
+    for flag in ["--agent-budget 0", "--agent-budget 257", "--effort bogus", "--effort", "--other", "--agent-budget 1 --agent-budget 2"] {
+        var invalid = workflow::Run { .. };
+        assert(!workflow::options(invalid, args, flag, config::Control { .. }));
+    }
 }

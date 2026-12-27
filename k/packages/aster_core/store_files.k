@@ -1,6 +1,8 @@
 namespace store;
 import std;
 import os;
+import path;
+import uuid;
 import aster_os;
 import .config_paths;
 
@@ -42,4 +44,19 @@ fn product_home() -> u8[>..] {
     if home.len > 0 { root.append(config::join_path(home, ".aster")); }
     else { root.append(".aster"); }
     return root;
+}
+
+// Publish without replacing a file that appeared after the preview.
+fn publish_new(file: const u8[:], data: const u8[:]) -> bool {
+    let folder = path::dir(file);
+    let directory = if folder.len == 0 { "." } else { folder };
+    let handle = filelock::pin_directory(directory);
+    if handle == 0 { return false; }
+    defer filelock::release(handle);
+    var key: u8[>..] = [];
+    uuid::format(uuid::v4(), key);
+    let temporary = config::join_path(directory, str(".aster-create-", key[..]));
+    if !write_private(temporary, data) { return false; }
+    defer { if filelock::matches_directory(handle, directory) { delete_file(temporary); } }
+    return sync_file(temporary) && filelock::matches_directory(handle, directory) && filelock::publish_once(temporary, file);
 }

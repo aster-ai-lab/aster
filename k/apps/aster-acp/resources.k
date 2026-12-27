@@ -46,6 +46,19 @@ fn hook_phase(phase: i64) -> const u8[:] {
     return "Unknown event";
 }
 
+fn resource_run(server: const Server&, cat: const config::Catalog&, index: i64) -> agent::Run {
+    let s = server.sessions[index];
+    let selected = cat.models[s.model];
+    return agent::Run {
+        owner: index, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace, root: s.state,
+        directory: s.directory, model: selected, provider: cat.providers[selected.provider],
+        role: s.role, mode: s.mode, cancel: s.cancel, replies: s.replies,
+        plugins: server.plugins, surfaces: server.surfaces[..],
+        skill_dirs: cat.skill_dirs[..], local_skills: cat.local_skills[..], denies: s.denies, allows: s.allows,
+        governance: copy(server.governance),
+    };
+}
+
 fn resources(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], params: json::Node?) {
     let topic = value::text(params, "topic");
     if index < 0 || !value::fields(params, " schema sessionId topic ") ||
@@ -58,15 +71,7 @@ fn resources(server: Server&, cat: const config::Catalog&, index: i64, id: const
        !plugin::unchanged(server.plugins) || (server.plugins.handle != 0 && !plugin::workspace_ok(server.plugins, s.workspace)) {
         invalid(id, "Session resources unavailable"); return;
     }
-    let selected = cat.models[s.model];
-    let run = agent::Run {
-        owner: index, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace, root: s.state,
-        directory: s.directory, model: selected, provider: cat.providers[selected.provider],
-        role: s.role, mode: s.mode, cancel: s.cancel, replies: s.replies,
-        plugins: server.plugins, surfaces: server.surfaces[..],
-        skill_dirs: cat.skill_dirs[..], local_skills: cat.local_skills[..], denies: s.denies, allows: s.allows,
-        governance: copy(server.governance),
-    };
+    let run = resource_run(server, cat, index);
     var rows = ResourceList { .. };
     if topic == "plugins" {
         if !installed_plugins(run, rows) { invalid(id, "Publication unavailable"); return; }
@@ -79,7 +84,10 @@ fn resources(server: Server&, cat: const config::Catalog&, index: i64, id: const
         configured_hooks(run, rows);
     } else {
         var seen = str("\n", skills::SELF_AWARENESS, "\n");
-        if topic == "workflows" { saved_workflows(run, rows, seen); }
+        if topic == "workflows" {
+            var unused: u8[>..] = [];
+            saved_workflows(run, rows, seen, "", unused);
+        }
         var registry = skills::Registry { .. };
         skills::discover(run, registry);
         for item in registry.entries {

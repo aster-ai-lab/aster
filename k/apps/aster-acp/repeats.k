@@ -1,10 +1,7 @@
 // The ACP owner thread holds the schedules. Closing the connection discards
 // them, and uses the ordinary task cancellation path for in-flight children.
 import std;
-import json;
-import sync;
-import channel;
-import crypto;
+import .isolated;
 import text.unicode;
 import aster_core;
 import aster_core.recurring;
@@ -70,31 +67,10 @@ fn repeat_update(s: const Session&, number: i64, status: const u8[:], text: cons
 
 fn start_repeat(server: Server&, cat: const config::Catalog&, index: i64) -> bool {
     let job = server.repeats[index];
-    let s: Session& = server.sessions[job.owner];
-    if !s.session_loops || s.id.len == 0 || job.model < 0 || job.model >= cat.models.len ||
-       permissions::restricted(s.denies, "task") || permissions::matches(s.denies, "task", true) { return false; }
-    let selected = cat.models[job.model];
-    let token = sync::cancel_token_new();
-    defer sync::cancel_token_release(token);
-    var run = agent::Run { owner: job.owner, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace,
-        root: s.state, directory: s.directory, model: selected, provider: cat.providers[selected.provider],
-        role: "", mode: 1, cancel: token, replies: channel::ByteChannel { id: 0 }, english_ui: server.english_ui,
-        effort: job.effort, denies: s.denies, allows: s.allows, governance: copy(server.governance), .. };
-    let task = str("{\"agent\":\"explore\",\"background\":true,\"description\":\"loop-", job.number,
-        "\",\"prompt\":", value::quoted(job.prompt)[..], "}");
-    var digest: u8[>..] = [];
-    crypto::sha256_hex(task, digest);
-    let mailbox = channel::open_bytes(1);
-    defer channel::release(mailbox);
-    let event = agent::Event { kind: agent::TASK_START, owner: job.owner, token: sync::cancel_token_none(), data: task[..],
-        metadata: digest[..], mailbox: mailbox, .. };
-    var spawn: u8[>..] = [];
-    // A user cancelling a foreground turn must not cancel a separate loop.
-    if !taskhost::start(s.family, -1, run, event, spawn) { return false; }
-    server.repeats[index].child = s.family.children[s.family.children.len-1].uid;
-    taskview::observe(server.task_views, s.id, spawn);
-    update(s, spawn, "", true, false, true);
-    server.running++;
+    var task: u8[..128] = "";
+    if !server.sessions[job.owner].session_loops || !isolated_task(server, cat, job.owner, job.model,
+       job.effort, str("loop-", job.number), job.prompt, task) { return false; }
+    server.repeats[index].child = task;
     return true;
 }
 

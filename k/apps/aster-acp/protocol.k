@@ -8,6 +8,7 @@ import channel;
 import sync;
 import aster_core;
 import aster_core.recurring;
+import aster_core.workflow;
 import .connections;
 
 const VERSION = "9.5.1";
@@ -35,6 +36,7 @@ struct Session {
     wiki_root: u8[..4096] = "",
     role: u8[..4096] = "",
     session_loops: bool = false,
+    session_workflows: bool = false,
     use_definitions: bool = false,
     source_review: bool = false,
     model: i64 = -1,
@@ -119,6 +121,7 @@ root struct Server {
     starts: Launch[>..] = [],
     trace: u8[..4096] = "",
     governance: governance::Rules = governance::Rules { .. },
+    workflows: workflow::Run[>..] = [],
     repeats: recurring::Job[>..] = [],
     repeat_serial: i64 = 0,
     worker_definitions: workers::Registration[>..] = [],
@@ -412,7 +415,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     let role = value::text(host, "role");
     if role.len > s.role.cap { invalid(id, "Host role is too long"); return; }
     s.role.append(role);
-    for field in ["sessionLoops", "userDefinitions", "workspaceMemorySearch", "workspaceWikiSearch", "sourceReview", "officeTools", "userBrowserPane", "scheduledTaskDraft"] {
+    for field in ["sessionLoops", "sessionWorkflows", "userDefinitions", "workspaceMemorySearch", "workspaceWikiSearch", "sourceReview", "officeTools", "userBrowserPane", "scheduledTaskDraft"] {
         let _, ok = json::as_bool(json::member(host, field));
         if json::member(host, field) && !ok { invalid(id, "Host capability flags must be boolean"); return; }
     }
@@ -427,6 +430,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     s.source_review = value::flag(host, "sourceReview");
     let interactive = !s.source_review && !server.unattended && server.terminal_markdown && session_kind != "headless";
     s.use_definitions = interactive && value::flag(host, "userDefinitions");
+    s.session_workflows = interactive && value::flag(host, "sessionWorkflows");
     s.session_loops = interactive && value::flag(host, "sessionLoops");
     s.host.computer = policy::desktop_capability(server.computer, server.per_turn, false, !server.unattended, s.source_review);
     s.documents = server.documents || value::flag(meta, "asterStudioDocuments");
@@ -608,7 +612,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         notify("_aster/session/scope_tree/update", str("{\"sessionId\":", value::quoted(s.id)[..], ",\"scopeTree\":", initial_scopes[..], "}"));
     }
     if load && server.terminal_markdown { title_update(s, titles::read(s.directory)); }
-    update(s, str("{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":", commands::session(s.session_loops)[..], "}"));
+    update(s, str("{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":", commands::session(s.session_loops, s.session_workflows)[..], "}"));
     notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
     notify("_aster/session_notification", str("{\"sessionId\":\"", s.id[..], "\",\"update\":{\"sessionUpdate\":\"model_info\",\"sessionTotalTokens\":", s.usage.input + s.usage.output, "},\"_meta\":{}}"));
 }

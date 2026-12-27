@@ -66,6 +66,7 @@ QUERIES = {"history": "Messages:", "mcps": "No MCP servers connected.",
            "flush": "No pending memory writes.", "dream": "No pending memory observations to consolidate.",
            "remember": "Saved workspace memory.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
+           "workflow": "No workflow runs in this session.",
            "loop": "No scheduled loops.", "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
 BRANCHES = ("fork", "rewind", "undo")
 RESOURCES = {
