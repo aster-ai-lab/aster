@@ -68,7 +68,7 @@ class Commands(unittest.TestCase):
     def test_unknown_permission_modes_do_not_silently_become_normal(self):
         for name in ("acceptedits", "dontask", "unsupported"):
             self.cli("--permission-mode", name, expected=2)
-        self.cli("--trust-folder", expected=2)
+        self.cli("--trust", "--trust-folder", expected=2)
 
     def test_shell_completion_uses_real_command_paths(self):
         prefixes = {"bash": b"_aster()", "zsh": b"#compdef aster", "fish": b"complete -c aster",

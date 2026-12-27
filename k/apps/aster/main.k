@@ -19,6 +19,7 @@ import aster_cli.use_command;
 import aster_cli.memory_command;
 import aster_cli.login_flow;
 import aster_cli.user_guide;
+import aster_cli.folder_trust;
 import aster_core.store_files;
 import aster_cli.sessions;
 import aster_cli.resume;
@@ -88,14 +89,18 @@ fn main() {
         } else { print("aster ", VERSION); }
         return;
     }
+    if options.directory.len == 0 && !cwd(options.directory) {
+        write_stderr("Error: Cannot determine working directory\n");
+        exit(1);
+    }
+    if options.trust && !foldertrust::grant(options.directory) {
+        write_stderr("Error: --trust: cannot persist trust for this folder\n");
+        exit(1);
+    }
     if !options.single && (!is_tty(0) || !is_tty(1)) {
         let selected = if options.model.len > 0 { options.model[..] } else { "selected at interactive startup" };
         print("Aster ", VERSION, "\nmodel: ", selected, "\nInteractive TUI requires terminal input and output.");
         return;
-    }
-    if options.directory.len == 0 && !cwd(options.directory) {
-        write_stderr("Error: Cannot determine working directory\n");
-        exit(1);
     }
     if !resume::resolve(options.resume, options.directory, !options.single) { exit(1); }
     if options.single { exit(cli::headless(options, BUILD_ID)); }

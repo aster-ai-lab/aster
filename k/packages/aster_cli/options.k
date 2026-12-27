@@ -19,6 +19,7 @@ root struct Options {
     resume: u8[>..] = [],
     continue_last: bool = false,
     plan: bool = false,
+    trust: bool = false,
     yolo: bool = false,
     permission_mode: u8[..32] = "",
     no_alt_screen: bool = false,
@@ -142,6 +143,11 @@ fn parse(options: Options&) -> i32 {
         if token[..] == "--no-leader" {
             if no_leader { return conflict(token, token); }
             no_leader = true;
+            continue;
+        }
+        if token[..] == "--trust" || token[..] == "--trust-folder" {
+            if options.trust { return conflict("--trust", "--trust"); }
+            options.trust = true;
             continue;
         }
         if token[..] == "--yolo" {
