@@ -34,6 +34,21 @@ fn exchange(method: const u8[:], endpoint: const u8[:], body: const u8[:], data:
     var base: u8[>..] = [];
     var deployment = false;
     if !prepare(req, base, deployment) || req.headers.len == 0 || base.len + endpoint.len > req.url.cap { return 0; }
+    return deliver(req, base, method, endpoint, body, data);
+}
+
+// Multi-step operations pin the account observed during the policy check.
+fn authenticated(base: const u8[:], headers: const u8[:], method: const u8[:], endpoint: const u8[:],
+                 body: const u8[:], data: u8[>..]&) -> i32 {
+    var req = http::Request { timeout_ms: 5000, connect_timeout_ms: 5000, max_response_bytes: 1048576, .. };
+    if headers.len == 0 || base.len + endpoint.len > req.url.cap || !host_transport::route(req, base) { return 0; }
+    req.headers.append(headers);
+    defer secure_zero(req.headers[..]);
+    return deliver(req, base, method, endpoint, body, data);
+}
+
+fn deliver(req: http::Request&, base: const u8[:], method: const u8[:], endpoint: const u8[:],
+           body: const u8[:], data: u8[>..]&) -> i32 {
     req.method.clear();
     req.method.append(method);
     req.url.append(base[..]);

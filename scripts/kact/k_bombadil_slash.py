@@ -45,6 +45,7 @@ PAGES = {
     **dict.fromkeys(("view-plan", "show-plan", "plan-view"), ("Current plan", "No plan for this session.")),
     **dict.fromkeys(("agents", "config-agents"), ("Agent definitions", "Active  general", "/agents create", "Tab agents/personas")),
     "personas": ("Task personas", "No custom personas.", "/personas create", "Tab agents/personas"),
+    "share": ("Share conversation", "No messages to share yet."),
     "login": ("Aster sign-in", "Open a browser", "Use a device code"),
     "logout": ("Sign out of Aster", "Remove the cached session", "y sign out"),
     "privacy": ("Settings   Privacy", "Coding data, retention, and training", "Sign in to manage this setting"),

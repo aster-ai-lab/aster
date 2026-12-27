@@ -36,13 +36,14 @@ import .roles;
 import .feedback_form;
 import .privacy_panel;
 import .login_panel;
+import aster_cli.local_commands;
 import aster_cli.login_flow;
 import aster_cli.privacy;
 import aster_cli.feedback;
 import aster_core.config_paths;
 
 enum QueueMode { Composer, Selected, Editing }
-enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy, Login }
+enum HelpPage { Closed, Commands, Shortcuts, Doctor, Queue, Tutorial, Guides, Release, Context, Plan, Match, Settings, Theme, Announcements, Burst, Transcript, Confirm, Operation, Rewind, Providers, ImportClaude, Init, Roles, RoleConfirm, WorkflowRuns, Feedback, Privacy, Login, Share }
 
 root struct Chat {
     transcript: Transcript = Transcript { .. },
@@ -97,6 +98,7 @@ root struct Chat {
     login: LoginPanel = LoginPanel { .. },
     retention: privacy::Preference = privacy::Preference { .. },
     operation_text: u8[>..] = [],
+    share_revision: u8[>..] = [],
     config_revision: u8[>..] = [],
     config_addition: u8[>..] = [],
     context_report: u8[>..] = [],
@@ -704,6 +706,17 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.help_scroll = 0;
             return true;
         }
+        if input == "/share" {
+            if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
+               !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
+                chat.note = "Sharing requires an idle paired session";
+                return true;
+            }
+            chat.operation_text = localcmd::preview(client.session, chat.workspace, chat.share_revision);
+            chat.help_scroll = 0;
+            chat.help = .Share;
+            return true;
+        }
         if input == "/init" {
             if client.active || client.operation.id != 0 || client.change_id != 0 || chat.queued.len != 0 ||
                !client.paired || !client.aster || !client.interactive || client.session.len == 0 {
@@ -1088,6 +1101,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             if chat.definition.persona { "Task personas" } else { "Agent definitions" }
         }
         else if chat.help == .WorkflowRuns { "Workflow Runs" }
+        else if chat.help == .Share { "Share conversation" }
         else if chat.help == .Init { "Preview AGENTS.md" }
         else if chat.help == .Providers { "Providers and models" }
         else if chat.help == .ImportClaude { "Import Claude settings" }
@@ -1115,7 +1129,7 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             text.append(menu.data[action.description..action.end]);
         }
     } else if chat.help == .Operation || chat.help == .Confirm || chat.help == .WorkflowRuns || chat.help == .Rewind ||
-              chat.help == .Providers || chat.help == .ImportClaude || chat.help == .Init ||
+              chat.help == .Providers || chat.help == .ImportClaude || chat.help == .Init || chat.help == .Share ||
               chat.help == .Roles || chat.help == .RoleConfirm {
         text.append(chat.operation_text[..]);
     } else if chat.help == .Transcript {
@@ -1168,6 +1182,9 @@ fn render_help(frame: ktui::Frame&, chat: Chat&, catalog: const u8[:], version: 
             else { "↑↓ choose   p pause   r resume   x stop   Esc close" }
         }
         else if chat.help == .Roles { "Esc close   Tab agents/personas   r reload   ↑↓ scroll" }
+        else if chat.help == .Share {
+            if chat.share_revision.len > 0 { "Esc close   y upload and share   ↑↓ scroll" } else { "Esc close   ↑↓ scroll" }
+        }
         else if chat.help == .Init { "y create AGENTS.md   Esc cancel   ↑↓ scroll" }
         else if chat.help == .Rewind { "↑↓ choose turn   Enter branch   Esc cancel" }
         else if chat.help == .Operation && acpclient::topic(chat.operation).len > 0 {
@@ -1791,6 +1808,18 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
                     chat.resume_id = str(client.session[..]);
                     chat.done = true;
                 } else { chat.note = persist_definition(chat.workspace, chat.definition); }
+                return true;
+            }
+            if code == ktui::KeyCode.Tab { return true; }
+            if code.is_char('n') { chat.help = .Closed; return true; }
+        }
+        if chat.help == .Share && pressed {
+            if key.modifiers == 0 && code.is_char('y') && chat.share_revision.len > 0 {
+                var link: u8[>..] = [];
+                let error = localcmd::publish(client.session, chat.workspace, chat.share_revision, link);
+                chat.share_revision.clear();
+                chat.operation_text = if error.len > 0 { str(error) } else { str("Share link\n", link[..]) };
+                chat.help_scroll = 0;
                 return true;
             }
             if code == ktui::KeyCode.Tab { return true; }

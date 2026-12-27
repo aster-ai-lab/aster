@@ -5,6 +5,7 @@ import aster_cli;
 import aster_cli.command_help;
 import aster_cli.completions;
 import aster_cli.auth_cache;
+import aster_cli.local_commands;
 import aster_cli.login_flow;
 import aster_cli.user_guide;
 import aster_core.store_files;
@@ -30,6 +31,7 @@ fn main() {
     if options.build_id { print(BUILD_ID); return; }
     match options.command {
         Login => { exit(signin::run(options.start)); },
+        Share => { exit(localcmd::share(options.start)); },
         Logout => { exit(account::logout(options.start)); },
         Completions => { exit(completion::run(options.start)); },
         Sessions => { exit(sessions::run(options.start)); },

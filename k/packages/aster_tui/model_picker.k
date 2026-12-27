@@ -133,6 +133,7 @@ fn command_choices(menu: PickerMenu&, catalog: const u8[:], filter: const u8[:])
     command(menu, filter, "config-agents", "agents", "Manage agent definitions and the default role");
     command(menu, filter, "personas", "", "Manage task personas");
     command(menu, filter, "init", "", "Preview a project AGENTS.md");
+    command(menu, filter, "share", "", "Review and share this conversation");
     command(menu, filter, "login", "", "Sign in or switch accounts");
     command(menu, filter, "logout", "", "Sign out and return to the sign-in screen");
     command(menu, filter, "privacy", "", "Manage coding data retention and training");
