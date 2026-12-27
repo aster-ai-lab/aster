@@ -32,14 +32,18 @@ def check(client, workspace, env, server, ktui=False):
     pending = bytearray()
     consumed = bytearray()
 
-    def wait_for(marker, *, rendered=False, response_to=None):
+    def wait_for(marker, *, rendered=False, response_to=None, caption=None, absent=()):
         end = time.monotonic() + 15
         while True:
             if rendered and pending:
                 screen = observer(consumed + pending)
                 # KTUI may move the cursor past spaces already on screen.
                 # Only accept a complete reply following this particular prompt.
-                if marker in screen and (response_to is None or (
+                # Animated frames and model discovery can arrive between the
+                # keypress and its reply. Check a single complete visible state.
+                ready = caption is None or any(caption in line and b"Default model:" not in line
+                                               for line in screen.splitlines())
+                if ready and marker in screen and not any(m in screen for m in absent) and (response_to is None or (
                         b"Add a follow-up" in screen and 0 <= screen.rfind(response_to) < screen.rfind(marker))):
                     stop = len(pending)
                     break
@@ -127,6 +131,16 @@ def check(client, workspace, env, server, ktui=False):
         os.write(master, b"\x1b")
         wait_for(b"Type a message", rendered=True)
         observed["queue"] = "queue"
+        preview = workspace / "preview-混排.txt"
+        preview.write_text("first\tline 🙂\n" + "α" * 2048 + "\nAFTER-BOUND\n", encoding="utf-8", newline="\n")
+        os.write(master, b"@preview-")
+        frame = wait_for(("❯ " + preview.name).encode(), rendered=True)
+        if "1 first  line 🙂".encode() not in frame or "2 αα".encode() not in frame or b"AFTER-BOUND" in frame:
+            raise AssertionError("Incomplete or unbounded file preview")
+        os.write(master, b"\t")
+        wait_for(("@" + preview.name).encode(), rendered=True)
+        os.write(master, b"\x03")
+        wait_for(b"Type a message", rendered=True)
         os.write(master, b"/edit-prompt\r")
         wait_for(b"saved draft", rendered=True)
         os.write(master, b"\x03")
@@ -163,9 +177,7 @@ def check(client, workspace, env, server, ktui=False):
             ("theme", ("theme", "t"), b"Color theme", b"High contrast"),
             ("announcements", ("announcements",), b"Announcements", b"Welcome notices hidden"),
             ("gboom", ("gboom",), b"GBOOM!", b"GBOOM!"),
-            ("history", ("history",), b"Prompt history", b"Enter restore draft"),
             ("jump", ("jump",), b"Jump to turn", b"Enter jump"),
-            ("find", ("find",), b"Find in conversation", b"Enter jump"),
             ("tutorial", ("tutorial", "tour", "onboarding"), b"Quick start", b"Review changes"),
             ("docs", ("docs", "howto", "guides"), b"How-to guides", b"/docs sessions"),
             ("release-notes", ("release-notes", "changelog"), b"Release notes", b"Interactive K terminal"),
@@ -197,6 +209,36 @@ def check(client, workspace, env, server, ktui=False):
                 if label == "Debug overlay" and (b"Scroll 0  blocks 0" in screen) != (expected == "on"):
                     raise AssertionError("Unexpected debug state for /" + name)
             observed[name] = action
+        for command, expected in [
+            ("auto", "Auto"), ("auto", "Normal"), ("plan", "Plan"),
+            ("yolo", "YOLO"), ("yolo", "Normal"),
+        ]:
+            os.write(master, f"/{command}\r".encode())
+            page = wait_for(f"Switched to mode: {expected}".encode(), rendered=True)
+            if expected != "Normal" and not any(
+                    b"mock/gpt" in line and expected.encode() in line for line in page.splitlines()):
+                raise AssertionError("Mode banner and model footer disagree")
+            observed[command] = command
+        config = Path(env["ASTER_CONFIG"])
+        for name, args, expected, model, effort in [
+            ("model", "mock/alt low", "mock/alt (low)", "mock/alt", "low"),
+            ("effort", "high", "mock/alt (high)", "mock/alt", "high"),
+            ("m", "mock/gpt default", "mock/gpt", "mock/gpt", "default"),
+        ]:
+            command = f"/{name} {args}".encode()
+            os.write(master, b"\x1b[200~" + command + b"\x1b[201~")
+            wait_for(command, rendered=True)
+            os.write(master, b"\r")
+            wait_for(f"✓ Default model: {model}".encode(), rendered=True, caption=expected.encode())
+            saved = config.read_text(encoding="utf-8")
+            if f'default_model = "{model}"' not in saved or f'reasoning_effort = "{effort}"' not in saved:
+                raise AssertionError("Selected model and effort did not survive in ACL")
+            observed[name] = "model" if name == "m" else name
+        before = config.read_bytes()
+        os.write(master, b"/model mock/unavailable\r")
+        wait_for(b"Couldn't switch model", rendered=True)
+        if config.read_bytes() != before or sessions() != {sid}:
+            raise AssertionError("Rejected model changed persistent state")
         # Read distinct fresh output after each draft. The aliases must also
         # produce an ACP response, without sending a prompt to a model.
         for name, action, marker in [
@@ -205,6 +247,7 @@ def check(client, workspace, env, server, ktui=False):
             ("cost", "usage", b"0 prompt, 0 completion, 0 total"),
             ("tasks", "tasks", b"No background tasks."),
             ("mem", "memory", b"Stored memories: 0"),
+            ("history", "history", b"Messages:"),
             ("flush", "flush", b"No pending memory writes."),
             ("dream", "dream", b"No pending memory observations to consolidate."),
             ("remember", "remember", b"Saved workspace memory."),
@@ -216,7 +259,9 @@ def check(client, workspace, env, server, ktui=False):
             os.write(master, command)
             wait_for(command, rendered=True)
             os.write(master, b"\r")
-            wait_for(marker, rendered=True, response_to=b"/" + name.encode())
+            reply = wait_for(marker, rendered=True, response_to=b"/" + name.encode())
+            if name == "history" and (b"Tokens:" not in reply or b"Session:" not in reply):
+                raise AssertionError("Incomplete ACP session statistics")
             observed[name] = action
         for name in ("copy", "export"):
             output = workspace / (name + " result.md")
@@ -239,6 +284,23 @@ def check(client, workspace, env, server, ktui=False):
             if sessions() != {sid}:
                 raise AssertionError("Lost session on /" + name)
             observed[name] = "home"
+        os.write(master, b"\x12")
+        prompts = wait_for(b"Enter restore draft", rendered=True)
+        if b"Prompt history" not in prompts or b"/mcps" not in prompts:
+            raise AssertionError("Prompt history lost a previous command")
+        os.write(master, b"\x1b")
+        wait_for(b"Add a follow-up", rendered=True)
+        os.write(master, b"/find Stored memories\r")
+        results = wait_for(b"search: Stored memories", rendered=True)
+        if b"2/2" not in results or b"Stored memories: 0" not in results:
+            raise AssertionError("Missing repeated transcript matches")
+        os.write(master, b"\x1b[B")
+        wait_for(b"1/2", rendered=True)
+        os.write(master, b"[")
+        wait_for(b"bad pattern", rendered=True)
+        os.write(master, b"\x1b")
+        wait_for(b"Add a follow-up", rendered=True, absent=(b"search:", b"bad pattern"))
+        observed["find"] = "find"
         for name in ("delete", "reconcile"):
             os.write(master, b"/" + name.encode() + b"\r")
             page = wait_for(b"y confirm", rendered=True)
@@ -320,6 +382,11 @@ if __name__ == "__main__":
         model.requests = []
         work = Path(tmp).resolve()
         environment = test_environment(work, model.server_port)
+        acl = Path(environment["ASTER_CONFIG"])
+        source = acl.read_text(encoding="utf-8")
+        acl.write_text(source.replace('  models "gpt" {',
+                                      '  models "alt" { reasoning_control = { mode = "effort", levels = ["low", "high"] } }\n'
+                                      '  models "gpt" {'), encoding="utf-8", newline="\n")
         environment.update(TERM="xterm-256color", LANG="en_US.UTF-8")
         threading.Thread(target=model.serve_forever, daemon=True).start()
         try:

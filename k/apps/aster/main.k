@@ -61,5 +61,5 @@ fn main() {
     if !resume::resolve(options.resume, options.directory, !options.single) { exit(1); }
     if options.single { exit(cli::headless(options, BUILD_ID)); }
     exit(tui::run(options.directory, options.model, options.effort, options.prompt, BUILD_ID,
-        options.resume, options.continue_last, options.no_alt_screen, options.minimal, VERSION));
+        options.resume, options.continue_last, options.no_alt_screen, options.minimal, VERSION, cli::launch_mode(options)));
 }

@@ -33,6 +33,8 @@ struct Transcript {
     stop_x: i64 = -1,
     stop_y: i64 = -1,
     tip_until: i64 = 0,
+    match_start: i64 = -1,
+    match_end: i64 = -1,
 }
 
 fn start_turn(view: Transcript&) {
@@ -244,6 +246,7 @@ fn render_transcript(buf: ktui::Buffer&, view: Transcript&, entries: const TurnB
     var total = 0;
     // Measure from the newest item back, stopping once the viewport is full.
     var first = entries.len;
+    var highlight = -1;
     let target = view.jump_to;
     view.jump_to = -1;
     while first > 0 && (total < height + scroll || (target >= 0 && first > target)) {
@@ -258,7 +261,16 @@ fn render_transcript(buf: ktui::Buffer&, view: Transcript&, entries: const TurnB
         if !view.compact && offsets.len > 0 { total++; }
         total += rows + 2 * inset;
         offsets.push(total);
-        if first == target {
+        if first == target && view.match_start >= 0 {
+            let line = line_start(history, view.match_start);
+            let before = history[item.start..max(item.start, line)];
+            let head = history[max(item.start, line)..view.match_start];
+            let width = right - left - gutter;
+            let lines_before = if before.len == 0 { 0 }
+                else { ktui::paragraph(before[..before.len-1]).with_wrap().line_count(width) };
+            highlight = inset + lines_before + max(0, ktui::paragraph(head).with_wrap().line_count(width) - 1);
+            scroll = max(0, total - highlight - height / 2 - 1);
+        } else if first == target {
             let before = history[item.start..item.start + min(view.jump_offset, item.end - item.start)];
             let skipped = if before.len == 0 { 0 }
                 else { max(0, ktui::paragraph(before).with_wrap().line_count(right - left - gutter) - 1) };
@@ -297,6 +309,12 @@ fn render_transcript(buf: ktui::Buffer&, view: Transcript&, entries: const TurnB
         let text = ktui::styled_text(ktui::raw_text(history[item.start..item.end]), color);
         let pane = ktui::paragraph_from_text(text).with_wrap().with_scroll(0, min(65535, visible - text_y));
         ktui::render_paragraph(buf, ktui::rect(left, visible, right - left - gutter, lines), pane);
+        if i == target && view.match_start >= 0 && y + highlight >= top && y + highlight < end {
+            let line = max(item.start, line_start(history, view.match_start));
+            let x = left + ktui::string_width(history[line..view.match_start]) % (right - left - gutter);
+            let n = min(ktui::string_width(history[view.match_start..view.match_end]), right - gutter - x);
+            buf.set_style(ktui::rect(x, y + highlight, n, 1), gray(30).bg(ktui::Color.Yellow));
+        }
         if gutter > 0 && text_y >= top {
             buf.set_string(right - item.stamp.len, text_y, item.stamp, gray(108));
         }

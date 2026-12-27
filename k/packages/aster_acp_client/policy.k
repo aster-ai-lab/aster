@@ -80,3 +80,22 @@ fn multiline_input(keys: i64, text_after_enter: bool, crlf: bool) -> bool
 {
     return crlf || (keys >= 3 && text_after_enter);
 }
+
+// Each bit belongs to its own mode. A pin that denies bypass cannot be
+// relaxed by enabling auto approval.
+fn mode_allowed(mode: i64, auto_enabled: bool, bypass_enabled: bool) -> bool
+    ensures recognized: !result || (mode >= 0 && mode <= 3)
+    ensures normal_or_plan: (mode != 0 && mode != 1) || result
+    ensures auto_pin: mode != 2 || result == auto_enabled
+    ensures bypass_pin: mode != 3 || result == bypass_enabled
+{
+    return mode == 0 || mode == 1 || (mode == 2 && auto_enabled) || (mode == 3 && bypass_enabled);
+}
+
+fn setting_reply(pending: i64, issued: i64, received: i64) -> bool
+    ensures issued_control: !result || (pending > 0 && pending <= issued)
+    ensures exact_control: !result || received == pending
+    ensures consume_control: pending <= 0 || pending > issued || received != pending || result
+{
+    return pending > 0 && pending <= issued && received == pending;
+}

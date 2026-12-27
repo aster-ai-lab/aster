@@ -41,6 +41,18 @@ fn altgr_input(key: ktui::KeyEvent) -> bool {
     return terminal_altgr() && (key.modifiers & both) == both;
 }
 
+fn alt_text(key: ktui::KeyEvent) -> bool {
+    if key.kind != ktui::KeyEventKind.Press || (key.modifiers != ktui::ALT && key.modifiers != (ktui::SHIFT | ktui::ALT)) {
+        return false;
+    }
+    match key.code { Char c => { return !ktui::is_control(c.ch); }, _ => { return false; } }
+}
+
+fn plain_text(key: ktui::KeyEvent) -> bool {
+    if key.modifiers != 0 && key.modifiers != ktui::SHIFT { return false; }
+    match key.code { Char c => { return !ktui::is_control(c.ch); }, _ => { return false; } }
+}
+
 fn pasteable(key: ktui::KeyEvent) -> bool {
     if key.kind != ktui::KeyEventKind.Press { return false; }
     match key.code {

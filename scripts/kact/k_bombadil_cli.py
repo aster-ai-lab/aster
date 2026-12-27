@@ -229,9 +229,14 @@ def flags(model, invoke):
     require(invoke("--leader-socket", "local.sock", "sessions", "list") == "No sessions found.\n",
             "leader option changed empty inventory")
     invoke("version", "--json", "--json", status=2)
-    for flag in ("--unknown", "--plan"):
-        invoke(flag, status=2)
-    for flag in ("--no-plan", "--no-alt-screen", "--fullscreen", "--minimal"):
+    rejected = [("--unknown",), ("--plan", "--no-plan"), ("--plan", "--plan"), ("--yolo", "--yolo"),
+                ("--permission-mode",), ("--permission-mode", "missing"), ("--permission-mode", "auto", "--permission-mode", "default")]
+    for args in rejected:
+        invoke(*args, status=2)
+    modes = ("default", "auto", "bypassPermissions", "plan")
+    guards = ("--plan", "--no-plan", "--yolo", "--no-alt-screen", "--fullscreen", "--minimal",
+              *("--permission-mode=" + mode for mode in modes))
+    for flag in guards:
         require("Interactive TUI requires" in invoke(flag), "missing nonterminal guard")
     for option in ("--reasoning-effort", "--effort"):
         require(invoke("-m", "mock/gpt", option, "high", "-p", replay.QUESTION) ==
@@ -239,7 +244,7 @@ def flags(model, invoke):
     streams = [r for r in model.requests if r.get("stream") is True]
     require(len(streams) == 2 and all(r["model"] == "gpt" and
             r["messages"][-1] == dict(role="user", content=replay.QUESTION) for r in streams), "effort inputs")
-    return dict(streams=len(streams), guardFlags=4, denied=3)
+    return dict(streams=len(streams), guardFlags=len(guards), denied=1 + len(rejected))
 
 
 class Trial:

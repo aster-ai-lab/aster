@@ -41,7 +41,7 @@ fn headless(options: const Options&, identity: const u8[:]) -> i32 {
     var client = acpclient::Client { .. };
     defer acpclient::close(client);
     if !acpclient::open(client, identity, turn.directory, options.model, options.effort,
-                        false, options.resume, options.continue_last) {
+                        false, options.resume, options.continue_last, launch_mode(options)) {
         write_stderr(str("Error: ", client.error[..], "\n"));
         return 1;
     }

@@ -11,7 +11,9 @@ import aster_json;
 import aster_os;
 import aster_core.frame_chunk;
 import .policy;
+import aster_core.capability;
 import .operation;
+import .session_selection;
 
 struct Option {
     id: u8[..256] = "",
@@ -20,6 +22,12 @@ struct Option {
 }
 
 enum Request { Initialize, Catalog, Models, Create, Load, Prompt }
+
+const MODE_CHANGED = 20;
+const MODE_REJECTED = 21;
+const MODEL_CHANGED = 22;
+const MODEL_REJECTED = 23;
+const PROMPT_FAILED = 24;
 
 enum SessionAction { None, Remember, Read, Next, Delete, Stop }
 
@@ -50,6 +58,15 @@ root struct Client {
     current_model: u8[>..] = [],
     model_name: u8[>..] = [],
     model_ids: u8[>..] = [],
+    catalog: u8[>..] = [],
+    effort: u8[..16] = "",
+    preferred: u8[..16] = "",
+    detecting: bool = false,
+    mode: u8[..16] = "default",
+    change_id: i64 = 0,
+    next_mode: u8[..16] = "",
+    next_model: u8[>..] = [],
+    next_effort: u8[..16] = "",
     permission_id: u8[>..] = [],
     permission_title: u8[>..] = [],
     options: Option[>..] = [],
@@ -62,25 +79,36 @@ root struct Client {
 
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
-        resume: const u8[:] = "", continue_last: bool = false) -> bool {
+        resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default") -> bool {
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
         return fail(client, "Invalid session selection");
     }
     var work: u8[>..] = [];
     if !connect(client, expected_build_id, directory, work, model, effort, interactive) { return false; }
     let workspace = value::quoted(work);
+    if !valid_mode(posture) { return fail(client, "Invalid permission mode"); }
+    client.mode = posture;
+    var meta: u8[>..] = [];
+    if client.aster && posture != "default" { format(meta, ",\"permissionPosture\":\"", posture, "\""); }
     if continue_last {
         let query = str("{\"cwd\":", workspace[..], ",\"limit\":100,\"headless\":\"",
             if interactive { "exclude" } else { "include" }, "\"}");
         if !handshake(client, .Catalog, "_aster/session/list", query) { return false; }
     } else { client.session = resume; }
     if client.session.len > 0 {
+        if client.aster {
+            var selected = str(model);
+            var level = str(effort);
+            if client.paired { projection::selection(work, client.session, selected, level); }
+            if selected.len > 0 { format(meta, ",\"aster/sessionModelId\":", value::quoted(selected)[..]); }
+            if level.len > 0 { format(meta, ",\"reasoningEffort\":", value::quoted(level)[..]); }
+        }
         let load = str("{\"cwd\":", workspace[..], ",\"sessionId\":", value::quoted(client.session)[..],
-            ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive, "}}");
+            ",\"mcpServers\":[],\"_meta\":{\"noReplay\":", !interactive, meta[..], "}}");
         return handshake(client, .Load, "session/load", load);
     }
     let create = str("{\"cwd\":", workspace[..], ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"",
-        if interactive { "interactive" } else { "headless" }, "\"}}");
+        if interactive { "interactive" } else { "headless" }, "\"", meta[..], "}}");
     return handshake(client, .Create, "session/new", create);
 }
 
@@ -115,7 +143,8 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
     }
     client.paired = !external;
     var argv = str(executable[..], "\0--cwd\0", work[..], "\0");
-    if effort.len > 0 { format(argv, "--reasoning-effort\0", effort, "\0"); }
+    // The default reset belongs to session/load metadata, not the executable flag.
+    if effort.len > 0 && effort != "default" { format(argv, "--reasoning-effort\0", effort, "\0"); }
     if model.len > 0 { format(argv, "--model\0", model, "\0"); }
     var config: u8[>..] = [];
     if env("ASTER_CONFIG", config) && config.len > 0 { format(argv, "--config\0", config[..], "\0"); }
@@ -127,7 +156,7 @@ fn connect(client: Client&, expected_build_id: const u8[:], directory: const u8[
         return handshake(client, .Initialize, "initialize", init);
     }
     let capabilities = if interactive {
-        """{"protocolVersion":1,"clientCapabilities":{},"_meta":{"aster/terminalMarkdown":true,"aster/englishUi":true}}"""
+        """{"protocolVersion":1,"clientCapabilities":{},"_meta":{"aster/terminalMarkdown":true,"aster/englishUi":true,"aster/modelDiscovery":true}}"""
     } else { """{"protocolVersion":1,"clientCapabilities":{}}""" };
     return handshake(client, .Initialize, "initialize", capabilities);
 }
@@ -155,6 +184,15 @@ fn close(client: Client&) {
     client.current_model.clear();
     client.model_name.clear();
     client.model_ids.clear();
+    client.catalog.clear();
+    client.effort.clear();
+    client.preferred.clear();
+    client.detecting = false;
+    client.mode = "default";
+    client.change_id = 0;
+    client.next_mode.clear();
+    client.next_model.clear();
+    client.next_effort.clear();
     clear_permission(client);
     client.cursor = 0;
     client.chunk.clear();
@@ -193,11 +231,13 @@ fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool) -> bo
     var key: u8[>..] = [];
     uuid::format(uuid::v4(), key);
     let title = client.aster && client.paired && !client.interactive;
+    var posture: u8[>..] = [];
+    if client.aster { format(posture, ",\"permissionPosture\":\"", client.mode[..], "\""); }
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
         value::quoted(client.session)[..], ",\"prompt\":", blocks,
         ",\"_meta\":{\"promptId\":\"", key[..], "\",\"screenMode\":\"",
         if client.interactive { "fullscreen" } else { "headless" }, "\"",
-        if client.aster { ",\"permissionPosture\":\"default\"" } else { "" },
+        posture[..],
         if replace_active { ",\"sendNow\":true" } else { "" },
         if title { ",\"generateTitle\":true" } else { "" }, "}}}");
     if !send(client, message) { return false; }
@@ -321,7 +361,8 @@ fn clear_permission(client: Client&) {
 
 // 0 timeout, 1 notification or handled server request, 2 matching response,
 // 3 interactive permission, 4 delivered interjection, 5 rejected interjection,
-// 6 recoverable session command failure, -1 terminal error.
+// 6 recoverable session command failure, 7 context response, -1 terminal error.
+// Setting replies are independent of the active prompt (MODE_CHANGED etc.).
 fn receive(client: Client&, line: u8[>..]&, timeout_ms: i32) -> i32 {
     line.clear();
     if client.request == 0 || timeout_ms < 0 { return -1; }
@@ -416,13 +457,6 @@ fn handshake(client: Client&, kind: Request, method: const u8[:], params: const 
         let status = receive(client, line, 100);
         if status < 0 { return false; }
         if status == 2 { return true; }
-        // session/load delivers transcript notifications before its result.
-        // Headless output contains only the new turn.
-        if status == 1 && kind == .Load && client.interactive {
-            if !tuipolicy::line_fits(client.replay.len, line.len) { return fail(client, "ACP replay exceeds 64 MiB"); }
-            client.replay.append(line[..]);
-            client.replay.push('\n');
-        }
     }
     return fail(client, "ACP startup timed out");
 }
@@ -538,13 +572,25 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             if method == "session/request_permission" { return permission(client, key, params); }
             let reply = ",\"error\":{\"code\":-32601,\"message\":\"Method unavailable\"}}";
             if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", value::encode(key)[..], reply)) { return -1; }
-        } else if method == "session/update" {
+        } else if method == "session/update" || (method == "_aster/session/transcript/update" &&
+                  client.aster && sid.len > 0 && value::text(params, "schema") == "aster.acp.session-transcript-update.v1" &&
+                  value::flag(json::member(params, "_meta"), "isReplay")) {
             let update = json::member(params, "update");
-            if value::text(update, "sessionUpdate") == "available_commands_update" {
+            if method == "session/update" && value::text(update, "sessionUpdate") == "available_commands_update" {
                 let commands = json::member(update, "availableCommands");
                 if !value::is_array(commands) { fail(client, "Invalid ACP command list"); return -1; }
                 client.available_commands.clear();
                 value::write(client.available_commands, commands);
+            }
+            // The transcript stream also carries typed replay entries (including
+            // compaction). Connection notifications must never enter the transcript.
+            if client.kind == .Load && client.active && client.interactive {
+                if !tuipolicy::line_fits(client.replay.len, line.len) {
+                    fail(client, "ACP replay exceeds 64 MiB");
+                    return -1;
+                }
+                client.replay.append(line);
+                client.replay.push('\n');
             }
         } else if method == "_aster/models/update" {
             set_session_model(client, params);
@@ -552,6 +598,31 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         return 1;
     }
     let id = value::number(packet, "id", -1);
+    if tuipolicy::setting_reply(client.change_id, client.last_control, id) {
+        if (error && result) || (!error && !value::is_object(result)) {
+            fail(client, "Invalid ACP setting response");
+            return -1;
+        }
+        client.change_id = 0;
+        if client.next_mode.len > 0 {
+            if !error { client.mode = client.next_mode; }
+            client.next_mode.clear();
+            return if error { MODE_REJECTED } else { MODE_CHANGED };
+        }
+        if !error {
+            let resolved = value::text(json::member(result, "_meta"), "reasoningEffort");
+            if resolved.len > 0 && !config::set_effort(client.next_effort, resolved) {
+                fail(client, "Invalid ACP reasoning effort");
+                return -1;
+            }
+            client.effort = client.next_effort;
+            client.current_model = str(client.next_model[..]);
+            refresh_label(client);
+        }
+        client.next_model.clear();
+        client.next_effort.clear();
+        return if error { MODEL_REJECTED } else { MODEL_CHANGED };
+    }
     if client.superseded != 0 {
         if tuipolicy::retired_reply(client.active, client.superseded, client.request, id) {
             if error || value::text(result, "stopReason").len == 0 {
@@ -636,6 +707,15 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             return 6;
         }
         client.error_code = value::number(error, "code");
+        // A valid, correlated turn failure ends that turn, not the process.
+        // Do not forward an arbitrary server message or an untrusted diagnostic.
+        if !listing && client.kind == .Prompt && client.interactive && client.aster && client.session.len > 0 &&
+           client.permission_id.len == 0 && client.interject_request == 0 && client.superseded == 0 &&
+           (client.error_code == -32603 || client.error_code == -32041) &&
+           value::fields(packet, " jsonrpc id error ") && value::text(error, "message").len > 0 {
+            client.active = false;
+            return PROMPT_FAILED;
+        }
         fail(client, "ACP request failed");
         return -1;
     }
@@ -670,6 +750,11 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
             if sid.len == 0 || sid.len > client.session.cap { fail(client, "Invalid ACP session id"); return -1; }
             client.session = sid;
         } else if sid.len > 0 && sid != client.session[..] { fail(client, "Wrong ACP session id"); return -1; }
+        let mode = value::text(json::member(result, "modes"), "currentModeId");
+        if mode.len > 0 && mode != client.mode[..] {
+            if mode != "default" && mode != "plan" { fail(client, "Unexpected ACP permission mode"); return -1; }
+            client.mode = mode;
+        }
         set_session_model(client, json::member(result, "models"));
     } else if value::text(result, "stopReason").len == 0 { fail(client, "Missing ACP stop reason"); return -1; }
     clear_permission(client);
@@ -677,20 +762,76 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
     return 2;
 }
 
-// Preserve the wire identifier for session persistence. The UI uses only a
-// name advertised for this exact identifier in the same ACP model state.
+fn valid_mode(mode: const u8[:]) -> bool {
+    return mode == "default" || mode == "plan" || mode == "auto" || mode == "yolo";
+}
+
+fn change_mode(client: Client&, mode: const u8[:]) -> bool {
+    if !valid_mode(mode) || client.change_id != 0 || client.session.len == 0 { return false; }
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"session/set_mode\",\"params\":{\"sessionId\":", value::quoted(client.session)[..],
+        ",\"modeId\":\"", mode, "\"}}")) { return false; }
+    client.last_control = id;
+    client.change_id = id;
+    client.next_mode = mode;
+    return true;
+}
+
+fn change_model(client: Client&, model: const u8[:], effort: const u8[:]) -> bool {
+    if client.change_id != 0 || client.session.len == 0 || model.len == 0 || !display_id(model) { return false; }
+    var extra: u8[>..] = [];
+    if effort.len > 0 {
+        if !config::set_effort(client.next_effort, effort) { return false; }
+        format(extra, ",\"_meta\":{\"reasoningEffort\":", value::quoted(effort)[..], "}");
+    } else { client.next_effort = client.effort; }
+    let id = max(client.request, client.last_control) + 1;
+    if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
+        ",\"method\":\"session/set_model\",\"params\":{\"sessionId\":", value::quoted(client.session)[..],
+        ",\"modelId\":", value::quoted(model)[..], extra[..], "}}")) { return false; }
+    client.last_control = id;
+    client.change_id = id;
+    client.next_model = str(model);
+    client.suggestion.clear();
+    return true;
+}
+
+// Keep the wire identifier distinct from the display name. A catalog refresh
+// may arrive before set_model completes, including for a rejected change.
 fn set_session_model(client: Client&, state: json::Node?) {
-    client.current_model.clear();
-    client.model_name.clear();
     let id = value::text(state, "currentModelId");
-    client.current_model.append(id);
     let rows = json::member(state, "availableModels");
-    if id.len == 0 || !value::is_array(rows) { return; }
+    if id.len == 0 || !display_id(id) { return; }
+    if client.next_model.len == 0 {
+        client.current_model = str(id);
+        client.effort.clear();
+    }
+    client.catalog.clear();
+    if value::is_array(rows) { value::write(client.catalog, rows); }
+    refresh_label(client, client.next_model.len == 0);
+}
+
+fn refresh_label(client: Client&, read_effort: bool = false) {
+    client.model_name.clear();
+    client.preferred.clear();
+    client.detecting = false;
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let rows, err = json::parse(client.catalog, nodes, decoded);
+    if err.len > 0 || !value::is_array(rows) { return; }
     guard rows else { return; }
     json::each(rows) { item =>
-        if value::text(item, "modelId") == id {
+        if value::text(item, "modelId") == client.current_model[..] {
             let name = value::text(item, "name");
             if name.len > 0 && display_id(name) { client.model_name.append(name); }
+            else { client.model_name.append(client.current_model[..]); }
+            let meta = json::member(item, "_meta");
+            if read_effort { config::set_effort(client.effort, value::text(meta, "reasoningEffort")); }
+            config::set_effort(client.preferred, value::text(meta, "defaultReasoningEffort"));
+            client.detecting = value::text(meta, "capabilitiesStatus") == "loading";
+            if client.detecting { client.model_name.append(" (detecting…)"); }
+            else if client.effort.len > 0 { format(client.model_name, " (", client.effort[..], ")"); }
+            else if client.preferred.len > 0 { format(client.model_name, " (", client.preferred[..], ")"); }
             return;
         }
     }

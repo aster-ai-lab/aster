@@ -2,6 +2,7 @@ namespace cli;
 import std;
 import os;
 import path;
+import .permission_mode;
 
 enum PromptSource { Text, Json, File }
 enum Output { Plain, Json, Stream, Messages }
@@ -16,6 +17,9 @@ root struct Options {
     prompt: u8[>..] = [],
     resume: u8[>..] = [],
     continue_last: bool = false,
+    plan: bool = false,
+    yolo: bool = false,
+    permission_mode: u8[..32] = "",
     no_alt_screen: bool = false,
     minimal: bool = false,
     fullscreen: bool = false,
@@ -49,6 +53,9 @@ Options:
       --no-auto-update
       --no-leader
       --no-plan
+      --permission-mode <MODE>
+          [possible values: default, auto, bypassPermissions, plan]
+      --plan
       --output-format <FORMAT>
           [possible values: plain, json, streaming-json, streaming-messages-json]
       --prompt-file <PATH>
@@ -57,6 +64,7 @@ Options:
   -r, --resume [<SESSION_ID_OR_TITLE>]
   -p, --single <PROMPT>
   -v, --version
+      --yolo
 
 Commands:
   doctor       Check terminal, clipboard, color, and input support
@@ -82,7 +90,7 @@ fn parse(options: Options&) -> i32 {
     var no_update = false;
     var no_leader = false;
     var no_plan = false;
-    var plan = false;
+
     var selected: const u8[:] = "";
     while i < arg_count() {
         var token: u8[>..] = [];
@@ -117,7 +125,6 @@ fn parse(options: Options&) -> i32 {
         }
         if token[..] == "--" {
             if global.labels.len != 0 && !options.version { return invalid("global options for this command"); }
-            if plan { return invalid("--plan"); }
             if i == arg_count() { return 0; }
             if version_command {
                 var extra: u8[>..] = [];
@@ -163,12 +170,15 @@ fn parse(options: Options&) -> i32 {
             no_leader = true;
             continue;
         }
-        // New sessions already launch in normal mode. An explicit --no-plan
-        // also leaves a resumed session's permission mode untouched.
+        if token[..] == "--yolo" {
+            if options.yolo { return conflict("--yolo", "--yolo"); }
+            options.yolo = true;
+            continue;
+        }
         if token[..] == "--no-plan" || token[..] == "--plan" {
-            if no_plan || plan { return conflict(if plan { "--plan" } else { "--no-plan" }, token); }
+            if no_plan || options.plan { return conflict(if options.plan { "--plan" } else { "--no-plan" }, token); }
             no_plan = token[..] == "--no-plan";
-            plan = !no_plan;
+            options.plan = !no_plan;
             continue;
         }
         if token[..] == "--no-alt-screen" {
@@ -210,7 +220,7 @@ fn parse(options: Options&) -> i32 {
         }
         let prompt = flag == "-p" || flag == "--single" || flag == "--print" ||
             flag == "--prompt-json" || flag == "--prompt-file";
-        if prompt || flag == "--cwd" || flag == "-m" || flag == "--model" ||
+        if prompt || flag == "--permission-mode" || flag == "--cwd" || flag == "-m" || flag == "--model" ||
            flag == "--output-format" || flag == "--reasoning-effort" || flag == "--effort" {
             var input: u8[>..] = [];
             if split >= 0 { input.append(token[split+1..]); }
@@ -232,6 +242,15 @@ fn parse(options: Options&) -> i32 {
                 options.single = true;
                 options.prompt.append(input[..]);
                 has_prompt = true;
+            } else if flag == "--permission-mode" {
+                if options.permission_mode.len != 0 { return conflict(label(flag), label(flag)); }
+                for name in ["default", "auto", "bypassPermissions", "plan"] {
+                    if input[..] == name { options.permission_mode = name; }
+                }
+                if options.permission_mode.len == 0 {
+                    write_stderr(str("error: invalid value '", input[..], "' for '", label(flag), "'", MODES, MORE));
+                    return 2;
+                }
             } else if flag == "--output-format" {
                 if has_format { return conflict(label(flag), label(flag)); }
                 has_format = true;
@@ -261,16 +280,34 @@ fn parse(options: Options&) -> i32 {
         options.prompt.append(token[..]);
         has_prompt = true;
     }
-    if plan { return invalid("--plan"); }
     if global.labels.len != 0 && !options.version { return invalid("global options for this command"); }
     return 0;
 }
 
+fn launch_mode(options: const Options&) -> const u8[:] {
+    let requested = requested_mode(options);
+    if requested == "default" || requested == "plan" { return requested; }
+    if posture::allowed(posture::resolve(), requested) { return requested; }
+    write_stderr("Permission mode disabled by policy. Using normal mode.\n");
+    return "default";
+}
+
+fn requested_mode(options: const Options&) -> const u8[:] {
+    let mode = options.permission_mode[..];
+    if mode == "bypassPermissions" { return "yolo"; }
+    if mode == "auto" || mode == "plan" { return mode; }
+    if mode.len > 0 { return "default"; }
+    if options.plan && options.resume.len == 0 && !options.continue_last { return "plan"; }
+    return if options.yolo { "yolo" } else { "default" };
+}
+
+const MODES = "\n  [possible values: default, auto, bypassPermissions, plan]";
 const FORMATS = "\n  [possible values: plain, json, streaming-json, streaming-messages-json]";
 const MORE = "\n\nFor more information, try '--help'.\n";
 
 fn label(flag: const u8[:]) -> const u8[:] {
     if flag == "--model" || flag == "-m" { return "--model <MODEL>"; }
+    if flag == "--permission-mode" { return "--permission-mode <MODE>"; }
     if flag == "--cwd" { return "--cwd <CWD>"; }
     if flag == "--output-format" { return "--output-format <OUTPUT_FORMAT>"; }
     if flag == "--reasoning-effort" || flag == "--effort" { return "--reasoning-effort <EFFORT>"; }
@@ -280,7 +317,7 @@ fn label(flag: const u8[:]) -> const u8[:] {
 }
 
 fn missing(name: const u8[:]) -> i32 {
-    let choices = if name == "--output-format <OUTPUT_FORMAT>" { FORMATS } else { "" };
+    let choices = if name == "--output-format <OUTPUT_FORMAT>" { FORMATS } else if name == "--permission-mode <MODE>" { MODES } else { "" };
     write_stderr(str("error: a value is required for '", name, "' but none was supplied", choices, MORE));
     return 2;
 }

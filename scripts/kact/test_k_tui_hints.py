@@ -130,21 +130,27 @@ class HintTests(unittest.TestCase):
             page = view.observe("\x10", "Commands", "/help", "Tab shortcuts")
             self.assertNotIn("/mcp", page)
             down, up = "\x1b[6~", "\x1b[5~"
-            # New commands wrap onto separate pages at 38 columns.
-            view.observe(down, "/doctor", "/minimal")
-            middle = view.observe(down, "/goal status", "/tools")
-            self.assertNotIn("/help", middle)
-            view.observe(down, "/mcps, /mcp", "/usage, /cost")
-            view.observe(down, "/tasks", "/memory, /mem", "/remember <text>")
-            view.observe(down, "/flush", "/dream", "/queue")
-            view.observe(down, "/queue", "/multiline, /ml", "/compact-mode")
-            view.observe(down, "/timestamps", "/timeline", "/toggle-mouse-reporting")
-            bottom = view.observe(down, "/scroll-debug", "/debug [scroll|fps|log]")
-            self.assertNotIn("/help", bottom)
+            # Walk every line at 38 columns. Wrapping changes when the paired
+            # server advertises additional actions.
+            pages = [page]
+            for _ in range(48):
+                pages.append(view.observe(down, "Commands", "Tab shortcuts"))
+                if "Review plan steps" in pages[-1]:
+                    break
+            self.assertIn("Review plan steps", pages[-1])
+            self.assertNotIn("/help", pages[-1])
+            visible = "\n".join(pages)
+            for key in ("/doctor", "/model, /m", "/effort", "/plan", "/auto", "/yolo", "/minimal", "/history",
+                        "/find", "/goal", "/tools", "/mcps, /mcp", "/usage, /cost", "/tasks", "/memory, /mem",
+                        "/remember", "/flush", "/dream", "/dashboard", "/resume", "/rename, /title", "/btw",
+                        "/recap, /summarize", "/compact ", "/delete", "/queue", "/multiline, /ml", "/compact-mode",
+                        "/timestamps", "/timeline", "/toggle-mouse-reporting", "/scroll-debug", "/debug"):
+                self.assertIn(key, visible)
             view.observe("\t", "Keyboard shortcuts", "Ctrl+p", "Tab commands")
-            bottom = view.observe(down * 3, "cancel turn or quit", "PgUp / PgDn")
+            view.observe(down, "Shift+Tab", "Ctrl+r")
+            bottom = view.observe(down * 5, "cancel turn or quit", "PgUp / PgDn")
             self.assertNotIn("Ctrl+p", bottom)
-            view.observe(up * 3, "Ctrl+p", "Ctrl+Enter")
+            view.observe(up * 6, "Ctrl+p", "Ctrl+Enter")
             view.observe("\x1b", "local/fixture", "Ctrl+C exit")
             self.assertFalse(server.requests)
 

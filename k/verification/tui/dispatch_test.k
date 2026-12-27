@@ -3,6 +3,9 @@ import ktui;
 import aster_tui;
 import aster_acp_client;
 import aster_cli.mcp_config;
+import aster_cli.options;
+import aster_cli.preferences;
+import aster_cli.permission_mode;
 
 fn test_draft_precedes_interrupt_and_escape_is_only_a_reminder() {
     var chat = tui::Chat { .. };
@@ -527,6 +530,97 @@ fn test_goal_setup_activity_tracks_only_the_current_prompt() {
     assert(tui::apply_update(chat, client, begin, 1) && chat.transcript.phase == .Thinking);
 }
 
+fn test_explicit_mode_precedes_plan_and_bypass_and_respects_managed_pins() {
+    var options = cli::Options { plan: true, yolo: true, .. };
+    assert(cli::requested_mode(options) == "plan");
+    options.permission_mode = "default";
+    assert(cli::requested_mode(options) == "default");
+    options.permission_mode = "bypassPermissions";
+    assert(cli::requested_mode(options) == "yolo");
+    options.permission_mode.clear();
+    options.yolo = false;
+    options.continue_last = true;
+    assert(cli::requested_mode(options) == "default");
+
+    var policy = posture::Policy { .. };
+    assert(posture::cycle(policy, "default") == "auto");
+    assert(posture::cycle(policy, "auto") == "yolo");
+    assert(posture::cycle(policy, "yolo") == "default");
+    assert(posture::read_policy(policy, "[ui]\ndisable_bypass_permissions_mode = true\n", true));
+    assert(!posture::allowed(policy, "yolo") && posture::allowed(policy, "auto"));
+    assert(posture::cycle(policy, "auto") == "default");
+    assert(posture::read_policy(policy, "[ui]\nyolo = true\n[auto_mode]\nenabled = false\n", true));
+    assert(!posture::allowed(policy, "auto") && !posture::allowed(policy, "yolo"));
+    assert(posture::allowed(policy, "plan") && !posture::allowed(policy, "unknown"));
+    assert(posture::cycle(policy, "default") == "default");
+    var legacy = posture::Policy { .. };
+    assert(posture::read_policy(legacy, "[ui]\nyolo = false\n", true));
+    assert(!posture::allowed(legacy, "yolo"));
+}
+
+fn test_control_reply_never_consumes_the_active_turn_or_escalates_on_error() {
+    var client = acpclient::Client { session: "s", kind: .Prompt, request: 4, active: true,
+        last_control: 5, change_id: 5, next_mode: "yolo", .. };
+    let rejected = """{"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"blocked"}}""";
+    assert(acpclient::dispatch(client, rejected) == acpclient::MODE_REJECTED);
+    assert(client.mode[..] == "default" && client.active && client.request == 4 && client.change_id == 0);
+    client.change_id = 6;
+    client.last_control = 6;
+    client.next_mode = "plan";
+    let accepted = """{"jsonrpc":"2.0","id":6,"result":{}}""";
+    assert(acpclient::dispatch(client, accepted) == acpclient::MODE_CHANGED);
+    assert(client.mode[..] == "plan" && client.active && client.request == 4);
+    assert(acpclient::dispatch(client, """{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}""") == 2);
+    assert(!client.active && acpclient::dispatch(client, accepted) == -1);
+}
+
+fn test_model_catalog_refresh_and_rejection_keep_live_and_saved_choices_distinct() {
+    var client = acpclient::Client { session: "s", kind: .Create, active: true, request: 1, .. };
+    let reply = """{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s","models":{"currentModelId":"p/a","availableModels":[{"modelId":"p/a","name":"模型","_meta":{"defaultReasoningEffort":"high","reasoningEfforts":[{"value":"low"},{"value":"high"}]}},{"modelId":"q/b","name":"Other","description":"provider q"}]}}}""";
+    assert(acpclient::dispatch(client, reply) == 2);
+    assert(acpclient::display_model(client) == "模型 (high)" && client.effort.len == 0);
+    var menu = tui::PickerMenu { .. };
+    tui::model_choices(menu, client, "/model ", -1);
+    assert(menu.provider[..] == "p" && menu.rows.len == 1);
+    var filtered = tui::PickerMenu { .. };
+    tui::model_choices(filtered, client, "/m Oth", 1);
+    assert(filtered.rows.len == 1 && filtered.provider[..] == "q" && !filtered.exact);
+    var levels = tui::PickerMenu { .. };
+    tui::model_choices(levels, client, "/effort ", -1);
+    assert(levels.rows.len == 3 && find(levels.data, "Default (high)") >= 0);
+    client.last_control = 2;
+    client.change_id = 2;
+    client.next_model = str("q/b");
+    let failed = """{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"model unavailable"}}""";
+    var chat = tui::Chat { .. };
+    assert(tui::apply_update(chat, client, failed, acpclient::dispatch(client, failed)));
+    assert(!chat.selection_changed && client.current_model[..] == "p/a" && client.next_model.len == 0);
+    client.last_control = 3;
+    client.change_id = 3;
+    client.next_model = str("p/a");
+    let changed = """{"jsonrpc":"2.0","id":3,"result":{"_meta":{"reasoningEffort":"low"}}}""";
+    assert(tui::apply_update(chat, client, changed, acpclient::dispatch(client, changed)));
+    assert(chat.selection_changed && acpclient::display_model(client) == "模型 (low)");
+}
+
+fn test_model_preferences_keep_nested_acl_and_reject_invalid_or_oversize_input() {
+    let provider_block = "# credential expression\nproviders \"p\" {\n  api_key = env(\"SYNTHETIC_TEST_KEY\")\n  models \"a\" { reasoning_effort = \"low\" }\n}\n";
+    let source = str("defaultModel = \"p/a\"\nreasoningEffort = \"low\"\n", provider_block);
+    var updated: u8[>..] = [];
+    assert(preferences::rewrite(source, "p/中文", "high", updated));
+    assert(updated[..] == str("default_model = \"p/中文\"\nreasoning_effort = \"high\"\n", provider_block)[..]);
+    var reset: u8[>..] = [];
+    assert(preferences::rewrite(updated, "p/a", "", reset));
+    assert(find(reset, "reasoning_effort = \"default\"") >= 0 && ends_with(reset, provider_block));
+    var rejected: u8[>..] = [];
+    assert(!preferences::rewrite("providers {", "p/a", "high", rejected));
+    assert(!preferences::rewrite("", "p/a\n", "", rejected));
+    assert(!preferences::rewrite("", "p/a", "bogus", rejected));
+    var oversized: u8[>..] = [];
+    for _ in 1048577 { oversized.push(' '); }
+    assert(!preferences::rewrite(oversized, "p/a", "low", rejected));
+}
+
 fn test_display_switches_apply_without_a_turn_and_preserve_history() {
     var chat = tui::Chat { .. };
     var client = acpclient::Client { .. };
@@ -716,6 +810,89 @@ fn test_external_command_treats_file_as_one_literal_argument() {
     assert(args[..] == "viewer\x00--mode\x00one argument\x00/tmp/one two.md\x00\x00");
     assert(tui::program_arguments("viewer 'unterminated", "/tmp/doc").len == 0);
     assert(tui::program_arguments("", "/tmp/doc").len == 0);
+}
+
+fn test_model_discovery_interleaves_with_load_without_entering_replay() {
+    var client = acpclient::Client { .. };
+    client.aster = true;
+    client.active = true;
+    client.kind = .Load;
+    client.interactive = true;
+    client.session = "s";
+    client.request = 3;
+    let update = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}}}""";
+    let models = """{"jsonrpc":"2.0","method":"_aster/models/update","params":{"availableModels":[]}}""";
+    assert(acpclient::dispatch(client, update) == 1);
+    assert(acpclient::dispatch(client, models) == 1);
+    let unmarked = """{"jsonrpc":"2.0","method":"_aster/session/transcript/update","params":{"sessionId":"s","update":{"sessionUpdate":"compaction"}}}""";
+    assert(acpclient::dispatch(client, unmarked) == 1);
+    let compact = """{"jsonrpc":"2.0","method":"_aster/session/transcript/update","params":{"schema":"aster.acp.session-transcript-update.v1","sessionId":"s","_meta":{"isReplay":true},"update":{"sessionUpdate":"compaction"}}}""";
+    assert(acpclient::dispatch(client, compact) == 1);
+    client.active = false;
+    var frame: u8[>..] = [];
+    assert(acpclient::receive(client, frame, 0) == 1 && frame[..] == update);
+    assert(acpclient::receive(client, frame, 0) == 1 && frame[..] == compact);
+    assert(client.replay.len == 0);
+}
+
+fn test_controlled_interactive_failure_is_correlated_and_does_not_leak_server_text() {
+    var client = acpclient::Client { .. };
+    client.active = true;
+    client.kind = .Prompt;
+    client.interactive = true;
+    client.session = "s";
+    client.aster = true;
+    client.paired = true;
+    client.request = 3;
+    let err = """{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"private-error","data":{"error_kind":"completion_gate","private":"sensitive"}}}""";
+    var chat = tui::Chat { .. };
+    tui::append_prompt(chat, "request", true);
+    let code = acpclient::dispatch(client, err);
+    assert(code == acpclient::PROMPT_FAILED && !client.active && client.session[..] == "s");
+    assert(tui::apply_update(chat, client, err, code));
+    assert(find(chat.history, "remain unverified") >= 0 && find(chat.history, "sensitive") < 0);
+    assert(find(chat.history, "private-error") < 0 && !chat.done);
+    assert(acpclient::dispatch(client, err) < 0);
+}
+
+fn test_search_regex_hits_wrap_and_ignore_idle_model_chrome() {
+    var chat = tui::Chat { .. };
+    var client = acpclient::Client { .. };
+    var draft = tui::Editor { .. };
+    tui::append_prompt(chat, "LOG-LINE-001\n中文\nLOG-LINE-071\nLOG-LINE-082", true);
+    assert(tui::submit(chat, client, "/find LOG-LINE-0[") && chat.search.invalid);
+    tui::handle_paste(chat, draft, "07]1");
+    assert(!chat.search.invalid && chat.search.hits.len == 2 && !client.active);
+    let down = ktui::KeyEvent { code: ktui::KeyCode.Down, .. };
+    let row = chat.search.selected;
+    let hit = chat.search.hits[row];
+    assert(chat.history[hit.start..hit.end] == "LOG-LINE-071");
+    assert(tui::handle_key(chat, client, draft, down) && chat.search.selected != row);
+    assert(tui::handle_key(chat, client, draft, down) && chat.search.selected == row);
+    let esc = ktui::KeyEvent { code: ktui::KeyCode.Esc, .. };
+    assert(tui::handle_key(chat, client, draft, esc) && chat.search.kind == .Off);
+    assert(tui::agent_request("""[{"name":"history"}]""", "history", "")[..] == "/history");
+    assert(tui::agent_request("[]", "history", "").len == 0);
+    let history = ktui::KeyEvent { code: ktui::KeyCode.Char { ch: 'r' }, modifiers: ktui::CONTROL, .. };
+    assert(tui::handle_key(chat, client, draft, history) && chat.search.kind == .History);
+}
+
+fn test_file_picker_token_and_accept_keep_suffix_and_hidden_directory_marker() {
+    assert(tui::file_token("name@example", 9, "").at == -1);
+    assert(tui::file_token("see @one two", 9, "").at == -1);
+    let token = tui::file_token("see @!dir name/a, next", 16, "dir name/");
+    assert(token.hidden && token.at == 4 && token.end == 16);
+    var draft = tui::Editor { .. };
+    assert(tui::edit_insert(draft, "see @!dir/, next"));
+    draft.cursor = 10;
+    let tab = ktui::KeyEvent { code: ktui::KeyCode.Tab, .. };
+    var menu = tui::FileSelection { open: true, count: 1, query: "!dir/", selected: "dir name",
+        directory: true, dirs_only: true, .. };
+    assert(tui::file_key(menu, draft, tab));
+    assert(draft.text[..] == "see @!dir name/, next" && draft.cursor == 15);
+    assert(menu.drill[..] == "dir name/");
+    assert(!tui::visible_file("bad\x1b[2J") && tui::visible_file("文 件.rs"));
+    assert(tui::file_score("src/One.k", "one") >= 0 && tui::file_score("src/One.k", "two") < 0);
 }
 
 fn test_workspace_memory_and_task_operations_need_the_paired_session() {

@@ -169,3 +169,34 @@ fn edit_cluster(text: const u8[:], byte: i64) -> i64, i64 {
         i = end;
     }
 }
+
+fn editor_key(draft: Editor&, key: ktui::KeyEvent, note: u8[..128]&) {
+    let code = key.code;
+    let ctrl = (key.modifiers & ktui::CONTROL) != 0;
+    if key.modifiers == ktui::CONTROL && (code.is_char('u') || code.is_char('k')) {
+        kill_line(draft, code.is_char('u'));
+    } else if key.modifiers == ktui::CONTROL && code.is_char('y') {
+        if !edit_insert(draft, draft.killed[..]) { note = "Paste rejected"; }
+    } else if key.modifiers == ktui::CONTROL && code.is_char('a') { draft.cursor = line_start(draft.text, draft.cursor); }
+    else if key.modifiers == ktui::CONTROL && code.is_char('e') { draft.cursor = line_end(draft.text, draft.cursor); }
+    else if key.modifiers == ktui::CONTROL && code.is_char('f') { edit_right(draft); }
+    else if key.modifiers == ktui::CONTROL && code.is_char('b') { edit_left(draft); }
+    else if code == ktui::KeyCode.Backspace || (key.modifiers == ktui::CONTROL && code.is_char('h')) { edit_backspace(draft); }
+    else if code == ktui::KeyCode.Delete && key.modifiers == 0 { edit_delete(draft); }
+    else if key.modifiers == 0 && (code == ktui::KeyCode.Up || code == ktui::KeyCode.Down) {
+        edit_vertical(draft, code == ktui::KeyCode.Up);
+    }
+    else if code == ktui::KeyCode.Left { edit_left(draft); }
+    else if code == ktui::KeyCode.Right { edit_right(draft); }
+    else if code == ktui::KeyCode.Home { draft.cursor = if ctrl { 0 } else { line_start(draft.text, draft.cursor) }; }
+    else if code == ktui::KeyCode.End { draft.cursor = if ctrl { draft.text.len } else { line_end(draft.text, draft.cursor) }; }
+    else if !ctrl && (key.modifiers & (ktui::ALT | ktui::SUPER | ktui::META)) == 0 {
+        match code {
+            Char c => {
+                var bytes: u8[>..] = [];
+                if !unicode::encode_rune(c.ch, bytes) || !edit_insert(draft, bytes) { note = "Input rejected"; }
+            },
+            _ => {},
+        }
+    }
+}

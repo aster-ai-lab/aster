@@ -2,17 +2,14 @@
 namespace projection;
 import std;
 import os;
-import path;
-import url;
 import uuid;
 import time;
-import hex;
-import crypto.blake3;
 import json;
 import aster_os;
 import aster_json;
 import aster_core.store_files;
 import aster_core.config_paths;
+import aster_acp_client.session_selection;
 import aster_acp_client;
 
 root struct Journal {
@@ -20,27 +17,6 @@ root struct Journal {
     summary: u8[>..] = [],
     updates: u8[>..] = [],
     lock: u64 = 0,
-}
-
-fn folder(work: const u8[:]) -> u8[>..], bool {
-    var name: u8[>..] = [];
-    url::percent_encode(work, name);
-    if name.len <= 255 { return name, false; }
-    name.clear();
-    var dash = false;
-    for c in path::base(work) {
-        if !ascii::is_alnum(c) { dash = name.len != 0; continue; }
-        if dash { name.push('-'); dash = false; }
-        if name.len >= 40 { break; }
-        name.push(c);
-        if name.len == 40 { break; }
-    }
-    if name.len == 0 { name.append("workspace"); }
-    to_lower(name[..]);
-    name.push('-');
-    let hash = blake3::sum256(work);
-    hex::encode(name, hash[..8]);
-    return name, true;
 }
 
 fn stamp() -> u8[>..] {
@@ -54,13 +30,14 @@ fn stamp() -> u8[>..] {
 }
 
 // The interactive pager owns only the summary. ACP stores the transcript.
-fn interactive(client: const acpclient::Client&, directory: const u8[:]) -> bool {
+fn interactive(client: const acpclient::Client&, directory: const u8[:], selection_changed: bool = false) -> bool {
     if !client.paired || !client.aster { return true; }
     var work: u8[>..] = [];
     if !realpath(directory, work) { return false; }
     var journal = Journal { .. };
     defer { if journal.lock != 0 { filelock::release(journal.lock); } }
-    return begin(journal, client, work, null);
+    if !begin(journal, client, work, null) { return false; }
+    return !selection_changed || patch(journal, "", false, client.current_model, client.effort);
 }
 
 fn begin(journal: Journal&, client: const acpclient::Client&, work: const u8[:], blocks: json::Node?) -> bool {
@@ -92,10 +69,15 @@ fn begin(journal: Journal&, client: const acpclient::Client&, work: const u8[:],
     if stat_kind(journal.summary, false) == 0 {
         let created = stamp();
         if created.len == 0 || stat_kind(journal.updates, false) != 0 { return false; }
+        var initial_effort: u8[>..] = [];
+        if client.interactive {
+            if client.effort.len > 0 { format(initial_effort, ",\"reasoning_effort\":", value::quoted(client.effort)[..]); }
+            else { initial_effort.append(",\"reasoning_effort_uses_default\":true"); }
+        }
         let data = str("{\"info\":{\"id\":", value::quoted(sid)[..], ",\"cwd\":", value::quoted(work)[..],
             "},\"session_summary\":", model[..], ",\"created_at\":\"", created[..],
             "\",\"updated_at\":\"", created[..], "\",\"num_messages\":0,\"num_chat_messages\":0,\"current_model_id\":",
-            model[..], ",\"next_trace_turn\":0,\"chat_format_version\":1,",
+            model[..], initial_effort[..], ",\"next_trace_turn\":0,\"chat_format_version\":1,",
             if client.interactive { "" } else { "\"session_kind\":\"headless\"," }, "\"grok_home\":",
             value::quoted(home)[..], ",\"generated_title\":", model[..], ",\"sandbox_profile\":\"off\"}");
         if !store::write_private(journal.summary, data) { return false; }
@@ -139,10 +121,11 @@ fn rename(client: const acpclient::Client&, directory: const u8[:], title: const
     if !client.paired || !client.aster || !client.interactive || !realpath(directory, work) { return false; }
     var journal = Journal { .. };
     defer { if journal.lock != 0 { filelock::release(journal.lock); } }
-    return begin(journal, client, work, null) && patch(journal, title, false, if automatic { TitleEdit.Automatic } else { TitleEdit.Manual });
+    return begin(journal, client, work, null) && patch(journal, title, false, "", "", if automatic { TitleEdit.Automatic } else { TitleEdit.Manual });
 }
 
-fn patch(journal: const Journal&, title: const u8[:], increment: bool, edit: TitleEdit = .Hint) -> bool {
+fn patch(journal: const Journal&, title: const u8[:], increment: bool,
+         model: const u8[:] = "", effort: const u8[:] = "", edit: TitleEdit = .Hint) -> bool {
     var data: u8[>..] = [];
     if !store::read_bounded(journal.summary, 4194304, data) { return false; }
     var nodes: json::Node[>..] = [];
@@ -152,15 +135,22 @@ fn patch(journal: const Journal&, title: const u8[:], increment: bool, edit: Tit
     let count = value::number(summary, "num_messages", -1);
     if error.len != 0 || count < 0 || count == 9223372036854775807 { return false; }
     let replace_title = title.len > 0 && (edit != .Hint || !value::flag(summary, "title_is_manual"));
-    if !replace_title && !increment { return true; }
+    if !replace_title && !increment && model.len == 0 { return true; }
     let now = stamp();
     if now.len == 0 { return false; }
     var out = str("{\"updated_at\":\"", now[..], "\",\"last_active_at\":\"", now[..],
         "\",\"num_messages\":", count + (if increment { 1 } else { 0 }));
     if replace_title { format(out, ",\"generated_title\":", value::quoted(title)[..]); }
     if edit != .Hint { format(out, ",\"title_is_manual\":", if edit == .Manual { "true" } else { "false" }); }
+    if model.len > 0 {
+        format(out, ",\"current_model_id\":", value::quoted(model)[..]);
+        if effort.len > 0 { format(out, ",\"reasoning_effort\":", value::quoted(effort)[..]); }
+        else { out.append(",\"reasoning_effort_uses_default\":true"); }
+    }
     json::each(summary) { field =>
-        if field.key != "updated_at" && field.key != "last_active_at" && field.key != "num_messages" &&
+        let changed = model.len > 0 && (field.key == "current_model_id" || field.key == "reasoning_effort" ||
+            field.key == "reasoning_effort_uses_default");
+        if !changed && field.key != "updated_at" && field.key != "last_active_at" && field.key != "num_messages" &&
            (!replace_title || field.key != "generated_title") && (edit == .Hint || field.key != "title_is_manual") {
             out.push(',');
             json::format_key(out, field.key);

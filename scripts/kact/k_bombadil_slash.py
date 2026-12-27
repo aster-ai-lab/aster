@@ -38,8 +38,6 @@ PAGES = {
     **dict.fromkeys(("theme", "t"), ("Color theme", "Dark", "Light", "High contrast", "Enter apply")),
     "announcements": ("Announcements", "Welcome notices hidden", "/announcements show", "Interactive K terminal"),
     "gboom": ("GBOOM!",),
-    "history": ("Prompt history", "No matching messages.", "Enter restore draft"),
-    "find": ("Find in conversation", "No matching messages.", "Enter jump"),
     "jump": ("Jump to turn", "No matching messages.", "Enter jump"),
     **dict.fromkeys(("tutorial", "tour", "onboarding"), ("Quick start", "Start a task", "Review changes", "/session-info")),
     **dict.fromkeys(("docs", "howto", "guides"), ("How-to guides", "/docs sessions", "/docs terminal", "/docs queue")),
@@ -59,16 +57,20 @@ SWITCHES = {
     "toggle-mouse-reporting": ("Mouse reporting off", "Mouse reporting on"),
     "debug": ("Debug overlay on", "Debug overlay off"), "scroll-debug": ("Debug overlay on", "Debug overlay off"),
 }
-LOCAL = [*SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
-QUERIES = {"mcps": "No MCP servers connected.",
+LOCAL = ["find", *SESSIONS, *PANELS, *SWITCHES, *HOME, *EXCHANGE, "clear", "exit", "full", "fullscreen", "help", "minimal", "new", "quit", "session-info"]
+QUERIES = {"history": "Messages:", "mcps": "No MCP servers connected.",
            "flush": "No pending memory writes.", "dream": "No pending memory observations to consolidate.",
            "remember": "Saved workspace memory.",
            "cost": "0 prompt, 0 completion, 0 total", "usage": "0 prompt, 0 completion, 0 total",
            "tasks": "No background tasks.", "memory": "Stored memories: 0", "mem": "Stored memories: 0"}
 OPERATIONS = ("delete", "reconcile", "compact", "btw", "recap", "summarize")
+MODES = {"auto": "Auto", "yolo": "YOLO", "plan": "Plan"}
+MODEL_TEXT = {"model": "/model mock/alt low", "m": "/m mock/alt low", "effort": "/effort high"}
+SETTINGS = (*MODES, *MODEL_TEXT)
+CAPTURE = (*PANELS, *OPERATIONS, *SETTINGS, "find", "history")
 SIDE = ("btw", "recap", "summarize")
 SIDE_RESULT = "SyntheticIndependentAnswer"
-ACP = {**dict.fromkeys(OPERATIONS), "goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
+ACP = {**dict.fromkeys((*OPERATIONS, *SETTINGS)), "goal": "No goal is set.", "mcp": "No MCP servers connected.", "tools": "update_plan", **QUERIES}
 ENTER, LEAVE, FRAME = b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?2026l"
 REFUSAL = b"Unsupported command in this TUI. Nothing was sent."
 
@@ -81,7 +83,7 @@ def inventory():
     entries = read(REGISTRY)["slash"]
     names = [name for item in entries for name in [item["name"], *item["aliases"]]]
     require(len(names) == len(set(names)) == 107 and set(LOCAL) <= set(names)
-            and set(names).intersection(ACP) == set(QUERIES) | set(OPERATIONS) and not set(LOCAL).intersection(ACP), "review changed slash inventory")
+            and set(names).intersection(ACP) == set(QUERIES) | set(OPERATIONS) | set(SETTINGS) and not set(LOCAL).intersection(ACP), "review changed slash inventory")
     return dict(local=LOCAL, agent=list(ACP), rejected=sorted(set(names) - set(LOCAL) - set(ACP)))
 
 
@@ -101,6 +103,8 @@ def manifest(pair):
 
 
 def agent_text(name):
+    if name in MODEL_TEXT:
+        return MODEL_TEXT[name]
     if name == "compact":
         return "/compact --snapshot"
     if name == "btw":
@@ -135,6 +139,14 @@ class Terminal:
         self.proc = None
         stack.callback(self.close)
 
+    def add_model(self):
+        config = Path(self.env["ASTER_CONFIG"])
+        source = config.read_text("utf-8")
+        original = '  models "gpt" {'
+        require(source.count(original) == 1, "fixture model not found")
+        config.write_text(source.replace(original,
+            '  models "alt" { reasoning_control = { mode = "effort", levels = ["low", "high"] } }\n' + original), "utf-8")
+
     def close(self):
         if self.proc is not None:
             stop_client(self.proc)
@@ -161,14 +173,14 @@ class Terminal:
             elif self.proc.poll() is not None:
                 raise AssertionError(f"unexpected terminal exit {self.proc.returncode}: {data[-300:]!r}")
 
-    def start(self, resume=""):
+    def start(self, resume="", *, model="mock/gpt"):
         before = self.sessions()
         argv = [self.pair / "aster", "--fullscreen"]
         if resume:
             argv.extend(["--resume", resume])
         self.proc = subprocess.Popen(argv, cwd=self.work, env=self.env, start_new_session=True,
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave)
-        data = self.turn(b"", ENTER, b"mock/gpt", FRAME)
+        data = self.turn(b"", ENTER, model.encode(), FRAME)
         require(verify_child(self.proc.pid, self.pair / "aster-acp"), "unmatched ACP child")
         if not resume:
             self.sid, = self.sessions() - before
@@ -197,6 +209,28 @@ def exercise(name, io, row):
         # The synchronized repaint reuses the previous footer prefix "Tab ".
         io(b"\t", b"Keyboard shortcuts", b"Ctrl+y", b"commands ", FRAME)
         io(b"\x1b", b"mock/gpt", FRAME)
+    elif name in MODES:
+        expected = MODES[name].encode()
+        command(agent_text(name), FRAME, visible=(b"Switched to mode: " + expected, b"mock/gpt  " + expected))
+        if name != "plan":
+            command(agent_text(name), FRAME, visible=(b"Switched to mode: Normal",))
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "mode terminal not restored")
+    elif name in MODEL_TEXT:
+        if name == "effort":
+            command(MODEL_TEXT["model"], FRAME, visible=(b"Default model: mock/alt (low)",))
+        level = b"high" if name == "effort" else b"low"
+        caption = b"mock/alt (" + level + b")"
+        command(agent_text(name), FRAME, visible=(b"Default model: " + caption,))
+        require(row["saved"] == ["mock/alt", level.decode()], "model or effort not saved")
+        io(b"/exit\r", LEAVE)
+        require(row["clean_exit"], "model terminal not restored")
+    elif name == "history":
+        command("/history", FRAME, visible=(b"Messages:", b"Tokens:", b"Session:  " + row["session"][:8].encode()))
+    elif name == "find":
+        command("/tasks", FRAME, visible=(b"No background tasks.", b"Add a follow-up"))
+        command("/find No background", FRAME, visible=(b"search: No background", b"1/1", b"No background tasks."))
+        io(b"\x1b", FRAME, visible=(b"Ctrl+c:exit",))
     elif name in OPERATIONS:
         if name in SIDE:
             if name != "btw":
@@ -276,17 +310,16 @@ def exercise(name, io, row):
     elif name in PANELS:
         # KTUI draws only changed cells. Verify the actual panel, including the
         # mode line which can reuse cells from the previous frame.
-        stream = base64.b64decode(row["opening"], validate=True)
-        draft = ("/" + name).encode()
-        stream += io(draft, draft)
-        stream += io(b"\r", b"measured" if name == "context" else b"close", FRAME)
-        screen = viewport(stream, 40, 135)
         required = ((b"Queued prompts", b"No queued prompts.", b"Esc close") if name == "queue" else
                     (b"Aster Code Doctor", b"Mode: fullscreen", b"Viewport: 135x40",
                      b"Terminal:", b"Clipboard:", b"Findings", b"Esc close"))
         if name in PAGES:
             required = (b"Esc close", *(marker.encode() for marker in PAGES[name]))
-        require(all(m in screen for m in required), "incomplete panel: " + name)
+        # Prefix matches can render another "Esc close" in the command
+        # picker. Wait for the submitted panel, including its own footer.
+        draft = ("/" + name).encode()
+        io(draft, FRAME, visible=(b"\xe2\x86\x92 " + draft,))
+        io(b"\r", FRAME, visible=required)
         io(b"\x1b", b"mock/gpt", FRAME)
         io(b"/exit\r", LEAVE)
         require(row["clean_exit"], "panel terminal not restored")
@@ -314,13 +347,15 @@ def exercise(name, io, row):
 
 
 def measure(term, name):
+    if name in MODEL_TEXT:
+        term.add_model()
     if name in SIDE:
         term.model.nonstream_text = SIDE_RESULT
     if name == "cd":
         (term.work / "next").mkdir()
     opening = term.start() if term.proc is None else None
     row = dict(name=name, session=term.sid, events=[])
-    if name in PANELS or name in SWITCHES or name in OPERATIONS:
+    if name in SWITCHES or name in CAPTURE:
         row["opening"] = base64.b64encode(opening).decode()
     original = term.sessions()
     require(term.sid in original, "current session missing")
@@ -335,7 +370,7 @@ def measure(term, name):
             require(all(m in data for m in markers), "missed resumed transcript")
         else:
             data = term.turn(keys, *markers, history=screen_bytes, visible=visible)
-        if name in OPERATIONS:
+        if name in CAPTURE:
             screen_bytes += data
         if LEAVE in markers and ENTER in markers and name in ("new", "clear", "resume", "cd") and "fresh" not in row:
             current = term.sessions()
@@ -348,6 +383,14 @@ def measure(term, name):
             row["removed"] = original - current == {term.sid} and not any(
                 (term.work / ".aster/sessions").glob(f"*/{term.sid}"))
             require(verify_child(term.proc.pid, term.pair / "aster-acp"), "unmatched replacement ACP")
+        if name in MODEL_TEXT and visible:
+            config = Path(term.env["ASTER_CONFIG"])
+            path, = (config.parent / ".aster/sessions").glob(f"*/{term.sid}/summary.json")
+            saved = json.loads(path.read_bytes())
+            row["saved"] = [saved["current_model_id"], saved["reasoning_effort"]]
+            source = config.read_text("utf-8")
+            require(f'default_model = "{row["saved"][0]}"' in source and
+                    f'reasoning_effort = "{row["saved"][1]}"' in source, "selection and ACL diverged")
         if name == "compact" and visible:
             files = term.work.glob(f".aster/sessions/*/{term.sid}/*.jsonl")
             records = [json.loads(line) for file in files for line in file.read_text().splitlines()]
@@ -380,7 +423,7 @@ def verify(row, name):
         sent, data = events.pop(0)
         response = base64.b64decode(data, validate=True)
         require(sent.encode() == keys and all(m in response for m in markers), "bad PTY observation: " + name)
-        if name in OPERATIONS:
+        if name in CAPTURE:
             screen_bytes += response
         if visible:
             screen = viewport(screen_bytes, 40, 135)
@@ -426,7 +469,7 @@ def drive(pair, path, actions):
             # Each empty-session query must observe its own reply, regardless of action order.
             if name in PANELS or name in SWITCHES or name in HOME or name in EXCHANGE:
                 group = "panels"
-            elif name in QUERIES or name in SESSIONS or name in OPERATIONS:
+            elif name in QUERIES or name in SESSIONS or name in CAPTURE:
                 group = name
             else:
                 group = "accepted" if name in LOCAL or name in ACP else "rejected"

@@ -1,7 +1,7 @@
 namespace tui;
 import std;
 import ktui;
-import text.unicode;
+import regex;
 import .editor;
 import .welcome;
 import .turn;
@@ -18,6 +18,13 @@ struct SearchHit {
 struct Search {
     kind: SearchKind = .Off,
     query: u8[..4096] = "",
+    killed: u8[..4096] = "",
+    cursor: i64 = 0,
+    browsing: bool = false,
+    scanned: i64 = -1,
+    invalid: bool = false,
+    limited: bool = false,
+    saved_scroll: i64 = 0,
     selected: i64 = 0,
     hits: SearchHit[>..] = [],
 }
@@ -33,6 +40,10 @@ fn match_row(search: Search&, history: const u8[:], start: i64, end: i64, entry:
 fn refresh_search(search: Search&, prompts: const PromptRange[:], entries: const TurnBlock[:], history: const u8[:]) {
     search.hits.clear();
     search.selected = 0;
+    if search.kind == .Find {
+        search_entries(search, entries, history);
+        return;
+    }
     if search.kind == .History {
         var next = prompts.len;
         while next > 0 {
@@ -52,40 +63,96 @@ fn refresh_search(search: Search&, prompts: const PromptRange[:], entries: const
     }
 }
 
+fn search_entries(search: Search&, entries: const TurnBlock[:], history: const u8[:]) {
+    search.selected = 0;
+    search.hits.clear();
+    search.scanned = history.len;
+    search.invalid = false;
+    search.limited = false;
+    if search.query.len == 0 { return; }
+    var smart = true;
+    for c in search.query { if c >= 'A' && c <= 'Z' { smart = false; break; } }
+    var expression = str(if smart { "(?i)" } else { "" }, search.query[..]);
+    var error: u8[>..] = [];
+    var re = regex::compile(expression, error);
+    if error.len > 0 { search.invalid = true; return; }
+    for item, index in entries {
+        if item.end == item.start || item.elapsed >= 0 { continue; }
+        var text = str(history[item.start..item.end]);
+        regex::each_match(re, text) { start, end =>
+            if search.hits.len >= 100000 { search.limited = true; return; }
+            if start < end && (text[start] & 192) != 128 && (end == text.len || (text[end] & 192) != 128) {
+                search.hits.push(SearchHit { start: item.start + start, end: item.start + end, entry: index, offset: start });
+            }
+        }
+    }
+    search.selected = max(0, search.hits.len - 1);
+}
+
 fn search_insert(search: Search&, text: const u8[:]) -> bool {
-    if text.len + search.query.len > 4096 || contains(text, '\n') || contains(text, '\r') ||
-        contains(text, '\t') { return false; }
-    var input = Editor { .. };
+    if search.browsing || text.len + search.query.len > search.query.cap ||
+       contains(text, '\n') || contains(text, '\r') || contains(text, '\t') { return false; }
+    var input = Editor { cursor: search.cursor, .. };
+    input.text.append(search.query[..]);
     if !edit_insert(input, text) { return false; }
-    search.query.append(input.text[..]);
+    search.query = input.text[..];
+    search.cursor = input.cursor;
     return true;
 }
 
 fn search_edit(search: Search&, key: ktui::KeyEvent) -> bool {
     let code = key.code;
-    let last = max(0, search.hits.len - 1);
-    if code == ktui::KeyCode.Up { search.selected = max(0, search.selected - 1); }
-    else if code == ktui::KeyCode.Down { search.selected = min(last, search.selected + 1); }
-    else if code == ktui::KeyCode.PageUp { search.selected = max(0, search.selected - 8); }
-    else if code == ktui::KeyCode.PageDown { search.selected = min(last, search.selected + 8); }
-    else if code == ktui::KeyCode.Backspace && search.query.len > 0 {
-        let at, _ = edit_cluster(search.query, search.query.len - 1);
-        while search.query.len > at { search.query.pop(); }
-        return true;
-    }
-    else if key.modifiers == ktui::CONTROL && code.is_char('u') {
-        search.query.clear();
-        return true;
-    } else if key.modifiers == 0 || key.modifiers == ktui::SHIFT {
-        match code {
-            Char c => {
-                var bytes: u8[>..] = [];
-                return unicode::encode_rune(c.ch, bytes) && search_insert(search, bytes);
-            },
-            _ => {},
+    let count = search.hits.len;
+    let find = search.kind == .Find || search.browsing;
+    let next = code == ktui::KeyCode.Down || (search.browsing && code.is_char('n'));
+    let prev = code == ktui::KeyCode.Up || (search.browsing && code.is_char('N'));
+    if next || prev {
+        if count > 0 {
+            let row = search.selected + (if next { 1 } else { -1 });
+            search.selected = if find { (row + count) % count } else { min(count - 1, max(0, row)) };
         }
+        return false;
     }
-    return false;
+    if code == ktui::KeyCode.PageUp { search.selected = max(0, search.selected - 8); return false; }
+    if code == ktui::KeyCode.PageDown { search.selected = min(max(0, count - 1), search.selected + 8); return false; }
+    if search.browsing { return false; }
+    var draft = Editor { cursor: search.cursor, .. };
+    draft.text.append(search.query[..]);
+    draft.killed.append(search.killed[..]);
+    var note: u8[..128] = "";
+    editor_key(draft, key, note);
+    if draft.text.len > search.query.cap { search.limited = true; return false; }
+    let changed = draft.text[..] != search.query[..];
+    search.query = draft.text[..];
+    search.killed = draft.killed[..];
+    search.cursor = draft.cursor;
+    return changed;
+}
+
+fn render_find(frame: ktui::Frame&, search: const Search&) {
+    let area = frame.area();
+    let width = area.width as i64;
+    if width < 14 || area.height < 1 { return; }
+    let y = area.y + (area.height as i64) - 1;
+    let count = search.hits.len;
+    let counter = if search.invalid { str("bad pattern") }
+        else if search.limited { str("search limit reached") }
+        else if count == 0 { str(if search.query.len > 0 { "no matches" } else { "" }) } else { str(search.selected + 1, "/", count) };
+    let right = max(10, width - counter.len - 1);
+    frame.render_widget(ktui::Clear { }, ktui::rect(0, y, width, 1));
+    frame.buffer.set_style(ktui::rect(0, y, width, 1), gray(235).bg(base_color()));
+    frame.buffer.set_string(1, y, "search: ", gray(200));
+    var first = 0;
+    var cells = ktui::string_width(search.query[..search.cursor]);
+    while first < search.cursor && 9 + cells >= right {
+        let next, columns = ktui::next_grapheme(search.query, first);
+        first = next;
+        cells -= columns;
+    }
+    frame.buffer.set_stringn(9, y, search.query[first..], right - 9, gray(245));
+    frame.buffer.set_stringn(right, y, counter, width - right, gray(200));
+    if search.browsing { return; }
+    frame.set_cursor_position(ktui::Position { x: (9 + cells) as u16, y: y as u16 });
 }
 
 fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:]) {
@@ -102,7 +169,7 @@ fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:
     frame.buffer.set_stringn(0, top, str(title, "   ", total, " matches"), width, gray(245).bold());
     let query = search.query[..];
     var start = 0;
-    var cells = ktui::string_width(query);
+    var cells = ktui::string_width(query[..search.cursor]);
     while start < query.len && cells >= width - 2 {
         let next, advance = ktui::next_grapheme(query, start);
         start = next;

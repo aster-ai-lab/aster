@@ -14,6 +14,7 @@ import encoding.msgpack;
 import channel;
 import math;
 import sync;
+import .ignore;
 import .turn;
 import .workspace;
 import .value;
@@ -171,38 +172,6 @@ fn add_file(idx: Index&, file: const u8[:], bytes: const u8[:]) {
         line = next;
     }
     if idx.chunks.len != before { idx.files++; }
-}
-
-fn ignored(rules: const u8[:], file: const u8[:], name: const u8[:]) -> bool {
-    var skip = false;
-    each_split(rules, '\n') { raw =>
-        var line = trim(raw);
-        if line.len > 0 && line[0] != '#' {
-            let negate = line[0] == '!';
-            if negate { line = line[1..]; }
-            let rooted = line.len > 0 && line[0] == '/';
-            if rooted { line = line[1..]; }
-            if ends_with(line, "/") { line = line[..line.len - 1]; }
-            if line.len > 0 && (path::match_glob(line, file) || (!rooted && path::match_glob(line, name))) { skip = !negate; }
-        }
-    }
-    return skip;
-}
-
-struct Directory {
-    offset: i64,
-    length: i64,
-    depth: i64,
-    parent: i64,
-    ignore_at: i64 = 0,
-    ignore_len: i64 = 0,
-}
-
-root struct Scanner {
-    paths: u8[>..],
-    rules: u8[>..],
-    dirs: Directory[>..],
-    wiki_only: bool = false,
 }
 
 fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
