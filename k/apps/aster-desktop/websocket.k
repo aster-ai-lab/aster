@@ -106,6 +106,12 @@ fn field(payload: const u8[:], name: const u8[:]) -> const u8[:] {
     return scalar[..end];
 }
 
+fn builtin_agents(product: const u8[:], out: u8[>..]&) {
+    out.append("{\"agents\":[{\"id\":\"aster\",\"name\":");
+    out.append(value::quoted(product)[..]);
+    out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":\"aster-acp\",\"version\":null,\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":false,\"delete\":false,\"archive\":false,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
+}
+
 fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], hello: bool&) -> bool {
     let id = field(payload, "id");
     let method = field(payload, "method");
@@ -128,7 +134,7 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         host_os(platform);
         return send(socket, str("{\"id\":", id, ",\"result\":{\"version\":\"9.5.2\",\"protocolVersion\":1,\"platform\":",
             value::quoted(platform)[..], ",\"product\":", value::quoted(product)[..], ",\"hostname\":\"\",\"homeDir\":", value::quoted(workspace)[..],
-            ",\"dataDir\":", value::quoted(state)[..], ",\"quickChatDirs\":[],\"builtinAgentIds\":[],\"manageHost\":false,\"remoteClient\":false,\"core\":\"k\"}}"));
+            ",\"dataDir\":", value::quoted(state)[..], ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\"],\"manageHost\":false,\"remoteClient\":false,\"core\":\"k\"}}"));
     }
     if method == "threads.list" {
         var result: u8[>..] = [];
@@ -138,7 +144,11 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"K session catalog unavailable\"}}"));
     }
     if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[]}}")); }
-    if method == "agents.list" || method == "agents.refresh" { return send(socket, str("{\"id\":", id, ",\"result\":{\"agents\":[]}}")); }
+    if method == "agents.list" || method == "agents.refresh" {
+        var agents: u8[>..] = [];
+        builtin_agents(product, agents);
+        return send(socket, str("{\"id\":", id, ",\"result\":", agents[..], "}"));
+    }
     if method == "projects.list" {
         return send(socket, str("{\"id\":", id, ",\"result\":{\"projects\":[{\"path\":", value::quoted(workspace)[..],
             ",\"name\":", value::quoted(path::base(workspace))[..], ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":false,\"threadCount\":0,\"rootThreadCount\":0}]}}"));
