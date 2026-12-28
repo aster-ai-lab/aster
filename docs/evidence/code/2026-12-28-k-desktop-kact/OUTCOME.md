@@ -19,6 +19,11 @@ shell and GitHub Actions are outside this run.
   The repository's `just build` wrapper could not select Python 3.11 because
   this machine's `python3` is older, so the equivalent pinned interpreter was
   used directly.
+- `python3.12 scripts/kact/local.py desktop --build-only` passed. The Aster
+  React renderer and Tauri shell built from `apps/desktop` with the local K ACP.
+- `python3.12 scripts/kact/local.py work --build-only` passed. The ToWork
+  React renderer and Tauri shell built from `apps/work` with the same local K
+  ACP, while retaining its separate product directory and bundle identity.
 - `scripts/kact/client_trials.py --live --client desktop --cases python-04 read_file-01`
   passed both arms for both cases. The trace verified the real page,
   authenticated WebSocket, `agents.options`, `threads.start`, selected ACP
