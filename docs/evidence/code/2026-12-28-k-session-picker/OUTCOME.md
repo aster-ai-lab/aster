@@ -50,3 +50,19 @@ upgrade again in an isolated directory. Package checks remain mandatory.
 No all-green legacy comparison, execution of assertions past the menu
 failure, live service coverage, Kylin VM, new platform qualification or
 release publication is claimed by this check.
+
+## Minimal footer follow-up
+
+On 35fe33461 the first Bombadil slash trial failed because the mode
+confirmation replaced the minimal help line. The trace is retained under
+target/v35fe/bombadil/slash in the verification checkout. Moved the
+confirmation to terminal scrollback on entry. The updated K digest is
+`0db52019d5e8b6670fd65bc0c2f04e7109fec53a36694ce333180aceb6503065`.
+
+- Built with `python3 scripts/kact/tui_pair.py target/pair8`.
+  `python3 scripts/kact/k_bombadil_slash.py --pair "$ASTER_K_PAIR" --out "$RESULT/slash8"`
+  passed three trials and three reproductions of 110 operations each
+  (71 local, 38 agent, one refusal), including the original footer check.
+- Repeated the shipped_tui_e2e command above with pair8 and output picker8.
+  The separate goal deadline passed in 121.01 s. The regular result remained
+  65 passed, 2 ignored and one legacy /plan visibility failure.
