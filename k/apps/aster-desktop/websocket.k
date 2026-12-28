@@ -1,25 +1,108 @@
+// Multi-client WebSocket transport & single-owner central event loop for K Desktop Host.
 namespace desktopws;
 
 import std;
+import os;
 import net;
 import net.ws;
+import json;
 import path;
+import uuid;
+import channel;
 import text.unicode;
-import url;
-import aster_os;
-import aster_core.store_files;
+import aster_core.config;
+import aster_core.config_paths;
 import aster_core.store;
+import aster_core.store_files;
 import aster_core.value;
+import .policy;
+import .events;
+import .http;
 import .data;
+import .acp_runtime;
 
 const MAX_FRAME = 33554432;
-const MAX_HEADER = 32768;
+const MAX_CLIENTS = 64;
+const MAX_THREADS = 32;
+const MAX_SUBS = 32;
 
-fn reject(socket: i64, status: const u8[:], body: const u8[:]) -> bool {
-    let wire = str("HTTP/1.1 ", status, "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ",
-        body.len, "\r\nConnection: close\r\n\r\n", body);
-    net::write(socket, wire);
-    return false;
+struct Sub {
+    active: bool = false,
+    thread_id: u8[..160] = "",
+    last_seq: i64 = 0,
+}
+
+struct Client {
+    active: bool = false,
+    socket: i64 = 0,
+    authenticated: bool = false,
+    hello: bool = false,
+    subs: Sub[MAX_SUBS] = [Sub { .. }; MAX_SUBS],
+}
+
+struct LiveThread {
+    active: bool = false,
+    id: u8[..160] = "",
+    native_id: u8[..128] = "",
+    cwd: u8[..4096] = "",
+    title: u8[..512] = "",
+    preview: u8[..1024] = "",
+    model: u8[..256] = "",
+    mode: u8[..64] = "default",
+    turn_state: i64 = 0, // 0=idle, 1=running, 2=awaiting_input, 3=stopping
+    seq: i64 = 0,
+    ordinal: i64 = 0,
+    turn_counter: i64 = 0,
+    current_turn_id: u8[..64] = "",
+    active_msg_slot: i64 = -1,
+    active_msg_id: u8[..64] = "",
+    active_msg_ord: i64 = 0,
+    active_thought_slot: i64 = -1,
+    active_thought_id: u8[..64] = "",
+    active_thought_ord: i64 = 0,
+    cmd_ch: channel::ByteChannel = channel::ByteChannel { id: 0 },
+    worker_thread: i64 = 0,
+    acp_alive: bool = false,
+    last_error: bool = false,
+    archived: bool = false,
+    pinned: bool = false,
+}
+
+struct ItemSlot {
+    thread_slot: i64 = -1,
+    start: i64 = 0,
+    length: i64 = 0,
+    ordinal: i64 = 0,
+    call_id: u8[..128] = "",
+}
+
+struct TextChunk {
+    thread_slot: i64 = -1,
+    kind: i64 = 0, // 0=msg, 1=thought
+    start: i64 = 0,
+    length: i64 = 0,
+}
+
+struct RawSlot {
+    thread_slot: i64 = -1,
+    start: i64 = 0,
+    length: i64 = 0,
+}
+
+// Single-owner root container for all mutable desktop host state.
+root struct Hub {
+    clients: Client[MAX_CLIENTS] = [Client { .. }; MAX_CLIENTS],
+    active_clients: i64 = 0,
+    threads: LiveThread[MAX_THREADS] = [LiveThread { .. }; MAX_THREADS],
+    items: ItemSlot[>..] = [],
+    item_pool: u8[>..] = [],
+    chunks: TextChunk[>..] = [],
+    chunk_pool: u8[>..] = [],
+    raws: RawSlot[>..] = [],
+    raw_pool: u8[>..] = [],
+    commands_start: i64[MAX_THREADS] = [0; MAX_THREADS],
+    commands_len: i64[MAX_THREADS] = [0; MAX_THREADS],
+    commands_pool: u8[>..] = [],
 }
 
 fn has_token(value: const u8[:], expected: const u8[:]) -> bool {
@@ -48,13 +131,18 @@ fn header_authorized(header: const u8[:], secret: const u8[:], present: bool&) -
 }
 
 fn upgrade(socket: i64, header: const u8[:], secret: const u8[:], authenticated: bool&) -> bool {
+    if !desktophttp::origin_ok(header) { return desktophttp::respond_empty(socket, "403 Forbidden") && false; }
     let request, _, found = split_once(header, '\n');
-    if !found { return reject(socket, "400 Bad Request", ""); }
+    if !found { return desktophttp::respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "") && false; }
     let method, rest, first = split_once(trim(request), ' ');
     let uri, version, second = split_once(rest, ' ');
-    if !first || !second || method != "GET" || trim(version) != "HTTP/1.1" { return reject(socket, "400 Bad Request", ""); }
-    let path, _, _ = split_once(uri, '?');
-    if path != "/api/ws" { return reject(socket, "404 Not Found", ""); }
+    if !first || !second || method != "GET" || trim(version) != "HTTP/1.1" {
+        return desktophttp::respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "") && false;
+    }
+    let req_path, _, _ = split_once(uri, '?');
+    if req_path != "/api/ws" {
+        return desktophttp::respond(socket, "404 Not Found", "text/plain; charset=utf-8", "") && false;
+    }
     var key: u8[>..] = [];
     var connection = false;
     var websocket = false;
@@ -71,517 +159,1640 @@ fn upgrade(socket: i64, header: const u8[:], secret: const u8[:], authenticated:
         if name[..] == "sec-websocket-key" && key.len == 0 { key.append(value); }
     }
     if !connection || !websocket || !version_ok || key.len == 0 {
-        return reject(socket, "400 Bad Request", "");
+        return desktophttp::respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "") && false;
     }
     var auth_header = false;
     authenticated = header_authorized(header, secret, auth_header);
-    if secret.len > 0 && auth_header && !authenticated { return reject(socket, "401 Unauthorized", ""); }
+    if secret.len > 0 && auth_header && !authenticated {
+        return desktophttp::respond(socket, "401 Unauthorized", "text/plain; charset=utf-8", "") && false;
+    }
     var accept: u8[>..] = [];
     ws::accept_key(key, accept);
     let answer = str("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ",
         accept[..], "\r\n\r\n");
-    return net::write(socket, answer) == answer.len;
+    return desktophttp::write_all(socket, answer);
 }
 
-fn send(socket: i64, payload: const u8[:]) -> bool {
+fn send_frame(socket: i64, opcode: u8, payload: const u8[:]) -> bool {
     var frame: u8[>..] = [];
-    ws::encode_frame(ws::OP_TEXT, payload, true, false, [0; 4], frame);
-    return net::write(socket, frame) == frame.len;
+    ws::encode_frame(opcode, payload, true, false, [0; 4], frame);
+    return desktophttp::write_all(socket, frame);
 }
 
-fn notify_started(socket: i64, result: const u8[:], used_read: bool) -> bool {
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let root, issue = json::parse(result, nodes, decoded);
-    if issue.len != 0 { return false; }
-    let thread = json::member(root, "thread");
-    let items = json::member(json::member(root, "items"), "items");
-    if !thread || !items || !value::is_array(items) { return false; }
-    let thread_id = value::text(thread, "id");
-    var has_answer = false;
-    json::each(items) { item => if value::text(item, "type") == "agent_message" { has_answer = true; } }
-    if !has_answer { return true; }
-    var seq = 0;
-    json::each(items) { item =>
-        seq++;
-        let event = str("{\"event\":\"thread.event\",\"data\":{\"threadId\":", value::quoted(thread_id)[..],
-            ",\"seq\":", value::number(item, "ordinal", seq), ",\"event\":{\"type\":\"item_added\",\"item\":", value::encode(item)[..], "}}}");
-        if !send(socket, event) { return false; }
-        if used_read && seq == 1 {
-            seq++;
-            let tool = str("{\"id\":\"k-read\",\"ordinal\":", seq, ",\"ts\":null,\"turnId\":null,\"type\":\"tool_call\",\"callId\":\"k-read\",\"kind\":\"read\",\"name\":\"read\",\"title\":\"read\",\"status\":\"completed\",\"input\":null,\"output\":null,\"content\":[],\"locations\":[],\"childThreadIds\":[]}");
-            let tool_event = str("{\"event\":\"thread.event\",\"data\":{\"threadId\":", value::quoted(thread_id)[..],
-                ",\"seq\":", seq, ",\"event\":{\"type\":\"item_added\",\"item\":", tool[..], "}}}");
-            if !send(socket, tool_event) { return false; }
-        }
+fn send_text(socket: i64, payload: const u8[:]) -> bool {
+    return send_frame(socket, ws::OP_TEXT, payload);
+}
+
+// Per-connection WebSocket reader thread. Never writes to socket directly after upgrade.
+fn read_loop(socket: i64, header: const u8[:], initial: const u8[:], secret: const u8[:]) {
+    var authenticated = false;
+    if !upgrade(socket, header, secret, authenticated) {
+        net::close(socket);
+        return;
     }
-    return send(socket, str("{\"event\":\"thread.completed\",\"data\":{\"thread\":", value::encode(thread)[..], "}}"));
-}
-
-fn field(payload: const u8[:], name: const u8[:]) -> const u8[:] {
-    let marker = str("\"", name, "\"");
-    let at = find(payload, marker);
-    if at < 0 { return ""; }
-    let tail = payload[at + marker.len..];
-    let _, after, colon = split_once(tail, ':');
-    if !colon { return ""; }
-    let value = trim(after);
-    if value.len == 0 { return ""; }
-    if value[0] == '"' {
-        let quoted, _, found = split_once(value[1..], '"');
-        if !found { return ""; }
-        return quoted;
+    let ack = channel::open_bytes(1, 64);
+    defer channel::release(ack);
+    desktopev::post(desktopev::HostEvent {
+        kind: desktopev::WS_OPENED,
+        socket: socket,
+        flag: authenticated,
+        mailbox: ack,
+        ..
+    });
+    var ack_buf: u8[>..] = [];
+    while true {
+        let got = channel::try_recv(ack, ack_buf);
+        if got < 0 { net::close(socket); return; }
+        if got == 1 { break; }
+        sleep_ms(1);
     }
-    let first, _, found = split_once(value, ',');
-    let scalar = trim(if found { first } else { value });
-    var end = scalar.len;
-    while end > 0 && (scalar[end - 1] == '}' || scalar[end - 1] == ']') {
-        end--;
+    let slot, ok_slot = parse_int(ack_buf);
+    if !ok_slot || slot < 0 {
+        net::close(socket);
+        return;
     }
-    return scalar[..end];
-}
-
-fn builtin_agents(product: const u8[:], out: u8[>..]&) {
-    out.append("{\"agents\":[{\"id\":\"aster\",\"name\":");
-    out.append(value::quoted(product)[..]);
-    out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":\"aster-acp\",\"version\":null,\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":false,\"delete\":false,\"archive\":false,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
-}
-
-fn builtin_agent_options(out: u8[>..]&) {
-    out.append("{\"options\":[");
-    out.append("{\"id\":\"model\",\"name\":\"Model\",\"description\":null,\"category\":\"model\",\"currentValue\":\"kimi-03/k3.2-flash\",\"choices\":[");
-    out.append("{\"value\":\"kimi-03/k3.2-flash\",\"name\":\"k3.2-flash\",\"description\":null,\"group\":\"kimi-03\",\"danger\":false}");
-    out.append("]},{\"id\":\"mode\",\"name\":\"Permission mode\",\"description\":null,\"category\":\"mode\",\"currentValue\":\"default\",\"choices\":[");
-    out.append("{\"value\":\"default\",\"name\":\"Normal\",\"description\":null,\"group\":null,\"danger\":false},{\"value\":\"yolo\",\"name\":\"YOLO\",\"description\":\"Run local commands on the host without approval prompts\",\"group\":null,\"danger\":true}");
-    out.append("]}],\"commands\":[],\"needsSession\":false}");
-}
-
-fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&, voice_model: u8[>..]&) {
     var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
-    for line in split(raw, '\n') {
-        if line.len == 0 { continue; }
-        var nodes: json::Node[>..] = [];
-        var decoded: u8[>..] = [];
-        let request, issue = json::parse(line, nodes, decoded);
-        if issue.len != 0 { continue; }
-        let patch = json::member(json::member(request, "params"), "patch");
-        if !patch { continue; }
-        if json::member(patch, "idleReleaseMinutes") { idle = value::number(patch, "idleReleaseMinutes", idle); }
-        if json::member(patch, "closeToTray") { close = value::flag(patch, "closeToTray"); }
-        if json::member(patch, "confirmationTimeoutSecs") { timeout = value::number(patch, "confirmationTimeoutSecs", timeout); }
-        if json::member(patch, "port") { port = value::number(patch, "port", port); }
-        if json::member(patch, "remoteResume") { resume = value::flag(patch, "remoteResume"); }
-        if json::member(patch, "externalEditor") { editor.clear(); editor.append(value::text(patch, "externalEditor")); }
-        if json::member(patch, "notificationsEnabled") { notifications = value::flag(patch, "notificationsEnabled"); }
-        if json::member(patch, "autoTitle") { auto_title = value::flag(patch, "autoTitle"); }
-        let voice = json::member(patch, "voice");
-        if voice && json::member(voice, "modelId") { voice_model.clear(); voice_model.append(value::text(voice, "modelId")); }
-    }
-}
-
-fn default_settings(state: const u8[:], out: u8[>..]&) {
-    var idle: i64 = 30;
-    var close = true;
-    var timeout: i64 = 1800;
-    var port: i64 = 0;
-    var resume = false;
-    var editor: u8[>..] = [];
-    var notifications = true;
-    var auto_title = false;
-    var voice_model: u8[>..] = [];
-    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
-    let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
-    let model_json: u8[>..] = if voice_model.len > 0 { value::quoted(voice_model)[..] } else { str("null") };
-    out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
-        ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
-        ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
-        ",\"notificationsEnabled\":", notifications,
-        ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":", model_json[..],
-        ",\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":null,\"endpointModel\":null,\"cleanupUrl\":null,\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":", auto_title, "}"));
-}
-
-fn update_settings(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let request, issue = json::parse(payload, nodes, decoded);
-    if issue.len != 0 || !json::member(json::member(request, "params"), "patch") { return false; }
-    let file = config::join_path(state, "desktop-settings.jsonl");
-    if !append_file(file, str(payload, "\n")) || !sync_file(file) { return false; }
-    default_settings(state, out);
-    return true;
-}
-
-fn remote_status(out: u8[>..]&) {
-    out.append("{\"enabled\":false,\"port\":0,\"tailscale\":{\"installed\":false,\"running\":false,\"dnsName\":null,\"httpsReady\":false,\"serveUrl\":null},\"externalUrl\":null,\"lanUrl\":null,\"resumeError\":null,\"pairingExpiresAt\":null,\"devices\":[]}");
-}
-
-fn voice_status(out: u8[>..]&) {
-    out.append("{\"supported\":false,\"installed\":false,\"installing\":false,\"ready\":false,\"mode\":\"uninstalled\",\"modelName\":\"\",\"downloadBytes\":0,\"installedBytes\":0,\"error\":null,\"activeModelId\":\"\",\"models\":[],\"languageHint\":false,\"cleanup\":false}");
-}
-
-fn storage_status(state: const u8[:], out: u8[>..]&) {
-    let folder = str("{\"path\":", value::quoted(state)[..], ",\"bytes\":0,\"custom\":false}");
-    out.append(str("{\"data\":", folder[..], ",\"quickChats\":", folder[..], ",\"earlierQuickChats\":[],\"voice\":", folder[..], ",\"dataParts\":[]}"));
-}
-
-fn fs_list(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
-    let requested = field(payload, "path");
-    let source = if requested.len > 0 { requested } else { workspace };
-    var resolved: u8[>..] = [];
-    if !realpath(source, resolved) || stat_kind(resolved, false) != 2 { return false; }
-    var rows: dirscan::Entry[>..] = [];
-    if !dirscan::read(resolved, rows) || rows.len > 10000 { return false; }
-    sort(rows[..]) { a, b => a.kind == 2 || (a.kind == b.kind && compare(a.name[..], b.name[..]) < 0) }
-    out.append("{\"path\":"); out.append(value::quoted(resolved)[..]);
-    let parent = path::dir(resolved);
-    if parent.len == 0 || parent[..] == resolved[..] { out.append(",\"parent\":null"); }
-    else { out.append(",\"parent\":"); out.append(value::quoted(parent)[..]); }
-    out.append(",\"entries\":[");
-    var first = true;
-    for row in rows {
-        if !first { out.push(','); }
-        first = false;
-        let full = config::join_path(resolved, row.name);
-        format(out, "{\"name\":", value::quoted(row.name)[..], ",\"path\":",
-            value::quoted(full)[..], ",\"isDir\":", if row.kind == 2 { "true" } else { "false" }, "}");
-    }
-    out.append("]}");
-    return true;
-}
-
-fn workspace_file(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
-    let requested = field(payload, "path");
-    if requested.len == 0 || requested.len > 4096 || contains(requested, 0) { return false; }
-    let cwd = field(payload, "cwd");
-    let base = if cwd.len > 0 { cwd } else { workspace };
-    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
-    var resolved: u8[>..] = [];
-    if !realpath(candidate, resolved) { return false; }
-    if stat_kind(resolved, false) == 2 {
-        out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
-            ",\"sizeBytes\":0,\"content\":{\"kind\":\"directory\"}}"));
-        return true;
-    }
-    if stat_kind(resolved, false) != 1 || stat_size(resolved, false) > 262144 { return false; }
-    var text: u8[>..] = [];
-    if !store::read_bounded(resolved, 262144, text) || !unicode::valid_utf8(text) { return false; }
-    out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
-        ",\"sizeBytes\":", stat_size(resolved, false), ",\"content\":{\"kind\":\"text\",\"text\":",
-        value::quoted(text)[..], ",\"language\":null,\"truncated\":false}}"));
-    return true;
-}
-
-fn workspace_save(payload: const u8[:], workspace: const u8[:]) -> bool {
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let request, issue = json::parse(payload, nodes, decoded);
-    if issue.len != 0 { return false; }
-    let params = json::member(request, "params");
-    guard params else { return false; }
-    let requested = value::text(params, "path");
-    let original = value::text(params, "original");
-    let text = value::text(params, "text");
-    let cwd = value::text(params, "cwd");
-    if requested.len == 0 || requested.len > 4096 || text.len > 262144 || !unicode::valid_utf8(text) { return false; }
-    let base = if cwd.len > 0 { cwd } else { workspace };
-    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
-    var resolved: u8[>..] = [];
-    if !realpath(candidate, resolved) || stat_kind(resolved, false) != 1 { return false; }
-    var workspace_root: u8[>..] = [];
-    if !realpath(workspace, workspace_root) { return false; }
-    let slash_root = str(workspace_root[..], "/");
-    let backslash_root = str(workspace_root[..], "\\");
-    if resolved[..] != workspace_root[..] && !starts_with(resolved, slash_root[..]) && !starts_with(resolved, backslash_root[..]) { return false; }
-    var current: u8[>..] = [];
-    if !store::read_bounded(resolved, 262144, current) || current[..] != original[..] { return false; }
-    return store::write_private(resolved, text) && sync_file(resolved);
-}
-
-fn fs_find_walk(root: const u8[:], directory: const u8[:], needle: const u8[:], depth: i64, limit: i64,
-                paths: u8[>..]&, directories: u8[>..]&, count: i64&, first_path: bool&, first_directory: bool&) {
-    if depth > 12 || count >= limit { return; }
-    {
-        var rows: dirscan::Entry[>..] = [];
-        if !dirscan::read(directory, rows) { return; }
-        for row in rows {
-            if count >= limit { break; }
-            if row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
-            let full = config::join_path(directory, row.name);
-            var relative: u8[>..] = [];
-            if !path::relative(root, full, relative) { continue; }
-            var lowered = str(relative[..]);
-            to_lower(lowered[..]);
-            if find(lowered[..], needle) >= 0 {
-                if row.kind == 2 {
-                    if !first_directory { directories.push(','); }
-                    first_directory = false;
-                    directories.append(value::quoted(relative)[..]);
-                } else {
-                    if !first_path { paths.push(','); }
-                    first_path = false;
-                    paths.append(value::quoted(relative)[..]);
-                }
-                count++;
+    if initial.len > 0 { raw.append(initial); }
+    var frame = ws::Frame { .. };
+    var frag_buf: u8[>..] = [];
+    var frag_active = false;
+    var cursor = 0;
+    loop {
+        let decoded = ws::decode_frame(raw[cursor..], MAX_FRAME, frame);
+        if decoded == 0 {
+            if cursor > 0 {
+                var rest = str(raw[cursor..]);
+                raw.clear();
+                raw.append(rest[..]);
+                cursor = 0;
             }
+            if raw.len > MAX_FRAME + 32 { break; }
+            let ready = net::poll_read(socket, 20000);
+            if ready < 0 { break; }
+            if ready == 0 {
+                desktopev::post(desktopev::HostEvent {
+                    kind: desktopev::WS_CONTROL,
+                    slot: slot,
+                    code: ws::OP_PING,
+                    ..
+                });
+                continue;
+            }
+            if net::read(socket, raw, 65536) <= 0 { break; }
+            continue;
+        }
+        if decoded < 0 || !frame.masked || frame.consumed <= 0 { break; }
+        cursor += frame.consumed;
+        if frame.opcode == ws::OP_CLOSE { break; }
+        if frame.opcode == ws::OP_PING {
+            desktopev::post(desktopev::HostEvent {
+                kind: desktopev::WS_CONTROL,
+                slot: slot,
+                code: ws::OP_PONG,
+                data: copy(frame.payload),
+                ..
+            });
+            continue;
+        }
+        if frame.opcode == ws::OP_PONG { continue; }
+        if frame.opcode == ws::OP_TEXT {
+            if frame.fin {
+                frag_active = false;
+                frag_buf.clear();
+                if !unicode::valid_utf8(frame.payload) { break; }
+                desktopev::post(desktopev::HostEvent {
+                    kind: desktopev::WS_RPC,
+                    slot: slot,
+                    data: copy(frame.payload),
+                    ..
+                });
+            } else {
+                frag_active = true;
+                frag_buf.clear();
+                frag_buf.append(frame.payload);
+            }
+        } else if frame.opcode == 0 && frag_active {
+            if frag_buf.len + frame.payload.len > MAX_FRAME { break; }
+            frag_buf.append(frame.payload);
+            if frame.fin {
+                frag_active = false;
+                if !unicode::valid_utf8(frag_buf) { break; }
+                desktopev::post(desktopev::HostEvent {
+                    kind: desktopev::WS_RPC,
+                    slot: slot,
+                    data: frag_buf[..],
+                    ..
+                });
+                frag_buf.clear();
+            }
+        } else {
+            break;
         }
     }
-}
-
-fn fs_find(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
-    let requested = field(payload, "cwd");
-    let query = field(payload, "query");
-    let base = if requested.len > 0 { requested } else { workspace };
-    if query.len == 0 || query.len > 256 { return false; }
-    var root: u8[>..] = [];
-    if !realpath(base, root) || stat_kind(root, false) != 2 { return false; }
-    var needle = str(query); to_lower(needle[..]);
-    var paths: u8[>..] = [];
-    var directories: u8[>..] = [];
-    var count: i64 = 0;
-    var first_path = true;
-    var first_directory = true;
-    fs_find_walk(root, root, needle, 0, 100, paths, directories, count, first_path, first_directory);
-    var top: dirscan::Entry[>..] = [];
-    if dirscan::read(root, top) {
-        for row in top {
-            if count >= 100 { break; }
-            if row.kind != 2 || row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
-            fs_find_walk(root, config::join_path(root, row.name), needle, 1, 100, paths, directories, count, first_path, first_directory);
-        }
-    }
-    format(out, "{\"paths\":[", paths[..], "],\"directories\":[", directories[..], "]}");
-    return true;
-}
-
-fn thread_summary(thread_id: const u8[:], workspace: const u8[:], state: const u8[:], out: u8[>..]&) {
-    var dir: u8[>..] = [];
-    var archived = false;
-    var pinned = false;
-    if store::locate(state, workspace, thread_id, dir) { desktopdata::thread_flags(dir, archived, pinned); }
-    format(out, "{\"id\":", value::quoted(thread_id)[..], ",\"agentId\":\"aster\",\"nativeId\":",
-        value::quoted(thread_id)[..], ",\"title\":\"\",\"preview\":null,\"cwd\":", value::quoted(workspace)[..],
-        ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
-        "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}");
+    desktopev::post(desktopev::HostEvent {
+        kind: desktopev::WS_CLOSED,
+        slot: slot,
+        ..
+    });
 }
 
 fn native_thread_id(thread_id: const u8[:]) -> const u8[:] {
     return if starts_with(thread_id, "aster:") { thread_id[6..] } else { thread_id };
 }
 
-fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:], authenticated: bool&, hello: bool&) -> bool {
-    let id = field(payload, "id");
-    let method = field(payload, "method");
-    if id.len == 0 || method.len == 0 { return send(socket, "{\"id\":null,\"error\":{\"code\":\"invalid_request\",\"message\":\"Missing id or method\"}}"); }
-    if !hello && method != "app.hello" {
-        return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Call app.hello first\"}}"));
+fn status_name(st: i64) -> const u8[:] {
+    if st == 1 || st == 3 { return "running"; }
+    if st == 2 { return "awaiting_input"; }
+    return "idle";
+}
+
+fn format_live_summary(th: const LiveThread&, out: u8[>..]&) {
+    let model_json: u8[>..] = if th.model.len > 0 { value::quoted(th.model)[..] } else { str("null") };
+    let preview_json: u8[>..] = if th.preview.len > 0 { value::quoted(th.preview)[..] } else { str("null") };
+    format(out, "{\"id\":", value::quoted(th.id)[..],
+        ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(th.native_id)[..],
+        ",\"title\":", value::quoted(th.title)[..],
+        ",\"preview\":", preview_json[..],
+        ",\"cwd\":", value::quoted(th.cwd)[..],
+        ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":",
+        value::quoted(if th.turn_state == 0 && th.last_error { "error" } else { status_name(th.turn_state) })[..],
+        ",\"live\":", th.acp_alive,
+        ",\"resumable\":true,\"parent\":null,\"childCount\":0,\"model\":", model_json[..],
+        ",\"archived\":", th.archived, ",\"pinned\":", th.pinned,
+        ",\"internal\":false,\"unseenFailureId\":null}");
+}
+
+fn push_item(hub: Hub&, slot: i64, ordinal: i64, call_id: const u8[:], item_json: const u8[:]) -> i64 {
+    let start = hub.item_pool.len;
+    hub.item_pool.append(item_json);
+    var entry = ItemSlot { thread_slot: slot, start: start, length: item_json.len, ordinal: ordinal, .. };
+    if call_id.len > 0 { entry.call_id.append(call_id[..min(call_id.len, 128)]); }
+    let idx = hub.items.len;
+    hub.items.push(entry);
+    return idx;
+}
+
+fn update_item(hub: Hub&, idx: i64, item_json: const u8[:]) {
+    if idx < 0 || idx >= hub.items.len { return; }
+    let start = hub.item_pool.len;
+    hub.item_pool.append(item_json);
+    hub.items[idx].start = start;
+    hub.items[idx].length = item_json.len;
+}
+
+fn item_slice(hub: const Hub&, idx: i64) -> const u8[:] {
+    let it = hub.items[idx];
+    return hub.item_pool[it.start..it.start + it.length];
+}
+
+fn clear_thread_items(hub: Hub&, slot: i64) {
+    for i in hub.items.len {
+        if hub.items[i].thread_slot == slot { hub.items[i].thread_slot = -1; }
     }
-    if hello && method == "app.hello" {
-        return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"app.hello already completed\"}}"));
+    for i in hub.chunks.len {
+        if hub.chunks[i].thread_slot == slot { hub.chunks[i].thread_slot = -1; }
     }
-    if method == "app.ping" {
-        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+    for i in hub.raws.len {
+        if hub.raws[i].thread_slot == slot { hub.raws[i].thread_slot = -1; }
     }
-    if method == "app.hello" {
-        if field(payload, "protocolVersion") != "1" {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Expected protocol version 1\"}}"));
+}
+
+fn format_items_array(hub: const Hub&, slot: i64, out: u8[>..]&) {
+    out.push('[');
+    var first = true;
+    for it in hub.items {
+        if it.thread_slot != slot { continue; }
+        if !first { out.push(','); }
+        first = false;
+        out.append(hub.item_pool[it.start..it.start + it.length]);
+    }
+    out.push(']');
+}
+
+fn collect_chunks(hub: const Hub&, slot: i64, kind: i64, out: u8[>..]&) {
+    out.clear();
+    for ch in hub.chunks {
+        if ch.thread_slot == slot && ch.kind == kind {
+            out.append(hub.chunk_pool[ch.start..ch.start + ch.length]);
         }
-        if secret.len > 0 && !authenticated && field(payload, "session") != secret {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"unauthorized\",\"message\":\"Valid session required\"}}"));
+    }
+}
+
+fn clear_chunks(hub: Hub&, slot: i64, kind: i64) {
+    for i in hub.chunks.len {
+        if hub.chunks[i].thread_slot == slot && hub.chunks[i].kind == kind {
+            hub.chunks[i].thread_slot = -1;
         }
-        authenticated = true;
-        hello = true;
+    }
+}
+
+fn append_chunk(hub: Hub&, slot: i64, kind: i64, text: const u8[:]) {
+    let start = hub.chunk_pool.len;
+    hub.chunk_pool.append(text);
+    hub.chunks.push(TextChunk { thread_slot: slot, kind: kind, start: start, length: text.len });
+}
+
+fn find_tool_item(hub: const Hub&, slot: i64, call_id: const u8[:]) -> i64 {
+    for it, i in hub.items {
+        if it.thread_slot == slot && it.call_id[..] == call_id { return i; }
+    }
+    return -1;
+}
+
+fn normalize_tool_kind(raw: const u8[:]) -> const u8[:] {
+    if raw == "read" || raw == "edit" || raw == "delete" || raw == "move" || raw == "search" ||
+       raw == "execute" || raw == "think" || raw == "fetch" || raw == "agent" || raw == "mcp" {
+        return raw;
+    }
+    return "other";
+}
+
+fn normalize_tool_status(raw: const u8[:]) -> const u8[:] {
+    if raw == "pending" || raw == "in_progress" || raw == "completed" || raw == "failed" || raw == "cancelled" {
+        return raw;
+    }
+    return "in_progress";
+}
+
+fn map_tool_content(node: json::Node?, out: u8[>..]&) {
+    out.append("[");
+    guard node else { out.push(']'); return; }
+    if !value::is_array(node) { out.push(']'); return; }
+    var first = true;
+    json::each(node) { entry =>
+        let etype = value::text(entry, "type");
+        if etype == "content" {
+            let inner = json::member(entry, "content");
+            let text = value::text(inner, "text");
+            if text.len > 0 {
+                if !first { out.push(','); }
+                first = false;
+                format(out, "{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}");
+            }
+        } else if etype == "diff" {
+            if !first { out.push(','); }
+            first = false;
+            let p = value::text(entry, "path");
+            let old_node = json::member(entry, "oldText");
+            let new_node = json::member(entry, "newText");
+            let old_json: u8[>..] = if old_node { value::encode(old_node) } else { str("null") };
+            let new_json: u8[>..] = if new_node { value::encode(new_node) } else { str("null") };
+            format(out, "{\"type\":\"diff\",\"path\":", value::quoted(p)[..],
+                ",\"oldText\":", old_json[..], ",\"newText\":", new_json[..], ",\"unified\":null}");
+        } else if etype == "text" {
+            if !first { out.push(','); }
+            first = false;
+            format(out, "{\"type\":\"text\",\"text\":", value::quoted(value::text(entry, "text"))[..], "}");
+        }
+    }
+    out.push(']');
+}
+
+fn map_locations(node: json::Node?, out: u8[>..]&) {
+    out.append("[");
+    guard node else { out.push(']'); return; }
+    if !value::is_array(node) { out.push(']'); return; }
+    var first = true;
+    json::each(node) { entry =>
+        let p = value::text(entry, "path");
+        if p.len > 0 {
+            if !first { out.push(','); }
+            first = false;
+            let line_node = json::member(entry, "line");
+            let line_json: u8[>..] = if line_node { value::encode(line_node) } else { str("null") };
+            format(out, "{\"path\":", value::quoted(p)[..], ",\"line\":", line_json[..], "}");
+        }
+    }
+    out.push(']');
+}
+
+fn subscribe_client(c: Client&, thread_id: const u8[:], start_seq: i64) {
+    for i in MAX_SUBS {
+        if c.subs[i].active && c.subs[i].thread_id[..] == thread_id {
+            c.subs[i].last_seq = start_seq;
+            return;
+        }
+    }
+    for i in MAX_SUBS {
+        if !c.subs[i].active {
+            c.subs[i].active = true;
+            c.subs[i].thread_id.clear();
+            c.subs[i].thread_id.append(thread_id);
+            c.subs[i].last_seq = start_seq;
+            return;
+        }
+    }
+}
+
+fn unsubscribe_client(c: Client&, thread_id: const u8[:]) {
+    for i in MAX_SUBS {
+        if c.subs[i].active && c.subs[i].thread_id[..] == thread_id {
+            c.subs[i].active = false;
+            c.subs[i].thread_id.clear();
+            c.subs[i].last_seq = 0;
+        }
+    }
+}
+
+fn broadcast_thread_event(hub: Hub&, slot: i64, event_json: const u8[:]) {
+    if hub.threads[slot].seq >= 999999999 { return; }
+    let next_seq = desktop_policy::seq_next(hub.threads[slot].seq);
+    hub.threads[slot].seq = next_seq;
+    let frame = str("{\"event\":\"thread.event\",\"data\":{\"threadId\":", value::quoted(hub.threads[slot].id)[..],
+        ",\"seq\":", next_seq, ",\"event\":", event_json, "}}");
+    for i in MAX_CLIENTS {
+        if !hub.clients[i].active { continue; }
+        for s in MAX_SUBS {
+            if !hub.clients[i].subs[s].active || hub.clients[i].subs[s].thread_id[..] != hub.threads[slot].id[..] { continue; }
+            if desktop_policy::event_deliverable(hub.clients[i].hello, true, hub.clients[i].subs[s].last_seq, next_seq) {
+                hub.clients[i].subs[s].last_seq = next_seq;
+                send_text(hub.clients[i].socket, frame[..]);
+            }
+        }
+    }
+}
+
+fn broadcast_all(hub: Hub&, frame: const u8[:]) {
+    for i in MAX_CLIENTS {
+        if hub.clients[i].active && hub.clients[i].hello {
+            send_text(hub.clients[i].socket, frame);
+        }
+    }
+}
+
+fn find_live(hub: const Hub&, thread_id: const u8[:]) -> i64 {
+    let native = native_thread_id(thread_id);
+    for i in MAX_THREADS {
+        if hub.threads[i].active && (hub.threads[i].id[..] == thread_id || hub.threads[i].native_id[..] == native) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn alloc_live(hub: const Hub&) -> i64 {
+    for i in MAX_THREADS {
+        if !hub.threads[i].active { return i; }
+    }
+    for i in MAX_THREADS {
+        if hub.threads[i].turn_state == 0 && !hub.threads[i].acp_alive { return i; }
+    }
+    return -1;
+}
+
+fn turn_id_json(th: const LiveThread&) -> u8[>..] {
+    return if th.current_turn_id.len > 0 { value::quoted(th.current_turn_id) } else { str("null") };
+}
+
+fn finalize_streaming_items(hub: Hub&, slot: i64) {
+    let tj = turn_id_json(hub.threads[slot]);
+    if hub.threads[slot].active_thought_slot >= 0 {
+        var text: u8[>..] = [];
+        collect_chunks(hub, slot, 1, text);
+        let updated = str("{\"id\":", value::quoted(hub.threads[slot].active_thought_id)[..],
+            ",\"ordinal\":", hub.threads[slot].active_thought_ord,
+            ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"reasoning\",\"text\":",
+            value::quoted(text)[..], ",\"streaming\":false}");
+        update_item(hub, hub.threads[slot].active_thought_slot, updated[..]);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"item_updated\",\"item\":", updated[..], "}")[..]);
+        hub.threads[slot].active_thought_slot = -1;
+        hub.threads[slot].active_thought_id.clear();
+        clear_chunks(hub, slot, 1);
+    }
+    if hub.threads[slot].active_msg_slot >= 0 {
+        var text: u8[>..] = [];
+        collect_chunks(hub, slot, 0, text);
+        let updated = str("{\"id\":", value::quoted(hub.threads[slot].active_msg_id)[..],
+            ",\"ordinal\":", hub.threads[slot].active_msg_ord,
+            ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"agent_message\",\"text\":",
+            value::quoted(text)[..], ",\"streaming\":false}");
+        update_item(hub, hub.threads[slot].active_msg_slot, updated[..]);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"item_updated\",\"item\":", updated[..], "}")[..]);
+        hub.threads[slot].active_msg_slot = -1;
+        hub.threads[slot].active_msg_id.clear();
+        clear_chunks(hub, slot, 0);
+    }
+}
+
+fn extract_content_text(params: json::Node?, out: u8[>..]&) -> bool {
+    out.clear();
+    let content = json::member(params, "content");
+    guard content else { return false; }
+    if !value::is_array(content) { return false; }
+    json::each(content) { part =>
+        if value::text(part, "type") == "text" { out.append(value::text(part, "text")); }
+    }
+    return out.len > 0 && out.len <= 1048576;
+}
+
+fn builtin_agents(product: const u8[:], out: u8[>..]&) {
+    var acp_path: u8[>..] = [];
+    let has_acp = desktopacp::find_acp_binary(acp_path);
+    let path_json: u8[>..] = if has_acp { value::quoted(acp_path)[..] } else { str("\"aster-acp\"") };
+    out.append("{\"agents\":[{\"id\":\"aster\",\"name\":");
+    out.append(value::quoted(product)[..]);
+    out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":");
+    out.append(path_json[..]);
+    out.append(",\"version\":\"9.5.2\",\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":true,\"delete\":true,\"archive\":true,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
+}
+
+fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
+              workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
+    let sock = hub.clients[cidx].socket;
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let req, err = json::parse(payload, nodes, decoded);
+    if err.len != 0 {
+        send_text(sock, "{\"id\":null,\"error\":{\"code\":\"bad_request\",\"message\":\"Invalid JSON RPC frame\"}}");
+        return;
+    }
+    let id_node = json::member(req, "id");
+    let method = value::text(req, "method");
+    if !id_node || method.len == 0 {
+        send_text(sock, "{\"id\":null,\"error\":{\"code\":\"invalid_request\",\"message\":\"Missing id or method\"}}");
+        return;
+    }
+    let id = value::encode(id_node);
+    let params = json::member(req, "params");
+    let is_hello = method == "app.hello";
+    let session_param = if is_hello { value::text(params, "session") } else { "" };
+    let token_matches = secret.len == 0 || session_param == secret;
+    if !desktop_policy::rpc_allowed(secret.len > 0, hub.clients[cidx].authenticated, hub.clients[cidx].hello, is_hello, token_matches) {
+        if !hub.clients[cidx].hello && !is_hello {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Call app.hello first\"}}"));
+        } else if hub.clients[cidx].hello && is_hello {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"app.hello already completed\"}}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"unauthorized\",\"message\":\"Valid session required\"}}"));
+        }
+        return;
+    }
+    if is_hello {
+        if value::number(params, "protocolVersion", -1) != 1 {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Expected protocol version 1\"}}"));
+            return;
+        }
+        hub.clients[cidx].authenticated = true;
+        hub.clients[cidx].hello = true;
         var platform: u8[>..] = [];
         host_os(platform);
-        return send(socket, str("{\"id\":", id, ",\"result\":{\"version\":\"9.5.2\",\"protocolVersion\":1,\"platform\":",
-            value::quoted(platform)[..], ",\"product\":", value::quoted(product)[..], ",\"hostname\":\"\",\"homeDir\":", value::quoted(workspace)[..],
-            ",\"dataDir\":", value::quoted(state)[..], ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\"],\"manageHost\":false,\"remoteClient\":false,\"core\":\"k\"}}"));
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"version\":\"9.5.2\",\"protocolVersion\":1,\"platform\":",
+            value::quoted(platform)[..], ",\"product\":", value::quoted(product)[..],
+            ",\"hostname\":\"\",\"homeDir\":", value::quoted(workspace)[..],
+            ",\"dataDir\":", value::quoted(state)[..],
+            ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\"],\"manageHost\":true,\"remoteClient\":false,\"core\":\"k\"}}"));
+        return;
+    }
+    if method == "app.ping" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}")); return; }
+    if method == "agents.list" || method == "agents.refresh" {
+        var out: u8[>..] = [];
+        builtin_agents(product, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "agents.options" {
+        let req_cwd = value::text(params, "cwd");
+        let base = if req_cwd.len > 0 { req_cwd } else { workspace };
+        var out: u8[>..] = [];
+        desktopdata::agent_options(base, product, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "projects.list" {
+        var out: u8[>..] = [];
+        desktopdata::projects_list(workspace, state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "projects.add" {
+        var out: u8[>..] = [];
+        if desktopdata::projects_add(state, value::text(params, "path"), out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+            var plist: u8[>..] = [];
+            desktopdata::projects_list(workspace, state, plist);
+            broadcast_all(hub, str("{\"event\":\"projects.updated\",\"data\":", plist[..], "}")[..]);
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Project path unavailable\"}}"));
+        }
+        return;
+    }
+    if method == "projects.remove" {
+        desktopdata::projects_remove(state, value::text(params, "path"));
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        var plist: u8[>..] = [];
+        desktopdata::projects_list(workspace, state, plist);
+        broadcast_all(hub, str("{\"event\":\"projects.updated\",\"data\":", plist[..], "}")[..]);
+        return;
+    }
+    if method == "projects.update" {
+        let pp = value::text(params, "path");
+        let base = if pp.len > 0 { pp } else { workspace };
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"path\":", value::quoted(base)[..],
+            ",\"name\":", value::quoted(path::base(base))[..], ",\"exists\":true,\"pinned\":", value::flag(params, "pinned"),
+            ",\"hidden\":", value::flag(params, "hidden"), ",\"added\":true,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}}"));
+        return;
+    }
+    if method == "projects.archiveThreads" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"archived\":0}}"));
+        return;
     }
     if method == "threads.list" {
-        var result: u8[>..] = [];
-        if desktopdata::list_threads(workspace, state, result) {
-            return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        var out = str("{\"threads\":[");
+        var seen_ids: u8[>..] = [];
+        var first = true;
+        for i in MAX_THREADS {
+            if hub.threads[i].active && hub.threads[i].native_id.len > 0 {
+                let needle = str("|", hub.threads[i].native_id[..], "|");
+                seen_ids.append(needle[..]);
+                if !first { out.push(','); }
+                first = false;
+                format_live_summary(hub.threads[i], out);
+            }
         }
-        return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"K session catalog unavailable\"}}"));
+        desktopdata::list_threads_into(workspace, state, seen_ids, first, out);
+        out.append("],\"nextCursor\":null}");
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "threads.active" {
+        var out = str("{\"threads\":[");
+        var first = true;
+        for i in MAX_THREADS {
+            if hub.threads[i].active && hub.threads[i].turn_state != 0 {
+                if !first { out.push(','); }
+                first = false;
+                format_live_summary(hub.threads[i], out);
+            }
+        }
+        out.append("],\"nextCursor\":null}");
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "threads.start" {
+        var text: u8[>..] = [];
+        if !extract_content_text(params, text) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing message content\"}}"));
+            return;
+        }
+        let req_cwd = value::text(params, "cwd");
+        let base = if req_cwd.len > 0 { req_cwd } else { workspace };
+        let opts = json::member(params, "options");
+        let model = value::text(opts, "model");
+        let mode = value::text(opts, "mode");
+        let slot = alloc_live(hub);
+        if slot < 0 {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Too many active threads\"}}"));
+            return;
+        }
+        clear_thread_items(hub, slot);
+        hub.commands_start[slot] = 0;
+        hub.commands_len[slot] = 0;
+        var acp_bin: u8[>..] = [];
+        let has_acp = desktopacp::find_acp_binary(acp_bin);
+        var native_id: u8[>..] = [];
+        uuid::format(uuid::v4(), native_id);
+        let cmd_ch = channel::open_bytes(32, 1048576);
+        let ready_ch = channel::open_bytes(1, 512);
+        var worker: i64 = 0;
+        var acp_started = false;
+        if has_acp {
+            let mode_val = if mode.len > 0 { str(mode) } else { str("default") };
+            let launch = desktopacp::Launch {
+                slot: slot,
+                cwd: base,
+                state: state,
+                session_id: native_id[..],
+                new_session: true,
+                model: model,
+                mode: mode_val[..],
+                prompt: text[..],
+                product: product,
+                cmd_ch: cmd_ch,
+                ready_ch: ready_ch,
+            };
+            worker = thread_spawn(desktopacp::session_worker, copy(launch));
+            var rbuf: u8[>..] = [];
+            for _ in 0..800 {
+                let got = channel::try_recv(ready_ch, rbuf);
+                if got == 1 {
+                    if starts_with(rbuf, "OK:") && rbuf.len > 3 {
+                        native_id.clear();
+                        native_id.append(rbuf[3..]);
+                        acp_started = true;
+                    }
+                    break;
+                }
+                if got < 0 { break; }
+                sleep_ms(10);
+            }
+        }
+        channel::release(ready_ch);
+        if !acp_started {
+            channel::close(cmd_ch);
+            channel::release(cmd_ch);
+            let facts = str("{\"seq\":1,\"type\":\"user.message\",\"key\":\"m-1\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":",
+                value::quoted(text)[..], "}}\n");
+            let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
+            var dir: u8[>..] = [];
+            if !store::create(state, base, native_id, "k", dir, "interactive", facts, history) {
+                send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to create K session\"}}"));
+                return;
+            }
+        }
+        let thread_id = str("aster:", native_id[..]);
+        hub.threads[slot] = LiveThread {
+            active: true,
+            turn_state: if acp_started { 1 } else { 0 },
+            seq: 0,
+            ordinal: 1,
+            turn_counter: 1,
+            active_msg_slot: -1,
+            active_thought_slot: -1,
+            cmd_ch: if acp_started { cmd_ch } else { channel::ByteChannel { id: 0 } },
+            worker_thread: worker,
+            acp_alive: acp_started,
+            ..
+        };
+        hub.threads[slot].id.append(thread_id[..]);
+        hub.threads[slot].native_id.append(native_id[..]);
+        hub.threads[slot].cwd.append(base);
+        hub.threads[slot].current_turn_id.append("m-1");
+        hub.threads[slot].preview.append(text[..min(text.len, 240)]);
+        if model.len > 0 { hub.threads[slot].model.append(model); }
+        if mode.len > 0 { hub.threads[slot].mode.clear(); hub.threads[slot].mode.append(mode); }
+        let user_item = str("{\"id\":\"m-1\",\"ordinal\":1,\"ts\":null,\"turnId\":\"m-1\",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":",
+            value::quoted(text)[..], "}]}");
+        push_item(hub, slot, 1, "", user_item[..]);
+        var items_arr: u8[>..] = [];
+        format_items_array(hub, slot, items_arr);
+        desktopdata::save_items_snapshot(state, base, native_id[..], items_arr[..]);
+        subscribe_client(hub.clients[cidx], thread_id[..], 0);
+        var summary: u8[>..] = [];
+        format_live_summary(hub.threads[slot], summary);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
+            ",\"items\":{\"items\":", items_arr[..], ",\"hasMore\":false}}}"));
+        broadcast_all(hub, str("{\"event\":\"threads.upserted\",\"data\":{\"threads\":[", summary[..], "]}}")[..]);
+        return;
     }
     if method == "threads.open" {
-        var summary: u8[>..] = [];
-        let thread_id = field(payload, "threadId");
-        thread_summary(native_thread_id(thread_id), workspace, state, summary);
-        var items: u8[>..] = [];
-        if !desktopdata::thread_items(native_thread_id(thread_id), workspace, state, items) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
-        var item_nodes: json::Node[>..] = [];
-        var item_text: u8[>..] = [];
-        let item_root, item_issue = json::parse(items, item_nodes, item_text);
-        if item_issue.len != 0 { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"Invalid K session items\"}}")); }
-        return send(socket, str("{\"id\":", id, ",\"result\":{\"thread\":", summary[..],
-            ",\"items\":", value::encode(json::member(item_root, "items"))[..], ",\"hasMore\":false,\"seq\":0,\"options\":[],\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
-    }
-    if method == "threads.close" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
-    if method == "threads.start" {
-        var result: u8[>..] = [];
-        var used_read = false;
-        if !desktopdata::thread_start(payload, workspace, state, result, used_read) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to create K session\"}}"));
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        let lidx = find_live(hub, tid);
+        var opts_wrap: u8[>..] = [];
+        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap);
+        var onodes: json::Node[>..] = [];
+        var obuf: u8[>..] = [];
+        let oparsed, oerr = json::parse(opts_wrap, onodes, obuf);
+        let opts_arr: u8[>..] = if oerr.len == 0 && json::member(oparsed, "options") { value::encode(json::member(oparsed, "options")) } else { str("[]") };
+        if lidx >= 0 {
+            subscribe_client(hub.clients[cidx], hub.threads[lidx].id[..], hub.threads[lidx].seq);
+            var summary: u8[>..] = [];
+            format_live_summary(hub.threads[lidx], summary);
+            var items_arr: u8[>..] = [];
+            format_items_array(hub, lidx, items_arr);
+            let cstart = hub.commands_start[lidx];
+            let clen = hub.commands_len[lidx];
+            let cmds: u8[>..] = if clen > 0 { str(hub.commands_pool[cstart..cstart + clen]) } else { str("[]") };
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
+                ",\"items\":", items_arr[..], ",\"hasMore\":false,\"seq\":", hub.threads[lidx].seq,
+                ",\"options\":", opts_arr[..], ",\"commands\":", cmds[..],
+                ",\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
+            return;
         }
-        if !send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}")) { return false; }
-        return notify_started(socket, result, used_read);
+        var items_wrap: u8[>..] = [];
+        desktopdata::thread_items(native, workspace, state, items_wrap);
+        var inodes: json::Node[>..] = [];
+        var ibuf: u8[>..] = [];
+        let iparsed, ierr = json::parse(items_wrap, inodes, ibuf);
+        let items_arr: u8[>..] = if ierr.len == 0 && json::member(iparsed, "items") { value::encode(json::member(iparsed, "items")) } else { str("[]") };
+        var dir: u8[>..] = [];
+        var archived = false;
+        var pinned = false;
+        var title: u8[>..] = [];
+        if desktopdata::locate_session_dir(state, workspace, native, dir) {
+            desktopdata::thread_flags(dir, archived, pinned);
+            desktopdata::thread_title(dir, title);
+        }
+        let full_id = str("aster:", native);
+        subscribe_client(hub.clients[cidx], full_id[..], 0);
+        let summary = str("{\"id\":", value::quoted(full_id)[..], ",\"agentId\":\"aster\",\"nativeId\":",
+            value::quoted(native)[..], ",\"title\":", value::quoted(title)[..], ",\"preview\":null,\"cwd\":",
+            value::quoted(workspace)[..], ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,",
+            "\"status\":\"idle\",\"live\":false,\"resumable\":true,\"parent\":null,\"childCount\":0,\"model\":null,",
+            "\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}");
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
+            ",\"items\":", items_arr[..], ",\"hasMore\":false,\"seq\":0,\"options\":", opts_arr[..],
+            ",\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
+        return;
+    }
+    if method == "threads.close" {
+        unsubscribe_client(hub.clients[cidx], value::text(params, "threadId"));
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
     }
     if method == "threads.send" {
-        if !desktopdata::thread_send(native_thread_id(field(payload, "threadId")), payload, workspace, state) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to persist K message\"}}"));
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        var text: u8[>..] = [];
+        if !extract_content_text(params, text) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing message content\"}}"));
+            return;
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+        let lidx = find_live(hub, tid);
+        var acp_bin: u8[>..] = [];
+        let has_acp = desktopacp::find_acp_binary(acp_bin);
+        if lidx >= 0 && hub.threads[lidx].acp_alive {
+            let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 0);
+            if next_st < 0 {
+                send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Thread is already running\"}}"));
+                return;
+            }
+            hub.threads[lidx].turn_state = next_st;
+            hub.threads[lidx].last_error = false;
+            hub.threads[lidx].turn_counter++;
+            hub.threads[lidx].ordinal++;
+            let ord = hub.threads[lidx].ordinal;
+            let mid = str("m-", ord);
+            hub.threads[lidx].current_turn_id.clear();
+            hub.threads[lidx].current_turn_id.append(mid[..]);
+            let user_item = str("{\"id\":", value::quoted(mid)[..], ",\"ordinal\":", ord,
+                ",\"ts\":null,\"turnId\":", value::quoted(mid)[..],
+                ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}");
+            push_item(hub, lidx, ord, "", user_item[..]);
+            broadcast_thread_event(hub, lidx, str("{\"type\":\"item_added\",\"item\":", user_item[..], "}")[..]);
+            var summary: u8[>..] = [];
+            format_live_summary(hub.threads[lidx], summary);
+            broadcast_thread_event(hub, lidx, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
+            channel::try_send(hub.threads[lidx].cmd_ch, str("{\"op\":\"send\",\"text\":", value::quoted(text)[..], "}"));
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+            return;
+        }
+        if has_acp {
+            let slot = if lidx >= 0 { lidx } else { alloc_live(hub) };
+            if slot >= 0 {
+                let cmd_ch = channel::open_bytes(32, 1048576);
+                let ready_ch = channel::open_bytes(1, 512);
+                let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { str(workspace) };
+                let launch = desktopacp::Launch {
+                    slot: slot,
+                    cwd: base[..],
+                    state: state,
+                    session_id: native,
+                    new_session: false,
+                    model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
+                    mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
+                    prompt: text[..],
+                    product: product,
+                    cmd_ch: cmd_ch,
+                    ready_ch: ready_ch,
+                };
+                let worker = thread_spawn(desktopacp::session_worker, copy(launch));
+                var rbuf: u8[>..] = [];
+                var acp_ok = false;
+                for _ in 0..800 {
+                    let got = channel::try_recv(ready_ch, rbuf);
+                    if got == 1 {
+                        if starts_with(rbuf, "OK:") { acp_ok = true; }
+                        break;
+                    }
+                    if got < 0 { break; }
+                    sleep_ms(10);
+                }
+                channel::release(ready_ch);
+                if acp_ok {
+                    if lidx < 0 {
+                        clear_thread_items(hub, slot);
+                        hub.threads[slot] = LiveThread {
+                            active: true, turn_state: 1, seq: 0, ordinal: 0, turn_counter: 1,
+                            active_msg_slot: -1, active_thought_slot: -1, cmd_ch: cmd_ch, worker_thread: worker, acp_alive: true, ..
+                        };
+                        hub.threads[slot].id.append(str("aster:", native)[..]);
+                        hub.threads[slot].native_id.append(native);
+                        hub.threads[slot].cwd.append(base[..]);
+                    } else {
+                        hub.threads[slot].turn_state = 1;
+                        hub.threads[slot].last_error = false;
+                        hub.threads[slot].cmd_ch = cmd_ch;
+                        hub.threads[slot].worker_thread = worker;
+                        hub.threads[slot].acp_alive = true;
+                    }
+                    hub.threads[slot].ordinal++;
+                    let ord = hub.threads[slot].ordinal;
+                    let mid = str("m-", ord);
+                    hub.threads[slot].current_turn_id.clear();
+                    hub.threads[slot].current_turn_id.append(mid[..]);
+                    let user_item = str("{\"id\":", value::quoted(mid)[..], ",\"ordinal\":", ord,
+                        ",\"ts\":null,\"turnId\":", value::quoted(mid)[..],
+                        ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}");
+                    push_item(hub, slot, ord, "", user_item[..]);
+                    broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", user_item[..], "}")[..]);
+                    send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+                    return;
+                }
+                channel::close(cmd_ch);
+                channel::release(cmd_ch);
+            }
+        }
+        var dir: u8[>..] = [];
+        if !desktopdata::locate_session_dir(state, workspace, native, dir) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread not found\"}}"));
+            return;
+        }
+        var raw: u8[>..] = [];
+        let file = config::join_path(dir, str(native, ".jsonl"));
+        if !store::read_bounded(file, store::MAX_HISTORY - 4096, raw) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to read K session\"}}"));
+            return;
+        }
+        var count: i64 = 0;
+        for line in split(raw, '\n') { if line.len > 0 { count++; } }
+        let nseq = count + 1;
+        let key = str("m-", nseq);
+        let fact = str("{\"seq\":", nseq, ",\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
+            ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
+        if !append_file(file, fact) || !sync_file(file) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to persist K message\"}}"));
+            return;
+        }
+        if lidx >= 0 {
+            hub.threads[lidx].ordinal++;
+            let uitem = str("{\"id\":", value::quoted(key)[..], ",\"ordinal\":", nseq,
+                ",\"ts\":null,\"turnId\":", value::quoted(key)[..],
+                ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}");
+            push_item(hub, lidx, nseq, "", uitem[..]);
+            var arr: u8[>..] = [];
+            format_items_array(hub, lidx, arr);
+            desktopdata::save_items_snapshot(state, workspace, native, arr[..]);
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
+    }
+    if method == "threads.interrupt" {
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 && hub.threads[lidx].acp_alive {
+            let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 3);
+            if next_st >= 0 {
+                hub.threads[lidx].turn_state = next_st;
+                channel::try_send(hub.threads[lidx].cmd_ch, "{\"op\":\"interrupt\"}");
+            }
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
+    }
+    if method == "threads.respond" {
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 && hub.threads[lidx].acp_alive {
+            let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 2);
+            if next_st >= 0 { hub.threads[lidx].turn_state = next_st; }
+            let res_node = json::member(params, "resolution");
+            let res_json: u8[>..] = if res_node { value::encode(res_node) } else { str("{\"type\":\"cancelled\"}") };
+            channel::try_send(hub.threads[lidx].cmd_ch, str("{\"op\":\"respond\",\"resolution\":", res_json[..], "}"));
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
+    }
+    if method == "threads.setOption" {
+        let tid = value::text(params, "threadId");
+        let oid = value::text(params, "optionId");
+        let oval = value::text(params, "value");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 {
+            if oid == "model" { hub.threads[lidx].model.clear(); hub.threads[lidx].model.append(oval); }
+            if oid == "mode" { hub.threads[lidx].mode.clear(); hub.threads[lidx].mode.append(oval); }
+            if hub.threads[lidx].acp_alive {
+                channel::try_send(hub.threads[lidx].cmd_ch, str("{\"op\":\"set_option\",\"optionId\":",
+                    value::quoted(oid)[..], ",\"value\":", value::quoted(oval)[..], "}"));
+            }
+        }
+        var opts_wrap: u8[>..] = [];
+        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", opts_wrap[..], "}"));
+        return;
+    }
+    if method == "threads.detach" {
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 && hub.threads[lidx].acp_alive {
+            channel::try_send(hub.threads[lidx].cmd_ch, "{\"op\":\"detach\"}");
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
     }
     if method == "threads.items" {
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 {
+            var arr: u8[>..] = [];
+            format_items_array(hub, lidx, arr);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"items\":", arr[..], ",\"hasMore\":false}}"));
+            return;
+        }
         var items: u8[>..] = [];
-        if !desktopdata::thread_items(native_thread_id(field(payload, "threadId")), workspace, state, items) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
-        return send(socket, str("{\"id\":", id, ",\"result\":", items[..], "}"));
+        desktopdata::thread_items(native_thread_id(tid), workspace, state, items);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", items[..], "}"));
+        return;
     }
     if method == "threads.turns" {
         var turns: u8[>..] = [];
-        let thread_id = native_thread_id(field(payload, "threadId"));
-        if !desktopdata::thread_turns(thread_id, workspace, state, turns) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
-        return send(socket, str("{\"id\":", id, ",\"result\":", turns[..], "}"));
+        desktopdata::thread_turns(native_thread_id(value::text(params, "threadId")), workspace, state, turns);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", turns[..], "}"));
+        return;
     }
     if method == "threads.find" {
-        var result: u8[>..] = [];
-        if !desktopdata::thread_find(native_thread_id(field(payload, "threadId")), workspace, state, payload, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Thread search unavailable\"}}"));
-        }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        var out: u8[>..] = [];
+        desktopdata::thread_find(native_thread_id(value::text(params, "threadId")), workspace, state, value::text(params, "query"), out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
     if method == "threads.raw" {
-        var result: u8[>..] = [];
-        if !desktopdata::thread_raw(native_thread_id(field(payload, "threadId")), workspace, state, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread log unavailable\"}}"));
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 {
+            var has_raw = false;
+            var out = str("{\"entries\":[");
+            var first = true;
+            for r in hub.raws {
+                if r.thread_slot != lidx { continue; }
+                has_raw = true;
+                if !first { out.push(','); }
+                first = false;
+                out.append(hub.raw_pool[r.start..r.start + r.length]);
+            }
+            if has_raw {
+                out.append("]}");
+                send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+                return;
+            }
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
-    }
-    if method == "threads.deletePreview" {
-        return send(socket, str("{\"id\":", id, ",\"result\":[]}"));
+        var out: u8[>..] = [];
+        desktopdata::thread_raw(native_thread_id(tid), workspace, state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
     if method == "threads.update" {
-        var result: u8[>..] = [];
-        if !desktopdata::thread_update(native_thread_id(field(payload, "threadId")), workspace, state, payload, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to update K session\"}}"));
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        var out: u8[>..] = [];
+        if desktopdata::thread_update(native_thread_id(tid), if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, state, params, out) {
+            if lidx >= 0 {
+                if json::member(params, "archived") { hub.threads[lidx].archived = value::flag(params, "archived"); }
+                if json::member(params, "pinned") { hub.threads[lidx].pinned = value::flag(params, "pinned"); }
+                let nt = trim(value::text(params, "title"));
+                if nt.len > 0 { hub.threads[lidx].title.clear(); hub.threads[lidx].title.append(nt); }
+            }
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to update K session\"}}"));
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        return;
+    }
+    if method == "threads.deletePreview" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":[]}"));
+        return;
     }
     if method == "threads.delete" {
-        if !desktopdata::thread_delete(native_thread_id(field(payload, "threadId")), workspace, state) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to delete K session\"}}"));
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 {
+            if hub.threads[lidx].acp_alive { channel::try_send(hub.threads[lidx].cmd_ch, "{\"op\":\"detach\"}"); }
+            hub.threads[lidx].active = false;
+            clear_thread_items(hub, lidx);
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+        if !desktopdata::thread_delete(native_thread_id(tid), workspace, state) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to delete K session\"}}"));
+            return;
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        broadcast_all(hub, str("{\"event\":\"threads.removed\",\"data\":{\"threadIds\":[", value::quoted(tid)[..], "]}}")[..]);
+        return;
     }
-    if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[],\"nextCursor\":null}}")); }
-    if method == "agents.list" || method == "agents.refresh" {
-        var agents: u8[>..] = [];
-        builtin_agents(product, agents);
-        return send(socket, str("{\"id\":", id, ",\"result\":", agents[..], "}"));
+    if method == "threads.interruptedTurn" {
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace };
+        var resumable = if lidx >= 0 && hub.threads[lidx].turn_state != 0 {
+            false
+        } else {
+            desktopdata::interrupted_turn_resumable(native, base, state)
+        };
+        if resumable && (lidx < 0 || !hub.threads[lidx].acp_alive) {
+            var acp_bin: u8[>..] = [];
+            if desktopacp::find_acp_binary(acp_bin) {
+                let slot = if lidx >= 0 { lidx } else { alloc_live(hub) };
+                if slot >= 0 {
+                    let cmd_ch = channel::open_bytes(32, 1048576);
+                    let ready_ch = channel::open_bytes(1, 512);
+                    let launch = desktopacp::Launch {
+                        slot: slot,
+                        cwd: base,
+                        state: state,
+                        session_id: native,
+                        new_session: false,
+                        model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
+                        mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
+                        prompt: "",
+                        resume_interrupted: false,
+                        product: product,
+                        cmd_ch: cmd_ch,
+                        ready_ch: ready_ch,
+                    };
+                    let worker = thread_spawn(desktopacp::session_worker, copy(launch));
+                    var rbuf: u8[>..] = [];
+                    var acp_ok = false;
+                    for _ in 0..800 {
+                        let got = channel::try_recv(ready_ch, rbuf);
+                        if got == 1 {
+                            if starts_with(rbuf, "OK:") { acp_ok = true; }
+                            break;
+                        }
+                        if got < 0 { break; }
+                        sleep_ms(10);
+                    }
+                    channel::release(ready_ch);
+                    if acp_ok {
+                        if lidx < 0 {
+                            clear_thread_items(hub, slot);
+                            hub.threads[slot] = LiveThread {
+                                active: true, turn_state: 0, seq: 0, ordinal: 100, turn_counter: 1,
+                                active_msg_slot: -1, active_thought_slot: -1, cmd_ch: cmd_ch, worker_thread: worker,
+                                acp_alive: true, last_error: true, ..
+                            };
+                            hub.threads[slot].id.append(str("aster:", native)[..]);
+                            hub.threads[slot].native_id.append(native);
+                            hub.threads[slot].cwd.append(base);
+                            hub.threads[slot].current_turn_id.append("m-1");
+                            subscribe_client(hub.clients[cidx], hub.threads[slot].id[..], 0);
+                        } else {
+                            hub.threads[slot].cmd_ch = cmd_ch;
+                            hub.threads[slot].worker_thread = worker;
+                            hub.threads[slot].acp_alive = true;
+                        }
+                    } else {
+                        channel::close(cmd_ch);
+                        channel::release(cmd_ch);
+                    }
+                }
+            }
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", if resumable { "true" } else { "false" }, "}"));
+        return;
     }
-    if method == "agents.options" {
-        var options: u8[>..] = [];
-        builtin_agent_options(options);
-        return send(socket, str("{\"id\":", id, ",\"result\":", options[..], "}"));
+    if method == "threads.resumeInterruptedTurn" {
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace };
+        if (lidx >= 0 && hub.threads[lidx].turn_state != 0) || !desktopdata::interrupted_turn_resumable(native, base, state) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
+            return;
+        }
+        if lidx >= 0 && hub.threads[lidx].acp_alive {
+            let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 0);
+            if next_st < 0 {
+                send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
+                return;
+            }
+            hub.threads[lidx].turn_state = next_st;
+            hub.threads[lidx].last_error = false;
+            var summary: u8[>..] = [];
+            format_live_summary(hub.threads[lidx], summary);
+            broadcast_thread_event(hub, lidx, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
+            channel::try_send(hub.threads[lidx].cmd_ch, "{\"op\":\"resume\"}");
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":true}"));
+            return;
+        }
+        var acp_bin: u8[>..] = [];
+        if !desktopacp::find_acp_binary(acp_bin) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
+            return;
+        }
+        let slot = if lidx >= 0 { lidx } else { alloc_live(hub) };
+        if slot < 0 {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
+            return;
+        }
+        let cmd_ch = channel::open_bytes(32, 1048576);
+        let ready_ch = channel::open_bytes(1, 512);
+        let launch = desktopacp::Launch {
+            slot: slot,
+            cwd: base,
+            state: state,
+            session_id: native,
+            new_session: false,
+            model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
+            mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
+            prompt: "",
+            resume_interrupted: true,
+            product: product,
+            cmd_ch: cmd_ch,
+            ready_ch: ready_ch,
+        };
+        let worker = thread_spawn(desktopacp::session_worker, copy(launch));
+        var rbuf: u8[>..] = [];
+        var acp_ok = false;
+        for _ in 0..800 {
+            let got = channel::try_recv(ready_ch, rbuf);
+            if got == 1 {
+                if starts_with(rbuf, "OK:") { acp_ok = true; }
+                break;
+            }
+            if got < 0 { break; }
+            sleep_ms(10);
+        }
+        channel::release(ready_ch);
+        if !acp_ok {
+            channel::close(cmd_ch);
+            channel::release(cmd_ch);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
+            return;
+        }
+        if lidx < 0 {
+            clear_thread_items(hub, slot);
+            hub.threads[slot] = LiveThread {
+                active: true, turn_state: 1, seq: 0, ordinal: 100, turn_counter: 1,
+                active_msg_slot: -1, active_thought_slot: -1, cmd_ch: cmd_ch, worker_thread: worker, acp_alive: true, ..
+            };
+            hub.threads[slot].id.append(str("aster:", native)[..]);
+            hub.threads[slot].native_id.append(native);
+            hub.threads[slot].cwd.append(base);
+            hub.threads[slot].current_turn_id.append("m-1");
+            subscribe_client(hub.clients[cidx], hub.threads[slot].id[..], 0);
+        } else {
+            hub.threads[slot].turn_state = 1;
+            hub.threads[slot].cmd_ch = cmd_ch;
+            hub.threads[slot].worker_thread = worker;
+            hub.threads[slot].acp_alive = true;
+        }
+        var summary: u8[>..] = [];
+        format_live_summary(hub.threads[slot], summary);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":true}"));
+        return;
     }
-    if method == "projects.list" {
-        return send(socket, str("{\"id\":", id, ",\"result\":{\"projects\":[{\"path\":", value::quoted(workspace)[..],
-            ",\"name\":", value::quoted(path::base(workspace))[..], ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":false,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}]}}"));
+    if method == "threads.updateQueue" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}")); return; }
+    if method == "threads.cancelQueued" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"cancelled\":null}}")); return; }
+    if method == "threads.acknowledgeFailure" {
+        let tid = value::text(params, "threadId");
+        let lidx = find_live(hub, tid);
+        var summary: u8[>..] = [];
+        if lidx >= 0 { format_live_summary(hub.threads[lidx], summary); }
+        else { summary.append(str("{\"id\":", value::quoted(tid)[..], ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native_thread_id(tid))[..], ",\"title\":\"\",\"preview\":null,\"cwd\":", value::quoted(workspace)[..], ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":false,\"pinned\":false,\"internal\":false,\"unseenFailureId\":null}")[..]); }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..], "}}"));
+        return;
+    }
+    if method == "search.threads" {
+        var out: u8[>..] = [];
+        desktopdata::search_threads(workspace, state, value::text(params, "query"), out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
     if method == "settings.get" {
-        var result: u8[>..] = [];
-        default_settings(state, result);
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        var out: u8[>..] = [];
+        desktopdata::settings_get(state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
     if method == "settings.update" {
-        var result: u8[>..] = [];
-        if !update_settings(payload, state, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Invalid K settings patch\"}}"));
+        var out: u8[>..] = [];
+        if desktopdata::settings_update(payload, state, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Invalid K settings patch\"}}"));
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        return;
     }
-    if method == "prefs.get" { return send(socket, str("{\"id\":", id, ",\"result\":{\"prefs\":{}}}")); }
-    if method == "remote.status" || method == "remote.set" {
-        var result: u8[>..] = [];
-        remote_status(result);
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    if method == "prefs.get" {
+        var out: u8[>..] = [];
+        desktopdata::prefs_get(state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
-    if method == "voice.status" {
-        var result: u8[>..] = [];
-        voice_status(result);
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
-    }
-    if method == "storage.status" {
-        var result: u8[>..] = [];
-        storage_status(state, result);
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    if method == "prefs.set" {
+        desktopdata::prefs_set(state, params);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
     }
     if method == "fs.list" {
-        var result: u8[>..] = [];
-        if !fs_list(payload, workspace, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Directory unavailable\"}}"));
+        var out: u8[>..] = [];
+        if desktopdata::fs_list(value::text(params, "path"), workspace, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Directory unavailable\"}}"));
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
-    }
-    if method == "workspace.readFile" {
-        var result: u8[>..] = [];
-        if !workspace_file(payload, workspace, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"File unavailable\"}}"));
-        }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
-    }
-    if method == "workspace.saveFile" {
-        if !workspace_save(payload, workspace) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"conflict\",\"message\":\"Workspace file changed or is unavailable\"}}"));
-        }
-        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+        return;
     }
     if method == "fs.find" {
-        var result: u8[>..] = [];
-        if !fs_find(payload, workspace, result) {
-            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"File search unavailable\"}}"));
+        var out: u8[>..] = [];
+        if desktopdata::fs_find(value::text(params, "cwd"), value::text(params, "query"), workspace, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"File search unavailable\"}}"));
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        return;
     }
-    if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {
-        return send(socket, str("{\"id\":", id, ",\"result\":{\"available\":false,\"publicKey\":null,\"subscribed\":false}}"));
+    if method == "workspace.readFile" {
+        var out: u8[>..] = [];
+        if desktopdata::workspace_file(value::text(params, "path"), value::text(params, "cwd"), workspace, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"File unavailable\"}}"));
+        }
+        return;
     }
-    if method == "workspace.watch" || method == "app.presence" || method == "prefs.set" {
-        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+    if method == "workspace.saveFile" {
+        if desktopdata::workspace_save(params, workspace) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+            broadcast_all(hub, "{\"event\":\"workspace.changed\",\"data\":{}}");
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"conflict\",\"message\":\"Workspace file changed or is unavailable\"}}"));
+        }
+        return;
     }
-    if method == "app.setBadge" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
-    if method == "spirits" { return send(socket, str("{\"id\":", id, ",\"result\":[]}")); }
-    if method == "app.checkUpdate" {
-        return send(socket, str("{\"id\":", id, ",\"result\":{\"currentVersion\":\"k\",\"latestVersion\":null,\"available\":false,\"canAutoInstall\":false,\"releaseUrl\":null,\"notes\":null,\"publishedAt\":null}}"));
+    if method == "workspace.entry" {
+        if desktopdata::workspace_entry(params, workspace) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+            broadcast_all(hub, "{\"event\":\"workspace.changed\",\"data\":{}}");
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Workspace entry operation failed\"}}"));
+        }
+        return;
+    }
+    if method == "workspace.gitStatus" {
+        var out: u8[>..] = [];
+        desktopdata::git_status(value::text(params, "cwd"), workspace, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "workspace.gitDiff" {
+        var out: u8[>..] = [];
+        desktopdata::git_diff(value::text(params, "cwd"), value::text(params, "path"), workspace, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
     if method == "workspace.worktrees" {
-        return send(socket, str("{\"id\":", id, ",\"result\":{\"isRepo\":false,\"mainRoot\":null,\"worktrees\":[]}}"));
+        var out: u8[>..] = [];
+        desktopdata::git_worktrees(value::text(params, "cwd"), workspace, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
     }
-    return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"method_not_found\",\"message\":\"K Desktop Host method is not implemented\"}}"));
+    if method == "providers.native" {
+        var out: u8[>..] = [];
+        desktopdata::providers_native(workspace, product, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "providers.file" {
+        var out: u8[>..] = [];
+        if desktopdata::provider_file_action(params, workspace, product, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Provider file unavailable\"}}"));
+        }
+        return;
+    }
+    if method == "providers" { send_text(sock, str("{\"id\":", id[..], ",\"result\":[]}")); return; }
+    if method == "skills" || method == "agents.mentions" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"targets\":[]}}")); return; }
+    if method == "connectors" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"connectors\":[]}}")); return; }
+    if method == "market" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"items\":[]}}")); return; }
+    if method == "tasks" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"tasks\":[]}}")); return; }
+    if method == "spirits" { send_text(sock, str("{\"id\":", id[..], ",\"result\":[]}")); return; }
+    if method == "remote.status" || method == "remote.set" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"enabled\":false,\"port\":0,\"tailscale\":{\"installed\":false,\"running\":false,\"dnsName\":null,\"httpsReady\":false,\"serveUrl\":null},\"externalUrl\":null,\"lanUrl\":null,\"resumeError\":null,\"pairingExpiresAt\":null,\"devices\":[]}}"));
+        return;
+    }
+    if method == "voice.status" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"supported\":false,\"installed\":false,\"installing\":false,\"ready\":false,\"mode\":\"uninstalled\",\"modelName\":\"\",\"downloadBytes\":0,\"installedBytes\":0,\"error\":null,\"activeModelId\":\"\",\"models\":[],\"languageHint\":false,\"cleanup\":false}}"));
+        return;
+    }
+    if method == "storage.status" {
+        let folder = str("{\"path\":", value::quoted(state)[..], ",\"bytes\":0,\"custom\":false}");
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"data\":", folder[..], ",\"quickChats\":", folder[..], ",\"earlierQuickChats\":[],\"voice\":", folder[..], ",\"dataParts\":[]}}"));
+        return;
+    }
+    if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"available\":false,\"publicKey\":null,\"subscribed\":false}}"));
+        return;
+    }
+    if method == "workspace.watch" || method == "app.presence" || method == "app.setBadge" || method == "app.notify" || method == "voice.warmup" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
+    }
+    if method == "app.checkUpdate" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"currentVersion\":\"9.5.2\",\"latestVersion\":null,\"available\":false,\"canAutoInstall\":false,\"releaseUrl\":null,\"notes\":null,\"publishedAt\":null}}"));
+        return;
+    }
+    send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"not_found\",\"message\":\"Unknown RPC method\"}}"));
 }
 
-fn run(socket: i64, header: const u8[:], secret: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:]) {
-    defer net::close(socket);
-    var authenticated = false;
-    if !upgrade(socket, header, secret, authenticated) { return; }
-    var raw: u8[>..] = [];
-    var frame = ws::Frame { .. };
-    var hello = false;
-    while true {
-        let decoded = ws::decode_frame(raw, MAX_FRAME, frame);
-        if decoded == 0 {
-            if raw.len > MAX_FRAME + 32 { return; }
-            if net::poll_read(socket, 15000) <= 0 || net::read(socket, raw, 65536) <= 0 { return; }
+fn append_permission_options(options: json::Node?, opts_json: u8[>..]&) {
+    guard options else { return; }
+    if !value::is_array(options) { return; }
+    var first = true;
+    json::each(options) { opt =>
+        if !first { opts_json.push(','); }
+        first = false;
+        let oid = value::text(opt, "optionId");
+        let oname = value::text(opt, "name");
+        let okind = value::text(opt, "kind");
+        format(opts_json, "{\"id\":", value::quoted(oid)[..], ",\"label\":", value::quoted(oname)[..],
+            ",\"kind\":", value::quoted(if okind.len > 0 { okind } else { "allow_once" })[..], "}");
+    }
+}
+
+fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[:]) {
+    let slot = ev.slot;
+    if slot < 0 || slot >= MAX_THREADS || !hub.threads[slot].active { return; }
+    if ev.kind == desktopev::ACP_RAW {
+        if hub.raws.len < 8000 {
+            let entry = str("{\"ts\":0,\"direction\":", value::quoted(ev.key)[..], ",\"text\":", value::quoted(ev.data)[..], "}");
+            let start = hub.raw_pool.len;
+            hub.raw_pool.append(entry[..]);
+            hub.raws.push(RawSlot { thread_slot: slot, start: start, length: entry.len });
+        }
+        return;
+    }
+    if ev.kind == desktopev::ACP_THOUGHT {
+        let tj = turn_id_json(hub.threads[slot]);
+        if hub.threads[slot].active_thought_slot < 0 {
+            hub.threads[slot].ordinal++;
+            let ord = hub.threads[slot].ordinal;
+            let tid = str("thought-", ord);
+            hub.threads[slot].active_thought_id.clear();
+            hub.threads[slot].active_thought_id.append(tid[..]);
+            hub.threads[slot].active_thought_ord = ord;
+            clear_chunks(hub, slot, 1);
+            append_chunk(hub, slot, 1, ev.data[..]);
+            let item = str("{\"id\":", value::quoted(tid)[..], ",\"ordinal\":", ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"reasoning\",\"text\":",
+                value::quoted(ev.data)[..], ",\"streaming\":true}");
+            hub.threads[slot].active_thought_slot = push_item(hub, slot, ord, "", item[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
+        } else {
+            append_chunk(hub, slot, 1, ev.data[..]);
+            var text: u8[>..] = [];
+            collect_chunks(hub, slot, 1, text);
+            let updated = str("{\"id\":", value::quoted(hub.threads[slot].active_thought_id)[..],
+                ",\"ordinal\":", hub.threads[slot].active_thought_ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"reasoning\",\"text\":",
+                value::quoted(text)[..], ",\"streaming\":true}");
+            update_item(hub, hub.threads[slot].active_thought_slot, updated[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"text_delta\",\"itemId\":",
+                value::quoted(hub.threads[slot].active_thought_id)[..], ",\"delta\":", value::quoted(ev.data)[..], "}")[..]);
+        }
+        return;
+    }
+    if ev.kind == desktopev::ACP_TEXT {
+        let tj = turn_id_json(hub.threads[slot]);
+        if hub.threads[slot].active_thought_slot >= 0 {
+            var ttext: u8[>..] = [];
+            collect_chunks(hub, slot, 1, ttext);
+            let done_t = str("{\"id\":", value::quoted(hub.threads[slot].active_thought_id)[..],
+                ",\"ordinal\":", hub.threads[slot].active_thought_ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"reasoning\",\"text\":",
+                value::quoted(ttext)[..], ",\"streaming\":false}");
+            update_item(hub, hub.threads[slot].active_thought_slot, done_t[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"item_updated\",\"item\":", done_t[..], "}")[..]);
+            hub.threads[slot].active_thought_slot = -1;
+            hub.threads[slot].active_thought_id.clear();
+            clear_chunks(hub, slot, 1);
+        }
+        if hub.threads[slot].active_msg_slot < 0 {
+            hub.threads[slot].ordinal++;
+            let ord = hub.threads[slot].ordinal;
+            let mid = str("msg-", ord);
+            hub.threads[slot].active_msg_id.clear();
+            hub.threads[slot].active_msg_id.append(mid[..]);
+            hub.threads[slot].active_msg_ord = ord;
+            clear_chunks(hub, slot, 0);
+            append_chunk(hub, slot, 0, ev.data[..]);
+            let item = str("{\"id\":", value::quoted(mid)[..], ",\"ordinal\":", ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"agent_message\",\"text\":",
+                value::quoted(ev.data)[..], ",\"streaming\":true}");
+            hub.threads[slot].active_msg_slot = push_item(hub, slot, ord, "", item[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
+        } else {
+            append_chunk(hub, slot, 0, ev.data[..]);
+            var text: u8[>..] = [];
+            collect_chunks(hub, slot, 0, text);
+            let updated = str("{\"id\":", value::quoted(hub.threads[slot].active_msg_id)[..],
+                ",\"ordinal\":", hub.threads[slot].active_msg_ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"agent_message\",\"text\":",
+                value::quoted(text)[..], ",\"streaming\":true}");
+            update_item(hub, hub.threads[slot].active_msg_slot, updated[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"text_delta\",\"itemId\":",
+                value::quoted(hub.threads[slot].active_msg_id)[..], ",\"delta\":", value::quoted(ev.data)[..], "}")[..]);
+        }
+        return;
+    }
+    if ev.kind == desktopev::ACP_TOOL_ADD || ev.kind == desktopev::ACP_TOOL_UPDATE {
+        finalize_streaming_items(hub, slot);
+        var nodes: json::Node[>..] = [];
+        var buf: u8[>..] = [];
+        let u, err = json::parse(ev.data, nodes, buf);
+        if err.len != 0 { return; }
+        let call_id = value::text(u, "toolCallId");
+        if call_id.len == 0 { return; }
+        let existing_idx = find_tool_item(hub, slot, call_id);
+        let raw_kind = value::text(u, "kind");
+        let raw_title = value::text(u, "title");
+        let raw_status = value::text(u, "status");
+        let meta = json::member(u, "_meta");
+        let meta_name = value::text(meta, "toolName");
+        let raw_in = json::member(u, "rawInput");
+        let raw_out = json::member(u, "rawOutput");
+        let content_node = json::member(u, "content");
+        let loc_node = json::member(u, "locations");
+
+        if existing_idx < 0 {
+            hub.threads[slot].ordinal++;
+            let ord = hub.threads[slot].ordinal;
+            let kind = normalize_tool_kind(raw_kind);
+            let status = normalize_tool_status(if raw_status.len > 0 { raw_status } else { "pending" });
+            let tname = if meta_name.len > 0 { meta_name } else { raw_title };
+            let in_json: u8[>..] = if raw_in { value::encode(raw_in) } else { str("null") };
+            let out_json: u8[>..] = if raw_out { value::encode(raw_out) } else { str("null") };
+            var mapped_content: u8[>..] = [];
+            map_tool_content(content_node, mapped_content);
+            var mapped_locs: u8[>..] = [];
+            map_locations(loc_node, mapped_locs);
+            let tj = turn_id_json(hub.threads[slot]);
+            let item = str("{\"id\":", value::quoted(call_id)[..], ",\"ordinal\":", ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"tool_call\",\"callId\":", value::quoted(call_id)[..],
+                ",\"kind\":", value::quoted(kind)[..],
+                ",\"name\":", value::quoted(tname)[..],
+                ",\"title\":", value::quoted(if raw_title.len > 0 { raw_title } else { tname })[..],
+                ",\"status\":", value::quoted(status)[..],
+                ",\"input\":", in_json[..], ",\"output\":", out_json[..],
+                ",\"content\":", mapped_content[..], ",\"locations\":", mapped_locs[..], ",\"childThreadIds\":[]}");
+            push_item(hub, slot, ord, call_id, item[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
+        } else {
+            var pnodes: json::Node[>..] = [];
+            var pbuf: u8[>..] = [];
+            let prev, perr = json::parse(item_slice(hub, existing_idx), pnodes, pbuf);
+            if perr.len != 0 { return; }
+            let ord = hub.items[existing_idx].ordinal;
+            let kind = if raw_kind.len > 0 { normalize_tool_kind(raw_kind) } else { value::text(prev, "kind") };
+            let tname = if meta_name.len > 0 { meta_name } else { value::text(prev, "name") };
+            let title = if raw_title.len > 0 { raw_title } else { value::text(prev, "title") };
+            let status = if raw_status.len > 0 { normalize_tool_status(raw_status) } else { value::text(prev, "status") };
+            let in_json: u8[>..] = if raw_in { value::encode(raw_in) } else if json::member(prev, "input") { value::encode(json::member(prev, "input")) } else { str("null") };
+            let out_json: u8[>..] = if raw_out { value::encode(raw_out) } else if json::member(prev, "output") { value::encode(json::member(prev, "output")) } else { str("null") };
+            var mapped_content: u8[>..] = [];
+            if content_node { map_tool_content(content_node, mapped_content); }
+            else if json::member(prev, "content") { mapped_content.append(value::encode(json::member(prev, "content"))[..]); }
+            else { mapped_content.append("[]"); }
+            var mapped_locs: u8[>..] = [];
+            if loc_node { map_locations(loc_node, mapped_locs); }
+            else if json::member(prev, "locations") { mapped_locs.append(value::encode(json::member(prev, "locations"))[..]); }
+            else { mapped_locs.append("[]"); }
+            let tj = turn_id_json(hub.threads[slot]);
+            let item = str("{\"id\":", value::quoted(call_id)[..], ",\"ordinal\":", ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"tool_call\",\"callId\":", value::quoted(call_id)[..],
+                ",\"kind\":", value::quoted(kind)[..],
+                ",\"name\":", value::quoted(tname)[..],
+                ",\"title\":", value::quoted(title)[..],
+                ",\"status\":", value::quoted(status)[..],
+                ",\"input\":", in_json[..], ",\"output\":", out_json[..],
+                ",\"content\":", mapped_content[..], ",\"locations\":", mapped_locs[..], ",\"childThreadIds\":[]}");
+            update_item(hub, existing_idx, item[..]);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"item_updated\",\"item\":", item[..], "}")[..]);
+        }
+        return;
+    }
+    if ev.kind == desktopev::ACP_COMMANDS {
+        hub.commands_start[slot] = hub.commands_pool.len;
+        hub.commands_len[slot] = ev.data.len;
+        hub.commands_pool.append(ev.data[..]);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"commands\",\"commands\":", ev.data[..], "}")[..]);
+        return;
+    }
+    if ev.kind == desktopev::ACP_PERMISSION {
+        let next_st = desktop_policy::turn_next(hub.threads[slot].turn_state, 1);
+        if next_st >= 0 { hub.threads[slot].turn_state = next_st; }
+        hub.threads[slot].ordinal++;
+        let ord = hub.threads[slot].ordinal;
+        let rid = str("req-", ord);
+        var pnodes: json::Node[>..] = [];
+        var pbuf: u8[>..] = [];
+        let params, perr = json::parse(ev.data, pnodes, pbuf);
+        let tc = if perr.len == 0 { json::member(params, "toolCall") } else { null };
+        let title = if tc && value::text(tc, "title").len > 0 { value::text(tc, "title") } else { "Permission required" };
+        var opts_json = str("[");
+        if perr.len == 0 {
+            append_permission_options(json::member(params, "options"), opts_json);
+        }
+        opts_json.push(']');
+        let tj = turn_id_json(hub.threads[slot]);
+        let item = str("{\"id\":", value::quoted(rid)[..], ",\"ordinal\":", ord,
+            ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"request\",\"requestId\":", value::quoted(rid)[..],
+            ",\"callId\":null,\"title\":", value::quoted(title)[..], ",\"detail\":null,\"body\":{\"type\":\"permission\",\"options\":",
+            opts_json[..], "},\"resolution\":null,\"resolvedAt\":null,\"fileWrite\":null,\"confirmationTimeout\":null,\"timedOut\":null}");
+        push_item(hub, slot, ord, "", item[..]);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
+        var summary: u8[>..] = [];
+        format_live_summary(hub.threads[slot], summary);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
+        return;
+    }
+    if ev.kind == desktopev::ACP_TURN_DONE {
+        finalize_streaming_items(hub, slot);
+        let next_st = desktop_policy::turn_next(hub.threads[slot].turn_state, 4);
+        if next_st >= 0 { hub.threads[slot].turn_state = next_st; } else { hub.threads[slot].turn_state = 0; }
+        hub.threads[slot].ordinal++;
+        let ord = hub.threads[slot].ordinal;
+        let stop_reason = if ev.key.len > 0 { ev.key[..] } else { "end_turn" };
+        hub.threads[slot].last_error = stop_reason == "error";
+        let tj = turn_id_json(hub.threads[slot]);
+        let te = str("{\"id\":\"turn-", ord, "\",\"ordinal\":", ord,
+            ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"turn_end\",\"stopReason\":",
+            value::quoted(stop_reason)[..], ",\"usage\":null,\"durationMs\":null}");
+        push_item(hub, slot, ord, "", te[..]);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", te[..], "}")[..]);
+        var arr: u8[>..] = [];
+        format_items_array(hub, slot, arr);
+        desktopdata::save_items_snapshot(state, hub.threads[slot].cwd[..], hub.threads[slot].native_id[..], arr[..]);
+        var summary: u8[>..] = [];
+        format_live_summary(hub.threads[slot], summary);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
+        broadcast_all(hub, str("{\"event\":\"thread.completed\",\"data\":{\"thread\":", summary[..], "}}")[..]);
+        broadcast_all(hub, str("{\"event\":\"threads.upserted\",\"data\":{\"threads\":[", summary[..], "]}}")[..]);
+        return;
+    }
+    if ev.kind == desktopev::ACP_EXITED {
+        hub.threads[slot].acp_alive = false;
+        if hub.threads[slot].worker_thread != 0 {
+            thread_wait(hub.threads[slot].worker_thread);
+            hub.threads[slot].worker_thread = 0;
+        }
+        if hub.threads[slot].cmd_ch.id != 0 {
+            channel::close(hub.threads[slot].cmd_ch);
+            channel::release(hub.threads[slot].cmd_ch);
+            hub.threads[slot].cmd_ch = channel::ByteChannel { id: 0 };
+        }
+        if hub.threads[slot].turn_state != 0 {
+            finalize_streaming_items(hub, slot);
+            hub.threads[slot].turn_state = 0;
+            var summary: u8[>..] = [];
+            format_live_summary(hub.threads[slot], summary);
+            broadcast_thread_event(hub, slot, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
+            broadcast_all(hub, str("{\"event\":\"thread.completed\",\"data\":{\"thread\":", summary[..], "}}")[..]);
+        }
+    }
+}
+
+// Single-owner central event loop. Serializes all WebSocket writes and owns all mutable state.
+fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
+    var hub = Hub { .. };
+    loop {
+        let ev, available = qget<desktopev::HostEvent>(1000);
+        if !available { continue; }
+        if ev.kind == desktopev::WS_OPENED {
+            var assigned: i64 = -1;
+            if desktop_policy::slot_admitted(hub.active_clients, MAX_CLIENTS) {
+                for i in MAX_CLIENTS {
+                    if !hub.clients[i].active {
+                        hub.clients[i] = Client {
+                            active: true,
+                            socket: ev.socket,
+                            authenticated: ev.flag,
+                            hello: false,
+                            ..
+                        };
+                        hub.active_clients++;
+                        assigned = i;
+                        break;
+                    }
+                }
+            }
+            channel::try_send(ev.mailbox, str(assigned));
             continue;
         }
-        if decoded < 0 || !frame.masked { return; }
-        let payload = frame.payload;
-        if frame.opcode == ws::OP_CLOSE { return; }
-        if frame.opcode == ws::OP_PING { continue; }
-        if frame.opcode != ws::OP_TEXT || !unicode::valid_utf8(payload) { return; }
-        if !reply(socket, payload, workspace, state, product, secret, authenticated, hello) { return; }
-        if frame.consumed == raw.len { raw.clear(); }
-        else { var rest = str(raw[frame.consumed..]); raw.clear(); raw.append(rest[..]); }
+        if ev.kind == desktopev::WS_CLOSED {
+            if ev.slot >= 0 && ev.slot < MAX_CLIENTS && hub.clients[ev.slot].active {
+                net::close(hub.clients[ev.slot].socket);
+                hub.clients[ev.slot] = Client { .. };
+                if hub.active_clients > 0 { hub.active_clients--; }
+            }
+            continue;
+        }
+        if ev.kind == desktopev::WS_CONTROL {
+            if ev.slot >= 0 && ev.slot < MAX_CLIENTS && hub.clients[ev.slot].active {
+                send_frame(hub.clients[ev.slot].socket, ev.code as! u8, ev.data);
+            }
+            continue;
+        }
+        if ev.kind == desktopev::WS_RPC {
+            if ev.slot >= 0 && ev.slot < MAX_CLIENTS && hub.clients[ev.slot].active {
+                handle_rpc(hub, ev.slot, ev.data, workspace, state, product, secret);
+            }
+            continue;
+        }
+        if ev.kind >= desktopev::ACP_READY {
+            handle_acp_event(hub, ev, state);
+        }
     }
 }

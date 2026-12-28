@@ -91,15 +91,25 @@ def desktop(app, agent, build_only):
 
     subprocess.run(["cargo", "build", "--locked", "-p", "aster-desktop", "--features", "tauri/custom-protocol"],
                    cwd=root, check=True)
+    host = Path(subprocess.check_output(
+        [sys.executable, str(ROOT / "scripts/build-desktop-host.py"), TARGET],
+        cwd=ROOT, text=True,
+    ).strip())
     info = subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"], cwd=root)
     debug = Path(json.loads(info)["target_directory"]) / "debug"
     name = ("ToWork" if towork else "Aster") + (".exe" if os.name == "nt" else "")
     bundle = debug / "local-k"
     bundle.mkdir(exist_ok=True)
-    for src in [debug / name, agent]:
+    for src in [debug / name, agent, host]:
         shutil.copy2(src, bundle / src.name)
     if towork:
         shutil.copy2(root / "apps/desktop/src-tauri/towork.acl", bundle / "towork.acl")
+    web_dist = root / "apps/web/dist"
+    if (web_dist / "index.html").is_file():
+        bundled_web = bundle / "web"
+        if bundled_web.exists():
+            shutil.rmtree(bundled_web)
+        shutil.copytree(web_dist, bundled_web)
     if not build_only:
         sys.exit(subprocess.call([bundle / name], cwd=root))
 

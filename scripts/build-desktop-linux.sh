@@ -164,9 +164,12 @@ PYTHON
     # mandatory per-architecture checks on the final downloaded packages.
     open_guest "${DESKTOP_LINUX_PACKAGE_VM:-}"
     base=target/desktop-linux
+    python3 scripts/build-desktop-host.py "linux-$arch" >/dev/null
     send_payload scripts/build-desktop-linux-debs.sh "target/desktop-acp/linux-$arch/aster-acp" \
+      "target/desktop-host/linux-$arch/aster-desktop-host" \
       "$base/hosts/$target/release/Aster" "$base/work/$target/release/ToWork" \
       "$base/engine/$arch/desktop-$arch" "$base/engine/$arch/work-$arch" \
+      apps/{desktop,work}/apps/web/dist \
       apps/{desktop,work}/apps/desktop/src-tauri/icons/128x128.png \
       apps/work/apps/desktop/src-tauri/towork.acl
     guest "cd '$remote' && bash scripts/build-desktop-linux-debs.sh '$arch' '$target' '$deb' '$version' '$expected' assemble"

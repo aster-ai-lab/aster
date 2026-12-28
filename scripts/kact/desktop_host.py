@@ -54,6 +54,7 @@ def smoke(binary: Path) -> None:
     environment["ASTER_DESKTOP_PRODUCT"] = product
     state_dir = tempfile.mkdtemp(prefix="k-desktop-state-")
     environment["ASTER_DESKTOP_STATE"] = state_dir
+    environment["ASTER_ACP_BIN"] = "none"
     web_root = ROOT / "apps/desktop/apps/web/dist"
     if (web_root / "index.html").is_file():
         environment["ASTER_WEB_ROOT"] = str(web_root)
@@ -172,91 +173,110 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         request = json.dumps({"id": 11, "method": "workspace.saveFile", "params": {
             "cwd": str(ROOT), "path": "target/k-desktop-host/smoke-save.txt", "original": original, "text": "K save updated\n",
         }}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 11, request)
         if "error" in reply or save_path.read_text(encoding="utf-8") != "K save updated\n":
             raise RuntimeError(f"unexpected workspace.saveFile response: {reply}")
         save_path.unlink()
         request = b'{"id":12,"method":"fs.find","params":{"cwd":"' + str(ROOT).encode() + b'","query":"AGENTS.md","limit":30}}'
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 12, request)
         if not any(path.endswith("AGENTS.md") for path in reply.get("result", {}).get("paths", [])):
             raise RuntimeError(f"unexpected fs.find response: {reply}")
+        entry_a = "target/k-desktop-host/smoke-entry-a.txt"
+        entry_b = "target/k-desktop-host/smoke-entry-b.txt"
+        for p in (ROOT / entry_a, ROOT / entry_b):
+            if p.exists():
+                p.unlink()
+        for rid, params in (
+            (120, {"action": "create", "cwd": str(ROOT), "path": entry_a, "directory": False}),
+            (121, {"action": "move", "cwd": str(ROOT), "path": entry_a, "destination": entry_b}),
+            (122, {"action": "trash", "cwd": str(ROOT), "path": entry_b}),
+        ):
+            req = json.dumps({"id": rid, "method": "workspace.entry", "params": params}, separators=(",", ":")).encode()
+            rep = send_rpc(connection, mask, rid, req)
+            if "error" in rep:
+                raise RuntimeError(f"unexpected workspace.entry response: {rep}")
+        if (ROOT / entry_a).exists() or (ROOT / entry_b).exists():
+            raise RuntimeError("workspace.entry did not clean up moved/trashed file")
         request = json.dumps({"id": 11, "method": "threads.start", "params": {
             "agentId": "aster", "cwd": str(ROOT), "content": [{"type": "text", "text": "K desktop persistence smoke"}], "options": {},
         }}, separators=(",", ":")).encode()
-        frame = masked_frame(request, mask)
-        connection.sendall(frame)
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 11, request)
         result = reply.get("result", {})
         thread = result.get("thread", {})
         if not thread.get("id", "").startswith("aster:") or not result.get("items", {}).get("items"):
             raise RuntimeError(f"unexpected threads.start response: {reply}")
+        # Verify concurrent HTTP still responds while the WebSocket is open.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1.0) as health_resp:
+            if health_resp.status != 200 or BUILD_ID not in health_resp.read().decode():
+                raise RuntimeError("concurrent HTTP failed while WebSocket was open")
         request = json.dumps({"id": 12, "method": "threads.send", "params": {
             "threadId": thread["id"], "content": [{"type": "text", "text": "second K message"}],
         }}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 12, request)
         if "error" in reply:
             raise RuntimeError(f"unexpected threads.send response: {reply}")
         request = json.dumps({"id": 13, "method": "threads.items", "params": {"threadId": thread["id"]}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 13, request)
         items = reply.get("result", {}).get("items", [])
         if len(items) != 2 or items[-1].get("content", [{}])[0].get("text") != "second K message":
             raise RuntimeError(f"unexpected persisted items: {reply}")
         request = json.dumps({"id": 14, "method": "threads.find", "params": {"threadId": thread["id"], "query": "second"}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 14, request)
         matches = reply.get("result", {}).get("matches", [])
         if len(matches) != 1 or matches[0].get("count") != 1:
             raise RuntimeError(f"unexpected thread search: {reply}")
         request = json.dumps({"id": 15, "method": "threads.raw", "params": {"threadId": thread["id"], "limit": 2000}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 15, request)
         entries = reply.get("result", {}).get("entries", [])
         if len(entries) != 2 or entries[-1].get("direction") != "sent":
             raise RuntimeError(f"unexpected raw thread log: {reply}")
         request = json.dumps({"id": 16, "method": "threads.update", "params": {"threadId": thread["id"], "title": "K smoke title", "archived": True, "pinned": True}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 16, request)
         updated = reply.get("result", {}).get("thread", {})
         if updated.get("title") != "K smoke title" or not updated.get("archived") or not updated.get("pinned"):
             raise RuntimeError(f"unexpected threads.update response: {reply}")
         request = json.dumps({"id": 17, "method": "threads.update", "params": {"threadId": thread["id"], "archived": False}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 17, request)
         updated = reply.get("result", {}).get("thread", {})
         if updated.get("title") != "K smoke title" or updated.get("archived"):
             raise RuntimeError(f"threads.update lost title or archive state: {reply}")
         request = json.dumps({"id": 18, "method": "threads.delete", "params": {"threadId": thread["id"], "childIds": []}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 18, request)
         if "error" in reply:
             raise RuntimeError(f"unexpected threads.delete response: {reply}")
         request = json.dumps({"id": 19, "method": "threads.items", "params": {"threadId": thread["id"]}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 19, request)
         if reply.get("result", {}).get("items") != []:
             raise RuntimeError(f"deleted thread still has items: {reply}")
         request = json.dumps({"id": 20, "method": "settings.update", "params": {"patch": {"idleReleaseMinutes": 7, "closeToTray": False, "voice": {"modelId": "k-smoke"}}}}, separators=(",", ":")).encode()
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 20, request)
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("closeToTray") is not False or settings.get("voice", {}).get("modelId") != "k-smoke":
             raise RuntimeError(f"unexpected settings.update response: {reply}")
         request = b'{"id":21,"method":"settings.get","params":{}}'
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 21, request)
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("voice", {}).get("modelId") != "k-smoke":
             raise RuntimeError(f"settings did not persist: {reply}")
         request = b'{"id":22,"method":"settings.update","params":{"patch":{"notificationsEnabled":false}}}'
-        connection.sendall(masked_frame(request, mask))
-        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        reply = send_rpc(connection, mask, 22, request)
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("notificationsEnabled") is not False:
             raise RuntimeError(f"settings patches did not merge: {reply}")
+
+
+def send_rpc(connection: socket.socket, mask: bytes, expected_id: int, request: bytes) -> dict:
+    connection.sendall(masked_frame(request, mask))
+    while True:
+        frame = connection.recv(2)
+        if len(frame) != 2 or frame[0] != 0x81:
+            raise RuntimeError(f"unexpected WebSocket reply header for id {expected_id}: {frame!r}")
+        reply = json.loads(read_frame_body(connection, frame))
+        if "event" in reply and "id" not in reply:
+            continue
+        if reply.get("id") != expected_id:
+            raise RuntimeError(f"unexpected RPC id {reply.get('id')} (wanted {expected_id}): {reply}")
+        return reply
 
 
 def masked_frame(payload: bytes, mask: bytes) -> bytes:

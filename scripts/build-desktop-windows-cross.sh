@@ -87,9 +87,13 @@ compile() {
     fi
   fi
   test -s "$repo/apps/web/dist/index.html"
-  python3 - "$acp" "$engine/asterdive.exe" > "$tmp/config.json" <<'PY'
+  local host="$root/target/desktop-host/win32-$arch/aster-desktop-host.exe"
+  python3 scripts/build-desktop-host.py "win32-$arch" >/dev/null
+  test -s "$host"
+  python3 - "$acp" "$host" "$engine/asterdive.exe" "$repo/apps/web/dist" > "$tmp/config.json" <<'PY'
 import json, pathlib, sys
-files = {str(pathlib.Path(f).resolve(strict=True)): pathlib.Path(f).name for f in sys.argv[1:]}
+files = {str(pathlib.Path(f).resolve(strict=True)): pathlib.Path(f).name for f in sys.argv[1:4]}
+files[str(pathlib.Path(sys.argv[4]).resolve(strict=True))] = "web"
 print(json.dumps({"bundle": {"resources": files}}))
 PY
   (

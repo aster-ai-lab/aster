@@ -77,7 +77,7 @@ def run(app, pair, browser, restart=False):
                 require(len(users) == len(results) == 1 and "original-task" in str(users[0]["content"])
                         and "settled-result" in str(results[0]["content"]), "lost or duplicated history")
                 return dict(app=app, restarted=restart, prompts=len(users), observations=len(results), resumes=1,
-                            draft_preserved=True, host=sha(ROOT/"apps"/app/"target/debug/aster-client"))
+                            draft_preserved=True, host=sha(bombadil.desktop_host_path(app)))
             finally:
                 print(app, "restart" if restart else "live", {m: methods.count(m) for m in ("threads.start", "threads.interruptedTurn",
                       "threads.resumeInterruptedTurn", "threads.send")}, server.phase, len(errors), flush=True)

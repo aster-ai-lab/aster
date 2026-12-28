@@ -22,14 +22,6 @@ host="$root/target/desktop-host/darwin-arm64/aster-desktop-host"
 test -x "$host"
 engine_dir="${CARGO_TARGET_DIR:-$root/target}/release/desktop-engine"
 python3 scripts/prepare_desktop_engine.py macos "$engine_dir"
-config=$(python3 - "$acp" "$engine_dir/asterdive" "$host" <<'PY'
-import json, pathlib, sys
-files = {"MacOS/aster-acp": str(pathlib.Path(sys.argv[1]).resolve(strict=True)),
-         "MacOS/aster-desktop-host": str(pathlib.Path(sys.argv[3]).resolve(strict=True))}
-files["MacOS/asterdive"] = str(pathlib.Path(sys.argv[2]).resolve(strict=True))
-print(json.dumps({"bundle": {"macOS": {"files": files}}}))
-PY
-)
 bun install --no-save --filter @aster-ai-lab/office
 (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
 if [[ "$desktop" == "$root/apps/desktop" ]]; then
@@ -37,6 +29,15 @@ if [[ "$desktop" == "$root/apps/desktop" ]]; then
 else
   (cd "$desktop/apps/web" && npm run build)
 fi
+config=$(python3 - "$acp" "$engine_dir/asterdive" "$host" "$desktop/apps/web/dist" <<'PY'
+import json, pathlib, sys
+files = {"MacOS/aster-acp": str(pathlib.Path(sys.argv[1]).resolve(strict=True)),
+         "MacOS/aster-desktop-host": str(pathlib.Path(sys.argv[3]).resolve(strict=True)),
+         "MacOS/asterdive": str(pathlib.Path(sys.argv[2]).resolve(strict=True)),
+         "Resources/web": str(pathlib.Path(sys.argv[4]).resolve(strict=True))}
+print(json.dumps({"bundle": {"macOS": {"files": files}}}))
+PY
+)
 (
   cd "$desktop/apps/desktop"
   CI=true pnpm dlx @tauri-apps/cli@2.12.6 build --ci --bundles app --config "$config" -- --locked
@@ -46,6 +47,7 @@ for binary in Aster aster-acp aster-desktop-host asterdive; do
   test -x "$contents/MacOS/$binary"
   test "$(lipo -archs "$contents/MacOS/$binary")" = arm64
 done
+test -s "$contents/Resources/web/index.html"
 python3 scripts/check_desktop_office.py "$contents/MacOS/Aster" "$desktop/apps/web/dist"
 test -s "$contents/Resources/Assets.car"
 # The 1024px fallback can be blank even when the app icon renders correctly in Finder.

@@ -25,7 +25,7 @@ from candidate import dump
 from live_cli import answer_digests, metered, require, stop_client, verify_child
 from paired_run import now, ms, utc
 from paired_tasks import tasks, grade, fingerprint
-from toolchain import sha, EXE
+from toolchain import ROOT, sha, EXE
 
 
 class Monitor:
@@ -85,10 +85,15 @@ class Monitor:
 
 
 @contextlib.contextmanager
-def served(host, agent, root, work, env, row, prompt):
+def served(host, agent, root, work, env, row, prompt, app="desktop"):
     profile = Path(env["ASTER_HOME"])
     profile.mkdir(mode=0o700, exist_ok=True)
     env.update(PATH=os.pathsep.join([str(agent.parent), "/usr/bin", "/bin"]), ASTER_HOME=str(profile / "client"))
+    if "aster-desktop-host" in Path(host).name:
+        env["ASTER_WEB_ROOT"] = str(ROOT / "apps" / app / "apps/web/dist")
+        env["ASTER_DESKTOP_PRODUCT"] = "ToWork" if app == "work" else "Aster"
+        env["ASTER_DESKTOP_STATE"] = str(profile / "client")
+        env["ASTER_ACP_BIN"] = str(agent)
     with metered(root, env, row, prompt) as (settings, meter):
         acl = profile / "config.acl"
         shutil.copy2(settings["ASTER_CONFIG"], acl)
@@ -175,7 +180,7 @@ def operate(browser, endpoint, proc, agent, work, task, row, meter, view, reload
         page.context.close()
 
 
-def run(browser, host, source, digest, task, row, size):
+def run(browser, host, source, digest, task, row, size, app="desktop"):
     with tempfile.TemporaryDirectory(prefix="aster-desktop-") as tmp:
         root = Path(tmp).resolve()
         work, env = kimi.isolated(root)
@@ -187,7 +192,7 @@ def run(browser, host, source, digest, task, row, size):
         agent.parent.mkdir()
         shutil.copy2(source, agent)
         require(sha(agent) == digest, "changed_acp")
-        with served(host, agent, root, work, env, row, task["prompt"]) as (endpoint, process, meter):
+        with served(host, agent, root, work, env, row, task["prompt"], app=app) as (endpoint, process, meter):
             operate(browser, endpoint, process, agent, work, task, row, meter, size)
         require(all((work / path).read_text(encoding="utf-8") == content
                     for path, content in task["files"].items()), "input_changed")
@@ -204,6 +209,7 @@ def main():
     parser.add_argument("--arm", nargs=2, action="append", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cases", nargs="+", default=["python-01", "read_file-01"])
+    parser.add_argument("--app", choices=("desktop", "work"), default="desktop")
     parser.add_argument("--view", nargs=2, type=int, default=[1320, 850])
     args = parser.parse_args()
     if len(set(args.cases)) != len(args.cases) or not set(args.cases) <= pool.keys():
@@ -225,7 +231,7 @@ def main():
                     row = dict(arm=arm, case=name, utc=utc(), ok=False)
                     report["rows"].append(row)
                     try:
-                        run(browser, host, arms[arm], hashes[arm], pool[name], row, args.view)
+                        run(browser, host, arms[arm], hashes[arm], pool[name], row, args.view, app=args.app)
                         row["ok"] = True
                     except Exception as error:
                         code = str(error)

@@ -118,10 +118,22 @@ def fixture(pair):
             server.shutdown()
 
 
+def desktop_host_path(app):
+    if os.environ.get("ASTER_USE_RUST_HOST") == "1":
+        return ROOT / "apps" / app / "target/debug" / ("aster-client.exe" if os.name == "nt" else "aster-client")
+    return ROOT / "target/k-desktop-host" / ("aster-desktop-host.exe" if os.name == "nt" else "aster-desktop-host")
+
+
 @contextlib.contextmanager
 def served(app, env, work, server):
-    host = ROOT / "apps" / app / "target/debug/aster-client"
-    proc = subprocess.Popen([host, "serve", "--port", "0"], env=env, cwd=work, stdin=subprocess.DEVNULL,
+    host = desktop_host_path(app)
+    run_env = dict(env)
+    if os.environ.get("ASTER_USE_RUST_HOST") != "1":
+        run_env["ASTER_WEB_ROOT"] = str(ROOT / "apps" / app / "apps/web/dist")
+        run_env["ASTER_DESKTOP_PRODUCT"] = "ToWork" if app == "work" else "Aster"
+        run_env["ASTER_DESKTOP_STATE"] = env["TOWORK_HOME"] if app == "work" else env["ASTER_HOME"]
+        run_env["ASTER_ACP_BIN"] = str(server.agent)
+    proc = subprocess.Popen([host, "serve", "--port", "0"], env=run_env, cwd=work, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     server.parent = proc.pid
     try:
@@ -256,7 +268,7 @@ def provenance(binary, pair, apps):
     client = identity(pair / "aster")
     require(record["build_id"] == client["build_id"], "wrong K companion")
     drivers = {p.name: sha(p) for p in (Path(__file__), SPECS / "terminal.ts", SPECS / "browser.ts")}
-    hosts = {a: sha(ROOT / "apps" / a / "target/debug/aster-client") for a in apps if a != "tui"}
+    hosts = {a: sha(desktop_host_path(a)) for a in apps if a != "tui"}
     return dict(version=VERSION, binary_sha256=sha(binary), k_sources=digest, client=client,
                 drivers=drivers, hosts=hosts, release_eligible=False)
 

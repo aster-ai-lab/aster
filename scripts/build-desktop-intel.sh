@@ -9,6 +9,9 @@ acp="$root/target/desktop-acp/darwin-x64/aster-acp"
 test "$(lipo -archs "$acp")" = x86_64
 build_id=$("$acp" --build-id)
 [[ "$build_id" == "aster-cli-pair-v1:"*":$target" ]]
+python3 scripts/build-desktop-host.py darwin-x64
+host="$root/target/desktop-host/darwin-x64/aster-desktop-host"
+test "$(lipo -archs "$host")" = x86_64
 bun install --no-save --filter @aster-ai-lab/office
 (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
 for product in desktop work; do
@@ -24,22 +27,25 @@ for product in desktop work; do
     fi
     # Intel cargo binaries lack the ad hoc signatures Tauri requires on nested executables.
     cp "$acp" "$engine/aster-acp"
-    for helper in aster-acp asterdive; do
+    cp "$host" "$engine/aster-desktop-host"
+    for helper in aster-acp aster-desktop-host asterdive; do
       codesign --force --sign - "$engine/$helper"
     done
-    config=$(python3 - "$engine/aster-acp" "$engine/asterdive" <<'PY'
+    pnpm --dir apps/web build
+    config=$(python3 - "$engine/aster-acp" "$engine/aster-desktop-host" "$engine/asterdive" "$PWD/apps/web/dist" <<'PY'
 import json, sys
 print(json.dumps({"bundle": {"macOS": {"files": {
-    "MacOS/aster-acp": sys.argv[1], "MacOS/asterdive": sys.argv[2]
+    "MacOS/aster-acp": sys.argv[1], "MacOS/aster-desktop-host": sys.argv[2],
+    "MacOS/asterdive": sys.argv[3], "Resources/web": sys.argv[4]
 }}}}))
 PY
 )
-    pnpm --dir apps/web build
     (cd apps/desktop && CI=true pnpm dlx @tauri-apps/cli@2.12.6 build --ci --target "$target" --bundles app --config "$config" -- --locked)
     contents="target/$target/release/bundle/macos/$app_name.app/Contents"
-    for exe in "$app_name" aster-acp asterdive; do
+    for exe in "$app_name" aster-acp aster-desktop-host asterdive; do
       test "$(lipo -archs "$contents/MacOS/$exe")" = x86_64
     done
+    test -s "$contents/Resources/web/index.html"
     test "$("$contents/MacOS/aster-acp" --build-id)" = "$build_id"
     if [[ "$product" == work ]]; then
       cmp apps/desktop/src-tauri/towork.acl "$contents/Resources/towork.acl"

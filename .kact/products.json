@@ -59,7 +59,7 @@
     },
     "aster-desktop": {
       "tag": "v",
-      "workflow": "release-aster-desktop.yml",
+      "workflow": "publish-desktop.yml",
       "channel": "desktop-stable/desktop-latest.json",
       "targets": ["darwin-arm64"],
       "candidate_only": ["win32-x64"]

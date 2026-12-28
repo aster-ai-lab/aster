@@ -9,3 +9,6 @@
 - The terminal keeps the outcome visible without a running failure count.
   Sharing remains disabled.
 - Windows ACP preserves Unicode arguments when opening a workspace.
+- Aster Desktop and ToWork now run on the multi-threaded pure-K `aster-desktop-host`
+  and paired K `aster-acp`, backed by formally verified host policy (`policy.k`)
+  and bounded TLA+ concurrency model (`DesktopHost.tla`).

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from bombadil import fixture, served
+from bombadil import desktop_host_path, fixture, served
 from candidate import dump
 from desktop_office_checks import OFFICE, WORKFLOWS, office
 from live_cli import identity
@@ -170,7 +170,7 @@ def plan(suite, rounds):
 
 
 def host_digest(app):
-    return sha(ROOT / "apps" / app / "target/debug" / ("aster-client" + EXE))
+    return sha(desktop_host_path(app))
 
 
 def inputs(args):

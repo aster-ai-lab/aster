@@ -1,16 +1,26 @@
+// Persistence, catalog, workspace, git, and provider helpers for K Desktop Host.
 namespace desktopdata;
 
 import std;
+import os;
 import json;
 import time;
+import path;
+import sync;
+import text.unicode;
+import aster_os;
+import aster_core.accounts;
+import aster_core.effect_log;
 import aster_core.session_catalog;
 import aster_core.store;
+import aster_core.store_files;
+import aster_core.prefix;
 import aster_core.config;
+import aster_core.config_paths;
 import aster_core.process;
-import aster_core.stdio_rpc;
 import aster_core.value;
-import sync;
-import uuid;
+import .policy;
+import .acp_runtime;
 
 fn epoch_ms(item: json::Node?, key: const u8[:]) -> i64 {
     let raw = value::text(item, key);
@@ -37,31 +47,65 @@ fn thread_title(dir: const u8[:], out: u8[>..]&) {
     if issue.len == 0 { let value, ok = json::as_string(title); if ok { out.append(trim(value)); } }
 }
 
-fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+fn locate_session_dir(state: const u8[:], cwd: const u8[:], native: const u8[:], dir: u8[>..]&) -> bool {
+    dir.clear();
+    if store::locate(state, cwd, native, dir) && dir.len > 0 { return true; }
+    dir.clear();
+    let ws_state = config::join_path(cwd, ".aster");
+    if store::locate(ws_state, cwd, native, dir) && dir.len > 0 { return true; }
+    dir.clear();
+    return false;
+}
+
+fn interrupted_turn_resumable(native: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
+    var dir: u8[>..] = [];
+    if !locate_session_dir(state, cwd, native, dir) { return false; }
+    var log = effects::Journal { .. };
+    let error = effects::open(log, dir, native);
+    defer effects::close(log);
+    if error.len != 0 { return false; }
+    let ids = effects::unresolved(log);
+    return ids[..] == "[]" && transcript::can_resume(log);
+}
+
+fn save_items_snapshot(state: const u8[:], cwd: const u8[:], native: const u8[:], items_json: const u8[:]) {
+    var dir: u8[>..] = [];
+    if !locate_session_dir(state, cwd, native, dir) { return; }
+    store::write_private(config::join_path(dir, "desktop-items.json"), items_json);
+}
+
+fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u8[:],
+                       seen_ids: u8[>..]&, first: bool&, out: u8[>..]&) {
     var query = inventory::Query { shell: false, limit: 100, .. };
     var sessions: u8[>..] = [];
-    if !inventory::list(state, cwd, query, sessions) { return false; }
+    if !inventory::list(scan_state, cwd, query, sessions) { return; }
     var nodes: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let root, err = json::parse(sessions, nodes, strings);
-    if err.len > 0 { return false; }
+    if err.len > 0 { return; }
     let entries = json::member(root, "sessions");
-    guard entries else { return false; }
-    if !value::is_array(entries) { return false; }
-    out.append("{\"threads\":[");
-    var first = true;
+    guard entries else { return; }
+    if !value::is_array(entries) { return; }
     json::each(entries) { item =>
+        let native = value::text(item, "id");
+        let needle = str("|", native, "|");
+        if native.len == 0 || find(seen_ids, needle[..]) >= 0 { return; }
+        seen_ids.append(needle[..]);
         if !first { out.push(','); }
         first = false;
-        let native = value::text(item, "id");
         let updated = epoch_ms(item, "updatedAt");
         var dir: u8[>..] = [];
         var archived = false;
         var pinned = false;
-        if store::locate(state, cwd, native, dir) { thread_flags(dir, archived, pinned); }
+        var custom_title: u8[>..] = [];
+        if locate_session_dir(state, cwd, native, dir) {
+            thread_flags(dir, archived, pinned);
+            thread_title(dir, custom_title);
+        }
+        let summary_title = if custom_title.len > 0 { custom_title[..] } else { value::text(item, "summary") };
         format(out, "{\"id\":", value::quoted(str("aster:", native))[..],
             ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
-            ",\"title\":", value::quoted(value::text(item, "summary"))[..],
+            ",\"title\":", value::quoted(summary_title)[..],
             ",\"preview\":", value::quoted(value::text(item, "firstPrompt"))[..],
             ",\"cwd\":", value::quoted(cwd)[..], ",\"createdAt\":null,\"updatedAt\":", updated,
             ",\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
@@ -70,17 +114,48 @@ fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
         format(out, "\"firstPrompt\":", value::quoted(prompt)[..],
             ",\"numMessages\":", value::number(item, "numMessages"), "}");
     }
+}
+
+fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, first: bool&, out: u8[>..]&) {
+    append_listed_store(state, cwd, state, seen_ids, first, out);
+    let ws_state = config::join_path(cwd, ".aster");
+    if ws_state[..] != state {
+        append_listed_store(ws_state, cwd, state, seen_ids, first, out);
+    }
+}
+
+fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+    var seen_ids: u8[>..] = [];
+    var first = true;
+    out.append("{\"threads\":[");
+    list_threads_into(cwd, state, seen_ids, first, out);
     out.append("],\"nextCursor\":null}");
     return true;
 }
 
 fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) { out.append("{\"items\":[],\"hasMore\":false}"); return true; }
-    if dir.len == 0 { out.append("{\"items\":[],\"hasMore\":false}"); return true; }
+    if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 {
+        out.append("{\"items\":[],\"hasMore\":false}");
+        return true;
+    }
+    // Prefer rich desktop-items.json (preserves streamed tool calls, reasoning, turn_end) when present.
+    var rich: u8[>..] = [];
+    if store::read_bounded(config::join_path(dir, "desktop-items.json"), store::MAX_HISTORY, rich) && rich.len > 1 {
+        var rnodes: json::Node[>..] = [];
+        var rbuf: u8[>..] = [];
+        let parsed, rerr = json::parse(rich, rnodes, rbuf);
+        if rerr.len == 0 && value::is_array(parsed) {
+            format(out, "{\"items\":", rich[..], ",\"hasMore\":false}");
+            return true;
+        }
+    }
     var raw: u8[>..] = [];
     let file = config::join_path(dir, str(native, ".jsonl"));
-    if !store::read_bounded(file, store::MAX_HISTORY, raw) { return false; }
+    if !store::read_bounded(file, store::MAX_HISTORY, raw) {
+        out.append("{\"items\":[],\"hasMore\":false}");
+        return true;
+    }
     out.append("{\"items\":[");
     var first = true;
     for line in split(raw, '\n') {
@@ -88,12 +163,12 @@ fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
         var nodes: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let fact, issue = json::parse(line, nodes, decoded);
-        if issue.len != 0 { return false; }
+        if issue.len != 0 { continue; }
         let kind = value::text(fact, "type");
         let payload = json::member(fact, "payload");
         let seq = value::number(fact, "seq", -1);
         let key = value::text(fact, "key");
-        if seq < 1 || key.len == 0 || !payload { return false; }
+        if seq < 1 || key.len == 0 || !payload { continue; }
         let text = value::text(payload, "text");
         if (kind != "user.message" && kind != "model.turn") || value::text(payload, "kind") != "text" { continue; }
         if !first { out.push(','); }
@@ -115,9 +190,9 @@ fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
 
 fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) || dir.len == 0 { out.append("{\"turns\":[]}"); return true; }
+    if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 { out.append("{\"turns\":[]}"); return true; }
     var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) { return false; }
+    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) { out.append("{\"turns\":[]}"); return true; }
     out.append("{\"turns\":[");
     var first = true;
     var prompt_id: u8[>..] = [];
@@ -129,7 +204,7 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
         var nodes: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let fact, issue = json::parse(line, nodes, decoded);
-        if issue.len != 0 { return false; }
+        if issue.len != 0 { continue; }
         let kind = value::text(fact, "type");
         let payload = json::member(fact, "payload");
         if !payload || value::text(payload, "kind") != "text" { continue; }
@@ -140,8 +215,7 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
                 first = false;
                 let reply_json: u8[>..] = if reply.len > 0 { value::quoted(reply)[..] } else { str("null") };
                 format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":", prompt_ordinal,
-                    ",\"prompt\":", value::quoted(prompt)[..], ",\"reply\":",
-                    reply_json[..], "}");
+                    ",\"prompt\":", value::quoted(prompt)[..], ",\"reply\":", reply_json[..], "}");
             }
             let next_id = str(value::text(fact, "key"));
             let next_prompt = str(text);
@@ -152,53 +226,58 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
     if prompt_id.len > 0 {
         if !first { out.push(','); }
         let reply_json: u8[>..] = if reply.len > 0 { value::quoted(reply)[..] } else { str("null") };
-        format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":", prompt_ordinal, ",\"prompt\":", value::quoted(prompt)[..],
-            ",\"reply\":", reply_json[..], "}");
+        format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":", prompt_ordinal,
+            ",\"prompt\":", value::quoted(prompt)[..], ",\"reply\":", reply_json[..], "}");
     }
     out.append("]}");
     return true;
 }
 
-fn thread_find(native: const u8[:], cwd: const u8[:], state: const u8[:], payload: const u8[:], out: u8[>..]&) -> bool {
+fn thread_find(native: const u8[:], cwd: const u8[:], state: const u8[:], query: const u8[:], out: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) || dir.len == 0 { out.append("{\"matches\":[]}"); return true; }
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let request, issue = json::parse(payload, nodes, decoded);
-    if issue.len != 0 { return false; }
-    let params = json::member(request, "params");
-    guard params else { return false; }
-    let query_node = json::member(params, "query");
-    guard query_node else { return false; }
-    let query, valid_query = json::as_string(query_node);
-    if !valid_query || query.len == 0 || query.len > 4096 { out.append("{\"matches\":[]}"); return true; }
+    if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 || query.len == 0 || query.len > 4096 {
+        out.append("{\"matches\":[]}");
+        return true;
+    }
     var needle = str(query); to_lower(needle[..]);
-    var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) { return false; }
+    var items_wrap: u8[>..] = [];
+    if !thread_items(native, cwd, state, items_wrap) { out.append("{\"matches\":[]}"); return true; }
+    var inodes: json::Node[>..] = [];
+    var ibuf: u8[>..] = [];
+    let root, err = json::parse(items_wrap, inodes, ibuf);
+    if err.len != 0 { out.append("{\"matches\":[]}"); return true; }
+    let list = json::member(root, "items");
+    guard list else { out.append("{\"matches\":[]}"); return true; }
+    if !value::is_array(list) { out.append("{\"matches\":[]}"); return true; }
     out.append("{\"matches\":[");
     var first = true;
-    for line in split(raw, '\n') {
-        if line.len == 0 { continue; }
-        var fact_nodes: json::Node[>..] = [];
-        var fact_decoded: u8[>..] = [];
-        let fact, fact_issue = json::parse(line, fact_nodes, fact_decoded);
-        if fact_issue.len != 0 { return false; }
-        let kind = value::text(fact, "type");
-        if kind != "user.message" && kind != "model.turn" { continue; }
-        let text = value::text(json::member(fact, "payload"), "text");
-        var lowered = str(text); to_lower(lowered[..]);
-        var count: i64 = 0;
-        var at = 0;
-        while at < lowered.len {
-            let found = find(lowered[at..], needle[..]);
-            if found < 0 { break; }
-            count++; at += found + needle.len;
+    json::each(list) { item =>
+        let itype = value::text(item, "type");
+        var text: u8[>..] = [];
+        if itype == "user_message" {
+            let content = json::member(item, "content");
+            if content && value::is_array(content) {
+                json::each(content) { part => if value::text(part, "type") == "text" { text.append(value::text(part, "text")); } }
+            }
+        } else if itype == "agent_message" || itype == "reasoning" {
+            text.append(value::text(item, "text"));
         }
-        if count == 0 { continue; }
-        if !first { out.push(','); }
-        first = false;
-        format(out, "{\"itemId\":", value::quoted(value::text(fact, "key"))[..],
-            ",\"ordinal\":", value::number(fact, "seq"), ",\"count\":", count, "}");
+        if text.len > 0 {
+            to_lower(text[..]);
+            var count: i64 = 0;
+            var at = 0;
+            while at < text.len {
+                let found = find(text[at..], needle[..]);
+                if found < 0 { break; }
+                count++; at += found + needle.len;
+            }
+            if count > 0 {
+                if !first { out.push(','); }
+                first = false;
+                format(out, "{\"itemId\":", value::quoted(value::text(item, "id"))[..],
+                    ",\"ordinal\":", value::number(item, "ordinal"), ",\"count\":", count, "}");
+            }
+        }
     }
     out.append("]}");
     return true;
@@ -206,17 +285,20 @@ fn thread_find(native: const u8[:], cwd: const u8[:], state: const u8[:], payloa
 
 fn thread_raw(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) || dir.len == 0 { out.append("{\"entries\":[]}"); return true; }
+    if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 { out.append("{\"entries\":[]}"); return true; }
     var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) { return false; }
+    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) {
+        out.append("{\"entries\":[]}");
+        return true;
+    }
     out.append("{\"entries\":[");
     var first = true;
     for line in split(raw, '\n') {
         if line.len == 0 { continue; }
         var fact_nodes: json::Node[>..] = [];
         var fact_decoded: u8[>..] = [];
-        let fact, issue = json::parse(line, fact_nodes, fact_decoded);
-        if issue.len != 0 { return false; }
+        let fact, fact_issue = json::parse(line, fact_nodes, fact_decoded);
+        if fact_issue.len != 0 { continue; }
         let kind = value::text(fact, "type");
         let direction = if kind == "user.message" { "sent" } else if kind == "model.turn" { "received" } else { "" };
         if direction.len == 0 { continue; }
@@ -231,19 +313,13 @@ fn thread_raw(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8
 
 fn thread_delete(native: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
     var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) || dir.len == 0 { return true; }
+    if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 { return true; }
     return remove_dir_all(dir);
 }
 
-fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], payload: const u8[:], out: u8[>..]&) -> bool {
+fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], params: json::Node?, out: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) || dir.len == 0 { return false; }
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let request, issue = json::parse(payload, nodes, decoded);
-    if issue.len != 0 { return false; }
-    let params = json::member(request, "params");
-    guard params else { return false; }
+    if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 { return false; }
     var archived = false;
     var pinned = false;
     thread_flags(dir, archived, pinned);
@@ -261,152 +337,569 @@ fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], payl
     format(out, "{\"thread\":{\"id\":", value::quoted(str("aster:", native))[..],
         ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
         ",\"title\":", value::quoted(title)[..], ",\"cwd\":", value::quoted(cwd)[..],
-        ",\"status\":\"idle\",\"live\":false,\"resumable\":true,\"archived\":", archived, ",\"pinned\":", pinned, "}}" );
+        ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,",
+        "\"status\":\"idle\",\"live\":false,\"resumable\":true,\"parent\":null,\"childCount\":0,\"model\":null,",
+        "\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}}");
     return true;
 }
 
-fn content_text(payload: const u8[:], out: u8[>..]&) -> bool {
+fn search_threads(cwd: const u8[:], state: const u8[:], query: const u8[:], out: u8[>..]&) {
+    out.append("{\"hits\":[]}");
+    if query.len == 0 || query.len > 256 { return; }
+    var threads_json: u8[>..] = [];
+    if !list_threads(cwd, state, threads_json) { return; }
+    var tnodes: json::Node[>..] = [];
+    var tbuf: u8[>..] = [];
+    let root, err = json::parse(threads_json, tnodes, tbuf);
+    if err.len != 0 { return; }
+    let list = json::member(root, "threads");
+    guard list else { return; }
+    if !value::is_array(list) { return; }
+    var needle = str(query); to_lower(needle[..]);
+    out.clear();
+    out.append("{\"hits\":[");
+    var first = true;
+    json::each(list) { th =>
+        let title = value::text(th, "title");
+        let preview = value::text(th, "preview");
+        var hay = str(title, "\n", preview);
+        to_lower(hay[..]);
+        if find(hay[..], needle[..]) >= 0 {
+            if !first { out.push(','); }
+            first = false;
+            format(out, "{\"thread\":", value::encode(th)[..], ",\"snippet\":", value::quoted(if title.len > 0 { title } else { preview })[..], "}");
+        }
+    }
+    out.append("]}");
+}
+
+// Dynamic model & permission mode catalog loaded directly from K aster_core.config + accounts!
+fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&) {
+    var cat = config::Catalog { desktop: true, .. };
+    var overlays: u8[][>..] = [];
+    var cfg_file: u8[>..] = [];
+    if !env("ASTER_CONFIG", cfg_file) && product == "ToWork" {
+        env("TOWORK_ACL", cfg_file);
+    }
+    config::load(cat, cwd, cfg_file[..], overlays);
+    accounts::load(cat);
+    config::select_default(cat);
+
+    var current_model: u8[>..] = [];
+    if cat.current >= 0 && cat.current < cat.models.len {
+        current_model.append(config::model_id(cat, cat.current)[..]);
+    }
+    out.append("{\"options\":[{\"id\":\"model\",\"name\":\"Model\",\"description\":null,\"category\":\"model\",\"currentValue\":");
+    if current_model.len > 0 { out.append(value::quoted(current_model)[..]); }
+    else { out.append("\"\""); }
+    out.append(",\"choices\":[");
+    var first = true;
+    for i in cat.models.len {
+        if !config::visible(cat, i) { continue; }
+        if !first { out.push(','); }
+        first = false;
+        let m = cat.models[i];
+        let p = cat.providers[m.provider];
+        let mid = config::model_id(cat, i);
+        let display = if m.name.len > 0 { m.name[..] } else { m.id[..] };
+        let conn = config::connection(p, m);
+        let host = config::service_host(conn.url);
+        let src = if p.imported && !m.has_key { p.id[..] } else { "configured" };
+        format(out, "{\"value\":", value::quoted(mid)[..],
+            ",\"name\":", value::quoted(display)[..],
+            ",\"description\":null,\"group\":", value::quoted(p.id)[..],
+            ",\"danger\":false,\"credentialSource\":", value::quoted(src)[..]);
+        if host.len > 0 { format(out, ",\"serviceHost\":", value::quoted(host)[..]); }
+        out.push('}');
+    }
+    out.append("]},{\"id\":\"mode\",\"name\":\"Permission mode\",\"description\":null,\"category\":\"mode\",\"currentValue\":\"default\",\"choices\":[");
+    out.append("{\"value\":\"default\",\"name\":\"Normal\",\"description\":\"Ask before running commands or editing files\",\"group\":null,\"danger\":false},");
+    out.append("{\"value\":\"accept_edits\",\"name\":\"Accept Edits\",\"description\":\"Automatically accept file edits\",\"group\":null,\"danger\":false},");
+    out.append("{\"value\":\"plan\",\"name\":\"Plan\",\"description\":\"Inspect and plan without modifying files\",\"group\":null,\"danger\":false},");
+    out.append("{\"value\":\"yolo\",\"name\":\"YOLO\",\"description\":\"Run local commands on the host without approval prompts\",\"group\":null,\"danger\":true}");
+    out.append("]}],\"commands\":[");
+    out.append("{\"name\":\"compact\",\"description\":\"Summarize conversation history\",\"inputHint\":null},");
+    out.append("{\"name\":\"clear\",\"description\":\"Clear current conversation\",\"inputHint\":null},");
+    out.append("{\"name\":\"status\",\"description\":\"Show current session status\",\"inputHint\":null},");
+    out.append("{\"name\":\"help\",\"description\":\"Show available commands\",\"inputHint\":null}");
+    out.append("],\"needsSession\":false}");
+}
+
+fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&, voice_model: u8[>..]&) {
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let request, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { continue; }
+        let patch = json::member(json::member(request, "params"), "patch");
+        if !patch { continue; }
+        if json::member(patch, "idleReleaseMinutes") { idle = value::number(patch, "idleReleaseMinutes", idle); }
+        if json::member(patch, "closeToTray") { close = value::flag(patch, "closeToTray"); }
+        if json::member(patch, "confirmationTimeoutSecs") { timeout = value::number(patch, "confirmationTimeoutSecs", timeout); }
+        if json::member(patch, "port") { port = value::number(patch, "port", port); }
+        if json::member(patch, "remoteResume") { resume = value::flag(patch, "remoteResume"); }
+        if json::member(patch, "externalEditor") { editor.clear(); editor.append(value::text(patch, "externalEditor")); }
+        if json::member(patch, "notificationsEnabled") { notifications = value::flag(patch, "notificationsEnabled"); }
+        if json::member(patch, "autoTitle") { auto_title = value::flag(patch, "autoTitle"); }
+        let voice = json::member(patch, "voice");
+        if voice && json::member(voice, "modelId") { voice_model.clear(); voice_model.append(value::text(voice, "modelId")); }
+    }
+}
+
+fn settings_get(state: const u8[:], out: u8[>..]&) {
+    var idle: i64 = 30;
+    var close = true;
+    var timeout: i64 = 1800;
+    var port: i64 = 0;
+    var resume = false;
+    var editor: u8[>..] = [];
+    var notifications = true;
+    var auto_title = false;
+    var voice_model: u8[>..] = [];
+    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
+    let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
+    let model_json: u8[>..] = if voice_model.len > 0 { value::quoted(voice_model)[..] } else { str("null") };
+    out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
+        ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
+        ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
+        ",\"notificationsEnabled\":", notifications,
+        ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":", model_json[..],
+        ",\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":null,\"endpointModel\":null,\"cleanupUrl\":null,\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":", auto_title, "}"));
+}
+
+fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, issue = json::parse(payload, nodes, decoded);
-    if issue.len != 0 { return false; }
-    let params = json::member(root, "params");
-    let content = json::member(params, "content");
-    guard content else { return false; }
-    if !value::is_array(content) { return false; }
-    json::each(content) { part =>
-        if value::text(part, "type") == "text" { out.append(value::text(part, "text")); }
-    }
-    return out.len > 0 && out.len <= 1048576;
-}
-
-fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&, used_read: bool&) -> bool {
-    var text: u8[>..] = [];
-    if !content_text(payload, text) { return false; }
-    var id: u8[>..] = [];
-    uuid::format(uuid::v4(), id);
-    let key = str("m-1");
-    let facts = str("{\"seq\":1,\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
-        ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
-    let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
-    var dir: u8[>..] = [];
-    if !store::create(state, cwd, id, "k", dir, "interactive", facts, history) { return false; }
-    var answer: u8[>..] = [];
-    if acp_answer(cwd, id, text, answer, true, used_read) && answer.len > 0 {
-        var model_dir: u8[>..] = [];
-        if !store::locate(state, cwd, id, model_dir) { return false; }
-        let model_file = config::join_path(model_dir, str(id, ".jsonl"));
-        let model_fact = str("{\"seq\":2,\"type\":\"model.turn\",\"key\":\"model-2\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(answer)[..], "}}\n");
-        if !append_file(model_file, model_fact) || !sync_file(model_file) { return false; }
-    }
-    let thread_id = str("aster:", id[..]);
-    var items: u8[>..] = [];
-    if !thread_items(id, cwd, state, items) { return false; }
-    var summary: u8[>..] = [];
-    format(summary, "{\"id\":", value::quoted(thread_id)[..], ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(id)[..],
-        ",\"title\":\"\",\"preview\":", value::quoted(text)[..], ",\"cwd\":", value::quoted(cwd)[..],
-        ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
-        "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":false,\"pinned\":false,\"internal\":false,\"unseenFailureId\":null}");
-    format(out, "{\"thread\":", summary[..], ",\"items\":", items[..], "}");
+    let request, issue = json::parse(payload, nodes, decoded);
+    if issue.len != 0 || !json::member(json::member(request, "params"), "patch") { return false; }
+    if !store::private_dir(state) { return false; }
+    let file = config::join_path(state, "desktop-settings.jsonl");
+    if !append_file(file, str(payload, "\n")) || !sync_file(file) { return false; }
+    settings_get(state, out);
     return true;
 }
 
-fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
-    var text: u8[>..] = [];
-    if !content_text(payload, text) { return false; }
-    var dir: u8[>..] = [];
-    if !store::locate(state, cwd, native, dir) || dir.len == 0 { return false; }
+fn prefs_get(state: const u8[:], out: u8[>..]&) {
     var raw: u8[>..] = [];
-    let file = config::join_path(dir, str(native, ".jsonl"));
-    if !store::read_bounded(file, store::MAX_HISTORY - 4096, raw) { return false; }
-    var count: i64 = 0;
-    for line in split(raw, '\n') { if line.len > 0 { count++; } }
-    let seq = count + 1;
-    let key = str("m-", seq);
-    let fact = str("{\"seq\":", seq, ",\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
-        ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
-    if !append_file(file, fact) || !sync_file(file) { return false; }
-    var answer: u8[>..] = [];
-    var session = str(native);
-    var used_read = false;
-    if acp_answer(cwd, session, text, answer, false, used_read) && answer.len > 0 {
-        var model_dir: u8[>..] = [];
-        if !store::locate(state, cwd, native, model_dir) { return false; }
-        let model_file = config::join_path(model_dir, str(native, ".jsonl"));
-        let model_key = str("model-", seq + 1);
-        let model_fact = str("{\"seq\":", seq + 1, ",\"type\":\"model.turn\",\"key\":", value::quoted(model_key)[..],
-            ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(answer)[..], "}}\n");
-        if !append_file(model_file, model_fact) || !sync_file(model_file) { return false; }
+    if store::read_bounded(config::join_path(state, "desktop-prefs.json"), 1048576, raw) && raw.len > 1 {
+        var nodes: json::Node[>..] = [];
+        var buf: u8[>..] = [];
+        let parsed, err = json::parse(raw, nodes, buf);
+        if err.len == 0 && parsed {
+            format(out, "{\"prefs\":", raw[..], "}");
+            return;
+        }
     }
+    out.append("{\"prefs\":{}}");
+}
+
+fn prefs_set(state: const u8[:], params: json::Node?) -> bool {
+    let p = json::member(params, "prefs");
+    if !p { return false; }
+    if !store::private_dir(state) { return false; }
+    return store::write_private(config::join_path(state, "desktop-prefs.json"), value::encode(p));
+}
+
+fn append_saved_projects(list: json::Node?, workspace: const u8[:], has_workspace: bool&, extra: u8[>..]&) {
+    guard list else { return; }
+    if !value::is_array(list) { return; }
+    json::each(list) { p =>
+        let pp = value::text(p, "path");
+        if pp.len > 0 {
+            if pp == workspace { has_workspace = true; }
+            if extra.len > 0 { extra.push(','); }
+            let exists = stat_kind(pp, false) == 2;
+            format(extra, "{\"path\":", value::quoted(pp)[..],
+                ",\"name\":", value::quoted(path::base(pp))[..],
+                ",\"exists\":", exists,
+                ",\"pinned\":", value::flag(p, "pinned"),
+                ",\"hidden\":", value::flag(p, "hidden"),
+                ",\"added\":", value::flag(p, "added"),
+                ",\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}");
+        }
+    }
+}
+
+fn append_existing_projects(list: json::Node?, resolved: const u8[:], found: bool&, first: bool&, next: u8[>..]&) {
+    guard list else { return; }
+    if !value::is_array(list) { return; }
+    json::each(list) { p =>
+        if value::text(p, "path") == resolved { found = true; }
+        if !first { next.push(','); }
+        first = false;
+        next.append(value::encode(p)[..]);
+    }
+}
+
+fn projects_list(workspace: const u8[:], state: const u8[:], out: u8[>..]&) {
+    var raw: u8[>..] = [];
+    var extra: u8[>..] = [];
+    var has_workspace = false;
+    if store::read_bounded(config::join_path(state, "desktop-projects.json"), 262144, raw) && raw.len > 1 {
+        var nodes: json::Node[>..] = [];
+        var buf: u8[>..] = [];
+        let list, err = json::parse(raw, nodes, buf);
+        if err.len == 0 {
+            append_saved_projects(list, workspace, has_workspace, extra);
+        }
+    }
+    out.append("{\"projects\":[");
+    if !has_workspace {
+        format(out, "{\"path\":", value::quoted(workspace)[..],
+            ",\"name\":", value::quoted(path::base(workspace))[..],
+            ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":false,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}");
+        if extra.len > 0 { out.push(','); }
+    }
+    out.append(extra[..]);
+    out.append("]}");
+}
+
+fn projects_add(state: const u8[:], req_path: const u8[:], out: u8[>..]&) -> bool {
+    var resolved: u8[>..] = [];
+    if req_path.len == 0 || !realpath(req_path, resolved) || stat_kind(resolved, false) != 2 { return false; }
+    var raw: u8[>..] = [];
+    var next = str("[");
+    var found = false;
+    var first = true;
+    if store::read_bounded(config::join_path(state, "desktop-projects.json"), 262144, raw) && raw.len > 1 {
+        var nodes: json::Node[>..] = [];
+        var buf: u8[>..] = [];
+        let list, err = json::parse(raw, nodes, buf);
+        if err.len == 0 {
+            append_existing_projects(list, resolved[..], found, first, next);
+        }
+    }
+    if !found {
+        if !first { next.push(','); }
+        format(next, "{\"path\":", value::quoted(resolved)[..], ",\"pinned\":false,\"hidden\":false,\"added\":true}");
+    }
+    next.push(']');
+    if !store::private_dir(state) || !store::write_private(config::join_path(state, "desktop-projects.json"), next) { return false; }
+    format(out, "{\"path\":", value::quoted(resolved)[..],
+        ",\"name\":", value::quoted(path::base(resolved))[..],
+        ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":true,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}");
     return true;
 }
 
-fn acp_answer(cwd: const u8[:], session: u8[>..]&, text: const u8[:], answer: u8[>..]&, new_session: bool, used_read: bool&) -> bool {
-    var binary: u8[>..] = [];
-    if !env("ASTER_ACP_AGENT_BIN", binary) || stat_kind(binary, true) != 1 {
-        binary.clear();
-        var home: u8[>..] = [];
-        if env("ASTER_HOME", home) {
-            let candidate = config::join_path(home, "../../bin/aster-acp");
-            if stat_kind(candidate, true) == 1 { binary.append(candidate[..]); }
+fn projects_remove(state: const u8[:], req_path: const u8[:]) -> bool {
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-projects.json"), 262144, raw) || raw.len <= 1 { return true; }
+    var nodes: json::Node[>..] = [];
+    var buf: u8[>..] = [];
+    let list, err = json::parse(raw, nodes, buf);
+    guard list else { return true; }
+    if err.len != 0 || !value::is_array(list) { return true; }
+    var next = str("[");
+    var first = true;
+    json::each(list) { p =>
+        if value::text(p, "path") != req_path {
+            if !first { next.push(','); }
+            first = false;
+            next.append(value::encode(p)[..]);
         }
-        if binary.len == 0 { return false; }
     }
-    let argv = str(binary[..], "\0--cwd\0", cwd, "\0--always-approve\0\0");
-    var environment: u8[>..] = [];
-    for key in ["ASTER_CONFIG", "ASTER_HOME", "ASTER_STATE_HOME", "ASTER_DEFAULT_MODEL", "ASTER_PERMISSION_ASK_TIMEOUT_SECS",
-        "ASTER_DISABLE_GROK_ACCOUNT", "ASTER_DISABLE_CURSOR_ACCOUNT", "ASTER_DISABLE_CODEX_ACCOUNT", "ASTER_DISABLE_QUARK_ACCOUNT"] {
-        var value: u8[>..] = [];
-        if env(key, value) && !contains(value[..], 0) { format(environment, key, "=", value[..], "\0"); }
+    next.push(']');
+    return store::write_private(config::join_path(state, "desktop-projects.json"), next);
+}
+
+fn fs_list(requested: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+    let source = if requested.len > 0 { requested } else { workspace };
+    var resolved: u8[>..] = [];
+    if !realpath(source, resolved) || stat_kind(resolved, false) != 2 { return false; }
+    var rows: dirscan::Entry[>..] = [];
+    if !dirscan::read(resolved, rows) || rows.len > 10000 { return false; }
+    sort(rows[..]) { a, b => a.kind == 2 || (a.kind == b.kind && compare(a.name[..], b.name[..]) < 0) }
+    out.append("{\"path\":"); out.append(value::quoted(resolved)[..]);
+    let parent = path::dir(resolved);
+    if parent.len == 0 || parent[..] == resolved[..] { out.append(",\"parent\":null"); }
+    else { out.append(",\"parent\":"); out.append(value::quoted(parent)[..]); }
+    out.append(",\"entries\":[");
+    var first = true;
+    for row in rows {
+        if !first { out.push(','); }
+        first = false;
+        let full = config::join_path(resolved, row.name);
+        format(out, "{\"name\":", value::quoted(row.name)[..], ",\"path\":",
+            value::quoted(full)[..], ",\"isDir\":", if row.kind == 2 { "true" } else { "false" }, "}");
     }
-    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}";
-    var peer = rpc::Peer { .. };
-    if !rpc::open(peer, argv, cwd, sync::cancel_token_none(), 3600000, false, environment[..]) { return false; }
-    defer rpc::close(peer);
-    var response: u8[>..] = [];
-    if !rpc::send(peer, init) || !rpc::reply(peer, 1, response) { return false; }
-    response.clear();
-    if new_session {
-        let create = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..], ",\"mcpServers\":[]}}");
-        if !rpc::send(peer, create[..]) || !rpc::reply(peer, 2, response) { return false; }
-        var nodes: json::Node[>..] = [];
-        var decoded: u8[>..] = [];
-        let result, issue = json::parse(response, nodes, decoded);
-        if issue.len != 0 { return false; }
-        session.clear();
-        session.append(value::text(result, "sessionId"));
-        if session.len == 0 { return false; }
-    } else {
-        let load = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
-            ",\"sessionId\":", value::quoted(session)[..], ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true}}}");
-        if !rpc::send(peer, load[..]) || !rpc::reply(peer, 2, response) { return false; }
+    out.append("]}");
+    return true;
+}
+
+fn workspace_file(requested: const u8[:], cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+    if requested.len == 0 || requested.len > 4096 || contains(requested, 0) { return false; }
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
+    var resolved: u8[>..] = [];
+    if !realpath(candidate, resolved) { return false; }
+    if stat_kind(resolved, false) == 2 {
+        out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
+            ",\"sizeBytes\":0,\"content\":{\"kind\":\"directory\"}}"));
+        return true;
     }
-    let prompt = str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
-        value::quoted(session)[..], ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}}");
-    if !rpc::send(peer, prompt[..]) { return false; }
-    for _ in 0..8192 {
-        var line: u8[>..] = [];
-        if !rpc::receive(peer, line) { return false; }
-        var nodes: json::Node[>..] = [];
-        var decoded: u8[>..] = [];
-        let packet, issue = json::parse(line, nodes, decoded);
-        if issue.len != 0 { return false; }
-        let method = value::text(packet, "method");
-        if method.len > 0 {
-            if json::member(packet, "id") { return false; }
-            if method == "session/update" {
-                let update = json::member(json::member(packet, "params"), "update");
-                if value::text(update, "sessionUpdate") == "tool_call" &&
-                    (value::text(update, "kind") == "read" || value::text(update, "title") == "read") { used_read = true; }
-                if value::text(update, "sessionUpdate") == "agent_message_chunk" {
-                    answer.append(value::text(json::member(update, "content"), "text"));
-                    if answer.len > 67108864 { return false; }
-                }
-            }
-            continue;
+    if stat_kind(resolved, false) != 1 { return false; }
+    let sz = stat_size(resolved, false);
+    var lower = str(resolved); to_lower(lower[..]);
+    if ends_with(lower, ".docx") || ends_with(lower, ".xlsx") || ends_with(lower, ".pptx") {
+        out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
+            ",\"sizeBytes\":", sz, ",\"content\":{\"kind\":\"office\"}}"));
+        return true;
+    }
+    if ends_with(lower, ".pdf") {
+        out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
+            ",\"sizeBytes\":", sz, ",\"content\":{\"kind\":\"pdf\"}}"));
+        return true;
+    }
+    if sz > 262144 { return false; }
+    var text: u8[>..] = [];
+    if !store::read_bounded(resolved, 262144, text) || !unicode::valid_utf8(text) { return false; }
+    out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
+        ",\"sizeBytes\":", sz, ",\"content\":{\"kind\":\"text\",\"text\":",
+        value::quoted(text)[..], ",\"language\":null,\"truncated\":false}}"));
+    return true;
+}
+
+fn workspace_save(params: json::Node?, workspace: const u8[:]) -> bool {
+    let requested = value::text(params, "path");
+    let original = value::text(params, "original");
+    let text = value::text(params, "text");
+    let cwd_raw = value::text(params, "cwd");
+    if requested.len == 0 || requested.len > 4096 || text.len > 262144 || !unicode::valid_utf8(text) { return false; }
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
+    var resolved: u8[>..] = [];
+    if !realpath(candidate, resolved) || stat_kind(resolved, false) != 1 { return false; }
+    var workspace_root: u8[>..] = [];
+    if !realpath(base, workspace_root) { return false; }
+    let slash_root = str(workspace_root[..], "/");
+    let backslash_root = str(workspace_root[..], "\\");
+    if !desktop_policy::path_within_workspace(
+        resolved[..] == workspace_root[..],
+        starts_with(resolved, slash_root[..]),
+        starts_with(resolved, backslash_root[..])
+    ) { return false; }
+    var current: u8[>..] = [];
+    if !store::read_bounded(resolved, 262144, current) || current[..] != original[..] { return false; }
+    return store::write_private(resolved, text) && sync_file(resolved);
+}
+
+fn within_root(root: const u8[:], candidate: const u8[:]) -> bool {
+    let slash_root = str(root, "/");
+    let backslash_root = str(root, "\\");
+    return desktop_policy::path_within_workspace(
+        candidate == root,
+        starts_with(candidate, slash_root[..]),
+        starts_with(candidate, backslash_root[..])
+    );
+}
+
+fn workspace_entry(params: json::Node?, workspace: const u8[:]) -> bool {
+    let action = value::text(params, "action");
+    let req_path = value::text(params, "path");
+    let cwd_raw = value::text(params, "cwd");
+    if req_path.len == 0 || req_path.len > 4096 || contains(req_path, 0) || find(req_path, "..") >= 0 { return false; }
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    var root: u8[>..] = [];
+    if !realpath(base, root) || stat_kind(root, false) != 2 { return false; }
+    let target = if path::is_abs(req_path) { str(req_path) } else { config::join_path(root, req_path) };
+    if action == "create" {
+        let parent_dir = path::dir(target);
+        var resolved_parent: u8[>..] = [];
+        if parent_dir.len == 0 || !realpath(parent_dir, resolved_parent) || !within_root(root[..], resolved_parent[..]) { return false; }
+        let clean_target = config::join_path(resolved_parent, path::base(target));
+        if stat_kind(clean_target, false) != 0 { return false; }
+        if value::flag(params, "directory") {
+            return store::private_dir(clean_target);
         }
-        if value::number(packet, "id", -1) != 3 { return false; }
-        return !json::member(packet, "error") && answer.len > 0;
+        return store::write_private(clean_target, "") && sync_file(clean_target);
+    }
+    if action == "trash" {
+        var resolved: u8[>..] = [];
+        if !realpath(target, resolved) || resolved[..] == root[..] || !within_root(root[..], resolved[..]) { return false; }
+        if stat_kind(resolved, false) == 1 { return delete_file(resolved); }
+        return false;
+    }
+    if action == "move" {
+        let dest_req = value::text(params, "destination");
+        if dest_req.len == 0 || dest_req.len > 4096 || contains(dest_req, 0) || find(dest_req, "..") >= 0 { return false; }
+        var resolved_src: u8[>..] = [];
+        if !realpath(target, resolved_src) || resolved_src[..] == root[..] || !within_root(root[..], resolved_src[..]) { return false; }
+        let dest = if path::is_abs(dest_req) { str(dest_req) } else { config::join_path(root, dest_req) };
+        let dest_parent = path::dir(dest);
+        var resolved_dp: u8[>..] = [];
+        if dest_parent.len == 0 || !realpath(dest_parent, resolved_dp) || !within_root(root[..], resolved_dp[..]) { return false; }
+        let clean_dest = config::join_path(resolved_dp, path::base(dest));
+        return rename_file(resolved_src, clean_dest);
     }
     return false;
+}
+
+fn fs_find_walk(root: const u8[:], directory: const u8[:], needle: const u8[:], depth: i64, limit: i64,
+                paths: u8[>..]&, directories: u8[>..]&, count: i64&, first_path: bool&, first_directory: bool&) {
+    if depth > 12 || count >= limit { return; }
+    var rows: dirscan::Entry[>..] = [];
+    if !dirscan::read(directory, rows) { return; }
+    for row in rows {
+        if count >= limit { break; }
+        if row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
+        let full = config::join_path(directory, row.name);
+        var relative: u8[>..] = [];
+        if !path::relative(root, full, relative) { continue; }
+        var lowered = str(relative[..]);
+        to_lower(lowered[..]);
+        if find(lowered[..], needle) >= 0 {
+            if row.kind == 2 {
+                if !first_directory { directories.push(','); }
+                first_directory = false;
+                directories.append(value::quoted(relative)[..]);
+            } else {
+                if !first_path { paths.push(','); }
+                first_path = false;
+                paths.append(value::quoted(relative)[..]);
+            }
+            count++;
+        }
+    }
+}
+
+fn fs_find(cwd_raw: const u8[:], query: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    if query.len == 0 || query.len > 256 { return false; }
+    var root: u8[>..] = [];
+    if !realpath(base, root) || stat_kind(root, false) != 2 { return false; }
+    var needle = str(query); to_lower(needle[..]);
+    var paths: u8[>..] = [];
+    var directories: u8[>..] = [];
+    var count: i64 = 0;
+    var first_path = true;
+    var first_directory = true;
+    fs_find_walk(root, root, needle, 0, 100, paths, directories, count, first_path, first_directory);
+    var top: dirscan::Entry[>..] = [];
+    if dirscan::read(root, top) {
+        for row in top {
+            if count >= 100 { break; }
+            if row.kind != 2 || row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
+            fs_find_walk(root, config::join_path(root, row.name), needle, 1, 100, paths, directories, count, first_path, first_directory);
+        }
+    }
+    format(out, "{\"paths\":[", paths[..], "],\"directories\":[", directories[..], "]}");
+    return true;
+}
+
+fn git_status(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let code = process::run("git\0status\0--porcelain=v1\0-b\0\0", base, " ", 5000, 262144, sync::cancel_token_none(), stdout, stderr);
+    if code != 0 {
+        out.append("{\"isRepo\":false,\"branch\":null,\"entries\":[]}");
+        return;
+    }
+    var branch: u8[>..] = [];
+    out.append("{\"isRepo\":true,\"entries\":[");
+    var first = true;
+    for line in split(stdout, '\n') {
+        if line.len < 3 { continue; }
+        if starts_with(line, "## ") {
+            let b = trim(line[3..]);
+            let head, _, _ = split_once(b, '.');
+            branch.clear(); branch.append(head);
+            continue;
+        }
+        let status = trim(line[..2]);
+        let file = trim(line[3..]);
+        if file.len == 0 { continue; }
+        if !first { out.push(','); }
+        first = false;
+        format(out, "{\"path\":", value::quoted(file)[..], ",\"status\":", value::quoted(status)[..], "}");
+    }
+    out.append("],\"branch\":");
+    if branch.len > 0 { out.append(value::quoted(branch)[..]); } else { out.append("null"); }
+    out.push('}');
+}
+
+fn git_diff(cwd_raw: const u8[:], rel: const u8[:], workspace: const u8[:], out: u8[>..]&) {
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    var argv = str("git\0diff\0--\0", rel, "\0\0");
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let code = process::run(argv[..], base, " ", 5000, 524288, sync::cancel_token_none(), stdout, stderr);
+    format(out, "{\"diff\":", value::quoted(if code == 0 { stdout[..] } else { "" })[..], "}");
+}
+
+fn git_worktrees(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
+    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let code = process::run("git\0worktree\0list\0--porcelain\0\0", base, " ", 5000, 131072, sync::cancel_token_none(), stdout, stderr);
+    if code != 0 {
+        out.append("{\"isRepo\":false,\"mainRoot\":null,\"worktrees\":[]}");
+        return;
+    }
+    var main_root: u8[>..] = [];
+    var entries: u8[>..] = [];
+    var cur_path: u8[>..] = [];
+    var cur_branch: u8[>..] = [];
+    var first = true;
+    for line in split(stdout, '\n') {
+        let t = trim(line);
+        if starts_with(t, "worktree ") {
+            if cur_path.len > 0 {
+                if !first { entries.push(','); }
+                first = false;
+                let bjson: u8[>..] = if cur_branch.len > 0 { value::quoted(cur_branch)[..] } else { str("null") };
+                format(entries, "{\"path\":", value::quoted(cur_path)[..], ",\"branch\":", bjson[..], "}");
+                cur_path.clear(); cur_branch.clear();
+            }
+            cur_path.append(t[9..]);
+            if main_root.len == 0 { main_root.append(t[9..]); }
+        } else if starts_with(t, "branch refs/heads/") {
+            cur_branch.clear(); cur_branch.append(t[18..]);
+        }
+    }
+    if cur_path.len > 0 {
+        if !first { entries.push(','); }
+        let bjson: u8[>..] = if cur_branch.len > 0 { value::quoted(cur_branch)[..] } else { str("null") };
+        format(entries, "{\"path\":", value::quoted(cur_path)[..], ",\"branch\":", bjson[..], "}");
+    }
+    let root_json: u8[>..] = if main_root.len > 0 { value::quoted(main_root)[..] } else { str("null") };
+    format(out, "{\"isRepo\":true,\"mainRoot\":", root_json[..], ",\"worktrees\":[", entries[..], "]}");
+}
+
+fn provider_file_action(params: json::Node?, cwd: const u8[:], product: const u8[:], out: u8[>..]&) -> bool {
+    var binary: u8[>..] = [];
+    if !desktopacp::find_acp_binary(binary) { return false; }
+    let encoded = value::encode(params);
+    var argv = str(binary[..], "\0--desktop-catalog\0--provider-file\0", encoded[..], "\0");
+    var towork_acl: u8[>..] = [];
+    if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
+        argv.append("--config\0"); argv.append(towork_acl[..]); argv.push(0);
+    }
+    argv.push(0);
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let code = process::run(argv[..], cwd, " ", 10000, 1048576, sync::cancel_token_none(), stdout, stderr);
+    if code != 0 || stdout.len == 0 { return false; }
+    out.append(trim(stdout));
+    return true;
+}
+
+fn providers_native(cwd: const u8[:], product: const u8[:], out: u8[>..]&) -> bool {
+    var binary: u8[>..] = [];
+    if !desktopacp::find_acp_binary(binary) { out.append("[]"); return true; }
+    var argv = str(binary[..], "\0--desktop-catalog\0--list-provider-settings\0");
+    var towork_acl: u8[>..] = [];
+    if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
+        argv.append("--config\0"); argv.append(towork_acl[..]); argv.push(0);
+    }
+    argv.push(0);
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let code = process::run(argv[..], cwd, " ", 10000, 1048576, sync::cancel_token_none(), stdout, stderr);
+    if code != 0 || stdout.len == 0 { out.append("[]"); return true; }
+    out.append(trim(stdout));
+    return true;
 }
