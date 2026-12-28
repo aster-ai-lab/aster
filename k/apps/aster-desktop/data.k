@@ -18,6 +18,24 @@ fn epoch_ms(item: json::Node?, key: const u8[:]) -> i64 {
     return seconds * 1000;
 }
 
+fn thread_flags(dir: const u8[:], archived: bool&, pinned: bool&) {
+    var data: u8[>..] = [];
+    if !store::read_bounded(config::join_path(dir, "desktop-state.json"), 4096, data) { return; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let state, issue = json::parse(data, nodes, decoded);
+    if issue.len == 0 { archived = value::flag(state, "archived"); pinned = value::flag(state, "pinned"); }
+}
+
+fn thread_title(dir: const u8[:], out: u8[>..]&) {
+    var data: u8[>..] = [];
+    if !store::read_bounded(config::join_path(dir, "automatic-title.json"), 4096, data) { return; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let title, issue = json::parse(data, nodes, decoded);
+    if issue.len == 0 { let value, ok = json::as_string(title); if ok { out.append(trim(value)); } }
+}
+
 fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     var query = inventory::Query { shell: false, limit: 100, .. };
     var sessions: u8[>..] = [];
@@ -36,13 +54,17 @@ fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
         first = false;
         let native = value::text(item, "id");
         let updated = epoch_ms(item, "updatedAt");
+        var dir: u8[>..] = [];
+        var archived = false;
+        var pinned = false;
+        if store::locate(state, cwd, native, dir) { thread_flags(dir, archived, pinned); }
         format(out, "{\"id\":", value::quoted(str("aster:", native))[..],
             ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
             ",\"title\":", value::quoted(value::text(item, "summary"))[..],
             ",\"preview\":", value::quoted(value::text(item, "firstPrompt"))[..],
             ",\"cwd\":", value::quoted(cwd)[..], ",\"createdAt\":null,\"updatedAt\":", updated,
             ",\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
-            "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":false,\"pinned\":false,\"internal\":false,\"unseenFailureId\":null,");
+            "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null,");
         let prompt = value::text(item, "firstPrompt");
         format(out, "\"firstPrompt\":", value::quoted(prompt)[..],
             ",\"numMessages\":", value::number(item, "numMessages"), "}");
@@ -221,6 +243,13 @@ fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], payl
     if issue.len != 0 { return false; }
     let params = json::member(request, "params");
     guard params else { return false; }
+    var archived = false;
+    var pinned = false;
+    thread_flags(dir, archived, pinned);
+    if json::member(params, "archived") { archived = value::flag(params, "archived"); }
+    if json::member(params, "pinned") { pinned = value::flag(params, "pinned"); }
+    let flags = str("{\"archived\":", archived, ",\"pinned\":", pinned, "}");
+    if !store::write_private(config::join_path(dir, "desktop-state.json"), flags) { return false; }
     let title = trim(value::text(params, "title"));
     if title.len > 0 {
         if title.len > 512 || !unicode::valid_utf8(title) || !store::write_private(
@@ -229,7 +258,7 @@ fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], payl
     format(out, "{\"thread\":{\"id\":", value::quoted(str("aster:", native))[..],
         ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
         ",\"title\":", value::quoted(title)[..], ",\"cwd\":", value::quoted(cwd)[..],
-        ",\"status\":\"idle\",\"live\":false,\"resumable\":true,\"archived\":false,\"pinned\":false}}" );
+        ",\"status\":\"idle\",\"live\":false,\"resumable\":true,\"archived\":", archived, ",\"pinned\":", pinned, "}}" );
     return true;
 }
 

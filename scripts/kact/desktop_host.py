@@ -200,10 +200,11 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         entries = reply.get("result", {}).get("entries", [])
         if len(entries) != 2 or entries[-1].get("direction") != "sent":
             raise RuntimeError(f"unexpected raw thread log: {reply}")
-        request = json.dumps({"id": 16, "method": "threads.update", "params": {"threadId": thread["id"], "title": "K smoke title"}}, separators=(",", ":")).encode()
+        request = json.dumps({"id": 16, "method": "threads.update", "params": {"threadId": thread["id"], "title": "K smoke title", "archived": True, "pinned": True}}, separators=(",", ":")).encode()
         connection.sendall(masked_frame(request, mask))
         reply = json.loads(read_frame_body(connection, connection.recv(2)))
-        if reply.get("result", {}).get("thread", {}).get("title") != "K smoke title":
+        updated = reply.get("result", {}).get("thread", {})
+        if updated.get("title") != "K smoke title" or not updated.get("archived") or not updated.get("pinned"):
             raise RuntimeError(f"unexpected threads.update response: {reply}")
         request = json.dumps({"id": 17, "method": "threads.delete", "params": {"threadId": thread["id"], "childIds": []}}, separators=(",", ":")).encode()
         connection.sendall(masked_frame(request, mask))

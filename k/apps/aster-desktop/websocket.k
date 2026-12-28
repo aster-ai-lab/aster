@@ -8,6 +8,7 @@ import text.unicode;
 import url;
 import aster_os;
 import aster_core.store_files;
+import aster_core.store;
 import aster_core.value;
 import .data;
 
@@ -181,11 +182,15 @@ fn workspace_file(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -
     return true;
 }
 
-fn thread_summary(thread_id: const u8[:], workspace: const u8[:], out: u8[>..]&) {
+fn thread_summary(thread_id: const u8[:], workspace: const u8[:], state: const u8[:], out: u8[>..]&) {
+    var dir: u8[>..] = [];
+    var archived = false;
+    var pinned = false;
+    if store::locate(state, workspace, thread_id, dir) { desktopdata::thread_flags(dir, archived, pinned); }
     format(out, "{\"id\":", value::quoted(thread_id)[..], ",\"agentId\":\"aster\",\"nativeId\":",
         value::quoted(thread_id)[..], ",\"title\":\"\",\"preview\":null,\"cwd\":", value::quoted(workspace)[..],
         ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
-        "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":false,\"pinned\":false,\"internal\":false,\"unseenFailureId\":null}");
+        "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}");
 }
 
 fn native_thread_id(thread_id: const u8[:]) -> const u8[:] {
@@ -230,7 +235,7 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     if method == "threads.open" {
         var summary: u8[>..] = [];
         let thread_id = field(payload, "threadId");
-        thread_summary(thread_id, workspace, summary);
+        thread_summary(thread_id, workspace, state, summary);
         var items: u8[>..] = [];
         if !desktopdata::thread_items(native_thread_id(thread_id), workspace, state, items) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
         return send(socket, str("{\"id\":", id, ",\"result\":{\"thread\":", summary[..],
