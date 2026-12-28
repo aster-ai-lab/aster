@@ -39,6 +39,12 @@ class DesktopEntrypoints(unittest.TestCase):
                 script = (ROOT / name).read_text("utf-8")
                 self.assertIn("aster-desktop-host", script)
 
+    def test_tauri_shell_requires_the_pure_k_host(self):
+        for name in ("apps/desktop/apps/desktop/src-tauri/src/core.rs", "apps/work/apps/desktop/src-tauri/src/core.rs"):
+            with self.subTest(path=name):
+                source = (ROOT / name).read_text("utf-8")
+                self.assertIn("pure K Desktop Host is required", source)
+
 
 class DesktopCompanion(unittest.TestCase):
     def setUp(self):
