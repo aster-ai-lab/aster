@@ -33,6 +33,12 @@ class DesktopEntrypoints(unittest.TestCase):
                 if name in names:
                     self.assertIn("build-desktop-acp.py", script)
 
+    def test_desktop_packages_include_the_pure_k_host(self):
+        for name in ("scripts/build-desktop-macos.sh", "scripts/build-desktop-windows.ps1", "apps/work/scripts/build-macos.sh", "apps/work/scripts/build-windows.ps1"):
+            with self.subTest(recipe=name):
+                script = (ROOT / name).read_text("utf-8")
+                self.assertIn("aster-desktop-host", script)
+
 
 class DesktopCompanion(unittest.TestCase):
     def setUp(self):
