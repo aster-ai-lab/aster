@@ -77,8 +77,7 @@ fn minimal_input(frame: ktui::Frame&, model: const u8[:], draft: const Editor&, 
         frame.render_widget(pane.with_scroll(0, offset), ktui::rect(0, top, w, h - 3));
     }
     if h > 2 {
-        let status = if note.len > 0 { note } else if stopping { "Cancelling…" }
-            else if active { "Working…" } else if w >= 15 { "minimal · /help" } else { "/help" };
+        let status: u8[>..] = if note.len > 0 && w >= 32 { str(note, "   minimal · /help") } else if note.len > 0 { str(note) } else if stopping { str("Cancelling…") } else if active { str("Working…") } else if w >= 15 { str("minimal · /help") } else { str("/help") };
         frame.buffer.set_stringn(0, y - 1, status, w, gray(108));
     }
     if h > 1 {

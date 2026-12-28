@@ -80,3 +80,10 @@ A rebuilt pair from the detached 60f66c936 checkout passed the local
 chat_checks.py matrix, including --minimal text. The five non-macOS native
 archive jobs passed. The rerun macOS job must be repeated after this focused
 fix.
+
+The first footer-scrollback implementation passed the local Bombadil slash
+suite but failed the GitHub macOS frame parser. It was replaced by an owned
+minimal status line that keeps both the confirmation and minimal help footer
+in one rendered frame. The focused pair passed chat_checks.py, including
+minimal text, and slash_checks.py reported one intentional unsupported share
+name with 106 exercised actions and ACP /tools success.
