@@ -250,6 +250,11 @@ fn workspace_save(payload: const u8[:], workspace: const u8[:]) -> bool {
     let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
     var resolved: u8[>..] = [];
     if !realpath(candidate, resolved) || stat_kind(resolved, false) != 1 { return false; }
+    var workspace_root: u8[>..] = [];
+    if !realpath(workspace, workspace_root) { return false; }
+    let slash_root = str(workspace_root[..], "/");
+    let backslash_root = str(workspace_root[..], "\\");
+    if resolved[..] != workspace_root[..] && !starts_with(resolved, slash_root[..]) && !starts_with(resolved, backslash_root[..]) { return false; }
     var current: u8[>..] = [];
     if !store::read_bounded(resolved, 262144, current) || current[..] != original[..] { return false; }
     return store::write_private(resolved, text) && sync_file(resolved);
