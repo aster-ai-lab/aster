@@ -234,6 +234,12 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("voice", {}).get("modelId") != "k-smoke":
             raise RuntimeError(f"settings did not persist: {reply}")
+        request = b'{"id":22,"method":"settings.update","params":{"patch":{"notificationsEnabled":false}}}'
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        settings = reply.get("result", {})
+        if settings.get("idleReleaseMinutes") != 7 or settings.get("notificationsEnabled") is not False:
+            raise RuntimeError(f"settings patches did not merge: {reply}")
 
 
 def masked_frame(payload: bytes, mask: bytes) -> bytes:
