@@ -529,7 +529,7 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
                     if chat.transcript.capacity > 0 {
                         format(info, "\n  Context: ", chat.transcript.used, " / ", chat.transcript.capacity, " tokens");
                     }
-                    let details = if client.context_request != 0 { "Loading session information…" } else { info[..] };
+                    let details = info[..];
                     render_usage(frame, chat.usage, details, chat.context_report, chat.transcript.tokens);
                 } else if welcome && frame.area().height >= 12 && frame.area().width >= 12 {
                     render_welcome(frame, location, version, caption, draft, tick,
@@ -2555,7 +2555,7 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             chat.stopping = true;
             return acpclient::cancel(client);
         }
-        if chat.mode == .Minimal && code.is_char('c') && !quitting {
+        if chat.mode == .Minimal && code.is_char('c') && !quitting && chat.history.len == 0 {
             chat.quit_pending = true;
             chat.note = "Press Ctrl+C again to quit";
             return true;

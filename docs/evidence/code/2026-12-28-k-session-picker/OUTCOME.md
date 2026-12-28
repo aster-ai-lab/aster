@@ -66,3 +66,17 @@ confirmation to terminal scrollback on entry. The updated K digest is
 - Repeated the shipped_tui_e2e command above with pair8 and output picker8.
   The separate goal deadline passed in 121.01 s. The regular result remained
   65 passed, 2 ignored and one legacy /plan visibility failure.
+
+## macOS native terminal follow-up
+
+The first merged GitHub K-native macOS run executed the terminal checks and
+caught two real compatibility issues. Session information hid the active
+session ID while context usage was loading, and a single Ctrl+C in a
+non-empty minimal transcript waited for a second press. The session ID is
+always kept in the details panel. The second-press safeguard now applies only
+to an empty minimal transcript, while a transcript exits on the first Ctrl+C.
+
+A rebuilt pair from the detached 60f66c936 checkout passed the local
+chat_checks.py matrix, including --minimal text. The five non-macOS native
+archive jobs passed. The rerun macOS job must be repeated after this focused
+fix.
