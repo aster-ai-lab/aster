@@ -514,15 +514,16 @@ fn can_operate(client: const Client&, kind: Operation) -> bool {
         (client.interactive || (client.startup_fork && (kind == .Page || kind == .Prefix)));
 }
 
-fn operate(client: Client&, kind: Operation, arg: const u8[:] = "") -> bool {
+fn operate(client: Client&, kind: Operation, arg: const u8[:] = "", workspace: const u8[:] = "") -> bool {
     if !can_operate(client, kind) ||
        client.operation.id != 0 || client.operation.cancel_id != 0 || client.permission_id.len > 0 ||
        (client.active && kind != .Question) { return false; }
     let params = if kind == .Page || kind == .Prefix {
         branch::request(client.lineage, client.session, arg, kind == .Prefix)
-    } else { operation_params(kind, client.session, arg) };
+    } else { operation_params(kind, client.session, arg, workspace) };
     if params.len == 0 { return false; }
     let method = if kind == .Delete { "_aster/session/delete" }
+        else if kind == .Worktree { "_aster/git/worktree/create_from_worktree_sync" }
         else if kind == .Reconcile { "_aster/session/reconcile_effects/v1" }
         else if kind == .Page { "_aster/session/transcript/page/v1" }
         else if kind == .Prefix { "_aster/session/fork/prefix/v1" }

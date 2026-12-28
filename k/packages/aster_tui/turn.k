@@ -26,23 +26,6 @@ struct TurnBlock {
     output_end: i64 = 0,
 }
 
-struct ClickArea { x: i64 = 0, y: i64 = -1, width: i64 = 0 }
-
-fn hit(area: ClickArea, x: i64, y: i64) -> bool {
-    return y == area.y && x >= area.x && x < area.x + area.width;
-}
-
-struct TurnTargets {
-    mode: ClickArea = ClickArea { .. },
-    commands: ClickArea = ClickArea { .. },
-    shortcuts: ClickArea = ClickArea { .. },
-    context: ClickArea = ClickArea { .. },
-    follow: ClickArea = ClickArea { .. },
-    gutter: i64 = -1,
-    track_top: i64 = 0,
-    track_end: i64 = 0,
-}
-
 struct Transcript {
     targets: TurnTargets = TurnTargets { .. },
     drag_to: i64 = -1,
@@ -184,25 +167,6 @@ fn render_turn_status(buf: ktui::Buffer&, view: Transcript&, w: i64, y: i64, now
     if stop + right.len == w - 1 {
         view.stop_x = w - 7;
         view.stop_y = y;
-    }
-}
-
-fn followup_hints(buf: ktui::Buffer&, targets: TurnTargets&, w: i64, y: i64) {
-    let keys: const u8[:][3] = ["Shift+Tab", "Ctrl+p", "Ctrl+x"];
-    let actions: const u8[:][3] = [":mode", ":commands", ":shortcuts"];
-    buf.set_style(ktui::rect(1, y, w - 2, 1), gray(108));
-    var x = 1;
-    for key, i in keys {
-        let gap = if i == 0 { 0 } else { 5 };
-        if x + gap + key.len + actions[i].len >= w { break; }
-        if gap > 0 { x = buf.set_string(x, y, "  │  ", gray(108).dim()); }
-        let start = x;
-        x = buf.set_string(x, y, key, gray(200).bold());
-        x = buf.set_string(x, y, actions[i], gray(108));
-        let area = ClickArea { x: start, y: y, width: x - start };
-        if i == 0 { targets.mode = area; }
-        if i == 1 { targets.commands = area; }
-        if i == 2 { targets.shortcuts = area; }
     }
 }
 
@@ -515,17 +479,17 @@ fn render_turn(frame: ktui::Frame&, view: Transcript&, entries: const TurnBlock[
     frame.buffer.set_stringn(model_x, status, model, w - 3, gray(127));
     if note.len > 0 {
         frame.buffer.set_stringn(1, bottom - 1, note, w - 2, gray(200));
-    } else if draft.text.len > 0 {
-        draft_hints(frame.buffer, w, bottom - 1, compact, active, view.multiline);
-    } else { followup_hints(frame.buffer, view.targets, w, bottom - 1); }
+    } else {
+        prompt_hints(frame.buffer, view.targets, w, bottom - 1, trim(draft.text[..]).len > 0, active, view.multiline);
+    }
     var boundary = composer - (if compact { 0 } else { 1 });
     if queue_rows > 0 { boundary -= queue_rows; }
-    else if !active && !compact && h <= 28 && now < view.tip_until {
+    else if !compact && h <= 28 && now < view.tip_until {
         let y = composer - 2;
         frame.buffer.set_style(ktui::rect(1, y, w - 2, 1), gray(245));
         frame.buffer.set_string(1, y, " ", ktui::styled(base_color()));
         let next = frame.buffer.set_stringn(2, y, "Tight on space? Try ", w - 3, gray(108));
-        frame.buffer.set_stringn(next, y, "/minimal", w - next - 1, gray(200).bold());
+        frame.buffer.set_stringn(next, y, "/compact-mode", w - next - 1, gray(200).bold());
         boundary -= 2;
     }
     let queue_y = boundary;

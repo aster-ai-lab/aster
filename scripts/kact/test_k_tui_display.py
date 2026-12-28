@@ -153,11 +153,11 @@ class Display(unittest.TestCase):
         self.assertEqual(first.read_text().strip(), "No background tasks.")
         self.command("copy 第一条.txt", "Output path already exists")
         self.assertEqual(first.read_text().strip(), "No background tasks.")
-        self.command("export saved chat.md", "Saved to file")
+        self.command("export saved chat.md", "Conversation exported to saved chat.md")
         doc = folder / "saved chat.md"
         self.assertEqual(doc.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(doc.read_text(), "## User\n\n/tasks\n\n## Assistant\n\nNo background tasks.\n\n"
-                         "## User\n\n/mcps\n\n## Assistant\n\nNo MCP servers connected.\n")
+        self.assertEqual(doc.read_bytes(), b"## User\n\n/tasks\n\n## Assistant\n\nNo background tasks.\n\n"
+                         b"## User\n\n/mcps\n\n## Assistant\n\nNo MCP servers connected.")
         link = folder / "alias.txt"
         link.symlink_to(doc)
         self.command("copy alias.txt", "Output path already exists")

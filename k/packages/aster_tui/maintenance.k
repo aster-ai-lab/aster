@@ -9,6 +9,7 @@ import .turn;
 import .exchange;
 
 fn operation_title(kind: acpclient::Operation) -> const u8[:] {
+    if kind == .Worktree { return "New Worktree"; }
     if kind == .Delete { return "Delete this session?"; }
     if kind == .Reconcile { return "Reconcile workspace effects"; }
     if kind == .Page { return "Session history"; }
@@ -24,6 +25,14 @@ fn operation_title(kind: acpclient::Operation) -> const u8[:] {
 }
 
 fn operation_result(kind: acpclient::Operation, result: json::Node?, error: json::Node?) -> u8[>..] {
+    if kind == .Worktree {
+        let detail = value::text(error, "data");
+        if detail.len > 0 && detail.len <= 1024 {
+            for byte in detail { if byte < 32 || byte == 127 { return str("Could not create worktree."); } }
+            return str(detail);
+        }
+        return str("Could not create worktree.");
+    }
     if acpclient::topic(kind).len > 0 {
         if error { return str("Could not verify the session catalog."); }
         var result_text: u8[>..] = [];

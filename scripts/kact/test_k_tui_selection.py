@@ -198,6 +198,19 @@ class Selection(unittest.TestCase):
                 self.close()
                 self.assertEqual(label.partition("mock/gpt")[2].strip(), expected)
 
+    def test_unsubmitted_draft_keeps_profile_effort_unset(self):
+        self.opened(self.term.start(), "mock/gpt")
+        sid = self.term.sid
+        self.view.observe("Frame7界", "Frame7界")
+        self.view.observe("\x03", "Type a message")
+        self.close()
+        saved = self.saved(sid)
+        self.assertEqual((saved["num_messages"], saved["num_chat_messages"]), (0, 0))
+        self.assertEqual(saved["current_model_id"], "mock/gpt")
+        self.assertNotIn("reasoning_effort", saved)
+        self.assertNotIn("reasoning_effort_uses_default", saved)
+        self.assertNotIn("Frame7界", json.dumps(saved, ensure_ascii=False))
+
     def test_managed_modes_and_cycle(self):
         folder = self.home / ".aster"
         folder.mkdir(exist_ok=True)

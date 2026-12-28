@@ -1,9 +1,10 @@
 namespace acpclient;
 import std;
 import json;
+import uuid;
 import aster_json;
 
-enum Operation { None, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix, Skills, Workflows, Plugins, Hooks, Marketplace }
+enum Operation { None, Worktree, Delete, Reconcile, Compact, Snapshot, Question, Recap, Page, Prefix, Skills, Workflows, Plugins, Hooks, Marketplace }
 const OP_RESULT = 8;
 const OP_ERROR = 9;
 
@@ -43,7 +44,17 @@ fn accepted(kind: Operation, result: json::Node?, session: const u8[:]) -> bool 
     return count > 0 && value::text(result, "workspaceDigest").len > 0;
 }
 
-fn operation_params(kind: Operation, session: const u8[:], arg: const u8[:]) -> u8[>..] {
+fn operation_params(kind: Operation, session: const u8[:], arg: const u8[:], workspace: const u8[:] = "") -> u8[>..] {
+    if kind == .Worktree {
+        if workspace.len == 0 || arg.len > 100 { return str(""); }
+        var key: u8[>..] = [];
+        uuid::format(uuid::v4(), key);
+        var body = str("{\"sourceWorktreePath\":", value::quoted(workspace)[..],
+            ",\"newSessionId\":\"pager-", key[..8], key[9..13], "\",\"copyMode\":\"dirty\"");
+        if arg.len > 0 { format(body, ",\"label\":", value::quoted(arg)[..]); }
+        body.push('}');
+        return body;
+    }
     var params = str("{\"sessionId\":", value::quoted(session)[..]);
     if topic(kind).len > 0 {
         if arg.len > 0 { return str(""); }

@@ -219,6 +219,8 @@ def interact(client, cwd, env, mode, action, observed=None, observer=None, reque
                     raise AssertionError("Switching render modes lost the assistant response")
             if not exiting:
                 os.write(master, b"\x03")
+                if mode == "--minimal":
+                    os.write(master, b"\x03")
             wait_for(b"\x1b[?2004l", timeout=5 if exiting else 20)
             while proc.poll() is None and select.select([master], [], [], 0.1)[0]:
                 pending.extend(os.read(master, 65536))

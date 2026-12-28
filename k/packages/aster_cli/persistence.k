@@ -78,9 +78,10 @@ fn begin(journal: Journal&, client: const acpclient::Client&, work: const u8[:],
         let created = stamp();
         if created.len == 0 || stat_kind(journal.updates, false) != 0 { return false; }
         var initial_effort: u8[>..] = [];
-        if client.interactive {
-            if client.effort.len > 0 { format(initial_effort, ",\"reasoning_effort\":", value::quoted(client.effort)[..]); }
-            else { initial_effort.append(",\"reasoning_effort_uses_default\":true"); }
+        // An untouched setting inherits the profile on resume. Only an explicit
+        // reset in patch() should persist a request for the model default.
+        if client.interactive && client.effort.len > 0 {
+            format(initial_effort, ",\"reasoning_effort\":", value::quoted(client.effort)[..]);
         }
         let data = str("{\"info\":{\"id\":", value::quoted(sid)[..], ",\"cwd\":", value::quoted(work)[..],
             "},\"session_summary\":", model[..], ",\"created_at\":\"", created[..],
