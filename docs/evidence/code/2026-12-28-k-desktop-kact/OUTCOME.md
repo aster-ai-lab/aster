@@ -54,7 +54,8 @@ shell and GitHub Actions are outside this run.
   `read_file-01` through `read_file-10` each passed both arms, for 40 successful
   paired rows in total.
 - Additional isolated KAct batches passed `javascript-01` through
-  `javascript-04` on both arms, adding eight successful paired rows.
+  `javascript-10` on both arms, adding 20 successful paired rows. The desktop
+  fixed replay evidence now contains 60 successful paired rows in total.
 
 ## Changes exercised
 
