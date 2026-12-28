@@ -162,6 +162,18 @@ fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out:
     let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
     var dir: u8[>..] = [];
     if !store::create(state, cwd, id, "k", dir, "interactive", facts, history) { return false; }
+    var acp_binary: u8[>..] = [];
+    let default_state = config::join_path(cwd, ".aster");
+    if state[..] == default_state[..] && env("ASTER_ACP_AGENT_BIN", acp_binary) {
+        var answer: u8[>..] = [];
+        if acp_answer(cwd, id, text, answer, true) && answer.len > 0 {
+            var model_dir: u8[>..] = [];
+            if !store::locate(state, cwd, id, model_dir) { return false; }
+            let model_file = config::join_path(model_dir, str(id, ".jsonl"));
+            let model_fact = str("{\"seq\":2,\"type\":\"model.turn\",\"key\":\"model-2\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(answer)[..], "}}\n");
+            if !append_file(model_file, model_fact) || !sync_file(model_file) { return false; }
+        }
+    }
     let thread_id = str("aster:", id[..]);
     var items: u8[>..] = [];
     if !thread_items(id, cwd, state, items) { return false; }
@@ -202,12 +214,12 @@ fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], stat
     return true;
 }
 
-fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer: u8[>..]&) -> bool {
+fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer: u8[>..]&, new_session: bool = false) -> bool {
     var binary: u8[>..] = [];
     if !env("ASTER_ACP_AGENT_BIN", binary) || stat_kind(binary, true) != 1 { return false; }
     let argv = str(binary[..], "\0--cwd\0", cwd, "\0--always-approve\0\0");
     let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n";
-    let create = if session.len == 0 {
+    let create = if new_session {
         str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
             ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"interactive\",\"aster/newSessionId\":", value::quoted(session)[..], "}}}\n")
     } else {
