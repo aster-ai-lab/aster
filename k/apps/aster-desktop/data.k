@@ -351,18 +351,33 @@ fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer:
     }
     let argv = str(binary[..], "\0--cwd\0", cwd, "\0--always-approve\0\0");
     let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n";
-    let create = if new_session {
-        str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
-            ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"interactive\",\"aster/newSessionId\":", value::quoted(session)[..], "}}}\n")
-    } else {
-        str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
-            ",\"sessionId\":", value::quoted(session)[..], ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true}}}\n")
-    };
+    var active: u8[>..] = [];
+    active.append(session);
+    if new_session {
+        var opened: u8[>..] = [];
+        let create = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
+            ",\"mcpServers\":[]}}\n");
+        var created_out: u8[>..] = [];
+        var created_err: u8[>..] = [];
+        if process::run(argv, cwd, str(init, create[..]), 120000, 16777216, sync::cancel_token_none(), created_out, created_err) != 0 { return false; }
+        for line in split(created_out, '\n') {
+            if find(line, "\"id\":2") < 0 { continue; }
+            var nodes: json::Node[>..] = [];
+            var decoded: u8[>..] = [];
+            let packet, issue = json::parse(line, nodes, decoded);
+            if issue.len == 0 { opened.append(value::text(json::member(packet, "result"), "sessionId")); }
+        }
+        if opened.len == 0 { return false; }
+        active.clear();
+        active.append(opened[..]);
+    }
+    let load = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
+        ",\"sessionId\":", value::quoted(active[..]), ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true}}}\n");
     let prompt = str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
-        value::quoted(session)[..], ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}}\n");
+        value::quoted(active[..])[..], ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}}\n");
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
-    let code = process::run(argv, cwd, str(init, create[..], prompt[..]), 3600000, 67108864,
+    let code = process::run(argv, cwd, str(init, load[..], prompt[..]), 3600000, 67108864,
         sync::cancel_token_none(), stdout, stderr);
     if code != 0 { return false; }
     for line in split(stdout, '\n') {

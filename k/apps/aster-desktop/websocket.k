@@ -89,6 +89,28 @@ fn send(socket: i64, payload: const u8[:]) -> bool {
     return net::write(socket, frame) == frame.len;
 }
 
+fn notify_started(socket: i64, result: const u8[:]) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, issue = json::parse(result, nodes, decoded);
+    if issue.len != 0 { return false; }
+    let thread = json::member(root, "thread");
+    let items = json::member(json::member(root, "items"), "items");
+    if !thread || !items || !value::is_array(items) { return false; }
+    let thread_id = value::text(thread, "id");
+    var has_answer = false;
+    json::each(items) { item => if value::text(item, "type") == "agent_message" { has_answer = true; } }
+    if !has_answer { return true; }
+    var seq = 0;
+    json::each(items) { item =>
+        seq++;
+        let event = str("{\"event\":\"thread.event\",\"data\":{\"threadId\":", value::quoted(thread_id)[..],
+            ",\"seq\":", value::number(item, "ordinal", seq), ",\"event\":{\"type\":\"item_added\",\"item\":", value::encode(item)[..], "}}}");
+        if !send(socket, event) { return false; }
+    }
+    return send(socket, str("{\"event\":\"thread.completed\",\"data\":{\"thread\":", value::encode(thread)[..], "}}"));
+}
+
 fn field(payload: const u8[:], name: const u8[:]) -> const u8[:] {
     let marker = str("\"", name, "\"");
     let at = find(payload, marker);
@@ -378,11 +400,15 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     if method == "threads.open" {
         var summary: u8[>..] = [];
         let thread_id = field(payload, "threadId");
-        thread_summary(thread_id, workspace, state, summary);
+        thread_summary(native_thread_id(thread_id), workspace, state, summary);
         var items: u8[>..] = [];
         if !desktopdata::thread_items(native_thread_id(thread_id), workspace, state, items) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
+        var item_nodes: json::Node[>..] = [];
+        var item_text: u8[>..] = [];
+        let item_root, item_issue = json::parse(items, item_nodes, item_text);
+        if item_issue.len != 0 { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"Invalid K session items\"}}")); }
         return send(socket, str("{\"id\":", id, ",\"result\":{\"thread\":", summary[..],
-            ",\"items\":", items[..], ",\"seq\":0,\"options\":[],\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
+            ",\"items\":", value::encode(json::member(item_root, "items"))[..], ",\"hasMore\":false,\"seq\":0,\"options\":[],\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
     }
     if method == "threads.close" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
     if method == "threads.start" {
@@ -390,7 +416,8 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         if !desktopdata::thread_start(payload, workspace, state, result) {
             return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to create K session\"}}"));
         }
-        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+        if !send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}")) { return false; }
+        return notify_started(socket, result);
     }
     if method == "threads.send" {
         if !desktopdata::thread_send(native_thread_id(field(payload, "threadId")), payload, workspace, state) {
@@ -514,6 +541,11 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     }
     if method == "workspace.watch" || method == "app.presence" || method == "prefs.set" {
         return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+    }
+    if method == "app.setBadge" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
+    if method == "spirits" { return send(socket, str("{\"id\":", id, ",\"result\":[]}")); }
+    if method == "app.checkUpdate" {
+        return send(socket, str("{\"id\":", id, ",\"result\":{\"currentVersion\":\"k\",\"latestVersion\":null,\"available\":false,\"canAutoInstall\":false,\"releaseUrl\":null,\"notes\":null,\"publishedAt\":null}}"));
     }
     return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"method_not_found\",\"message\":\"K Desktop Host method is not implemented\"}}"));
 }
