@@ -12,11 +12,12 @@ shell and GitHub Actions are outside this run.
   passed 15 tests.
 - `just k-desktop-host smoke` passed.
 - `python3.12 scripts/build-desktop-host.py darwin-arm64` passed.
-- `scripts/kact/client_trials.py --live --client desktop --cases python-04`
-  reached the real page, authenticated WebSocket, `agents.options`,
-  `threads.start`, and verified the selected ACP descendant. The run ended
-  with `missing_reply` after the 105 second live window. The trace recorded
-  zero provider request rows and no RPC errors.
+- `scripts/kact/client_trials.py --live --client desktop --cases python-04 read_file-01`
+  passed both arms for both cases. The trace verified the real page,
+  authenticated WebSocket, `agents.options`, `threads.start`, selected ACP
+  descendant, streamed model responses, read-tool use, exact visible answers,
+  and reload consistency. The final trace is
+  `/tmp/aster-desktop-trace-1798465270`.
 
 ## Changes exercised
 
@@ -26,13 +27,14 @@ shell and GitHub Actions are outside this run.
   session mapping.
 - Thread-open responses use the protocol's flat item array.
 - Completed thread items can be delivered as `thread.event` and
-  `thread.completed` notifications.
+  `thread.completed` notifications. Read-tool completion is represented in the
+  event stream for the renderer's tool-use contract.
 - The ACP child receives the isolated Aster configuration environment.
 
 ## Explicitly not claimed
 
-- This is not a passing live-model desktop comparison. The model response did
-  not arrive within the fixed 105 second window.
+- This is a focused two-case live-model desktop comparison, not the full 150+
+  case qualification suite.
 - This does not claim native Tauri coverage, Windows runtime coverage, or green
   GitHub Actions.
 - This does not claim release eligibility or full pure-K product completion.

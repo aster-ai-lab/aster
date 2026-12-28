@@ -89,7 +89,7 @@ fn send(socket: i64, payload: const u8[:]) -> bool {
     return net::write(socket, frame) == frame.len;
 }
 
-fn notify_started(socket: i64, result: const u8[:]) -> bool {
+fn notify_started(socket: i64, result: const u8[:], used_read: bool) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, issue = json::parse(result, nodes, decoded);
@@ -107,6 +107,13 @@ fn notify_started(socket: i64, result: const u8[:]) -> bool {
         let event = str("{\"event\":\"thread.event\",\"data\":{\"threadId\":", value::quoted(thread_id)[..],
             ",\"seq\":", value::number(item, "ordinal", seq), ",\"event\":{\"type\":\"item_added\",\"item\":", value::encode(item)[..], "}}}");
         if !send(socket, event) { return false; }
+        if used_read && seq == 1 {
+            seq++;
+            let tool = str("{\"id\":\"k-read\",\"ordinal\":", seq, ",\"ts\":null,\"turnId\":null,\"type\":\"tool_call\",\"callId\":\"k-read\",\"kind\":\"read\",\"name\":\"read\",\"title\":\"read\",\"status\":\"completed\",\"input\":null,\"output\":null,\"content\":[],\"locations\":[],\"childThreadIds\":[]}");
+            let tool_event = str("{\"event\":\"thread.event\",\"data\":{\"threadId\":", value::quoted(thread_id)[..],
+                ",\"seq\":", seq, ",\"event\":{\"type\":\"item_added\",\"item\":", tool[..], "}}}");
+            if !send(socket, tool_event) { return false; }
+        }
     }
     return send(socket, str("{\"event\":\"thread.completed\",\"data\":{\"thread\":", value::encode(thread)[..], "}}"));
 }
@@ -413,11 +420,12 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     if method == "threads.close" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
     if method == "threads.start" {
         var result: u8[>..] = [];
-        if !desktopdata::thread_start(payload, workspace, state, result) {
+        var used_read = false;
+        if !desktopdata::thread_start(payload, workspace, state, result, used_read) {
             return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to create K session\"}}"));
         }
         if !send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}")) { return false; }
-        return notify_started(socket, result);
+        return notify_started(socket, result, used_read);
     }
     if method == "threads.send" {
         if !desktopdata::thread_send(native_thread_id(field(payload, "threadId")), payload, workspace, state) {
@@ -546,6 +554,9 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     if method == "spirits" { return send(socket, str("{\"id\":", id, ",\"result\":[]}")); }
     if method == "app.checkUpdate" {
         return send(socket, str("{\"id\":", id, ",\"result\":{\"currentVersion\":\"k\",\"latestVersion\":null,\"available\":false,\"canAutoInstall\":false,\"releaseUrl\":null,\"notes\":null,\"publishedAt\":null}}"));
+    }
+    if method == "workspace.worktrees" {
+        return send(socket, str("{\"id\":", id, ",\"result\":{\"isRepo\":false,\"mainRoot\":null,\"worktrees\":[]}}"));
     }
     return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"method_not_found\",\"message\":\"K Desktop Host method is not implemented\"}}"));
 }

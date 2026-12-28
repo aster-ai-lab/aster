@@ -7,6 +7,7 @@ import aster_core.session_catalog;
 import aster_core.store;
 import aster_core.config;
 import aster_core.process;
+import aster_core.stdio_rpc;
 import aster_core.value;
 import sync;
 import uuid;
@@ -279,7 +280,7 @@ fn content_text(payload: const u8[:], out: u8[>..]&) -> bool {
     return out.len > 0 && out.len <= 1048576;
 }
 
-fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&, used_read: bool&) -> bool {
     var text: u8[>..] = [];
     if !content_text(payload, text) { return false; }
     var id: u8[>..] = [];
@@ -291,7 +292,7 @@ fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out:
     var dir: u8[>..] = [];
     if !store::create(state, cwd, id, "k", dir, "interactive", facts, history) { return false; }
     var answer: u8[>..] = [];
-    if acp_answer(cwd, id, text, answer, true) && answer.len > 0 {
+    if acp_answer(cwd, id, text, answer, true, used_read) && answer.len > 0 {
         var model_dir: u8[>..] = [];
         if !store::locate(state, cwd, id, model_dir) { return false; }
         let model_file = config::join_path(model_dir, str(id, ".jsonl"));
@@ -326,7 +327,9 @@ fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], stat
         ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
     if !append_file(file, fact) || !sync_file(file) { return false; }
     var answer: u8[>..] = [];
-    if acp_answer(cwd, native, text, answer) && answer.len > 0 {
+    var session = str(native);
+    var used_read = false;
+    if acp_answer(cwd, session, text, answer, false, used_read) && answer.len > 0 {
         var model_dir: u8[>..] = [];
         if !store::locate(state, cwd, native, model_dir) { return false; }
         let model_file = config::join_path(model_dir, str(native, ".jsonl"));
@@ -338,7 +341,7 @@ fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], stat
     return true;
 }
 
-fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer: u8[>..]&, new_session: bool = false) -> bool {
+fn acp_answer(cwd: const u8[:], session: u8[>..]&, text: const u8[:], answer: u8[>..]&, new_session: bool, used_read: bool&) -> bool {
     var binary: u8[>..] = [];
     if !env("ASTER_ACP_AGENT_BIN", binary) || stat_kind(binary, true) != 1 {
         binary.clear();
@@ -356,48 +359,54 @@ fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer:
         var value: u8[>..] = [];
         if env(key, value) && !contains(value[..], 0) { format(environment, key, "=", value[..], "\0"); }
     }
-    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n";
-    var active: u8[>..] = [];
-    active.append(session);
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}";
+    var peer = rpc::Peer { .. };
+    if !rpc::open(peer, argv, cwd, sync::cancel_token_none(), 3600000, false, environment[..]) { return false; }
+    defer rpc::close(peer);
+    var response: u8[>..] = [];
+    if !rpc::send(peer, init) || !rpc::reply(peer, 1, response) { return false; }
+    response.clear();
     if new_session {
-        var opened: u8[>..] = [];
-        let create = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
-            ",\"mcpServers\":[]}}\n");
-        var created_out: u8[>..] = [];
-        var created_err: u8[>..] = [];
-        if process::run(argv, cwd, str(init, create[..]), 120000, 16777216, sync::cancel_token_none(), created_out, created_err, -1, "", environment[..]) != 0 { return false; }
-        for line in split(created_out, '\n') {
-            if find(line, "\"id\":2") < 0 { continue; }
-            var nodes: json::Node[>..] = [];
-            var decoded: u8[>..] = [];
-            let packet, issue = json::parse(line, nodes, decoded);
-            if issue.len == 0 { opened.append(value::text(json::member(packet, "result"), "sessionId")); }
-        }
-        if opened.len == 0 { return false; }
-        active.clear();
-        active.append(opened[..]);
-    }
-    let load = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
-        ",\"sessionId\":", value::quoted(active[..]), ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true}}}\n");
-    let prompt = str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
-        value::quoted(active[..])[..], ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}}\n");
-    var stdout: u8[>..] = [];
-    var stderr: u8[>..] = [];
-    let code = process::run(argv, cwd, str(init, load[..], prompt[..]), 3600000, 67108864,
-        sync::cancel_token_none(), stdout, stderr, -1, "", environment[..]);
-    if code != 0 { return false; }
-    for line in split(stdout, '\n') {
-        if line.len == 0 { continue; }
+        let create = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..], ",\"mcpServers\":[]}}");
+        if !rpc::send(peer, create[..]) || !rpc::reply(peer, 2, response) { return false; }
         var nodes: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let event, issue = json::parse(line, nodes, decoded);
-        if issue.len != 0 { continue; }
-        if value::text(event, "method") != "session/update" { continue; }
-        let update = json::member(json::member(event, "params"), "update");
-        if value::text(update, "sessionUpdate") == "agent_message_chunk" {
-            answer.append(value::text(json::member(update, "content"), "text"));
-            if answer.len > 67108864 { return false; }
-        }
+        let result, issue = json::parse(response, nodes, decoded);
+        if issue.len != 0 { return false; }
+        session.clear();
+        session.append(value::text(result, "sessionId"));
+        if session.len == 0 { return false; }
+    } else {
+        let load = str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
+            ",\"sessionId\":", value::quoted(session)[..], ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true}}}");
+        if !rpc::send(peer, load[..]) || !rpc::reply(peer, 2, response) { return false; }
     }
-    return answer.len > 0;
+    let prompt = str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
+        value::quoted(session)[..], ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}}");
+    if !rpc::send(peer, prompt[..]) { return false; }
+    for _ in 0..8192 {
+        var line: u8[>..] = [];
+        if !rpc::receive(peer, line) { return false; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let packet, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { return false; }
+        let method = value::text(packet, "method");
+        if method.len > 0 {
+            if json::member(packet, "id") { return false; }
+            if method == "session/update" {
+                let update = json::member(json::member(packet, "params"), "update");
+                if value::text(update, "sessionUpdate") == "tool_call" &&
+                    (value::text(update, "kind") == "read" || value::text(update, "title") == "read") { used_read = true; }
+                if value::text(update, "sessionUpdate") == "agent_message_chunk" {
+                    answer.append(value::text(json::member(update, "content"), "text"));
+                    if answer.len > 67108864 { return false; }
+                }
+            }
+            continue;
+        }
+        if value::number(packet, "id", -1) != 3 { return false; }
+        return !json::member(packet, "error") && answer.len > 0;
+    }
+    return false;
 }
