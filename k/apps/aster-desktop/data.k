@@ -30,6 +30,6 @@ fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
         format(out, "\"firstPrompt\":", value::quoted(prompt)[..],
             ",\"numMessages\":", value::number(item, "numMessages"), "}");
     }
-    out.append("]}");
+    out.append("],\"nextCursor\":null}");
     return true;
 }

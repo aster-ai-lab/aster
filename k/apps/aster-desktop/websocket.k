@@ -115,6 +115,23 @@ fn builtin_agents(product: const u8[:], out: u8[>..]&) {
     out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":\"aster-acp\",\"version\":null,\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":false,\"delete\":false,\"archive\":false,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
 }
 
+fn default_settings(out: u8[>..]&) {
+    out.append("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":30,\"closeToTray\":true,\"confirmationTimeoutSecs\":1800,\"port\":0,\"remoteResume\":false,\"externalEditor\":null,\"notificationsEnabled\":true,\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":null,\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":null,\"endpointModel\":null,\"cleanupUrl\":null,\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":false}");
+}
+
+fn remote_status(out: u8[>..]&) {
+    out.append("{\"enabled\":false,\"port\":0,\"tailscale\":{\"installed\":false,\"running\":false,\"dnsName\":null,\"httpsReady\":false,\"serveUrl\":null},\"externalUrl\":null,\"lanUrl\":null,\"resumeError\":null,\"pairingExpiresAt\":null,\"devices\":[]}");
+}
+
+fn voice_status(out: u8[>..]&) {
+    out.append("{\"supported\":false,\"installed\":false,\"installing\":false,\"ready\":false,\"mode\":\"uninstalled\",\"modelName\":\"\",\"downloadBytes\":0,\"installedBytes\":0,\"error\":null,\"activeModelId\":\"\",\"models\":[],\"languageHint\":false,\"cleanup\":false}");
+}
+
+fn storage_status(state: const u8[:], out: u8[>..]&) {
+    let folder = str("{\"path\":", value::quoted(state)[..], ",\"bytes\":0,\"custom\":false}");
+    out.append(str("{\"data\":", folder[..], ",\"quickChats\":", folder[..], ",\"earlierQuickChats\":[],\"voice\":", folder[..], ",\"dataParts\":[]}"));
+}
+
 fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:], authenticated: bool&, hello: bool&) -> bool {
     let id = field(payload, "id");
     let method = field(payload, "method");
@@ -150,7 +167,7 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         }
         return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"K session catalog unavailable\"}}"));
     }
-    if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[]}}")); }
+    if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[],\"nextCursor\":null}}")); }
     if method == "agents.list" || method == "agents.refresh" {
         var agents: u8[>..] = [];
         builtin_agents(product, agents);
@@ -158,10 +175,34 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     }
     if method == "projects.list" {
         return send(socket, str("{\"id\":", id, ",\"result\":{\"projects\":[{\"path\":", value::quoted(workspace)[..],
-            ",\"name\":", value::quoted(path::base(workspace))[..], ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":false,\"threadCount\":0,\"rootThreadCount\":0}]}}"));
+            ",\"name\":", value::quoted(path::base(workspace))[..], ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":false,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}]}}"));
     }
-    if method == "settings.get" || method == "prefs.get" || method == "workspace.watch" || method == "app.presence" {
-        return send(socket, str("{\"id\":", id, ",\"result\":", if method == "prefs.get" { "{\"prefs\":{}}" } else { "{}" }, "}"));
+    if method == "settings.get" || method == "settings.update" {
+        var result: u8[>..] = [];
+        default_settings(result);
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "prefs.get" { return send(socket, str("{\"id\":", id, ",\"result\":{\"prefs\":{}}}")); }
+    if method == "remote.status" || method == "remote.set" {
+        var result: u8[>..] = [];
+        remote_status(result);
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "voice.status" {
+        var result: u8[>..] = [];
+        voice_status(result);
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "storage.status" {
+        var result: u8[>..] = [];
+        storage_status(state, result);
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {
+        return send(socket, str("{\"id\":", id, ",\"result\":{\"available\":false,\"publicKey\":null,\"subscribed\":false}}"));
+    }
+    if method == "workspace.watch" || method == "app.presence" || method == "prefs.set" {
+        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
     }
     return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"method_not_found\",\"message\":\"K Desktop Host method is not implemented\"}}"));
 }

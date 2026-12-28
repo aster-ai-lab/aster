@@ -137,7 +137,7 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         for request_id, method, marker in (
             (3, "agents.list", '"agents"'),
             (4, "projects.list", '"projects"'),
-            (5, "settings.get", '"result":{}'),
+            (5, "settings.get", '"idleReleaseMinutes"'),
         ):
             payload = f'{{"id":{request_id},"method":"{method}","params":{{}}}}'.encode()
             masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
