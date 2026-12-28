@@ -52,6 +52,24 @@ class Sessions(unittest.TestCase):
         if not prompts:
             self.assertFalse(term.model.requests)
 
+    def test_resume_renamed_session_by_first_prompt_and_jump_without_sending(self):
+        first, second = "review the release checklist", "inspect the package"
+        original = self.term.sid
+        self.command(first, CHUNKS[0], "Add a follow-up")
+        self.command("/rename 发布记录", "Session renamed")
+        self.switch("/new", "Type a message")
+        self.command("/resume", "Resume session", original)
+        self.view.observe("release checklist", "search: release checklist", original, "1 matches")
+        self.switch("", first, CHUNKS[0])
+        self.command(second, second, "Add a follow-up")
+        self.command("/jump", "Jump to which turn?", "› " + second, first)
+        self.view.observe("j", "› " + first)
+        self.view.observe("k", "› " + second)
+        self.view.observe("\r", "Selected message")
+        self.command("/session-info", original, "Turn: 2", "Context:")
+        self.view.observe("\x1b", "Add a follow-up")
+        self.close(first, second)
+
     def test_same_title_and_filtered_resume_replay_only_the_selected_session(self):
         prompt = "save this transcript"
         original = self.term.sid

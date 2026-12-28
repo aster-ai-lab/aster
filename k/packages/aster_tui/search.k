@@ -19,6 +19,7 @@ struct Search {
     kind: SearchKind = .Off,
     query: u8[..4096] = "",
     remote: bool = false,
+    prompt_search: bool = false,
     refresh: bool = false,
     unavailable: bool = false,
     killed: u8[..4096] = "",
@@ -107,8 +108,9 @@ fn search_edit(search: Search&, key: ktui::KeyEvent) -> bool {
     let code = key.code;
     let count = search.hits.len;
     let find = search.kind == .Find || search.browsing;
-    let next = code == ktui::KeyCode.Down || (search.browsing && code.is_char('n'));
-    let prev = code == ktui::KeyCode.Up || (search.browsing && code.is_char('N'));
+    let jump = search.kind == .Jump && search.query.len == 0 && key.modifiers == 0;
+    let next = code == ktui::KeyCode.Down || (search.browsing && code.is_char('n')) || (jump && code.is_char('j'));
+    let prev = code == ktui::KeyCode.Up || (search.browsing && code.is_char('N')) || (jump && code.is_char('k'));
     if next || prev {
         if count > 0 {
             let row = search.selected + (if next { 1 } else { -1 });
@@ -173,7 +175,9 @@ fn render_search(frame: ktui::Frame&, search: const Search&, history: const u8[:
     let query = search.query[..];
     var start = 0;
     var cells = ktui::string_width(query[..search.cursor]);
-    let prefix = if search.remote && width > 10 { "search: " } else { "› " };
+    let prefix = if (search.remote || search.prompt_search) && width > 10 { "search: " }
+        else if search.kind == .Jump && query.len == 0 && width > 22 { "Jump to which turn? " }
+        else { "› " };
     let left = ktui::string_width(prefix);
     while start < query.len && cells >= width - left {
         let next, advance = ktui::next_grapheme(query, start);

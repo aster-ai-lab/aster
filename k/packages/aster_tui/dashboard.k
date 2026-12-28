@@ -20,6 +20,10 @@ fn refresh_sessions(search: Search&, rows: const SessionRow[:], labels: const u8
     for row, index in rows {
         match_row(search, labels, row.start, row.end, index);
     }
+    // A renamed session can still match the first prompt known to ACP.
+    search.prompt_search = search.kind == .Resume && search.query.len > 0 && search.hits.len == 0;
+    search.refresh = search.prompt_search;
+    search.unavailable = false;
 }
 
 fn open_dashboard(search: Search&, rows: SessionRow[>..]&, labels: u8[>..]&, directory: const u8[:], current: const u8[:], resume: bool, filter: const u8[:]) -> bool {
@@ -108,11 +112,12 @@ fn set_directory(current: const u8[:], raw: const u8[:], next: u8[>..]&) -> bool
 // A standalone ACP process owns its catalog. Only the latest filter may
 // replace the visible rows, even when the user edits during a request.
 fn catalog_rows(search: Search&, rows: SessionRow[>..]&, labels: u8[>..]&, packet: json::Node?, active: const u8[:]) {
-    if !search.remote || search.refresh { return; }
+    if search.kind != .Resume || (!search.remote && !search.prompt_search) || search.refresh { return; }
     search.hits.clear();
     search.selected = 0;
-    rows.clear();
-    labels.clear();
+    if search.remote { rows.clear(); }
+    let end = if rows.len == 0 { 0 } else { rows[rows.len - 1].end };
+    while labels.len > end { labels.pop(); }
     let result = json::member(packet, "result");
     search.unavailable = !result;
     let items = json::member(result, "sessions");
@@ -122,16 +127,25 @@ fn catalog_rows(search: Search&, rows: SessionRow[>..]&, labels: u8[>..]&, packe
         if id.len > 0 && id != active && id.len <= 128 && acpclient::display_id(id) &&
            value::text(item, "source") == "local" && value::number(item, "numMessages") > 0 &&
            value::text(item, "sessionKind") != "headless" {
-            var row = SessionRow { start: labels.len, end: 0, .. };
-            row.id.append(id);
-            let title = value::text(item, "summary");
-            labels.append(if valid_title(title) { title } else { id });
-            let updated = value::text(item, "updatedAt");
-            if updated.len >= 10 && acpclient::display_id(updated) { format(labels, "   ", updated[..10]); }
-            format(labels, "   ", id);
-            row.end = labels.len;
-            search.hits.push(SearchHit { start: row.start, end: row.end, entry: rows.len, offset: 0 });
-            rows.push(row);
+            // Paired results must also be visible in the local workspace inventory.
+            var index = rows.len;
+            if !search.remote {
+                for local, i in rows {
+                    if local.id[..] == id { index = i; break; }
+                }
+            }
+            if search.remote || index < rows.len {
+                var row = SessionRow { start: labels.len, end: 0, .. };
+                row.id.append(id);
+                let title = value::text(item, "summary");
+                labels.append(if valid_title(title) { title } else { id });
+                let updated = value::text(item, "updatedAt");
+                if updated.len >= 10 && acpclient::display_id(updated) { format(labels, "   ", updated[..10]); }
+                format(labels, "   ", id);
+                row.end = labels.len;
+                search.hits.push(SearchHit { start: row.start, end: row.end, entry: index, offset: 0 });
+                if search.remote { rows.push(row); }
+            }
         }
     }
 }

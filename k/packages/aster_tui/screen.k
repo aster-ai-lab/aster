@@ -88,6 +88,7 @@ root struct Chat {
     choice: i64 = -1,
     note: u8[..128] = "",
     stopping: bool = false,
+    quit_pending: bool = false,
     reconnects: i64 = 0,
     done: bool = false,
     new_session: bool = false,
@@ -527,7 +528,8 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
                     if chat.transcript.capacity > 0 {
                         format(info, "\n  Context: ", chat.transcript.used, " / ", chat.transcript.capacity, " tokens");
                     }
-                    render_usage(frame, chat.usage, info, chat.context_report, chat.transcript.tokens);
+                    let details = if client.context_request != 0 { "Loading session information…" } else { info[..] };
+                    render_usage(frame, chat.usage, details, chat.context_report, chat.transcript.tokens);
                 } else if welcome && frame.area().height >= 12 && frame.area().width >= 12 {
                     render_welcome(frame, location, version, caption, draft, tick,
                         chat.transcript.compact, chat.transcript.multiline);
@@ -829,7 +831,7 @@ fn model_switch(chat: Chat&, client: acpclient::Client&, name: const u8[:], args
 // Setting requests have independent ACP IDs. They apply to the next turn
 // even if the final text arrived before the current turn's response.
 fn active_control(input: const u8[:]) -> bool {
-    return input == "/queue" || input == "/context" || input == "/yolo" || input == "/auto" ||
+    return input == "/minimal" || input == "/queue" || input == "/context" || input == "/yolo" || input == "/auto" ||
         input == "/plan" || input == "/export" || starts_with(input, "/export ") ||
         starts_with(input, "/model ") || starts_with(input, "/m ") || starts_with(input, "/effort ") ||
         starts_with(input, "/btw ");
@@ -1039,7 +1041,7 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
         if input == "/marketplace" { return begin_operation(chat, client, .Marketplace); }
         if input == "/hooks" { return begin_operation(chat, client, .Hooks); }
         if input == "/context" {
-            if !acpclient::request_context(client) {
+            if !client.paired || !acpclient::request_context(client) {
                 if client.error.len > 0 { return false; }
                 chat.note = "Context usage needs a paired interactive session";
                 return true;
@@ -1059,10 +1061,10 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.help_scroll = 0;
             return true;
         }
-        if input == "/minimal" { chat.mode = .Minimal; return true; }
+        if input == "/minimal" { chat.mode = .Minimal; chat.note = "Switched to minimal mode"; return true; }
         if input == "/session-info" {
             open_usage(chat, client, 2);
-            if client.paired && client.aster && client.interactive && chat.mode != .Minimal {
+            if client.aster && client.interactive && chat.mode != .Minimal {
                 return acpclient::request_context(client);
             }
             return true;
@@ -1710,7 +1712,9 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
         chat.choice = -1;
         chat.scroll = 0;
         chat.permission = str("Permission requested: ", client.permission_title[..], "\n\n");
-        value::write(chat.permission, json::member(json::member(params, "toolCall"), "rawInput"));
+        let tool = json::member(params, "toolCall");
+        if value::text(tool, "kind") == "execute" { chat.permission.append("Allow Execute?\n"); }
+        value::write(chat.permission, json::member(tool, "rawInput"));
     } else if status == 2 || status == 6 || status == acpclient::PROMPT_FAILED {
         close_form(chat.form);
         chat.request_id.clear();
@@ -1959,6 +1963,11 @@ fn turn_failure(error: json::Node?) -> const u8[:] {
     if starts_with(code, "run.tool_refusal_cycle:") || kind == "run.tool_refusal_cycle" {
         return "任务暂时无法继续\n工具未能执行。请检查访问权限或补充所需信息，再换一种方法继续。";
     }
+    if acpclient::goal_timeout(error) {
+        let saved, _ = json::as_bool(json::member(json::member(detail, "recovery"), "goalSaved"));
+        if saved { return "Goal planning timed out. The goal is saved. Run /goal resume to retry."; }
+        return "Goal planning timed out before saving the goal. Retry your /goal command.";
+    }
     if kind == "completion_gate" { return "Turn failed: workspace changes remain unverified."; }
     if kind == "prior_verification_pending" { return "Previous workspace changes still await verification"; }
     if kind == "provider_request_rejected" { return "Request failed: the model provider rejected the request."; }
@@ -2133,6 +2142,7 @@ fn filter_rows(chat: Chat&) {
 }
 
 fn handle_paste(chat: Chat&, draft: Editor&, text: const u8[:]) {
+    chat.quit_pending = false;
     chat.picker = PickerState { .. };
     chat.banner.clear();
     chat.note.clear();
@@ -2280,6 +2290,8 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
     let code = key.code;
     let ctrl = (key.modifiers & ktui::CONTROL) != 0;
     let pressed = key.kind == ktui::KeyEventKind.Press;
+    let quitting = chat.quit_pending;
+    if pressed { chat.quit_pending = false; }
     chat.note.clear();
     chat.banner.clear();
     if chat.form.fields.len > 0 {
@@ -2542,10 +2554,18 @@ fn handle_key(chat: Chat&, client: acpclient::Client&, draft: Editor&, key: ktui
             chat.stopping = true;
             return acpclient::cancel(client);
         }
+        if chat.mode == .Minimal && code.is_char('c') && !quitting {
+            chat.quit_pending = true;
+            chat.note = "Press Ctrl+C again to quit";
+            return true;
+        }
         chat.done = true;
     } else if code == ktui::KeyCode.PageUp { chat.scroll += 10; }
     else if code == ktui::KeyCode.PageDown { chat.scroll = max(0, chat.scroll - 10); }
     else if chat.request_id.len > 0 {
+        if pressed && key.modifiers == ktui::CONTROL && code.is_char('o') && client.aster {
+            return mode_switch(chat, client, if client.mode[..] == "yolo" { "default" } else { "yolo" });
+        }
         let number = permission_number(key, client.options.len);
         let index = if number >= 0 { number } else { chat.choice };
         if code == ktui::KeyCode.Up || (key.modifiers == 0 && code.is_char('k')) {
@@ -2689,7 +2709,8 @@ fn render_chat(frame: ktui::Frame&, chat: Chat&, client: const acpclient::Client
         let first = max(0, chat.choice + 1 - lines);
         frame.render_widget(ktui::paragraph(options).with_scroll(0, first), ktui::rect(0, bottom - lines - 1, w, lines));
         let hint = str("1/", min(9, client.options.len), ":select   ",
-            if client.options.len > 1 { "Tab:next option   " } else { "" }, "↑↓ choose   Enter confirm   Esc dismiss");
+            if client.options.len > 1 { "Tab:next option   " } else { "" }, "↑↓ choose   Enter confirm   Esc dismiss",
+            if !client.aster { "" } else if client.mode[..] == "yolo" { "   Ctrl+o:Normal next turn" } else { "   Ctrl+o:YOLO next turn" });
         frame.render_widget(hint[..], ktui::rect(0, bottom - 1, w, 1));
         return;
     }

@@ -560,7 +560,7 @@ fn request_sessions(client: Client&, work: const u8[:], query: const u8[:]) -> b
 }
 
 fn request_context(client: Client&) -> bool {
-    if !client.paired || !client.interactive || !client.aster || client.session.len == 0 { return false; }
+    if !client.interactive || !client.aster || client.session.len == 0 { return false; }
     if client.context_request != 0 { return true; }
     let id = max(client.request, client.last_control) + 1;
     if !send(client, str("{\"jsonrpc\":\"2.0\",\"id\":", id,
@@ -856,6 +856,13 @@ fn parse_options(options: Option[>..]&, choices: json::Node?) -> bool {
 
 // A failed listing does not invalidate the session. Only the paired server's
 // known storage failures are recoverable, never an arbitrary request error.
+fn goal_timeout(error: json::Node?) -> bool {
+    let detail = json::member(error, "data");
+    let _, valid = json::as_bool(json::member(json::member(detail, "recovery"), "goalSaved"));
+    return valid && value::number(error, "code") == -32602 &&
+        value::text(detail, "error_kind") == "goal_planning_timeout" && value::text(detail, "code") == "goal.planning_timeout";
+}
+
 fn memory_list_failure(error: json::Node?) -> bool {
     if !value::fields(error, " code message data ") || value::number(error, "code") != -32602 ||
        value::text(error, "message") != "Invalid params" { return false; }
@@ -1042,7 +1049,7 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
     if client.context_request != 0 && id == client.context_request {
         client.context_request = 0;
         let info = json::member(result, "result");
-        if !client.paired || !client.aster || !client.interactive || client.session.len == 0 || (result && error) ||
+        if !client.aster || !client.interactive || client.session.len == 0 || (result && error) ||
             (!error && (!value::is_object(info) || value::text(info, "sessionId") != client.session[..])) {
             fail(client, "Unexpected context response");
             return -1;
@@ -1117,7 +1124,7 @@ fn dispatch(client: Client&, line: const u8[:]) -> i32 {
         // Do not forward an arbitrary server message or an untrusted diagnostic.
         if !listing && client.kind == .Prompt && client.interactive && client.aster && client.session.len > 0 &&
            client.permission_id.len == 0 && client.interject_request == 0 && client.superseded == 0 &&
-           (client.error_code == -32603 || client.error_code == -32041) &&
+           (client.error_code == -32603 || client.error_code == -32041 || goal_timeout(error)) &&
            value::fields(packet, " jsonrpc id error ") && value::text(error, "message").len > 0 {
             client.active = false;
             return PROMPT_FAILED;
