@@ -7,6 +7,7 @@ import aster_core.session_catalog;
 import aster_core.store;
 import aster_core.config;
 import aster_core.value;
+import uuid;
 
 fn epoch_ms(item: json::Node?, key: const u8[:]) -> i64 {
     let raw = value::text(item, key);
@@ -131,4 +132,59 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
     }
     out.append("]}");
     return true;
+}
+
+fn content_text(payload: const u8[:], out: u8[>..]&) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, issue = json::parse(payload, nodes, decoded);
+    if issue.len != 0 { return false; }
+    let params = json::member(root, "params");
+    let content = json::member(params, "content");
+    guard content else { return false; }
+    if !value::is_array(content) { return false; }
+    json::each(content) { part =>
+        if value::text(part, "type") == "text" { out.append(value::text(part, "text")); }
+    }
+    return out.len > 0 && out.len <= 1048576;
+}
+
+fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+    var text: u8[>..] = [];
+    if !content_text(payload, text) { return false; }
+    var id: u8[>..] = [];
+    uuid::format(uuid::v4(), id);
+    let key = str("m-1");
+    let facts = str("{\"seq\":1,\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
+        ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
+    let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
+    var dir: u8[>..] = [];
+    if !store::create(state, cwd, id, "k", dir, "interactive", facts, history) { return false; }
+    let thread_id = str("aster:", id[..]);
+    var items: u8[>..] = [];
+    if !thread_items(id, cwd, state, items) { return false; }
+    var summary: u8[>..] = [];
+    format(summary, "{\"id\":", value::quoted(thread_id)[..], ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(id)[..],
+        ",\"title\":\"\",\"preview\":", value::quoted(text)[..], ",\"cwd\":", value::quoted(cwd)[..],
+        ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
+        "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":false,\"pinned\":false,\"internal\":false,\"unseenFailureId\":null}");
+    format(out, "{\"thread\":", summary[..], ",\"items\":", items[..], "}");
+    return true;
+}
+
+fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
+    var text: u8[>..] = [];
+    if !content_text(payload, text) { return false; }
+    var dir: u8[>..] = [];
+    if !store::locate(state, cwd, native, dir) || dir.len == 0 { return false; }
+    var raw: u8[>..] = [];
+    let file = config::join_path(dir, str(native, ".jsonl"));
+    if !store::read_bounded(file, store::MAX_HISTORY - 4096, raw) { return false; }
+    var count: i64 = 0;
+    for line in split(raw, '\n') { if line.len > 0 { count++; } }
+    let seq = count + 1;
+    let key = str("m-", seq);
+    let fact = str("{\"seq\":", seq, ",\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
+        ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
+    return append_file(file, fact) && sync_file(file);
 }

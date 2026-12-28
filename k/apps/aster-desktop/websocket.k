@@ -237,6 +237,19 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
             ",\"items\":", items[..], ",\"seq\":0,\"options\":[],\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
     }
     if method == "threads.close" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
+    if method == "threads.start" {
+        var result: u8[>..] = [];
+        if !desktopdata::thread_start(payload, workspace, state, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to create K session\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "threads.send" {
+        if !desktopdata::thread_send(native_thread_id(field(payload, "threadId")), payload, workspace, state) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to persist K message\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+    }
     if method == "threads.items" {
         var items: u8[>..] = [];
         if !desktopdata::thread_items(native_thread_id(field(payload, "threadId")), workspace, state, items) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
