@@ -260,6 +260,62 @@ fn workspace_save(payload: const u8[:], workspace: const u8[:]) -> bool {
     return store::write_private(resolved, text) && sync_file(resolved);
 }
 
+fn fs_find_walk(root: const u8[:], directory: const u8[:], needle: const u8[:], depth: i64, limit: i64,
+                paths: u8[>..]&, directories: u8[>..]&, count: i64&, first_path: bool&, first_directory: bool&) {
+    if depth > 12 || count >= limit { return; }
+    {
+        var rows: dirscan::Entry[>..] = [];
+        if !dirscan::read(directory, rows) { return; }
+        for row in rows {
+            if count >= limit { break; }
+            if row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
+            let full = config::join_path(directory, row.name);
+            var relative: u8[>..] = [];
+            if !path::relative(root, full, relative) { continue; }
+            var lowered = str(relative[..]);
+            to_lower(lowered[..]);
+            if find(lowered[..], needle) >= 0 {
+                if row.kind == 2 {
+                    if !first_directory { directories.push(','); }
+                    first_directory = false;
+                    directories.append(value::quoted(relative)[..]);
+                } else {
+                    if !first_path { paths.push(','); }
+                    first_path = false;
+                    paths.append(value::quoted(relative)[..]);
+                }
+                count++;
+            }
+        }
+    }
+}
+
+fn fs_find(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+    let requested = field(payload, "cwd");
+    let query = field(payload, "query");
+    let base = if requested.len > 0 { requested } else { workspace };
+    if query.len == 0 || query.len > 256 { return false; }
+    var root: u8[>..] = [];
+    if !realpath(base, root) || stat_kind(root, false) != 2 { return false; }
+    var needle = str(query); to_lower(needle[..]);
+    var paths: u8[>..] = [];
+    var directories: u8[>..] = [];
+    var count: i64 = 0;
+    var first_path = true;
+    var first_directory = true;
+    fs_find_walk(root, root, needle, 0, 100, paths, directories, count, first_path, first_directory);
+    var top: dirscan::Entry[>..] = [];
+    if dirscan::read(root, top) {
+        for row in top {
+            if count >= 100 { break; }
+            if row.kind != 2 || row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
+            fs_find_walk(root, config::join_path(root, row.name), needle, 1, 100, paths, directories, count, first_path, first_directory);
+        }
+    }
+    format(out, "{\"paths\":[", paths[..], "],\"directories\":[", directories[..], "]}");
+    return true;
+}
+
 fn thread_summary(thread_id: const u8[:], workspace: const u8[:], state: const u8[:], out: u8[>..]&) {
     var dir: u8[>..] = [];
     var archived = false;
@@ -431,6 +487,13 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
             return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"conflict\",\"message\":\"Workspace file changed or is unavailable\"}}"));
         }
         return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+    }
+    if method == "fs.find" {
+        var result: u8[>..] = [];
+        if !fs_find(payload, workspace, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"File search unavailable\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
     }
     if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {
         return send(socket, str("{\"id\":", id, ",\"result\":{\"available\":false,\"publicKey\":null,\"subscribed\":false}}"));

@@ -177,6 +177,11 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         if "error" in reply or save_path.read_text(encoding="utf-8") != "K save updated\n":
             raise RuntimeError(f"unexpected workspace.saveFile response: {reply}")
         save_path.unlink()
+        request = b'{"id":12,"method":"fs.find","params":{"cwd":"' + str(ROOT).encode() + b'","query":"AGENTS.md","limit":30}}'
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        if not any(path.endswith("AGENTS.md") for path in reply.get("result", {}).get("paths", [])):
+            raise RuntimeError(f"unexpected fs.find response: {reply}")
         request = json.dumps({"id": 11, "method": "threads.start", "params": {
             "agentId": "aster", "cwd": str(ROOT), "content": [{"type": "text", "text": "K desktop persistence smoke"}], "options": {},
         }}, separators=(",", ":")).encode()
