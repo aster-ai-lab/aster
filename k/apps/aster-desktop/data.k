@@ -350,6 +350,12 @@ fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer:
         if binary.len == 0 { return false; }
     }
     let argv = str(binary[..], "\0--cwd\0", cwd, "\0--always-approve\0\0");
+    var environment: u8[>..] = [];
+    for key in ["ASTER_CONFIG", "ASTER_HOME", "ASTER_STATE_HOME", "ASTER_DEFAULT_MODEL", "ASTER_PERMISSION_ASK_TIMEOUT_SECS",
+        "ASTER_DISABLE_GROK_ACCOUNT", "ASTER_DISABLE_CURSOR_ACCOUNT", "ASTER_DISABLE_CODEX_ACCOUNT", "ASTER_DISABLE_QUARK_ACCOUNT"] {
+        var value: u8[>..] = [];
+        if env(key, value) && !contains(value[..], 0) { format(environment, key, "=", value[..], "\0"); }
+    }
     let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n";
     var active: u8[>..] = [];
     active.append(session);
@@ -359,7 +365,7 @@ fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer:
             ",\"mcpServers\":[]}}\n");
         var created_out: u8[>..] = [];
         var created_err: u8[>..] = [];
-        if process::run(argv, cwd, str(init, create[..]), 120000, 16777216, sync::cancel_token_none(), created_out, created_err) != 0 { return false; }
+        if process::run(argv, cwd, str(init, create[..]), 120000, 16777216, sync::cancel_token_none(), created_out, created_err, -1, "", environment[..]) != 0 { return false; }
         for line in split(created_out, '\n') {
             if find(line, "\"id\":2") < 0 { continue; }
             var nodes: json::Node[>..] = [];
@@ -378,7 +384,7 @@ fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer:
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
     let code = process::run(argv, cwd, str(init, load[..], prompt[..]), 3600000, 67108864,
-        sync::cancel_token_none(), stdout, stderr);
+        sync::cancel_token_none(), stdout, stderr, -1, "", environment[..]);
     if code != 0 { return false; }
     for line in split(stdout, '\n') {
         if line.len == 0 { continue; }
