@@ -685,6 +685,13 @@ impl OriginalExecutionContext {
         state.release.tools_cleaned = true;
         Ok(())
     }
+    /// Only the guardian decides release. A cleaned worker can safely wait
+    /// for that decision because its model and committer already settled.
+    pub(in crate::agent_api) fn worker_cleanup_complete(&self) -> bool {
+        self.worker_state()
+            .is_ok_and(|state| state.release.tools_cleaned)
+    }
+
     pub(super) fn qualify_release(
         &self,
         actual_id: tokio::task::Id,

@@ -82,9 +82,15 @@ pub(super) enum OwnedReady {
     Replayed(crate::run::RunSnapshot),
 }
 
+pub(super) struct BlockingFailure {
+    pub(super) error: CodeError,
+    pub(super) cleanup_complete: bool,
+}
+
 pub(super) struct OwnedObservation {
     pub(super) ready: tokio::sync::oneshot::Receiver<Result<OwnedReady>>,
-    pub(super) result: tokio::sync::oneshot::Receiver<Result<AgentResult>>,
+    pub(super) result:
+        tokio::sync::oneshot::Receiver<std::result::Result<AgentResult, BlockingFailure>>,
     pub(super) events: mpsc::Receiver<AgentEvent>,
     pub(super) guardian: JoinHandle<()>,
     pub(super) disposition: tokio::sync::oneshot::Receiver<run_admission::OwnerDisposition>,
@@ -190,7 +196,14 @@ pub(super) async fn observe_owned_blocking(observation: OwnedObservation) -> Res
     let outcome = result
         .await
         .map_err(|_| CodeError::Session("original worker ended without result".into()))?;
-    if outcome.is_ok() && !cancellation.is_cancelled() {
+    // A rejected completion gate can finish cleanup just like a successful
+    // turn. Its caller must not observe the old lease on the next goal tick.
+    if !cancellation.is_cancelled()
+        && outcome
+            .as_ref()
+            .err()
+            .is_none_or(|failure| failure.cleanup_complete)
+    {
         // A normal completed call observes actual retirement before a following
         // send. RetainedUnproved is delivered before the guardian parks: never
         // await that permanently retained proxy or turn it into release proof.
@@ -231,7 +244,7 @@ pub(super) async fn observe_owned_blocking(observation: OwnedObservation) -> Res
         }
     }
     cancel.0 = None;
-    outcome
+    outcome.map_err(|failure| failure.error)
 }
 
 pub(super) async fn observe_owned_stream(observation: OwnedObservation) -> Result<AgentRunStream> {
