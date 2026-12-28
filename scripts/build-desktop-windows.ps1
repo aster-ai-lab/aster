@@ -6,8 +6,11 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     python scripts/build-desktop-acp.py win32-x64
     if ($LASTEXITCODE) { throw 'ACP build failed' }
+    python scripts/build-desktop-host.py win32-x64
+    if ($LASTEXITCODE) { throw 'K Desktop Host build failed' }
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     $acp = (Resolve-Path 'target\desktop-acp\win32-x64\aster-acp.exe').Path
+    $kHost = (Resolve-Path 'target\desktop-host\win32-x64\aster-desktop-host.exe').Path
     $identity = & $acp --build-id
     if ($LASTEXITCODE -or $identity -cnotmatch '^aster-cli-pair-v1:[a-f0-9]{40}:x86_64-pc-windows-msvc$') {
         throw 'Missing ACP build identity'
@@ -21,9 +24,11 @@ try {
         $previous = $env:TOWORK_ACP
         try {
             $env:TOWORK_ACP = $acp
+            $env:TOWORK_K_HOST = $kHost
             & ./apps/work/scripts/build-windows.ps1
         } finally {
             $env:TOWORK_ACP = $previous
+            $env:TOWORK_K_HOST = $null
         }
         return
     }
@@ -36,7 +41,7 @@ try {
     $desktopTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'apps/desktop/target' }
     $config = Join-Path ([IO.Path]::GetTempPath()) ('aster-' + [guid]::NewGuid().ToString() + '.json')
     try {
-        $overrides = @{ bundle = @{ resources = @{ $acp = 'aster-acp.exe'; $engine = 'asterdive.exe' } } }
+        $overrides = @{ bundle = @{ resources = @{ $acp = 'aster-acp.exe'; $kHost = 'aster-desktop-host.exe'; $engine = 'asterdive.exe' } } }
         [IO.File]::WriteAllText($config, ($overrides | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
         Set-Location apps/desktop/apps/desktop
         pnpm.cmd dlx '@tauri-apps/cli@2.12.6' build --ci --bundles nsis --config $config -- --locked
