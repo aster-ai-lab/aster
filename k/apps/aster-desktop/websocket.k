@@ -118,8 +118,60 @@ fn builtin_agents(product: const u8[:], out: u8[>..]&) {
     out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":\"aster-acp\",\"version\":null,\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":false,\"delete\":false,\"archive\":false,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
 }
 
-fn default_settings(out: u8[>..]&) {
-    out.append("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":30,\"closeToTray\":true,\"confirmationTimeoutSecs\":1800,\"port\":0,\"remoteResume\":false,\"externalEditor\":null,\"notificationsEnabled\":true,\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":null,\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":null,\"endpointModel\":null,\"cleanupUrl\":null,\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":false}");
+fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&, voice_model: u8[>..]&) {
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let request, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { continue; }
+        let patch = json::member(json::member(request, "params"), "patch");
+        if !patch { continue; }
+        if json::member(patch, "idleReleaseMinutes") { idle = value::number(patch, "idleReleaseMinutes", idle); }
+        if json::member(patch, "closeToTray") { close = value::flag(patch, "closeToTray"); }
+        if json::member(patch, "confirmationTimeoutSecs") { timeout = value::number(patch, "confirmationTimeoutSecs", timeout); }
+        if json::member(patch, "port") { port = value::number(patch, "port", port); }
+        if json::member(patch, "remoteResume") { resume = value::flag(patch, "remoteResume"); }
+        if json::member(patch, "externalEditor") { editor.clear(); editor.append(value::text(patch, "externalEditor")); }
+        if json::member(patch, "notificationsEnabled") { notifications = value::flag(patch, "notificationsEnabled"); }
+        if json::member(patch, "autoTitle") { auto_title = value::flag(patch, "autoTitle"); }
+        let voice = json::member(patch, "voice");
+        if voice && json::member(voice, "modelId") { voice_model.clear(); voice_model.append(value::text(voice, "modelId")); }
+    }
+}
+
+fn default_settings(state: const u8[:], out: u8[>..]&) {
+    var idle: i64 = 30;
+    var close = true;
+    var timeout: i64 = 1800;
+    var port: i64 = 0;
+    var resume = false;
+    var editor: u8[>..] = [];
+    var notifications = true;
+    var auto_title = false;
+    var voice_model: u8[>..] = [];
+    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
+    let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
+    let model_json: u8[>..] = if voice_model.len > 0 { value::quoted(voice_model)[..] } else { str("null") };
+    out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
+        ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
+        ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
+        ",\"notificationsEnabled\":", notifications,
+        ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":", model_json[..],
+        ",\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":null,\"endpointModel\":null,\"cleanupUrl\":null,\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":", auto_title, "}"));
+}
+
+fn update_settings(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let request, issue = json::parse(payload, nodes, decoded);
+    if issue.len != 0 || !json::member(json::member(request, "params"), "patch") { return false; }
+    let file = config::join_path(state, "desktop-settings.jsonl");
+    if !append_file(file, str(payload, "\n")) || !sync_file(file) { return false; }
+    default_settings(state, out);
+    return true;
 }
 
 fn remote_status(out: u8[>..]&) {
@@ -306,9 +358,16 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         return send(socket, str("{\"id\":", id, ",\"result\":{\"projects\":[{\"path\":", value::quoted(workspace)[..],
             ",\"name\":", value::quoted(path::base(workspace))[..], ",\"exists\":true,\"pinned\":false,\"hidden\":false,\"added\":false,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}]}}"));
     }
-    if method == "settings.get" || method == "settings.update" {
+    if method == "settings.get" {
         var result: u8[>..] = [];
-        default_settings(result);
+        default_settings(state, result);
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "settings.update" {
+        var result: u8[>..] = [];
+        if !update_settings(payload, state, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Invalid K settings patch\"}}"));
+        }
         return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
     }
     if method == "prefs.get" { return send(socket, str("{\"id\":", id, ",\"result\":{\"prefs\":{}}}")); }

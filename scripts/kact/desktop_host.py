@@ -222,6 +222,18 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         reply = json.loads(read_frame_body(connection, connection.recv(2)))
         if reply.get("result", {}).get("items") != []:
             raise RuntimeError(f"deleted thread still has items: {reply}")
+        request = json.dumps({"id": 20, "method": "settings.update", "params": {"patch": {"idleReleaseMinutes": 7, "closeToTray": False, "voice": {"modelId": "k-smoke"}}}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        settings = reply.get("result", {})
+        if settings.get("idleReleaseMinutes") != 7 or settings.get("closeToTray") is not False or settings.get("voice", {}).get("modelId") != "k-smoke":
+            raise RuntimeError(f"unexpected settings.update response: {reply}")
+        request = b'{"id":21,"method":"settings.get","params":{}}'
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        settings = reply.get("result", {})
+        if settings.get("idleReleaseMinutes") != 7 or settings.get("voice", {}).get("modelId") != "k-smoke":
+            raise RuntimeError(f"settings did not persist: {reply}")
 
 
 def masked_frame(payload: bytes, mask: bytes) -> bytes:
