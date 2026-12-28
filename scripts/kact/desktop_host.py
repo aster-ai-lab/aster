@@ -138,8 +138,11 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             (3, "agents.list", '"agents"'),
             (4, "projects.list", '"projects"'),
             (5, "settings.get", '"idleReleaseMinutes"'),
+            (6, "fs.list", '"entries"'),
+            (7, "workspace.readFile", '"kind":"text"'),
         ):
-            payload = f'{{"id":{request_id},"method":"{method}","params":{{}}}}'.encode()
+            params = "{}" if method != "workspace.readFile" else '{"path":"k/apps/aster-desktop/main.k"}'
+            payload = f'{{"id":{request_id},"method":"{method}","params":{params}}}'.encode()
             masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
             connection.sendall(bytes((0x81, 0x80 | len(payload))) + mask + masked)
             frame = connection.recv(2)

@@ -6,6 +6,8 @@ import net.ws;
 import path;
 import text.unicode;
 import url;
+import aster_os;
+import aster_core.store_files;
 import aster_core.value;
 import .data;
 
@@ -132,6 +134,53 @@ fn storage_status(state: const u8[:], out: u8[>..]&) {
     out.append(str("{\"data\":", folder[..], ",\"quickChats\":", folder[..], ",\"earlierQuickChats\":[],\"voice\":", folder[..], ",\"dataParts\":[]}"));
 }
 
+fn fs_list(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+    let requested = field(payload, "path");
+    let source = if requested.len > 0 { requested } else { workspace };
+    var resolved: u8[>..] = [];
+    if !realpath(source, resolved) || stat_kind(resolved, false) != 2 { return false; }
+    var rows: dirscan::Entry[>..] = [];
+    if !dirscan::read(resolved, rows) || rows.len > 10000 { return false; }
+    sort(rows[..]) { a, b => a.kind == 2 || (a.kind == b.kind && compare(a.name[..], b.name[..]) < 0) }
+    out.append("{\"path\":"); out.append(value::quoted(resolved)[..]);
+    let parent = path::dir(resolved);
+    if parent.len == 0 || parent[..] == resolved[..] { out.append(",\"parent\":null"); }
+    else { out.append(",\"parent\":"); out.append(value::quoted(parent)[..]); }
+    out.append(",\"entries\":[");
+    var first = true;
+    for row in rows {
+        if !first { out.push(','); }
+        first = false;
+        let full = config::join_path(resolved, row.name);
+        format(out, "{\"name\":", value::quoted(row.name)[..], ",\"path\":",
+            value::quoted(full)[..], ",\"isDir\":", if row.kind == 2 { "true" } else { "false" }, "}");
+    }
+    out.append("]}");
+    return true;
+}
+
+fn workspace_file(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+    let requested = field(payload, "path");
+    if requested.len == 0 || requested.len > 4096 || contains(requested, 0) { return false; }
+    let cwd = field(payload, "cwd");
+    let base = if cwd.len > 0 { cwd } else { workspace };
+    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
+    var resolved: u8[>..] = [];
+    if !realpath(candidate, resolved) { return false; }
+    if stat_kind(resolved, false) == 2 {
+        out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
+            ",\"sizeBytes\":0,\"content\":{\"kind\":\"directory\"}}"));
+        return true;
+    }
+    if stat_kind(resolved, false) != 1 || stat_size(resolved, false) > 262144 { return false; }
+    var text: u8[>..] = [];
+    if !store::read_bounded(resolved, 262144, text) || !unicode::valid_utf8(text) { return false; }
+    out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
+        ",\"sizeBytes\":", stat_size(resolved, false), ",\"content\":{\"kind\":\"text\",\"text\":",
+        value::quoted(text)[..], ",\"language\":null,\"truncated\":false}}"));
+    return true;
+}
+
 fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:], authenticated: bool&, hello: bool&) -> bool {
     let id = field(payload, "id");
     let method = field(payload, "method");
@@ -196,6 +245,20 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     if method == "storage.status" {
         var result: u8[>..] = [];
         storage_status(state, result);
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "fs.list" {
+        var result: u8[>..] = [];
+        if !fs_list(payload, workspace, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Directory unavailable\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "workspace.readFile" {
+        var result: u8[>..] = [];
+        if !workspace_file(payload, workspace, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"File unavailable\"}}"));
+        }
         return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
     }
     if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {
