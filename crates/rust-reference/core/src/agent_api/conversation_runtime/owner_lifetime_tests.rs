@@ -407,3 +407,49 @@ async fn detached_observer_drains_actual_events_before_waiting_for_the_original_
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn blocking_failure_waits_for_retirement_only_after_completed_cleanup() {
+    for cleanup_complete in [false, true] {
+        let (ready_tx, ready) = tokio::sync::oneshot::channel();
+        let (result_tx, result) = tokio::sync::oneshot::channel();
+        let (disposition_tx, disposition) = tokio::sync::oneshot::channel();
+        let (release, retired) = tokio::sync::oneshot::channel();
+        let guardian = tokio::spawn(async move {
+            let _ = retired.await;
+        });
+        let observation = OwnedObservation {
+            ready,
+            result,
+            events: mpsc::channel(1).1,
+            guardian,
+            disposition,
+            cancellation: tokio_util::sync::CancellationToken::new(),
+        };
+        assert!(ready_tx.send(Ok(OwnedReady::Command)).is_ok());
+        let error = CodeError::Session("completion gate refused".into());
+        assert!(result_tx
+            .send(Err(BlockingFailure {
+                error,
+                cleanup_complete
+            }))
+            .is_ok());
+        let observer = observe_owned_blocking(observation);
+        tokio::pin!(observer);
+        if !cleanup_complete {
+            assert!(
+                matches!(futures::poll!(&mut observer), std::task::Poll::Ready(Err(CodeError::Session(message))) if message == "completion gate refused")
+            );
+            continue;
+        }
+        assert!(futures::poll!(&mut observer).is_pending());
+        disposition_tx
+            .send(run_admission::OwnerDisposition::Released)
+            .unwrap();
+        assert!(futures::poll!(&mut observer).is_pending());
+        release.send(()).unwrap();
+        assert!(
+            matches!(observer.await, Err(CodeError::Session(message)) if message == "completion gate refused")
+        );
+    }
+}

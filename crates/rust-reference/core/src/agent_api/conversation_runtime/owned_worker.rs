@@ -6,7 +6,7 @@ pub(super) async fn owned_conversation_worker(
     mode: run_admission::ExecutionMode,
     original: Arc<run_admission::OriginalExecutionContext>,
     ready: tokio::sync::oneshot::Sender<Result<OwnedReady>>,
-    result: tokio::sync::oneshot::Sender<Result<AgentResult>>,
+    result: tokio::sync::oneshot::Sender<std::result::Result<AgentResult, BlockingFailure>>,
     events: mpsc::Sender<AgentEvent>,
 ) {
     use run_admission::OriginalScopeKind as Scope;
@@ -394,7 +394,10 @@ pub(super) async fn owned_conversation_worker(
             if let Some(ready) = ready.take() {
                 let _ = ready.send(Err(error));
             } else {
-                let _ = result.send(Err(error));
+                let _ = result.send(Err(BlockingFailure {
+                    error,
+                    cleanup_complete: deadline_original.worker_cleanup_complete(),
+                }));
             }
         }
     }
