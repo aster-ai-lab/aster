@@ -28,7 +28,7 @@ fn has_token(value: const u8[:], expected: const u8[:]) -> bool {
     return false;
 }
 
-fn authorized(header: const u8[:], secret: const u8[:]) -> bool {
+fn header_authorized(header: const u8[:], secret: const u8[:], present: bool&) -> bool {
     if secret.len == 0 { return true; }
     for line in split(header, '\n') {
         let field, value, found = split_once(line, ':');
@@ -36,6 +36,7 @@ fn authorized(header: const u8[:], secret: const u8[:]) -> bool {
         var name = str(trim(field));
         to_lower(name[..]);
         if name[..] == "authorization" {
+            present = true;
             let token = trim(value);
             return starts_with(token, "Bearer ") && token[7..] == secret;
         }
@@ -43,7 +44,7 @@ fn authorized(header: const u8[:], secret: const u8[:]) -> bool {
     return false;
 }
 
-fn upgrade(socket: i64, header: const u8[:], secret: const u8[:]) -> bool {
+fn upgrade(socket: i64, header: const u8[:], secret: const u8[:], authenticated: bool&) -> bool {
     let request, _, found = split_once(header, '\n');
     if !found { return reject(socket, "400 Bad Request", ""); }
     let method, rest, first = split_once(trim(request), ' ');
@@ -69,7 +70,9 @@ fn upgrade(socket: i64, header: const u8[:], secret: const u8[:]) -> bool {
     if !connection || !websocket || !version_ok || key.len == 0 {
         return reject(socket, "400 Bad Request", "");
     }
-    if !authorized(header, secret) { return reject(socket, "401 Unauthorized", ""); }
+    var auth_header = false;
+    authenticated = header_authorized(header, secret, auth_header);
+    if secret.len > 0 && auth_header && !authenticated { return reject(socket, "401 Unauthorized", ""); }
     var accept: u8[>..] = [];
     ws::accept_key(key, accept);
     let answer = str("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ",
@@ -112,7 +115,7 @@ fn builtin_agents(product: const u8[:], out: u8[>..]&) {
     out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":\"aster-acp\",\"version\":null,\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":false,\"delete\":false,\"archive\":false,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
 }
 
-fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], hello: bool&) -> bool {
+fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:], authenticated: bool&, hello: bool&) -> bool {
     let id = field(payload, "id");
     let method = field(payload, "method");
     if id.len == 0 || method.len == 0 { return send(socket, "{\"id\":null,\"error\":{\"code\":\"invalid_request\",\"message\":\"Missing id or method\"}}"); }
@@ -129,6 +132,10 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         if field(payload, "protocolVersion") != "1" {
             return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Expected protocol version 1\"}}"));
         }
+        if secret.len > 0 && !authenticated && field(payload, "session") != secret {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"unauthorized\",\"message\":\"Valid session required\"}}"));
+        }
+        authenticated = true;
         hello = true;
         var platform: u8[>..] = [];
         host_os(platform);
@@ -161,7 +168,8 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
 
 fn run(socket: i64, header: const u8[:], secret: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:]) {
     defer net::close(socket);
-    if !upgrade(socket, header, secret) { return; }
+    var authenticated = false;
+    if !upgrade(socket, header, secret, authenticated) { return; }
     var raw: u8[>..] = [];
     var frame = ws::Frame { .. };
     var hello = false;
@@ -177,7 +185,7 @@ fn run(socket: i64, header: const u8[:], secret: const u8[:], workspace: const u
         if frame.opcode == ws::OP_CLOSE { return; }
         if frame.opcode == ws::OP_PING { continue; }
         if frame.opcode != ws::OP_TEXT || !unicode::valid_utf8(payload) { return; }
-        if !reply(socket, payload, workspace, state, product, hello) { return; }
+        if !reply(socket, payload, workspace, state, product, secret, authenticated, hello) { return; }
         if frame.consumed == raw.len { raw.clear(); }
         else { var rest = str(raw[frame.consumed..]); raw.clear(); raw.append(rest[..]); }
     }

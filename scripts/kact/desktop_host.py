@@ -101,7 +101,7 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             f"GET /api/ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
             "Upgrade: websocket\r\nConnection: Upgrade\r\n"
             "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-            f"Authorization: Bearer {token}\r\n\r\n"
+            "\r\n"
         ).encode())
         header = b""
         while b"\r\n\r\n" not in header:
@@ -116,7 +116,7 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         body = read_frame_body(connection, frame).decode()
         if '"code":"bad_request"' not in body:
             raise RuntimeError(f"unauthenticated RPC was accepted: {body}")
-        payload = b'{"id":1,"method":"app.hello","params":{"protocolVersion":1,"clientName":"k-host-smoke"}}'
+        payload = f'{{"id":1,"method":"app.hello","params":{{"protocolVersion":1,"clientName":"k-host-smoke","session":"{token}"}}}}'.encode()
         masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
         connection.sendall(bytes((0x81, 0x80 | len(payload))) + mask + masked)
         frame = connection.recv(2)
