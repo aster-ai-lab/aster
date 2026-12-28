@@ -181,6 +181,13 @@ fn workspace_file(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -
     return true;
 }
 
+fn thread_summary(thread_id: const u8[:], workspace: const u8[:], out: u8[>..]&) {
+    format(out, "{\"id\":", value::quoted(thread_id)[..], ",\"agentId\":\"aster\",\"nativeId\":",
+        value::quoted(thread_id)[..], ",\"title\":\"\",\"preview\":null,\"cwd\":", value::quoted(workspace)[..],
+        ",\"createdAt\":null,\"updatedAt\":0,\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
+        "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":false,\"pinned\":false,\"internal\":false,\"unseenFailureId\":null}");
+}
+
 fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:], authenticated: bool&, hello: bool&) -> bool {
     let id = field(payload, "id");
     let method = field(payload, "method");
@@ -216,6 +223,15 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         }
         return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"K session catalog unavailable\"}}"));
     }
+    if method == "threads.open" {
+        var summary: u8[>..] = [];
+        thread_summary(field(payload, "threadId"), workspace, summary);
+        return send(socket, str("{\"id\":", id, ",\"result\":{\"thread\":", summary[..],
+            ",\"items\":[],\"hasMore\":false,\"seq\":0,\"options\":[],\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
+    }
+    if method == "threads.close" { return send(socket, str("{\"id\":", id, ",\"result\":{}}")); }
+    if method == "threads.items" { return send(socket, str("{\"id\":", id, ",\"result\":{\"items\":[],\"hasMore\":false}}")); }
+    if method == "threads.turns" { return send(socket, str("{\"id\":", id, ",\"result\":{\"turns\":[]}}")); }
     if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[],\"nextCursor\":null}}")); }
     if method == "agents.list" || method == "agents.refresh" {
         var agents: u8[>..] = [];
