@@ -53,6 +53,8 @@ shell and GitHub Actions are outside this run.
   read-file tasks. Therefore `python-01` through `python-10` and
   `read_file-01` through `read_file-10` each passed both arms, for 40 successful
   paired rows in total.
+- Additional isolated KAct batches passed `javascript-01` through
+  `javascript-04` on both arms, adding eight successful paired rows.
 
 ## Changes exercised
 
@@ -77,4 +79,8 @@ shell and GitHub Actions are outside this run.
   excluded from K-pair evidence.
 - This does not claim native Tauri coverage, Windows runtime coverage, or green
   GitHub Actions.
+- At the time of this record, the latest GitHub Actions jobs remained queued
+  without a runner assignment, and the repository runner API reported zero
+  registered runners. This is retained as an infrastructure limitation rather
+  than treated as a product pass or failure.
 - This does not claim release eligibility or full pure-K product completion.
