@@ -412,7 +412,6 @@ fn chat_loop(chat: Chat&, client: acpclient::Client&, other: acpclient::Client&,
         if chat.mode != mode {
             if !terminal_close(screen, output) || !terminal_open(screen, output, chat.mode) { return false; }
             mode = chat.mode;
-            if mode == .Minimal && !commit_history(screen, "Switched to minimal mode") { return false; }
             chat.mouse_reporting = mode != .Minimal;
             chat.scroll = 0;
         }
@@ -1097,7 +1096,7 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             chat.help_scroll = 0;
             return true;
         }
-        if input == "/minimal" { chat.mode = .Minimal; return true; }
+        if input == "/minimal" { chat.mode = .Minimal; chat.note = "Switched to minimal mode"; return true; }
         if input == "/session-info" {
             open_usage(chat, client, 2);
             if client.aster && client.interactive && chat.mode != .Minimal {
