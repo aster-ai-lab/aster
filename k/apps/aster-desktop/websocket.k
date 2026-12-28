@@ -261,6 +261,20 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         if !desktopdata::thread_turns(thread_id, workspace, state, turns) { return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread unavailable\"}}")); }
         return send(socket, str("{\"id\":", id, ",\"result\":", turns[..], "}"));
     }
+    if method == "threads.find" {
+        var result: u8[>..] = [];
+        if !desktopdata::thread_find(native_thread_id(field(payload, "threadId")), workspace, state, payload, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Thread search unavailable\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "threads.raw" {
+        var result: u8[>..] = [];
+        if !desktopdata::thread_raw(native_thread_id(field(payload, "threadId")), workspace, state, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"not_found\",\"message\":\"Thread log unavailable\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
     if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[],\"nextCursor\":null}}")); }
     if method == "agents.list" || method == "agents.refresh" {
         var agents: u8[>..] = [];

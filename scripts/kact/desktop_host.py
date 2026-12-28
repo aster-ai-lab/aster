@@ -188,6 +188,18 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         items = reply.get("result", {}).get("items", [])
         if len(items) != 2 or items[-1].get("content", [{}])[0].get("text") != "second K message":
             raise RuntimeError(f"unexpected persisted items: {reply}")
+        request = json.dumps({"id": 14, "method": "threads.find", "params": {"threadId": thread["id"], "query": "second"}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        matches = reply.get("result", {}).get("matches", [])
+        if len(matches) != 1 or matches[0].get("count") != 1:
+            raise RuntimeError(f"unexpected thread search: {reply}")
+        request = json.dumps({"id": 15, "method": "threads.raw", "params": {"threadId": thread["id"], "limit": 2000}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        entries = reply.get("result", {}).get("entries", [])
+        if len(entries) != 2 or entries[-1].get("direction") != "sent":
+            raise RuntimeError(f"unexpected raw thread log: {reply}")
 
 
 def masked_frame(payload: bytes, mask: bytes) -> bytes:

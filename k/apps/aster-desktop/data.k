@@ -136,6 +136,76 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
     return true;
 }
 
+fn thread_find(native: const u8[:], cwd: const u8[:], state: const u8[:], payload: const u8[:], out: u8[>..]&) -> bool {
+    var dir: u8[>..] = [];
+    if !store::locate(state, cwd, native, dir) || dir.len == 0 { out.append("{\"matches\":[]}"); return true; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let request, issue = json::parse(payload, nodes, decoded);
+    if issue.len != 0 { return false; }
+    let params = json::member(request, "params");
+    guard params else { return false; }
+    let query_node = json::member(params, "query");
+    guard query_node else { return false; }
+    let query, valid_query = json::as_string(query_node);
+    if !valid_query || query.len == 0 || query.len > 4096 { out.append("{\"matches\":[]}"); return true; }
+    var needle = str(query); to_lower(needle[..]);
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) { return false; }
+    out.append("{\"matches\":[");
+    var first = true;
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var fact_nodes: json::Node[>..] = [];
+        var fact_decoded: u8[>..] = [];
+        let fact, fact_issue = json::parse(line, fact_nodes, fact_decoded);
+        if fact_issue.len != 0 { return false; }
+        let kind = value::text(fact, "type");
+        if kind != "user.message" && kind != "model.turn" { continue; }
+        let text = value::text(json::member(fact, "payload"), "text");
+        var lowered = str(text); to_lower(lowered[..]);
+        var count: i64 = 0;
+        var at = 0;
+        while at < lowered.len {
+            let found = find(lowered[at..], needle[..]);
+            if found < 0 { break; }
+            count++; at += found + needle.len;
+        }
+        if count == 0 { continue; }
+        if !first { out.push(','); }
+        first = false;
+        format(out, "{\"itemId\":", value::quoted(value::text(fact, "key"))[..],
+            ",\"ordinal\":", value::number(fact, "seq"), ",\"count\":", count, "}");
+    }
+    out.append("]}");
+    return true;
+}
+
+fn thread_raw(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+    var dir: u8[>..] = [];
+    if !store::locate(state, cwd, native, dir) || dir.len == 0 { out.append("{\"entries\":[]}"); return true; }
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(dir, str(native, ".jsonl")), store::MAX_HISTORY, raw) { return false; }
+    out.append("{\"entries\":[");
+    var first = true;
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var fact_nodes: json::Node[>..] = [];
+        var fact_decoded: u8[>..] = [];
+        let fact, issue = json::parse(line, fact_nodes, fact_decoded);
+        if issue.len != 0 { return false; }
+        let kind = value::text(fact, "type");
+        let direction = if kind == "user.message" { "sent" } else if kind == "model.turn" { "received" } else { "" };
+        if direction.len == 0 { continue; }
+        if !first { out.push(','); }
+        first = false;
+        format(out, "{\"ts\":0,\"direction\":", value::quoted(direction)[..],
+            ",\"text\":", value::quoted(value::text(json::member(fact, "payload"), "text"))[..], "}");
+    }
+    out.append("]}");
+    return true;
+}
+
 fn content_text(payload: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
