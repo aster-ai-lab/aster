@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import subprocess
@@ -19,7 +20,16 @@ BUILD_ID = "unpaired-k-desktop-development"
 def build(target: str) -> Path:
     if target != TARGET:
         raise SystemExit(f"K Desktop Host requires a native compiler target {TARGET}, got {target}")
-    compiler = install()
+    saved_stdout = os.dup(1)
+    quiet = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(quiet, 1)
+        with contextlib.redirect_stdout(sys.stderr):
+            compiler = install()
+    finally:
+        os.dup2(saved_stdout, 1)
+        os.close(saved_stdout)
+        os.close(quiet)
     suffix = ".exe" if target.startswith("win32") else ""
     output = ROOT / "target" / "desktop-host" / target / f"aster-desktop-host{suffix}"
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -29,6 +39,7 @@ def build(target: str) -> Path:
             [str(compiler), "build", str(ROOT / "k/apps/aster-desktop/main.k"), "-o", str(candidate), "--offline"],
             cwd=ROOT,
             check=True,
+            stdout=subprocess.DEVNULL,
         )
         probe = subprocess.check_output([str(candidate), "--build-id"], cwd=ROOT, text=True).strip()
         if probe != BUILD_ID:
