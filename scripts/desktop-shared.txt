@@ -72,13 +72,16 @@ crates/aster-agent-codex/src/catalog.rs
 crates/aster-agent-codex/src/live.rs
 crates/aster-core/k/desktop.k
 crates/aster-core/k/generate.py
+crates/aster-core/k/history.k
 crates/aster-core/k/session.k
 crates/aster-core/k/session.lock
 crates/aster-core/src/fork_tests.rs
 crates/aster-core/src/history/corpus.rs
 crates/aster-core/src/history/native.rs
+crates/aster-core/src/history/watch.rs
 crates/aster-core/src/market.rs
 crates/aster-core/src/market_tests.rs
+crates/aster-core/src/native.rs
 crates/aster-core/src/server/terminal.rs
 crates/aster-core/src/sessions/dispatch.rs
 crates/aster-core/src/sessions/fork.rs
