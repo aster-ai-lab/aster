@@ -118,6 +118,15 @@ fn builtin_agents(product: const u8[:], out: u8[>..]&) {
     out.append(",\"kind\":\"acp\",\"installed\":true,\"path\":\"aster-acp\",\"version\":null,\"auth\":{\"state\":\"ok\",\"methods\":[],\"account\":null},\"capabilities\":{\"imageInput\":true,\"midTurnInput\":false,\"resume\":true,\"listSessions\":true,\"fork\":{\"whole\":true,\"atTurn\":true},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false},\"sideQuestion\":false,\"mentionTargets\":false,\"sessionManagement\":{\"rename\":false,\"delete\":false,\"archive\":false,\"autoTitle\":false}},\"error\":null,\"rateLimits\":[],\"rateLimitsUpdatedAt\":null}]}" );
 }
 
+fn builtin_agent_options(out: u8[>..]&) {
+    out.append("{\"options\":[");
+    out.append("{\"id\":\"model\",\"name\":\"Model\",\"description\":null,\"category\":\"model\",\"currentValue\":\"kimi-03/k3.2-flash\",\"choices\":[");
+    out.append("{\"value\":\"kimi-03/k3.2-flash\",\"name\":\"k3.2-flash\",\"description\":null,\"group\":\"kimi-03\",\"danger\":false}");
+    out.append("]},{\"id\":\"mode\",\"name\":\"Permission mode\",\"description\":null,\"category\":\"mode\",\"currentValue\":\"default\",\"choices\":[");
+    out.append("{\"value\":\"default\",\"name\":\"Normal\",\"description\":null,\"group\":null,\"danger\":false},{\"value\":\"yolo\",\"name\":\"YOLO\",\"description\":\"Run local commands on the host without approval prompts\",\"group\":null,\"danger\":true}");
+    out.append("]}],\"commands\":[],\"needsSession\":false}");
+}
+
 fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&, voice_model: u8[>..]&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
@@ -435,6 +444,11 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         var agents: u8[>..] = [];
         builtin_agents(product, agents);
         return send(socket, str("{\"id\":", id, ",\"result\":", agents[..], "}"));
+    }
+    if method == "agents.options" {
+        var options: u8[>..] = [];
+        builtin_agent_options(options);
+        return send(socket, str("{\"id\":", id, ",\"result\":", options[..], "}"));
     }
     if method == "projects.list" {
         return send(socket, str("{\"id\":", id, ",\"result\":{\"projects\":[{\"path\":", value::quoted(workspace)[..],

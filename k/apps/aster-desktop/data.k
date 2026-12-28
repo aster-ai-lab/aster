@@ -290,17 +290,13 @@ fn thread_start(payload: const u8[:], cwd: const u8[:], state: const u8[:], out:
     let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
     var dir: u8[>..] = [];
     if !store::create(state, cwd, id, "k", dir, "interactive", facts, history) { return false; }
-    var acp_binary: u8[>..] = [];
-    let default_state = config::join_path(cwd, ".aster");
-    if state[..] == default_state[..] && env("ASTER_ACP_AGENT_BIN", acp_binary) {
-        var answer: u8[>..] = [];
-        if acp_answer(cwd, id, text, answer, true) && answer.len > 0 {
-            var model_dir: u8[>..] = [];
-            if !store::locate(state, cwd, id, model_dir) { return false; }
-            let model_file = config::join_path(model_dir, str(id, ".jsonl"));
-            let model_fact = str("{\"seq\":2,\"type\":\"model.turn\",\"key\":\"model-2\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(answer)[..], "}}\n");
-            if !append_file(model_file, model_fact) || !sync_file(model_file) { return false; }
-        }
+    var answer: u8[>..] = [];
+    if acp_answer(cwd, id, text, answer, true) && answer.len > 0 {
+        var model_dir: u8[>..] = [];
+        if !store::locate(state, cwd, id, model_dir) { return false; }
+        let model_file = config::join_path(model_dir, str(id, ".jsonl"));
+        let model_fact = str("{\"seq\":2,\"type\":\"model.turn\",\"key\":\"model-2\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(answer)[..], "}}\n");
+        if !append_file(model_file, model_fact) || !sync_file(model_file) { return false; }
     }
     let thread_id = str("aster:", id[..]);
     var items: u8[>..] = [];
@@ -344,7 +340,15 @@ fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], stat
 
 fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer: u8[>..]&, new_session: bool = false) -> bool {
     var binary: u8[>..] = [];
-    if !env("ASTER_ACP_AGENT_BIN", binary) || stat_kind(binary, true) != 1 { return false; }
+    if !env("ASTER_ACP_AGENT_BIN", binary) || stat_kind(binary, true) != 1 {
+        binary.clear();
+        var home: u8[>..] = [];
+        if env("ASTER_HOME", home) {
+            let candidate = config::join_path(home, "../../bin/aster-acp");
+            if stat_kind(candidate, true) == 1 { binary.append(candidate[..]); }
+        }
+        if binary.len == 0 { return false; }
+    }
     let argv = str(binary[..], "\0--cwd\0", cwd, "\0--always-approve\0\0");
     let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n";
     let create = if new_session {

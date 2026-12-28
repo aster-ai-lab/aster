@@ -18,7 +18,7 @@ const MAX_HEADER = 32768;
 const DEFAULT_PORT = 47600;
 
 fn usage() {
-    write_stderr("Usage: aster-desktop-host [--build-id] [--port PORT]\n");
+    write_stderr("Usage: aster-desktop-host [serve] [--build-id] [--port PORT]\n");
 }
 
 fn response(socket: i64, status: const u8[:], content_type: const u8[:], body: const u8[:]) -> bool {
@@ -145,6 +145,7 @@ fn serve(socket: i64, secret: const u8[:], workspace: const u8[:], state: const 
 
 fn main() {
     var port = DEFAULT_PORT;
+    var serve_mode = false;
     var i = 1;
     while i < arg_count() {
         var value: u8[>..] = [];
@@ -154,12 +155,16 @@ fn main() {
             print(BUILD_ID);
             return;
         }
+        if value[..] == "serve" {
+            serve_mode = true;
+            continue;
+        }
         if value[..] == "--port" && i < arg_count() {
             var raw: u8[>..] = [];
             arg(i, raw);
             i++;
             let parsed, ok = parse_int(raw);
-            if !ok || parsed < 1 || parsed > 65535 { usage(); exit(2); }
+            if !ok || parsed < 0 || parsed > 65535 || (parsed == 0 && !serve_mode) { usage(); exit(2); }
             port = parsed;
             continue;
         }
@@ -169,6 +174,7 @@ fn main() {
     var secret: u8[>..] = [];
     env("ASTER_DESKTOP_TOKEN", secret);
     if secret.len == 0 { env("TOWORK_DESKTOP_TOKEN", secret); }
+    if serve_mode && secret.len == 0 { secret.append("k-local"); }
     var web_root: u8[>..] = [];
     env("ASTER_WEB_ROOT", web_root);
     if web_root.len == 0 { env("TOWORK_WEB_ROOT", web_root); }
@@ -180,6 +186,10 @@ fn main() {
     var resolved: u8[>..] = [];
     if !cwd(workspace) || !realpath(workspace, resolved) { write_stderr("Cannot determine workspace\n"); exit(1); }
     workspace.clear(); workspace.append(resolved[..]);
+    if web_root.len == 0 {
+        let desktop_dist = config::join_path(workspace, "apps/desktop/apps/web/dist");
+        if stat_kind(config::join_path(desktop_dist, "index.html"), false) == 1 { web_root.append(desktop_dist[..]); }
+    }
     var state_env: u8[>..] = [];
     env("ASTER_DESKTOP_STATE", state_env);
     if state_env.len == 0 { env("TOWORK_DESKTOP_STATE", state_env); }
@@ -190,6 +200,7 @@ fn main() {
         write_stderr("Cannot bind Desktop Host listener\n");
         exit(1);
     }
+    if serve_mode { print(str("http://127.0.0.1:", net::local_port(listener), "#token=", secret[..])); }
     while true {
         let socket = net::accept(listener, -1);
         if socket < 0 { break; }
