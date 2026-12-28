@@ -45,6 +45,10 @@ shell and GitHub Actions are outside this run.
   read-file tasks (`read_file-01` through `read_file-05`) passed both arms.
   All 20 rows completed with exact answers, reload consistency, and read-tool
   events where required.
+- Follow-up two-task batches completed the remaining five Python tasks and five
+  read-file tasks. Therefore `python-01` through `python-10` and
+  `read_file-01` through `read_file-10` each passed both arms, for 40 successful
+  paired rows in total.
 
 ## Changes exercised
 
@@ -64,7 +68,7 @@ shell and GitHub Actions are outside this run.
   case qualification suite.
 - The earlier shared-browser 20-case expansion was incomplete because the
   local Playwright browser closed mid-run. The isolated-browser reruns cover
-  10 tasks and are still not the full 200-task qualification suite. The stale
+  20 tasks and are still not the full 200-task qualification suite. The stale
   `target/debug/aster-acp` baseline also timed out in a separate attempt and is
   excluded from K-pair evidence.
 - This does not claim native Tauri coverage, Windows runtime coverage, or green
