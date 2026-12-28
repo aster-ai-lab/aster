@@ -186,5 +186,6 @@ fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], stat
     let key = str("m-", seq);
     let fact = str("{\"seq\":", seq, ",\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
         ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
-    return append_file(file, fact) && sync_file(file);
+    if !append_file(file, fact) || !sync_file(file) { return false; }
+    return true;
 }
