@@ -8,8 +8,9 @@ shell and GitHub Actions are outside this run.
 
 ## Commands and results
 
-- `PYTHONPATH=scripts/kact python3.12 -m unittest scripts.kact.test_desktop_identity
-  scripts.kact.test_desktop_backend scripts.kact.test_local` passed 17 tests.
+- `PYTHONPATH=scripts/kact target/independent-products/k-core/venv/bin/python -m
+  unittest scripts.kact.test_desktop_identity scripts.kact.test_desktop_backend
+  scripts.kact.test_local scripts.kact.test_clients` passed 24 tests.
 - `just k-desktop-host smoke` passed.
 - `python3.12 scripts/build-desktop-host.py darwin-arm64` passed.
 - `scripts/kact/client_trials.py --live --client desktop --cases python-04 read_file-01`
@@ -18,6 +19,15 @@ shell and GitHub Actions are outside this run.
   descendant, streamed model responses, read-tool use, exact visible answers,
   and reload consistency. The final trace is
   `/tmp/aster-desktop-trace-1798465270`.
+- A second paired run using two distinct K ACP builds
+  (`target/independent-products/k-core/painted/bin/aster-acp` and
+  `target/independent-products/k-core/nano2/bin/aster-acp`) passed both arms for
+  `python-02` and `read_file-02`. It verified exact answers, persistent thread
+  reloads, and read-tool events in a fresh KAct process.
+- A 20-case expansion began with the same K pair. The first five rows passed,
+  then Playwright returned `TargetClosedError` before creating further pages.
+  A fresh two-case retry passed all four rows. This run is retained as a local
+  runner stability finding and is not counted as a full-suite pass.
 
 ## Changes exercised
 
@@ -35,6 +45,9 @@ shell and GitHub Actions are outside this run.
 
 - This is a focused two-case live-model desktop comparison, not the full 150+
   case qualification suite.
+- The 20-case expansion is incomplete because the local Playwright browser
+  closed mid-run. The stale `target/debug/aster-acp` baseline also timed out in
+  a separate attempt and is excluded from K-pair evidence.
 - This does not claim native Tauri coverage, Windows runtime coverage, or green
   GitHub Actions.
 - This does not claim release eligibility or full pure-K product completion.
