@@ -250,7 +250,9 @@ fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], payl
     if json::member(params, "pinned") { pinned = value::flag(params, "pinned"); }
     let flags = str("{\"archived\":", archived, ",\"pinned\":", pinned, "}");
     if !store::write_private(config::join_path(dir, "desktop-state.json"), flags) { return false; }
-    let title = trim(value::text(params, "title"));
+    var title: u8[>..] = [];
+    title.append(trim(value::text(params, "title")));
+    if title.len == 0 { thread_title(dir, title); }
     if title.len > 0 {
         if title.len > 512 || !unicode::valid_utf8(title) || !store::write_private(
             config::join_path(dir, "automatic-title.json"), value::quoted(title)) { return false; }

@@ -206,12 +206,18 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         updated = reply.get("result", {}).get("thread", {})
         if updated.get("title") != "K smoke title" or not updated.get("archived") or not updated.get("pinned"):
             raise RuntimeError(f"unexpected threads.update response: {reply}")
-        request = json.dumps({"id": 17, "method": "threads.delete", "params": {"threadId": thread["id"], "childIds": []}}, separators=(",", ":")).encode()
+        request = json.dumps({"id": 17, "method": "threads.update", "params": {"threadId": thread["id"], "archived": False}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        updated = reply.get("result", {}).get("thread", {})
+        if updated.get("title") != "K smoke title" or updated.get("archived"):
+            raise RuntimeError(f"threads.update lost title or archive state: {reply}")
+        request = json.dumps({"id": 18, "method": "threads.delete", "params": {"threadId": thread["id"], "childIds": []}}, separators=(",", ":")).encode()
         connection.sendall(masked_frame(request, mask))
         reply = json.loads(read_frame_body(connection, connection.recv(2)))
         if "error" in reply:
             raise RuntimeError(f"unexpected threads.delete response: {reply}")
-        request = json.dumps({"id": 18, "method": "threads.items", "params": {"threadId": thread["id"]}}, separators=(",", ":")).encode()
+        request = json.dumps({"id": 19, "method": "threads.items", "params": {"threadId": thread["id"]}}, separators=(",", ":")).encode()
         connection.sendall(masked_frame(request, mask))
         reply = json.loads(read_frame_body(connection, connection.recv(2)))
         if reply.get("result", {}).get("items") != []:
