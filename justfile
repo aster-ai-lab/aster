@@ -115,6 +115,10 @@ build-companions:
 build-desktop:
     python3 scripts/kact/local.py desktop --build-only
 
+# Build and smoke-test the K Desktop Host transport during the Core migration.
+k-desktop-host *args:
+    python3.12 scripts/kact/desktop_host.py {{args}}
+
 [macos]
 build-desktop-release:
     bash scripts/build-desktop-macos.sh
