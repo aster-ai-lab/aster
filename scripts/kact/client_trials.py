@@ -43,13 +43,20 @@ def runner(args, out):
         host = args.host.resolve(strict=True)
         size = args.size or [1320, 850]
         with live_desktop.sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking", "--disable-sync",
-                                                             "--disable-component-update", "--no-first-run"])
-            try:
-                yield dict(host=sha(host), chromium=browser.version, size=size, native_tauri=False), (
-                    lambda path, digest, task, row: live_desktop.run(browser, host, path, digest, task, row, size))
-            finally:
-                browser.close()
+            launch_args = ["--disable-background-networking", "--disable-sync",
+                           "--disable-component-update", "--no-first-run"]
+            browser = pw.chromium.launch(headless=True, args=launch_args)
+            chromium = browser.version
+            browser.close()
+
+            def invoke(path, digest, task, row):
+                trial_browser = pw.chromium.launch(headless=True, args=launch_args)
+                try:
+                    live_desktop.run(trial_browser, host, path, digest, task, row, size)
+                finally:
+                    trial_browser.close()
+
+            yield dict(host=sha(host), chromium=chromium, size=size, native_tauri=False), invoke
 
 
 def definition(args, selected, arms, setup):

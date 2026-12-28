@@ -39,6 +39,12 @@ shell and GitHub Actions are outside this run.
   then Playwright returned `TargetClosedError` before creating further pages.
   A fresh two-case retry passed all four rows. This run is retained as a local
   runner stability finding and is not counted as a full-suite pass.
+- The KAct desktop runner now launches a fresh Chromium instance per trial so
+  browser state cannot leak across long paired runs. After that change, five
+  Python tasks (`python-01` through `python-05`) passed both arms, and five
+  read-file tasks (`read_file-01` through `read_file-05`) passed both arms.
+  All 20 rows completed with exact answers, reload consistency, and read-tool
+  events where required.
 
 ## Changes exercised
 
@@ -56,9 +62,11 @@ shell and GitHub Actions are outside this run.
 
 - This is a focused two-case live-model desktop comparison, not the full 150+
   case qualification suite.
-- The 20-case expansion is incomplete because the local Playwright browser
-  closed mid-run. The stale `target/debug/aster-acp` baseline also timed out in
-  a separate attempt and is excluded from K-pair evidence.
+- The earlier shared-browser 20-case expansion was incomplete because the
+  local Playwright browser closed mid-run. The isolated-browser reruns cover
+  10 tasks and are still not the full 200-task qualification suite. The stale
+  `target/debug/aster-acp` baseline also timed out in a separate attempt and is
+  excluded from K-pair evidence.
 - This does not claim native Tauri coverage, Windows runtime coverage, or green
   GitHub Actions.
 - This does not claim release eligibility or full pure-K product completion.
