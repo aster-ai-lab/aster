@@ -165,6 +165,18 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             body = read_frame_body(connection, frame).decode()
             if marker not in body:
                 raise RuntimeError(f"unexpected {method} response: {body}")
+        save_path = ROOT / "target/k-desktop-host/smoke-save.txt"
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        original = "K save original\n"
+        save_path.write_text(original, encoding="utf-8")
+        request = json.dumps({"id": 11, "method": "workspace.saveFile", "params": {
+            "cwd": str(ROOT), "path": "target/k-desktop-host/smoke-save.txt", "original": original, "text": "K save updated\n",
+        }}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        if "error" in reply or save_path.read_text(encoding="utf-8") != "K save updated\n":
+            raise RuntimeError(f"unexpected workspace.saveFile response: {reply}")
+        save_path.unlink()
         request = json.dumps({"id": 11, "method": "threads.start", "params": {
             "agentId": "aster", "cwd": str(ROOT), "content": [{"type": "text", "text": "K desktop persistence smoke"}], "options": {},
         }}, separators=(",", ":")).encode()

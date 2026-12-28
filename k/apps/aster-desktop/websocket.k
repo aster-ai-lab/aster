@@ -234,6 +234,27 @@ fn workspace_file(payload: const u8[:], workspace: const u8[:], out: u8[>..]&) -
     return true;
 }
 
+fn workspace_save(payload: const u8[:], workspace: const u8[:]) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let request, issue = json::parse(payload, nodes, decoded);
+    if issue.len != 0 { return false; }
+    let params = json::member(request, "params");
+    guard params else { return false; }
+    let requested = value::text(params, "path");
+    let original = value::text(params, "original");
+    let text = value::text(params, "text");
+    let cwd = value::text(params, "cwd");
+    if requested.len == 0 || requested.len > 4096 || text.len > 262144 || !unicode::valid_utf8(text) { return false; }
+    let base = if cwd.len > 0 { cwd } else { workspace };
+    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
+    var resolved: u8[>..] = [];
+    if !realpath(candidate, resolved) || stat_kind(resolved, false) != 1 { return false; }
+    var current: u8[>..] = [];
+    if !store::read_bounded(resolved, 262144, current) || current[..] != original[..] { return false; }
+    return store::write_private(resolved, text) && sync_file(resolved);
+}
+
 fn thread_summary(thread_id: const u8[:], workspace: const u8[:], state: const u8[:], out: u8[>..]&) {
     var dir: u8[>..] = [];
     var archived = false;
@@ -399,6 +420,12 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
             return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"File unavailable\"}}"));
         }
         return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
+    if method == "workspace.saveFile" {
+        if !workspace_save(payload, workspace) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"conflict\",\"message\":\"Workspace file changed or is unavailable\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
     }
     if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {
         return send(socket, str("{\"id\":", id, ",\"result\":{\"available\":false,\"publicKey\":null,\"subscribed\":false}}"));
