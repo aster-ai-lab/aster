@@ -2,7 +2,7 @@
 
 `apps/aster-acp/main.k` 是标准输入输出服务入口。`packages/aster_core` 负责对话、模型、计划、执行、授权、会话、记忆和工具。应用层持有 ACP 会话与调度状态，工作线程经队列回传事件。会话目录中保留 Aster 的事实日志、快照和预写日志。跨版本恢复由同一目录上的双向切换测试验收。
 
-客户端仍用原版 TUI 和 Desktop。K 后端独立运行。TUI 的生产依赖检查会拒绝 Rust 的 `aster-core` 和 `aster-acp`。Desktop 目录下的同名 Rust 客户端宿主继续负责会话展示、窗口和系统集成。候选包与正式产品分开保存。切换时使用完整配对包，保留旧包供回退。
+TUI 的生产依赖检查会拒绝 Rust 的 `aster-core` 和 `aster-acp`。Desktop 和 ToWork 保留 React 与 Tauri 窗口层，新增 K Desktop Host 作为可验证的核心进程。Host 通过独立的 `ASTER_K_DESKTOP_HOST` 或 `TOWORK_K_DESKTOP_HOST` 环境变量接入，Aster 与 ToWork 使用独立 token、品牌字段和数据目录。完整 RPC 面覆盖前，默认桌面入口仍保留 Rust 回退路径。
 
 ## 本地默认入口
 
@@ -36,7 +36,7 @@ target/k-tui-local/bin/aster
 
 ## 发布入口与兼容边界
 
-K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。CLI 和桌面宿主仍由 Rust 构建。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端，独立桌面应用使用 `scripts/build-desktop-acp.py` 构建内含嵌入资源的 K 后端。
+K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端。K Desktop Host 使用 `just k-desktop-host smoke` 构建并验证传输层，正式桌面归档仍需补齐完整 RPC 面和对应的嵌入资源打包。
 
 独立 ACP 归档使用 `python3 scripts/kact/release_acp.py macos --output target/k-acp-release`。输出目录必须是新目录。按本机平台选择 `macos`、`windows`、`linux`、`linux-musl` 或 `linux-musl-arm64`。独立归档只交付一个程序，使用 `aster-k-acp-v1` 构建标识。CLI 配对使用 `aster-cli-pair-v1`，离线开发候选使用 `aster-k-candidate-v1`。三者不能互换。实际发布需遵守[发布治理](../docs/release-governance.md)。
 
