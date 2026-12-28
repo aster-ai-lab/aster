@@ -6,7 +6,9 @@ import time;
 import aster_core.session_catalog;
 import aster_core.store;
 import aster_core.config;
+import aster_core.process;
 import aster_core.value;
+import sync;
 import uuid;
 
 fn epoch_ms(item: json::Node?, key: const u8[:]) -> i64 {
@@ -187,5 +189,50 @@ fn thread_send(native: const u8[:], payload: const u8[:], cwd: const u8[:], stat
     let fact = str("{\"seq\":", seq, ",\"type\":\"user.message\",\"key\":", value::quoted(key)[..],
         ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(text)[..], "}}\n");
     if !append_file(file, fact) || !sync_file(file) { return false; }
+    var answer: u8[>..] = [];
+    if acp_answer(cwd, native, text, answer) && answer.len > 0 {
+        var model_dir: u8[>..] = [];
+        if !store::locate(state, cwd, native, model_dir) { return false; }
+        let model_file = config::join_path(model_dir, str(native, ".jsonl"));
+        let model_key = str("model-", seq + 1);
+        let model_fact = str("{\"seq\":", seq + 1, ",\"type\":\"model.turn\",\"key\":", value::quoted(model_key)[..],
+            ",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":", value::quoted(answer)[..], "}}\n");
+        if !append_file(model_file, model_fact) || !sync_file(model_file) { return false; }
+    }
     return true;
+}
+
+fn acp_answer(cwd: const u8[:], session: const u8[:], text: const u8[:], answer: u8[>..]&) -> bool {
+    var binary: u8[>..] = [];
+    if !env("ASTER_ACP_AGENT_BIN", binary) || stat_kind(binary, true) != 1 { return false; }
+    let argv = str(binary[..], "\0--cwd\0", cwd, "\0--always-approve\0\0");
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n";
+    let create = if session.len == 0 {
+        str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
+            ",\"mcpServers\":[],\"_meta\":{\"sessionKind\":\"interactive\",\"aster/newSessionId\":", value::quoted(session)[..], "}}}\n")
+    } else {
+        str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":", value::quoted(cwd)[..],
+            ",\"sessionId\":", value::quoted(session)[..], ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true}}}\n")
+    };
+    let prompt = str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
+        value::quoted(session)[..], ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}}\n");
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    let code = process::run(argv, cwd, str(init, create[..], prompt[..]), 3600000, 67108864,
+        sync::cancel_token_none(), stdout, stderr);
+    if code != 0 { return false; }
+    for line in split(stdout, '\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let event, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { continue; }
+        if value::text(event, "method") != "session/update" { continue; }
+        let update = json::member(json::member(event, "params"), "update");
+        if value::text(update, "sessionUpdate") == "agent_message_chunk" {
+            answer.append(value::text(json::member(update, "content"), "text"));
+            if answer.len > 67108864 { return false; }
+        }
+    }
+    return answer.len > 0;
 }
