@@ -97,6 +97,7 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
     var prompt_id: u8[>..] = [];
     var prompt: u8[>..] = [];
     var reply: u8[>..] = [];
+    var prompt_ordinal: i64 = 0;
     for line in split(raw, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::Node[>..] = [];
@@ -112,20 +113,20 @@ fn thread_turns(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
                 if !first { out.push(','); }
                 first = false;
                 let reply_json: u8[>..] = if reply.len > 0 { value::quoted(reply)[..] } else { str("null") };
-                format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":", value::number(fact, "seq"),
+                format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":", prompt_ordinal,
                     ",\"prompt\":", value::quoted(prompt)[..], ",\"reply\":",
                     reply_json[..], "}");
             }
             let next_id = str(value::text(fact, "key"));
             let next_prompt = str(text);
             prompt_id.clear(); prompt_id.append(next_id[..]);
-            prompt.clear(); prompt.append(next_prompt[..]); reply.clear();
+            prompt.clear(); prompt.append(next_prompt[..]); reply.clear(); prompt_ordinal = value::number(fact, "seq");
         } else if kind == "model.turn" && prompt_id.len > 0 { reply.append(text); }
     }
     if prompt_id.len > 0 {
         if !first { out.push(','); }
         let reply_json: u8[>..] = if reply.len > 0 { value::quoted(reply)[..] } else { str("null") };
-        format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":0,\"prompt\":", value::quoted(prompt)[..],
+        format(out, "{\"itemId\":", value::quoted(prompt_id)[..], ",\"ordinal\":", prompt_ordinal, ",\"prompt\":", value::quoted(prompt)[..],
             ",\"reply\":", reply_json[..], "}");
     }
     out.append("]}");
