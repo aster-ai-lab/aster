@@ -126,7 +126,8 @@ build-desktop-release:
 [macos]
 build-towork-release:
     python3 scripts/build-desktop-acp.py darwin-arm64
-    TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" bash apps/work/scripts/build-macos.sh
+    python3 scripts/build-desktop-host.py darwin-arm64
+    TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" TOWORK_K_HOST="$PWD/target/desktop-host/darwin-arm64/aster-desktop-host" bash apps/work/scripts/build-macos.sh
 
 # Named-YOLO hermetic Core/ACP/TUI e2e pack (paired bins; headed/live parked).
 # Opt-in; does not change default CI. %≠Pass.

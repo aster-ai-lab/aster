@@ -10,7 +10,10 @@ jobs:
         run: |
           set -eu
           python3 scripts/build-desktop-acp.py darwin-arm64 --verify
-          TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" bash apps/work/scripts/build-macos.sh
+          python3 scripts/build-desktop-host.py darwin-arm64
+          TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" \
+          TOWORK_K_HOST="$PWD/target/desktop-host/darwin-arm64/aster-desktop-host" \
+          bash apps/work/scripts/build-macos.sh
   darwin-x64:
     runs-on: self-hosted
     steps:
