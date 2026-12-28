@@ -13,6 +13,12 @@ shell and GitHub Actions are outside this run.
   scripts.kact.test_local scripts.kact.test_clients` passed 24 tests.
 - `just k-desktop-host smoke` passed.
 - `python3.12 scripts/build-desktop-host.py darwin-arm64` passed.
+- `python3.12 scripts/kact/local.py build` passed. It rebuilt and source-checked
+  the local K pair at
+  `target/k-local/darwin-arm64/0d7ec3c0c3fe1a89bd25f2cd6ad97491da238198/bin`.
+  The repository's `just build` wrapper could not select Python 3.11 because
+  this machine's `python3` is older, so the equivalent pinned interpreter was
+  used directly.
 - `scripts/kact/client_trials.py --live --client desktop --cases python-04 read_file-01`
   passed both arms for both cases. The trace verified the real page,
   authenticated WebSocket, `agents.options`, `threads.start`, selected ACP
