@@ -19,6 +19,24 @@ changes at any destination. Review and reconcile those changes first. Removing
 an entry stops synchronizing it and leaves the file in place. Review both
 submodule diffs and test each client before advancing either gitlink.
 
+The K queue and session logic lives in each client's `crates/aster-core/k`.
+Run these commands in each `crates/aster-core` after changing its K sources.
+Use the K 0.9.3 distribution pinned in that client's CI, including the
+runtime license files. Regenerate the contract lock with `--freeze` when
+adding contracts and review the lock diff.
+
+```sh
+k verify k/desktop.k --no-cache --solver builtin --cross-check --check-freeze k/session.lock
+python3 k/generate.py "$(command -v k)"
+git diff --check
+```
+
+The generated `k/desktop.c` includes the K runtime and its notices. Commit it
+in each client. Cargo compiles it for the application target, so users need
+neither a K installation nor a separate queue process. The Rust boundary
+owns message payloads and the K core orders opaque handles in per-thread state.
+The CI regeneration check compares the generated file with the committed copy.
+
 Session dispatch, native forks, chat controls and transport share implementations.
 Use localized product labels in shared UI. Keep app names, icons, prompts,
 home directories, credentials, updater policies and installers with each product.

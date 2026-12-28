@@ -70,10 +70,10 @@ crates/aster-agent-api/tests/provider_error.rs
 crates/aster-agent-claude/src/history.rs
 crates/aster-agent-codex/src/catalog.rs
 crates/aster-agent-codex/src/live.rs
-crates/aster-core/k/emit.k
+crates/aster-core/k/desktop.k
+crates/aster-core/k/generate.py
 crates/aster-core/k/session.k
 crates/aster-core/k/session.lock
-crates/aster-core/k/session.table
 crates/aster-core/src/fork_tests.rs
 crates/aster-core/src/history/corpus.rs
 crates/aster-core/src/history/native.rs
@@ -82,6 +82,7 @@ crates/aster-core/src/market_tests.rs
 crates/aster-core/src/server/terminal.rs
 crates/aster-core/src/sessions/dispatch.rs
 crates/aster-core/src/sessions/fork.rs
+crates/aster-core/src/sessions/queue.rs
 crates/aster-core/src/sessions/tests/recovery_tests.rs
 crates/aster-core/src/workspace/office_tests.rs
 crates/aster-core/tests/fixtures/mod.rs
