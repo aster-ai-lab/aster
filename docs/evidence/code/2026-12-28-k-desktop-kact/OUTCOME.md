@@ -8,8 +8,8 @@ shell and GitHub Actions are outside this run.
 
 ## Commands and results
 
-- `python3.12 -m unittest scripts.kact.test_desktop_backend scripts.kact.test_local`
-  passed 15 tests.
+- `PYTHONPATH=scripts/kact python3.12 -m unittest scripts.kact.test_desktop_identity
+  scripts.kact.test_desktop_backend scripts.kact.test_local` passed 17 tests.
 - `just k-desktop-host smoke` passed.
 - `python3.12 scripts/build-desktop-host.py darwin-arm64` passed.
 - `scripts/kact/client_trials.py --live --client desktop --cases python-04 read_file-01`
