@@ -18,6 +18,16 @@ TUI 的生产依赖检查会拒绝 Rust 的 `aster-core` 和 `aster-acp`。Deskt
 
 `just build-rust`、`just code-rust` 保留 Rust 终端对照。本地构建不会替换系统安装或修改发布渠道。
 
+要在源码树启动 K Desktop Host，可先构建前端和 Host，再把 Host 路径传给对应窗口层：
+
+```sh
+just k-desktop-host build
+ASTER_K_DESKTOP_HOST="$PWD/target/k-desktop-host/aster-desktop-host" just desktop
+TOWORK_K_DESKTOP_HOST="$PWD/target/k-desktop-host/aster-desktop-host" just towork
+```
+
+两条命令分别使用 Aster 和 ToWork 的 token、品牌标识及 `.aster`、`.towork` 数据目录。Host 目前覆盖认证、握手、agent 清单、项目清单和会话清单等迁移中的 RPC，完整桌面协议迁移完成前请保留 Rust 回退路径。
+
 ## 纯 K 终端候选
 
 候选使用 [K 入口](apps/aster/main.k)、[KTUI 终端](packages/aster_tui/screen.k) 和同目录的 K ACP。构建器从已校验的 KTUI v1.0.0 发布包提取源码和许可证。在隔离副本中保留原始 CR 与 LF 的区别，生成依赖锁后用宿主工具链编译。首次构建需要访问 GitHub Release，离线复用 `target/k-toolchain/ktui-v1.0.0-linux-x64.tar.gz` 时也会重新核验摘要。包名中的平台对应源码所在的上游归档。
