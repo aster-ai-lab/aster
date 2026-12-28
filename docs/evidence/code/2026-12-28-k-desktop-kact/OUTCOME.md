@@ -11,6 +11,10 @@ shell and GitHub Actions are outside this run.
 - `PYTHONPATH=scripts/kact target/independent-products/k-core/venv/bin/python -m
   unittest scripts.kact.test_desktop_identity scripts.kact.test_desktop_backend
   scripts.kact.test_local scripts.kact.test_clients` passed 24 tests.
+- `PYTHONPATH=scripts/kact target/independent-products/k-core/venv/bin/python -m
+  unittest discover -s scripts/kact -v` passed 624 tests. The suite reported
+  287 intentional skips for unavailable external live/native fixtures and also
+  verified 66 SDK trials with 33 requests on each arm.
 - `just k-desktop-host smoke` passed.
 - `python3.12 scripts/build-desktop-host.py darwin-arm64` passed.
 - `python3.12 scripts/kact/local.py build` passed. It rebuilt and source-checked
