@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import socket
 import struct
 import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -50,6 +52,8 @@ def smoke(binary: Path) -> None:
     environment = os.environ.copy()
     environment["ASTER_DESKTOP_TOKEN"] = token
     environment["ASTER_DESKTOP_PRODUCT"] = product
+    state_dir = tempfile.mkdtemp(prefix="k-desktop-state-")
+    environment["ASTER_DESKTOP_STATE"] = state_dir
     web_root = ROOT / "apps/desktop/apps/web/dist"
     if (web_root / "index.html").is_file():
         environment["ASTER_WEB_ROOT"] = str(web_root)
@@ -93,6 +97,7 @@ def smoke(binary: Path) -> None:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        shutil.rmtree(state_dir, ignore_errors=True)
 
 
 def websocket_smoke(port: int, token: str, product: str) -> None:
@@ -160,6 +165,41 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             body = read_frame_body(connection, frame).decode()
             if marker not in body:
                 raise RuntimeError(f"unexpected {method} response: {body}")
+        request = json.dumps({"id": 11, "method": "threads.start", "params": {
+            "agentId": "aster", "cwd": str(ROOT), "content": [{"type": "text", "text": "K desktop persistence smoke"}], "options": {},
+        }}, separators=(",", ":")).encode()
+        frame = masked_frame(request, mask)
+        connection.sendall(frame)
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        result = reply.get("result", {})
+        thread = result.get("thread", {})
+        if not thread.get("id", "").startswith("aster:") or not result.get("items", {}).get("items"):
+            raise RuntimeError(f"unexpected threads.start response: {reply}")
+        request = json.dumps({"id": 12, "method": "threads.send", "params": {
+            "threadId": thread["id"], "content": [{"type": "text", "text": "second K message"}],
+        }}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        if "error" in reply:
+            raise RuntimeError(f"unexpected threads.send response: {reply}")
+        request = json.dumps({"id": 13, "method": "threads.items", "params": {"threadId": thread["id"]}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        items = reply.get("result", {}).get("items", [])
+        if len(items) != 2 or items[-1].get("content", [{}])[0].get("text") != "second K message":
+            raise RuntimeError(f"unexpected persisted items: {reply}")
+
+
+def masked_frame(payload: bytes, mask: bytes) -> bytes:
+    size = len(payload)
+    if size < 126:
+        header = bytes((0x81, 0x80 | size))
+    elif size < 65536:
+        header = bytes((0x81, 0xFE)) + struct.pack("!H", size)
+    else:
+        header = bytes((0x81, 0xFF)) + struct.pack("!Q", size)
+    masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+    return header + mask + masked
 
 
 def read_frame_body(connection: socket.socket, frame: bytes) -> bytes:
