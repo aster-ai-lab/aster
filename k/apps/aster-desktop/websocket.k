@@ -275,6 +275,15 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
         }
         return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
     }
+    if method == "threads.deletePreview" {
+        return send(socket, str("{\"id\":", id, ",\"result\":[]}"));
+    }
+    if method == "threads.delete" {
+        if !desktopdata::thread_delete(native_thread_id(field(payload, "threadId")), workspace, state) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to delete K session\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":{}}"));
+    }
     if method == "threads.active" { return send(socket, str("{\"id\":", id, ",\"result\":{\"threads\":[],\"nextCursor\":null}}")); }
     if method == "agents.list" || method == "agents.refresh" {
         var agents: u8[>..] = [];

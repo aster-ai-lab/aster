@@ -200,6 +200,16 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         entries = reply.get("result", {}).get("entries", [])
         if len(entries) != 2 or entries[-1].get("direction") != "sent":
             raise RuntimeError(f"unexpected raw thread log: {reply}")
+        request = json.dumps({"id": 16, "method": "threads.delete", "params": {"threadId": thread["id"], "childIds": []}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        if "error" in reply:
+            raise RuntimeError(f"unexpected threads.delete response: {reply}")
+        request = json.dumps({"id": 17, "method": "threads.items", "params": {"threadId": thread["id"]}}, separators=(",", ":")).encode()
+        connection.sendall(masked_frame(request, mask))
+        reply = json.loads(read_frame_body(connection, connection.recv(2)))
+        if reply.get("result", {}).get("items") != []:
+            raise RuntimeError(f"deleted thread still has items: {reply}")
 
 
 def masked_frame(payload: bytes, mask: bytes) -> bytes:

@@ -206,6 +206,12 @@ fn thread_raw(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8
     return true;
 }
 
+fn thread_delete(native: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
+    var dir: u8[>..] = [];
+    if !store::locate(state, cwd, native, dir) || dir.len == 0 { return true; }
+    return remove_dir_all(dir);
+}
+
 fn content_text(payload: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
