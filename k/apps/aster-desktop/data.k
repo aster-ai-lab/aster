@@ -212,6 +212,27 @@ fn thread_delete(native: const u8[:], cwd: const u8[:], state: const u8[:]) -> b
     return remove_dir_all(dir);
 }
 
+fn thread_update(native: const u8[:], cwd: const u8[:], state: const u8[:], payload: const u8[:], out: u8[>..]&) -> bool {
+    var dir: u8[>..] = [];
+    if !store::locate(state, cwd, native, dir) || dir.len == 0 { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let request, issue = json::parse(payload, nodes, decoded);
+    if issue.len != 0 { return false; }
+    let params = json::member(request, "params");
+    guard params else { return false; }
+    let title = trim(value::text(params, "title"));
+    if title.len > 0 {
+        if title.len > 512 || !unicode::valid_utf8(title) || !store::write_private(
+            config::join_path(dir, "automatic-title.json"), value::quoted(title)) { return false; }
+    }
+    format(out, "{\"thread\":{\"id\":", value::quoted(str("aster:", native))[..],
+        ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
+        ",\"title\":", value::quoted(title)[..], ",\"cwd\":", value::quoted(cwd)[..],
+        ",\"status\":\"idle\",\"live\":false,\"resumable\":true,\"archived\":false,\"pinned\":false}}" );
+    return true;
+}
+
 fn content_text(payload: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];

@@ -278,6 +278,13 @@ fn reply(socket: i64, payload: const u8[:], workspace: const u8[:], state: const
     if method == "threads.deletePreview" {
         return send(socket, str("{\"id\":", id, ",\"result\":[]}"));
     }
+    if method == "threads.update" {
+        var result: u8[>..] = [];
+        if !desktopdata::thread_update(native_thread_id(field(payload, "threadId")), workspace, state, payload, result) {
+            return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to update K session\"}}"));
+        }
+        return send(socket, str("{\"id\":", id, ",\"result\":", result[..], "}"));
+    }
     if method == "threads.delete" {
         if !desktopdata::thread_delete(native_thread_id(field(payload, "threadId")), workspace, state) {
             return send(socket, str("{\"id\":", id, ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to delete K session\"}}"));
