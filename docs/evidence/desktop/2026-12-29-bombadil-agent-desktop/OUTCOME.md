@@ -301,3 +301,21 @@ evidence for applying and persisting the custom path.
 The rebuild skipped notarization because this environment has no configured
 Apple notarization credentials. This bundle is therefore locally signed and
 verified on disk, with notarization still outstanding.
+
+### Native Storage custom-path round trip follow-up
+
+A second pass used the signed release Aster window and semantic `agent-desktop`
+actions only. The Quick Chats folder chooser selected an empty folder on the
+mounted workspace volume. The UI then exposed **改回默认文件夹**, and the K Host
+`storage.status` response reported that folder as `quickChats.path` with
+`custom: true`. The reset control was activated and a fresh `storage.status`
+response returned the main Aster data directory with `custom: false`. The
+probe folder was removed after the reset.
+
+The same pass used the native Aster preset composer to start a real Quick Chat.
+The K Host created a live `aster:` thread and streamed several tool calls, but
+this local ACP run ended in an error state before a final assistant message.
+This is recorded as a failed live-model attempt and is not claimed as a
+successful Aster model round trip. The deterministic K Host storage smoke and
+the previously recorded Claude and Codex native `OK` round trips remain the
+passing evidence for storage routing and external harness startup.
