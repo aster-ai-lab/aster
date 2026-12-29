@@ -374,3 +374,19 @@ application controls. This is recorded as a native WebView limitation and is
 not claimed as a passed OfficeEditor edit, undo, redo, or save GUI test. The
 headless Playwright OfficeEditor suite and the direct K Host round trip remain
 separate evidence.
+
+### Native harness reconnection follow-up
+
+The current release Aster window and its authenticated K Desktop Host were
+used for another harness pass.
+
+- The native agent picker exposed Aster, Claude Code, Codex, Gemini CLI and
+  Devin. Claude Code and Codex were selected from the native picker and each
+  completed a `Reply exactly OK` thread. Their finished messages and `OK`
+  content were visible in the native Aster conversation view.
+- A Gemini CLI thread was started through the same host session. The host
+  recorded the concrete error `Gemini API key is missing or not configured.`
+  The native Aster view showed the corresponding failed turn as an interrupted
+  conversation with an error-ending state. No Gemini success is claimed.
+- The native picker and host discovery paths therefore work for the installed
+  harnesses. Gemini authentication remains a machine configuration gap.
