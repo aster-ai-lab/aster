@@ -108,7 +108,7 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&) {
         "GROQ_API_KEY", "TOGETHER_API_KEY", "AZURE_OPENAI_API_KEY",
         "ASTER_DISABLE_GROK_ACCOUNT", "ASTER_DISABLE_CURSOR_ACCOUNT",
         "ASTER_DISABLE_CODEX_ACCOUNT", "ASTER_DISABLE_QUARK_ACCOUNT",
-        "HOME", "USERPROFILE", "TMPDIR", "PATH", "LANG", "TERM",
+        "HOME", "USERPROFILE", "TMPDIR", "LANG", "TERM",
         "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"
     ] {
@@ -117,6 +117,9 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&) {
             format(env_out, key, "=", val[..], "\0");
         }
     }
+    var path_value: u8[>..] = [];
+    desktopharness::augmented_path(path_value);
+    if path_value.len > 0 { format(env_out, "PATH=", path_value[..], "\0"); }
 }
 
 fn post_raw(slot: i64, direction: const u8[:], line: const u8[:]) {

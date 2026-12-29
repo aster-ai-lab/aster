@@ -121,11 +121,36 @@ results supersede the earlier Codex round-trip line for the current binary.
 
 The final Aster Desktop process was left running for continued manual use.
 
+### Harness discovery and startup follow-up
+
+This follow-up rebuilt the K Desktop Host and the Aster Dev bundle from the
+current checkout. The host was started with a deliberately reduced
+`PATH=/usr/bin:/bin` to model a Finder-launched GUI. Harness discovery now
+augments that PATH with the user npm, Bun, Cargo and local bin directories,
+Homebrew directories on macOS, and the corresponding user and Node locations
+on Windows. The host smoke reported `installed: true` for Claude Code at
+`~/.local/bin/claude`, Codex at `/opt/homebrew/bin/codex`, and Gemini CLI at
+`~/.local/bin/gemini`.
+
+Gemini CLI 0.74.1 was installed from the public npm package
+`@google/gemini-cli@0.74.1`. Its standalone `--acp` process completed ACP
+`initialize` with protocol version 1 and returned its authentication methods.
+The K Host native Aster window displayed Aster, Claude Code, Codex, Gemini CLI,
+and Devin in the agent picker. Claude Code, Codex, and Gemini CLI were each
+selected through semantic `agent-desktop` actions, and the composer placeholder
+changed to the selected harness. No prompt was sent through Gemini, so no real
+Gemini model response is claimed.
+
+The updated K Host build passed `python3.12 scripts/kact/desktop_host.py build`
+and the reduced-PATH `smoke` run. The native window was a real Tauri WebView,
+was observed with `is_focused:false` during the semantic checks, and remains
+available for manual use.
+
 ### Current limitations
 
-- Gemini CLI is not installed on this Mac, so its native launch remains
-  unverified. The K discovery table includes Gemini and reports it unavailable
-  when the executable is absent.
+- Gemini CLI native discovery and picker selection passed. A real Gemini model
+  prompt and response remain unverified because no prompt was sent in this
+  follow-up.
 - A native Tauri GUI result is not inferred from Bombadil or other headless
   Chromium results.
 - The follow-up did not verify signing and notarization of a release archive,

@@ -16,28 +16,65 @@ fn executable_name(command: const u8[:]) -> u8[>..] {
     return if windows() { str(command, ".exe") } else { str(command) };
 }
 
+fn try_command_dir(dir: const u8[:], command: const u8[:], out: u8[>..]&) -> bool {
+    if dir.len == 0 { return false; }
+    let candidate = config::join_path(dir, executable_name(command)[..]);
+    if stat_kind(candidate[..], true) == 1 {
+        out.append(candidate[..]);
+        return true;
+    }
+    if windows() {
+        for suffix in [".cmd", ".bat"] {
+            let shim = config::join_path(dir, str(command, suffix)[..]);
+            if stat_kind(shim[..], true) == 1 {
+                out.append(shim[..]);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn append_path_entry(path: u8[>..]&, entry: const u8[:]) {
+    if entry.len == 0 { return; }
+    let separator: u8 = if windows() { ';' } else { ':' };
+    for existing in split(path[..], separator) {
+        if existing[..] == entry { return; }
+    }
+    if path.len > 0 { path.push(separator); }
+    path.append(entry);
+}
+
+fn augmented_path(out: u8[>..]&) {
+    out.clear();
+    var configured_path: u8[>..] = [];
+    if env("PATH", configured_path) { out.append(configured_path[..]); }
+    var home: u8[>..] = [];
+    if !env("HOME", home) { env("USERPROFILE", home); }
+    if home.len > 0 {
+        for relative in [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin",
+                         "AppData/Roaming/npm", "AppData/Local/pnpm"] {
+            let dir = config::join_path(home[..], relative);
+            append_path_entry(out, dir[..]);
+        }
+    }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+        append_path_entry(out, dir);
+    }
+    if windows() {
+        for dir in ["C:/Program Files/nodejs", "C:/Program Files/Git/bin"] {
+            append_path_entry(out, dir);
+        }
+    }
+}
+
 fn find_on_path(command: const u8[:], out: u8[>..]&) -> bool {
     out.clear();
     var search: u8[>..] = [];
-    if !env("PATH", search) { return false; }
+    augmented_path(search);
     let separator: u8 = if windows() { ';' } else { ':' };
-    let name = executable_name(command);
     for entry in split(search[..], separator) {
-        if entry.len == 0 { continue; }
-        let candidate = config::join_path(entry, name[..]);
-        if stat_kind(candidate[..], true) == 1 {
-            out.append(candidate[..]);
-            return true;
-        }
-        if windows() {
-            for suffix in [".cmd", ".bat"] {
-                let shim = config::join_path(entry, str(command, suffix)[..]);
-                if stat_kind(shim[..], true) == 1 {
-                    out.append(shim[..]);
-                    return true;
-                }
-            }
-        }
+        if try_command_dir(entry[..], command, out) { return true; }
     }
     return false;
 }
