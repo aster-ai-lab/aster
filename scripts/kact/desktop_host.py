@@ -131,6 +131,10 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         body = read_frame_body(connection, frame).decode()
         if f'"product":"{product}"' not in body or '"core":"k"' not in body:
             raise RuntimeError(f"unexpected app.hello response: {body}")
+        hello = json.loads(body)
+        builtin_ids = set(hello.get("result", {}).get("builtinAgentIds", []))
+        if not {"aster", "claude", "codex", "gemini"}.issubset(builtin_ids):
+            raise RuntimeError(f"K host did not advertise the built-in harness set: {builtin_ids}")
         payload = b'{"id":2,"method":"threads.list","params":{}}'
         masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
         connection.sendall(bytes((0x81, 0x80 | len(payload))) + mask + masked)
@@ -166,6 +170,14 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             body = read_frame_body(connection, frame).decode()
             if marker not in body:
                 raise RuntimeError(f"unexpected {method} response: {body}")
+        agents = send_rpc(connection, mask, 28, b'{"id":28,"method":"agents.list","params":{}}').get("result", {}).get("agents", [])
+        discovered = {agent.get("id"): agent for agent in agents}
+        if not {"aster", "claude", "codex", "gemini"}.issubset(discovered):
+            raise RuntimeError(f"K host did not return the built-in harness set: {discovered.keys()}")
+        for agent_id in ("claude", "codex", "gemini"):
+            agent = discovered[agent_id]
+            if not agent.get("kind") or "installed" not in agent:
+                raise RuntimeError(f"invalid {agent_id} discovery record: {agent}")
         save_path = ROOT / "target/k-desktop-host/smoke-save.txt"
         save_path.parent.mkdir(parents=True, exist_ok=True)
         original = "K save original\n"

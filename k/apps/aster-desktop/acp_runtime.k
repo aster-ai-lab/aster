@@ -16,9 +16,11 @@ import aster_core.stdio_rpc;
 import aster_core.store_files;
 import aster_core.value;
 import .events;
+import .harnesses;
 
 struct Launch {
     slot: i64,
+    agent_id: u8[] = "aster",
     cwd: u8[],
     state: u8[],
     session_id: u8[],
@@ -462,6 +464,7 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
 }
 
 struct StandbyConfig {
+    agent_id: u8[] = "aster",
     cwd: u8[],
     state: u8[],
     product: u8[],
@@ -490,6 +493,18 @@ fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], mo
         argv.push(0);
     }
     argv.push(0);
+    var env_block: u8[>..] = [];
+    build_acp_env(state, env_block);
+    return rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
+}
+
+fn spawn_named_acp_peer(agent_id: const u8[:], cwd: const u8[:], state: const u8[:], product: const u8[:], model: const u8[:],
+                        auto_approve: bool, peer: rpc::Peer&, token: sync::CancelToken) -> bool {
+    if agent_id == "aster" { return spawn_acp_peer(cwd, state, product, model, auto_approve, peer, token); }
+    var binary: u8[>..] = [];
+    if !desktopharness::resolve_binary(agent_id, binary) || !desktopharness::is_acp(agent_id) { return false; }
+    var argv: u8[>..] = [];
+    if !desktopharness::append_argv(agent_id, binary[..], cwd, argv) { return false; }
     var env_block: u8[>..] = [];
     build_acp_env(state, env_block);
     return rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
@@ -678,7 +693,7 @@ thread_fn standby_worker(cfg: StandbyConfig) {
     var peer = rpc::Peer { .. };
     let token = sync::cancel_token_new();
     defer sync::cancel_token_release(token);
-    if !spawn_acp_peer(cfg.cwd[..], cfg.state[..], cfg.product[..], "", true, peer, token) {
+    if !spawn_named_acp_peer(cfg.agent_id[..], cfg.cwd[..], cfg.state[..], cfg.product[..], "", true, peer, token) {
         if cfg.warm_ch.id != 0 { channel::try_send(cfg.warm_ch, "ERR"); }
         return;
     }
@@ -722,12 +737,12 @@ thread_fn session_worker(launch: Launch) {
     let token = sync::cancel_token_new();
     defer sync::cancel_token_release(token);
     let auto_approve = launch.mode[..] != "ask" && launch.mode[..] != "default";
-    if !spawn_acp_peer(launch.cwd[..], launch.state[..], launch.product[..], launch.model[..], auto_approve, peer, token) {
+    if !spawn_named_acp_peer(launch.agent_id[..], launch.cwd[..], launch.state[..], launch.product[..], launch.model[..], auto_approve, peer, token) {
         if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:spawn"); }
         desktopev::post(desktopev::HostEvent {
             kind: desktopev::ACP_ERROR,
             slot: launch.slot,
-            data: "Failed to spawn K aster-acp",
+            data: str("Failed to spawn ", launch.agent_id[..], " ACP harness"),
             ..
         });
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
