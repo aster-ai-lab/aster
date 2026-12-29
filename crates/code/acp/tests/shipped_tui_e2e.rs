@@ -1375,7 +1375,11 @@ async fn shipped_agent_recovers_from_a_refused_tool_and_bounds_repeated_denials(
             for stubborn in [false, true] {
                 let session = acp::Agent::new_session(
                     agent.conn.as_ref(),
-                    acp::NewSessionRequest::new(&workspace),
+                    acp::NewSessionRequest::new(&workspace).meta(
+                        serde_json::json!({"permissionPosture": "default"})
+                            .as_object()
+                            .cloned(),
+                    ),
                 )
                 .await
                 .unwrap();

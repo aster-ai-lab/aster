@@ -1,4 +1,4 @@
-# Aster Core and ACP 9.5.2 and Aster CLI 0.6.5
+# Aster Core and ACP 9.5.2 and Aster CLI 0.6.6
 
 - The terminal now uses K and KTUI. The CLI archive pairs the terminal with
   its matching K ACP and offline embedding assets.
