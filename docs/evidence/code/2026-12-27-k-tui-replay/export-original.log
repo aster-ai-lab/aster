@@ -1,0 +1,19 @@
+test_file_export_and_reply_copy (test_k_tui_display.Display.test_file_export_and_reply_copy) ... FAIL
+
+======================================================================
+FAIL: test_file_export_and_reply_copy (test_k_tui_display.Display.test_file_export_and_reply_copy)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/test_k_tui_display.py", line 156, in test_file_export_and_reply_copy
+    self.command("export saved chat.md", "Saved to file")
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/test_k_tui_display.py", line 28, in command
+    return self.view.observe("\r", *markers)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/k_tui_screen.py", line 64, in observe
+    raise AssertionError(f"Timed out waiting for {markers}")
+AssertionError: Timed out waiting for ('Saved to file',)
+
+----------------------------------------------------------------------
+Ran 1 test in 21.718s
+
+FAILED (failures=1)

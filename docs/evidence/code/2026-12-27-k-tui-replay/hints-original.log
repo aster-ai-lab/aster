@@ -1,0 +1,45 @@
+test_help_scroll (__main__.HintTests.test_help_scroll) ... ok
+test_narrow (__main__.HintTests.test_narrow) ... 
+  test_narrow (__main__.HintTests.test_narrow) (stage='streaming') ... FAIL
+  test_narrow (__main__.HintTests.test_narrow) (stage='complete') ... FAIL
+test_normal (__main__.HintTests.test_normal) ... 
+  test_normal (__main__.HintTests.test_normal) (stage='streaming') ... FAIL
+  test_normal (__main__.HintTests.test_normal) (stage='complete') ... FAIL
+test_side_question_during_a_live_main_turn (__main__.HintTests.test_side_question_during_a_live_main_turn) ... ok
+
+======================================================================
+FAIL: test_narrow (__main__.HintTests.test_narrow) (stage='streaming')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/test_k_tui_hints.py", line 37, in check_hints
+    self.fail(f"missing={missing}, unexpected={unexpected}, footer={footer!r}")
+AssertionError: missing=['Ctrl+c:cancel'], unexpected=['Shift+Tab:mode'], footer=' Shift+Tab:mode  │  Ctrl+p:commands'
+
+======================================================================
+FAIL: test_narrow (__main__.HintTests.test_narrow) (stage='complete')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/test_k_tui_hints.py", line 37, in check_hints
+    self.fail(f"missing={missing}, unexpected={unexpected}, footer={footer!r}")
+AssertionError: missing=['Ctrl+c:exit'], unexpected=['Shift+Tab:mode'], footer=' Shift+Tab:mode  │  Ctrl+p:commands'
+
+======================================================================
+FAIL: test_normal (__main__.HintTests.test_normal) (stage='streaming')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/test_k_tui_hints.py", line 37, in check_hints
+    self.fail(f"missing={missing}, unexpected={unexpected}, footer={footer!r}")
+AssertionError: missing=['Ctrl+c:cancel'], unexpected=['Shift+Tab:mode'], footer=' Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts'
+
+======================================================================
+FAIL: test_normal (__main__.HintTests.test_normal) (stage='complete')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/GXF-Q-8T/aster/scripts/kact/test_k_tui_hints.py", line 37, in check_hints
+    self.fail(f"missing={missing}, unexpected={unexpected}, footer={footer!r}")
+AssertionError: missing=['Ctrl+c:exit'], unexpected=['Shift+Tab:mode'], footer=' Shift+Tab:mode  │  Ctrl+p:commands  │  Ctrl+x:shortcuts'
+
+----------------------------------------------------------------------
+Ran 4 tests in 7.399s
+
+FAILED (failures=4)
