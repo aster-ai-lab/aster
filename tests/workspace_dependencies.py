@@ -38,49 +38,17 @@ class WorkspaceDependenciesTest(unittest.TestCase):
         self.assertIn("aster", names)
         self.assertTrue({"aster-core", "aster-acp"}.isdisjoint(names))
 
-    def test_root_installer_applies_office_runtime_patches(self):
-        office = json.loads((ROOT / "packages/office/package.json").read_text())
+    def test_koffice_integration_replaces_legacy_office(self):
         workspace = json.loads((ROOT / "package.json").read_text())
-        patches = office["patchedDependencies"]
-        self.assertIn("@embedpdf/snippet@2.14.3", patches)
-        view = f"prosemirror-view@{office['overrides']['prosemirror-view']}"
-        self.assertIn(view, patches)
-        required = {
-            "@embedpdf/snippet@2.14.3": patches["@embedpdf/snippet@2.14.3"],
-            view: patches[view],
-        }
-        required.update({
-            f"{name}@{version}": patches[f"{name}@{version}"]
-            for name, version in office["dependencies"].items()
-            if f"{name}@{version}" in patches
-        })
-        for name, patch in required.items():
-            expected = f"packages/office/{patch}"
-            self.assertEqual(workspace["patchedDependencies"][name], expected, name)
-            self.assertTrue((ROOT / expected).is_file(), name)
-
-    def test_products_share_one_flow_engine(self):
-        metadata = json.loads(subprocess.check_output([
-            "cargo", "metadata", "--locked", "--offline", "--no-deps",
-            "--format-version", "1",
-        ], cwd=ROOT))
-        engines = [package for package in metadata["packages"]
-                   if any(target["name"] == "aster_flow" for target in package["targets"])]
-        self.assertEqual(len(engines), 1, [package["manifest_path"] for package in engines])
-        engine = engines[0]
-        self.assertEqual(engine["name"], "aster-flow")
-        self.assertEqual(Path(engine["manifest_path"]), ROOT / "crates/flow/Cargo.toml")
-        core = next(package for package in metadata["packages"] if package["name"] == "aster-core")
-        core_deps = [dependency for dependency in core["dependencies"]
-                     if dependency["name"] == engine["name"]]
-        if core_deps:
-            self.assertEqual(len(core_deps), 1, "aster-core")
-            self.assertEqual(Path(core_deps[0]["path"]), ROOT / "crates/flow", "aster-core")
-
-    def test_office_sources_and_executable_fixtures_are_present(self):
+        self.assertNotIn("packages/office", workspace.get("workspaces", []))
+        self.assertFalse((ROOT / "packages/office").exists(), "legacy packages/office should be removed")
+        self.assertFalse((ROOT / "crates/office").exists(), "legacy crates/office should be removed")
         for path in [
-            "packages/office/src/core.ts",
-            "packages/office/generated/office-kernel.wasm",
+            "scripts/build-koffice.py",
+            "scripts/koffice_bridge.c",
+            "k/apps/aster-desktop/koffice.k",
+            "apps/desktop/apps/web/src/api/koffice.ts",
+            "apps/work/apps/web/src/api/koffice.ts",
             "packages/ce/dist/js/basecoat.js",
         ]:
             self.assertTrue((ROOT / path).is_file(), path)
@@ -89,40 +57,6 @@ class WorkspaceDependenciesTest(unittest.TestCase):
             "plugin-v3/package/tools/convert/bin/convert",
         ]:
             self.assertTrue(os.access(ROOT / "crates/use/extension/fixtures/packages" / path, os.X_OK))
-
-    def test_office_kernel_rebuilds_from_the_workspace(self):
-        package = (ROOT / "packages/office/package.json").read_text(encoding="utf-8")
-        script = (ROOT / "packages/office/scripts/build-office-kernel.sh").read_text(encoding="utf-8")
-        self.assertIn('"build": "bash scripts/build-office-kernel.sh && rslib"', package)
-        self.assertIn("--locked", script)
-        self.assertIn("--package aster-office-web-kernel", script)
-        self.assertIn("OFFICE_KERNEL_REQUIRED", script)
-        self.assertIn("generated/office-kernel.wasm", script)
-        self.assertNotIn("apps/work", script)
-
-    @unittest.skipIf(os.name == "nt", "This probe uses POSIX shell tool shims")
-    def test_office_packaging_requires_wasm_toolchain_even_with_a_cached_kernel(self):
-        script = Path("packages/office/scripts/build-office-kernel.sh")
-        with tempfile.TemporaryDirectory(prefix="office-kernel-") as directory:
-            root = Path(directory)
-            (root / script).parent.mkdir(parents=True)
-            (root / script).write_bytes((ROOT / script).read_bytes())
-            (root / "crates/office").mkdir(parents=True)
-            kernel = root / "packages/office/generated/office-kernel.wasm"
-            kernel.parent.mkdir()
-            kernel.write_bytes(b"cached kernel fixture")
-            rustup = root / "rustup"
-            rustup.write_text("#!/bin/sh\nprintf '%s\\n' aarch64-apple-darwin\n", encoding="utf-8")
-            rustup.chmod(0o755)
-            result = subprocess.run(
-                ["bash", str(root / script)], cwd=root,
-                env={**os.environ, "PATH": str(root) + os.pathsep + os.defpath,
-                     "OFFICE_KERNEL_REQUIRED": "1"},
-                text=True, encoding="utf-8", capture_output=True, timeout=10,
-            )
-            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            self.assertIn("Missing Rust target wasm32-unknown-unknown", result.stderr)
-            self.assertEqual(kernel.read_bytes(), b"cached kernel fixture")
 
     def test_studio_is_independent(self):
         modules = (ROOT / ".gitmodules").read_text()
@@ -153,7 +87,7 @@ class WorkspaceDependenciesTest(unittest.TestCase):
         ], cwd=ROOT)
         metadata = json.loads(output)
         names = {package["name"] for package in metadata["packages"]}
-        self.assertTrue({"aster", "aster-acp", "aster-office-cli"} <= names)
+        self.assertTrue({"aster", "aster-acp"} <= names)
         self.assertNotIn("aster-dream", names)
         self.assertFalse([name for name in names if name.startswith("aster-studio")])
         for package in metadata["packages"]:

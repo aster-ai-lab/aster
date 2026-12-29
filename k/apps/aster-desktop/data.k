@@ -38,13 +38,71 @@ fn thread_flags(dir: const u8[:], archived: bool&, pinned: bool&) {
     if issue.len == 0 { archived = value::flag(state, "archived"); pinned = value::flag(state, "pinned"); }
 }
 
-fn thread_title(dir: const u8[:], out: u8[>..]&) {
-    var data: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, "automatic-title.json"), 4096, data) { return; }
+fn default_title_from_text(text: const u8[:], out: u8[>..]&) {
+    let trimmed = trim(text);
+    if trimmed.len == 0 { return; }
+    let first_line, _, _ = split_once(trimmed, '\n');
+    let clean = trim(first_line);
+    if clean.len == 0 { return; }
+    var end = min(clean.len, 72);
+    while end > 0 && end < clean.len && (clean[end] & 0xC0) == 0x80 {
+        end--;
+    }
+    if end == 0 { return; }
+    out.append(clean[..end]);
+    if end < clean.len { out.append("…"); }
+}
+
+fn first_user_message_from_items(dir: const u8[:], out: u8[>..]&) {
+    var rich: u8[>..] = [];
+    if !store::read_bounded(config::join_path(dir, "desktop-items.json"), store::MAX_HISTORY, rich) || rich.len < 2 { return; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let title, issue = json::parse(data, nodes, decoded);
-    if issue.len == 0 { let value, ok = json::as_string(title); if ok { out.append(trim(value)); } }
+    let parsed, err = json::parse(rich, nodes, decoded);
+    if err.len != 0 { return; }
+    guard parsed else { return; }
+    if !value::is_array(parsed) { return; }
+    json::each(parsed) { item =>
+        if out.len > 0 { return; }
+        if value::text(item, "type") != "user_message" { return; }
+        let content = json::member(item, "content");
+        guard content else { return; }
+        if !value::is_array(content) { return; }
+        json::each(content) { part =>
+            if out.len > 0 { return; }
+            if value::text(part, "type") == "text" {
+                let text = value::text(part, "text");
+                if text.len > 0 { default_title_from_text(text, out); }
+            }
+        }
+    }
+}
+
+fn thread_title(dir: const u8[:], out: u8[>..]&) {
+    var data: u8[>..] = [];
+    if store::read_bounded(config::join_path(dir, "automatic-title.json"), 4096, data) {
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let title, issue = json::parse(data, nodes, decoded);
+        if issue.len == 0 {
+            let value, ok = json::as_string(title);
+            if ok {
+                let t = trim(value);
+                if t.len > 0 { out.append(t); return; }
+            }
+        }
+    }
+    first_user_message_from_items(dir, out);
+}
+
+fn save_default_title(state: const u8[:], cwd: const u8[:], native: const u8[:], title: const u8[:]) {
+    let clean = trim(title);
+    if clean.len == 0 || clean.len > 512 || !unicode::valid_utf8(clean) { return; }
+    var dir: u8[>..] = [];
+    if !locate_session_dir(state, cwd, native, dir) { return; }
+    let file = config::join_path(dir, "automatic-title.json");
+    if stat_kind(file, false) != 0 { return; }
+    store::write_private_fast(file, value::quoted(clean));
 }
 
 fn locate_session_dir(state: const u8[:], cwd: const u8[:], native: const u8[:], dir: u8[>..]&) -> bool {
@@ -102,15 +160,23 @@ fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u
             thread_flags(dir, archived, pinned);
             thread_title(dir, custom_title);
         }
-        let summary_title = if custom_title.len > 0 { custom_title[..] } else { value::text(item, "summary") };
+        let prompt = value::text(item, "firstPrompt");
+        let item_summary = value::text(item, "summary");
+        var fallback_title: u8[>..] = [];
+        if custom_title.len == 0 && item_summary.len == 0 && prompt.len > 0 {
+            default_title_from_text(prompt, fallback_title);
+        }
+        let summary_title = if custom_title.len > 0 { custom_title[..] }
+            else if item_summary.len > 0 { item_summary }
+            else if fallback_title.len > 0 { fallback_title[..] }
+            else { "" };
         format(out, "{\"id\":", value::quoted(str("aster:", native))[..],
             ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
             ",\"title\":", value::quoted(summary_title)[..],
-            ",\"preview\":", value::quoted(value::text(item, "firstPrompt"))[..],
+            ",\"preview\":", value::quoted(if prompt.len > 0 { prompt } else { summary_title })[..],
             ",\"cwd\":", value::quoted(cwd)[..], ",\"createdAt\":null,\"updatedAt\":", updated,
             ",\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
             "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null,");
-        let prompt = value::text(item, "firstPrompt");
         format(out, "\"firstPrompt\":", value::quoted(prompt)[..],
             ",\"numMessages\":", value::number(item, "numMessages"), "}");
     }
@@ -130,6 +196,33 @@ fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     out.append("{\"threads\":[");
     list_threads_into(cwd, state, seen_ids, first, out);
     out.append("],\"nextCursor\":null}");
+    return true;
+}
+
+fn thread_items_array(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&, dir_out: u8[>..]&) -> bool {
+    dir_out.clear();
+    if !locate_session_dir(state, cwd, native, dir_out) || dir_out.len == 0 {
+        out.append("[]");
+        return false;
+    }
+    // Prefer rich desktop-items.json directly without double JSON parse/re-encode.
+    var rich: u8[>..] = [];
+    if store::read_bounded(config::join_path(dir_out, "desktop-items.json"), store::MAX_HISTORY, rich) && rich.len > 1 {
+        let trimmed = trim(rich);
+        if trimmed.len >= 2 && trimmed[0] == '[' && trimmed[trimmed.len - 1] == ']' {
+            out.append(trimmed);
+            return true;
+        }
+    }
+    var wrap: u8[>..] = [];
+    thread_items(native, cwd, state, wrap);
+    let prefix = "{\"items\":";
+    let suffix = ",\"hasMore\":false}";
+    if starts_with(wrap, prefix) && ends_with(wrap, suffix) && wrap.len >= prefix.len + suffix.len {
+        out.append(wrap[prefix.len..wrap.len - suffix.len]);
+    } else {
+        out.append("[]");
+    }
     return true;
 }
 
@@ -415,12 +508,12 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_m
     }
     format(out, "]},{\"id\":\"mode\",\"name\":\"Permission mode\",\"description\":null,\"category\":\"mode\",\"currentValue\":",
         value::quoted(mode_val)[..], ",\"choices\":[");
-    out.append("{\"value\":\"default\",\"name\":\"Normal\",\"description\":\"Ask before running commands or editing files\",\"group\":null,\"danger\":false},");
-    out.append("{\"value\":\"accept_edits\",\"name\":\"Accept Edits\",\"description\":\"Automatically accept file edits\",\"group\":null,\"danger\":false},");
-    out.append("{\"value\":\"plan\",\"name\":\"Plan\",\"description\":\"Inspect and plan without modifying files\",\"group\":null,\"danger\":false},");
-    out.append("{\"value\":\"yolo\",\"name\":\"YOLO\",\"description\":\"Run local commands on the host without approval prompts\",\"group\":null,\"danger\":true}");
+    out.append("{\"value\":\"default\",\"name\":\"Normal\",\"description\":\"Allow workspace reads; ask before changes and commands; host execution requires approval\",\"group\":null,\"danger\":false},");
+    out.append("{\"value\":\"accept_edits\",\"name\":\"Accept Edits\",\"description\":\"Allow workspace edits and sandboxed commands; host execution and network grants require approval\",\"group\":null,\"danger\":false},");
+    out.append("{\"value\":\"plan\",\"name\":\"Plan\",\"description\":\"Read and plan without workspace writes\",\"group\":null,\"danger\":false},");
+    out.append("{\"value\":\"yolo\",\"name\":\"YOLO\",\"description\":\"Run local commands on the host without sandboxing or approval prompts; explicit tool denies still apply\",\"group\":null,\"danger\":true}");
     out.append("]}],\"commands\":[");
-    out.append("{\"name\":\"compact\",\"description\":\"Summarize conversation history\",\"inputHint\":null},");
+    out.append("{\"name\":\"compact\",\"description\":\"Summarize the conversation to free up context\",\"inputHint\":null},");
     out.append("{\"name\":\"clear\",\"description\":\"Clear current conversation\",\"inputHint\":null},");
     out.append("{\"name\":\"status\",\"description\":\"Show current session status\",\"inputHint\":null},");
     out.append("{\"name\":\"help\",\"description\":\"Show available commands\",\"inputHint\":null}");
@@ -739,34 +832,6 @@ fn workspace_entry(params: json::Node?, workspace: const u8[:]) -> bool {
     return false;
 }
 
-fn fs_find_walk(root: const u8[:], directory: const u8[:], needle: const u8[:], depth: i64, limit: i64,
-                paths: u8[>..]&, directories: u8[>..]&, count: i64&, first_path: bool&, first_directory: bool&) {
-    if depth > 12 || count >= limit { return; }
-    var rows: dirscan::Entry[>..] = [];
-    if !dirscan::read(directory, rows) { return; }
-    for row in rows {
-        if count >= limit { break; }
-        if row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
-        let full = config::join_path(directory, row.name);
-        var relative: u8[>..] = [];
-        if !path::relative(root, full, relative) { continue; }
-        var lowered = str(relative[..]);
-        to_lower(lowered[..]);
-        if find(lowered[..], needle) >= 0 {
-            if row.kind == 2 {
-                if !first_directory { directories.push(','); }
-                first_directory = false;
-                directories.append(value::quoted(relative)[..]);
-            } else {
-                if !first_path { paths.push(','); }
-                first_path = false;
-                paths.append(value::quoted(relative)[..]);
-            }
-            count++;
-        }
-    }
-}
-
 fn fs_find(cwd_raw: const u8[:], query: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
     let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
     if query.len == 0 || query.len > 256 { return false; }
@@ -775,16 +840,46 @@ fn fs_find(cwd_raw: const u8[:], query: const u8[:], workspace: const u8[:], out
     var needle = str(query); to_lower(needle[..]);
     var paths: u8[>..] = [];
     var directories: u8[>..] = [];
+    var queue: u8[>..] = [];
+    queue.append(root[..]);
+    queue.push(0);
+    var cursor: i64 = 0;
+    var visited: i64 = 0;
     var count: i64 = 0;
     var first_path = true;
     var first_directory = true;
-    fs_find_walk(root, root, needle, 0, 100, paths, directories, count, first_path, first_directory);
-    var top: dirscan::Entry[>..] = [];
-    if dirscan::read(root, top) {
-        for row in top {
+    while cursor < queue.len && count < 100 && visited < 512 {
+        var end = cursor;
+        while end < queue.len && queue[end] != 0 { end++; }
+        let directory = str(queue[cursor..end]);
+        cursor = end + 1;
+        visited++;
+        var rows: dirscan::Entry[>..] = [];
+        if !dirscan::read(directory[..], rows) { continue; }
+        for row in rows {
             if count >= 100 { break; }
-            if row.kind != 2 || row.name == ".git" || row.name == "node_modules" || row.name == "target" { continue; }
-            fs_find_walk(root, config::join_path(root, row.name), needle, 1, 100, paths, directories, count, first_path, first_directory);
+            if row.name == ".git" || row.name == "node_modules" || row.name == "target" || row.name == ".next" || row.name == "dist" { continue; }
+            let full = config::join_path(directory[..], row.name);
+            var relative: u8[>..] = [];
+            if !path::relative(root, full, relative) { continue; }
+            var lowered = str(relative[..]);
+            to_lower(lowered[..]);
+            if find(lowered[..], needle) >= 0 {
+                if row.kind == 2 {
+                    if !first_directory { directories.push(','); }
+                    first_directory = false;
+                    directories.append(value::quoted(relative)[..]);
+                } else {
+                    if !first_path { paths.push(','); }
+                    first_path = false;
+                    paths.append(value::quoted(relative)[..]);
+                }
+                count++;
+            }
+            if row.kind == 2 && queue.len < 262144 {
+                queue.append(full[..]);
+                queue.push(0);
+            }
         }
     }
     format(out, "{\"paths\":[", paths[..], "],\"directories\":[", directories[..], "]}");

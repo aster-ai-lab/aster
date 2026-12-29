@@ -105,12 +105,17 @@ desktop-shared-check:
 desktop-shared-sync:
     python3 scripts/desktop_shared.py --sync
 
-# Build the two companion executables for ACP and Office from this workspace.
+# Build the companion executables for ACP and KOffice.
 build-companions:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "${RUSTC_WRAPPER+x}" != x ] && command -v sccache >/dev/null 2>&1; then export RUSTC_WRAPPER=sccache; fi
-    cargo build --locked -p aster-acp -p aster-office-cli --features aster-acp/headless-search
+    cargo build --locked -p aster-acp --features aster-acp/headless-search
+    python3 scripts/build-koffice.py
+
+# Stage KOffice binaries, libkoffice SDK, fonts, and koffice-bridge from external KOffice repo.
+build-koffice *args:
+    python3 scripts/build-koffice.py {{args}}
 
 build-desktop:
     python3 scripts/kact/local.py desktop --build-only

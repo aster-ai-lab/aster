@@ -456,7 +456,7 @@ just code --cwd /path/to/project
 | 启动独立的 Aster 桌面客户端（首次运行自动初始化 `apps/desktop`） | `just desktop` |
 | 启动独立的 ToWork 客户端 | `just towork` |
 | 嵌入 Core 与接口说明 | [Core](crates/rust-reference/core/src/lib.rs) · [手册索引](crates/code/manual/README.md) |
-| 共享界面与文档工具 | [UI](packages/ui) · [Office](packages/office) · [Form](packages/form) |
+| 共享界面与文档工具 | [UI](packages/ui) · [Office 文档](apps/web/content/docs/office/current/) · [Form](packages/form) |
 | 官网与文档 | [apps/web](apps/web) |
 
 Aster Desktop 和 ToWork 分别管理品牌、数据及更新包。Studio 在[独立仓库](https://github.com/aster-ai-lab/studio)中维护。

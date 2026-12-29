@@ -1,5 +1,6 @@
 apps/desktop/src-tauri/src/browser.rs
 apps/web/src/api/agentOptions.ts
+apps/web/src/api/koffice.ts
 apps/web/src/api/protocol.ts
 apps/web/src/api/ws.test.ts
 apps/web/src/api/ws.ts
@@ -23,12 +24,15 @@ apps/web/src/components/chat/turnPreview.test.ts
 apps/web/src/components/chat/turnPreview.ts
 apps/web/src/components/chat/useSlashCatalog.ts
 apps/web/src/components/drawer/OfficeBatchButton.tsx
+apps/web/src/components/drawer/OfficeEditor.tsx
 apps/web/src/components/drawer/OfficePreview.tsx
 apps/web/src/components/drawer/OfficeSelectionTools.tsx
 apps/web/src/components/drawer/TerminalPanel.tsx
+apps/web/src/components/drawer/floatingAnchor.ts
 apps/web/src/components/drawer/officeBatch.test.ts
 apps/web/src/components/drawer/officeBatch.ts
 apps/web/src/components/drawer/officeBatchContext.ts
+apps/web/src/components/drawer/officeCore.ts
 apps/web/src/components/drawer/suggestionDiffMode.test.ts
 apps/web/src/components/drawer/suggestionHelpers.ts
 apps/web/src/components/drawer/workspaceTabs.test.ts

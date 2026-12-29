@@ -8,6 +8,7 @@ const WS_OPENED = 1;
 const WS_RPC = 2;
 const WS_CONTROL = 3;
 const WS_CLOSED = 4;
+const RPC_REPLY = 5;
 
 const ACP_READY = 10;
 const ACP_THOUGHT = 11;

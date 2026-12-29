@@ -184,9 +184,12 @@ adapted from Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io
   submodules. Preserve each client's identity, assets, settings and data
   directory. Use `just desktop-shared-check` to verify shared sources.
   Studio is maintained exclusively in its own repository.
-- Office lives in `packages/office` and `crates/office`; it must build without
-  the retired application. Its required sources have been merged.
-  Do not import old user state or add a second Cargo workspace or lockfile.
+- Desktop Office editing is provided by the KOffice runtime through the pure-K
+  desktop host. Stage that runtime with `scripts/build-koffice.py`, selecting
+  the external checkout with `ASTER_KOFFICE_ROOT`, `KOFFICE_ROOT`, or
+  `--koffice-root`. The retired `packages/office` and `crates/office` trees are
+  intentionally absent. Do not import old user state or add a second Cargo
+  workspace or lockfile.
   The `aster` build has no accounts; `toyou` retains managed authentication.
   See `specs/004-desktop-default-aster`.
 - All members have `publish = false`; Aster dependencies, including optional

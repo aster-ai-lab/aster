@@ -35,7 +35,6 @@ uuid = {version = "1", features = ["v4"]}
 url = {workspace = true}
 aster-okf = {path = "../../okf"}
 aster-acl = {path = "../../acl"}
-aster-office = {path = "../../office/crates/core", default-features = false}
 aster-fast-worktree = { path = "../../terminal/crates/codegen/aster-fast-worktree", features = ["metadata"] }
 unicode-segmentation = {workspace = true}
 aster-mermaid = {path = "../../terminal/crates/codegen/aster-mermaid", optional = true}

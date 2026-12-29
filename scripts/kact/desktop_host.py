@@ -205,6 +205,8 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         thread = result.get("thread", {})
         if not thread.get("id", "").startswith("aster:") or not result.get("items", {}).get("items"):
             raise RuntimeError(f"unexpected threads.start response: {reply}")
+        if thread.get("title") != "K desktop persistence smoke":
+            raise RuntimeError(f"threads.start did not set default title: {thread}")
         # Verify concurrent HTTP still responds while the WebSocket is open.
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1.0) as health_resp:
             if health_resp.status != 200 or BUILD_ID not in health_resp.read().decode():
@@ -263,6 +265,48 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("notificationsEnabled") is not False:
             raise RuntimeError(f"settings patches did not merge: {reply}")
+        # Verify KOffice status & live embedded session open/render/edit/close when staged.
+        reply = send_rpc(connection, mask, 23, b'{"id":23,"method":"koffice.status","params":{}}')
+        ko_status = reply.get("result", {})
+        if ko_status.get("available"):
+            ko_md = ROOT / "target/k-desktop-host/smoke-koffice.md"
+            ko_md.write_text("# KOffice Smoke\n\nInitial paragraph.\n", encoding="utf-8")
+            try:
+                open_req = json.dumps({"id": 24, "method": "koffice.open", "params": {
+                    "cwd": str(ROOT), "path": "target/k-desktop-host/smoke-koffice.md",
+                    "width": 720, "height": 480, "dark": True, "english": True,
+                }}, separators=(",", ":")).encode()
+                opened = send_rpc(connection, mask, 24, open_req).get("result", {})
+                sid = opened.get("sessionId")
+                if not sid or opened.get("kind") != "md" or not opened.get("frameSeq"):
+                    raise RuntimeError(f"unexpected koffice.open response: {opened}")
+                frame_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/koffice/frame?session={sid}&v={opened['frameSeq']}",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                with urllib.request.urlopen(frame_req, timeout=2.0) as frame_resp:
+                    png = frame_resp.read()
+                    if frame_resp.status != 200 or png[:8] != b"\x89PNG\r\n\x1a\n":
+                        raise RuntimeError(f"invalid koffice frame PNG ({frame_resp.status}, {len(png)} bytes)")
+                exec_req = json.dumps({"id": 25, "method": "koffice.execute", "params": {
+                    "sessionId": sid, "expected": 0, "command": {"action": "type_text", "text": "Smoke line 2"},
+                }}, separators=(",", ":")).encode()
+                edited = send_rpc(connection, mask, 25, exec_req).get("result", {})
+                if edited.get("revision") != 1 or not edited.get("dirty"):
+                    raise RuntimeError(f"unexpected koffice.execute response: {edited}")
+                save_req = json.dumps({"id": 26, "method": "koffice.save", "params": {
+                    "sessionId": sid, "expected": 1,
+                }}, separators=(",", ":")).encode()
+                saved = send_rpc(connection, mask, 26, save_req).get("result", {})
+                if not saved.get("saved") or saved.get("conflict"):
+                    raise RuntimeError(f"unexpected koffice.save response: {saved}")
+                if "Smoke line 2" not in ko_md.read_text(encoding="utf-8"):
+                    raise RuntimeError("koffice.save did not persist edited Markdown")
+                close_req = json.dumps({"id": 27, "method": "koffice.close", "params": {"sessionId": sid, "discard": True}}, separators=(",", ":")).encode()
+                send_rpc(connection, mask, 27, close_req)
+            finally:
+                if ko_md.exists():
+                    ko_md.unlink()
 
 
 def send_rpc(connection: socket.socket, mask: bytes, expected_id: int, request: bytes) -> dict:

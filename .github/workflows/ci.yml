@@ -98,7 +98,7 @@ jobs:
         run: cargo check --locked -p aster-core --features ci-all,deep-live
       - name: Build product and companion
         run: |
-          cargo build --locked -p aster -p aster-acp -p aster-office-cli
+          cargo build --locked -p aster -p aster-acp
       - name: Product and runtime tests
         run: cargo test --locked -p aster -p aster-acl -p aster-effect
       - name: Shell bounded continuation contracts

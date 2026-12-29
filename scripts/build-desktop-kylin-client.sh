@@ -7,8 +7,6 @@ cd "$(dirname "$0")/.."
   exit 1
 }
 target=x86_64-unknown-linux-musl
-bun install --no-save --filter @aster-ai-lab/office
-(cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
 pnpm --dir apps/desktop/apps/web install --frozen-lockfile
 pnpm --dir apps/desktop/apps/web build
 test -s apps/desktop/apps/web/dist/index.html

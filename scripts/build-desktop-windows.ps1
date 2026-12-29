@@ -16,10 +16,6 @@ try {
         throw 'Missing ACP build identity'
     }
 
-    bun install --no-save --filter '@aster-ai-lab/office'
-    if ($LASTEXITCODE) { throw 'Office dependency installation failed' }
-    bash -c 'cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build'
-    if ($LASTEXITCODE) { throw 'Office build failed' }
     if ($ToWork) {
         $previous = $env:TOWORK_ACP
         try {

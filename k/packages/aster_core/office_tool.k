@@ -1,10 +1,13 @@
 namespace documents;
 import std;
 import os;
+import path;
 import json;
 import crypto;
 import sync;
 import aster_office;
+import .config;
+import .process;
 import .workspace;
 import .turn;
 import .value;
@@ -17,6 +20,35 @@ fn digest(data: const u8[:]) -> u8[>..] {
     return output;
 }
 
+fn find_koffice_cli(workspace: const u8[:], out: u8[>..]&) -> bool {
+    out.clear();
+    var direct: u8[>..] = [];
+    if env("ASTER_KOFFICE_CLI", direct) && direct.len > 0 && stat_kind(direct, true) == 1 {
+        out.append(direct[..]);
+        return true;
+    }
+    var ko_dir: u8[>..] = [];
+    if env("ASTER_KOFFICE_DIR", ko_dir) && ko_dir.len > 0 {
+        let c = config::join_path(ko_dir, "bin/koffice-cli");
+        if stat_kind(c, true) == 1 { out.append(c[..]); return true; }
+    }
+    var invoked: u8[>..] = [];
+    var exe: u8[>..] = [];
+    arg(0, invoked);
+    if invoked.len > 0 && realpath(invoked, exe) && exe.len > 0 {
+        let dir = path::dir(exe);
+        let sib = config::join_path(dir, "koffice-cli");
+        if stat_kind(sib, true) == 1 { out.append(sib[..]); return true; }
+        let res = config::join_path(dir, "../Resources/koffice/bin/koffice-cli");
+        if stat_kind(res, true) == 1 { out.append(res[..]); return true; }
+    }
+    if workspace.len > 0 {
+        let local = config::join_path(workspace, "target/koffice/bin/koffice-cli");
+        if stat_kind(local, true) == 1 { out.append(local[..]); return true; }
+    }
+    return false;
+}
+
 fn read(run: const agent::Run&, args: json::Node?, out: u8[>..]&) -> bool {
     let request = value::text(args, "file_path");
     var path: u8[>..] = [];
@@ -27,9 +59,42 @@ fn read(run: const agent::Run&, args: json::Node?, out: u8[>..]&) -> bool {
     let limit = value::number(args, "limit", 200);
     let relative = tools::display(run, path);
     let ext = permissions::lowercase(relative);
+    if ends_with(ext[..], ".pdf") {
+        var cli: u8[>..] = [];
+        var data: u8[>..] = [];
+        if !find_koffice_cli(run.workspace, cli) || !store::read_bounded(path, opc::MAX_FILE, data) {
+            out.append("PDF reading requires bundled KOffice CLI.");
+            return false;
+        }
+        var argv: u8[>..] = [];
+        argv.append(cli[..]); argv.push(0);
+        argv.append("find"); argv.push(0);
+        argv.append(path[..]); argv.push(0);
+        if key.len > 0 { argv.append(key); argv.push(0); }
+        argv.append("--find"); argv.push(0);
+        argv.append(".+"); argv.push(0);
+        argv.append("--regex"); argv.push(0);
+        argv.append("--limit"); argv.push(0);
+        argv.append(str(if limit > 0 && limit <= 1000 { limit } else { 200 })[..]); argv.push(0);
+        argv.append("--json"); argv.push(0);
+        argv.push(0);
+        var stdout: u8[>..] = [];
+        var stderr: u8[>..] = [];
+        let code = process::run(argv[..], run.workspace, " ", 15000, 56000, run.cancel, stdout, stderr);
+        if code != 0 {
+            out.append("KOffice failed to extract PDF text.");
+            return false;
+        }
+        let body = str("{\"kind\":\"pdf\",\"file_path\":", value::quoted(relative)[..], ",\"source_sha256\":\"",
+            digest(data)[..], "\",\"capabilities\":{\"ooxml\":true,\"pdf_text\":true,\"pdf_page_image\":false,\"ocr\":false},\"text\":",
+            value::quoted(stdout[..])[..], "}");
+        if body.len > 65536 { out.append("Document response exceeds 64 KiB."); return false; }
+        out.append(body[..]);
+        return true;
+    }
     let kind = if ends_with(ext[..], ".docx") { "docx" } else if ends_with(ext[..], ".xlsx") { "xlsx" }
         else if ends_with(ext[..], ".pptx") { "pptx" } else { "" };
-    if kind.len == 0 { out.append("PDF and image OCR require an admitted document host."); return false; }
+    if kind.len == 0 { out.append("Unsupported Office format; supported: docx, xlsx, pptx, pdf."); return false; }
     var data: u8[>..] = [];
     var content: u8[>..] = [];
     if !store::read_bounded(path, opc::MAX_FILE, data) || sync::cancel_token_is_canceled(run.cancel) ||

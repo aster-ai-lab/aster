@@ -12,8 +12,6 @@ build_id=$("$acp" --build-id)
 python3 scripts/build-desktop-host.py darwin-x64
 host="$root/target/desktop-host/darwin-x64/aster-desktop-host"
 test "$(lipo -archs "$host")" = x86_64
-bun install --no-save --filter @aster-ai-lab/office
-(cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
 for product in desktop work; do
   (
     cd "$root/apps/$product"

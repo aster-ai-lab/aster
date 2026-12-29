@@ -189,7 +189,12 @@ fn wait_reply_id(slot: i64, peer: rpc::Peer&, expected_id: i64, response: u8[>..
             continue;
         }
         if value::number(packet, "id", -1) == expected_id {
-            if json::member(packet, "error") { return false; }
+            let err_node = json::member(packet, "error");
+            if err_node {
+                let msg = value::text(err_node, "message");
+                if msg.len > 0 { response.append(msg); }
+                return false;
+            }
             let result = json::member(packet, "result");
             if result { response.append(value::encode(result)[..]); }
             return true;
@@ -565,7 +570,8 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
         }
         if !wait_reply_id(slot, peer, cid, resp) {
             if ready_ch.id != 0 { channel::try_send(ready_ch, "ERR:new"); }
-            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "K ACP session/new failed", .. });
+            let err_msg = if resp.len > 0 { resp[..] } else { "K ACP session/new failed" };
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: err_msg, .. });
             desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
             return;
         }
@@ -589,7 +595,8 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             let cid = req_id; req_id++;
             if !send_acp(slot, peer, create[..]) || !wait_reply_id(slot, peer, cid, resp) {
                 if ready_ch.id != 0 { channel::try_send(ready_ch, "ERR:load"); }
-                desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "K ACP session/load failed", .. });
+                let err_msg = if resp.len > 0 { resp[..] } else { "K ACP session/load failed" };
+                desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: err_msg, .. });
                 desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
                 return;
             }
@@ -621,14 +628,17 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
         }
     }
     // Keep the K ACP session warm for follow-up turns, option switches, or detach.
+    var idle_polls: i64 = 0;
     loop {
         var cmd_raw: u8[>..] = [];
         let got = channel::try_recv(cmd_ch, cmd_raw);
         if got < 0 { break; }
         if got == 0 {
-            sleep_ms(1);
+            idle_polls++;
+            sleep_ms(if idle_polls < 50 { 1 } else if idle_polls < 200 { 4 } else { 12 });
             continue;
         }
+        idle_polls = 0;
         var cn: json::Node[>..] = [];
         var cb: u8[>..] = [];
         let cmd, cerr = json::parse(cmd_raw, cn, cb);
@@ -679,11 +689,13 @@ thread_fn standby_worker(cfg: StandbyConfig) {
     }
     if cfg.warm_ch.id != 0 { channel::try_send(cfg.warm_ch, "WARM"); }
     var raw: u8[>..] = [];
+    var standby_polls: i64 = 0;
     loop {
         let got = channel::try_recv(cfg.assign_ch, raw);
         if got < 0 { return; }
         if got == 1 { break; }
-        sleep_ms(1);
+        standby_polls++;
+        sleep_ms(if standby_polls < 50 { 1 } else if standby_polls < 200 { 4 } else { 12 });
     }
     channel::release(cfg.assign_ch);
     var nodes: json::Node[>..] = [];

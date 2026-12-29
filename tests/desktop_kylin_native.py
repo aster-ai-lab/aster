@@ -129,6 +129,26 @@ class NativeKylin(unittest.TestCase):
             host.write_bytes(b"index.html" + entry.read_bytes())
             office.check(host, root)
 
+    @patch.object(office, "REQUIRED", ("index.html",))
+    def test_pure_k_packaged_web_requires_matching_resources(self):
+        with tempfile.TemporaryDirectory(prefix="麒麟 k-host ") as folder:
+            root = Path(folder)
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "index.html").write_bytes(b"current renderer")
+            macos = root / "Aster.app/Contents/MacOS"
+            web = root / "Aster.app/Contents/Resources/web"
+            macos.mkdir(parents=True)
+            web.mkdir(parents=True)
+            host = macos / "Aster"
+            host.write_bytes(b"thin-tauri-shell")
+            (macos / "aster-desktop-host").write_bytes(b"k-host")
+            (web / "index.html").write_bytes(b"current renderer")
+            office.check(host, dist)
+            (web / "index.html").write_bytes(b"stale renderer")
+            with self.assertRaises(SystemExit):
+                office.check(host, dist)
+
 
 if __name__ == "__main__":
     unittest.main()

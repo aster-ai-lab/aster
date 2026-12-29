@@ -34,17 +34,33 @@ fn write_all(socket: i64, data: const u8[:]) -> bool {
     return true;
 }
 
-fn respond(socket: i64, status: const u8[:], content_type: const u8[:], body: const u8[:], extra_headers: const u8[:] = "") -> bool {
+fn wants_keep_alive(header: const u8[:]) -> bool {
+    let conn = header_value(header, "connection");
+    if conn.len == 0 { return true; }
+    var lower = str(conn);
+    to_lower(lower[..]);
+    return find(lower[..], "close") < 0;
+}
+
+fn respond_ex(socket: i64, status: const u8[:], content_type: const u8[:], body: const u8[:],
+              cache_control: const u8[:], extra_headers: const u8[:], keep_alive: bool, is_head: bool) -> bool {
+    let conn = if keep_alive { "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=64\r\n\r\n" } else { "Connection: close\r\n\r\n" };
     let wire = str("HTTP/1.1 ", status, "\r\nContent-Type: ", content_type,
-        "\r\nContent-Length: ", body.len, "\r\nCache-Control: no-store\r\n",
-        extra_headers, "Connection: close\r\n\r\n");
+        "\r\nContent-Length: ", body.len, "\r\nCache-Control: ", cache_control, "\r\n",
+        extra_headers, conn);
     if !write_all(socket, wire) { return false; }
-    if body.len > 0 { return write_all(socket, body); }
+    if !is_head && body.len > 0 { return write_all(socket, body); }
     return true;
 }
 
-fn respond_empty(socket: i64, status: const u8[:]) -> bool {
-    let wire = str("HTTP/1.1 ", status, "\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+fn respond(socket: i64, status: const u8[:], content_type: const u8[:], body: const u8[:],
+           extra_headers: const u8[:] = "", keep_alive: bool = false) -> bool {
+    return respond_ex(socket, status, content_type, body, "no-store", extra_headers, keep_alive, false);
+}
+
+fn respond_empty(socket: i64, status: const u8[:], keep_alive: bool = false) -> bool {
+    let conn = if keep_alive { "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=64\r\n\r\n" } else { "Connection: close\r\n\r\n" };
+    let wire = str("HTTP/1.1 ", status, "\r\nContent-Length: 0\r\nCache-Control: no-store\r\n", conn);
     return write_all(socket, wire);
 }
 
@@ -317,28 +333,35 @@ fn handle_office_draft(socket: i64, method: const u8[:], header: const u8[:], qu
     return respond_empty(socket, "405 Method Not Allowed");
 }
 
-fn static_page(socket: i64, req_path: const u8[:], root: const u8[:]) -> bool {
+fn static_page(socket: i64, req_path: const u8[:], root: const u8[:], keep_alive: bool, is_head: bool, ok_write: bool&) -> bool {
     if req_path == "/api" || starts_with(req_path, "/api/") { return false; }
     if root.len == 0 || req_path.len > 2048 || find(req_path, "..") >= 0 || contains(req_path, '\\') { return false; }
     let relative = if req_path == "/" { "index.html" } else { req_path[1..] };
     var file = config::join_path(root, relative);
-    if stat_kind(file, false) != 1 { file = config::join_path(root, "index.html"); }
+    var is_asset = starts_with(req_path, "/assets/");
+    if stat_kind(file, false) != 1 {
+        file = config::join_path(root, "index.html");
+        is_asset = false;
+    }
     var body: u8[>..] = [];
     if !store::read_bounded(file, 16777216, body) { return false; }
-    return respond(socket, "200 OK", mime_for(file), body[..]);
+    let cache = if is_asset { "public, max-age=31536000, immutable" } else { "no-store" };
+    ok_write = respond_ex(socket, "200 OK", mime_for(file), body[..], cache, "", keep_alive, is_head);
+    return true;
 }
 
 // Handles a complete non-WebSocket HTTP request after headers have been read.
-fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: const u8[:], workspace: const u8[:], state: const u8[:], web_root: const u8[:]) {
-    if !origin_ok(request) { respond_empty(socket, "403 Forbidden"); return; }
+// Returns true when the caller may keep the TCP connection open for HTTP/1.1 Keep-Alive.
+fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: const u8[:], workspace: const u8[:], state: const u8[:], web_root: const u8[:]) -> bool {
+    let keep_alive = wants_keep_alive(request);
+    if !origin_ok(request) { respond_empty(socket, "403 Forbidden", false); return false; }
     var method: u8[>..] = [];
     var uri: u8[>..] = [];
-    if !request_line(request, method, uri) { respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "Bad request\n"); return; }
+    if !request_line(request, method, uri) { respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "Bad request\n", "", false); return false; }
     let req_path, query, _ = split_once(uri, '?');
     if req_path == "/api/health" {
-        respond(socket, "200 OK", "application/json; charset=utf-8",
-            str("{\"ok\":true,\"version\":\"9.5.2\",\"buildId\":\"", build_id(), "\"}"));
-        return;
+        return respond(socket, "200 OK", "application/json; charset=utf-8",
+            str("{\"ok\":true,\"version\":\"9.5.2\",\"buildId\":\"", build_id(), "\"}"), "", keep_alive) && keep_alive;
     }
     if req_path == "/api/auth/local" && method[..] == "POST" {
         var nodes: json::Node[>..] = [];
@@ -346,36 +369,61 @@ fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: con
         let parsed, issue = json::parse(body, nodes, decoded);
         let token = if issue.len == 0 { value::text(parsed, "token") } else { "" };
         if secret.len > 0 && token == secret {
-            respond(socket, "200 OK", "application/json; charset=utf-8",
-                str("{\"authenticated\":true,\"session\":", value::quoted(secret)[..], ",\"remoteClient\":false}"));
+            return respond(socket, "200 OK", "application/json; charset=utf-8",
+                str("{\"authenticated\":true,\"session\":", value::quoted(secret)[..], ",\"remoteClient\":false}"), "", keep_alive) && keep_alive;
         } else {
-            respond(socket, "401 Unauthorized", "application/json; charset=utf-8", "{\"authenticated\":false}");
+            return respond(socket, "401 Unauthorized", "application/json; charset=utf-8", "{\"authenticated\":false}", "", keep_alive) && keep_alive;
         }
-        return;
     }
     if req_path == "/api/auth/session" && method[..] == "GET" {
         if secret.len > 0 && bearer_ok(request, secret) {
-            respond(socket, "200 OK", "application/json; charset=utf-8", "{\"authenticated\":true,\"remoteClient\":false}");
+            return respond(socket, "200 OK", "application/json; charset=utf-8", "{\"authenticated\":true,\"remoteClient\":false}", "", keep_alive) && keep_alive;
         } else {
-            respond(socket, "401 Unauthorized", "application/json; charset=utf-8", "{\"authenticated\":false}");
+            return respond(socket, "401 Unauthorized", "application/json; charset=utf-8", "{\"authenticated\":false}", "", keep_alive) && keep_alive;
         }
-        return;
     }
     if req_path == "/api/workspace/file" {
-        if method[..] == "GET" { handle_workspace_file_get(socket, request, query, secret, workspace); return; }
-        if method[..] == "PUT" { handle_workspace_file_put(socket, request, query, body, secret, workspace); return; }
-        respond_empty(socket, "405 Method Not Allowed");
-        return;
+        if method[..] == "GET" { return handle_workspace_file_get(socket, request, query, secret, workspace) && false; }
+        if method[..] == "PUT" { return handle_workspace_file_put(socket, request, query, body, secret, workspace) && false; }
+        respond_empty(socket, "405 Method Not Allowed", keep_alive);
+        return keep_alive;
     }
     if req_path == "/api/workspace/office-draft" {
         handle_office_draft(socket, method, request, query, body, secret, workspace, state);
-        return;
+        return false;
+    }
+    if req_path == "/api/koffice/frame" && method[..] == "GET" {
+        if !bearer_ok(request, secret) { return respond_empty(socket, "401 Unauthorized", false) && false; }
+        var sid_q: u8[>..] = [];
+        if !query_param(query, "session", sid_q) { return respond_empty(socket, "400 Bad Request", false) && false; }
+        let sid, ok_sid = parse_int(sid_q);
+        if !ok_sid || sid <= 0 { return respond_empty(socket, "400 Bad Request", false) && false; }
+        let frame_file = config::join_path(config::join_path(state, "koffice-frames"), str("frame-", sid, ".png"));
+        var png: u8[>..] = [];
+        if !store::read_bounded(frame_file, 20971520, png) || png.len <= 8 {
+            return respond_empty(socket, "404 Not Found", false) && false;
+        }
+        return respond_ex(socket, "200 OK", "image/png", png[..], "no-store", "", keep_alive, false) && keep_alive;
+    }
+    if req_path == "/api/koffice/export" && method[..] == "GET" {
+        if !bearer_ok(request, secret) { return respond_empty(socket, "401 Unauthorized", false) && false; }
+        var sid_q: u8[>..] = [];
+        if !query_param(query, "session", sid_q) { return respond_empty(socket, "400 Bad Request", false) && false; }
+        let sid, ok_sid = parse_int(sid_q);
+        if !ok_sid || sid <= 0 { return respond_empty(socket, "400 Bad Request", false) && false; }
+        let exp_file = config::join_path(config::join_path(state, "koffice-frames"), str("export-", sid, ".bin"));
+        var bytes: u8[>..] = [];
+        if !store::read_bounded(exp_file, 20971520, bytes) || bytes.len == 0 {
+            return respond_empty(socket, "404 Not Found", false) && false;
+        }
+        return respond_ex(socket, "200 OK", "application/octet-stream", bytes[..], "no-store", "", false, false) && false;
     }
     if method[..] == "GET" || method[..] == "HEAD" {
-        if !static_page(socket, req_path, web_root) {
-            respond(socket, "404 Not Found", "text/plain; charset=utf-8", "Not found\n");
+        var ok_write = false;
+        if !static_page(socket, req_path, web_root, keep_alive, method[..] == "HEAD", ok_write) {
+            return respond(socket, "404 Not Found", "text/plain; charset=utf-8", "Not found\n", "", keep_alive) && keep_alive;
         }
-        return;
+        return ok_write && keep_alive;
     }
-    respond_empty(socket, "405 Method Not Allowed");
+    return respond_empty(socket, "405 Method Not Allowed", keep_alive) && keep_alive;
 }

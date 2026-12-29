@@ -76,10 +76,6 @@ compile() {
   fi
   python3 "$engine_script" windows "$engine" --target "$target" --runner xwin
   if [[ $stage != installers ]]; then
-    if [[ $name == Aster ]]; then
-      bun install --no-save --filter @aster-ai-lab/office
-      (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
-    fi
     if [[ "$name" == Aster && "$repo" != "$root/apps/desktop" ]]; then
       (cd "$repo/apps/web" && npm run build)
     else

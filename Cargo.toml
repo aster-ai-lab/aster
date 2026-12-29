@@ -5,7 +5,6 @@ members = [
     "crates/embedding",
     "crates/capture",
     "apps/aster",
-    "crates/office/crates/cli",
     "crates/third-party/serde-saphyr",
     "crates/third-party/saphyr-parser-bw",
     "crates/third-party/crossterm",
@@ -131,9 +130,6 @@ members = [
     "crates/ocr",
     "crates/use/extension",
     "crates/use/tool-acquire",
-    "crates/office/crates/core",
-    "crates/office/crates/formula-parser",
-    "crates/office/crates/web-kernel",
 ]
 # Cargo owns the client. Use just build for the matched client and K backend.
 default-members = ["apps/aster"]
@@ -332,8 +328,6 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
 ] }
 
-[workspace.dependencies.aster-office-formula-parser]
-path = "crates/office/crates/formula-parser"
 
 [workspace.dependencies.aster-use-core]
 path = "crates/use/core"

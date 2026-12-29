@@ -22,19 +22,21 @@ host="$root/target/desktop-host/darwin-arm64/aster-desktop-host"
 test -x "$host"
 engine_dir="${CARGO_TARGET_DIR:-$root/target}/release/desktop-engine"
 python3 scripts/prepare_desktop_engine.py macos "$engine_dir"
-bun install --no-save --filter @aster-ai-lab/office
-(cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
+: "${ASTER_KOFFICE_ROOT:?Set ASTER_KOFFICE_ROOT to the KOffice source checkout}"
+python3 scripts/build-koffice.py --koffice-root "$ASTER_KOFFICE_ROOT"
+koffice_dir="$root/target/koffice"
 if [[ "$desktop" == "$root/apps/desktop" ]]; then
   pnpm --dir "$desktop/apps/web" build
 else
   (cd "$desktop/apps/web" && npm run build)
 fi
-config=$(python3 - "$acp" "$engine_dir/asterdive" "$host" "$desktop/apps/web/dist" <<'PY'
+config=$(python3 - "$acp" "$engine_dir/asterdive" "$host" "$desktop/apps/web/dist" "$koffice_dir" <<'PY'
 import json, pathlib, sys
 files = {"MacOS/aster-acp": str(pathlib.Path(sys.argv[1]).resolve(strict=True)),
          "MacOS/aster-desktop-host": str(pathlib.Path(sys.argv[3]).resolve(strict=True)),
          "MacOS/asterdive": str(pathlib.Path(sys.argv[2]).resolve(strict=True)),
-         "Resources/web": str(pathlib.Path(sys.argv[4]).resolve(strict=True))}
+         "Resources/web": str(pathlib.Path(sys.argv[4]).resolve(strict=True)),
+         "Resources/koffice": str(pathlib.Path(sys.argv[5]).resolve(strict=True))}
 print(json.dumps({"bundle": {"macOS": {"files": files}}}))
 PY
 )

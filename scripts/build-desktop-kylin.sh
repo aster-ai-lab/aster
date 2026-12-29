@@ -82,8 +82,6 @@ for arch in "${arches[@]}"; do
   mv "$cache" "$sysroot"
 done
 if [[ $stage == build ]]; then
-  bun install --no-save --filter @aster-ai-lab/office
-  (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
   for app in desktop work; do
     pnpm --dir "apps/$app/apps/web" install --frozen-lockfile
     pnpm --dir "apps/$app/apps/web" build

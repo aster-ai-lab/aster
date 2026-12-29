@@ -1,56 +1,34 @@
 export const meta = {
-  title: 'Aster Office 产品概览',
-  description: 'aster-office 的五种编辑器、浏览器与原生执行平面、格式和宿主边界。',
-  label: '产品概览',
-  updated: '2026-10-29',
+  title: 'Office 文档编辑',
+  description: 'Aster Desktop 与 ToWork 通过 KOffice host 编辑常见 Office 文件。',
+  label: 'Office 文档',
+  updated: '2026-12-29',
 };
 
-Aster Office 提供五种格式原生编辑器，以及独立的原生自动化平面。浏览器包名为 `@aster-ai-lab/office`，原生 Rust crate 名为 `aster-office`。
-
-Office 负责格式模型、导入导出、布局、渲染和类型化修改。宿主产品负责持久化、身份、授权、协作传输和 AI 提供方。核心编辑与文件流程不需要 Aster 后端。
+Aster Desktop 与 ToWork 的 OfficeEditor 使用 KOffice host 处理文件。WebView 负责界面，纯 K 的桌面 host 通过受控的 JSON-RPC 会话调用 KOffice runtime。编辑结果仍由宿主按用户选择的工作区保存。
 
 <OfficeArchitectureDiagram />
 
-## 当前源码版本
+## 支持的格式
 
-<DocTable caption="Office 包与版本" headers={['包', '当前版本', '用途']} rows={[
-  ['@aster-ai-lab/office', '0.312.0', '浏览器编辑器、Core API 和框架适配器'],
-  ['aster-office', '0.45.0', '原生 Rust 文件操作与协作副本'],
-  ['aster-office-cli', '0.45.0', 'aster-office 命令行与 MCP 进程'],
-  ['aster-office-web-kernel', '0.45.0', '浏览器布局与计算 WASM'],
-]} />
+当前集成覆盖 DOCX、XLSX、PPTX、PDF 和 Markdown。DOCX 支持预览、选区建议、撤销、重做、查找、保存和磁盘冲突提示。XLSX 支持单元格编辑和保存。PPTX 支持新增幻灯片和保存。PDF 支持页面预览、旋转和保存。Markdown 使用宿主自己的草稿恢复流程。
 
-这些包属于 pre-1.0。公开模型和组件属性仍可能在 minor 版本中变化。升级前必须阅读变更记录并重新验证文件往返。
+预览通过 KOffice host 的 HTTP frame 端点提供 PNG，命令和状态通过 WebSocket 传输。Headless Chromium 的结果只能说明 Web 与 host 集成可用，不能代表原生 Tauri WebView 已验证。
 
-## 五种格式原生表面
+## 构建 KOffice runtime
 
-<DocTable caption="格式能力与主要边界" headers={['表面', '主要格式与能力', '当前边界']} rows={[
-  ['Document', 'DOCX、HTML、TXT；分页、表格、引用、审阅和 PDF 输出', '长尾 DrawingML、域和精确布局仍有限制'],
-  ['Spreadsheet', 'XLSX、XLS、ODS、CSV；公式、表格、筛选、图表和透视表', '宏、外部数据和完整公式兼容性尚未覆盖'],
-  ['Presentation', 'PPTX；场景对象、母版、切换、动画和演讲者视图', '部分形状、媒体、动画和视频输出仍有限制'],
-  ['Markdown', 'MD；GFM 源码、可视编辑、分栏预览和自动化', '不是所有富文档结构的通用转换层'],
-  ['PDF', 'PDFium 渲染、搜索、表单、注释和页面整理', '内容流编辑、OCR、签名和可信擦除需要其他能力'],
-]} />
+KOffice 是独立的源码仓库。构建机必须显式提供其位置，不依赖某个开发者目录：
 
-不支持的语义会保留为兼容性边界，或返回明确错误。语义预览不能证明 Microsoft Office 的布局一致性。
+```bash
+export ASTER_KOFFICE_ROOT=/path/to/koffice
+python3 scripts/build-koffice.py --koffice-root "$ASTER_KOFFICE_ROOT"
+```
 
-## 两个执行平面
+脚本把 `koffice`、`koffice-cli`、SDK MCP、`koffice-bridge`、动态库和字体放入 Aster 的 `target/koffice`。桌面构建把这个目录放入应用资源。运行独立 host 时可以用 `ASTER_KOFFICE_DIR` 指向另一个已准备好的 staging 目录。
 
-<DocTable caption="浏览器与原生自动化分工" headers={['执行平面', '主要职责', '运行边界']} rows={[
-  ['浏览器编辑', '五种编辑器、Workers、Rust/WASM 和 PDFium', '宿主提供内容、存储和显式运行时资产'],
-  ['原生自动化', 'OOXML 文件读写、校验、批处理、CLI 和 MCP', '原生文件命令覆盖 DOCX、XLSX 和 PPTX'],
-  ['协作副本', 'Yjs/Yrs 状态、类型化修改和事件游标', '五种格式共享状态，宿主负责房间与传输'],
-]} />
+## 实现入口
 
-## 文档入口
-
-- [浏览器编辑器接入](./browser/)：React、Vue、Web Components、Core API 和协作边界。
-- [原生自动化](./automation/)：CLI、MCP、Rust API、冲突保护和结果验证。
-
-<ChapterCards />
-
-## 实现依据
-
-- [Office 产品架构与能力边界](https://github.com/aster-ai-lab/aster/blob/main/crates/office/README.md)
-- [浏览器包与导出入口](https://github.com/aster-ai-lab/aster/blob/main/packages/office/package.json)
-- [原生 Office crate](https://github.com/aster-ai-lab/aster/blob/main/crates/office/crates/core/Cargo.toml)
+- [K Desktop host](https://github.com/aster-ai-lab/aster/blob/main/k/apps/aster-desktop/koffice.k)
+- [KOffice 前端 API](https://github.com/aster-ai-lab/aster/blob/main/apps/desktop/apps/web/src/api/koffice.ts)
+- [OfficeEditor](https://github.com/aster-ai-lab/aster/blob/main/apps/desktop/apps/web/src/components/drawer/OfficeEditor.tsx)
+- [KOffice staging 脚本](https://github.com/aster-ai-lab/aster/blob/main/scripts/build-koffice.py)

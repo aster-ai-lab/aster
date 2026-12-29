@@ -58,7 +58,27 @@ Source-verified pair: `aster-cli-pair-v1:d8f44099296fa86641eaf7f0a8d17ced5376f00
 - `k/apps/aster-desktop/policy.k`: **27/27** SMT obligations proved (builtin + Z3 cross-check + frozen `desktop_policy.lock` + `cert_verified=true` + 27/27 independent Z3 SMT2 replay) — **PASS**.
 - `k/verification/DesktopHost.tla` (48,406 generated / 4,158 distinct states), `SourcePin.tla` (576 distinct), `StreamEnd.tla` (310 distinct), `WikiRetry.tla` (100 distinct) — **0 errors**.
 
+### 5. Release Packaging, Apple Signing/Notarization & GitHub Release Status
+- **Git Commits Pushed to `origin/main`**:
+  - Root `aster-ai-lab/aster`: `58d51368881a8abd3cbdfe366472c07a05ea8411`
+  - Submodule `aster-ai-lab/desktop` (`apps/desktop`): `54db24f3375e12e0bf2f290bc248bd81bc692577`
+  - Submodule `kense-labs/towork` (`apps/work`): `282a7dcb63e093d935dec85e223b9db4d2f07ecc`
+  - Uncommitted local packaging follow-up (held so `58d5136888` CI qualification is not auto-cancelled): `scripts/check_desktop_office.py` + `tests/desktop_kylin_native.py` (`6/6` passed) to verify the 20 packaged Office resources inside pure-K `Resources/web` (or `web/`) when `aster-desktop-host` is present alongside the thin Tauri binary.
+- **macOS `0.8.4` Signed & Apple-Notarized Packages (`target/release-0.8.4/{Aster,ToWork}/`, Developer ID `5L9P7TS6DM`, 8/8 Apple Notarizations `Accepted`, `codesign --verify --deep --strict`, `xcrun stapler validate`, `spctl --assess` `Notarized Developer ID`, read-only DMG mount & `.app.tar.gz` extract verified)**:
+  - `Aster-0.8.4-macos-arm64.dmg` — SHA-256 `0a69fad008c571692206519ff3b89ad86c96c4f65235b349c9cffedff4f628ff` (app notary `5fcd7dd7-cbcf-4a63-9405-c6de4280e2df`, dmg notary `1764c8c2-9004-40d9-99b0-5acea71dece2`)
+  - `Aster-0.8.4-macos-arm64.app.tar.gz` — SHA-256 `52dac56b1e5e6b868b6e6c74bdb0fd537dea1b82236c9dcb6d4085450d7ab785`
+  - `Aster-0.8.4-macos-x64.dmg` — SHA-256 `ff6331ef566a7f0142a66c217a3711040cdb68a739676501ba1c002215361555` (app notary `e41e23d2-251d-4eee-8c01-ee52feae0bae`, dmg notary `377449b6-58f1-4e4a-8963-7e1dd7ec8682`)
+  - `Aster-0.8.4-macos-x64.app.tar.gz` — SHA-256 `d448efe38b8accd009c0343cbfedbd0e7d561be6e92b6d8ba223304cd1736e22`
+  - `ToWork-0.8.4-macos-arm64.dmg` — SHA-256 `66761db276ad82cf49e71d92ff23b238d485b13542648464e03b03a138a0d815` (app notary `bc49cffc-9628-4d6e-bea9-3126291e35b4`, dmg notary `af482acb-5e94-441d-a037-1cf1f4baf1e0`)
+  - `ToWork-0.8.4-macos-arm64.app.tar.gz` — SHA-256 `6e28e570aa473a07069c9526eec6767ee7b7ae907bebb2cce26e09c6073461cb`
+  - `ToWork-0.8.4-macos-x64.dmg` — SHA-256 `ee2d349c5ce61aa6f66ac2d2bc330253630f57eded7efb096863a1331a7d0f5c` (app notary `5b0ea692-8728-44a3-8d3c-deb45330b4e8`, dmg notary `deda8671-6d76-40d0-90bc-50a6de7fb36c`)
+  - `ToWork-0.8.4-macos-x64.app.tar.gz` — SHA-256 `07c703c7f1dede04d222237d736b19b968da4aa0e312a3a999ceab09a8a5769b`
+- **GitHub Actions CI & Tag Releases**:
+  - Tag `aster-cli-v0.6.4` pushed on `58d51368881a8abd3cbdfe366472c07a05ea8411` (`Release aster-cli` run `52344146747`, `Qualify aster-cli` run `52343520486`, `Qualify aster` run `52343520640` — currently queued behind 30+ earlier org GitHub Actions runs).
+  - Tag `aster-acp-v9.5.2` intentionally NOT pushed yet because `.github/workflows/release-code.yml` requires `Qualify aster` (`52343520640`) on `58d5136888` to finish with `conclusion == "success"` first (5-minute non-polling gate).
+
 ## Explicitly Not Claimed
 
 - **Native Windows and Linux runtime execution**: Native execution and E2E suites ran on macOS `darwin-arm64`; Windows/Linux runtime execution is not claimed from this local host (GitHub Actions `release-code.yml` / `release-aster-cli.yml` run Linux & Windows native probes for Core/ACP/CLI).
-- **6-Platform Signed Desktop `v0.8.4` Promotion without Local Updater Keys / Cross-Compilers**: `scripts/publish_desktop.py` requires all 6 platform installers + 6 Tauri updater `.sig` files signed with the private updater keys matching `updater.pub` for `Aster` and `ToWork`. Those updater private keys and `cargo-xwin`/`cargo-zigbuild` are not installed on this host, so unsigned or partial desktop releases are NOT forced onto GitHub Latest.
+- **6-Platform Signed Desktop `v0.8.4` Promotion without Local Updater Keys / Cross-Compilers**: `scripts/publish_desktop.py` requires all 6 platform installers + 6 Tauri updater `.sig` files signed with the private updater keys matching `updater.pub` (`764B9EFAF0B9307A`) for `Aster` and `ToWork`. Those updater private keys and `cargo-xwin`/`cargo-zigbuild`/`lld-link` are not installed on this host, so unsigned or partial desktop releases are NOT forced onto GitHub Latest.
+- **GitHub Release publication of `aster-acp-v9.5.2` and `aster-cli-v0.6.4`**: Not yet marked published because GitHub Actions org queue still holds `Qualify aster` (`52343520640`), `Qualify aster-cli` (`52343520486`), and `Release aster-cli` (`52344146747`).

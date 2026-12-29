@@ -1,10 +1,9 @@
-"""Repeat and audit isolated paired-client stream, cancel and Office workflows."""
+"""Repeat and audit isolated paired-client stream and renderer workflows."""
 import argparse
 import importlib.util
 import json
 import math
 from pathlib import Path
-import re
 import sys
 import traceback
 from urllib.parse import urlsplit
@@ -13,14 +12,13 @@ from playwright.sync_api import sync_playwright
 
 from bombadil import desktop_host_path, fixture, served
 from candidate import dump
-from desktop_office_checks import OFFICE, WORKFLOWS, office
 from live_cli import identity
 from quality_external import require
 from toolchain import ROOT, EXE, sha
 
 APPS = ("desktop", "work")
 PERF = ROOT / "docs/evidence/code/2026-12-26-k-enterprise-quality/performance"
-SUITES = ("mixed", "renderer", "office")
+SUITES = ("mixed", "renderer")
 
 
 def load(name):
@@ -162,8 +160,8 @@ def measure(rows, mode, failed):
 
 def plan(suite, rounds):
     for section in SUITES if suite == "all" else (suite,):
-        modes = {"mixed": ("mixed",), "renderer": ("complete", "cancel"), "office": WORKFLOWS}[section]
-        for n in range(1 if section == "office" else rounds):
+        modes = {"mixed": ("mixed",), "renderer": ("complete", "cancel")}[section]
+        for n in range(rounds):
             for app in APPS if n % 2 == 0 else APPS[::-1]:
                 for mode in modes:
                     yield app, mode, n
@@ -174,8 +172,8 @@ def host_digest(app):
 
 
 def inputs(args):
-    scripts = [Path(__file__), Path(__file__).with_name("desktop_office_checks.py"), OFFICE,
-               Path(MIXED.__file__), Path(PLAIN.__file__), ROOT / "scripts/kact/bombadil.py", ROOT / "scripts/kact/live_cli.py"]
+    scripts = [Path(__file__), Path(MIXED.__file__), Path(PLAIN.__file__),
+               ROOT / "scripts/kact/bombadil.py", ROOT / "scripts/kact/live_cli.py"]
     return dict(pair=identity(args.pair / ("aster" + EXE)), hosts={
         app: host_digest(app) for app in APPS},
         scripts={p.name: sha(p) for p in scripts}, suite=args.suite, rounds=args.rounds, release_eligible=False)
@@ -195,18 +193,7 @@ def audit(args, initial):
         group = [r["data"] for r in rows if r["app"] == app and r["mode"] == mode]
         key = app + "/" + mode
         failed = []
-        if mode in WORKFLOWS:
-            data, = group
-            require(data["receipts"] == 6 and data["deliveries"] == 3, "office delivery")
-            if mode == "links":
-                require(data["batch_rejected"] and data["draft_kept"] and data["untouched"] == 3, "batch conflict")
-            else:
-                require(data["compared"] and data["saved_copy"] and data["cancelled"] and data["reloaded"] and
-                        data["external_sha256"] != data["copy_sha256"] and
-                        all(re.fullmatch("[0-9a-f]{64}", data[k]) for k in ("external_sha256", "copy_sha256")), "disk conflict")
-            summary[key] = data
-        else:
-            summary[key] = measure(group, mode, failed)
+        summary[key] = measure(group, mode, failed)
         if failed:
             failures[key] = failed
     report = dict(initial, trials=len(rows), summary=summary, failures=failures, samples_sha256=sha(trace))
@@ -240,8 +227,7 @@ def main():
             try:
                 for app, mode, n in plan(args.suite, args.rounds):
                     print(app, mode, n, flush=True)
-                    data = (office(browser, args.pair, app, mode) if mode in WORKFLOWS
-                            else stream(browser, args.pair, app, mode))
+                    data = stream(browser, args.pair, app, mode)
                     pair, host = identity(args.pair / ("aster" + EXE)), host_digest(app)
                     require(pair == initial["pair"] and host == initial["hosts"][app], "changed binaries")
                     row = dict(app=app, mode=mode, round=n, data=data, pair=pair, host=host, release_eligible=False)

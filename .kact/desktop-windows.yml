@@ -11,8 +11,6 @@ jobs:
         run: |
           set -eu
           if [ "${DESKTOP_WEB_BUILT:-0}" != 1 ]; then
-            bun install --no-save --filter @aster-ai-lab/office
-            (cd packages/office && OFFICE_KERNEL_REQUIRED=1 bun run build)
             pnpm --dir apps/desktop/apps/web build
             pnpm --dir apps/work/apps/web build
           fi
