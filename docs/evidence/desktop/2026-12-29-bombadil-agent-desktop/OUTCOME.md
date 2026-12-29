@@ -148,11 +148,39 @@ available for manual use.
 
 ### Current limitations
 
-- Gemini CLI native discovery and picker selection passed. A real Gemini model
-  prompt and response remain unverified because no prompt was sent in this
-  follow-up.
+- The native roundtrip recheck below supersedes the earlier Gemini statement.
+  Gemini request dispatch and the missing-credential error path passed, while
+  a real Gemini model response remains unavailable without a configured key.
 - A native Tauri GUI result is not inferred from Bombadil or other headless
   Chromium results.
 - The follow-up did not verify signing and notarization of a release archive,
   Windows or Linux native runtime behavior, or 100 percent product-feature
   coverage.
+
+### Native Tauri harness roundtrip recheck
+
+A second native pass used the rebuilt `Aster Dev.app` and the current K Desktop
+Host on macOS. All interaction was performed with `agent-desktop` semantic
+operations. The field was first given accessibility focus and then assigned a
+value through the accessibility API. This did not activate the application
+window. `agent-desktop list-windows --app 'Aster Dev'` continued to report the
+main window with `is_focused:false` after selection, text entry, and send.
+
+- Claude Code 2.1.358 was selected in the native agent picker. The prompt
+  `Reply exactly OK` was sent from the native composer. The K Host thread
+  reached `idle`, and `threads.items` returned the user item, an agent message
+  with text `OK`, and `turn_end` with `stopReason:end_turn`.
+- Codex 0.180.0 was selected in the native agent picker. The same prompt was
+  sent from the native composer. The K Host thread reached `idle`, and
+  `threads.items` returned the user item, an agent message with text `OK`, and
+  `turn_end` with `stopReason:end_turn`.
+- Gemini CLI 0.74.1 was selected in the native agent picker. The prompt was
+  submitted and the thread reached an error end. The K Host event and stored
+  item reported `Gemini API key is missing or not configured.` This proves
+  native discovery, spawn, ACP initialization, request dispatch, and visible
+  failure propagation. No Gemini model response is claimed because this
+  machine has no configured Gemini credential.
+
+The temporary Codex wrapper used for a separate protocol diagnostic was
+removed from the running test process after the check. No credentials or agent
+stores were modified.
