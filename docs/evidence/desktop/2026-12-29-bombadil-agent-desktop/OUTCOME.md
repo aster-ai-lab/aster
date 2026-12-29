@@ -40,6 +40,21 @@ unfocused and do not inject mouse or clipboard input.
 - The picker and composer actions used semantic `click`, `focus`, and
   `set-value` calls only. No headed mode, cursor movement, or clipboard action
   was used.
+- A second `agent-desktop` trace audited the Aster Desktop navigation surfaces
+  without taking window focus. Skills and connectors exposed their market and
+  installed filters. Scheduled tasks opened the manual-create form and its
+  cancel path. The project filter exposed all advertised session and source
+  filters. The sidebar collapsed and expanded successfully.
+- The same trace opened spirit management and the new-spirit form, then closed
+  both without saving. It exercised all four quick actions and verified the
+  resulting composer text. The composer add menu exposed file/image upload and
+  slash commands. Slash commands displayed the built-in command list and MCP
+  connector entry.
+- Aster, Claude Code, and Codex discovery and prompt round trips were run from
+  fresh native sessions. Each semantic run kept `list-windows` at
+  `is_focused:false`. The current debug process used 106,352 KiB RSS for the
+  Aster process at an idle sample. This is an observation, not a release
+  performance gate.
 
 ## Build repair included in this verification
 
@@ -67,3 +82,10 @@ unfocused and do not inject mouse or clipboard input.
 - The checks cover Aster, Claude Code, and Codex end to end on this machine.
   They do not establish a full runtime pass for every advertised harness ID or
   100 percent product-feature coverage.
+- The semantic audit did not submit a scheduled task, save a spirit, upload a
+  file, or execute a slash command. Those paths were opened and their forms or
+  menus were inspected, then cancelled to avoid changing the test profile.
+- The native audit is macOS-only in this run. It does not certify every
+  acceptance item in `apps/desktop/docs/ACCEPTANCE.md`, including remote
+  pairing, voice capture, real file attachments, account state, and every
+  provider-specific permission or failure path.
