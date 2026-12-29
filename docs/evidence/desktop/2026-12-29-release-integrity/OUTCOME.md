@@ -142,3 +142,35 @@ were not built or tested. Their release packages are therefore not verified.
 - Native Tauri WebView behavior on platforms other than this macOS arm64 host.
 - A live model conversation, ACP authentication, or external native KOffice GUI launch from the native apps.
 - Headless Chromium results as evidence of native Tauri GUI behavior.
+
+## Aster-only release rebuild and local Developer ID check
+
+The Aster Desktop package was rebuilt again from the current checkout with the
+explicit KOffice root below. The script completed its ACP, K Desktop Host,
+DeskDive, renderer, KOffice resource, and arm64 bundle checks.
+
+```sh
+PATH=/tmp/aster-python312-bin:$PATH \
+ASTER_KOFFICE_ROOT=/Volumes/GXF-Q-8T/kense/koffice \
+bash scripts/build-desktop-macos.sh
+```
+
+The resulting `Aster.app` reports version `0.8.4`, contains 2 web and 7
+KOffice resource groups, and passed `codesign --verify --deep --strict` before
+and after packaging. The nested KOffice Mach-O files, ACP, host, and DeskDive
+were signed before the outer bundle with the installed identity
+`Developer ID Application: Lijin Zhu (5L9P7TS6DM)`. The outer bundle reports
+the same Developer ID chain, Team ID `5L9P7TS6DM`, a secure timestamp, and
+arm64-only executables.
+
+A locally created package was verified with `hdiutil` and deep code-signature
+checks:
+
+| Package | Size | SHA-256 |
+| --- | ---: | --- |
+| `target/release/bundle/macos/Aster-0.8.4-aarch64.dmg` | 73,220,682 bytes | `7ea5c343b257311c09f6985a1e38f9a58614b5ee56b94b71485ba73f7f8c2fa6` |
+
+`spctl --assess` rejected the mounted app as `source=Unnotarized Developer ID`.
+`xcrun stapler validate` reported no stapled ticket. A direct submission attempt
+with profile `aster-notary` failed because the local keychain has no password
+item for that profile. This remains a signed, unnotarized local artifact.
