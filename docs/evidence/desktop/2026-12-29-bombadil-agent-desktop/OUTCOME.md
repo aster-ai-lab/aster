@@ -70,8 +70,11 @@ unfocused and do not inject mouse or clipboard input.
 
 ## Explicitly not claimed
 
-- No real Gemini CLI executable is installed on this machine. Gemini discovery
-  and a real Gemini prompt were not verified in the native UI.
+- The earlier statement that Gemini CLI was absent is superseded by the native
+  release follow-up below. Gemini CLI 0.74.1 is installed and its discovery,
+  ACP startup, dispatch, and explicit missing-credential error path were
+  verified. A real Gemini model response remains unavailable without a
+  configured credential.
 - The old Bombadil macOS AX driver was attempted with the release K pair. Its
   ToWork idle case stopped when the helper returned status 2 while injecting a
   repeated input sequence. This is recorded as an auxiliary input-environment
@@ -216,3 +219,36 @@ The release roundtrip confirms native Tauri WebView behavior for the current
 Aster Desktop package. It does not certify LaunchServices startup without the
 explicit side-by-side argument, other platforms, notarization, or complete
 product-feature coverage.
+
+### Native Desktop feature-surface and reduced-PATH follow-up
+
+The current signed Aster release window remained visible and accessible while
+the native WebView was driven only with semantic `agent-desktop` operations.
+The following surfaces opened successfully and were returned to their prior
+state without saving test data.
+
+- Settings navigation opened General, Threads, Appearance, Notifications,
+  Keyboard, Agents, Models, Voice, Remote access, Storage, and About.
+- The language selector changed to English and then back to System. Storage's
+  folder chooser opened twice and was cancelled. The project folder chooser,
+  spirit editor, custom connector form, connector JSON import form, and manual
+  scheduled-task form each opened and were cancelled.
+- Skills and Connectors exposed their market, installed, search, and category
+  controls. The connector form exposed both HTTP and stdio modes. The skills
+  category switch and the project/session filter switch changed state and were
+  restored.
+- A fresh native session selected Claude Code and Codex and returned `OK` for
+  `Reply exactly OK`. A fresh Gemini CLI session dispatched the prompt and
+  surfaced `Gemini API key is missing or not configured.` as the terminal
+  failure. No physical input path was used, and the semantic actions did not
+  request window focus.
+
+The K Host was also started directly with `PATH=/usr/bin:/bin`, the same
+minimal environment that commonly affects Finder-launched apps. The resulting
+`agents.list` response still reported installed entries for Claude Code at
+`/Users/roylin/.local/bin/claude`, Codex at `/opt/homebrew/bin/codex`, Gemini
+CLI at `/Users/roylin/.local/bin/gemini`, and Devin at its application bundle
+path. The response came from the current release host and `core: "k"`.
+This is a focused discovery and child-environment regression check. It does
+not prove that every optional harness is installed or authenticated on this
+machine.
