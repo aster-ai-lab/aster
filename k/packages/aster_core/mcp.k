@@ -144,7 +144,7 @@ fn exchange(workspace: const u8[:], item: const connector::Declaration&, request
     var argv: u8[>..] = [];
     if !connector::argv(item, argv) { return false; }
     var peer = rpc::Peer { .. };
-    if !rpc::open(peer, argv, workspace, cancel, timeout, false, item.environment) { return false; }
+    if !rpc::open(peer, argv, workspace, cancel, timeout, false, item.environment, true) { return false; }
     defer rpc::close(peer);
     var first: u8[>..] = [];
     if !rpc::send(peer, initialize_frame()) || !rpc::reply(peer, 1, first) { return false; }

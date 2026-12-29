@@ -254,3 +254,80 @@ These Windows results are cross-compiled and statically inspected artifacts.
 The registered Windows VMs were stopped, Wine was unavailable, and no native
 Windows runtime, WebView, KOffice runtime, or GUI result is claimed. Linux,
 macOS x86_64, ToWork Windows packages, and Kylin remain outside this follow-up.
+
+## 2026-12-30 Aster Desktop MCP stdio and native smoke follow-up
+
+### GUI-launched MCP stdio resolution
+
+Issue `#433` identified a release GUI environment whose PATH contained only
+system directories. MCP stdio declarations using `npx`, Bun, Cargo-installed
+tools, or another executable under the user's standard tool directories then
+failed with `ENOENT`, while the UI reported no connected servers.
+
+The K Desktop Host process layer now builds a portable augmented PATH, keeps a
+declaration's explicit `PATH` override authoritative, resolves the executable
+before spawning, and supports the normal Windows executable suffixes. MCP
+stdio is the only caller that opts into this behavior, so existing ACP and
+other process launches retain their previous environment contract.
+
+The implementation was locked and rebuilt with:
+
+```sh
+cd k && k lock --offline
+python3.12 scripts/build-desktop-acp.py darwin-arm64
+```
+
+Two hermetic comparisons against the previous bundled ACP were run with a
+minimal `/usr/bin:/bin` PATH. A fake `mcp-probe` under `$HOME/.local/bin`
+changed from `No MCP servers connected.` to `MCP: 1 server(s), 1 tool(s)` with
+`path_probe`. A second declaration supplied an explicit custom `PATH` and
+changed from the same failure to one discovered `explicit_probe` tool. The
+explicit-path case used an absolute interpreter in its fixture, confirming that
+the declared PATH remains the launch boundary rather than being silently
+expanded.
+
+`cargo fmt --all -- --check` and `git diff --check` passed. The K test command
+could not complete in this environment because its TinyCC JIT reports that it
+does not support threads. The filtered build-mode MCP run completed 2 tests and
+reported 7 failures because `verification/tui/dispatch_test.k` cannot resolve
+the existing `ktui`, `aster_tui`, and related modules in this checkout. Neither
+is counted as a complete K test suite pass. The failures are unrelated to the
+MCP process-layer files changed here. A focused build-mode regression for the
+new resolver passed independently as `1 passed; 0 failed`.
+
+### Fresh native Aster build and WebView interaction
+
+The Aster arm64 release bundle was rebuilt from the current checkout with the
+KOffice checkout supplied through `ASTER_KOFFICE_ROOT`. ACP, K Desktop Host,
+DeskDive, the renderer TypeScript build, Tauri release build, and KOffice
+staging completed. The bundle checker reported `Verified 2 web + 7 KOffice
+resources`. The native executable was launched with `--new-instance` and
+`agent-desktop` observed the Tauri window and its WebView.
+
+In the native UI, entering `Reply exactly OK` and submitting it opened a task
+workspace and displayed the assistant reply `OK`. The accessibility tree showed
+the running WebView URL on the loopback K Desktop Host and the task's completed
+state. This is native macOS Tauri WebView evidence. It does not convert prior
+headless Playwright results into native GUI coverage.
+
+The current local rebuild was ad-hoc signed because the Tauri build selected
+identity `-`. Apple notarization credentials were unavailable, so this build
+does not add notarization or Gatekeeper evidence. The earlier signed,
+unnotarized Developer ID DMG remains the release-integrity artifact recorded
+above.
+
+The following local checks also passed after the rebuild:
+
+```text
+python3.12 scripts/kact/desktop_host.py smoke
+python3.12 scripts/check_desktop_office.py apps/desktop/target/release/bundle/macos/Aster.app/Contents/MacOS/Aster apps/desktop/apps/web/dist
+python3.12 -m unittest scripts/kact/test_desktop_backend.py   # 9/9
+cargo fmt --all -- --check
+git diff --check
+```
+
+Explicitly not claimed here are complete closure of issue `#433`'s error
+reporting behavior, all harness and feature coverage, Apple notarization,
+native Linux or Windows GUI execution, or a 100% test-coverage result. The
+existing Windows artifacts remain cross-compiled and statically inspected, and
+the KAct Windows resolver limitation remains documented above.

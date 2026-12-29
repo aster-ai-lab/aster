@@ -22,12 +22,17 @@ root struct Peer {
     diagnostics: u8[>..] = [],
 }
 
-fn open(peer: Peer&, argv: const u8[:], dir: const u8[:], token: sync::CancelToken, timeout: i64, lsp: bool, env: const u8[:] = "") -> bool {
+fn open(peer: Peer&, argv: const u8[:], dir: const u8[:], token: sync::CancelToken, timeout: i64, lsp: bool,
+        env: const u8[:] = "", augment_path: bool = false) -> bool {
     if timeout <= 0 || timeout > 3600000 || sync::cancel_token_is_canceled(token) { return false; }
     peer.lsp = lsp;
     peer.deadline = clock_ns() + timeout * 1000000;
     peer.token = token;
-    return duplex::create(peer.io, argv, dir, process::environment(env));
+    let child_env = if augment_path { process::environment_with_augmented_path(env) } else { process::environment(env) };
+    var child_argv: u8[>..] = [];
+    if augment_path && !process::resolve_argv(argv, child_argv, env) { return false; }
+    let launch_argv = if augment_path { child_argv[..] } else { argv };
+    return duplex::create(peer.io, launch_argv, dir, child_env[..]);
 }
 
 fn close(peer: Peer&) { duplex::close(peer.io); }

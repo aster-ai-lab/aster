@@ -40,6 +40,115 @@ fn environment(overrides: const u8[:] = "") -> u8[>..] {
     return out;
 }
 
+fn append_path_entry(path: u8[>..]&, entry: const u8[:], separator: u8) {
+    if entry.len == 0 { return; }
+    for existing in split(path[..], separator) {
+        if existing[..] == entry { return; }
+    }
+    if path.len > 0 { path.push(separator); }
+    path.append(entry);
+}
+
+fn augmented_path(out: u8[>..]&) {
+    out.clear();
+    var platform: u8[>..] = [];
+    let windows = host_os(platform) && platform[..] == "windows";
+    let separator: u8 = if windows { ';' } else { ':' };
+    var configured: u8[>..] = [];
+    if env("PATH", configured) { out.append(configured[..]); }
+    var home: u8[>..] = [];
+    if !env("HOME", home) { env("USERPROFILE", home); }
+    if home.len > 0 {
+        for relative in [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin",
+                         "AppData/Roaming/npm", "AppData/Local/pnpm"] {
+            let dir = config::join_path(home[..], relative);
+            append_path_entry(out, dir[..], separator);
+        }
+    }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+        append_path_entry(out, dir, separator);
+    }
+    if windows {
+        for dir in ["C:/Program Files/nodejs", "C:/Program Files/Git/bin"] {
+            append_path_entry(out, dir, separator);
+        }
+    }
+}
+
+fn override_path(overrides: const u8[:], out: u8[>..]&) -> bool {
+    for entry in split(overrides, 0) {
+        let name, value, found = split_once(entry, '=');
+        if found && name == "PATH" {
+            out.append(value);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn resolve_executable(command: const u8[:], out: u8[>..]&, overrides: const u8[:] = "") -> bool {
+    if command.len == 0 || contains(command, 0) { return false; }
+    var platform: u8[>..] = [];
+    if !host_os(platform) { return false; }
+    let windows = platform[..] == "windows";
+    if contains(command, '/') || (windows && (contains(command, '\\') || (command.len > 1 && command[1] == ':'))) {
+        if !duplex::executable_file(command) { return false; }
+        out.append(command);
+        return true;
+    }
+    var search: u8[>..] = [];
+    let explicit_path = override_path(overrides, search);
+    if !explicit_path { augmented_path(search); }
+    let separator: u8 = if windows { ';' } else { ':' };
+    for dir in split(search[..], separator) {
+        if dir.len == 0 { continue; }
+        let candidate = config::join_path(dir, command);
+        if duplex::executable_file(candidate) {
+            out.append(candidate);
+            return true;
+        }
+        if windows {
+            for suffix in [".exe", ".cmd", ".bat", ".com"] {
+                let file = str(candidate[..], suffix);
+                if duplex::executable_file(file) {
+                    out.append(file[..]);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn resolve_argv(argv: const u8[:], out: u8[>..]&, overrides: const u8[:] = "") -> bool {
+    let end = find(argv, "\0");
+    if end <= 0 || end + 1 >= argv.len { return false; }
+    var executable: u8[>..] = [];
+    if !resolve_executable(argv[..end], executable, overrides) { return false; }
+    out.append(executable[..]);
+    out.push(0);
+    out.append(argv[end + 1..]);
+    return true;
+}
+
+fn has_override(overrides: const u8[:], key: const u8[:]) -> bool {
+    for entry in split(overrides, 0) {
+        let name, _, found = split_once(entry, '=');
+        if found && name == key { return true; }
+    }
+    return false;
+}
+
+fn environment_with_augmented_path(overrides: const u8[:] = "") -> u8[>..] {
+    if has_override(overrides, "PATH") { return environment(overrides); }
+    var path: u8[>..] = [];
+    augmented_path(path);
+    var merged: u8[>..] = [];
+    if path.len > 0 { format(merged, "PATH=", path[..], "\0"); }
+    merged.append(overrides);
+    return environment(merged[..]);
+}
+
 const TIMED_OUT = -2;
 const CANCELLED = -3;
 const OUTPUT_LIMIT = -4;

@@ -68,6 +68,40 @@ fn test_process_timeout_cleans_child_group() {
     assert(!file_exists(config::join_path(dir, "orphan")));
 }
 
+fn test_process_path_resolution_uses_home_and_preserves_explicit_path() {
+    var old_home: u8[>..] = [];
+    var old_path: u8[>..] = [];
+    let had_home = env("HOME", old_home);
+    let had_path = env("PATH", old_path);
+    var root: u8[>..] = [];
+    assert(os::create_temp_dir("aster-k-path-", root));
+    defer {
+        os::remove_dir_all(root);
+        if had_home { setenv("HOME", old_home); } else { unsetenv("HOME"); }
+        if had_path { setenv("PATH", old_path); } else { unsetenv("PATH"); }
+    }
+    let home_bin = config::join_path(root, ".local/bin");
+    let custom_bin = config::join_path(root, "custom");
+    assert(os::make_dir_all(home_bin) && os::make_dir_all(custom_bin));
+    let home_probe = config::join_path(home_bin, "aster-path-home");
+    let custom_probe = config::join_path(custom_bin, "aster-path-custom");
+    assert(write_file(home_probe, "#!/bin/sh\n") && chmod(home_probe, 493));
+    assert(write_file(custom_probe, "#!/bin/sh\n") && chmod(custom_probe, 493));
+    assert(setenv("HOME", root) && setenv("PATH", "/usr/bin:/bin"));
+
+    var resolved: u8[>..] = [];
+    assert(process::resolve_executable("aster-path-home", resolved));
+    assert(resolved[..] == home_probe[..]);
+    var argv: u8[>..] = [];
+    assert(process::resolve_argv("aster-path-home\0--probe\0\0", argv));
+    assert(argv[..] == str(home_probe[..], "\0--probe\0\0"));
+
+    resolved.clear();
+    let explicit = str("PATH=", custom_bin[..], "\0");
+    assert(process::resolve_executable("aster-path-custom", resolved, explicit));
+    assert(resolved[..] == custom_probe[..]);
+}
+
 fn test_windows_shell_and_native_quoting_are_distinct() {
     let shell = str(winargv::SHELL, "echo \"one two\" & echo 三\0\0");
     assert(winargv::line(shell, true)[..] == "cmd.exe /d /s /c \"echo \"one two\" & echo 三\"");
