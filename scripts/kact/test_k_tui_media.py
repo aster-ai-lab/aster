@@ -19,7 +19,7 @@ class Media(unittest.TestCase):
         self.term = Terminal(stack, Path(os.environ["ASTER_K_PAIR"]).resolve(strict=True), home)
         self.log = enable_media(self.term)
         self.view = Screen(self.term.master, 40, 135)
-        self.view.pending = self.term.start()
+        self.view.pending = self.term.start(options=("--permission-mode", "default"))
         self.view.observe("", "mock/gpt", "Type a message")
 
     def calls(self):

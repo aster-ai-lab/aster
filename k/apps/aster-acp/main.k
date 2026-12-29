@@ -101,6 +101,7 @@ fn main() {
         if flag[..] == "--list-workspace-mcp" { list_mcp = true; continue; }
         if flag[..] == "--list-provider-settings" { settings = true; continue; }
         if flag[..] == "--always-approve" { server.default_yolo = true; continue; }
+        if flag[..] == "--no-always-approve" { server.default_yolo = false; continue; }
         if flag[..] == "--configured-models-only" { cat.configured_only = true; continue; }
         if flag[..] == "--deny-account-imports" { cat.deny_imports = true; continue; }
         if flag[..] == "--desktop-catalog" { cat.desktop = true; continue; }

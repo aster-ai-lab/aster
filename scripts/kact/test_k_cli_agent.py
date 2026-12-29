@@ -64,10 +64,12 @@ class Agent(unittest.TestCase):
     def test_stdio_approval_obeys_explicit_posture_and_managed_restrictions(self):
         init = rpc(1, "initialize", protocolVersion=1, clientCapabilities={})
         for flag, override, managed, expected in [
-                ("", {}, False, "default"),
+                ("", {}, False, "yolo"),
+                ("", {"permissionPosture": "default"}, False, "default"),
                 ("--always-approve", {}, False, "yolo"),
                 ("--yolo", {}, False, "yolo"),
                 ("--yolo", {"permissionPosture": "plan"}, False, "plan"),
+                ("", {}, True, "default"),
                 ("--always-approve", {}, True, "default")]:
             with self.subTest(flag=flag, override=override, managed=managed):
                 if managed:

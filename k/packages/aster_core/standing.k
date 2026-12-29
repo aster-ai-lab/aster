@@ -56,7 +56,7 @@ fn names_for(mode: i64, remote: const u8[:], host: tools::HostFeatures, names: u
 }
 
 fn bind(log: effects::Journal&, workspace: const u8[:], denies: const u8[:], mode: i64, remote: const u8[:], host: tools::HostFeatures,
-        limit: i64, text: u8[>..]&) -> bool {
+        limit: i64, text: u8[>..]&, durable: bool = true) -> bool {
     // A pre-existing log without a standing record keeps its original policy.
     if log.seq > 0 && log.context.len == 0 { return true; }
     if !read(workspace, denies, text) { return false; }
@@ -69,7 +69,7 @@ fn bind(log: effects::Journal&, workspace: const u8[:], denies: const u8[:], mod
     if find(log.standing[..], digest[..]) == -1 {
         let key = if log.standing.len == 0 { "standing-context" } else { digest[..] };
         let payload = str("{\"digest\":\"", digest[..], "\",\"context\":\"", context[..], "\"}");
-        if !effects::append(log, "aster.standing-context", key, "", payload) { return false; }
+        if !effects::append(log, "aster.standing-context", key, "", payload, durable) { return false; }
     }
     return true;
 }
@@ -79,7 +79,7 @@ fn bootstrap(directory: const u8[:], sid: const u8[:], workspace: const u8[:], d
     if effects::open(log, directory, sid).len > 0 { return false; }
     defer effects::close(log);
     var text: u8[>..] = [];
-    return log.seq == 0 && bind(log, workspace, denies, mode, "", host, 64, text) && engineering::admit(log, code);
+    return log.seq == 0 && bind(log, workspace, denies, mode, "", host, 64, text, false) && engineering::admit(log, code, false);
 }
 
 fn admit(run: agent::Run&, log: effects::Journal&) -> bool {

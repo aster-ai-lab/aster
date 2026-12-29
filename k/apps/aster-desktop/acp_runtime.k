@@ -295,21 +295,24 @@ fn handle_acp_update(slot: i64, update: json::Node?) {
 }
 
 fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_text: const u8[:],
-                   req_id: i64&, auto_approve: bool, cmd_ch: channel::ByteChannel, resume_interrupted: bool = false) -> bool {
-    let prompt_id = req_id;
-    req_id++;
-    let msg: u8[>..] = if resume_interrupted {
-        str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
-            ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
-            ",\"prompt\":[],\"_meta\":{\"aster/resumeInterruptedTurn\":true}}}")
-    } else {
-        str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
-            ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
-            ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt_text)[..], "}]}}")
-    };
-    if !send_acp(slot, peer, msg[..]) {
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "Failed to send prompt to K ACP", .. });
-        return false;
+                   req_id: i64&, auto_approve: bool, cmd_ch: channel::ByteChannel, resume_interrupted: bool = false,
+                   pre_sent_id: i64 = 0) -> bool {
+    let prompt_id = if pre_sent_id > 0 { pre_sent_id } else { req_id };
+    if pre_sent_id <= 0 {
+        req_id++;
+        let msg: u8[>..] = if resume_interrupted {
+            str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
+                ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
+                ",\"prompt\":[],\"_meta\":{\"aster/resumeInterruptedTurn\":true}}}")
+        } else {
+            str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
+                ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
+                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt_text)[..], "}]}}")
+        };
+        if !send_acp(slot, peer, msg[..]) {
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "Failed to send prompt to K ACP", .. });
+            return false;
+        }
     }
     var cancel_sent = false;
     loop {
@@ -453,73 +456,117 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
     return false;
 }
 
-thread_fn session_worker(launch: Launch) {
+struct StandbyConfig {
+    cwd: u8[],
+    state: u8[],
+    product: u8[],
+    assign_ch: channel::ByteChannel,
+    warm_ch: channel::ByteChannel,
+    cmd_ch: channel::ByteChannel,
+    ready_ch: channel::ByteChannel,
+}
+
+fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], model: const u8[:],
+                  auto_approve: bool, peer: rpc::Peer&, token: sync::CancelToken) -> bool {
     var binary: u8[>..] = [];
-    if !find_acp_binary(binary) {
-        if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:not_found"); }
-        desktopev::post(desktopev::HostEvent {
-            kind: desktopev::ACP_ERROR,
-            slot: launch.slot,
-            data: "K aster-acp executable not found",
-            ..
-        });
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
-        return;
-    }
-    // Always-approve by default for YOLO or when mode is unspecified/yolo; default mode still allows interactive requests when requested.
-    var auto_approve = launch.mode[..] != "ask";
-    var argv = str(binary[..], "\0--cwd\0", launch.cwd[..], "\0");
+    if !find_acp_binary(binary) { return false; }
+    var argv = str(binary[..], "\0--cwd\0", cwd, "\0");
     if auto_approve { argv.append("--always-approve\0"); }
-    if launch.model.len > 0 {
+    else { argv.append("--no-always-approve\0"); }
+    if model.len > 0 {
         argv.append("--model\0");
-        argv.append(launch.model[..]);
+        argv.append(model);
         argv.push(0);
     }
     var towork_acl: u8[>..] = [];
-    if launch.product[..] == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
+    if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
         argv.append("--config\0");
         argv.append(towork_acl[..]);
         argv.push(0);
     }
     argv.push(0);
     var env_block: u8[>..] = [];
-    build_acp_env(launch.state[..], env_block);
-    var peer = rpc::Peer { .. };
-    let token = sync::cancel_token_new();
-    defer sync::cancel_token_release(token);
-    if !rpc::open(peer, argv[..], launch.cwd[..], token, 3600000, false, env_block[..]) {
-        if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:spawn"); }
-        desktopev::post(desktopev::HostEvent {
-            kind: desktopev::ACP_ERROR,
-            slot: launch.slot,
-            data: "Failed to spawn K aster-acp",
-            ..
-        });
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
-        return;
-    }
-    defer rpc::close(peer);
-    let client_name = if launch.product[..] == "ToWork" { "towork" } else { "aster" };
+    build_acp_env(state, env_block);
+    return rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
+}
+
+fn initialize_peer(slot: i64, peer: rpc::Peer&, product: const u8[:]) -> bool {
+    let client_name = if product == "ToWork" { "towork" } else { "aster" };
     let init = str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":",
         value::quoted(client_name)[..], ",\"version\":\"9.5.2\"}}}");
     var resp: u8[>..] = [];
-    if !send_acp(launch.slot, peer, init[..]) || !wait_reply_id(launch.slot, peer, 1, resp) {
-        if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:init"); }
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "K ACP initialize failed", .. });
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
-        return;
+    if slot >= 0 {
+        return send_acp(slot, peer, init[..]) && wait_reply_id(slot, peer, 1, resp);
     }
-    var session_id = str(launch.session_id[..]);
+    if !rpc::send(peer, init[..]) { return false; }
+    for _ in 0..8192 {
+        var line: u8[>..] = [];
+        let status = recv_line_poll(peer, line);
+        if status < 0 { return false; }
+        if status == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let packet, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { continue; }
+        if value::number(packet, "id", -1) == 1 {
+            return !json::member(packet, "error");
+        }
+    }
+    return false;
+}
+
+fn wire_posture(mode: const u8[:]) -> const u8[:] {
+    if mode == "plan" || mode == "auto" || mode == "default" || mode == "yolo" { return mode; }
+    if mode == "accept_edits" || mode == "acceptEdits" { return "auto"; }
+    return "yolo";
+}
+
+fn build_session_meta(load: bool, model: const u8[:], mode: const u8[:], new_sid: const u8[:] = "") -> u8[>..] {
+    var out = str("{");
+    if load { out.append("\"noReplay\":true,"); }
+    let posture = wire_posture(mode);
+    format(out, "\"permissionPosture\":", value::quoted(posture)[..]);
+    if !load && new_sid.len > 0 {
+        format(out, ",\"aster/newSessionId\":", value::quoted(new_sid)[..]);
+    }
+    if model.len > 0 {
+        format(out, ",\"", if load { "aster/sessionModelId" } else { "aster/modelId" }, "\":", value::quoted(model)[..]);
+    }
+    out.append(",\"asterHost\":{\"officeTools\":true,\"mediaTools\":true,\"userDefinitions\":true,\"sessionWorkflows\":true,\"sessionLoops\":true,\"scheduledTaskDraft\":true}}");
+    return out;
+}
+
+fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial_session_id: const u8[:],
+                          new_session: bool, model: const u8[:], mode: const u8[:], prompt: const u8[:],
+                          resume_interrupted: bool, cmd_ch: channel::ByteChannel, ready_ch: channel::ByteChannel) {
+    var auto_approve = mode != "ask" && mode != "default";
+    var session_id = str(initial_session_id);
     var req_id: i64 = 2;
-    let host_meta = "{\"asterHost\":{\"officeTools\":true,\"mediaTools\":true,\"userDefinitions\":true,\"sessionWorkflows\":true,\"sessionLoops\":true,\"scheduledTaskDraft\":true}}";
-    if launch.new_session {
+    var resp: u8[>..] = [];
+    var pipelined_prompt_id: i64 = 0;
+    let new_meta = build_session_meta(false, model, mode, if new_session { initial_session_id } else { "" });
+    if new_session {
         let create = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/new\",\"params\":{\"cwd\":",
-            value::quoted(launch.cwd[..])[..], ",\"mcpServers\":[],\"_meta\":", host_meta, "}}");
+            value::quoted(cwd)[..], ",\"mcpServers\":[],\"_meta\":", new_meta[..], "}}");
         let cid = req_id; req_id++;
-        if !send_acp(launch.slot, peer, create[..]) || !wait_reply_id(launch.slot, peer, cid, resp) {
-            if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:new"); }
-            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "K ACP session/new failed", .. });
-            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+        if !send_acp(slot, peer, create[..]) {
+            if ready_ch.id != 0 { channel::try_send(ready_ch, "ERR:new"); }
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "K ACP session/new failed", .. });
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
+            return;
+        }
+        // Pipeline session/prompt right behind session/new on FIFO stdin when UUID is pre-assigned.
+        if initial_session_id.len > 0 && prompt.len > 0 && !resume_interrupted {
+            pipelined_prompt_id = req_id; req_id++;
+            let pmsg = str("{\"jsonrpc\":\"2.0\",\"id\":", pipelined_prompt_id,
+                ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(initial_session_id)[..],
+                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt)[..], "}]}}");
+            if !send_acp(slot, peer, pmsg[..]) { pipelined_prompt_id = 0; }
+        }
+        if !wait_reply_id(slot, peer, cid, resp) {
+            if ready_ch.id != 0 { channel::try_send(ready_ch, "ERR:new"); }
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "K ACP session/new failed", .. });
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
             return;
         }
         var rn: json::Node[>..] = [];
@@ -530,19 +577,20 @@ thread_fn session_worker(launch: Launch) {
             if sid.len > 0 { let s = str(sid); session_id.clear(); session_id.append(s[..]); }
         }
     } else {
+        let load_meta = build_session_meta(true, model, mode);
         let load = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/load\",\"params\":{\"cwd\":",
-            value::quoted(launch.cwd[..])[..], ",\"sessionId\":", value::quoted(session_id[..])[..],
-            ",\"mcpServers\":[],\"_meta\":{\"noReplay\":true,\"asterHost\":{\"officeTools\":true,\"mediaTools\":true,\"userDefinitions\":true,\"sessionWorkflows\":true,\"sessionLoops\":true,\"scheduledTaskDraft\":true}}}}");
+            value::quoted(cwd)[..], ",\"sessionId\":", value::quoted(session_id[..])[..],
+            ",\"mcpServers\":[],\"_meta\":", load_meta[..], "}}");
         let lid = req_id; req_id++;
-        if !send_acp(launch.slot, peer, load[..]) || !wait_reply_id(launch.slot, peer, lid, resp) {
-            // Fallback to session/new if session/load fails on a fresh/synthetic session.
+        if !send_acp(slot, peer, load[..]) || !wait_reply_id(slot, peer, lid, resp) {
+            let fallback_meta = build_session_meta(false, model, mode);
             let create = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/new\",\"params\":{\"cwd\":",
-                value::quoted(launch.cwd[..])[..], ",\"mcpServers\":[],\"_meta\":", host_meta, "}}");
+                value::quoted(cwd)[..], ",\"mcpServers\":[],\"_meta\":", fallback_meta[..], "}}");
             let cid = req_id; req_id++;
-            if !send_acp(launch.slot, peer, create[..]) || !wait_reply_id(launch.slot, peer, cid, resp) {
-                if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:load"); }
-                desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "K ACP session/load failed", .. });
-                desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+            if !send_acp(slot, peer, create[..]) || !wait_reply_id(slot, peer, cid, resp) {
+                if ready_ch.id != 0 { channel::try_send(ready_ch, "ERR:load"); }
+                desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "K ACP session/load failed", .. });
+                desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
                 return;
             }
             var rn: json::Node[>..] = [];
@@ -554,45 +602,31 @@ thread_fn session_worker(launch: Launch) {
             }
         }
     }
-    if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, str("OK:", session_id[..])); }
+    if ready_ch.id != 0 { channel::try_send(ready_ch, str("OK:", session_id[..])); }
     desktopev::post(desktopev::HostEvent {
         kind: desktopev::ACP_READY,
-        slot: launch.slot,
+        slot: slot,
         key: session_id[..],
         ..
     });
-    if launch.model.len > 0 {
-        let set_m = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/set_model\",\"params\":{\"sessionId\":",
-            value::quoted(session_id[..])[..], ",\"modelId\":", value::quoted(launch.model[..])[..], "}}");
-        let mid = req_id; req_id++;
-        send_acp(launch.slot, peer, set_m[..]);
-        wait_reply_id(launch.slot, peer, mid, resp);
-    }
-    if launch.mode.len > 0 && launch.mode[..] != "default" {
-        let set_mode = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/set_mode\",\"params\":{\"sessionId\":",
-            value::quoted(session_id[..])[..], ",\"modeId\":", value::quoted(launch.mode[..])[..], "}}");
-        let mid = req_id; req_id++;
-        send_acp(launch.slot, peer, set_mode[..]);
-        wait_reply_id(launch.slot, peer, mid, resp);
-    }
-    if launch.resume_interrupted {
-        if !run_prompt_turn(launch.slot, peer, session_id[..], "", req_id, auto_approve, launch.cmd_ch, true) {
-            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+    if resume_interrupted {
+        if !run_prompt_turn(slot, peer, session_id[..], "", req_id, auto_approve, cmd_ch, true) {
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
             return;
         }
-    } else if launch.prompt.len > 0 {
-        if !run_prompt_turn(launch.slot, peer, session_id[..], launch.prompt[..], req_id, auto_approve, launch.cmd_ch, false) {
-            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+    } else if prompt.len > 0 {
+        if !run_prompt_turn(slot, peer, session_id[..], prompt, req_id, auto_approve, cmd_ch, false, pipelined_prompt_id) {
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
             return;
         }
     }
     // Keep the K ACP session warm for follow-up turns, option switches, or detach.
     loop {
         var cmd_raw: u8[>..] = [];
-        let got = channel::try_recv(launch.cmd_ch, cmd_raw);
+        let got = channel::try_recv(cmd_ch, cmd_raw);
         if got < 0 { break; }
         if got == 0 {
-            sleep_ms(5);
+            sleep_ms(1);
             continue;
         }
         var cn: json::Node[>..] = [];
@@ -602,11 +636,11 @@ thread_fn session_worker(launch: Launch) {
         let op = value::text(cmd, "op");
         if op == "detach" { break; }
         if op == "resume" {
-            if !run_prompt_turn(launch.slot, peer, session_id[..], "", req_id, auto_approve, launch.cmd_ch, true) { break; }
+            if !run_prompt_turn(slot, peer, session_id[..], "", req_id, auto_approve, cmd_ch, true) { break; }
         } else if op == "send" {
             let text = value::text(cmd, "text");
             if text.len > 0 {
-                if !run_prompt_turn(launch.slot, peer, session_id[..], text, req_id, auto_approve, launch.cmd_ch, false) { break; }
+                if !run_prompt_turn(slot, peer, session_id[..], text, req_id, auto_approve, cmd_ch, false) { break; }
             }
         } else if op == "set_option" {
             let oid = value::text(cmd, "optionId");
@@ -615,17 +649,86 @@ thread_fn session_worker(launch: Launch) {
                 let set_m = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/set_model\",\"params\":{\"sessionId\":",
                     value::quoted(session_id[..])[..], ",\"modelId\":", value::quoted(oval)[..], "}}");
                 let mid = req_id; req_id++;
-                send_acp(launch.slot, peer, set_m[..]);
-                wait_reply_id(launch.slot, peer, mid, resp);
+                send_acp(slot, peer, set_m[..]);
+                wait_reply_id(slot, peer, mid, resp);
             } else if oid == "mode" && oval.len > 0 {
-                auto_approve = oval != "ask";
+                auto_approve = oval != "ask" && oval != "default";
                 let set_mode = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/set_mode\",\"params\":{\"sessionId\":",
-                    value::quoted(session_id[..])[..], ",\"modeId\":", value::quoted(oval)[..], "}}");
+                    value::quoted(session_id[..])[..], ",\"modeId\":", value::quoted(wire_posture(oval))[..], "}}");
                 let mid = req_id; req_id++;
-                send_acp(launch.slot, peer, set_mode[..]);
-                wait_reply_id(launch.slot, peer, mid, resp);
+                send_acp(slot, peer, set_mode[..]);
+                wait_reply_id(slot, peer, mid, resp);
             }
         }
     }
-    desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+    desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
+}
+
+thread_fn standby_worker(cfg: StandbyConfig) {
+    var peer = rpc::Peer { .. };
+    let token = sync::cancel_token_new();
+    defer sync::cancel_token_release(token);
+    if !spawn_acp_peer(cfg.cwd[..], cfg.state[..], cfg.product[..], "", true, peer, token) {
+        if cfg.warm_ch.id != 0 { channel::try_send(cfg.warm_ch, "ERR"); }
+        return;
+    }
+    defer rpc::close(peer);
+    if !initialize_peer(-1, peer, cfg.product[..]) {
+        if cfg.warm_ch.id != 0 { channel::try_send(cfg.warm_ch, "ERR"); }
+        return;
+    }
+    if cfg.warm_ch.id != 0 { channel::try_send(cfg.warm_ch, "WARM"); }
+    var raw: u8[>..] = [];
+    loop {
+        let got = channel::try_recv(cfg.assign_ch, raw);
+        if got < 0 { return; }
+        if got == 1 { break; }
+        sleep_ms(1);
+    }
+    channel::release(cfg.assign_ch);
+    var nodes: json::Node[>..] = [];
+    var buf: u8[>..] = [];
+    let req, err = json::parse(raw, nodes, buf);
+    if err.len != 0 { return; }
+    let slot = value::number(req, "slot", -1);
+    if slot < 0 { return; }
+    let cwd = str(value::text(req, "cwd"));
+    let sid = str(value::text(req, "session_id"));
+    let new_session = value::flag(req, "new_session");
+    let model = str(value::text(req, "model"));
+    let mode = str(value::text(req, "mode"));
+    let prompt = str(value::text(req, "prompt"));
+    let resume_interrupted = value::flag(req, "resume_interrupted");
+    let use_ready = value::flag(req, "need_ready");
+    drive_initialized_peer(peer, slot, if cwd.len > 0 { cwd[..] } else { cfg.cwd[..] }, sid[..],
+        new_session, model[..], if mode.len > 0 { mode[..] } else { "yolo" }, prompt[..],
+        resume_interrupted, cfg.cmd_ch, if use_ready { cfg.ready_ch } else { channel::ByteChannel { id: 0 } });
+}
+
+thread_fn session_worker(launch: Launch) {
+    var peer = rpc::Peer { .. };
+    let token = sync::cancel_token_new();
+    defer sync::cancel_token_release(token);
+    let auto_approve = launch.mode[..] != "ask" && launch.mode[..] != "default";
+    if !spawn_acp_peer(launch.cwd[..], launch.state[..], launch.product[..], launch.model[..], auto_approve, peer, token) {
+        if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:spawn"); }
+        desktopev::post(desktopev::HostEvent {
+            kind: desktopev::ACP_ERROR,
+            slot: launch.slot,
+            data: "Failed to spawn K aster-acp",
+            ..
+        });
+        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+        return;
+    }
+    defer rpc::close(peer);
+    if !initialize_peer(launch.slot, peer, launch.product[..]) {
+        if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:init"); }
+        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "K ACP initialize failed", .. });
+        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
+        return;
+    }
+    drive_initialized_peer(peer, launch.slot, launch.cwd[..], launch.session_id[..], launch.new_session,
+        launch.model[..], if launch.mode.len > 0 { launch.mode[..] } else { "yolo" },
+        launch.prompt[..], launch.resume_interrupted, launch.cmd_ch, launch.ready_ch);
 }

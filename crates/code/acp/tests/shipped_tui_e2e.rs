@@ -1662,7 +1662,11 @@ async fn shipped_agent_session_wire() {
             // Permission blocks until AllowOnce. The side-effect file stays absent.
             let perm_session = acp::Agent::new_session(
                 agent.conn.as_ref(),
-                acp::NewSessionRequest::new(workspace.clone()),
+                acp::NewSessionRequest::new(workspace.clone()).meta(
+                    serde_json::json!({"permissionPosture": "default"})
+                        .as_object()
+                        .cloned(),
+                ),
             )
             .await
             .expect("perm session")
@@ -1768,7 +1772,11 @@ async fn shipped_agent_session_wire() {
             // Cancel ends Cancelled and does not leave the late file.
             let cancel_session = acp::Agent::new_session(
                 agent.conn.as_ref(),
-                acp::NewSessionRequest::new(workspace.clone()),
+                acp::NewSessionRequest::new(workspace.clone()).meta(
+                    serde_json::json!({"permissionPosture": "default"})
+                        .as_object()
+                        .cloned(),
+                ),
             )
             .await
             .expect("cancel session")

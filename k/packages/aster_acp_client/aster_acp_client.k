@@ -96,7 +96,7 @@ root struct Client {
     effort: u8[..16] = "",
     preferred: u8[..16] = "",
     detecting: bool = false,
-    mode: u8[..16] = "default",
+    mode: u8[..16] = "yolo",
     change_id: i64 = 0,
     next_mode: u8[..16] = "",
     next_model: u8[>..] = [],
@@ -115,7 +115,7 @@ root struct Client {
 
 fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         model: const u8[:] = "", effort: const u8[:] = "", interactive: bool = false,
-        resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "default",
+        resume: const u8[:] = "", continue_last: bool = false, posture: const u8[:] = "yolo",
         agent_role: const u8[:] = "", fork_session: bool = false, sandbox: const u8[:] = "",
         target: const u8[:] = "", reconnecting: bool = false) -> bool {
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
@@ -150,7 +150,7 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
         format(meta, ",\"asterHost\":{\"role\":", value::quoted(agent_role)[..], ",\"userDefinitions\":true,\"sessionLoops\":true,\"sessionWorkflows\":true,\"mediaTools\":true}");
     }
     if client.selection.len > 0 { format(meta, ",\"asterPluginSelection\":", client.selection[..]); }
-    if client.aster && wire != "default" { format(meta, ",\"permissionPosture\":\"", wire, "\""); }
+    if client.aster { format(meta, ",\"permissionPosture\":\"", wire, "\""); }
     if continue_last {
         let query = str("{\"cwd\":", workspace[..], ",\"limit\":100,\"headless\":\"",
             if interactive { "exclude" } else { "include" }, "\"}");

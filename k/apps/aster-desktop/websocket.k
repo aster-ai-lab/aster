@@ -48,7 +48,7 @@ struct LiveThread {
     title: u8[..512] = "",
     preview: u8[..1024] = "",
     model: u8[..256] = "",
-    mode: u8[..64] = "default",
+    mode: u8[..64] = "yolo",
     turn_state: i64 = 0, // 0=idle, 1=running, 2=awaiting_input, 3=stopping
     seq: i64 = 0,
     ordinal: i64 = 0,
@@ -103,6 +103,112 @@ root struct Hub {
     commands_start: i64[MAX_THREADS] = [0; MAX_THREADS],
     commands_len: i64[MAX_THREADS] = [0; MAX_THREADS],
     commands_pool: u8[>..] = [],
+    standby_active: bool = false,
+    standby_warm: bool = false,
+    standby_thread: i64 = 0,
+    standby_assign_ch: channel::ByteChannel = channel::ByteChannel { id: 0 },
+    standby_warm_ch: channel::ByteChannel = channel::ByteChannel { id: 0 },
+    standby_cmd_ch: channel::ByteChannel = channel::ByteChannel { id: 0 },
+    standby_ready_ch: channel::ByteChannel = channel::ByteChannel { id: 0 },
+    standby_cwd: u8[..4096] = "",
+}
+
+fn spawn_standby(hub: Hub&, workspace: const u8[:], state: const u8[:], product: const u8[:]) {
+    if hub.standby_active { return; }
+    var acp_bin: u8[>..] = [];
+    if !desktopacp::find_acp_binary(acp_bin) { return; }
+    let assign_ch = channel::open_bytes(1, 1048576);
+    let warm_ch = channel::open_bytes(1, 64);
+    let cmd_ch = channel::open_bytes(32, 1048576);
+    let ready_ch = channel::open_bytes(1, 512);
+    let cfg = desktopacp::StandbyConfig {
+        cwd: workspace,
+        state: state,
+        product: product,
+        assign_ch: assign_ch,
+        warm_ch: warm_ch,
+        cmd_ch: cmd_ch,
+        ready_ch: ready_ch,
+    };
+    hub.standby_thread = thread_spawn(desktopacp::standby_worker, copy(cfg));
+    hub.standby_assign_ch = assign_ch;
+    hub.standby_warm_ch = warm_ch;
+    hub.standby_cmd_ch = cmd_ch;
+    hub.standby_ready_ch = ready_ch;
+    hub.standby_cwd.clear();
+    hub.standby_cwd.append(workspace[..min(workspace.len, 4096)]);
+    hub.standby_warm = false;
+    hub.standby_active = true;
+}
+
+fn invalidate_standby(hub: Hub&, workspace: const u8[:], state: const u8[:], product: const u8[:]) {
+    if hub.standby_active {
+        channel::close(hub.standby_assign_ch);
+        if hub.standby_thread != 0 { thread_wait(hub.standby_thread); }
+        channel::release(hub.standby_assign_ch);
+        channel::release(hub.standby_warm_ch);
+        channel::close(hub.standby_cmd_ch);
+        channel::release(hub.standby_cmd_ch);
+        channel::release(hub.standby_ready_ch);
+        hub.standby_active = false;
+        hub.standby_warm = false;
+        hub.standby_thread = 0;
+    }
+    spawn_standby(hub, workspace, state, product);
+}
+
+fn poll_standby(hub: Hub&) {
+    if !hub.standby_active || hub.standby_warm { return; }
+    var msg: u8[>..] = [];
+    let got = channel::try_recv(hub.standby_warm_ch, msg);
+    if got == 1 {
+        if msg[..] == "WARM" {
+            hub.standby_warm = true;
+        } else {
+            channel::close(hub.standby_assign_ch);
+            if hub.standby_thread != 0 { thread_wait(hub.standby_thread); }
+            channel::release(hub.standby_assign_ch);
+            channel::release(hub.standby_warm_ch);
+            channel::close(hub.standby_cmd_ch);
+            channel::release(hub.standby_cmd_ch);
+            channel::release(hub.standby_ready_ch);
+            hub.standby_active = false;
+            hub.standby_thread = 0;
+        }
+    }
+}
+
+fn claim_standby(hub: Hub&, slot: i64, cwd: const u8[:], session_id: const u8[:], new_session: bool,
+                 model: const u8[:], mode: const u8[:], prompt: const u8[:], resume_interrupted: bool, need_ready: bool,
+                 workspace: const u8[:], state: const u8[:], product: const u8[:],
+                 out_cmd_ch: channel::ByteChannel&, out_ready_ch: channel::ByteChannel&, out_worker: i64&) -> bool {
+    poll_standby(hub);
+    if !hub.standby_active || !hub.standby_warm || hub.standby_cwd[..] != cwd { return false; }
+    if !need_ready {
+        channel::close(hub.standby_ready_ch);
+        channel::release(hub.standby_ready_ch);
+        hub.standby_ready_ch = channel::ByteChannel { id: 0 };
+    }
+    let payload = str("{\"slot\":", slot, ",\"cwd\":", value::quoted(cwd)[..],
+        ",\"session_id\":", value::quoted(session_id)[..],
+        ",\"new_session\":", new_session,
+        ",\"model\":", value::quoted(model)[..],
+        ",\"mode\":", value::quoted(mode)[..],
+        ",\"prompt\":", value::quoted(prompt)[..],
+        ",\"resume_interrupted\":", resume_interrupted,
+        ",\"need_ready\":", need_ready, "}");
+    if channel::try_send(hub.standby_assign_ch, payload[..]) != 1 { return false; }
+    out_cmd_ch = hub.standby_cmd_ch;
+    out_ready_ch = hub.standby_ready_ch;
+    out_worker = hub.standby_thread;
+    // standby_worker releases assign_ch after receiving the payload; warm_ch is already drained.
+    channel::release(hub.standby_warm_ch);
+    hub.standby_active = false;
+    hub.standby_warm = false;
+    hub.standby_thread = 0;
+    // Immediately replenish a fresh standby ACP process in the background for the next session.
+    spawn_standby(hub, workspace, state, product);
+    return true;
 }
 
 fn has_token(value: const u8[:], expected: const u8[:]) -> bool {
@@ -360,11 +466,29 @@ fn clear_thread_items(hub: Hub&, slot: i64) {
 fn format_items_array(hub: const Hub&, slot: i64, out: u8[>..]&) {
     out.push('[');
     var first = true;
-    for it in hub.items {
+    let th = hub.threads[slot];
+    let tj = turn_id_json(th);
+    for it, idx in hub.items {
         if it.thread_slot != slot { continue; }
         if !first { out.push(','); }
         first = false;
-        out.append(hub.item_pool[it.start..it.start + it.length]);
+        if idx == th.active_msg_slot {
+            var text: u8[>..] = [];
+            collect_chunks(hub, slot, 0, text);
+            format(out, "{\"id\":", value::quoted(th.active_msg_id)[..],
+                ",\"ordinal\":", th.active_msg_ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"agent_message\",\"text\":",
+                value::quoted(text)[..], ",\"streaming\":true}");
+        } else if idx == th.active_thought_slot {
+            var text: u8[>..] = [];
+            collect_chunks(hub, slot, 1, text);
+            format(out, "{\"id\":", value::quoted(th.active_thought_id)[..],
+                ",\"ordinal\":", th.active_thought_ord,
+                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"reasoning\",\"text\":",
+                value::quoted(text)[..], ",\"streaming\":true}");
+        } else {
+            out.append(hub.item_pool[it.start..it.start + it.length]);
+        }
     }
     out.push(']');
 }
@@ -751,45 +875,38 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
         let has_acp = desktopacp::find_acp_binary(acp_bin);
         var native_id: u8[>..] = [];
         uuid::format(uuid::v4(), native_id);
-        let cmd_ch = channel::open_bytes(32, 1048576);
-        let ready_ch = channel::open_bytes(1, 512);
+        var cmd_ch = channel::ByteChannel { id: 0 };
+        var ready_ch = channel::ByteChannel { id: 0 };
         var worker: i64 = 0;
         var acp_started = false;
         if has_acp {
-            let mode_val = if mode.len > 0 { str(mode) } else { str("default") };
-            let launch = desktopacp::Launch {
-                slot: slot,
-                cwd: base,
-                state: state,
-                session_id: native_id[..],
-                new_session: true,
-                model: model,
-                mode: mode_val[..],
-                prompt: text[..],
-                product: product,
-                cmd_ch: cmd_ch,
-                ready_ch: ready_ch,
-            };
-            worker = thread_spawn(desktopacp::session_worker, copy(launch));
-            var rbuf: u8[>..] = [];
-            for _ in 0..800 {
-                let got = channel::try_recv(ready_ch, rbuf);
-                if got == 1 {
-                    if starts_with(rbuf, "OK:") && rbuf.len > 3 {
-                        native_id.clear();
-                        native_id.append(rbuf[3..]);
-                        acp_started = true;
-                    }
-                    break;
-                }
-                if got < 0 { break; }
-                sleep_ms(10);
+            let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
+            let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], text[..], false, false,
+                workspace, state, product, cmd_ch, ready_ch, worker);
+            if !claimed {
+                cmd_ch = channel::open_bytes(32, 1048576);
+                let launch = desktopacp::Launch {
+                    slot: slot,
+                    cwd: base,
+                    state: state,
+                    session_id: native_id[..],
+                    new_session: true,
+                    model: model,
+                    mode: mode_val[..],
+                    prompt: text[..],
+                    product: product,
+                    cmd_ch: cmd_ch,
+                    ready_ch: channel::ByteChannel { id: 0 },
+                };
+                worker = thread_spawn(desktopacp::session_worker, copy(launch));
             }
+            acp_started = true;
         }
-        channel::release(ready_ch);
         if !acp_started {
-            channel::close(cmd_ch);
-            channel::release(cmd_ch);
+            if cmd_ch.id != 0 {
+                channel::close(cmd_ch);
+                channel::release(cmd_ch);
+            }
             let facts = str("{\"seq\":1,\"type\":\"user.message\",\"key\":\"m-1\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":",
                 value::quoted(text)[..], "}}\n");
             let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
@@ -825,7 +942,9 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
         push_item(hub, slot, 1, "", user_item[..]);
         var items_arr: u8[>..] = [];
         format_items_array(hub, slot, items_arr);
-        desktopdata::save_items_snapshot(state, base, native_id[..], items_arr[..]);
+        if !acp_started {
+            desktopdata::save_items_snapshot(state, base, native_id[..], items_arr[..]);
+        }
         subscribe_client(hub.clients[cidx], thread_id[..], 0);
         var summary: u8[>..] = [];
         format_live_summary(hub.threads[slot], summary);
@@ -839,7 +958,8 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
         let native = native_thread_id(tid);
         let lidx = find_live(hub, tid);
         var opts_wrap: u8[>..] = [];
-        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap);
+        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap,
+            if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
         var onodes: json::Node[>..] = [];
         var obuf: u8[>..] = [];
         let oparsed, oerr = json::parse(opts_wrap, onodes, obuf);
@@ -930,33 +1050,42 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
         if has_acp {
             let slot = if lidx >= 0 { lidx } else { alloc_live(hub) };
             if slot >= 0 {
-                let cmd_ch = channel::open_bytes(32, 1048576);
-                let ready_ch = channel::open_bytes(1, 512);
+                var cmd_ch = channel::ByteChannel { id: 0 };
+                var ready_ch = channel::ByteChannel { id: 0 };
+                var worker: i64 = 0;
                 let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { str(workspace) };
-                let launch = desktopacp::Launch {
-                    slot: slot,
-                    cwd: base[..],
-                    state: state,
-                    session_id: native,
-                    new_session: false,
-                    model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
-                    mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
-                    prompt: text[..],
-                    product: product,
-                    cmd_ch: cmd_ch,
-                    ready_ch: ready_ch,
-                };
-                let worker = thread_spawn(desktopacp::session_worker, copy(launch));
+                let tmodel = if lidx >= 0 { str(hub.threads[lidx].model[..]) } else { str("") };
+                let tmode = if lidx >= 0 { str(hub.threads[lidx].mode[..]) } else { str("yolo") };
+                let claimed = claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], text[..], false, true,
+                    workspace, state, product, cmd_ch, ready_ch, worker);
+                if !claimed {
+                    cmd_ch = channel::open_bytes(32, 1048576);
+                    ready_ch = channel::open_bytes(1, 512);
+                    let launch = desktopacp::Launch {
+                        slot: slot,
+                        cwd: base[..],
+                        state: state,
+                        session_id: native,
+                        new_session: false,
+                        model: tmodel[..],
+                        mode: tmode[..],
+                        prompt: text[..],
+                        product: product,
+                        cmd_ch: cmd_ch,
+                        ready_ch: ready_ch,
+                    };
+                    worker = thread_spawn(desktopacp::session_worker, copy(launch));
+                }
                 var rbuf: u8[>..] = [];
                 var acp_ok = false;
-                for _ in 0..800 {
+                for _ in 0..8000 {
                     let got = channel::try_recv(ready_ch, rbuf);
                     if got == 1 {
                         if starts_with(rbuf, "OK:") { acp_ok = true; }
                         break;
                     }
                     if got < 0 { break; }
-                    sleep_ms(10);
+                    sleep_ms(1);
                 }
                 channel::release(ready_ch);
                 if acp_ok {
@@ -1067,7 +1196,8 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
             }
         }
         var opts_wrap: u8[>..] = [];
-        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap);
+        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap,
+            if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", opts_wrap[..], "}"));
         return;
     }
@@ -1192,7 +1322,7 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
                         session_id: native,
                         new_session: false,
                         model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
-                        mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
+                        mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" },
                         prompt: "",
                         resume_interrupted: false,
                         product: product,
@@ -1202,14 +1332,14 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
                     let worker = thread_spawn(desktopacp::session_worker, copy(launch));
                     var rbuf: u8[>..] = [];
                     var acp_ok = false;
-                    for _ in 0..800 {
+                    for _ in 0..8000 {
                         let got = channel::try_recv(ready_ch, rbuf);
                         if got == 1 {
                             if starts_with(rbuf, "OK:") { acp_ok = true; }
                             break;
                         }
                         if got < 0 { break; }
-                        sleep_ms(10);
+                        sleep_ms(1);
                     }
                     channel::release(ready_ch);
                     if acp_ok {
@@ -1283,7 +1413,7 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
             session_id: native,
             new_session: false,
             model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
-            mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
+            mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" },
             prompt: "",
             resume_interrupted: true,
             product: product,
@@ -1293,14 +1423,14 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
         let worker = thread_spawn(desktopacp::session_worker, copy(launch));
         var rbuf: u8[>..] = [];
         var acp_ok = false;
-        for _ in 0..800 {
+        for _ in 0..8000 {
             let got = channel::try_recv(ready_ch, rbuf);
             if got == 1 {
                 if starts_with(rbuf, "OK:") { acp_ok = true; }
                 break;
             }
             if got < 0 { break; }
-            sleep_ms(10);
+            sleep_ms(1);
         }
         channel::release(ready_ch);
         if !acp_ok {
@@ -1447,6 +1577,7 @@ fn handle_rpc(hub: Hub&, cidx: i64, payload: const u8[:],
     if method == "providers.file" {
         var out: u8[>..] = [];
         if desktopdata::provider_file_action(params, workspace, product, out) {
+            invalidate_standby(hub, workspace, state, product);
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         } else {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Provider file unavailable\"}}"));
@@ -1505,6 +1636,14 @@ fn append_permission_options(options: json::Node?, opts_json: u8[>..]&) {
 fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[:]) {
     let slot = ev.slot;
     if slot < 0 || slot >= MAX_THREADS || !hub.threads[slot].active { return; }
+    if ev.kind == desktopev::ACP_READY {
+        if hub.threads[slot].ordinal == 1 {
+            var arr: u8[>..] = [];
+            format_items_array(hub, slot, arr);
+            desktopdata::save_items_snapshot(state, hub.threads[slot].cwd[..], hub.threads[slot].native_id[..], arr[..]);
+        }
+        return;
+    }
     if ev.kind == desktopev::ACP_RAW {
         if hub.raws.len < 8000 {
             let entry = str("{\"ts\":0,\"direction\":", value::quoted(ev.key)[..], ",\"text\":", value::quoted(ev.data)[..], "}");
@@ -1532,13 +1671,6 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
             broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
         } else {
             append_chunk(hub, slot, 1, ev.data[..]);
-            var text: u8[>..] = [];
-            collect_chunks(hub, slot, 1, text);
-            let updated = str("{\"id\":", value::quoted(hub.threads[slot].active_thought_id)[..],
-                ",\"ordinal\":", hub.threads[slot].active_thought_ord,
-                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"reasoning\",\"text\":",
-                value::quoted(text)[..], ",\"streaming\":true}");
-            update_item(hub, hub.threads[slot].active_thought_slot, updated[..]);
             broadcast_thread_event(hub, slot, str("{\"type\":\"text_delta\",\"itemId\":",
                 value::quoted(hub.threads[slot].active_thought_id)[..], ",\"delta\":", value::quoted(ev.data)[..], "}")[..]);
         }
@@ -1575,13 +1707,6 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
             broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
         } else {
             append_chunk(hub, slot, 0, ev.data[..]);
-            var text: u8[>..] = [];
-            collect_chunks(hub, slot, 0, text);
-            let updated = str("{\"id\":", value::quoted(hub.threads[slot].active_msg_id)[..],
-                ",\"ordinal\":", hub.threads[slot].active_msg_ord,
-                ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"agent_message\",\"text\":",
-                value::quoted(text)[..], ",\"streaming\":true}");
-            update_item(hub, hub.threads[slot].active_msg_slot, updated[..]);
             broadcast_thread_event(hub, slot, str("{\"type\":\"text_delta\",\"itemId\":",
                 value::quoted(hub.threads[slot].active_msg_id)[..], ",\"delta\":", value::quoted(ev.data)[..], "}")[..]);
         }
@@ -1747,8 +1872,10 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
 // Single-owner central event loop. Serializes all WebSocket writes and owns all mutable state.
 fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
     var hub = Hub { .. };
+    spawn_standby(hub, workspace, state, product);
     loop {
-        let ev, available = qget<desktopev::HostEvent>(1000);
+        poll_standby(hub);
+        let ev, available = qget<desktopev::HostEvent>(100);
         if !available { continue; }
         if ev.kind == desktopev::WS_OPENED {
             var assigned: i64 = -1;

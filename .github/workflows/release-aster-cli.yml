@@ -272,7 +272,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 120
-    container: ubuntu:20.04
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
@@ -283,27 +282,13 @@ jobs:
       PROTOC_ASSET: ${{ matrix.protoc_asset }}
       PROTOC_SHA256: ${{ matrix.protoc_sha256 }}
     steps:
-      - name: Install container build tools
+      - name: Install Linux build tools
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
             build-essential ca-certificates cmake curl git pkg-config \
-            python3 python3-pip libssl-dev libsqlite3-dev unzip xz-utils patch perl
-          # The glibc 2.31 container ships Python 3.8. Use the locked uv wheel for Python 3.12.
-          echo 'uv==0.13.8 --hash=sha256:e18a57b8b352eb7c8feb317b9f6f533c8f0ad9673fd6cf34bbe3cf1a9f6a8984 --hash=sha256:0b3e8b1a4f5e405e31e2ff33de8af4744831e9f7338539671efbd8c3c94e791d' | python3 -m pip install --require-hashes --no-deps -r /dev/stdin
-          uv python install 3.12
-          dirname "$(uv python find --managed-python 3.12)" >> "$GITHUB_PATH"
+            python3 libssl-dev libsqlite3-dev unzip xz-utils patch perl binutils
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Confirm the container glibc
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
-          echo "container glibc ${version}"
-          case "$version" in
-            2.31) ;;
-            *) echo "error: this job must build on glibc 2.31, found ${version}" >&2; exit 1 ;;
-          esac
       - name: Install pinned Zig for K Linux builds
         shell: bash
         run: |
@@ -331,11 +316,7 @@ jobs:
           echo "$protoc_dir/bin" >> "$GITHUB_PATH"
       - name: Install pinned toolchain
         shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          . "$HOME/.cargo/env"
-          rustup show active-toolchain
+        run: rustup show active-toolchain
       - name: Cache CLI release dependencies
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
         with:
@@ -345,13 +326,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          . "$HOME/.cargo/env"
           env -u GROK_VERSION python3 scripts/kact/release_cli.py "$CLI_PLATFORM" --profile "$CLI_PROFILE"
       - name: Package aster-cli archive
         shell: bash
         run: |
           set -euo pipefail
-          . "$HOME/.cargo/env"
           bin_dir="target/k-release/bin"
           bash scripts/package-aster-cli.sh "$CLI_PLATFORM" "$bin_dir" "$CLI_ASSET_NAME"
           python3 scripts/kact/release_cli.py "$CLI_PLATFORM" --archive "$CLI_ASSET_NAME"

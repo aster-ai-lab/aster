@@ -56,7 +56,7 @@ fn run(argv: const u8[:], cwd: const u8[:], input: const u8[:], timeout: i64, li
     var sent = 0;
     var last = 0;
     loop {
-        let mask = owned_child::poll(child, input, 20);
+        let mask = owned_child::poll(child, input, 5);
         let cancelled = sync::cancel_token_is_canceled(cancel);
         let expired = clock_ns() - began >= timeout * 1000000;
         if mask < 0 || cancelled || expired {

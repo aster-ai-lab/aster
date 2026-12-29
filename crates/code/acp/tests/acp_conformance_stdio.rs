@@ -937,7 +937,21 @@ async fn permission_request(
     fixture: &Fixture,
 ) -> Result<(String, u64, Value), String> {
     wire.initialize().await?;
-    let session = wire.new_session(&fixture.workspace).await?;
+    let opened = wire
+        .call(
+            "session/new",
+            json!({
+                "cwd": fixture.workspace,
+                "mcpServers": [],
+                "_meta": {"permissionPosture": "default"},
+            }),
+        )
+        .await?;
+    let session = result_of(&opened)?["sessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("session/new without a sessionId: {opened}"))?;
     let prompt = wire.prompt(&session, "RUN: make check").await?;
     let at = wire
         .read_until("session/request_permission", is_permission_request)

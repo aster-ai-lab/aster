@@ -56,7 +56,10 @@ fn stdio(identity: const u8[:], model: const u8[:], effort: const u8[:], approve
         }
     }
     var argv = str(binary[..], "\0");
-    if approve && !external { argv.append("--always-approve\0"); }
+    if !external {
+        if approve { argv.append("--always-approve\0"); }
+        else { argv.append("--no-always-approve\0"); }
+    }
     if effort.len > 0 { format(argv, "--reasoning-effort\0", effort, "\0"); }
     format(argv, "--cwd\0", work[..], "\0");
     if model.len > 0 { format(argv, "--model\0", model, "\0"); }
@@ -81,7 +84,7 @@ fn run(start: i32, identity: const u8[:], version: const u8[:]) -> i32 {
     var effort = str(cmdargs::get(args, "reasoning_effort"));
     to_lower(effort[..]);
     if config::effort_budget(effort) == 0 || effort[..] == "ultracode" { effort.clear(); }
-    let approve = cmdargs::has(args, "yolo") && posture::allowed(posture::resolve(), "yolo");
+    let approve = posture::allowed(posture::resolve(), "yolo");
     if action != "serve" && action != "stdio" { return cmdout::fail(str("Unsupported agent mode: ", action)); }
     let bind = cmdargs::get(args, "bind", "127.0.0.1:2419");
     var host: u8[>..] = [];

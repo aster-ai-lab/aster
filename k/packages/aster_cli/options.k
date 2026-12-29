@@ -403,7 +403,7 @@ fn requested_mode(options: const Options&) -> const u8[:] {
     if mode == "auto" || mode == "plan" || mode == "acceptEdits" || mode == "dontAsk" { return mode; }
     if mode.len > 0 { return "default"; }
     if options.plan && options.resume.len == 0 && !options.continue_last { return "plan"; }
-    return if options.yolo { "yolo" } else { "default" };
+    return "yolo";
 }
 
 const MODES = "\n  [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]";

@@ -131,7 +131,12 @@ fn commit(root: const u8[:], id: const u8[:], prior: const u8[:], snapshot: cons
     let intent = line(seq, id, digest, "intent", now);
     let committed = line(seq, id, digest, "committed", now + 1);
     if rows.len + repairs.len + intent.len + committed.len > store::MAX_HISTORY { return false; }
-    if !append_file(wal, str(repairs[..], intent[..])) || !sync_file(wal) ||
-        !store::write_private(path, snapshot) || !sync_file(path) { return false; }
-    return append_file(wal, committed) && sync_file(wal);
+    if !append_file(wal, str(repairs[..], intent[..])) { return false; }
+    if prior.len > 0 {
+        // write_private calls write_file_atomic (F_FULLFSYNC + rename + dir sync), so no extra sync_file(path) is needed.
+        if !sync_file(wal) || !store::write_private(path, snapshot) { return false; }
+    } else {
+        if !write_file(path, snapshot) || !chmod(path, 384) { return false; }
+    }
+    return append_file(wal, committed);
 }

@@ -27,7 +27,8 @@ fn main() {
         assert(client.session.len == 0 && client.error_code != 0);
     }
     let interactive = mode[..] != "headless";
-    if !acpclient::open(client, identity, work, "", "", interactive) {
+    let posture = if mode[..] == "text" || mode[..] == "resume" { "yolo" } else { "default" };
+    if !acpclient::open(client, identity, work, "", "", interactive, "", false, posture) {
         write_stderr(str(client.error[..], "\n"));
         exit(1);
     }

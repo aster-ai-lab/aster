@@ -7,7 +7,7 @@ import sync;
 import channel;
 
 fn direct_call(run: Run&, call: const model::Call&, raw: const u8[:], totals: Usage&,
-               result: u8[>..]&, declined: bool&, exit_status: i64&, details: u8[>..]&) -> bool {
+               result: u8[>..]&, declined: bool&, exit_status: i64&, details: u8[>..]&, emit_close: bool = true) -> bool {
     var log = effects::Journal { .. };
     let problem = effects::open(log, run.directory, run.session);
     defer effects::close(log);
@@ -66,7 +66,7 @@ fn direct_call(run: Run&, call: const model::Call&, raw: const u8[:], totals: Us
         result.append("\nThe tool may have run, but its output or usage could not be saved.");
     }
     declined = declined || refused > 0;
-    tool_close(run, call, raw, success && saved, exit_status, result, diff, timeout_meta);
+    if emit_close { tool_close(run, call, raw, success && saved, exit_status, result, diff, timeout_meta); }
     return success && saved;
 }
 

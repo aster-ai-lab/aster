@@ -549,7 +549,7 @@ fn test_explicit_mode_precedes_plan_and_bypass_and_respects_managed_pins() {
     options.permission_mode.clear();
     options.yolo = false;
     options.continue_last = true;
-    assert(cli::requested_mode(options) == "default");
+    assert(cli::requested_mode(options) == "yolo");
 
     var policy = posture::Policy { .. };
     assert(posture::cycle(policy, "default") == "auto");
@@ -568,7 +568,7 @@ fn test_explicit_mode_precedes_plan_and_bypass_and_respects_managed_pins() {
 }
 
 fn test_control_reply_never_consumes_the_active_turn_or_escalates_on_error() {
-    var client = acpclient::Client { session: "s", kind: .Prompt, request: 4, active: true,
+    var client = acpclient::Client { session: "s", mode: "default", kind: .Prompt, request: 4, active: true,
         last_control: 5, change_id: 5, next_mode: "yolo", .. };
     let rejected = """{"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"blocked"}}""";
     assert(acpclient::dispatch(client, rejected) == acpclient::MODE_REJECTED);

@@ -71,7 +71,7 @@ fn interrupted_turn_resumable(native: const u8[:], cwd: const u8[:], state: cons
 fn save_items_snapshot(state: const u8[:], cwd: const u8[:], native: const u8[:], items_json: const u8[:]) {
     var dir: u8[>..] = [];
     if !locate_session_dir(state, cwd, native, dir) { return; }
-    store::write_private(config::join_path(dir, "desktop-items.json"), items_json);
+    store::write_private_fast(config::join_path(dir, "desktop-items.json"), items_json);
 }
 
 fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u8[:],
@@ -374,7 +374,7 @@ fn search_threads(cwd: const u8[:], state: const u8[:], query: const u8[:], out:
 }
 
 // Dynamic model & permission mode catalog loaded directly from K aster_core.config + accounts!
-fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&) {
+fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") {
     var cat = config::Catalog { desktop: true, .. };
     var overlays: u8[][>..] = [];
     var cfg_file: u8[>..] = [];
@@ -389,6 +389,7 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&) {
     if cat.current >= 0 && cat.current < cat.models.len {
         current_model.append(config::model_id(cat, cat.current)[..]);
     }
+    let mode_val = if active_mode.len > 0 { active_mode } else { "yolo" };
     out.append("{\"options\":[{\"id\":\"model\",\"name\":\"Model\",\"description\":null,\"category\":\"model\",\"currentValue\":");
     if current_model.len > 0 { out.append(value::quoted(current_model)[..]); }
     else { out.append("\"\""); }
@@ -412,7 +413,8 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&) {
         if host.len > 0 { format(out, ",\"serviceHost\":", value::quoted(host)[..]); }
         out.push('}');
     }
-    out.append("]},{\"id\":\"mode\",\"name\":\"Permission mode\",\"description\":null,\"category\":\"mode\",\"currentValue\":\"default\",\"choices\":[");
+    format(out, "]},{\"id\":\"mode\",\"name\":\"Permission mode\",\"description\":null,\"category\":\"mode\",\"currentValue\":",
+        value::quoted(mode_val)[..], ",\"choices\":[");
     out.append("{\"value\":\"default\",\"name\":\"Normal\",\"description\":\"Ask before running commands or editing files\",\"group\":null,\"danger\":false},");
     out.append("{\"value\":\"accept_edits\",\"name\":\"Accept Edits\",\"description\":\"Automatically accept file edits\",\"group\":null,\"danger\":false},");
     out.append("{\"value\":\"plan\",\"name\":\"Plan\",\"description\":\"Inspect and plan without modifying files\",\"group\":null,\"danger\":false},");

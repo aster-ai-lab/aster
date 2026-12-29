@@ -109,6 +109,7 @@ class Roles(unittest.TestCase):
         self.assertEqual(len(streams), 1)
         self.assertIn("SYNTHETIC_GUIDE", streams[0]["messages"][0]["content"])
         self.term.turn(b"/exit\r", LEAVE)
+        self.term.proc.wait(timeout=5)
         self.term.close()
         self.opened(self.term.start(), "Type a message")
         self.command("/agents", "Active  guide")
@@ -129,7 +130,7 @@ class Roles(unittest.TestCase):
 
     def test_persona_is_frozen_for_real_child_and_never_applied_to_parent(self):
         self.term.model.RequestHandlerClass = Delegation
-        self.opened(self.term.start(), "Type a message")
+        self.opened(self.term.start(options=("--permission-mode", "default")), "Type a message")
         source = 'description = "Audit example"\ninstructions = "FROZEN_PERSONA"\n'
         self.editor("/personas create auditor", source)
         self.editor("/personas edit auditor", source.replace("example", "fixture"))

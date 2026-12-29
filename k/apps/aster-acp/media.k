@@ -18,13 +18,20 @@ fn media_call(source: const agent::Run&, binding: const media_tools::Binding&, p
     var declined = false;
     var exit_status = -1;
     var details: u8[>..] = [];
-    if !agent::direct_call(current, call, payload, totals, raw, declined, exit_status, details) {
+    var diff: u8[>..] = [];
+    if !agent::direct_call(current, call, payload, totals, raw, declined, exit_status, details, false) {
         answer.append(if declined { "Media request was not approved." }
             else { "Media tool failed. Check the configured server before retrying." });
+        agent::tool_close(current, call, payload, false, exit_status, answer, diff, "");
         return false;
     }
     let url = media_tools::result(raw, video);
-    if url.len == 0 { answer.append("The media tool returned no usable HTTPS result."); return false; }
+    if url.len == 0 {
+        answer.append("The media tool returned no usable HTTPS result.");
+        agent::tool_close(current, call, payload, false, exit_status, answer, diff, "");
+        return false;
+    }
+    agent::tool_close(current, call, payload, true, exit_status, url, diff, "");
     answer.append(url[..]);
     return true;
 }

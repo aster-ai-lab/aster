@@ -481,7 +481,7 @@ fn inspect(log: Journal&, dir: const u8[:], sid: const u8[:]) -> const u8[:] {
     return "";
 }
 
-fn append(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:], body: const u8[:]) -> bool {
+fn append(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:], body: const u8[:], durable: bool = true) -> bool {
     if log.owner == 0 { return false; }
     let transient = log.writer == 0;
     if transient { log.writer = fence(log.directory, "writer.lock"); }
@@ -491,7 +491,7 @@ fn append(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:]
     let parent = if cause.len == 0 { str("null") } else { value::quoted(cause) };
     let entry = str("{\"seq\":", log.seq + 1, ",\"type\":", value::quoted(kind)[..], ",\"key\":", value::quoted(key)[..],
         ",\"cause\":", parent[..], ",\"payload\":", body, "}\n");
-    if entry.len > 67108864 - log.bytes || !append_file(log.file, entry) || !sync_file(log.file) ||
+    if entry.len > 67108864 - log.bytes || !append_file(log.file, entry) || (durable && !sync_file(log.file)) ||
         stat_size(log.file, false) != log.bytes + entry.len { return false; }
     fold(log, kind, key, cause, body, entry.len);
     return true;

@@ -265,8 +265,17 @@ async fn crash_after_write(try_new_mutation: bool) {
         let (address, state) = spawn_mock(&workspace.join("unused"), &workspace.join("unused"));
         let config = write_acl(&home, &workspace, &format!("http://{address}/v1"));
         let mut first = connect_agent(&workspace, &config, &home).await;
-        let session = acp::Agent::new_session(first.conn.as_ref(), acp::NewSessionRequest::new(workspace.clone()))
-            .await.unwrap().session_id;
+        let session = acp::Agent::new_session(
+            first.conn.as_ref(),
+            acp::NewSessionRequest::new(workspace.clone()).meta(
+                serde_json::json!({"permissionPosture": "default"})
+                    .as_object()
+                    .cloned(),
+            ),
+        )
+        .await
+        .unwrap()
+        .session_id;
         let pending = tokio::task::spawn_local({
             let conn = first.conn.clone();
             let session = session.clone();
@@ -570,8 +579,17 @@ async fn shipped_agent_cold_load_does_not_execute_a_parked_call() {
             let (address, state) = spawn_mock(&output, &workspace.join("unused"));
             let config = write_acl(&home, &workspace, &format!("http://{address}/v1"));
             let mut first = connect_agent(&workspace, &config, &home).await;
-            let session = acp::Agent::new_session(first.conn.as_ref(), acp::NewSessionRequest::new(workspace.clone()))
-                .await.unwrap().session_id;
+            let session = acp::Agent::new_session(
+                first.conn.as_ref(),
+                acp::NewSessionRequest::new(workspace.clone()).meta(
+                    serde_json::json!({"permissionPosture": "default"})
+                        .as_object()
+                        .cloned(),
+                ),
+            )
+            .await
+            .unwrap()
+            .session_id;
             slash(&first, &session, DURABLE_TOKEN).await;
             let objective = "Keep the recovery marker pending until the operator answers";
             slash(&first, &session, &format!("/goal {objective}")).await;

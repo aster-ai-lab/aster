@@ -8,6 +8,8 @@ import time;
 import .replay;
 import os;
 import json;
+import toml;
+import text.unicode;
 import channel;
 import sync;
 import aster_core;
@@ -124,7 +126,7 @@ struct SideSlot {
 
 root struct Server {
     client: wire::Client = wire::Client { .. },
-    default_yolo: bool = false,
+    default_yolo: bool = true,
     side_owner: i64 = -1,
     side: SideSlot[>..] = [],
     starts: Launch[>..] = [],
@@ -177,6 +179,27 @@ root struct Server {
     result_file: u8[..4096] = "",
     documents: bool = false,
     timeout_sec: i64 = 1800,
+}
+
+fn requirements_file_allows_yolo(file: const u8[:]) -> bool {
+    if stat_kind(file, false) == 0 { return true; }
+    var source: u8[>..] = [];
+    if !store::read_bounded(file, 1048576, source) || !unicode::valid_utf8(source) { return false; }
+    var doc = toml::Doc { .. };
+    if !toml::parse(source, doc) { return false; }
+    let pin, set = toml::get_bool(doc, "ui.disable_bypass_permissions_mode");
+    let legacy, present = toml::get_bool(doc, "ui.yolo");
+    return !(set && pin) && !(present && !legacy);
+}
+
+fn requirements_allow_yolo() -> bool {
+    let home = store::product_home();
+    if !requirements_file_allows_yolo(config::join_path(home, "requirements.toml")) { return false; }
+    var platform: u8[>..] = [];
+    if host_os(platform) && platform[..] != "windows" {
+        if !requirements_file_allows_yolo("/etc/grok/requirements.toml") { return false; }
+    }
+    return true;
 }
 
 fn send_result(id: const u8[:], data: const u8[:]) {
@@ -487,7 +510,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
         }
     }
     s.confirmation_sec = timing(meta, "aster/confirmationTimeoutSecs", server.timeout_sec);
-    s.mode = posture(meta, if server.unattended || server.default_yolo { 3 } else { 0 });
+    s.mode = posture(meta, if server.unattended || (server.default_yolo && requirements_allow_yolo()) { 3 } else { 0 });
     if s.mode < 0 || s.confirmation_sec < 0 { invalid(id, "Invalid permission posture or timeout"); return; }
     s.model = if server.switched_model >= 0 { server.switched_model } else { cat.current };
     if !load { s.effort = server.effort; }
@@ -679,9 +702,9 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     server.catalog_owner = if existing < 0 { server.sessions.len - 1 } else { existing };
     clear_side(server, server.catalog_owner);
     server.client.refresh = true;
-    if interactive { record_session(config::model_id(cat, s.model), s.host, s.mode); }
     phases::finish(server.trace, if load { "load_session" } else { "new_session" }, request_start, s.id);
     send_result(id, result);
+    if interactive { record_session(config::model_id(cat, s.model), s.host, s.mode); }
     if wire::enabled { return; }
     if initial_scopes.len > 0 {
         notify("_aster/session/scope_tree/update", str("{\"sessionId\":", value::quoted(s.id)[..], ",\"scopeTree\":", initial_scopes[..], "}"));

@@ -36,6 +36,17 @@ fn write_private(file: const u8[:], data: const u8[:]) -> bool {
     return chmod(file, 384);
 }
 
+// Atomic temp-file rename with 0600 permissions without F_FULLFSYNC, for
+// derived caches backed by a separately synced authoritative journal.
+fn write_private_fast(file: const u8[:], data: const u8[:]) -> bool {
+    let kind = stat_kind(file, false);
+    if kind != 1 && kind != 0 { return false; }
+    let tmp = str(file, ".tmp");
+    if !write_file(tmp, data) || !chmod(tmp, 384) { delete_file(tmp); return false; }
+    if !rename_file(tmp, file) { delete_file(tmp); return false; }
+    return true;
+}
+
 fn product_home() -> u8[>..] {
     var root: u8[>..] = [];
     if env("ASTER_HOME", root) && root.len > 0 { return root; }

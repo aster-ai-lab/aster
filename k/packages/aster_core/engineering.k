@@ -32,14 +32,14 @@ fn hash_value(code: i64) -> u8[>..] {
     return value::quoted(digest(code));
 }
 
-fn admit(log: effects::Journal&, code: i64) -> bool {
+fn admit(log: effects::Journal&, code: i64, durable: bool = true) -> bool {
     if code < 0 || code > 4 { return false; }
     if log.engineering.len != 0 { return digest(code)[..] == log.engineering[..]; }
     if code == 0 { return true; }
     let pinned = digest(code);
     let data = str("{\"schema\":\"", SCHEMA, "\",\"thread_id\":", value::quoted(log.subject)[..],
         ",\"policy\":", definition(code)[..], ",\"digest\":", value::quoted(pinned)[..], "}");
-    if !effects::append(log, "aster.work-policy.admitted", "work-policy", "", data) { return false; }
+    if !effects::append(log, "aster.work-policy.admitted", "work-policy", "", data, durable) { return false; }
     log.engineering.append(pinned[..]);
     return true;
 }

@@ -35,7 +35,7 @@ fn valid_id(id: const u8[:]) -> bool {
     return true;
 }
 
-fn save(dir: const u8[:], id: const u8[:], model: const u8[:], history: const u8[:]) -> bool {
+fn save(dir: const u8[:], id: const u8[:], model: const u8[:], history: const u8[:], atomic: bool = true) -> bool {
     if !valid_id(id) || stat_kind(dir, false) != 2 || history.len > MAX_HISTORY - 16384 { return false; }
     var log: u8[>..] = [];
     if !read_bounded(config::join_path(dir, str(id, ".jsonl")), MAX_HISTORY, log) { return false; }
@@ -43,7 +43,9 @@ fn save(dir: const u8[:], id: const u8[:], model: const u8[:], history: const u8
     crypto::sha256_hex(log, hash);
     let snapshot = str("{\"schema\":\"aster.k.history.v1\",\"id\":", value::quoted(id)[..], ",\"model\":", value::quoted(model)[..],
         ",\"facts\":{\"bytes\":", log.len, ",\"sha256\":\"", hash[..], "\"},\"messages\":[", history, "]}");
-    return write_private(config::join_path(dir, "history.k.json"), snapshot);
+    let target = config::join_path(dir, "history.k.json");
+    if atomic { return write_private(target, snapshot); }
+    return write_private_fast(target, snapshot);
 }
 
 // New observations may follow the last saved cut. Refuse replacement or
@@ -103,8 +105,11 @@ fn create(root: const u8[:], workspace: const u8[:], id: const u8[:], model: con
     if !time::format_rfc3339(time::now_unix(), stamp) { return false; }
     let marker = if kind.len > 0 { str(",\"sessionKind\":", value::quoted(kind)[..]) } else { str("") };
     let meta = str("{\"schema\":\"aster.code.session-folder.v1\",\"id\":", value::quoted(id)[..], ",\"created_at\":\"", stamp[..], "\",\"workspace\":", value::quoted(workspace)[..], ",\"effect_log\":\"", id, ".jsonl\"", marker[..], "}\n");
-    if !write_private(config::join_path(dir, str(id, ".jsonl")), facts) || !save(dir, id, model, history) { return false; }
-    return write_private(config::join_path(dir, "session.json"), meta);
+    // Brand-new exclusive directory: write initial files directly; first turn completion syncs durably.
+    let journal_path = config::join_path(dir, str(id, ".jsonl"));
+    let meta_path = config::join_path(dir, "session.json");
+    if !write_file(journal_path, facts) || !chmod(journal_path, 384) || !save(dir, id, model, history, false) { return false; }
+    return write_file(meta_path, meta) && chmod(meta_path, 384);
 }
 
 fn matches(dir: const u8[:], workspace: const u8[:], id: const u8[:]) -> bool {

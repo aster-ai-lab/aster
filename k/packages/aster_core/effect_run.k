@@ -17,8 +17,8 @@ fn steer_key(session: const u8[:], run: const u8[:], request: const u8[:]) -> u8
     return str("run-steer-v1:", digest("aster.code.steer-input.identity.v1", identity)[..]);
 }
 
-fn user_fact(log: Journal&, key: const u8[:], payload: const u8[:]) -> bool {
-    if !append(log, "user.message", key, "", payload) { return false; }
+fn user_fact(log: Journal&, key: const u8[:], payload: const u8[:], durable: bool = true) -> bool {
+    if !append(log, "user.message", key, "", payload, durable) { return false; }
     // The fact log alone advances the turn counter. Compaction, retries,
     // tool replies and resuming an interrupted prompt do not add a turn.
     if log.observer >= 0 { agent::post(agent::Event { kind: agent::TURN_COUNT, owner: log.observer, turns: log.turn, .. }); }
@@ -28,7 +28,7 @@ fn user_fact(log: Journal&, key: const u8[:], payload: const u8[:]) -> bool {
 fn steer(log: Journal&, text: const u8[:], request: const u8[:] = "") -> bool {
     let identity = if request.len > 0 { str(request) } else { store::unique() };
     let key = steer_key(log.subject, log.run_id, identity);
-    return user_fact(log, key, str("{\"text\":", value::quoted(text)[..], "}"));
+    return user_fact(log, key, str("{\"text\":", value::quoted(text)[..], "}"), true);
 }
 
 fn begin(log: Journal&, prompt: const u8[:], photos: const u8[:] = "") -> bool {
@@ -50,7 +50,7 @@ fn begin(log: Journal&, prompt: const u8[:], photos: const u8[:] = "") -> bool {
     log.observations = crypto::sha256_init();
     let key = str("m-", store::unique()[..]);
     let images = if photos.len > 0 { str(",\"images\":[", photos, "]") } else { str("") };
-    return user_fact(log, key, str("{\"text\":", value::quoted(prompt)[..], images[..], "}"));
+    return user_fact(log, key, str("{\"text\":", value::quoted(prompt)[..], images[..], "}"), false);
 }
 
 fn call_args(reply: const model::Completion&, i: i64) -> u8[>..] {
@@ -101,7 +101,7 @@ fn model_turn(log: Journal&, reply: const model::Completion&, calls: model::Call
     if reply.has_usage && reply.input > 0 { format(payload, ",\"prompt_tokens\":", reply.input); }
     payload.append(",\"tool_effect_protocol\":1}");
     let suffix = str(log.turn, ":", log.cycle);
-    return append(log, "model.turn", str("model:", suffix[..]), str("infer:", suffix[..]), payload);
+    return append(log, "model.turn", str("model:", suffix[..]), str("infer:", suffix[..]), payload, false);
 }
 
 fn identity_json(log: const Journal&, run: const agent::Run&, call: const model::Call&, child: bool = false) -> u8[>..] {
@@ -123,7 +123,7 @@ fn prepare(log: Journal&, identity: const u8[:], call: const model::Call&, args:
         "\",\"recovery\":\"", if mutating { "never_replay" } else { "replay_safe" }, "\"}");
     if !register(log, identity, payload, mutating) { return false; }
     let entry = log.pending[log.pending.len - 1];
-    return append(log, "tool.prepared", str("tool-prepared:", entry.key[..]), "", str("{\"prepared\":", payload[..], "}"));
+    return append(log, "tool.prepared", str("tool-prepared:", entry.key[..]), "", str("{\"prepared\":", payload[..], "}"), mutating);
 }
 
 // A missing exit code is distinct from a process exit or a built-in failure.
@@ -182,7 +182,7 @@ fn result(log: Journal&, identity: const u8[:], call: const model::Call&, succes
     let timing = if window.first > 0 { str(",\"observed_from_ns\":", window.first, ",\"observed_to_ns\":", window.last) } else { str("") };
     let payload = str("{\"toolCallId\":", value::quoted(call.id)[..], ",\"ok\":", success, timing[..], ",\"output\":\"\",\"receipt\":", receipt[..], "}");
     let suffix = str(log.turn, ":", log.cycle, ":", call.id[..]);
-    if !append(log, "tool.result", str("tool-result:", suffix[..]), str("tool:", suffix[..]), payload) { return false; }
+    if !append(log, "tool.result", str("tool-result:", suffix[..]), str("tool:", suffix[..]), payload, pending.unsafe) { return false; }
     if success { log.tool_runs++; }
     if log.keys.len > 0 { log.keys.push(','); }
     json::format_string(log.keys, pending.key);

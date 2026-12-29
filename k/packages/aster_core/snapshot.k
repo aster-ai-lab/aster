@@ -383,7 +383,8 @@ fn merge_record(records: json::Node?, addition: const u8[:], run: const agent::R
 
 fn persist(run: const agent::Run&, log: const effects::Journal&, history: const u8[:], totals: const agent::Usage&, prompt: const u8[:], stop: const u8[:]) -> bool {
     let model = str(run.provider.id[..], "/", run.model.id[..]);
-    if !store::save(run.directory, run.session, model, history) { return false; }
+    // history.k.json is a derived cache bound by SHA-256 to the already-synced .jsonl journal.
+    if !store::save(run.directory, run.session, model, history, run.unattended) { return false; }
     if run.unattended { return true; }
     if !prepare_root(run.sessions_dir) { return false; }
     let root = store::snapshot_root(run.sessions_dir);

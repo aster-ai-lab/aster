@@ -338,7 +338,8 @@ echo different-build
         for path in (str(source), os.path.relpath(source, self.cwd)):
             with self.subTest(path=path):
                 args = dict(file_path=path)
-                self.assertNotIn(marker, invoke("read", args))
+                self.assertNotIn(marker, invoke("read", args, "--permission-mode", "default"))
+                self.assertIn(marker, invoke("read", args))
                 self.assertIn(marker, invoke("read", args, "--yolo"))
                 self.assertNotIn(marker, invoke("read", args, "--yolo", "--deny", "Read"))
                 self.assertNotIn(marker, invoke("read", args, "--yolo", "--deny", f"Read({source})"))
