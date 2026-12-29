@@ -1,0 +1,144 @@
+# Desktop Release Integrity Verification
+
+Date: 2026-12-29
+Root checkout: `fb98023928ea542158c8647ba01137f055e5bc08` (`origin/main`)
+Aster desktop submodule: `232cdd4fe467606bf153dcafcbae3b32243b22a4`
+ToWork desktop submodule: `3078df895600453cd9efde7b98e0a608465e0690`
+Host: macOS 27.2.1, arm64, Xcode 27.3
+
+This pass covers release artifact integrity, native Tauri WebView interaction, and
+the currently configured six-target build matrix. It uses the current checkout
+and a KOffice checkout selected explicitly with `ASTER_KOFFICE_ROOT`.
+
+## Build inputs and application bundles
+
+The matching renderer and native binaries were rebuilt before the GUI checks.
+The default system Python was 3.9.6, while the build scripts require Python
+3.11 or newer. A temporary PATH shim selected `/opt/homebrew/bin/python3.12`.
+No repository files were changed for that shim.
+
+```sh
+PATH=/tmp/aster-python312-bin:$PATH \
+ASTER_KOFFICE_ROOT=/Volumes/GXF-Q-8T/kense/koffice \
+bash scripts/build-desktop-macos.sh
+
+PATH=/tmp/aster-python312-bin:$PATH \
+ASTER_KOFFICE_ROOT=/Volumes/GXF-Q-8T/kense/koffice \
+TOWORK_ACP="$PWD/target/desktop-acp/darwin-arm64/aster-acp" \
+TOWORK_K_HOST="$PWD/target/desktop-host/darwin-arm64/aster-desktop-host" \
+sh apps/work/scripts/build-macos.sh
+```
+
+Both builds completed. The bundle checks reported `Verified 2 web + 7 KOffice
+resources`. The resulting bundles were `Aster.app` and `ToWork.app`, both
+version `0.8.4`, with arm64 Mach-O executables and the expected web and KOffice
+resources. The built-in Tauri signing step used `-` and skipped notarization
+because no Apple credentials were configured.
+
+## Developer ID signing and package checks
+
+For this pass, copies of the freshly rebuilt bundles were placed under the
+ignored directory `target/release-integrity/` and signed with the installed
+identity `Developer ID Application: Lijin Zhu (5L9P7TS6DM)`. Nested ACP, host,
+and engine binaries were signed before the outer application bundle.
+
+| Artifact | Bundle identifier | Signature verification | Architecture |
+| --- | --- | --- | --- |
+| `target/release-integrity/Aster.app` | `ai.aster.client` | `codesign --verify --deep --strict`, designated requirement | arm64 |
+| `target/release-integrity/ToWork.app` | `com.toyou.towork.client` | `codesign --verify --deep --strict`, designated requirement | arm64 |
+
+The application bundles were archived with `ditto`, packed into signed DMGs,
+and checked with both `codesign --verify --strict` and `hdiutil verify`.
+The generated package digests were:
+
+| Package | Size | SHA-256 |
+| --- | ---: | --- |
+| `Aster.dmg` | 72,939,599 bytes | `085d47f5c823af088a243db3dcb7dcb4df5a5aecd382ad16fd972366597f8eda` |
+| `ToWork.dmg` | 71,122,286 bytes | `ec97c1b49d4dfb44895b4681205d235ed7d54155bcc2b53f14750122a8a51497` |
+
+These are local verification artifacts and were not added to Git.
+
+## Notarization and Gatekeeper result
+
+The signing identity is valid, but the local keychain has no `aster-notary`
+credential profile. `xcrun notarytool history --keychain-profile aster-notary`
+returned `No Keychain password item found for profile: aster-notary`.
+
+Consequently, neither application has a stapled ticket:
+
+```text
+Aster.app does not have a ticket stapled to it.  (stapler exit 65)
+ToWork.app does not have a ticket stapled to it. (stapler exit 65)
+```
+
+Gatekeeper rejected both local bundles and both DMGs with
+`source=Unnotarized Developer ID`. This is an expected, explicit limitation of
+this host session. The artifacts are Developer ID signed, but they are not
+notarized release artifacts.
+
+## Native Tauri WebView interaction
+
+The signed applications were launched as native macOS `.app` bundles through
+the computer-use application surface. Accessibility state showed a real app
+window with the Tauri HTML document, rather than a headless browser page.
+
+| Application | Native document | Interaction result |
+| --- | --- | --- |
+| Aster | `Aster`, `127.0.0.1:59814/` | Focused the composer, typed `native WebView smoke`, confirmed the value through accessibility state, collapsed and restored the sidebar, deleted the unsent draft, and quit cleanly. |
+| ToWork | `ToWork`, `127.0.0.1:60080/` | Focused the composer, typed `native WebView smoke`, confirmed the value through accessibility state, deleted the unsent draft, and quit cleanly. |
+
+No message was sent to an external agent. Both app processes were absent after
+quit. This verifies native window/WebView input and basic controls. It does not
+verify a live model conversation or the external native KOffice window launch.
+
+## Build matrix
+
+The matrix planner accepted all six configured targets:
+
+```text
+darwin-arm64, darwin-x64, win32-arm64, win32-x64, linux-arm64, linux-x64
+```
+
+`kact build --project aster --release-version 0.8.4 --ref HEAD --mode
+candidate --targets darwin-arm64,darwin-x64,win32-arm64,win32-x64,linux-arm64,linux-x64
+--dry-run --wait` succeeded with run `83`, planning nine jobs. This is a DAG
+planning result and does not produce binaries.
+
+The corresponding non-dry run (run `84`) did not build any target. All stage-0
+jobs failed during `Resolve` with `missing workflow step or CI script`, so the
+Linux and Windows packaging jobs were skipped. This is an orchestrator/workflow
+configuration failure, not a successful or failed product compilation result.
+
+The local cross-toolchain probe returned `ok:12`, `drift:0`, `missing:2`.
+`cargo-xwin` is absent and the xwin CRT/SDK cache is not populated. The host
+also has no QEMU commands for direct guest execution. The registered Kact VMs
+are stopped and were not used to claim runtime coverage.
+
+The only platform binaries built and exercised in this pass are macOS arm64
+Aster and ToWork bundles. `scripts/build-koffice.py` currently stages
+`libkoffice.dylib` and links the bridge with `@loader_path`, and the current
+release scripts that stage KOffice resources are the macOS arm64 scripts. The
+macOS x86_64, Windows arm64/x64, Linux arm64/x64, and Kylin KOffice runtimes
+were not built or tested. Their release packages are therefore not verified.
+
+## Checks run
+
+- `codesign --verify --deep --strict` and designated-requirement checks for both app bundles: **PASS**.
+- Signed DMG `codesign --verify --strict`: **PASS** for both packages.
+- `hdiutil verify`: **PASS** for both packages.
+- `spctl` application and install assessments: **REJECTED as unnotarized**, as expected without Apple credentials.
+- Native Tauri WebView interaction for Aster and ToWork: **PASS**.
+- `kact env --profile tauri-cross`: **PASS with two missing host prerequisites**.
+- Six-target Kact dry-run planning: **PASS**.
+- Six-target Kact execution: **BLOCKED during Resolve** by missing workflow steps/scripts.
+- The prior KOffice integration evidence remains authoritative for Bombadil fixture/live E2E, Playwright OfficeEditor 8/8, frontend checks, and KOffice host smoke.
+
+## Explicitly not claimed
+
+- Apple notarization, stapled tickets, or Gatekeeper acceptance for Aster or ToWork.
+- A notarized DMG, updater package, channel manifest, or notarization submission.
+- Windows Authenticode signing or Windows installer verification.
+- Linux, Kylin, macOS x86_64, Windows arm64/x64, or Linux arm64/x64 runtime/build success.
+- Native Tauri WebView behavior on platforms other than this macOS arm64 host.
+- A live model conversation, ACP authentication, or external native KOffice GUI launch from the native apps.
+- Headless Chromium results as evidence of native Tauri GUI behavior.
