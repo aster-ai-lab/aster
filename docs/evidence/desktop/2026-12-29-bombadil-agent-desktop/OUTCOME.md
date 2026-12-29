@@ -252,3 +252,14 @@ path. The response came from the current release host and `core: "k"`.
 This is a focused discovery and child-environment regression check. It does
 not prove that every optional harness is installed or authenticated on this
 machine.
+
+### Verification after the native audit
+
+- `pnpm --dir apps/desktop/apps/web typecheck` passed.
+- `pnpm --dir apps/desktop/apps/web check:i18n` passed with 1,511 keys across
+  the eight tracked locales.
+- `pnpm --dir apps/desktop/apps/web build` passed with Vite 8.3.8.
+- `pnpm --dir apps/desktop/apps/web test --run` passed 44 test files and 254
+  tests.
+- `python3.12 scripts/kact/desktop_host.py smoke` rebuilt the current K Host
+  and completed successfully.
