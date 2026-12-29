@@ -346,3 +346,31 @@ The earlier long project-exploration attempt still reached the provider's
 32,000-token output ceiling without a terminal stream event. That external
 model-output limit remains a recorded limitation. This follow-up verifies the
 fixed tool-routing path and a bounded native Aster interaction.
+
+### Native Aster KOffice WebView follow-up
+
+A fresh release Aster window was driven with semantic `agent-desktop` actions.
+The project chooser added and selected the ignored probe project
+`target/native-office-probe`. A real Aster thread opened the task workspace,
+selected `Report.docx`, and rendered the document in the right-hand native
+workspace pane. The screenshot showed the three expected paragraphs, including
+`KOffice Document Sample 1`, `中文段落与排版测试 #1`, and `Second paragraph for parity.`
+This confirms native Tauri WebView preview rendering for a DOCX file.
+
+The same release host was exercised through its authenticated K Desktop Host
+session against that document. `koffice.open` returned a DOCX session with three
+paragraphs, `koffice.execute` added a paragraph, `koffice.undo` restored the
+original three paragraphs, `koffice.redo` restored the edit, `koffice.query`
+reported one match, and `koffice.save` persisted the edited artifact. The probe
+file was restored from the KOffice fixture after the round trip. The host and
+Aster process stayed alive during this direct host check.
+
+The native UI edit path remains unresolved. Clicking the visible `编辑` action
+on the DOCX preview caused the Aster WebView to become a blank page. A second
+fresh release run reproduced a blank native WebView after opening the task
+workspace. The Aster process and K Desktop Host stayed alive, while the
+`agent-desktop` accessibility snapshot contained only the root WebArea and no
+application controls. This is recorded as a native WebView limitation and is
+not claimed as a passed OfficeEditor edit, undo, redo, or save GUI test. The
+headless Playwright OfficeEditor suite and the direct K Host round trip remain
+separate evidence.
