@@ -319,3 +319,30 @@ This is recorded as a failed live-model attempt and is not claimed as a
 successful Aster model round trip. The deterministic K Host storage smoke and
 the previously recorded Claude and Codex native `OK` round trips remain the
 passing evidence for storage routing and external harness startup.
+
+### Native Aster read-tool compatibility follow-up
+
+The failed native read attempt exposed a narrow compatibility issue in the
+shared K read entry point. A model call that used `file_path` also supplied the
+optional `files: []` field. The empty batch field was treated as a batch request
+and rejected, after which the model recovered through Bash. The reader now
+enters batch mode only for a non-empty `files` array. A regression test covers
+the mixed shape and the existing batch validation remains unchanged.
+
+- `k test k/tests/read_page_test.k --filter single_read --offline --build`
+  passed.
+- `k test k/tests/read_page_test.k --offline --build` passed 8/8.
+- The release bundle was rebuilt with
+  `ASTER_KOFFICE_ROOT=/Volumes/GXF-Q-8T/kense/koffice bash scripts/build-desktop-macos.sh`.
+  The build produced the 103.44 MiB arm64 Aster.app and verified 2 web plus 7
+  KOffice resources.
+- In a newly launched native release window, the prompt
+  `读取根目录 AGENTS.md 的第一行，然后只回复这一行` produced a completed
+  `read` tool call with `file_path` plus `files: []`, followed by the assistant
+  response `# Aster` and `turn_end` `end_turn`. The native host thread was idle
+  afterward.
+
+The earlier long project-exploration attempt still reached the provider's
+32,000-token output ceiling without a terminal stream event. That external
+model-output limit remains a recorded limitation. This follow-up verifies the
+fixed tool-routing path and a bounded native Aster interaction.

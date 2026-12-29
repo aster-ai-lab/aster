@@ -60,6 +60,29 @@ fn test_malformed_batch_returns_an_actionable_schema_error_without_effects() {
     assert(effects::result_code("bash", false, false, true, 137) == 137);
 }
 
+fn test_single_read_accepts_empty_compat_batch_field() {
+    var dir: u8[>..] = [];
+    assert(os::create_temp_dir("aster-read-single-", dir));
+    defer { os::remove_dir_all(dir); }
+    var root: u8[>..] = [];
+    assert(realpath(dir, root));
+    var run = agent::Run { owner: 1, session: "read", workspace: "", client_workspace: "", root: "", directory: "",
+        model: config::Model { .. }, provider: config::Provider { .. }, role: "", mode: 3,
+        cancel: sync::cancel_token_new(), replies: channel::ByteChannel { id: 0 }, .. };
+    defer sync::cancel_token_release(run.cancel);
+    run.workspace.append(root[..]);
+    assert(write_file(config::join_path(root, "notes"), "first line\n"));
+    var table: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let args, issue = json::parse("""{"file_path":"notes","files":[]}""", table, decoded);
+    assert(issue.len == 0);
+    var out: u8[>..] = [];
+    var details: u8[>..] = [];
+    var photos = images::Batch { .. };
+    assert(tools::read_text(run, args, false, out, root[..], photos, details));
+    assert(find(out, "first line") > 0);
+}
+
 fn test_read_receipt_has_actual_counts_and_no_hidden_suffix() {
     let input = "a\r\n一二\r\nsensitive\r\n";
     for offset in 4 {

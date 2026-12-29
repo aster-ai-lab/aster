@@ -286,7 +286,11 @@ fn read_batch(run: const agent::Run&, args: json::Node?, out: u8[>..]&, details:
 }
 
 fn read_text(run: const agent::Run&, args: json::Node?, rich: bool, out: u8[>..]&, dir: const u8[:], photos: images::Batch&, details: u8[>..]&) -> bool {
-    if !rich && json::member(args, "files") { return read_batch(run, args, out, details); }
+    // Models commonly emit the optional batch field as an empty array while
+    // using the single-file form. Treat that shape as the single-file request
+    // described by file_path. A non-empty files array remains batch-only.
+    let files = json::member(args, "files");
+    if !rich && files && value::is_array(files) && files.first != null { return read_batch(run, args, out, details); }
     var file: u8[>..] = [];
     if value::text(args, "file_path").len == 0 { out.append("Invalid arguments for tool 'read': /file_path must be a non-empty string"); return false; }
     if !resolve_for(run, value::text(args, "file_path"), false, file, true, true, true) { out.append("Invalid workspace path"); return false; }
