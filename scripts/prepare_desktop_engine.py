@@ -192,6 +192,14 @@ def unpack(data, root):
                     shutil.copyfileobj(source, out)
 
 
+def isolate_workspace(root):
+    """Treat the extracted companion as a standalone Cargo workspace."""
+    manifest = root / "Cargo.toml"
+    if "[workspace]" not in manifest.read_text(encoding="utf-8").splitlines():
+        with manifest.open("a", encoding="utf-8") as out:
+            out.write("\n[workspace]\n")
+
+
 def stage(platform, destination, target_triple=None, runner=None):
     binary = BINARIES[platform]
     destination = destination.resolve()
@@ -207,6 +215,7 @@ def stage(platform, destination, target_triple=None, runner=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         unpack(data, root)
+        isolate_workspace(root)
         prepare_capture(root / "src")
         localize(root / "src")
         cmd = ["cargo"]
