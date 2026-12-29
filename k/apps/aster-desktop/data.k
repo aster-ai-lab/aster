@@ -108,6 +108,9 @@ fn save_default_title(state: const u8[:], cwd: const u8[:], native: const u8[:],
 fn locate_session_dir(state: const u8[:], cwd: const u8[:], native: const u8[:], dir: u8[>..]&) -> bool {
     dir.clear();
     if store::locate(state, cwd, native, dir) && dir.len > 0 { return true; }
+    var quick_root: u8[>..] = [];
+    quick_chat_root(state, quick_root);
+    if quick_root[..] != state && store::locate(quick_root[..], cwd, native, dir) && dir.len > 0 { return true; }
     dir.clear();
     let ws_state = config::join_path(cwd, ".aster");
     if store::locate(ws_state, cwd, native, dir) && dir.len > 0 { return true; }
@@ -184,6 +187,11 @@ fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u
 
 fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, first: bool&, out: u8[>..]&) {
     append_listed_store(state, cwd, state, seen_ids, first, out);
+    var quick_root: u8[>..] = [];
+    quick_chat_root(state, quick_root);
+    if quick_root[..] != state {
+        append_listed_store(quick_root[..], cwd, state, seen_ids, first, out);
+    }
     let ws_state = config::join_path(cwd, ".aster");
     if ws_state[..] != state {
         append_listed_store(ws_state, cwd, state, seen_ids, first, out);
@@ -596,6 +604,87 @@ fn prefs_set(state: const u8[:], params: json::Node?) -> bool {
     if !p { return false; }
     if !store::private_dir(state) { return false; }
     return store::write_private(config::join_path(state, "desktop-prefs.json"), value::encode(p));
+}
+
+// Desktop-only folders are kept in a small host-owned record. The K host uses
+// the selected quick-chat folder for future storage operations while retaining
+// the main data directory as the authority for settings and agent state.
+fn storage_config(state: const u8[:], quick: u8[>..]&, voice: u8[>..]&) {
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-storage.json"), 65536, raw) { return; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let record, issue = json::parse(raw, nodes, decoded);
+    if issue.len != 0 { return; }
+    let configured_quick = value::text(record, "quickChats");
+    let configured_voice = value::text(record, "voice");
+    if configured_quick.len > 0 { quick.append(configured_quick); }
+    if configured_voice.len > 0 { voice.append(configured_voice); }
+}
+
+fn quick_chat_root(state: const u8[:], out: u8[>..]&) {
+    var quick: u8[>..] = [];
+    var voice: u8[>..] = [];
+    storage_config(state, quick, voice);
+    out.clear();
+    if quick.len > 0 { out.append(quick[..]); } else { out.append(state); }
+}
+
+fn storage_status(state: const u8[:], out: u8[>..]&) {
+    var quick: u8[>..] = [];
+    var voice: u8[>..] = [];
+    storage_config(state, quick, voice);
+    let quick_path = if quick.len > 0 { quick[..] } else { state };
+    let voice_path = if voice.len > 0 { voice[..] } else { state };
+    let quick_custom = quick.len > 0;
+    let voice_custom = voice.len > 0;
+    format(out, "{\"data\":{\"path\":", value::quoted(state)[..],
+        ",\"bytes\":0,\"custom\":false},\"quickChats\":{\"path\":",
+        value::quoted(quick_path)[..], ",\"bytes\":0,\"custom\":", quick_custom,
+        "},\"earlierQuickChats\":[],\"voice\":{\"path\":",
+        value::quoted(voice_path)[..], ",\"bytes\":0,\"custom\":", voice_custom,
+        "},\"dataParts\":[]}");
+}
+
+fn storage_set(state: const u8[:], params: json::Node?, out: u8[>..]&) -> bool {
+    let kind = value::text(params, "kind");
+    if kind != "quick_chats" && kind != "voice" { return false; }
+    let requested = trim(value::text(params, "path"));
+    var quick: u8[>..] = [];
+    var voice: u8[>..] = [];
+    storage_config(state, quick, voice);
+    var selected: u8[>..] = [];
+    if requested.len > 0 {
+        if !path::is_abs(requested) || requested.len > 4096 || contains(requested, 0) { return false; }
+        if stat_kind(requested, false) == 0 && !store::private_dir(requested) { return false; }
+        if stat_kind(requested, false) != 2 || !realpath(requested, selected) || selected.len == 0 { return false; }
+        if selected[..] == state { return false; }
+        var entries: dirscan::Entry[>..] = [];
+        if !dirscan::read(selected[..], entries) || entries.len != 0 { return false; }
+    }
+    if kind == "quick_chats" {
+        quick.clear();
+        if requested.len > 0 { quick.append(selected[..]); }
+    } else {
+        voice.clear();
+        if requested.len > 0 { voice.append(selected[..]); }
+    }
+    if !store::private_dir(state) { return false; }
+    var quick_json: u8[>..] = [];
+    var voice_json: u8[>..] = [];
+    if quick.len > 0 { quick_json.append(value::quoted(quick)[..]); } else { quick_json.append("null"); }
+    if voice.len > 0 { voice_json.append(value::quoted(voice)[..]); } else { voice_json.append("null"); }
+    let record = str("{\"quickChats\":", quick_json[..], ",\"voice\":", voice_json[..], "}");
+    if !store::write_private(config::join_path(state, "desktop-storage.json"), record[..]) { return false; }
+    storage_status(state, out);
+    return true;
+}
+
+fn storage_clear_diagnostics(state: const u8[:], out: u8[>..]&) -> bool {
+    let logs = config::join_path(state, "logs");
+    if stat_kind(logs, false) == 2 && !remove_dir_all(logs) { return false; }
+    storage_status(state, out);
+    return true;
 }
 
 fn append_saved_projects(list: json::Node?, workspace: const u8[:], has_workspace: bool&, extra: u8[>..]&) {

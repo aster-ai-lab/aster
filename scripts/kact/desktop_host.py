@@ -277,6 +277,47 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("notificationsEnabled") is not False:
             raise RuntimeError(f"settings patches did not merge: {reply}")
+        storage_probe = Path(tempfile.mkdtemp(prefix="k-storage-probe-")).resolve()
+        voice_probe = Path(tempfile.mkdtemp(prefix="k-voice-probe-")).resolve()
+        try:
+            storage_request = json.dumps({"id": 29, "method": "storage.set", "params": {
+                "kind": "quick_chats", "path": str(storage_probe),
+            }}, separators=(",", ":")).encode()
+            storage_reply = send_rpc(connection, mask, 29, storage_request)
+            storage = storage_reply.get("result", {})
+            if "error" in storage_reply or storage.get("quickChats", {}).get("path") != str(storage_probe) or not storage.get("quickChats", {}).get("custom"):
+                raise RuntimeError(f"storage.set quick_chats failed: {storage_reply}")
+            quick_request = json.dumps({"id": 33, "method": "threads.start", "params": {
+                "agentId": "aster", "cwd": str(ROOT), "content": [{"type": "text", "text": "K quick storage smoke"}], "options": {},
+            }}, separators=(",", ":")).encode()
+            quick_reply = send_rpc(connection, mask, 33, quick_request)
+            quick_thread = quick_reply.get("result", {}).get("thread", {})
+            if "error" in quick_reply or not quick_thread.get("id", "").startswith("aster:"):
+                raise RuntimeError(f"threads.start did not use the configured quick-chat root: {quick_reply}")
+            session_files = list((storage_probe / "sessions").glob("*/*/session.json"))
+            if len(session_files) != 1:
+                raise RuntimeError(f"quick-chat session was not persisted under the configured root: {session_files}")
+            delete_request = json.dumps({"id": 34, "method": "threads.delete", "params": {
+                "threadId": quick_thread["id"], "childIds": [],
+            }}, separators=(",", ":")).encode()
+            delete_reply = send_rpc(connection, mask, 34, delete_request)
+            if "error" in delete_reply or list((storage_probe / "sessions").glob("*/*/session.json")):
+                raise RuntimeError(f"quick-chat session cleanup failed: {delete_reply}")
+            storage_request = json.dumps({"id": 30, "method": "storage.set", "params": {
+                "kind": "voice", "path": str(voice_probe),
+            }}, separators=(",", ":")).encode()
+            storage_reply = send_rpc(connection, mask, 30, storage_request)
+            storage = storage_reply.get("result", {})
+            if "error" in storage_reply or storage.get("voice", {}).get("path") != str(voice_probe) or not storage.get("voice", {}).get("custom"):
+                raise RuntimeError(f"storage.set voice failed: {storage_reply}")
+            for request_id, kind in ((31, "quick_chats"), (32, "voice")):
+                reset_request = json.dumps({"id": request_id, "method": "storage.set", "params": {"kind": kind}}, separators=(",", ":")).encode()
+                reset_reply = send_rpc(connection, mask, request_id, reset_request)
+                if "error" in reset_reply:
+                    raise RuntimeError(f"storage reset failed: {reset_reply}")
+        finally:
+            shutil.rmtree(storage_probe, ignore_errors=True)
+            shutil.rmtree(voice_probe, ignore_errors=True)
         # Verify KOffice status & live embedded session open/render/edit/close when staged.
         reply = send_rpc(connection, mask, 23, b'{"id":23,"method":"koffice.status","params":{}}')
         ko_status = reply.get("result", {})

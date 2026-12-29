@@ -913,17 +913,20 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var ready_ch = channel::ByteChannel { id: 0 };
         var worker: i64 = 0;
         var acp_started = false;
+        var quick_state: u8[>..] = [];
+        desktopdata::quick_chat_root(state, quick_state);
+        let runtime_state = if agent_id == "aster" { quick_state[..] } else { state };
         if has_acp && agent_id == "aster" {
             let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
             let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], text[..], false, false,
-                workspace, state, product, cmd_ch, ready_ch, worker);
+                workspace, runtime_state, product, cmd_ch, ready_ch, worker);
             if !claimed {
                 cmd_ch = channel::open_bytes(32, 1048576);
                 let launch = desktopacp::Launch {
                     slot: slot,
                     agent_id: agent_id,
                     cwd: base,
-                    state: state,
+                    state: runtime_state,
                     session_id: native_id[..],
                     new_session: true,
                     model: model,
@@ -974,7 +977,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 value::quoted(text)[..], "}}\n");
             let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
             var dir: u8[>..] = [];
-            if !store::create(state, base, native_id, "k", dir, "interactive", facts, history) {
+            if !store::create(runtime_state, base, native_id, "k", dir, "interactive", facts, history) {
                 send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to create K session\"}}"));
                 return;
             }
@@ -1010,8 +1013,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var items_arr: u8[>..] = [];
         format_items_array(hub, slot, items_arr);
         if !acp_started {
-            desktopdata::save_items_snapshot(state, base, native_id[..], items_arr[..]);
-            desktopdata::save_default_title(state, base, native_id[..], hub.threads[slot].title[..]);
+            desktopdata::save_items_snapshot(runtime_state, base, native_id[..], items_arr[..]);
+            desktopdata::save_default_title(runtime_state, base, native_id[..], hub.threads[slot].title[..]);
         }
         subscribe_client(hub.clients[cidx], thread_id[..], 0);
         var summary: u8[>..] = [];
@@ -1131,8 +1134,11 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { str(workspace) };
                 let tmodel = if lidx >= 0 { str(hub.threads[lidx].model[..]) } else { str("") };
                 let tmode = if lidx >= 0 { str(hub.threads[lidx].mode[..]) } else { str("yolo") };
+                var requested_state: u8[>..] = [];
+                desktopdata::quick_chat_root(state, requested_state);
+                let runtime_state = if requested_agent == "aster" { requested_state[..] } else { state };
                 let claimed = requested_agent == "aster" && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], text[..], false, true,
-                    workspace, state, product, cmd_ch, ready_ch, worker);
+                    workspace, runtime_state, product, cmd_ch, ready_ch, worker);
                 if !claimed && requested_agent == "aster" {
                     cmd_ch = channel::open_bytes(32, 1048576);
                     ready_ch = channel::open_bytes(1, 512);
@@ -1140,7 +1146,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                         slot: slot,
                         agent_id: requested_agent,
                         cwd: base[..],
-                        state: state,
+                        state: copy(requested_state),
                         session_id: native,
                         new_session: false,
                         model: tmodel[..],
@@ -1154,17 +1160,17 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 if !claimed && requested_agent == "claude" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: runtime_state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopclaude::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent == "codex" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopcodex::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopcodex::Launch { slot: slot, cwd: base[..], state: runtime_state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopcodex::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent != "aster" && requested_agent != "claude" && requested_agent != "codex" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopacp::Launch { slot: slot, agent_id: requested_agent, cwd: base[..], state: state, session_id: native, new_session: false, model: tmodel[..], mode: tmode[..], prompt: text[..], product: product, cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopacp::Launch { slot: slot, agent_id: requested_agent, cwd: base[..], state: runtime_state, session_id: native, new_session: false, model: tmodel[..], mode: tmode[..], prompt: text[..], product: product, cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopacp::session_worker, copy(launch));
                 }
                 var rbuf: u8[>..] = [];
@@ -1414,10 +1420,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let native = native_thread_id(tid);
         let lidx = find_live(hub, tid);
         let base = if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace };
+        var runtime_state: u8[>..] = [];
+        desktopdata::quick_chat_root(state, runtime_state);
         var resumable = if lidx >= 0 && hub.threads[lidx].turn_state != 0 {
             false
         } else {
-            desktopdata::interrupted_turn_resumable(native, base, state)
+            desktopdata::interrupted_turn_resumable(native, base, runtime_state)
         };
         if resumable && (lidx < 0 || !hub.threads[lidx].acp_alive) {
             var acp_bin: u8[>..] = [];
@@ -1429,7 +1437,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                     let launch = desktopacp::Launch {
                         slot: slot,
                         cwd: base,
-                        state: state,
+                        state: copy(runtime_state),
                         session_id: native,
                         new_session: false,
                         model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
@@ -1492,7 +1500,9 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let native = native_thread_id(tid);
         let lidx = find_live(hub, tid);
         let base = if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace };
-        if (lidx >= 0 && hub.threads[lidx].turn_state != 0) || !desktopdata::interrupted_turn_resumable(native, base, state) {
+        var runtime_state: u8[>..] = [];
+        desktopdata::quick_chat_root(state, runtime_state);
+        if (lidx >= 0 && hub.threads[lidx].turn_state != 0) || !desktopdata::interrupted_turn_resumable(native, base, runtime_state) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
             return;
         }
@@ -1526,7 +1536,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let launch = desktopacp::Launch {
             slot: slot,
             cwd: base,
-            state: state,
+            state: copy(runtime_state),
             session_id: native,
             new_session: false,
             model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
@@ -1720,8 +1730,28 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "storage.status" {
-        let folder = str("{\"path\":", value::quoted(state)[..], ",\"bytes\":0,\"custom\":false}");
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"data\":", folder[..], ",\"quickChats\":", folder[..], ",\"earlierQuickChats\":[],\"voice\":", folder[..], ",\"dataParts\":[]}}"));
+        var out: u8[>..] = [];
+        desktopdata::storage_status(state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "storage.set" {
+        var out: u8[>..] = [];
+        if desktopdata::storage_set(state, params, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+            broadcast_all(hub, str("{\"event\":\"storage.updated\",\"data\":", out[..], "}")[..]);
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Storage folder must be an empty absolute directory\"}}"));
+        }
+        return;
+    }
+    if method == "storage.clearDiagnostics" {
+        var out: u8[>..] = [];
+        if desktopdata::storage_clear_diagnostics(state, out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to clear diagnostics\"}}"));
+        }
         return;
     }
     if method == "push.status" || method == "push.subscribe" || method == "push.unsubscribe" {

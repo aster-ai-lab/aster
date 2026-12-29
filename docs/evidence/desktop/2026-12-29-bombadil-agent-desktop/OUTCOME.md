@@ -263,3 +263,41 @@ machine.
   tests.
 - `python3.12 scripts/kact/desktop_host.py smoke` rebuilt the current K Host
   and completed successfully.
+
+### K Host storage RPC and Quick Chat routing follow-up
+
+The native release Storage page previously opened the macOS folder chooser, but
+submitting a selected folder returned `Unknown RPC method`. The missing K Host
+methods were added and the Aster Quick Chat runtime now uses the configured
+folder for session creation, listing, resume and cleanup. The choice is kept in
+the host-owned `desktop-storage.json` record under the main data directory.
+
+- `storage.status` now reports the configured data, Quick Chat and voice paths.
+- `storage.set` accepts only an absolute existing or newly created empty folder,
+  rejects the main data directory, persists the canonical path, and broadcasts
+  `storage.updated`.
+- `storage.clearDiagnostics` removes the host-owned `logs` directory when it is
+  present and returns the refreshed status.
+- `python3.12 scripts/kact/desktop_host.py smoke` passed after these changes.
+  The smoke created a custom Quick Chat folder, started an Aster session, found
+  its `sessions/*/*/session.json` under that folder, deleted it, set and reset a
+  separate voice folder, and removed both temporary folders.
+- `just desktop-shared-check` passed with 95 shared sources and 0 updates.
+- `cargo fmt --all -- --check` passed.
+- The current release rebuild used
+  `ASTER_KOFFICE_ROOT=/Volumes/GXF-Q-8T/kense/koffice bash scripts/build-desktop-macos.sh`.
+  It built the arm64 K pair and Aster.app, verified 2 web plus 7 KOffice
+  resources, and produced a 103.44 MiB bundle.
+- `codesign --verify --deep --strict` passed for the rebuilt bundle.
+
+The current release WebView was also driven with agent-desktop semantic
+operations. Settings → Storage opened, both “更改…” controls were exposed, and
+the macOS native folder chooser opened after clicking Quick Chats → “更改…”.
+The later AXPress for the native “New Folder” action returned an uncertain
+effect, so a complete native folder-selection and reset round trip is not
+claimed from this pass. The deterministic K Host smoke above is the acceptance
+evidence for applying and persisting the custom path.
+
+The rebuild skipped notarization because this environment has no configured
+Apple notarization credentials. This bundle is therefore locally signed and
+verified on disk, with notarization still outstanding.
