@@ -174,3 +174,22 @@ checks:
 `xcrun stapler validate` reported no stapled ticket. A direct submission attempt
 with profile `aster-notary` failed because the local keychain has no password
 item for that profile. This remains a signed, unnotarized local artifact.
+
+## Native Aster release WebView harness follow-up
+
+The freshly rebuilt Aster release bundle was started from its native executable
+with `--new-instance` while the checkout's Aster Dev process remained open.
+The bundled K Desktop Host and ACP children started on loopback, and
+`agent-desktop` observed a visible Tauri window for the release process.
+
+Semantic native UI actions selected Claude Code, Codex, and Gemini CLI in fresh
+sessions. Claude Code and Codex both returned `OK` for `Reply exactly OK`, with
+idle host threads and `turn_end` `end_turn`. Gemini CLI was discovered and
+started, then returned the explicit missing-key error. The K Host WebSocket
+reported `core: "k"` and installed paths for all three harnesses.
+
+This is native arm64 WebView and K Host evidence for the current Aster package.
+The `--new-instance` argument was used to isolate the release process from the
+other Aster instance. Standard LaunchServices startup without that isolation
+remains unverified in this session. No notarization, cross-platform runtime, or
+full feature-coverage claim is added.

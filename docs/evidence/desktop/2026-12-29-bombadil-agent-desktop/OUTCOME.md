@@ -184,3 +184,35 @@ main window with `is_focused:false` after selection, text entry, and send.
 The temporary Codex wrapper used for a separate protocol diagnostic was
 removed from the running test process after the check. No credentials or agent
 stores were modified.
+
+### Native release Aster.app harness roundtrip
+
+The current checkout's release bundle was rebuilt with the local KOffice root,
+then launched as its native arm64 Tauri executable from the signed
+`target/release/bundle/macos/Aster.app`. The launch used `--new-instance` so it
+could run beside the already-running Aster Dev process without sharing the
+single-instance socket. The release process created its bundled K Desktop Host
+and ACP children, and `agent-desktop list-windows` reported a visible native
+window for the release PID. All UI interaction below used semantic
+`agent-desktop` actions without headed mode, raw mouse input, or clipboard
+access.
+
+- The native picker displayed Aster, Claude Code, Codex, Gemini CLI, and Devin.
+- Claude Code was selected and `Reply exactly OK` was sent from the native
+  composer. The WebView displayed `OK`. The host thread ended idle with an
+  agent message `OK` and `turn_end` `end_turn`.
+- Codex was selected in a fresh native session and the same prompt returned
+  `OK`. The host thread ended idle with the same successful item sequence.
+- Gemini CLI was selected in a fresh native session and the prompt was
+  dispatched. The thread ended with the visible host error
+  `Gemini API key is missing or not configured.` This validates discovery,
+  startup, ACP dispatch, and failure propagation. No Gemini model response is
+  claimed because this machine has no configured Gemini credential.
+
+The release bundle's native K Host WebSocket also returned `app.hello` with
+`core: "k"`, product `Aster`, built-in harness IDs including `claude`, `codex`,
+and `gemini`, and `agents.list` records with installed paths for all three.
+The release roundtrip confirms native Tauri WebView behavior for the current
+Aster Desktop package. It does not certify LaunchServices startup without the
+explicit side-by-side argument, other platforms, notarization, or complete
+product-feature coverage.
