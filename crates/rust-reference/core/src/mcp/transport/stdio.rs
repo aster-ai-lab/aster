@@ -10,6 +10,8 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use futures::StreamExt;
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
@@ -27,6 +29,60 @@ const PROCESS_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_MCP_STDIO_LINE_BYTES: usize = 8 * 1024 * 1024;
 
 type ProcessSettlement = Option<std::result::Result<(), String>>;
+
+/// GUI launchers commonly provide only the system PATH. Preserve an explicit
+/// MCP PATH first and append stable user executable directories used by the
+/// desktop clients so bare stdio commands such as `npx` can resolve.
+fn augmented_stdio_path(explicit: Option<&OsStr>) -> Option<OsString> {
+    let base = explicit
+        .map(OsString::from)
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let mut paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for path in std::env::split_paths(&base) {
+        if seen.insert(path.clone()) {
+            paths.push(path);
+        }
+    }
+
+    #[cfg(unix)]
+    let mut candidates = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    #[cfg(windows)]
+    let mut candidates = Vec::new();
+
+    if let Some(home) = dirs::home_dir() {
+        candidates.extend([
+            home.join(".local/bin"),
+            home.join(".cargo/bin"),
+            home.join(".npm-global/bin"),
+            home.join(".bun/bin"),
+            home.join(".local/share/pnpm"),
+            home.join("Library/pnpm"),
+        ]);
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            candidates.push(appdata.join("npm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            candidates.push(local.join("pnpm"));
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+            candidates.push(program_files.join("nodejs"));
+        }
+    }
+    for path in candidates {
+        if seen.insert(path.clone()) {
+            paths.push(path);
+        }
+    }
+    std::env::join_paths(paths).ok()
+}
 
 /// Stdio transport for MCP servers
 /// Server-initiated sampling (MCP spec `sampling/createMessage`). The
@@ -121,6 +177,13 @@ impl StdioTransport {
         // Add environment variables
         for (key, value) in env {
             cmd.env(key, value);
+        }
+        let explicit_path = env
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+            .map(|(_, value)| OsStr::new(value));
+        if let Some(path) = augmented_stdio_path(explicit_path) {
+            cmd.env("PATH", path);
         }
 
         let mut child = spawn_tokio_child(&mut cmd)
@@ -729,6 +792,30 @@ mod retention_tests;
 mod tests {
     use super::*;
     use crate::tools::process::ProcessGroupGuard;
+
+    #[test]
+    fn augmented_stdio_path_keeps_explicit_entries_first_and_deduplicates() {
+        let first = if cfg!(windows) {
+            r"C:\custom\bin"
+        } else {
+            "/custom/bin"
+        };
+        let explicit = std::env::join_paths([
+            std::path::PathBuf::from(first),
+            std::path::PathBuf::from(first),
+        ])
+        .unwrap();
+        let result = augmented_stdio_path(Some(explicit.as_os_str())).unwrap();
+        let paths = std::env::split_paths(&result).collect::<Vec<_>>();
+        assert_eq!(paths.first(), Some(&std::path::PathBuf::from(first)));
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|path| path.as_os_str() == first)
+                .count(),
+            1
+        );
+    }
 
     #[cfg(unix)]
     async fn wait_for_path(path: &std::path::Path) {

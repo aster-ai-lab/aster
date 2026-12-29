@@ -57,8 +57,15 @@ fn run_turn(slot: i64, peer: rpc::Peer&, thread_id: const u8[:], prompt: const u
         ",\"input\":[{\"type\":\"text\",\"text\":", value::quoted(prompt)[..], ",\"text_elements\":[]}]}}");
     desktopacp::post_raw(slot, "sent", turn[..]);
     if !send(peer, turn[..]) { return false; }
+    var turn_id: u8[>..] = [];
+    let startup_deadline = clock_ns() + 30000000000;
     var idle: i64 = 0;
     loop {
+        if turn_id.len == 0 && clock_ns() >= startup_deadline {
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "Codex turn startup timed out", .. });
+            desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_TURN_DONE, slot: slot, key: "error", .. });
+            return false;
+        }
         var cmd: u8[>..] = [];
         let got = channel::try_recv(cmd_ch, cmd);
         if got < 0 { return false; }
@@ -70,8 +77,9 @@ fn run_turn(slot: i64, peer: rpc::Peer&, thread_id: const u8[:], prompt: const u
                 let op = value::text(request, "op");
                 if op == "detach" { return false; }
                 if op == "interrupt" {
+                    if turn_id.len == 0 { return false; }
                     request_id++;
-                    send(peer, str("{\"id\":", request_id, ",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":", value::quoted(thread_id)[..], "}}"));
+                    send(peer, str("{\"id\":", request_id, ",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":", value::quoted(thread_id)[..], ",\"turnId\":", value::quoted(turn_id[..])[..], "}}"));
                 }
                 if op == "send" {
                     let next = value::text(request, "text");
@@ -97,6 +105,14 @@ fn run_turn(slot: i64, peer: rpc::Peer&, thread_id: const u8[:], prompt: const u
                 desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: error_text[..], .. });
                 desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_TURN_DONE, slot: slot, key: "error", .. });
                 return false;
+            }
+            let result = json::member(packet, "result");
+            let started_turn = json::member(result, "turn");
+            let id = value::text(started_turn, "id");
+            if id.len > 0 {
+                let saved_id = str(id);
+                turn_id.clear();
+                turn_id.append(saved_id[..]);
             }
             continue;
         }

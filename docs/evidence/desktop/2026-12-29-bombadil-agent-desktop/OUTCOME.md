@@ -89,3 +89,45 @@ unfocused and do not inject mouse or clipboard input.
   acceptance item in `apps/desktop/docs/ACCEPTANCE.md`, including remote
   pairing, voice capture, real file attachments, account state, and every
   provider-specific permission or failure path.
+
+## Follow-up after the K Host harness repair
+
+The current checkout was rebuilt after the original audit. The following
+results supersede the earlier Codex round-trip line for the current binary.
+
+- `cargo fmt --all -- --check` passed.
+- The focused `aster-core` MCP PATH regression test passed, and
+  `cargo check --offline -p aster-core --lib` passed. `cargo build --locked
+  -p aster-acp --bin aster-acp` passed.
+- `pnpm --dir apps/desktop/apps/web build` passed. The native macOS build
+  `ASTER_LOCAL_ACP="$PWD/../../target/debug/aster-acp" bash scripts/dev-macos.sh
+  --build-only` passed after rebuilding the renderer, K Desktop Host, DeskDive,
+  and the ad-hoc signed `Aster Dev.app`.
+- `agent-desktop list-windows --app 'Aster Dev'` reported one visible window
+  with `is_focused:false` after the final launch. The native WebView loaded the
+  current renderer. The picker showed Aster, Claude Code, Codex, and Devin.
+- Claude Code was launched through the current native UI with the prompt `OK`
+  and returned `Hi! What would you like to work on?` in the WebView.
+- The current K Codex bridge now retains the `turn/start` turn ID and includes
+  it in `turn/interrupt`. If Codex does not return a turn ID within 30 seconds,
+  the bridge reports a bounded startup error instead of leaving an unbounded
+  running session.
+- A direct stdio and socketpair protocol smoke against the installed Codex
+  `0.180.0` app-server completed initialize, thread/start, and a one-word turn.
+  The same current Host launch remained in the local Codex plugin-manifest
+  open path on this machine, so the current native Codex UI round trip is
+  recorded as blocked by that environment-specific behavior rather than
+  counted as passed.
+
+The final Aster Desktop process was left running for continued manual use.
+
+### Current limitations
+
+- Gemini CLI is not installed on this Mac, so its native launch remains
+  unverified. The K discovery table includes Gemini and reports it unavailable
+  when the executable is absent.
+- A native Tauri GUI result is not inferred from Bombadil or other headless
+  Chromium results.
+- The follow-up did not verify signing and notarization of a release archive,
+  Windows or Linux native runtime behavior, or 100 percent product-feature
+  coverage.
