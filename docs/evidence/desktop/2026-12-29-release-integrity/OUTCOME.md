@@ -193,3 +193,64 @@ The `--new-instance` argument was used to isolate the release process from the
 other Aster instance. Standard LaunchServices startup without that isolation
 remains unverified in this session. No notarization, cross-platform runtime, or
 full feature-coverage claim is added.
+
+## 2026-12-30 Aster Desktop follow-up
+
+### Native Aster UI
+
+The current Aster Desktop release process was exercised through the native
+Tauri WebView with `agent-desktop`. `Reply exactly OK` returned `OK`, a task
+workspace opened, the root workspace tree was displayed, `AGENTS.md` opened as
+a document tab, Markdown edit mode was entered and cancelled without changing
+the file, and the workspace panel collapsed successfully. The proxy picker
+listed Aster, Claude Code, Codex, Gemini CLI, and Devin. A close-workspace click
+timed out with `APP_UNRESPONSIVE`; the safe action was not delivered, and
+`agent-desktop restore` brought the app back. This interaction remains a native
+UI limitation to investigate and is not counted as a close-workspace pass.
+
+### KAct and Windows cross-builds
+
+The current local KAct environment reports all required tools except the stale
+xwin CRT/SDK cache probe. A two-target dry run (`darwin-arm64,win32-x64`)
+succeeded as run `85` and planned three jobs. The corresponding Windows actual
+run `86` stopped in `Resolve` with `missing workflow step or CI script`. The
+repository workflow exists, so this is an unresolved KAct resolver/configuration
+limitation and no KAct run is claimed as a produced release.
+
+Aster Windows x64 was built from the current checkout with the pinned
+Rust toolchain, Zig 0.17.1, and `cargo-xwin` 0.25.0:
+
+```sh
+PATH=/tmp/aster-python312-bin:$PATH \
+RUSTUP_TOOLCHAIN=1.97.1-aarch64-apple-darwin \
+WINDOWS_ARCH=x64 CARGO_BUILD_JOBS=4 \
+bash scripts/build-desktop-windows-cross.sh compile
+```
+
+The NSIS installer is
+`target/kact-win64/x86_64-pc-windows-msvc/release/bundle/nsis/Aster_0.8.4_x64-setup.exe`
+with SHA-256
+`599122fe555eb5b245663cbc436a665860ada349bcd8478058ea52b99c5cf3f7`.
+`check-desktop-windows-cross.py`, the Office resource checker, and
+`kact vm verify-win-pe` passed. The PE is AMD64 GUI, the bundle contains 2 web
+and 7 KOffice resource groups, and no `VCRUNTIME140` import was found.
+
+The first Aster Windows ARM64 link attempt exposed missing `neon_*` helper
+symbols from the K C runtime. The existing source comment requires the scalar
+fallback for MSVC ARM64, but the cross clang predefines selected the NEON path.
+The build now defines `K_NO_NEON` for the Windows ARM64 target and the C source
+uses its portable path. `cargo fmt --all -- --check`, `cargo check --locked -p
+aster-core --manifest-path apps/desktop/Cargo.toml`, and the ARM64 rebuild all
+passed. The resulting installer is
+`target/kact-win-arm64/aarch64-pc-windows-msvc/release/bundle/nsis/Aster_0.8.4_arm64-setup.exe`
+with SHA-256
+`97a97e9873e4f3ae5065c9cb7698c92cf043b52381d4f6f32ffbb3c30bf68714`.
+The ARM64 PE reports `IMAGE_FILE_MACHINE_ARM64` and GUI subsystem,
+`check-desktop-windows-cross.py`, the Office resource checker, and
+`kact vm verify-win-pe` passed with no `VCRUNTIME140` imports. Both Windows
+installers are unsigned because the build host is macOS.
+
+These Windows results are cross-compiled and statically inspected artifacts.
+The registered Windows VMs were stopped, Wine was unavailable, and no native
+Windows runtime, WebView, KOffice runtime, or GUI result is claimed. Linux,
+macOS x86_64, ToWork Windows packages, and Kylin remain outside this follow-up.
